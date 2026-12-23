@@ -629,6 +629,11 @@ export class RunQueue {
     return this.#runningOf(node) !== undefined || this.#waiting.some((j) => j.node === node)
   }
 
+  /** Whether the run under way for `node` was called off, which takes a moment to end. */
+  stopping(node: string): boolean {
+    return !!this.#runningOf(node)?.abort.signal.aborted
+  }
+
   /** Waits for the runs under way to end, however each ends; the runs still queued are not waited for. */
   async settled(): Promise<void> {
     await Promise.all(this.#running.flatMap((r) => r.ended ?? []))

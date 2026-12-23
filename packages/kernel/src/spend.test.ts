@@ -472,6 +472,25 @@ describe('SpendGate', () => {
     expect(queued).toEqual(['a'])
   })
 
+  it('counts a run that ends while another is weighed once', async () => {
+    const charged: Record<string, Cost[]> = {}
+    const { session, queued, entries } = project(['b'], 0, [], charged)
+    const ending: Spending = {
+      ...session,
+      estimate: async (node, ...rest) => {
+        const cost = await session.estimate(node, ...rest)
+        if (node === 'b') {
+          queued.splice(0)
+          entries.push({ kind: 'run', cost } as LedgerEntry)
+        }
+        return cost
+      },
+    }
+    const { spend, asked } = gate(ending, 1.5, 'decline')
+    await expect(spend.run(user(['a']))).rejects.toMatchObject({ code: 'refused' })
+    expect(asked[0]?.details).toMatchObject([{ total: [yuan(2)] }])
+  })
+
   it('counts a run approved while a run weighed meanwhile is checking what is under way', async () => {
     const { session, queued } = project(['b'])
     let answer = (_: AskAnswer) => {}

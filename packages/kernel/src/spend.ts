@@ -470,8 +470,9 @@ export class SpendGate {
       return { ask: null, adds, each, more: [], jobs, waiting }
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
     // approved but not added yet, or waiting on the person, and what a request whose end is not known may cost, such as
-    // one called off that its platform never said it cancelled. All are read in one step, before the estimates are awaited:
-    // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
+    // one called off that its platform never said it cancelled. All are read in one step with what is spent, before the
+    // estimates are awaited: a question answered meanwhile moves its cost from held to under way, and a run that ends
+    // moves its own to what is spent, so read apart they would be in neither or in both.
     // On a server, another person's runs and holds weigh on their budget, not this one's.
     const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
     // A task on Google Colab has no price, while its picture's own recipe, which the estimates below are of, may have one.
@@ -482,6 +483,9 @@ export class SpendGate {
     const open = session.openCosts().filter((o) => theirs(o.origin?.account))
     const unsettled = open.flatMap((o) => o.cost ?? [])
     const unknown = open.filter((o) => !o.cost)
+    const spent = this.spent(account)
+    const rest = allowance && left(allowance)
+    const charged = goingNow.map((node) => session.charged(node))
     // Each run is weighed as the kind it is now: a generation that has stored its pictures and gone on to its edit steps
     // has only the steps still out of date to come, its pictures and the steps stored being spent already.
     const going =
@@ -490,10 +494,8 @@ export class SpendGate {
         : []
     // What a run has made is in the ledger already, which `spent` reads. A generation's estimate still holds it, so only
     // the rest is to come; a run of steps is estimated at the steps not stored yet, which is the rest.
-    const toCome = (i: number): Cost[] =>
-      goingRuns[i]?.kind === 'steps' ? (going[i] ?? []) : unpaid(going[i] ?? [], session.charged(goingNow[i] ?? ''))
+    const toCome = (i: number): Cost[] => (goingRuns[i]?.kind === 'steps' ? (going[i] ?? []) : unpaid(going[i] ?? [], charged[i] ?? []))
     const under = [...goingNow.flatMap((_, i) => toCome(i)), ...held.flatMap((h) => h.cost)]
-    const spent = this.spent(account)
     const past = budget && pastBudget(budget, [...spent, ...under, ...unsettled], adds)
     // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
     // so far is in the ledger, which `used` reads, so only the rest of their estimates is added to it.
@@ -504,7 +506,7 @@ export class SpendGate {
     ]
     // Whether an amount holds cannot be told while part of what counts against it has no price, so the person says.
     const doubt = !past && adds.length > 0 && budget && unknown.length > 0
-    const allowed = allowance && within(left(allowance), [...mine, ...adds])
+    const allowed = rest && within(rest, [...mine, ...adds])
     const unsure = allowed && unknown.some((o) => o.origin?.actor === request.actor)
     const may = !past && !doubt && (user || !adds.length || (allowed && !unsure))
     if (may && !others.length) return { ask: null, adds, each, more, jobs, waiting }

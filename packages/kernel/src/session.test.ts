@@ -1430,6 +1430,130 @@ describe('Session', () => {
     expect(runs()).toEqual([expect.objectContaining({ node: id, state: 'failed', interrupted: true })])
   })
 
+  const step = (kind: string) => [{ id: 's', on: true, kind, version: 1, settings: {} }]
+  it.each<[string, number, (session: Session, id: string, fail: () => void) => void]>([
+    ['is on order', 1, () => undefined],
+    ['was called off, with no answer from its platform yet,', 1, (session, id) => session.runs.cancel(id)],
+    ['was called off, with its run yet to end,', 1, (session, id, fail) => (session.runs.cancel(id), fail())],
+    ['was lost, with its run yet to end,', 1, (_session, _id, fail) => fail()],
+    [
+      'was called off and dismissed, with its run yet to end,',
+      0,
+      (session, id, fail) => {
+        session.runs.cancel(id)
+        fail()
+        session.dismissRequest(OWNER, session.openRequests(OWNER)[0]!.id)
+      },
+    ],
+  ])('a picture that %s counts %i times towards the budget', async (_, times, then) => {
+    const [sent, ended] = [Promise.withResolvers<() => void>(), Promise.withResolvers<void>()]
+    const slow: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: async (_job, { paid }) => {
+          const call = paid!(0, { backend: 'acme', plugin: 'acme.cloud', platform: 'ACME' }, { seed: 1 } as GenerateRequest)
+          await call.sending(yuan(0.25))
+          call.submitted({ job: 1 })
+          sent.resolve(() => call.failed(new Error('断开'), new Error('断开')))
+          // As while the folder of the request is removed.
+          await ended.promise
+          throw new Error('断开')
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, slow)
+    const [id, other] = [create(params({ model: 'cloud', count: 1 })), create(params({ model: 'cloud', count: 1 }))]
+    const ask = vi.fn(async (_request: AskRequest) => ({ action: 'decline' }) as const)
+    const spend = new SpendGate({ session: () => session, budget: () => yuan(0.01), ask, warn: () => {} })
+    session.runs.start([id])
+    then(session, id, await sent.promise)
+    await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [other] })).rejects.toThrow('未生成')
+    expect(ask.mock.calls[0]?.[0].details).toMatchObject([{ total: [yuan(0.25 * times + 0.25)] }])
+    ended.resolve()
+    await idle()
+  })
+
+  it.each([
+    ['a paid request', true],
+    ['its engine, with no request', false],
+  ])('an edit step costs nothing more from the moment what %s cost is spent, before its picture is stored', async (_, requests) => {
+    const steps: SessionBackends['steps'] = {
+      ...stepsOf(),
+      run: async (job, hooks) => {
+        const [step] = job.steps
+        const file = join(dir, 'edited.png')
+        await writeFile(file, picture())
+        const size = { width: 96, height: 64 }
+        const pay = hooks.pay(step!)
+        if (requests) {
+          const to = { backend: 'acme', plugin: 'acme.cloud', platform: 'ACME' }
+          const call = await pay(to, { seed: 1 } as GenerateRequest, async () => undefined)
+          if ('made' in call) throw new Error('nothing was made before')
+          await call.sending(yuan(0.5))
+          await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', ...size }], cost: yuan(0.5) })
+        }
+        await hooks.store(step!, { outputs: [{ path: file, kind: 'image', ...size }] }, job.input.asset, [yuan(0.5)])
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const id = create(params({ count: 1 }))
+    session.generate([id])
+    await idle()
+    session.execute({ command: 'node.setParams', args: { id, params: { steps: step(PAID) } } }, undefined)
+    const left: Promise<Cost[]>[] = [session.estimate(id, 'steps', undefined)]
+    session.ledger.listen(({ cost }) => cost.length && left.push(session.estimate(id, 'steps', undefined)))
+    session.runSteps(id)
+    await idle()
+    expect(await Promise.all(left)).toEqual([[yuan(0.5)], []])
+  })
+
+  it('what an edit step ordered in a run that lost it counts once while the step runs again and fetches it', async () => {
+    const seen: number[] = []
+    const count = async () => {
+      const amounts = [
+        session.ledger.total(),
+        session.openCosts().flatMap((o) => o.cost ?? []),
+        await session.estimate(id, 'steps', undefined),
+      ]
+      seen.push(amounts.flat().reduce((sum, c) => sum + c.amount, 0))
+    }
+    const steps: SessionBackends['steps'] = {
+      ...stepsOf(),
+      run: async (job, hooks) => {
+        const [step] = job.steps
+        const file = join(dir, 'edited.png')
+        await writeFile(file, picture())
+        const size = { width: 96, height: 64 }
+        const pay = hooks.pay(step!)
+        await count()
+        const to = { backend: 'acme', plugin: 'acme.cloud', platform: 'ACME' }
+        const call = await pay(to, { seed: 1 } as GenerateRequest, async () => undefined)
+        if ('made' in call) throw new Error('nothing was made before')
+        const again = call.state !== undefined
+        if (!again) await call.sending(yuan(0.5))
+        call.submitted({ job: 1 })
+        await count()
+        if (!again) throw call.failed(new Error('断开'), new Error('断开'))
+        await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', ...size }], cost: yuan(0.5) })
+        await count()
+        await hooks.store(step!, { outputs: [{ path: file, kind: 'image', ...size }] }, job.input.asset, [yuan(0.5)])
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const id = create(params({ count: 1 }))
+    session.generate([id])
+    await idle()
+    // The second is still to run at the end, and what the first was charged is never taken off its price.
+    const both = ['s', 't'].flatMap((of) => step(PAID).map((one) => ({ ...one, id: of })))
+    session.execute({ command: 'node.setParams', args: { id, params: { steps: both } } }, undefined)
+    for (const _ of ['lost', 'fetched']) {
+      session.runSteps(id)
+      await idle()
+      await count()
+    }
+    expect(seen).toEqual(Array(7).fill(1))
+  })
+
   /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */
   async function heldAfterRestart(accountNeeded = false, origin?: { actor: 'user:b'; account: 'b' }, using = backends) {
     const opened = await open()
@@ -1469,7 +1593,6 @@ describe('Session', () => {
     })
   })
 
-  const step = (kind: string) => [{ id: 's', on: true, kind, version: 1, settings: {} }]
   it.each<[string, number, Step[], object[], number]>([
     ['its other pictures wait', 3, [], [{ kind: 'generate', partial: { made: 1, of: 3 } }], 0],
     ['its edit step, which an engine draws, waits', 1, step('test.steps:draw'), [{ kind: 'steps' }], 0],
