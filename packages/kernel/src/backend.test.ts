@@ -2385,6 +2385,48 @@ describe('Backends', () => {
           expect(seen).toEqual([plain])
         },
       )
+
+      it.each(
+        ['redraw', 'instruct'].flatMap((how) =>
+          [
+            ['black', [0, 0, 0]],
+            ['a dark ground', [40, 60, 50]],
+            ['white', [255, 255, 255]],
+          ].map(([what, under]) => [how, what, under] as const),
+        ),
+      )('comes back from a masked %s in the colour the model drew, with %s under what is see-through', async (how, _, under) => {
+        const [side, grey, green] = [256, [128, 128, 128, 255], [20, 200, 20, 255]]
+        const pixels = (at: (x: number, y: number) => number[]): Bitmap => ({
+          ...square(side),
+          data: Uint8Array.from(Array.from({ length: side * side }, (_v, i) => at(i % side, Math.floor(i / side))).flat()),
+        })
+        const within = (x: number, y: number) => x >= 64 && x < 192 && y >= 64 && y < 128
+        // A grey subject, its upper half painted over with the mask, on nothing.
+        const input = pixels((x, y) =>
+          within(x, y) ? green : x >= 64 && x < 192 && y >= 64 && y < 192 ? grey : [...(under as number[]), 0],
+        )
+        const mask = pixels((x, y) => (within(x, y) ? [255, 255, 255, 255] : [0, 0, 0, 255]))
+        /** Makes what is green red and leaves the rest as it was given: the best a model can do. */
+        const generate = async (_backend: string, r: GenerateRequest) => {
+          const seen = await codec.read(r.init?.path ?? r.references![0]!)
+          for (let i = 0; i < seen.data.length; i += 4) {
+            if (seen.data[i + 1]! - seen.data[i]! > 90) seen.data.set([200, 40, 40], i)
+            seen.data[i + 3] = 255
+          }
+          const file = join(r.dir, 'picture.png')
+          await writeFile(file, await codec.encode(seen))
+          return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: seen.width, height: seen.height }] }
+        }
+        const backends = editing({ generate }, ['image-to-image', 'inpaint', 'instruct-edit'], {}, [], true)
+        const spec = { input, mask, prompt: '改成红色', strength: 1, seed: 7 }
+        const [made] =
+          how === 'redraw'
+            ? await backends.redraw(m, OWNER_ACCOUNT, undefined, spec, codec, hooks.signal, () => {})
+            : await backends.instruct(m, OWNER_ACCOUNT, 'm', {}, spec, codec, hooks.signal, () => {})
+        const colours = [72, 96, 120].map((y) => [...made!.bitmap.data.subarray((y * side + 128) * 4, (y * side + 128) * 4 + 4)])
+        const off = colours.flatMap((c) => c.map((v, i) => Math.abs(v - [200, 40, 40, 255][i]!)))
+        expect(Math.max(...off)).toBeLessThanOrEqual(2)
+      })
     })
 
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {

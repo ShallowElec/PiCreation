@@ -65,7 +65,9 @@ export function blend(kept: Bitmap, drawn: Bitmap, mask: Bitmap): Bitmap {
  * `drawn` with its tone moved onto `kept`'s. A redraw comes back a few levels lighter or darker than the picture even
  * where the mask kept it (the VAE's round trip), and what it draws new follows that tone, so blending it into the exact
  * picture leaves a step at the seam that a feather cannot hide. The offset is measured on a coarse grid where the mask
- * keeps the picture, spread smoothly over the cells it redraws, and added to all of the redraw.
+ * keeps the picture, spread smoothly over the cells it redraws, and added to all of the redraw. A kept pixel counts by
+ * how much of it shows: an engine that reads colours alone was given white where the picture is see-through, not the
+ * colours its file has there.
  */
 export function matchTone(kept: Bitmap, drawn: Bitmap, mask: Bitmap): Bitmap {
   const { width: w, height: h } = kept
@@ -78,7 +80,7 @@ export function matchTone(kept: Bitmap, drawn: Bitmap, mask: Bitmap): Bitmap {
     for (let x = 0; x < w; x++) {
       const i = (y * w + x) * 4
       const g = Math.floor(y / cell) * gw + Math.floor(x / cell)
-      const k = 1 - (mask.data[i] ?? 0) / 255
+      const k = ((1 - (mask.data[i] ?? 0) / 255) * (kept.data[i + 3] ?? 0)) / 255
       area[g] = (area[g] ?? 0) + 1
       weight[g] = (weight[g] ?? 0) + k
       for (let c = 0; c < 3; c++) sum[g * 3 + c] = (sum[g * 3 + c] ?? 0) + k * ((kept.data[i + c] ?? 0) - (drawn.data[i + c] ?? 0))
