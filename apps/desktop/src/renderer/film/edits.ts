@@ -201,8 +201,11 @@ function gather(edits: Edit[]): boolean {
     for (const one of later) {
       for (const [id, write] of one.writes) {
         const had = writes.get(id)
-        if (had) had.mine = place(id, write.base, write.mine, had.mine).shown
-        else writes.set(id, write)
+        if (had) {
+          // It was made of what others wrote since, which would else count as one's own.
+          had.base = place(id, write.was, write.base, had.base).shown
+          had.mine = place(id, write.base, write.mine, had.mine).shown
+        } else writes.set(id, write)
       }
       edit.due = Math.max(edit.due, one.due)
       edits.splice(edits.indexOf(one), 1)

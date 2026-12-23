@@ -325,6 +325,28 @@ it('shows in the question what one types into the words it is about, and takes n
   expect([page.words()[1], page.read().status]).toEqual(['灯亮着，远处有钟声，船来了', 'saved'])
 })
 
+it('asks about a shot too while a question about the script it is stored with is open', async () => {
+  const page = open()
+  page.others(written('钟响了。'))
+  page.others(pictured('s1', '灯灭了，船来了。'))
+  page.disconnect()
+  await page.edit(written('钟鸣了。'))
+  page.others(written('钟停了。'))
+  page.connect()
+  await page.pass()
+  const release = page.hold()
+  await page.edit(pictured('s1', '灯亮了，船来了。'))
+  await page.pass(400)
+  page.others(pictured('s1', '风起了，船来了。'))
+  await page.edit(pictured('s1', '灯亮着了，船来了。'))
+  await release()
+  await page.pass(3000)
+  expect([page.read().asked.map(({ clash }) => clash.theirs), storyIn(page.stored()).shots[0]!.action]).toEqual([
+    ['钟停了。', '风起了，船来了。'],
+    '风起了，船来了。',
+  ])
+})
+
 it('leaves the question about a cut open as one about the script is answered', async () => {
   const clip = { source, inFrame: 0, frames: 30, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 } as const
   const edited = (words: string, id: string, start: number) => (film: Film) =>
