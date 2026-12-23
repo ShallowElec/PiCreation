@@ -1130,7 +1130,7 @@ export class Backends {
         !!this.#credentialsOf(
           this.#declared.find((d) => d.id === id),
           account,
-        ).missing,
+        ).missing || this.#catalogs.get(id)?.models.find((m) => m.id === now)?.unfit !== undefined,
     )
   }
 
@@ -1178,13 +1178,14 @@ export class Backends {
           }
         })
     })
-    // A model several backends offer is listed for each, the one it runs on first, so what is looked up by its id alone,
-    // such as the LoRAs it can take, is that backend's. Models keep the order they are first listed in.
+    // A model several backends offer is listed for each, the one it runs on first, then those that can run it, so what is
+    // looked up by its id alone, such as what it can do and the LoRAs it can take, is that backend's. Models keep the
+    // order they are first listed in.
     const first = new Map<string, number>()
     models.forEach((m, i) => first.set(m.id, first.get(m.id) ?? i))
     const ordered = models
       .map((m, i) => ({ m, i, at: first.get(m.id) ?? i, elsewhere: this.#placeOf(m.id, account) === m.backend ? 0 : 1 }))
-      .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || a.i - b.i)
+      .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || Number(!!a.m.unfit) - Number(!!b.m.unfit) || a.i - b.i)
       .map(({ m }) => m)
     return {
       models: ordered,
@@ -1989,8 +1990,10 @@ export class Backends {
     const current = this.currentRecipe(recipe)
     const info = this.info(account)
     // The worker would refuse it as well, but only once it is queued, and in the same words.
-    const approval = info.models.find((m) => m.id === current.model && m.backend === place)?.approval
-    if (approval) return notApproved(approval)
+    const offered = info.models.find((m) => m.id === current.model && m.backend === place)
+    if (offered?.approval) return notApproved(offered.approval)
+    // What it lacks besides would not make it run.
+    if (offered?.unfit !== undefined) return offered.unfit
     // How the picture was made is the page's to show; a run asks only for the files its recipe names, never a plugin.
     const ready = readiness(current, info, this.#files, [])
     const needs = ready && 'needs' in ready ? ready.needs.filter((n) => n.kind !== 'plugin') : []

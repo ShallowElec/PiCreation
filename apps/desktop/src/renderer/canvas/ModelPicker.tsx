@@ -82,6 +82,7 @@ const FIX: Record<Blocker['state'], PlaceBlocker['fix']> = {
   elsewhere: 'choose',
   pending: 'wait',
   denied: 'swap',
+  unsupported: 'model',
 }
 
 /** Why `model` cannot run on `backend` now (`standing`'s `placeBlocker`), as a run button and its tip say it; null when it can. */

@@ -20,7 +20,7 @@ import { createPortal } from 'react-dom'
 import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
-import { money } from '@picreation/kernel/shared/image'
+import { canMake, money } from '@picreation/kernel/shared/image'
 import {
   againFrom,
   LIBRARY_FAMILIES,
@@ -128,6 +128,7 @@ const BLOCKED_TONES: Record<Extract<Standing, keyof typeof BLOCKED>, Tone> = {
   key: 'neutral',
   invalidKey: 'neutral',
   disconnected: 'warn',
+  unsupported: 'neutral',
 }
 type Blocked = keyof typeof BLOCKED_TONES
 const isBlocked = (state: Standing): state is Blocked => state in BLOCKED_TONES
@@ -185,6 +186,7 @@ const SHOWN_STATES: Standing[] = [
   'key',
   'invalidKey',
   'disconnected',
+  'unsupported',
 ]
 
 const PARTS = { vae: 'VAE', 'text-encoder': '文本编码器' }
@@ -278,11 +280,15 @@ const sizeOrPrice = (m: LibraryModel) => {
 /** The states of a file that is no model yet, or no more. */
 const NOT_READY = new Set<ModelState>(['downloading', 'incomplete', 'unrecognised'])
 
-/** What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, or a file not ready. */
+/**
+ * What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, a file not ready, or a model
+ * that makes no picture or video by itself, as one that only edits, which would draft with another model.
+ */
 export function draggedOf(m: LibraryModel, info: BackendInfo): DraggedModel | null {
   const kind = m.kind === 'video' ? 'model' : m.kind
   if ((kind !== 'model' && kind !== 'lora' && kind !== 'vae') || NOT_READY.has(m.state)) return null
   const runs = info.models.find((c) => c.id === m.id)
+  if (runs && kind === 'model' && !canMake(info, m.id, 'image') && !canMake(info, m.id, 'video')) return null
   const sha256 = m.entry?.sha256
   return {
     ref: { kind, name: m.name, ...(sha256 ? { sha256 } : {}), ...(m.architecture ? { family: m.architecture } : {}) },
@@ -443,9 +449,10 @@ const fetchable = (model: LibraryModel) => model.missing?.[0]?.offers[0] !== und
 
 /**
  * Whether the model's one action is the part it lacks: not while no engine here runs it, as the engine comes first and
- * the part does nothing without one.
+ * the part does nothing without one, nor where the model does not run here at all.
  */
-const filling = (model: LibraryModel, standing: ModelStanding) => model.missing?.[0] !== undefined && standing.state !== 'uninstalled'
+const filling = (model: LibraryModel, { state }: ModelStanding) =>
+  model.missing?.[0] !== undefined && state !== 'uninstalled' && state !== 'unsupported'
 
 /** For a model that lacks a part: the one download that fetches it, or, where none is known, what it lacks. */
 function Fill({ model }: { model: LibraryModel }) {
@@ -1882,13 +1889,13 @@ export function Offered({ store }: { store: Store }) {
 function NewPicture({ store, model, standing }: { store: Store; model: LibraryModel; standing: ModelStanding }) {
   const backend = useStore(store, (s) => s.backend)
   const dragged = draggedOf(model, backend)
-  if (!dragged) return null
-  if (isBlocked(standing.state))
+  if (isBlocked(standing.state) && (dragged || standing.state === 'unsupported'))
     return (
       <Unavailable look="pill primary" reason={standing.state} {...(standing.why ? { why: standing.why } : {})}>
         新建图片
       </Unavailable>
     )
+  if (!dragged) return null
   return (
     <button className="pill primary" onClick={() => store.set({ place: CANVAS, draftModel: dragged })}>
       新建图片

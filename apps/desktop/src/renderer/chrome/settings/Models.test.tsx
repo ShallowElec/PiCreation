@@ -492,6 +492,14 @@ it.each([
   expect(act.modelRecipe(storeWith(INFO), dragged!)).toMatchObject(drafted)
 })
 
+it.each([
+  ['only edits', { capabilities: ['instruct-edit'] }],
+  ['cannot run here', { capabilities: [], unfit: '该模型需要 8 GB 显存' }],
+])('a model that %s is not dragged onto the canvas, where another would make the picture', (_, patch) => {
+  const info = { ...INFO, models: INFO.models.map((m) => ({ ...m, ...patch })) } as BackendInfo
+  expect(draggedOf(model({ id: 'sha256:flux' }), info)).toBeNull()
+})
+
 /** A backend `id` whose library has its engine build and one model file, `model`, to download. */
 const backend = (id: string, model: string) => {
   const library: LibraryState = {
@@ -985,6 +993,12 @@ it.each([
     model({ id: 'cloud:flux', source: 'cloud', locations: [], size: 0, runsOn: ['bfl'] }),
     platform('bfl', 'offline'),
     '未连接：上次检查连不上「Black Forest Labs」',
+  ],
+  [
+    'a model unfit for this machine, whatever part it lacks besides',
+    model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'], capabilities: [], unfit: '该模型需要 8 GB 显存' }),
+    engine('sdcpp', SDCPP, 'ready'),
+    '不支持：该模型需要 8 GB 显存',
   ],
 ] as [string, LibraryModel, BackendSummary, string][])('the details of %s grey 新建图片 in place', async (_, picked, backend, tip) => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [picked], total: 1 })

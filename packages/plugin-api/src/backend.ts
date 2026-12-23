@@ -178,6 +178,13 @@ export interface ModelChoice extends Choice {
    * refused, so a model that lists `lacking` words `note` that way, or leaves it out for the app's own words.
    */
   lacking?: string[]
+  /**
+   * Why this backend cannot run it here, whatever is downloaded, in one clause for the user such as 该模型需要 8 GB 显存 or
+   * a variant its engine does not know: the app shows it as 不支持 on the model and on the cards that use it, and refuses a
+   * run with it. Its `capabilities` are then none, so nothing picks it by itself, and another backend that offers it
+   * without this comes first.
+   */
+  unfit?: string
 }
 
 /**

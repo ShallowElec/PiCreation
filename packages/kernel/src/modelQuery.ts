@@ -63,6 +63,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
     return {
       runsOn: unique([...models.map((m) => m.backend), ...withAddOns.map((b) => b.id)]),
       capabilities: unique(models.flatMap((m) => m.capabilities)),
+      ...(models[0]?.unfit !== undefined && models.every((m) => m.unfit !== undefined) ? { unfit: models[0].unfit } : {}),
     }
   }
   // Which family a text encoder or a VAE is for cannot be told from its tensors, so one of the kind counts unless it

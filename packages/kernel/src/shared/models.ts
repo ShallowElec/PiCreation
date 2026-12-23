@@ -491,6 +491,8 @@ export interface LibraryModel {
   runsOn: string[]
   /** What those backends can run it for. */
   capabilities: Capability[]
+  /** Why none of them can run it here (`ModelChoice.unfit`), as the first says it. */
+  unfit?: string
   /** A platform's model: each platform that offers it, with what a run costs and about how many seconds it takes there. */
   platforms?: { backend: string; prices?: Price[]; seconds?: number }[]
   missing?: MissingPart[]

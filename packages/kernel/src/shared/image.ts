@@ -912,21 +912,22 @@ export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.
 /**
  * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or
  * not it can run the model now, since a run never moves elsewhere behind their back; else the only one that offers it,
- * not counting a platform `keyless` for the person while another offers it too, unless that one is `billed` by the
- * time, which only the person sends runs to. Undefined when the person picks first: several offer it and none was
- * chosen, or only a billed one does; or when none does.
+ * not counting one `useless` to the person while another offers it too, a platform without their key or a machine the
+ * model does not fit (`ModelChoice.unfit`), unless that one is `billed` by the time, which only the person sends runs to.
+ * Undefined when the person picks first: several offer it and none was chosen, or only a billed one does; or when none
+ * does.
  */
 export function resolvePlace(
   places: readonly string[],
   chosen: string | undefined,
   billed: (backend: string) => boolean,
-  keyless: (backend: string) => boolean,
+  useless: (backend: string) => boolean,
 ): string | undefined {
   if (chosen !== undefined) return chosen
   // A platform without the person's key is no choice to them: a model several platforms offer, such as one of an
   // identity, runs on the one they have a key for, as it did when that one alone offered it.
-  const keyed = places.filter((p) => !keyless(p))
-  const offering = keyed.length ? keyed : places
+  const useful = places.filter((p) => !useless(p))
+  const offering = useful.length ? useful : places
   const [only] = offering
   return offering.length === 1 && only !== undefined && !billed(only) ? only : undefined
 }
@@ -943,7 +944,7 @@ export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'
     placesOf(info, model),
     info.runsOn[model],
     (id) => !!backend(id)?.billed,
-    (id) => !!backend(id)?.missing,
+    (id) => !!backend(id)?.missing || info.models.some((m) => m.id === model && m.backend === id && m.unfit !== undefined),
   )
 }
 

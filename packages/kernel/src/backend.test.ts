@@ -20,7 +20,7 @@ import { codec, pictureSize } from './codec'
 import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
-import { levelOf, placesOf, type Input, type Recipe } from './shared/image'
+import { levelOf, placeOf, placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
 import {
   Backends,
@@ -1855,6 +1855,17 @@ describe('Backends', () => {
       const named = backends.named(recipe, undefined)
       backends.catalog('cloud', offers([then], { cloud: true }))
       await expect(backends.task(call({ named }), '/nowhere', new AbortController().signal, () => {})).rejects.toThrow(outcome)
+    })
+
+    const unfit = '该模型需要 8 GB 显存'
+    it('a run of a model unfit for this machine is refused in its backend’s words', () => {
+      const backends = tasks({ active: [{ ...r, capabilities: [], unfit, lacking: ['VAE'] }], local: [], cloud: [] }, {})
+      expect(backends.blocked({ ...recipe, model: 'r' }, undefined)).toBe(unfit)
+    })
+
+    it('a model unfit on one backend runs on the other that offers it, without a choice, and is listed as that one offers it', () => {
+      const info = tasks({ active: [{ ...r, capabilities: [], unfit }], local: [r], cloud: [] }, {}).info(OWNER)
+      expect([placeOf(info, 'r'), info.models[0]]).toEqual(['local', expect.objectContaining({ backend: 'local' })])
     })
 
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
