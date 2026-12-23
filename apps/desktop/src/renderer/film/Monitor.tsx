@@ -1,13 +1,13 @@
 /** The programme monitor renders project assets at the same cut frame model used by the editor and exporter. */
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { audible, type Cut } from '@picreation/kernel/shared/timeline'
+import { audible, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
 import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSourceTime } from './playback'
 import { MonitorAudio } from './monitorAudio'
 import './monitor.css'
 
 export interface MonitorProps {
-  cut: Cut
+  cut: PlayedCut
   frame: number
   playing: boolean
   onSeek(frame: number): void
@@ -138,6 +138,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
           running.current.delete(media)
           continue
         }
+        media.playbackRate = entry.sound.speed
         audio.current.set(media, entry.volume, run)
         media.muted = false
         align(media, soundSourceTime(entry.sound, at, cut.fps))

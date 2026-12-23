@@ -52,7 +52,9 @@ export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
       setPrepared(next)
       setChoice(cut.captions.length ? null : 'append')
       setError('')
-      setNotice(`${next.format.toUpperCase()} · ${next.captions.length} 条${next.rounded ? ` · ${next.rounded} 条已对齐` : ''}`)
+      setNotice(
+        `${next.format.toUpperCase()} · ${next.captions.length} 条${next.rounded ? ` · ${next.rounded} 条已对齐` : ''}${next.skipped ? ` · 跳过 ${next.skipped} 条` : ''}`,
+      )
     } catch (reason) {
       setPrepared(null)
       setChoice(null)

@@ -1,24 +1,16 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Cut, FilmClip, SoundClip } from '@picreation/kernel/shared/timeline'
+import { laidOut, type Cut, type DrawnSound, type FilmClip } from '@picreation/kernel/shared/timeline'
 import { reviewFrame, type Episode, type Review } from '@picreation/kernel/shared/film'
 import { randomId } from '../bridge'
 import { SidePanel } from '../chrome/SidePanel'
 import { useForms, useUnsent } from '../panels'
 import type { Store } from '../store'
 import { timecode } from './assemble'
+import { soundName } from './clipProperties'
 import './versions.css'
 
 type Difference = { kind: '剪辑' | '画面' | '声音' | '字幕'; frame: number; text: string }
 type ReviewScope = 'current' | 'all'
-
-const clipStarts = (cut: Cut) => {
-  let start = 0
-  return cut.clips.map((clip) => {
-    const value = start
-    if (!clip.excluded) start += clip.frames
-    return value
-  })
-}
 
 type Change = { kind: Difference['kind']; text: string }
 
@@ -40,9 +32,11 @@ const clipChanges = (left: FilmClip, right: FilmClip): Change[] => [
     : []),
 ]
 
-const soundChanges = (left: SoundClip, right: SoundClip) => [
-  ...(left.source.asset !== right.source.asset ? ['素材不同'] : []),
-  ...(left.start !== right.start || left.inFrame !== right.inFrame || left.frames !== right.frames ? ['时间不同'] : []),
+const soundChanges = (left: DrawnSound, right: DrawnSound) => [
+  ...(left.source?.asset !== right.source?.asset ? ['素材不同'] : []),
+  ...(left.start !== right.start || left.inFrame !== right.inFrame || left.frames !== right.frames || left.speed !== right.speed
+    ? ['时间不同']
+    : []),
   ...(left.track !== right.track || left.volume !== right.volume || left.fadeIn !== right.fadeIn || left.fadeOut !== right.fadeOut
     ? ['混音不同']
     : []),
@@ -57,7 +51,8 @@ export function compareCuts(left: Cut, right: Cut): Difference[] {
   if (left.fps !== right.fps) differences.push({ kind: '剪辑', frame: 0, text: '帧率不同' })
   if (left.captionSize !== right.captionSize) differences.push({ kind: '字幕', frame: 0, text: '字幕样式不同' })
   if (!sameItems(left.muted, right.muted)) differences.push({ kind: '声音', frame: 0, text: '静音不同' })
-  const starts = clipStarts(left)
+  const [mine, theirs] = [laidOut(left), laidOut(right)]
+  const starts = [...mine.clips.values()].map((clip) => clip.start)
   const max = Math.max(left.clips.length, right.clips.length)
   for (let index = 0; index < max; index++) {
     const a = left.clips[index],
@@ -66,21 +61,20 @@ export function compareCuts(left: Cut, right: Cut): Difference[] {
     if (!a || !b) differences.push({ kind: '剪辑', frame, text: a ? 'A 多出镜头' : 'B 多出镜头' })
     else for (const change of clipChanges(a, b)) differences.push({ kind: change.kind, frame, text: `${a.name}：${change.text}` })
   }
-  const sounds = new Map(right.sounds.map((item) => [item.id, item]))
-  for (const sound of left.sounds) {
-    const match = sounds.get(sound.id)
-    if (!match) differences.push({ kind: '声音', frame: sound.start, text: `${sound.source.name}：B 缺少声音` })
+  const { sounds, captions } = theirs
+  for (const { drawn: sound } of mine.sounds.values()) {
+    const match = sounds.get(sound.id)?.drawn
+    if (!match) differences.push({ kind: '声音', frame: sound.start, text: `${soundName(sound)}：B 缺少声音` })
     else {
       for (const change of soundChanges(sound, match))
-        differences.push({ kind: '声音', frame: sound.start, text: `${sound.source.name}：${change}` })
+        differences.push({ kind: '声音', frame: sound.start, text: `${soundName(sound)}：${change}` })
       sounds.delete(sound.id)
     }
   }
-  for (const sound of sounds.values())
-    differences.push({ kind: '声音', frame: atRate(sound.start, right.fps, left.fps), text: `${sound.source.name}：B 新增声音` })
-  const captions = new Map(right.captions.map((item) => [item.id, item]))
-  for (const caption of left.captions) {
-    const match = captions.get(caption.id)
+  for (const { drawn: sound } of sounds.values())
+    differences.push({ kind: '声音', frame: atRate(sound.start, right.fps, left.fps), text: `${soundName(sound)}：B 新增声音` })
+  for (const { drawn: caption } of mine.captions.values()) {
+    const match = captions.get(caption.id)?.drawn
     if (!match || match.start !== caption.start || match.frames !== caption.frames || match.text !== caption.text)
       differences.push({
         kind: '字幕',
@@ -89,7 +83,7 @@ export function compareCuts(left: Cut, right: Cut): Difference[] {
       })
     captions.delete(caption.id)
   }
-  for (const caption of captions.values())
+  for (const { drawn: caption } of captions.values())
     differences.push({ kind: '字幕', frame: atRate(caption.start, right.fps, left.fps), text: `${caption.text || '字幕'}：B 新增字幕` })
   return differences.sort((a, b) => a.frame - b.frame)
 }

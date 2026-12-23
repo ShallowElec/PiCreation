@@ -99,7 +99,7 @@
   border-color: var(--sr-star, #e6bd67);
 }
 
-.film-inspector-field > input:disabled,
+.film-inspector-field > input:is(:disabled, [aria-disabled='true']),
 .film-inspector-field > select:disabled,
 .film-inspector-section > textarea[readonly] {
   opacity: 0.5;

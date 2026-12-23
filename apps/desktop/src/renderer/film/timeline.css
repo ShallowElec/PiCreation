@@ -269,6 +269,11 @@
   align-items: center;
   font-size: 11px;
 }
+.film-sound-review {
+  flex: none;
+  margin-left: 6px;
+  color: var(--sr-star, #e6bd67);
+}
 .film-wave {
   display: flex;
   align-items: center;

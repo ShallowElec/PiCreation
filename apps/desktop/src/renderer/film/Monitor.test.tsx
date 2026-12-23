@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { StrictMode } from 'react'
-import type { Cut } from '@picreation/kernel/shared/timeline'
+import { playedCut, type Cut, type FilmClip } from '@picreation/kernel/shared/timeline'
 import { mount } from '../fakeDom'
 import { Monitor } from './Monitor'
 
@@ -10,7 +10,7 @@ vi.hoisted(() => {
 })
 
 const asset = (letter: string, extension: string) => `${letter.repeat(64)}.${extension}`
-const cut = (): Cut => ({
+const stored = (): Cut => ({
   id: 'cut',
   name: '剪辑',
   fps: 24,
@@ -49,6 +49,12 @@ const cut = (): Cut => ({
   solo: [],
   sync: [],
 })
+const cut = () => playedCut(stored())
+/** The cut with its clip once for each of `changes`. */
+const cutOf = (...changes: Partial<FilmClip>[]) => {
+  const { clips, ...rest } = stored()
+  return playedCut({ ...rest, clips: changes.map((change) => ({ ...clips[0]!, ...change })) })
+}
 
 it('uses project asset URLs for real visual and audio media and places captions in the programme safe area', () => {
   const page = mount(<Monitor cut={cut()} frame={12} playing={false} onSeek={vi.fn()} onPause={vi.fn()} />)
@@ -70,7 +76,7 @@ it('magnifies the chosen crop at its anchor and centres the full source when fit
 })
 
 it('shows a legible animatic card for an unmade shot instead of inventing media', () => {
-  const withoutMedia = { ...cut(), clips: [{ ...cut().clips[0]!, name: '父亲走向码头，海浪盖过录音。', source: undefined }] }
+  const withoutMedia = cutOf({ name: '父亲走向码头，海浪盖过录音。', source: undefined })
   const page = mount(<Monitor cut={withoutMedia} frame={0} playing={false} onSeek={vi.fn()} onPause={vi.fn()} />)
   expect(page.text()).toContain('镜头 01')
   expect(page.text()).toContain('父亲走向码头，海浪盖过录音。')
@@ -80,14 +86,7 @@ it('shows a legible animatic card for an unmade shot instead of inventing media'
 })
 
 it('updates the animatic card as transport moves through unmade shots', () => {
-  const source = cut()
-  const animatic = {
-    ...source,
-    clips: [
-      { ...source.clips[0]!, name: '阿遥转身。', source: undefined },
-      { ...source.clips[0]!, id: 'second', name: '渡轮靠岸。', source: undefined },
-    ],
-  }
+  const animatic = cutOf({ name: '阿遥转身。', source: undefined }, { id: 'second', name: '渡轮靠岸。', source: undefined })
   const props = { cut: animatic, frame: 0, playing: false, onSeek: vi.fn(), onPause: vi.fn() }
   const page = mount(<Monitor {...props} />)
   expect(page.text()).toContain('阿遥转身。')
@@ -120,13 +119,31 @@ it('keeps Web Audio routes mounted across a monitor render', () => {
   expect(gain.disconnect).not.toHaveBeenCalled()
 })
 
+it('plays a sound at its own speed', () => {
+  const node = { connect: vi.fn(), disconnect: vi.fn(), gain: { value: 0 } }
+  const routed = vi.fn((_media: HTMLMediaElement) => node)
+  class Context {
+    state = 'running'
+    createMediaElementSource = routed
+    createGain = () => node
+    close = async () => undefined
+  }
+  vi.stubGlobal('AudioContext', Context)
+  const edit = cut()
+  edit.sounds[0]!.speed = 0.5
+  mount(<Monitor cut={edit} frame={12} playing onSeek={vi.fn()} onPause={vi.fn()} />)
+  expect(routed.mock.calls.map(([media]) => [media.tagName, media.playbackRate])).toEqual([
+    ['VIDEO', 1],
+    ['AUDIO', 0.5],
+  ])
+})
+
 it.each([0, 48])('does not step back from frame %i when playback starts during a paint', (frame) => {
   const firstPaint = performance.now() - 1
   const request = vi.fn<(callback: FrameRequestCallback) => number>(() => 1)
   vi.stubGlobal('requestAnimationFrame', request)
   const onSeek = vi.fn()
-  const edit = cut()
-  edit.clips.push({ ...edit.clips[0]!, id: 'next', source: undefined })
+  const edit = cutOf({}, { id: 'next', source: undefined })
   mount(<Monitor cut={edit} frame={frame} playing onSeek={onSeek} onPause={vi.fn()} />)
   request.mock.calls[0]![0](firstPaint)
   expect(onSeek).toHaveBeenCalledWith(frame)
@@ -136,8 +153,7 @@ it.each([0, 48])('does not step back from frame %i when playback starts during a
 
 it('continues on the next shot when the previous media finishes cancelling its play request', async () => {
   const onPause = vi.fn()
-  const edit = cut()
-  edit.clips.push({ ...edit.clips[0]!, id: 'second', source: undefined })
+  const edit = cutOf({}, { id: 'second', source: undefined })
   const props = { cut: edit, frame: 47, playing: false, onPause, onSeek: vi.fn() }
   const page = mount(<Monitor {...props} />)
   let interrupt!: () => void

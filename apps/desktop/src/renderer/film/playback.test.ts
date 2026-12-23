@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
-import type { Cut } from '@picreation/kernel/shared/timeline'
+import { playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { activeCaptions, activeSounds, activeVisuals, mediaVolume, previewLength, soundSourceTime, visualSourceTime } from './playback'
 
 const asset = (extension: string) => `${'a'.repeat(64)}.${extension}`
-const cut = (): Cut => ({
+const stored = (): Cut => ({
   id: 'cut',
   name: '剪辑',
   fps: 24,
@@ -54,6 +54,7 @@ const cut = (): Cut => ({
   solo: [],
   sync: [],
 })
+const cut = () => playedCut(stored())
 
 it('keeps picture length while dissolving the next clip over the previous clip final frame', () => {
   const timeline = cut()
@@ -80,13 +81,15 @@ it('mixes only audible sounds with fade gain and keeps captions in absolute time
   const timeline = cut()
   expect(activeSounds(timeline, 18)).toEqual([{ sound: timeline.sounds[0], volume: 0.4 }])
   expect(soundSourceTime(timeline.sounds[0]!, 18, 24)).toBe(1.25)
+  expect(soundSourceTime({ ...timeline.sounds[0]!, speed: 2 }, 18, 24)).toBe(1.5)
   expect(activeCaptions(timeline, 24)).toEqual(['潮水正在上涨'])
   expect(activeCaptions({ ...timeline, muted: ['captions'] }, 24)).toEqual([])
   expect(activeCaptions({ ...timeline, solo: ['dialogue'] }, 24)).toEqual(activeCaptions(timeline, 24))
 })
 
 it('keeps cut duration free of excluded clips and clamps browser gain without changing export gain', () => {
-  const timeline = { ...cut(), clips: [...cut().clips, { ...cut().clips[1]!, id: 'excluded', excluded: true, frames: 120 }] }
+  const { clips } = stored()
+  const timeline = playedCut({ ...stored(), clips: [...clips, { ...clips[1]!, id: 'excluded', excluded: true, frames: 120 }] })
   expect(previewLength(timeline)).toBe(84)
   expect(mediaVolume(2.5)).toBe(1)
   expect(mediaVolume(-1)).toBe(0)

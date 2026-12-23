@@ -105,7 +105,7 @@ it('compares real trim, picture, sound and caption changes at their timeline loc
     clips: [{ ...episode.cuts[1]!.clips[0]!, fit: 'contain', panX: 0.2, panY: -0.1, volume: 0.6 }],
     sounds: [
       ...episode.cuts[1]!.sounds,
-      { ...base.sounds[0]!, id: 'b-only-sound', start: 30, source: { ...base.sounds[0]!.source, name: 'B 独有声音' } },
+      { ...base.sounds[0]!, id: 'b-only-sound', start: 30, source: { ...base.sounds[0]!.source!, name: 'B 独有声音' } },
     ],
     captions: [...episode.cuts[1]!.captions, { id: 'b-only-caption', start: 15, frames: 12, text: 'B 独有字幕' }],
   }
@@ -126,6 +126,12 @@ it('compares real trim, picture, sound and caption changes at their timeline loc
       expect.objectContaining({ kind: '字幕', frame: 12, text: expect.stringContaining('B 新增字幕') }),
     ]),
   )
+})
+
+it('compares sounds by their speed too, which is 1 when they have none', () => {
+  const at = (speed: number): Cut => ({ ...base, sounds: [{ ...base.sounds[0]!, speed }] })
+  expect(compareCuts(base, at(1))).toEqual([])
+  expect(compareCuts(base, at(2)).map(({ text }) => text)).toEqual(['父亲录音：时间不同'])
 })
 
 it('keeps the playhead when switching an active version and can locate comparison differences', async () => {

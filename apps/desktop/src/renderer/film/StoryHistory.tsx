@@ -226,7 +226,7 @@ export function StoryHistory({
         by: '导入',
         title: `导入草稿 ${index + 1}`,
         source,
-        shots: readShots(source).map((shot) => newShot(shot)),
+        shots: readShots(source).shots.map((shot) => newShot(shot)),
         notes: '',
       }))
       if (await setSuggestions((list) => [...list, ...next])) {
@@ -249,7 +249,7 @@ export function StoryHistory({
   const parseDraft = () => {
     if (!selected) return
     try {
-      const shots = readShots(selected.source).map((shot) => newShot(shot))
+      const shots = readShots(selected.source).shots.map((shot) => newShot(shot))
       draftShots.drop(...selected.shots.map((shot) => shot.id))
       updateDraft({ shots })
       setPicked(new Set())
