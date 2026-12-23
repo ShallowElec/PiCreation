@@ -208,6 +208,13 @@ function placeTools(id: string, on: Held, mine: Held, theirs: Held, answered: An
   const has = (params: Held, step: Step) => stepsIn(params).some((one) => one.id === step.id)
   const without = (params: Held, step: Step | undefined): Held => step && { ...params, steps: stepsIn(params).filter((s) => s !== step) }
   const [was, my, their] = [on, mine, theirs].map(toolIn)
+  // Pressed to run, a tool is a step by the time the page hears of it: what the person set since is of that step.
+  const ran = my && !has(on, my) && stepsIn(theirs).find((s) => s.id === my.id && s.draft === undefined)
+  if (ran) {
+    const at = stepsIn(mine).indexOf(my)
+    const withRun = (params: Held, step: Step): Held => ({ ...params, steps: stepsIn(without(params, my)).toSpliced(at, 0, step) })
+    return place(id, withRun(on, ran), withRun(mine, { ...ran, version: my.version, settings: my.settings }), theirs, answered, touching)
+  }
   const isNew = (tool: Step | undefined, other: Held): tool is Step => !!tool && !equal(tool, was) && !has(other, tool)
   if (!isNew(my, theirs) || !isNew(their, mine)) {
     const isKept = was && !has(mine, was) && stepsIn(theirs).some((s) => s.id === was.id && !equal(s, was))

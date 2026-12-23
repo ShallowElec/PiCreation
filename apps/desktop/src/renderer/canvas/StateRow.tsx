@@ -473,11 +473,8 @@ function UpdateAll({
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const tip = [blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`, said.tip].filter(Boolean).join('\n') || undefined
   const off = held || stop === 0
-  const update = async () => {
-    // At the price the person pressed: one that comes while their changes are stored was never shown to them.
-    await store.settled()
-    await act.runSteps(store, id, undefined, { shown: price?.places })
-  }
+  // At the price the person pressed: one that comes while their changes are stored was never shown to them.
+  const update = () => act.runSteps(store, id, undefined, { shown: price?.places })
   return (
     <button
       className="states-update"

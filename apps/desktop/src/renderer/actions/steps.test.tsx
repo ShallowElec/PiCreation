@@ -1,4 +1,4 @@
-import { defineCommand, type NodeRecord, type Transaction } from '@picreation/core'
+import { CommandError, defineCommand, type NodeRecord, type Transaction } from '@picreation/core'
 import { IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import { placeAfter, withDrafts, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
@@ -39,7 +39,9 @@ const commands = [
     run: (tx, { id, after, step }) =>
       write(tx, id, (had) => {
         const steps = had.filter((s) => s.draft === undefined)
-        return steps.toSpliced(placeAfter(steps, after), 0, step.on ? step : { ...step, draft: 'owner' })
+        const at = placeAfter(steps, after)
+        if (at < 0) throw new CommandError(`this picture has no step ${after}`)
+        return steps.toSpliced(at, 0, step.on ? step : { ...step, draft: 'owner' })
       }),
   }),
   defineCommand({
@@ -231,6 +233,26 @@ it.each<[string, (page: ReturnType<typeof open>) => void, string[]]>([
   page.connect()
   await page.pass()
   expect([said(page.kept()), page.editor().asked]).toEqual([left, []])
+})
+
+it('keeps the words of a tool as someone deletes the step it stands after while they are on their way', async () => {
+  const page = open(step('s', { text: '日' }))
+  const release = page.hold()
+  page.set('d', { text: '月' }, { taken: { ...taken().taken, after: 's' } })
+  await page.pass()
+  page.others('image.setSteps', { id: 'p', steps: [] })
+  await release()
+  expect([said(page.kept()), page.editor().status, vi.mocked(toast).mock.calls]).toEqual([['d? 月'], 'saved', []])
+})
+
+it('sets what was written in a tool while the press that ran it was on its way of the step it became, and asks nothing', async () => {
+  const page = open()
+  page.disconnect()
+  page.set('d', { text: '月' }, taken())
+  page.otherTool('d', { text: '' }, true)
+  page.connect()
+  await page.pass()
+  expect([said(page.kept()), page.editor().asked]).toEqual([['d 月'], []])
 })
 
 it('asks about words written in a tool while the other window undid what it was set to, and brings it back whole', async () => {

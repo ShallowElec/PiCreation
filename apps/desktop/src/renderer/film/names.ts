@@ -3,6 +3,7 @@ import { equal, isItems, isPlainObject } from '@picreation/core'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { filmId, filmName, filmPlace, filmTypeNames, readFilm } from '@picreation/kernel/shared/film'
 import { RECIPE_TITLES } from '@picreation/kernel/shared/image'
+import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import type { TextMode } from '@picreation/kernel/shared/text'
 import { cardOf, unnamed } from '../actions/cards'
 import { joinName } from '../canvas/wires'
@@ -185,7 +186,8 @@ function cardValue(path: readonly string[], base: unknown, value: unknown, { mod
     const words = Object.entries(value['settings']).find(([key, one]) => WORDS.has(key) && typeof one === 'string' && one.trim())
     if (words) return (words[1] as string).trim()
   }
-  if (typeof value !== 'string') return '已修改'
+  // A mask is known by nothing but its file.
+  if (typeof value !== 'string' || MEDIA_ID.test(value)) return value === null ? '无' : '已修改'
   const names: Record<string, () => string> = {
     model: () => models.find(({ id }) => id === value)?.name ?? value,
     tier: () => tierName(value),

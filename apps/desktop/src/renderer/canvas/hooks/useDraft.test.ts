@@ -307,19 +307,18 @@ it.each<[string, act.Draft['inputs'], boolean]>([
   },
 )
 
-it('a new picture runs once a mask on its way to the project is in it', async () => {
+it('a new picture runs at once though a mask of another picture is still on its way to the project', async () => {
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   run.mockClear()
   const upload = Promise.withResolvers<void>()
-  void endsInEdit({ name: '抠图', place: 'x', store: () => upload.promise })
+  onTestFinished(() => upload.resolve())
+  void endsInEdit({ name: '抠图', card: 'p', place: 'x', store: () => upload.promise })
   const store = storeOf({})
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '灯塔')))
   await react(() => seen.drafting.finishDraft(true))
-  expect(run).not.toHaveBeenCalled()
-  await page.settle(() => upload.resolve())
   expect(run.mock.calls.map(([ids]) => ids)).toEqual([['a']])
 })
 

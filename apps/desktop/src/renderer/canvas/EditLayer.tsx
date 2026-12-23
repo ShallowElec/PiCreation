@@ -374,7 +374,8 @@ export function EditTool({ page, rect, frame }: { page: EditPage; rect: Rect; fr
           height={frame.height}
           source={link.in?.asset ?? frame.asset}
           mask={typeof value === 'string' ? value : null}
-          onMask={set}
+          file={page.file}
+          onMask={(mask, seen) => page.set.now({ [tool.key]: mask }, { [tool.key]: seen })}
           onStoring={page.set.once}
         />
       )

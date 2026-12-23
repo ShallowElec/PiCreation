@@ -4,7 +4,7 @@ import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type 
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
-import { act, useEffect, useState, type ReactNode } from 'react'
+import { act, useState, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { api } from '../bridge'

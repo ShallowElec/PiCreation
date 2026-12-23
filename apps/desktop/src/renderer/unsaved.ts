@@ -50,6 +50,8 @@ export const lostSoFar = (): number => lost
 interface File {
   /** What the edit is of, as a message says it. */
   name: string
+  /** The card it is an edit of. */
+  card: string
   /** Where the edit puts the file: one at a time is stored anew for a place, the last. */
   place: string
   /** Stores it and makes the edit. */
@@ -73,9 +75,10 @@ export async function endsInEdit(file: File, work = file.store()): Promise<void>
   }
 }
 
-/** Has nothing more be stored of what failed to be for `place`, as something else was put there since. */
-export function dropFile(place: string): void {
-  if (unstored.delete(place)) changed()
+/** Has nothing more be stored of what failed to be for `place`, nor of what still is with `all`, as something else is there. */
+export function dropFile(place: string, all = false): void {
+  const dropped = all ? [...storing].filter(([work, file]) => file.place === place && storing.delete(work)) : []
+  if (unstored.delete(place) || dropped.length) changed()
 }
 /** The same for every place, as they are of a project that is left; how many there were. */
 export function dropFiles(): number {
@@ -96,11 +99,15 @@ export async function stored(place: string): Promise<boolean> {
 }
 
 const says = ({ file: { name }, why }: { file: File; why: Worded }): Worded => ({ ...why, message: `${name}：${why.message}` })
-/** The files not in the project, by what they are an edit of, each with why. */
-export const leftFiles = (): Worded[] => [
-  ...[...storing.values()].map(({ name }) => ({ message: `${name}：正在保存` })),
-  ...[...unstored.values()].map(says),
+/** The files not in the project, of `cards` alone where given, by what they are an edit of, each with why. */
+export const leftFiles = (cards?: readonly string[]): Worded[] => [
+  ...[...storing.values()].filter(isOf(cards)).map(({ name }) => ({ message: `${name}：正在保存` })),
+  ...[...unstored.values()].filter(({ file }) => isOf(cards)(file)).map(says),
 ]
+const isOf =
+  (cards: readonly string[] | undefined) =>
+  ({ card }: File): boolean =>
+    !cards || cards.includes(card)
 
 const entries = (withWindow: boolean) => [...kept].filter((entry) => withWindow || !entry.isOfWindow)
 
@@ -128,19 +135,23 @@ export const inTime = (work: Promise<unknown> | null) => Promise.race([work, new
 
 /**
  * Saves every edit, and what is the window's own when `withWindow`; resolves with what is not saved in time, each with
- * why. One after another: two that change one record would each take the other for someone else.
+ * why. One after another: two that change one record would each take the other for someone else. Of the files, it stores
+ * and waits for those of `cards` alone where given.
  */
-export async function saveAll(withWindow = false): Promise<string[]> {
+export async function saveAll(withWindow = false, cards?: readonly string[]): Promise<string[]> {
   const waits = new Set(entries(withWindow))
-  const again = [...unstored.values()]
-  unstored.clear()
-  for (const { file } of again) void endsInEdit(file)
+  const again = [...unstored.values()].filter(({ file }) => isOf(cards)(file))
+  for (const { file } of again) {
+    unstored.delete(file.place)
+    void endsInEdit(file)
+  }
+  const files = () => [...storing].flatMap(([work, file]) => (isOf(cards)(file) ? [work] : []))
   const save = async () => {
-    while (storing.size) await Promise.allSettled(storing.keys())
+    while (files().length) await Promise.allSettled(files())
     for (const entry of [...waits]) if (entry.left() === undefined || (await entry.save())) waits.delete(entry)
   }
   await inTime(save())
-  return [...leftFiles().map(({ message }) => message), ...[...waits].flatMap((entry) => entry.left() ?? [])]
+  return [...leftFiles(cards).map(({ message }) => message), ...[...waits].flatMap((entry) => entry.left() ?? [])]
 }
 
 /** Sends what the field someone is in holds: many do so only as they are left. It gets the keys back, as the page may stay. */
@@ -150,17 +161,21 @@ export function leaveField(): void {
   field?.focus({ preventScroll: true })
 }
 
-/** Loads the page of a paused project anew, where nothing can be saved: what waits goes on from there. */
-export function reopen(): void {
+/** Loads the page of a paused project anew, where nothing can be saved: what waits goes on from there, but for the files. */
+export async function reopen(): Promise<void> {
   leaveField()
+  if (leftFiles().length && !(await asks({ title: '选区没有保存，重新打开后会丢失', left: [], gives: '重新打开' }))) return
   for (const entry of kept) entry.keep?.()
   loadPage()
 }
 
-/** What the person is asked before edits are given up: `then` says what comes instead of them. */
+/** What the person is asked before edits are given up. */
 interface Question {
+  title: string
+  /** What is not saved, each with why, where the title does not say it. */
   left: readonly string[]
-  then: '打开' | '重新进入'
+  /** The button that gives it up. */
+  gives: string
   answer(gives: boolean): void
 }
 
@@ -169,14 +184,21 @@ let question: Question | undefined
 export const useLeaveQuestion = (): Question | undefined => useSyncExternalStore(subscribe, () => question)
 
 /** Saves every edit before another project opens on this page, or it is loaded anew; whether the page may go (`giveUp`). */
-export async function saveToOpen(then: Question['then'] = '打开'): Promise<boolean> {
+export async function saveToOpen(then: Then = '打开'): Promise<boolean> {
   leaveField()
   return giveUp(await saveAll(), then)
 }
 
+/** What comes instead of the edits given up. */
+type Then = '打开' | '重新进入'
+
 /** Whether the page may go without what is `unsaved`, which is the person's to say if there is any. */
-export async function giveUp(unsaved: readonly string[], then: Question['then']): Promise<boolean> {
-  if (!unsaved.length) return true
+export async function giveUp(unsaved: readonly string[], then: Then): Promise<boolean> {
+  return !unsaved.length || asks({ title: '有修改没有保存', left: unsaved, gives: `放弃并${then}` })
+}
+
+/** Asks the person in place of what they were asked before, which is a no. */
+function asks(about: Omit<Question, 'answer'>): Promise<boolean> {
   question?.answer(false)
   return new Promise((resolve) => {
     const answer = (gives: boolean) => {
@@ -184,7 +206,7 @@ export async function giveUp(unsaved: readonly string[], then: Question['then'])
       changed()
       resolve(gives)
     }
-    question = { left: unsaved, then, answer }
+    question = { ...about, answer }
     changed()
   })
 }

@@ -11,7 +11,7 @@ import { noteStepChecks, offerOf, stepChecksKey } from '../canvas/stepState'
 import { noteSending, Store } from '../store'
 import { toast } from '../toast'
 import { storyOf } from '../storyboard/fakeStory'
-import { register } from '../unsaved'
+import { dropFiles, endsInEdit, register } from '../unsaved'
 import {
   applyFix,
   createPicture,
@@ -102,6 +102,55 @@ it('a run of several pictures carries where the button said the edit steps of ea
   noteStepChecks(store.state.contributions.entries, 'p', key, [{ id: 's', costs: [], shown }], true)
   await run(store, ['p', 'q'])
   expect(sent.mock.lastCall).toEqual([['p', 'q'], { shown: { p: { s: { places: shown, cost: [] } } } }])
+})
+
+const unstored = "ENOSPC: no space left on device, open 'x'"
+/** Pictures `p`, whose mask could not be stored, `q`, which it feeds, `r`, which that feeds, and `s`; `ran` says what started. */
+async function masked() {
+  vi.mocked(toast).mockClear()
+  onTestFinished(() => void dropFiles())
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const nodes = Object.fromEntries(['p', 'q', 'r', 's'].map((id) => [id, { id, type: IMAGE, position: { x: 0, y: 0 }, params }]))
+  const feeds = (from: string, to: string) => [
+    from + to,
+    { id: from + to, from: { node: from, port: 'image' }, to: { node: to, port: 'init' } },
+  ]
+  const session = {
+    document: { nodes, edges: Object.fromEntries([feeds('q', 'r'), feeds('p', 'q')]) },
+    rev: 1,
+    runs: [],
+    backend,
+    contributions: { entries: [] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const sent = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const again = () => Promise.reject(new Error(unstored))
+  await endsInEdit({ name: '「灯塔」的局部重绘', card: 'p', place: 'p/s/mask', store: again })
+  return { store, ran: () => sent.mock.calls.map(([ids]) => ids) }
+}
+
+it('a mask that could not be stored keeps back its picture and what that feeds of a press, and says of which, but no other picture', async () => {
+  const { store, ran } = await masked()
+  await run(store, ['r', 'q', 'p', 's'])
+  await run(store, ['q'])
+  await run(store, ['p'])
+  expect(ran()).toEqual([['s'], ['q']])
+  const said = ['「灯塔」的局部重绘：磁盘空间不足，腾出空间后重试，未生成', 8000, undefined, unstored]
+  expect(vi.mocked(toast).mock.calls).toEqual([said, said])
+})
+
+it.each<[string, (store: Store) => Promise<unknown>]>([
+  ['another picture like its own, which takes none of its steps', (store) => createVariant(store, 'p')],
+  [
+    'a new picture its own feeds',
+    (store) => runDraft(store, 'n', { inputs: [{ from: 'p', role: 'init' }], recipe: lighthouse } as unknown as Draft),
+  ],
+])('a mask that could not be stored does not keep back %s', async (_, make) => {
+  const { store, ran } = await masked()
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'n' } })
+  await make(store)
+  expect([ran(), vi.mocked(toast).mock.calls]).toEqual([[['n']], []])
 })
 
 const instruct: Step = { id: 'a', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }

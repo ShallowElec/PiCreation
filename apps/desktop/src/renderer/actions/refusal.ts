@@ -11,6 +11,10 @@ const WORDED = /^[^：]*(参数|设置)无效：/
 /** Why 撤销 on a notice took nothing back: the step it names is no longer the one undo would take back. */
 export const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
 
+/** Whether a command made of the project at revision `rev` was refused though it may fit what the project is by now. */
+export const isOutdated = (outcome: { code: string; rev: number }, rev: number): boolean =>
+  outcome.code === 'stale' || (outcome.code === 'failed' && outcome.rev > rev)
+
 /** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
 export function explain(outcome: Extract<Outcome | Declined, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message

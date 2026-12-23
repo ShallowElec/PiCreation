@@ -21,7 +21,7 @@ import { placeAfter, stepsOf, type Step } from '@picreation/kernel/shared/steps'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { wordsOf } from '../../shared/failure'
 import { cardOf, commandFor, commandOf, partsOf, withParts } from '../actions/cards'
-import { explain } from '../actions/refusal'
+import { explain, isOutdated } from '../actions/refusal'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
 import { drafterOf, holds, noteSending, personOf, projectKey, type State, type Store } from '../store'
@@ -628,8 +628,8 @@ class Writer {
       this.failed = 0
       delete this.trouble
       if (this.seen.documentId === documentId) Object.assign(flight, { rev: answer.rev, stored: true })
-    } else if (answer.code === 'stale' && answer.rev >= 0) {
-      // Nothing of it was ever done, and the project is ahead of what it was made on.
+    } else if (answer.rev >= 0 && isOutdated(answer, flight.baseRev)) {
+      // Nothing of it was ever done, and the project is ahead of what it was made on: the step a tool stood after may be gone.
       delete edit.flight
     } else if (answer.code === 'forgotten') {
       if (isOver) flight.over = true
@@ -651,7 +651,7 @@ class Writer {
     this.takeIn()
     this.lay()
     this.publish()
-    if (answer.ok || answer.code === 'stale') await this.store.received(documentId, answer.rev)
+    if (answer.ok || isOutdated(answer, flight.baseRev)) await this.store.received(documentId, answer.rev)
   }
 
   /**
@@ -712,15 +712,17 @@ export type Taken = Pick<Step, 'kind' | 'version' | 'settings'> & { after: strin
  * from then on, or with `on` the step. They are of version `version` of its plugin: a step saved at an older one is
  * whole once that brought the rest up to date, which are `updated` where the page has them already. Those of one `visit`
  * of a field are one undo step. A step gone meanwhile stays gone, which a toast says, with the words still to be copied;
- * a tool set in another window meanwhile, as while a mask was stored, is asked about.
+ * a tool set in another window meanwhile, as while a mask was stored, is asked about, and so are settings changed since
+ * the person saw them as `seen`.
  */
 export function changeStep(
   store: Store,
   id: string,
   step: string,
   settings: Step['settings'],
-  { version, taken, updated, on, visit }: { version: number; taken?: Taken; updated?: Step['settings']; on?: boolean; visit?: string },
+  how: { version: number; taken?: Taken; updated?: Step['settings']; seen?: Step['settings'] | undefined; on?: boolean; visit?: string },
 ): void {
+  const { version, taken, updated, seen, on, visit } = how
   const { nodes } = store.state.doc
   const who = drafterOf(store.state)
   const steps = nodes[id]?.params['steps'] as Step[] | undefined
@@ -743,7 +745,10 @@ export function changeStep(
   const at = placeAfter(others, after)
   const all = now ? steps.map((s) => (s === now ? next : s)) : others.toSpliced(at < 0 ? others.length : at, 0, next)
   const isUnseen = !now && steps.some((s) => s.draft === who && s.id !== over)
-  writerOf(store).changeCards([{ id, params: { steps: all }, ...(isUnseen && { was: { steps: others } }) }], {
+  const isMoved = now && !isOlder && Object.entries(seen ?? {}).some(([key, value]) => !equal(now.settings[key] ?? null, value))
+  const made = isMoved && steps.map((s) => (s === now ? { ...s, settings: { ...s.settings, ...seen } } : s))
+  const madeOf = isUnseen ? others : made
+  writerOf(store).changeCards([{ id, params: { steps: all }, ...(madeOf && { was: { steps: madeOf } }) }], {
     ...(draft !== undefined && !isRun && { set: Object.keys(settings)[0]! }),
     ...(isOlder && !updated && { older: { [step]: { version, settings, had: was.settings } } }),
     ...(visit && { visit }),

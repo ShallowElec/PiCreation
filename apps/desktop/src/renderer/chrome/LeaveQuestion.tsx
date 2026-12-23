@@ -5,8 +5,8 @@ import { CopyWords } from './CopyWords'
 
 /**
  * The question before another project opens, or the page is loaded anew, while edits of this one are not saved: to give
- * them up, or to stay, which Escape does too. The page says what can be done about them (`SaveProblem`). Their words can
- * be copied, as staying saves nothing where someone deleted the project.
+ * them up, or to stay, which Escape does too. The page says what can be done about them (`SaveProblem`). The words among
+ * them can be copied, as staying saves nothing where someone deleted the project.
  */
 export function LeaveQuestion() {
   const question = useLeaveQuestion()
@@ -17,27 +17,27 @@ export function LeaveQuestion() {
     return holdModal('unsaved', { above: true })
   }, [question])
   if (!question) return null
-  const { left, then, answer } = question
+  const { title, left, gives, answer } = question
   return (
     <dialog
       ref={dialog}
       className="leave-question"
       role="alertdialog"
-      aria-label="有修改没有保存"
+      aria-label={title}
       onCancel={(e) => {
         e.preventDefault()
         answer(false)
       }}
     >
-      <h2>有修改没有保存</h2>
+      <h2>{title}</h2>
       {left.map((what) => (
         <p key={what}>{what}</p>
       ))}
       <div>
         <button type="button" className="btn" onClick={() => answer(true)}>
-          放弃并{then}
+          {gives}
         </button>
-        <CopyWords className="btn" />
+        {left.length > 0 && <CopyWords className="btn" />}
         <button type="button" className="btn" autoFocus onClick={() => answer(false)}>
           取消
         </button>

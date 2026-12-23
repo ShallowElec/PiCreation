@@ -344,7 +344,7 @@ it('says why, and what the system said of it, where a mask stored again from the
   const tell = vi.spyOn(commands, 'tell').mockReturnValue()
   const detail = "ENOSPC: no space left on device, open 'x'"
   const shown = mount(<Header store={page()} />)
-  await shown.settle(() => void endsInEdit({ name: '局部重绘', place: 'p', store: () => Promise.reject(new Error(detail)) }))
+  await shown.settle(() => void endsInEdit({ name: '局部重绘', card: 'p', place: 'p', store: () => Promise.reject(new Error(detail)) }))
   vi.spyOn(document, 'querySelector').mockReturnValue(null)
   await shown.click('未保存')
   await shown.settle()

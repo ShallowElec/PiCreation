@@ -17,7 +17,7 @@ export function ConnectionNotice({ online, paused, reconnect }: { online: boolea
     return (
       <p className="offline" role="alert">
         这个项目已暂停
-        <button type="button" onClick={reopen}>
+        <button type="button" onClick={() => void reopen()}>
           重新打开
         </button>
       </p>

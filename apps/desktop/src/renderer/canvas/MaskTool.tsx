@@ -11,6 +11,7 @@ import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { useIsStoring, useUnstored } from '../unsaved'
 import { underWay } from './gesture'
 import { useView, type View } from './view'
 
@@ -202,6 +203,7 @@ export function MaskTool({
   height,
   source,
   mask,
+  file,
   onMask,
   onStoring,
 }: {
@@ -210,7 +212,10 @@ export function MaskTool({
   height: number
   source: string
   mask: string | null
-  onMask(mask: string): void
+  /** What the mask is stored for, as `unsaved.ts` has it. */
+  file: string
+  /** Hears the mask once it is stored, and the one it was drawn on. */
+  onMask(mask: string, seen: string | null): void
   /** Hears each change to the mask that is still to be stored, which ends once `onMask` had it, and what stores it again. */
   onStoring(file: Promise<unknown>, again: () => Promise<unknown>): void
 }) {
@@ -230,8 +235,9 @@ export function MaskTool({
    * The mask this tool stored last, which needs no drawing when it comes back as the step's, and the size the canvas was
    * drawn at: a canvas given another size is cleared, and has to be drawn again.
    */
-  const stored = useRef<string | null | undefined>(undefined)
+  const stored = useRef<string | null>(null)
   const drawn = useRef('')
+  const [isStoring, isUnstored] = [useIsStoring(file), useUnstored(file) !== undefined]
   /** Takes back the upload of the mask stored last: one ending after a later one would put back an older mask, or may never end. */
   const storing = useRef<AbortController | null>(null)
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
@@ -251,8 +257,9 @@ export function MaskTool({
   // A mask from elsewhere (an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
   useLayoutEffect(() => {
     const size = `${width}×${height}`
-    if (mask !== null && mask === stored.current && size === drawn.current) return
-    // What is still being stored is of the mask before, and would bring that back.
+    // What is drawn here and not in the project yet stands: once it is stored, the person says whose mask is to.
+    if (size === drawn.current && (isStoring || isUnstored || mask === stored.current)) return
+    // 清除 was pressed meanwhile: what is still being stored would bring the mask back.
     storing.current?.abort()
     stored.current = mask
     drawn.current = size
@@ -270,7 +277,7 @@ export function MaskTool({
     return () => {
       current = false
     }
-  }, [mask, width, height])
+  }, [mask, width, height, isStoring, isUnstored])
   useEffect(() => {
     endObject(object, asked)
     setPicked(null)
@@ -284,11 +291,12 @@ export function MaskTool({
     storing.current?.abort()
     storing.current = new AbortController()
     const { signal } = storing.current
+    const seen = stored.current
     try {
       const asset = await store(el, signal)
       if (signal.aborted) return
       stored.current = asset
-      latest.current(asset)
+      latest.current(asset, seen)
     } catch (error) {
       // A later store has all this one had, or a mask from elsewhere took its place.
       if (!signal.aborted) throw error

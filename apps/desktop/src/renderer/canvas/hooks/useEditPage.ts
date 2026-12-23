@@ -7,6 +7,7 @@ import { fieldBlocker } from '@picreation/plugin-api'
 import { useEffect, useMemo, useRef } from 'react'
 import * as act from '../../actions'
 import { api, randomId } from '../../bridge'
+import { recordName } from '../../film/names'
 import { cardsSaved, changeStep, endVisit, type Taken } from '../../film/project'
 import { drafterOf, holds, useStore, type Store } from '../../store'
 import { dropFile, endsInEdit, isStoring, stored } from '../../unsaved'
@@ -85,8 +86,11 @@ export interface EditPage extends Place {
 
 /** Sets the step the panel is about, or the tool in hand, whatever the page shows by then. */
 interface StepEdits {
-  /** What is set at once, by a press, a drag let go or a stroke. */
-  now(settings: Settings): void
+  /**
+   * What is set at once, by a press, a drag let go or a stroke. What is stored first, as a mask is, was made on what the
+   * page showed as `seen`, which others can have changed since.
+   */
+  now(settings: Settings, seen?: Settings): void
   /** Words as they are written: all until `left`, as their field is, are one undo step. */
   typed(settings: Settings): void
   left(): void
@@ -212,7 +216,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const field = toolIn(c)?.key
   const file = `${id}/${step}/${field}`
   const set = useMemo((): StepEdits => {
-    const change = (settings: Settings, visit?: string) => {
+    const change = (settings: Settings, { visit, seen }: { visit?: string; seen?: Settings | undefined } = {}) => {
       const { page, kinds } = latest.current
       const c = kind === undefined ? undefined : kinds.get(kind)
       if (!c || step === null) return
@@ -223,7 +227,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const taken: Taken | undefined =
         hand && !hand.fix ? { kind: hand.kind, version: hand.version ?? version, settings: hand.start, after, over: hand.over } : undefined
       const updated = here?.checks.checked ? (here.checks.checks.get(step)?.settings as Settings | undefined) : undefined
-      changeStep(store, id, step, settings, { version, on, ...(taken && { taken }), ...(updated && { updated }), ...(visit && { visit }) })
+      const how = { version, on, seen, ...(taken && { taken }), ...(updated && { updated }), ...(visit && { visit }) }
+      changeStep(store, id, step, settings, how)
       if (!on || running.current.has(step)) return
       const { documentId } = store.state
       running.current.add(step)
@@ -239,14 +244,15 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     }
     return {
       left,
-      typed: (settings) => change(settings, (visit ??= randomId())),
-      now(settings) {
+      typed: (settings) => change(settings, { visit: (visit ??= randomId()) }),
+      now(settings, seen) {
         left()
-        if (field !== undefined && field in settings) dropFile(file)
-        change(settings)
+        if (field !== undefined && field in settings) dropFile(file, !seen)
+        change(settings, { seen })
       },
       once(work, again) {
-        void endsInEdit({ name: stepName(latest.current.kinds, kind ?? ''), place: file, store: again }, work)
+        const name = `${recordName(store.state.doc.nodes, `${id}#steps`)}的${stepName(latest.current.kinds, kind ?? '')}`
+        void endsInEdit({ name, card: id, place: file, store: again }, work)
       },
     }
   }, [store, id, step, kind, after, field, file])
@@ -302,37 +308,42 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     /** Runs step `step` of `page`, or the tool in hand it is of, as that step, at what was `shown` of it. */
     const start = async (page: EditPage, step: string, shown: ShownPlaces | undefined) => {
       const { who, kinds } = latest.current
-      // However long the stroke takes to be stored, or the object to be found, the step is to run with it.
-      while (isStoring(page.file)) await stored(page.file)
-      if (!(await act.written(store, [page.node], '运行'))) return
-      const read = () => readImage(store.state.doc.nodes[page.node])
-      const p = read()
-      const put = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
-      const version = page.c?.data.version
-      const made =
-        put && version !== undefined && put.version !== version
-          ? { ...put, version, settings: await upToDate(page.node, step, { after: page.step, step: put }) }
-          : put
-      // An object looked for where there is none leaves the part unmarked that the tool needs: there is no step to make.
-      if (made && page.c && fieldBlocker(page.c.data, made.settings)) return
-      if (made) {
-        const { documentId } = store.state
-        const outcome = await act.putStep(page.node, { after: page.step, step: made })
-        if (!outcome.ok) return
-        if (!(await store.received(documentId, outcome.rev))) {
-          if (store.state.documentId === documentId) throw new Error('连接已断开，还没有开始')
-          return
+      const read = (doc = store.state.doc) => readImage(doc.nodes[page.node])
+      // What a tool is set to is no part of the picture yet, but it is what was pressed.
+      const press = act.watchPress(store, '运行', (doc) => [act.runsWith(doc, page.node), read(doc)?.steps.find((s) => s.id === step)])
+      try {
+        if (!press.holds()) return
+        // However long the stroke takes to be stored, or the object to be found, the step is to run with it.
+        while (isStoring(page.file) && store.state.online) await Promise.race([stored(page.file), press.cut])
+        if (!press.holds() || !(await act.written(store, [page.node], '运行'))) return
+        const { documentId, rev } = store.state
+        const p = read()
+        const put = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
+        const version = page.c?.data.version
+        const made =
+          put && version !== undefined && put.version !== version
+            ? { ...put, version, settings: await upToDate(page.node, step, { after: page.step, step: put }) }
+            : put
+        // An object looked for where there is none leaves the part unmarked that the tool needs: there is no step to make.
+        if (!press.holds() || (made && page.c && fieldBlocker(page.c.data, made.settings))) return
+        if (made) {
+          const { rev: at, why } = await act.putStep(page.node, { after: page.step, step: made }, { rev, documentId })
+          if (at >= 0) await store.received(documentId, at)
+          if (!press.holds()) return
+          if (why) return act.tell(why)
         }
+        const now = read()
+        const link = now && stepChain(now).find((l) => l.step.id === step)
+        if (!link) return
+        if (link.fresh && made) return look(step)
+        if (link.fresh && page.c && sameResult(page.c, link.step.settings) !== undefined) return
+        // Left up to compare, the state before would stand over what the run makes.
+        const hand = editingRef.current?.hand
+        change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })
+        await act.runSteps(store, page.node, step, { again: true, shown })
+      } finally {
+        press.stop()
       }
-      const now = read()
-      const link = now && stepChain(now).find((l) => l.step.id === step)
-      if (!link) return
-      if (link.fresh && made) return look(step)
-      if (link.fresh && page.c && sameResult(page.c, link.step.settings) !== undefined) return
-      // Left up to compare, the state before would stand over what the run makes.
-      const hand = editingRef.current?.hand
-      change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })
-      await act.runSteps(store, page.node, step, { again: true, shown })
     }
     return {
       take,

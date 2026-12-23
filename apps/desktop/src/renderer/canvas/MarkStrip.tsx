@@ -32,13 +32,13 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
   const tool = toolIn(c)
   if (page.at.marks === 'none' || !link || !tool || !c) return null
   const mask = maskIn(c, link.step.settings)
-  const set = (mask: string | null) => page.set.now({ [tool.key]: mask })
   const picture = link.in
   const inverted = async () => {
     if (!picture || (!findsObject() && !(await stored(file)))) return
     // As the step is by now: a stroke that was still being stored is in it.
     const now = readImage(store.state.doc.nodes[page.node])?.steps.find((s) => s.id === link.step.id) ?? link.step
-    set(await invertMask(maskIn(c, now.settings), picture.width, picture.height))
+    const mask = maskIn(c, now.settings)
+    page.set.now({ [tool.key]: await invertMask(mask, picture.width, picture.height) }, { [tool.key]: mask })
   }
   const open = page.at.marks === 'ways'
   return (
@@ -124,7 +124,7 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
           <button className="word" disabled={mask === null || lost} onClick={() => page.set.once(inverted(), inverted)}>
             反选
           </button>
-          <button className="word" disabled={mask === null} onClick={() => set(null)}>
+          <button className="word" disabled={mask === null} onClick={() => page.set.now({ [tool.key]: null })}>
             清除
           </button>
         </>

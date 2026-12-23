@@ -56,6 +56,7 @@ import { besides, draftRect, nodeRect } from '../canvas/geometry'
 import { lastStepChecks, offerOf, placesOf } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
+import { leftFiles, lostSoFar, saveAll } from '../unsaved'
 import { allSaved, createdId, failed, send, setRecipe, setRecipes, tell, written } from './commands'
 
 export { NODE_SIZE }
@@ -348,7 +349,7 @@ export const allRects = (store: Store) => [...cardRects(store.state.doc), ...sto
  * inputs, a text's words joining its prompt as they join the original's.
  */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
-  if (!(await ready(store, [id]))) return null
+  if (!(await ready(store, [id], '生成', { copied: true }))) return null
   const isCut = watchConnection(store)
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
@@ -434,20 +435,63 @@ export function watchChanges<T>(
   return { isChanged: () => isChanged, stop }
 }
 
+/** What says no to a press of a run button while what it needs is still on its way (`watchPress`). */
+export interface Press {
+  /** Whether it may start as things are now; a toast says why not. */
+  holds(): boolean
+  /** Settles once the connection is lost, which nothing waits out: the press is over. */
+  cut: Promise<void>
+  stop(): void
+}
+
 /**
- * Whether what cards `ids` are run with is saved: what was set on them, and the words that feed them. One without a
- * prompt of its own is made with the words of its shot, so the film's edits are saved first. Nothing starts, which a
- * toast says, while some of it cannot be or the page is not connected, nor where someone else changed it meanwhile:
- * nobody pays for what they have not seen. What the person sets while it waits is run too. Of a picture just made of
- * `draft`, `ids` are what feeds it.
+ * Watches a press of a run button, from the press until `stop`: it starts nothing without a connection, nor once it was
+ * lost, though it is back, nor where someone else changed what `look` finds. Nobody pays for what they have not seen.
+ */
+export function watchPress(store: Store, then: '生成' | '运行', look: (doc: ProjectDocument) => unknown): Press {
+  const [{ cuts }, lost] = [store, lostSoFar()]
+  const changes = watchChanges(store, look)
+  const cut = Promise.withResolvers<void>()
+  const off = store.subscribe(() => store.cuts !== cuts && cut.resolve())
+  return {
+    cut: cut.promise,
+    holds() {
+      // Of an edit let go of, as of a step deleted meanwhile, a toast told already.
+      if (lostSoFar() !== lost) return false
+      const why = !store.state.online ? '未连接' : store.cuts !== cuts ? '连接中断' : changes.isChanged() ? '参数刚有变化' : undefined
+      if (why) toast(`${why}，未${then}`)
+      return !why
+    },
+    stop() {
+      changes.stop()
+      off()
+    },
+  }
+}
+
+/** Those of `ids` that would be made with a mask not stored yet: the pictures it is of, and what they feed in the same press. */
+function lackingMask(doc: ProjectDocument, ids: readonly string[]): Set<string> {
+  const held = new Set(ids.filter((id) => leftFiles([id]).length))
+  for (const id of held) for (const fed of ids) if (inputEdges(doc, fed).some(({ edge }) => edge.from.node === id)) held.add(fed)
+  return held
+}
+
+/**
+ * Saves what cards `ids` are run with: what was set on them, and the words that feed them. One without a prompt of its own
+ * is made with the words of its shot, so the film's edits are saved first. Resolves with those that may start, or null:
+ * nothing starts, which a toast says, while some of it cannot be saved, nor where the press no longer holds
+ * (`watchPress`); a mask that cannot be stored keeps back only what would be made with it. What the person sets while it
+ * waits is run too. Of a picture just made of `draft`, `ids` are what feeds it. Pictures only `copied` have none of their
+ * steps run.
  */
 async function ready(
   store: Store,
   ids: readonly string[],
   then: '生成' | '运行' = '生成',
-  { draft }: { draft?: Draft } = {},
-): Promise<boolean> {
-  const { isChanged, stop } = watchChanges(store, (doc) =>
+  { draft, copied }: { draft?: Draft; copied?: true } = {},
+): Promise<string[] | null> {
+  const masks = draft || copied ? [] : ids
+  const press = watchPress(store, then, (doc) =>
     ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id))),
   )
   const made = draft
@@ -455,15 +499,18 @@ async function ready(
     : ids.map((id) => readImage(store.state.doc.nodes[id]))
   const isFilmed = then === '生成' && made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim())
   try {
-    if (isFilmed && !(await allSaved(then))) return false
-    if (!(await written(store, ids, then))) return false
+    if (!press.holds()) return null
+    if (leftFiles(masks).length) await saveAll(false, masks)
+    const [left] = leftFiles(masks)
+    const held = lackingMask(store.state.doc, masks)
+    if (left) tell({ ...left, message: `${left.message}，未${then}` })
+    const goes = ids.filter((id) => !held.has(id))
+    if (ids.length && !goes.length) return null
+    if (isFilmed && !(await allSaved(then, []))) return null
+    return (await written(store, goes, then, [])) && press.holds() ? goes : null
   } finally {
-    stop()
+    press.stop()
   }
-  // Not even with all of it saved: others can change it before the page hears of it.
-  if (!store.state.online) toast(`未连接，未${then}`)
-  else if (isChanged()) toast(`参数刚有变化，未${then}`)
-  return store.state.online && !isChanged()
 }
 
 /**
@@ -495,7 +542,8 @@ async function started(ids: string[], options: Parameters<typeof api.run>[1] = {
 export async function run(store: Store, ids: string[]): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
   const shown = shownRun(store, runnable)
-  if (runnable.length && (await ready(store, runnable))) await started(runnable, shown)
+  const goes = runnable.length ? await ready(store, runnable) : null
+  if (goes) await started(goes, shown)
 }
 
 /** Starts picture `id`, just made of `draft`: what feeds it can still wait to be saved. */
@@ -570,7 +618,8 @@ export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
 
 /** Lets the runs of pictures `ids`, held since a restart, go on. */
 export async function continueRuns(store: Store, ids: string[]): Promise<void> {
-  if (await ready(store, ids)) await api.continueRuns(ids).catch(failed)
+  const goes = await ready(store, ids)
+  if (goes) await api.continueRuns(goes).catch(failed)
 }
 
 /** How long a run's buttons say 已停止 in their place once the person's stop has ended it. */
@@ -711,7 +760,7 @@ export async function createSweep(
     return recipe && runRecipe(store.state.doc, id, recipe).prompt
   }
   const said = says()
-  if (isCut() || !(await ready(store, [id]))) return null
+  if (isCut() || !(await ready(store, [id], '生成', { copied: true }))) return null
   const { doc } = store.state
   const node = doc.nodes[id]
   const p = readImage(node)

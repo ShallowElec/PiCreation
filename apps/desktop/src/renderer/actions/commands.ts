@@ -37,7 +37,7 @@ import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { leftFiles, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
-import { explain, STEP_BY_STEP } from './refusal'
+import { explain, isOutdated, STEP_BY_STEP } from './refusal'
 
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
 let pageStore: Store | undefined
@@ -389,8 +389,20 @@ export function setSteps(store: Store, id: string, steps: Step[]): void {
   if (p) changeCards(store, [{ id, params: { steps: withDrafts(steps, p.steps) } }])
 }
 
-/** Makes what the tool in the person's hand is set to the step it becomes in picture `id`, as it is about to run. */
-export const putStep = (id: string, tool: Tool) => send('image.putStep', { id, ...tool })
+/**
+ * Makes what the tool in the person's hand is set to the step it becomes in picture `id`, as it is about to run, if that
+ * is as the page saw it at `rev`: else what someone set or took back since would be written over. `why` it is no step.
+ */
+export async function putStep(
+  id: string,
+  tool: Tool,
+  { rev, documentId }: Pick<State, 'rev' | 'documentId'>,
+): Promise<{ rev: number; why?: Worded }> {
+  let why: Worded | undefined
+  const outcome = await send('image.putStep', { id, ...tool }, undefined, rev, documentId, undefined, (said) => (why = said))
+  if (outcome.ok) return { rev: outcome.rev }
+  return { rev: outcome.rev, why: why && !isOutdated(outcome, rev) ? why : { message: '参数刚有变化，未运行' } }
+}
 
 /** Chooses `result` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
 export const chooseVariant = (id: string, step: string, { asset, made: { at } }: StepResult) =>
@@ -578,25 +590,29 @@ type Then = '撤销' | '重做' | '生成' | '运行' | '发送' | '导出' | '�
 
 /**
  * Saves what is still being typed, which is the newest step, before `then` goes by what the project holds. Whether all of
- * it is saved: with some of it left, `then` is not to happen, which a toast says, as one does of what was let go of.
+ * it is saved: with some of it left, `then` is not to happen, which a toast says, as one does of what was let go of. Of
+ * the files still to be stored, those of `cards` alone count where given.
  */
-export async function allSaved(then: Then): Promise<boolean> {
+export async function allSaved(then: Then, cards?: readonly string[]): Promise<boolean> {
   const lost = lostSoFar()
-  const [left] = await saveAll()
+  const [left] = await saveAll(false, cards)
   if (left) toast(`${left}，未${then}`)
   return !left && lostSoFar() === lost
 }
 
 /**
  * The same of cards `ids` and what feeds them alone, for what goes by those: whether the project has them as the page
- * shows them. Without `then` no toast says that it does not.
+ * shows them, with the files of `files` alone. Without `then` no toast says that it does not.
  */
-export async function written(store: Store, ids: readonly string[], then?: Then): Promise<boolean> {
+export async function written(store: Store, ids: readonly string[], then?: Then, files = ids): Promise<boolean> {
   const lost = lostSoFar()
-  const leftNow = () => leftFiles()[0]?.message ?? leftOfCards(store, ids)
-  if (leftNow()) await saveAll()
+  const leftNow = (): Worded | undefined => {
+    const message = leftOfCards(store, ids)
+    return leftFiles(files)[0] ?? (message === undefined ? undefined : { message })
+  }
+  if (leftNow()) await saveAll(false, files)
   const left = leftNow()
-  if (left && then) toast(`${left}，未${then}`)
+  if (left && then) tell({ ...left, message: `${left.message}，未${then}` })
   return !left && lostSoFar() === lost
 }
 

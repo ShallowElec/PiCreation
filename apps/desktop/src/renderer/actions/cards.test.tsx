@@ -7,11 +7,12 @@ import { api } from '../bridge'
 import { anyArgs, openProject } from '../fakeProject'
 import { PromptField } from '../canvas/CardControls'
 import { mount } from '../fakeDom'
+import { LeaveQuestion } from '../chrome/LeaveQuestion'
 import { resumeEdits, useFilm, type FilmEditor } from '../film/project'
 import { loadPage } from '../reload'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { reopen } from '../unsaved'
+import { endsInEdit, reopen } from '../unsaved'
 import { setRecipe, undo } from './commands'
 import { applyFix, continueRuns, createSweep, createVariant, run, runAnew, runSteps, runWithModels } from './image'
 import { setText } from './text'
@@ -109,16 +110,10 @@ const signIn = ({ store, nodes }: ReturnType<typeof open>, id: string) =>
   act(() => store.set({ principal: { ...store.state.principal, id }, doc: { ...store.state.doc, nodes: nodes() }, online: true }))
 const told = () => vi.mocked(toast).mock.calls.map(([text]) => text)
 
-it.each<[string, string, (page: ReturnType<typeof open>) => unknown, (page: ReturnType<typeof open>) => unknown, string]>([
-  ['its prompt', '「灯塔灭了」', (page) => page.write('灯塔灭了'), (page) => page.kept().prompt, '灯塔灭了'],
-  [
-    'the text that feeds it',
-    '「片段」',
-    ({ store }) => setText(store, 't', '油画', '水彩'),
-    ({ nodes }) => nodes()['t']!.params['text'],
-    '油画',
-  ],
-])('runs a picture on %s as changed without a connection only once the project has it', async (_, card, change, kept, words) => {
+it.each<[string, (page: ReturnType<typeof open>) => unknown, (page: ReturnType<typeof open>) => unknown, string]>([
+  ['its prompt', (page) => page.write('灯塔灭了'), (page) => page.kept().prompt, '灯塔灭了'],
+  ['the text that feeds it', ({ store }) => setText(store, 't', '油画', '水彩'), ({ nodes }) => nodes()['t']!.params['text'], '油画'],
+])('runs a picture on %s as changed without a connection only once the project has it', async (_, change, kept, words) => {
   const page = open()
   const ran: unknown[] = []
   vi.spyOn(api, 'run').mockImplementation(async () => (ran.push(kept(page)), {}))
@@ -126,7 +121,7 @@ it.each<[string, string, (page: ReturnType<typeof open>) => unknown, (page: Retu
   change(page)
   void run(page.store, ['p'])
   await page.pass(5000)
-  expect([ran, told()]).toEqual([[], [`${card}：未连接，未生成`]])
+  expect([ran, told()]).toEqual([[], ['未连接，未生成']])
   page.connect()
   void run(page.store, ['p'])
   await page.pass()
@@ -289,7 +284,7 @@ it('goes on with what waits after 重新打开 loads the page anew', async () =>
   const session = keepsSession()
   page.disconnect()
   page.write('灯塔灭了')
-  reopen()
+  void reopen()
   expect(loadPage).toHaveBeenCalled()
   const { doc, ...state } = page.store.state
   const next = new Store({ ...state, runs: [], document: { ...doc, nodes: page.nodes() } } as never, { state: 'idle' })
@@ -301,6 +296,23 @@ it('goes on with what waits after 重新打开 loads the page anew', async () =>
     ['image.setRecipe', { id: 'p', recipe: { prompt: '灯塔灭了' }, name: '灯塔灭了' }],
   ])
   expect(session.size).toBe(0)
+})
+
+it('asks before 重新打开 loses a mask that could not be stored, and stays on 取消', async () => {
+  vi.mocked(loadPage).mockClear()
+  void endsInEdit({ name: '「灯塔」的局部重绘', card: 'p', place: 'p/s/mask', store: () => Promise.reject(new Error('磁盘已满')) })
+  const question = mount(<LeaveQuestion />)
+  for (const [answer, loads] of [
+    ['取消', 0],
+    ['重新打开', 1],
+  ] as const) {
+    void reopen()
+    await question.settle()
+    expect(question.text()).toBe('选区没有保存，重新打开后会丢失重新打开取消')
+    await question.click(answer)
+    await question.settle()
+    expect([vi.mocked(loadPage).mock.calls.length, question.said()]).toEqual([loads, []])
+  }
 })
 
 it('keeps what waits for who made it while someone else is signed in, who neither sees nor saves it', async () => {

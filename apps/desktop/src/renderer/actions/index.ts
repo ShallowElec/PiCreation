@@ -75,6 +75,7 @@ export {
   swapModel,
   watchChanges,
   watchConnection,
+  watchPress,
   type Draft,
   type ModelPick,
   type RecipeEdit,
