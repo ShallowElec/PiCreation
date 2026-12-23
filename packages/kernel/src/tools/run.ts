@@ -4,11 +4,11 @@
  * never takes a later run of the same picture for the one it waits on.
  */
 import type { Actor } from '@picreation/core'
-import type { Cost } from '@picreation/plugin-api'
+import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import type { RunPlace, RunQueue } from '../runs'
-import type { RunKind } from '../shared/api'
+import { SETTLED, type OpenRequest, type RunKind } from '../shared/api'
 import type { Session } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { money, readImage, stepChain, stillOf, sumCosts, type ImageParams } from '../shared/image'
@@ -142,6 +142,14 @@ const NOT_APPROVED = {
   unavailable: 'Not approved: no page is open to ask the person. Do not proceed with this plan.',
 } as const
 
+/** How a job stands at platform `at`, for the model. */
+const STANDS: Record<JobStatus, (at: string) => string> = {
+  running: (at) => `${at} is still working on it. Call recover_run again later.`,
+  completed: (at) => `${at} did it, and it is paid for. What it made is on its way to the picture.`,
+  failed: (at) => `${at} made nothing of it, so the picture can be run again.`,
+  unknown: (at) => `${at} does not say how it stands. Call recover_run again later, or ask the person to look there.`,
+}
+
 /** The runs agents started in each project, by the id their handles stand for: the runs `wait_for_run` waits on. */
 const started = new WeakMap<Session, Map<string, Started>>()
 const startedIn = (session: Session) => {
@@ -150,18 +158,53 @@ const startedIn = (session: Session) => {
   return runs
 }
 
+/** The handle, for the model, of the newest run of picture `node`, a `kind` asked for at `since`, which `wait_for_run` then knows. */
+function runHandle({ session, handles }: ToolContext, node: string, kind: RunKind, since: number): string {
+  const seq = session.runs.latest(node) ?? 0
+  const id = `${node}#${seq}`
+  const runs = startedIn(session)
+  if (!runs.has(id)) runs.set(id, { node, seq, kind, since })
+  return handles.of('r', id)
+}
+
+/** The paid requests of the caller's person for picture `node` whose end is not known, the oldest first. */
+const openOf = ({ session, account }: ToolContext, node: string): OpenRequest[] =>
+  session.openRequests(account ?? OWNER).filter((r) => r.node === node && !SETTLED.has(r.status))
+
+/**
+ * Why no `what` run of `nodes` is to start for an agent, in words for the model; undefined when they may. A picture with
+ * a paid request whose end is not known may be paid for twice, unless the run waits for that request's job itself.
+ */
+function openBlocker(ctx: ToolContext, nodes: string[], what: RunKind): string | undefined {
+  const open = nodes.flatMap((node) => {
+    if (ctx.session.runs.has(node)) return []
+    const all = openOf(ctx, node)
+    const waits = all.some((r) => r.kind === 'generate' && r.reconnects)
+    const left = what === 'generate' ? (waits ? [] : all) : all.filter((r) => !(r.kind === 'steps' && r.reconnects))
+    return left.slice(-1).map((r) => ({ picture: ctx.handles.of('p', node), at: r.platform ?? 'its platform' }))
+  })
+  if (!open.length) return undefined
+  return (
+    `Not started. ${open.map(({ picture, at }) => `${picture} has a paid request at ${at} whose end is not known`).join('; ')}, ` +
+    'so running it now may pay for it twice. Call recover_run for what became of it. ' +
+    'Another is ordered only once the person has taken that request off the run queue (移出列表): ask them.'
+  )
+}
+
 /**
  * Starts `what` runs of `nodes` through the budget gate as the caller, and says in a line for each picture the handle
- * of the run it started and where that run is, or that there was nothing to run. Refuses when the gate does.
+ * of the run it started and where that run is, or that there was nothing to run. Refuses when the gate does, and while a
+ * paid request of one of them is open that its run would not wait for (`openBlocker`).
  */
 export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind): Promise<string[]> {
   const { session, handles } = ctx
+  const blocked = openBlocker(ctx, nodes, what)
+  if (blocked !== undefined) throw new KernelError('refused', blocked)
   const before = new Map(nodes.map((node) => [node, session.runs.latest(node)]))
   const under = new Set(session.runs.states().flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
   const since = Date.now()
   const lost = new Set(what === 'generate' ? nodes.filter((node) => session.lostJob(node, ctx.account) !== undefined) : [])
   await ctx.spend({ kind: what, nodes })
-  const runs = startedIn(session)
   const lines: string[] = []
   for (const node of nodes) {
     const seq = session.runs.latest(node)
@@ -171,13 +214,11 @@ export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind
       lines.push(`${picture}: nothing to run, its edit steps are up to date.`)
       continue
     }
-    const id = `${node}#${seq}`
-    if (!runs.has(id)) runs.set(id, { node, seq, kind: what, since })
     const place = session.runs.where(node, seq)
     lines.push(
-      `${handles.of('r', id)} for ${picture}: ${placeText(place, 0, session.runs, node)}` +
+      `${runHandle(ctx, node, what, since)} for ${picture}: ${placeText(place, 0, session.runs, node)}` +
         `${under.has(node) && !(place.state === 'queued' && place.paused) ? ', already under way, so not started again' : ''}` +
-        `${lost.has(node) ? '. It waits for the job its last run lost, at no cost; only the person can order a new one' : ''}.`,
+        `${lost.has(node) ? '. It waits for a job of it that was lost, at no cost; only the person can order a new one' : ''}.`,
     )
   }
   return lines
@@ -207,6 +248,44 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         throw new KernelError('not-found', `${handles.of('p', gone)} is no longer on the canvas. Find it again with find_items.`)
       const estimate = await options.spend.estimate({ actor: ctx.actor, kind: what, nodes })
       return { text: [`Estimate: ${costText(estimate)}.`, ...(await startRuns(ctx, nodes, what))].join('\n') }
+    },
+  })
+
+  registry.register({
+    name: 'recover_run',
+    title: '找回任务',
+    description:
+      'Finds out what became of the paid requests of a picture whose end is not known, at no cost: waits again for a job ' +
+      'its platform still has, which gives a run handle, or asks the platform how it stands and fetches what it made. ' +
+      'It never orders anything.',
+    effect: 'run',
+    input: z.object({ picture: handle('p') }),
+    source: 'builtin',
+    targets: ({ picture }) => [picture],
+    async run({ picture: node }, ctx) {
+      const { session, account = OWNER } = ctx
+      const picture = ctx.handles.of('p', node)
+      const lines: string[] = []
+      // The newest first, as a picture has one run at a time.
+      for (const r of openOf(ctx, node).reverse()) {
+        const at = r.platform ?? 'its platform'
+        if (r.reconnects && !session.runs.has(node)) {
+          const since = Date.now()
+          session.reconnect(account, r.id)
+          lines.push(`${runHandle(ctx, node, r.kind ?? 'generate', since)} for ${picture}: waiting for its job at ${at} again.`)
+        } else if (r.checkable) {
+          const stands = await session.checkRequest(account, r.id)
+          const kept = `${at} did it, and it is paid for, but its edit step was deleted: it is fetched once an undo brings that back.`
+          lines.push(`${picture}: ${r.homeless && stands === 'completed' ? kept : STANDS[stands](at)}`)
+        } else {
+          const page = r.page ? ` (${r.page})` : ''
+          lines.push(
+            `${picture}: whether ${at} got the request is not known, and it cannot be asked about. Ask the person to look there${page}, ` +
+              'and to take the request off the run queue (移出列表) if another is to be ordered.',
+          )
+        }
+      }
+      return { text: lines.join('\n') || `${picture} has no paid request whose end is not known.` }
     },
   })
 

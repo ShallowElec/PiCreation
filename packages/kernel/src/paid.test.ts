@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mp4, png } from '../../provider-kit/test/fake.ts'
 import { createKernel, type Kernel, type KernelOptions } from './kernel'
 import { KeptRuns } from './keptRuns'
+import { agent, modern } from './mcp/testing'
 import type { Principal } from './shared/auth'
 import type { OpenRequest, Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
@@ -433,6 +434,49 @@ it('an edit step the app was killed on as its request left says so on its card o
   expect(await failure()).toMatchObject({ node: id, kind: 'steps', step: { id: 's' }, interrupted: true, request: request!.id })
   answer.resolve()
 }, 60_000)
+
+it.each<[string, (id: string) => Promise<void>, string, string, number]>([
+  [
+    'whose request may have arrived',
+    async (id) => {
+      platform.drops = 1
+      await kernel.run([id])
+    },
+    'cannot be asked about',
+    'unknown',
+    0,
+  ],
+  [
+    'whose job went on though called off',
+    async (id) => {
+      platform.takesCancel = false
+      await kernel.run([id])
+      await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '生成中' }))
+      await kernel.cancel(id)
+    },
+    'it is paid for',
+    'completed',
+    1,
+  ],
+])(
+  'an agent cannot order a card %s again, and finds out what became of it',
+  async (_, cut, says, status, results) => {
+    const mcp = { fetch: (request: Request, by: Principal) => kernel.mcp(request, by) }
+    const by = agent(['view', 'edit', 'run'], { allowance: { amount: 5, currency: 'USD' } })
+    const tool = async (name: string, args: object) => (await modern(mcp, by, 'tools/call', { name, arguments: args })).body.result
+    const id = await add('picture')
+    await cut(id)
+    await soon(async () => expect(await open()).toMatchObject([{ status: status === 'unknown' ? 'unknown' : 'stopped' }]))
+    platform.says = 'completed'
+    await tool('find_items', {})
+    const refused = [{ type: 'text', text: expect.stringMatching(/^Not started.*「?云平台.*recover_run/s) }]
+    expect(await tool('generate', { items: ['p1'] })).toMatchObject({ isError: true, content: refused })
+    expect(await tool('recover_run', { picture: 'p1' })).toMatchObject({ content: [{ text: expect.stringContaining(says) }] })
+    await soon(async () => expect(await open()).toMatchObject([{ status }]))
+    expect({ results: (await card(id)).results.length, orders: platform.orders }).toEqual({ results, orders: 1 })
+  },
+  60_000,
+)
 
 describe('a run the person cancels', () => {
   /** What is left of it: how many results its card has, what is said of its request, and what was spent. */
