@@ -83,6 +83,11 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     latest.current = keys
   })
   useEffect(() => {
+    /** The button last pressed with the pointer, which keeps the focus from then on. */
+    let pressed: EventTarget | undefined
+    const press = (e: PointerEvent) => {
+      pressed = e.composedPath().find(isPressable)
+    }
     const down = (e: KeyboardEvent) => {
       const k = latest.current
       // A place, a card or the comparison holds the keys while it shows.
@@ -107,9 +112,10 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       if (isTyping(e.target) && !settings && !submit) return
       if (isSlider(e.target) && /^(Arrow|Page|Home|End)/.test(e.key)) return
       // Enter presses the button that has the focus, a chip opening its menu, say; flying into the picture selected as
-      // well would do two things at once. In a tool that works at once that would do the last thing again, as turning the
-      // picture once more: there Enter is 完成, as that button says.
-      const ends = app && k.instant && binding.command === 'putToolAway'
+      // well would do two things at once. In a tool that works at once, on the button last pressed with the pointer, that
+      // would do the last thing again, as turning the picture once more: there Enter is 完成, as that button says. A button
+      // the keys went to is there to be pressed.
+      const ends = app && k.instant && binding.command === 'putToolAway' && e.target === pressed
       if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target) && !ends) return
       if (e.code === 'Space') {
         space.current = true
@@ -153,6 +159,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     const onPaste = (e: ClipboardEvent) => {
       if (ours(e)) latest.current.paste(e, pointer)
     }
+    window.addEventListener('pointerdown', press, true)
     window.addEventListener('pointermove', move, true)
     window.addEventListener('pointerout', leave, true)
     window.addEventListener('keydown', down)
@@ -161,6 +168,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
     window.addEventListener('copy', onCopy)
     window.addEventListener('cut', onCut)
     return () => {
+      window.removeEventListener('pointerdown', press, true)
       window.removeEventListener('pointermove', move, true)
       window.removeEventListener('pointerout', leave, true)
       window.removeEventListener('keydown', down)

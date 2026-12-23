@@ -196,8 +196,11 @@ it('V puts away the active tool on the picture page', () => {
   expect(putAway).toHaveBeenCalledOnce()
 })
 
-/** What `key` does on the picture's page, with the focus on `target` and a tool in hand that works at once, or not. */
-function keyed(key: string, target: 'button' | 'slider' | 'field' | 'picture', instant = true) {
+/**
+ * What `key` does on the picture's page, with the focus on `target`, a button there `pressed` with the pointer or come to
+ * by the keys, and a tool in hand that works at once, or not.
+ */
+function keyed(key: string, target: 'button' | 'slider' | 'field' | 'picture', { instant = true, pressed = true } = {}) {
   const kinds = { button: ['BUTTON', 'button'], slider: ['INPUT', '[type="range"]'], field: ['INPUT', ''], picture: ['DIV', ''] }
   const [tagName, is] = kinds[target] as [string, string]
   class Focused {
@@ -222,21 +225,24 @@ function keyed(key: string, target: 'button' | 'slider' | 'field' | 'picture', i
       return null
     }),
   )
+  const [focused, other] = [new Focused(), new Focused()]
+  window.dispatchEvent(Object.assign(new Event('pointerdown'), { composedPath: () => [{}, pressed ? focused : other, {}] }))
   const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
   const event = Object.assign(new Event('keydown', { cancelable: true }), { key, code: key, ...modifiers })
-  Object.defineProperty(event, 'target', { value: new Focused() })
+  Object.defineProperty(event, 'target', { value: focused })
   window.dispatchEvent(event)
   mounted.show(null)
   return { ended: putAway.mock.calls.length > 0, chose: chooseStepBy.mock.calls.length > 0, kept: event.defaultPrevented }
 }
 
 it.each([
-  ['ends a tool that works at once, on the button pressed last too, which it does not press again', 'button', true, true],
-  ['ends it on a slider just moved', 'slider', true, true],
-  ['stays with a field being typed in', 'field', true, false],
-  ['stays with a button of a tool that has yet to run', 'button', false, false],
-] as const)('Enter %s', (_, target, instant, ends) => {
-  expect(keyed('Enter', target, instant)).toEqual({ ended: ends, chose: false, kept: ends })
+  ['ends a tool that works at once, on the button pressed last too, which it does not press again', 'button', {}, true],
+  ['stays with a button the keys went to, which it presses', 'button', { pressed: false }, false],
+  ['ends it on a slider just moved', 'slider', {}, true],
+  ['stays with a field being typed in', 'field', {}, false],
+  ['stays with a button of a tool that has yet to run', 'button', { instant: false }, false],
+] as const)('Enter %s', (_, target, how, ends) => {
+  expect(keyed('Enter', target, how)).toEqual({ ended: ends, chose: false, kept: ends })
 })
 
 it.each([
