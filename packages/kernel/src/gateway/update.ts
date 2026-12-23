@@ -23,10 +23,11 @@ import { parseArgs } from 'node:util'
 import { APP_MANIFEST } from '../appManifest'
 import { Contributions } from '../contributions'
 import { envProxy } from '../download'
-import { alive, Held, LOCK, takeLock } from '../lock'
+import { Held, LOCK, takeLock } from '../lock'
 import { RuleFiles } from '../net/rules'
 import { Net } from '../net/service'
 import { discoverPlugins } from '../plugins'
+import { alive } from '../processMark'
 import { writeAtomic } from '../project'
 import type { JobList } from '../shared/calls/worker'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -305,10 +306,13 @@ async function downloadLatest(install: string, root: string, print: (line: strin
 /** Holds `<root>/.lock` when no gateway runs on the root; else the pid of the one that does. */
 async function rootLock(root: string): Promise<{ unlock: () => Promise<void> } | { gateway: number }> {
   try {
-    return { unlock: await takeLock(join(root, LOCK), false) }
+    return { unlock: await takeLock(join(root, LOCK)) }
   } catch (error) {
-    if (error instanceof Held) return { gateway: error.holder.pid }
-    throw error
+    if (!(error instanceof Held)) throw error
+    const { pid } = error.holder
+    // The signal that asks a gateway to update ends any other program.
+    if (!error.sure) throw new Error(`无法确认进程 ${pid} 是不是服务器：停止服务器后重试`, { cause: error })
+    return { gateway: pid }
   }
 }
 
@@ -363,7 +367,7 @@ export async function updateCommand(argv: string[], print: (line: string) => voi
     throw new Error(USAGE)
   const install = resolve(values.install)
   const root = resolve(values.root)
-  const unlock = await takeLock(join(install, '.update.lock'), false).catch((error: unknown) => {
+  const unlock = await takeLock(join(install, '.update.lock')).catch((error: unknown) => {
     if (error instanceof Held) throw new Error(`另一个更新（pid ${error.holder.pid}）正在进行`)
     throw error
   })

@@ -280,7 +280,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const now = options.now ?? Date.now
   const run = options.run ?? execRun
   await mkdir(root, { recursive: true, mode: 0o700 })
-  const unlock = await takeLock(join(root, '.lock'), false).catch((error: unknown) => {
+  const unlock = await takeLock(join(root, '.lock')).catch((error: unknown) => {
     if (error instanceof Held) throw new Error(`另一个 PiCreation 服务器（pid ${error.holder.pid}）正在使用 ${root}`)
     throw error
   })

@@ -1,13 +1,15 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir, uptime } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel } from './kernel'
 import { LOCK, lockDataFolder, lockProject } from './lock'
 import { ModelLibrary } from './modelLibrary'
+import { byPipe, system, type Processes } from './processMark'
 
 // Lets a test put the folder on a file system with no hard links, as a FAT or exFAT drive is.
 const links = vi.hoisted(() => ({ failWith: undefined as string | undefined, tried: 0 }))
@@ -44,17 +46,15 @@ async function lockSaying(folder: string, text: string): Promise<string> {
   return folder
 }
 /** Writes a lock as process `pid` would on the machine of id `machine`, named `name`. */
-const lockedBy = (folder: string, pid: number, machine = here, since = booted(), name = hostname()) =>
+const lockedBy = (folder: string, pid: number, machine = here, since: number | string = booted(), name = hostname()) =>
   lockSaying(folder, `${pid}\n${machine}\n${since}\n${name}\n`)
 const holder = async (folder: string) => (await readFile(join(folder, LOCK), 'utf8')).split('\n')[0]
 
 describe('the lock on a data folder', () => {
-  it('refuses a second kernel while the first holds it, naming the lock, and lets the next one in once it lets go', async () => {
+  it('refuses a second kernel while the first holds it, and lets the next one in once it lets go', async () => {
     const data = join(dir, 'data')
     const unlock = await lockDataFolder(data)
-    await expect(lockDataFolder(data)).rejects.toThrow(
-      `另一个 PiCreation 正在使用这个数据文件夹。确认没有别的 PiCreation 在运行后，删除 ${join(data, LOCK)} 再启动`,
-    )
+    await expect(lockDataFolder(data)).rejects.toMatchObject({ sure: true, message: '另一个 PiCreation 正在使用这个数据文件夹' })
     await unlock()
     await (
       await lockDataFolder(data)
@@ -102,8 +102,108 @@ describe('the lock on a data folder', () => {
 
   it('leaves a lock of a process still running', async () => {
     const data = await lockedBy(join(dir, 'running'), process.ppid)
-    await expect(lockDataFolder(data)).rejects.toThrow('另一个 PiCreation 正在使用这个数据文件夹')
+    await expect(lockDataFolder(data)).rejects.toMatchObject({ sure: false, message: '另一个 PiCreation 可能正在使用这个数据文件夹' })
     expect(await holder(data)).toBe(String(process.ppid))
+  })
+})
+
+/** Processes by pid, each with its mark, empty where the system does not say. */
+const made = (running: Record<number, string>): Processes => ({
+  alive: (pid) => pid in running,
+  mark: (pid) => Promise.resolve(running[pid] ?? ''),
+  is: (pid, mark) => Promise.resolve(running[pid] ? running[pid] === mark : null),
+})
+
+describe('the process a lock on a data folder names by pid and mark', () => {
+  const PID = 104
+  const HOUR = 3_600_000
+
+  it('no longer holds it once another program has its pid', async () => {
+    const data = await lockedBy(join(dir, 'reused'), PID, here, `${booted()} kernel`)
+    const unlock = await lockDataFolder(data, 'home', { processes: made({ [PID]: 'browser' }) })
+    expect(await holder(data)).toBe(String(process.pid))
+    await unlock()
+  })
+
+  it.each([
+    ['', booted()],
+    [' after the clock was set', booted() - HOUR],
+  ])('holds it for certain while it runs%s, whatever the person says', async (when, since) => {
+    const data = await lockedBy(join(dir, `same${when}`), PID, here, `${since} kernel`)
+    await expect(lockDataFolder(data, 'home', { processes: made({ [PID]: 'kernel' }), over: PID })).rejects.toMatchObject({ sure: true })
+  })
+
+  it.each([
+    ['a lock from before the marks', '', 'browser'],
+    ['a system that says nothing of it', ' kernel', ''],
+  ])('may hold it with %s, until the person says that this very process does not', async (name, mark, now) => {
+    const data = await lockedBy(join(dir, name), PID, here, `${booted()}${mark}`)
+    const processes = made({ [PID]: now })
+    await expect(lockDataFolder(data, 'home', { processes })).rejects.toMatchObject({ sure: false })
+    await expect(lockDataFolder(data, 'home', { processes, over: PID + 1 })).rejects.toMatchObject({ sure: false })
+    await (
+      await lockDataFolder(data, 'home', { processes, over: PID })
+    )()
+  })
+
+  it('may hold it on another computer, whose processes cannot be seen, but not in a folder a server keeps', async () => {
+    const write = () => lockedBy(join(dir, 'network home'), PID, 'another-machine-id', booted(), 'studio-mac')
+    const data = await write()
+    const said = { sure: false, message: '「studio-mac」可能正在使用这个数据文件夹' }
+    await expect(lockDataFolder(data, 'home', { processes: made({}) })).rejects.toMatchObject(said)
+    await (
+      await lockDataFolder(data, 'home', { processes: made({}), over: PID })
+    )()
+    await (
+      await lockDataFolder(await write(), 'machine', { processes: made({}) })
+    )()
+  })
+})
+
+describe('the mark of a process', () => {
+  it('is in the lock it takes, on the line versions from before the marks leave unread', async () => {
+    const data = join(dir, 'marked')
+    const unlock = await lockDataFolder(data)
+    const lines = (await readFile(join(data, LOCK), 'utf8')).split('\n')
+    await unlock()
+    expect(lines).toHaveLength(5)
+    expect(await system.is(process.pid, lines[2]!.split(' ').slice(1).join(' '))).toBe(true)
+  })
+
+  it.runIf(process.platform !== 'win32')(
+    'tells it from others whatever its name, and is gone once it ended, though its parent has not heard',
+    async () => {
+      // Reads as an ended process to whoever takes the name's first bracket for its last.
+      const name = join(dir, 'a) Z 1 (b')
+      await symlink('/bin/sh', name)
+      // The inner shell ends as its input does; `cat`, its parent by then, never asks what became of it.
+      const parent = spawn(name, ['-c', '"$0" -c "read _; exit" <&3 & echo $!; exec cat', name], {
+        stdio: ['pipe', 'pipe', 'inherit', 'pipe'],
+      })
+      try {
+        const pid = Number(await new Promise((resolve) => parent.stdout!.once('data', resolve)))
+        const data = await lockedBy(join(dir, 'real'), pid, here, `${booted()} ${await system.mark(pid)}`)
+        await expect(lockDataFolder(data)).rejects.toMatchObject({ sure: true })
+        const other = await lockedBy(join(dir, 'other'), pid, here, `${booted()} ${await system.mark(process.ppid)}`)
+        await (
+          await lockDataFolder(other)
+        )()
+        ;(parent.stdio[3] as NodeJS.WritableStream).end()
+        await vi.waitFor(async () => (await lockDataFolder(data))())
+        expect(system.alive(pid)).toBe(true)
+      } finally {
+        parent.stdin!.end()
+        await new Promise((resolve) => parent.once('exit', resolve))
+      }
+    },
+  )
+
+  it('is on Windows a pipe that answers only while it runs, and never an address a lock made up', async () => {
+    const pipes = byPipe(process.platform === 'win32' ? undefined : (mark) => join(dir, mark))
+    const mark = await pipes.mark(process.pid)
+    expect(await pipes.is(process.pid, mark)).toBe(true)
+    expect(await pipes.is(process.pid, randomUUID())).toBe(false)
+    expect(await pipes.is(process.pid, `../${mark}`)).toBeNull()
   })
 })
 

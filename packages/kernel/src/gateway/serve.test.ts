@@ -469,7 +469,7 @@ describe("the gateway's projects", () => {
   it('starts a kernel only once the one before it has let go of its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
-    const release = await takeLock(join(root, 'kernels', a, '.lock'), false)
+    const release = await takeLock(join(root, 'kernels', a, '.lock'))
     expect((await get(url, `/p/${a}/`, cookie, PAGE)).status).toBe(503)
     // A kernel started after it is up by now, so one started without waiting would have found the lock and failed.
     await opened(url, b, cookie)
@@ -1951,7 +1951,7 @@ describe("a person's agent tokens", () => {
     const { url, cookie, desktop, own } = people
     const { token, info } = await agentOf(url, desktop)
     // The kernel waits for its folder's lock before it starts.
-    const release = await takeLock(join(root, 'kernels', own, '.lock'), false)
+    const release = await takeLock(join(root, 'kernels', own, '.lock'))
     const answer = mcp(url, own, { authorization: `Bearer ${token}` })
     await vi.waitFor(async () => expect(await (await get(url, `/p/${own}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' }))
     expect((await callGateway(url, people[by], call, of === 'token' ? info.id : people.memberId)).status).toBe(200)

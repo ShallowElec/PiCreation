@@ -889,7 +889,7 @@ export class WorkerRunning extends Error {}
  * naming its pid, while another worker runs there; a lock left by one that is gone is taken over (see `lock.ts`).
  */
 export async function lockWorker(dataDir: string): Promise<() => Promise<void>> {
-  return takeLock(join(dataDir, LOCK_FILE), false).catch((error: unknown) => {
+  return takeLock(join(dataDir, LOCK_FILE)).catch((error: unknown) => {
     if (error instanceof Held) throw new WorkerRunning(`another worker (pid ${error.holder.pid}) is running on ${dataDir}`)
     throw error
   })
