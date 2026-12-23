@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type {
@@ -13,6 +13,7 @@ import type {
   ModelEntry,
   ModelField,
 } from '@picreation/plugin-api'
+import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
@@ -2115,8 +2116,9 @@ describe('Backends', () => {
       const generate = async (_backend: string, r: GenerateRequest) => {
         const shades = [...new Set((await realCodec.read(r.media![1]!)).data)]
         sent.push([r.task, r.model, r.width, r.height, await Promise.all(r.media!.map(pictureSize)), shades])
+        // The picture back without its transparency, which such models do not know.
         const file = join(r.dir, 'erased.png')
-        await copyFile(r.media![0]!, file)
+        await sharp(r.media![0]!).removeAlpha().toFile(file)
         return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], cost }
       }
       const input = { width: 96, height: 64, data: new Uint8Array(96 * 64 * 4).fill(200) }

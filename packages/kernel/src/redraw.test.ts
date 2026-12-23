@@ -1,7 +1,7 @@
 import type { Progress } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { codec } from './codec'
-import type { Bitmap } from './edits'
+import { crop, type Bitmap } from './edits'
 import {
   engineLimits,
   erase,
@@ -276,27 +276,41 @@ describe('an erase', () => {
   const FILL = 99
   type Boxes = { x: number; y: number; width: number; height: number }[]
 
-  /** `boxes` erased from a picture of 640×480, where one hundredth of the longer side is 6 px, by a model that answers `answer`. */
-  async function erased(boxes: Boxes, answer: (picture: Bitmap, hole: Bitmap) => Bitmap | Promise<Bitmap>) {
-    const input = picture(width, height)
+  /**
+   * `boxes` erased from `input`, 640×480 so that one hundredth of the longer side is 6 px, by a model that answers
+   * `answer`, which has no transparency.
+   */
+  async function erased(boxes: Boxes, answer: (picture: Bitmap, hole: Bitmap) => Bitmap | Promise<Bitmap>, input = opaque()) {
     const m = mask(width, height, boxes[0]!)
     for (const b of boxes)
       for (let y = b.y; y < b.y + b.height; y++) m.data.fill(255, (y * width + b.x) * 4, (y * width + b.x + b.width) * 4)
     const { bitmap } = await erase({ input, mask: m }, { codec, engine: async (p, h) => ({ bitmap: await answer(p, h) }) })
-    /** The pixels at least `from` and at most `to` from the nearest box whose colour is not `colour`. */
-    const others = (from: number, to: number, colour: (i: number) => number) => {
+    /** The pixels at least `from` and at most `to` from the nearest box whose bytes are not what `byte` says. */
+    const others = (from: number, to: number, byte: (i: number) => number) => {
       const found: number[] = []
       for (let i = 0; i < width * height; i++) {
         const [x, y] = [i % width, Math.floor(i / width)]
         const away = Math.min(...boxes.map((b) => Math.max(b.x - x, x - (b.x + b.width - 1), b.y - y, y - (b.y + b.height - 1), 0)))
-        if (away >= from && away <= to && [0, 1, 2].some((c) => bitmap.data[i * 4 + c] !== colour(i * 4 + c))) found.push(i)
+        if (away >= from && away <= to && [0, 1, 2, 3].some((c) => bitmap.data[i * 4 + c] !== byte(i * 4 + c))) found.push(i)
       }
       return found
     }
-    return { input, others }
+    return { input, bitmap, others }
   }
-  /** As LaMa answers: what is marked filled in, the rest as it was. */
-  const filled = (p: Bitmap, hole: Bitmap) => ({ ...p, data: p.data.map((v, i) => (i % 4 < 3 && hole.data[i] ? FILL : v)) })
+  /** `picture` with its alpha `alpha(x)`; where that is 0 its colour is black, as in a cut-out's file. */
+  const opaque = (alpha: (x: number) => number = () => 255) => {
+    const p = picture(width, height)
+    for (let i = 0; i < p.data.length; i += 4) {
+      p.data[i + 3] = alpha((i / 4) % width)
+      if (!p.data[i + 3]) p.data.fill(0, i, i + 3)
+    }
+    return p
+  }
+  /** As LaMa answers: what is marked filled in, the rest as it was, on white where it was see-through. */
+  const filled = (p: Bitmap, hole: Bitmap) => ({
+    ...p,
+    data: p.data.map((v, i) => (i % 4 === 3 ? 255 : hole.data[i] ? FILL : p.data[i - (i % 4) + 3] ? v : 255)),
+  })
 
   it.each<[string, Boxes]>([
     ['a thing', [{ x: 300, y: 200, width: 60, height: 40 }]],
@@ -310,8 +324,47 @@ describe('an erase', () => {
     ],
   ])('takes out %s with its rim, and past a soft edge leaves every pixel as it was', async (_, boxes) => {
     const { input, others } = await erased(boxes, filled)
-    expect(others(0, 5, () => FILL)).toEqual([])
+    expect(others(0, 5, (i) => (i % 4 < 3 ? FILL : 255))).toEqual([])
     expect(others(14, Infinity, (i) => input.data[i]!)).toEqual([])
+  })
+
+  it.each([
+    ['see-through', 0],
+    ['half see-through', 100],
+  ])('leaves the ground %s where something on it goes', async (_, alpha) => {
+    const { bitmap } = await erased(
+      [{ x: 300, y: 200, width: 60, height: 40 }],
+      filled,
+      opaque(() => alpha),
+    )
+    expect(new Set(bitmap.data.filter((_, i) => i % 4 === 3))).toEqual(new Set([alpha]))
+  })
+
+  it('takes the tone of what it makes up from what shows alone, not from the colours hidden in the ground beside it', async () => {
+    const box = { x: 340, y: 200, width: 60, height: 40 }
+    const { bitmap } = await erased(
+      [box],
+      filled,
+      opaque((x) => (x < 412 ? 255 : 0)),
+    )
+    expect(new Set(crop(bitmap, box).data.filter((_, i) => i % 4 < 3))).toEqual(new Set([FILL]))
+  })
+
+  it('gives whatever else waits a turn while it puts a large part of a photo back', async () => {
+    const [w, h] = [2000, 1500]
+    let turns = 0
+    let made = false
+    const count = () => {
+      turns++
+      if (!made) setImmediate(count)
+    }
+    const engine = async (p: Bitmap) => {
+      setImmediate(count)
+      return { bitmap: p }
+    }
+    await erase({ input: picture(w, h), mask: mask(w, h, { x: 100, y: 100, width: 1800, height: 1300 }) }, { codec, engine })
+    made = true
+    expect(turns).toBeGreaterThan(20)
   })
 
   it('keeps the rest exact with a model that answers all of it anew, at a size of its own', async () => {

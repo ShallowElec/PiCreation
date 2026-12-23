@@ -19,7 +19,7 @@
  * The plan of engine calls is computed apart from running them, so an estimate counts exactly the calls a run makes.
  */
 import type { Cost, Limits, Progress } from '@picreation/plugin-api'
-import { blend, blurred, crop, cut, grown, matchTone, padded, paste, type Bitmap, type Codec } from './edits'
+import { blend, blurred, crop, cut, grown, matchTone, padded, paste, solid, toneCell, type Bitmap, type Codec } from './edits'
 import { sumCosts } from './shared/image'
 import { sizeBlocker, type Box, type Size } from './shared/steps'
 
@@ -279,10 +279,10 @@ const GROW = 0.01
 const FEATHER = 0.04
 
 /** The mask an engine call gets: `mask` fully white a little past its own edge, then fading out over the feather. */
-function denoiseMask(mask: Bitmap, strength: number): Bitmap {
+async function denoiseMask(mask: Bitmap, strength: number): Promise<Bitmap> {
   const side = Math.min(mask.width, mask.height)
   const feather = Math.round(FEATHER * strength * side)
-  return blurred(grown(mask, Math.max(1, Math.round(GROW * side)) + feather), feather)
+  return blurred(await grown(mask, Math.max(1, Math.round(GROW * side)) + feather), feather)
 }
 
 /**
@@ -305,12 +305,12 @@ async function drawPass(
   const kept = crop(canvas, box)
   const init = await toEngine(kept)
   const blendMask = mask && crop(mask, box)
-  const denoise = blendMask && denoiseMask(await toEngine(blendMask), ask.strength)
+  const denoise = blendMask && (await denoiseMask(await toEngine(blendMask), ask.strength))
   const drawn = await tools.engine(init, denoise, ask, tools.progress)
   const { width, height } = drawn.bitmap
   if (width !== size.width || height !== size.height)
     throw new Error(`引擎画出的图是 ${width}×${height}，要的是 ${size.width}×${size.height}`)
-  const toned = denoise ? matchTone(init, drawn.bitmap, denoise) : drawn.bitmap
+  const toned = denoise ? await matchTone(init, drawn.bitmap, denoise) : drawn.bitmap
   const back = scaled ? await tools.codec.resize(toned, box.width, box.height) : cut(toned, box)
   // Raster order: only the tiles to the left and above are drawn yet, and this one fades in across its overlap with them.
   const overlap = (axis: 'x' | 'y', length: 'width' | 'height', across: 'x' | 'y', span: 'width' | 'height') =>
@@ -320,7 +320,7 @@ async function drawPass(
         .filter((p) => p.box[axis] < box[axis] && p.box[across] < box[across] + box[span] && box[across] < p.box[across] + p.box[span])
         .map((p) => p.box[axis] + p.box[length] - box[axis]),
     )
-  paste(canvas, blendMask ? blend(kept, back, blendMask) : back, box, {
+  paste(canvas, blendMask ? await blend(kept, back, blendMask) : back, box, {
     left: overlap('x', 'width', 'y', 'height'),
     top: overlap('y', 'height', 'x', 'width'),
   })
@@ -422,7 +422,7 @@ export async function instruct(
     let bitmap = back
     if (blendMask) {
       bitmap = { ...input, data: new Uint8Array(input.data) }
-      paste(bitmap, blend(kept, matchTone(kept, back, blendMask), blendMask), box, { left: 0, top: 0 })
+      paste(bitmap, await blend(kept, await matchTone(kept, back, blendMask), blendMask), box, { left: 0, top: 0 })
     }
     const used = drawn.seed ?? seed
     variants.push({ bitmap, ...(used === null ? {} : { seed: used }), ...(drawn.cost ? { cost: drawn.cost } : {}) })
@@ -449,35 +449,74 @@ export interface EraseSpec {
  */
 const RIM = 0.01
 
+/**
+ * The parts of a picture that a change to what `mask` marks can reach, `reach` pixels away at most, those that meet as
+ * one. Each is worked on by itself: all of a photo, for two specks in its corners, would take longer than the model does.
+ */
+function partsOf(mask: Bitmap, reach: number): Box[] {
+  // A grid is enough to tell them apart, and quick to go over.
+  const cell = Math.ceil(Math.max(mask.width, mask.height) / 100)
+  const across = Math.ceil(mask.width / cell)
+  const marked = new Uint8Array(across * Math.ceil(mask.height / cell))
+  for (let y = 0; y < mask.height; y++) {
+    const row = Math.floor(y / cell) * across
+    for (let x = 0; x < mask.width; x++) if (mask.data[(y * mask.width + x) * 4]) marked[row + Math.floor(x / cell)] = 1
+  }
+  let parts: Box[] = []
+  for (const [g, any] of marked.entries()) {
+    if (!any) continue
+    const [x, y] = [Math.max(0, (g % across) * cell - reach), Math.max(0, Math.floor(g / across) * cell - reach)]
+    let part: Box = {
+      x,
+      y,
+      width: Math.min(mask.width, ((g % across) + 1) * cell + reach) - x,
+      height: Math.min(mask.height, (Math.floor(g / across) + 1) * cell + reach) - y,
+    }
+    // Joined with those it meets it is larger, and may meet a further one.
+    for (let met = meeting(parts, part); met.length > 0; met = meeting(parts, part)) {
+      parts = parts.filter((other) => !met.includes(other))
+      part = met.reduce(joined, part)
+    }
+    parts.push(part)
+  }
+  return parts
+}
+
+const meeting = (parts: Box[], a: Box) =>
+  parts.filter((b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height)
+
+function joined(a: Box, b: Box): Box {
+  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)]
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y }
+}
+
 /** `input` without what `mask` marks. */
 export async function erase({ input, mask }: EraseSpec, tools: { codec: Codec; engine: EraseEngine }): Promise<Redrawn> {
   checkMask(input, mask)
   const bitmap = { ...input, data: new Uint8Array(input.data) }
-  const marked = maskBox(mask)
-  // A mask that marks nothing takes nothing out, as with a redraw.
-  if (!marked) return { bitmap }
   const rim = Math.max(1, Math.round(RIM * Math.max(input.width, input.height)))
   const feather = Math.ceil(rim / 2)
-  // Worked out in the part that changes alone: in all of a photo it would take longer than the model does.
-  const reach = 2 * rim + 2
-  const box = around(input, {
-    x: marked.x - reach,
-    y: marked.y - reach,
-    width: marked.width + 2 * reach,
-    height: marked.height + 2 * reach,
-  })
-  const solid = (b: Bitmap) => ({ ...b, data: b.data.map((v) => (v ? 255 : 0)) })
-  const through = blurred(grown(solid(crop(mask, box)), rim + feather), feather)
-  // The model makes up all that is let through in any share, and gets it in white alone, as some take no other shade.
-  const gone = solid(through)
-  const hole = { ...input, data: new Uint8Array(input.data.length) }
-  for (let i = 3; i < hole.data.length; i += 4) hole.data[i] = 255
-  paste(hole, gone, box, { left: 0, top: 0 })
+  // Beyond the soft edge there has to be enough of the picture kept to tell its tone from.
+  const parts = partsOf(mask, 2 * rim + 2 * toneCell(input))
+  // A mask that marks nothing takes nothing out, as with a redraw.
+  if (parts.length === 0) return { bitmap }
+  const hole = await solid({ ...input, data: new Uint8Array(input.data.length) })
+  const edges: { box: Box; through: Bitmap; gone: Bitmap }[] = []
+  for (const box of parts) {
+    const through = await blurred(await grown(await solid(crop(mask, box)), rim + feather), feather)
+    // The model makes up all that is let through in any share, and gets it in white alone, as some take no other shade.
+    const gone = await solid(through)
+    paste(hole, gone, box, { left: 0, top: 0 })
+    edges.push({ box, through, gone })
+  }
   const made = await tools.engine(input, hole)
-  const kept = crop(input, box)
-  const back = crop(await resized(tools.codec, made.bitmap, input), box)
-  // The tone is told by what the model kept alone: over the soft edge it made up what is there, and the picture may
-  // still show the thing's shadow.
-  paste(bitmap, blend(kept, matchTone(kept, back, gone), through), box, { left: 0, top: 0 })
+  const back = await resized(tools.codec, made.bitmap, input)
+  for (const { box, through, gone } of edges) {
+    const kept = crop(input, box)
+    // The tone is told by what the model kept alone: over the soft edge it made up what is there, and the picture may
+    // still show the thing's shadow. Models answer without transparency, so what they made up takes on that round it too.
+    const toned = await matchTone(kept, crop(back, box), gone, [0, 1, 2, 3])
+    paste(bitmap, await blend(kept, toned, through), box, { left: 0, top: 0 })
+  }
   return { ...made, bitmap }
 }
