@@ -36,7 +36,7 @@ const EDITOR = offer('model:editor', part('model', 60), part('encoder', 30), par
  * `offers` over the app's own download queue kept in `dir`, and a model library that lists what the queue finished
  * after `library`. The network holds every file until `deliver` or `fail` lets it go.
  */
-async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = []) {
+async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = [], list = () => offers) {
   const models = join(dir, 'models')
   let listed = [...library] as ModelEntry[]
   const heard = new Set<(d: DownloadInfo) => void>()
@@ -74,10 +74,11 @@ async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = []) {
   close = () => queue.close()
   queue.limit(9)
   await queue.load()
+  const logged: string[] = []
   const lib = modelOffers(
     {
       dataDir: join(dir, 'data'),
-      log: () => {},
+      log: (message) => void logged.push(message),
       models: { dir: models, list: () => listed, onChange: () => () => {} },
       downloads: {
         enqueue: async ({ file, into, ...request }) => queue.add('test', { ...request, file: within(join(dir, into), file) }),
@@ -89,7 +90,7 @@ async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = []) {
         cancel: (id) => void queue.cancel(id),
       },
     },
-    () => offers,
+    list,
   )
   const settle = async (name: string, error?: Error) => {
     await vi.waitFor(() => expect(going.has(name)).toBe(true))
@@ -98,7 +99,14 @@ async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = []) {
     const ended = error ? 'failed' : 'done'
     await vi.waitFor(() => expect(queue.list().find((d) => d.name === name)?.state).toBe(ended))
   }
-  return { lib, asked, queue, deliver: (name: string) => settle(name), fail: (name: string, why: string) => settle(name, new Error(why)) }
+  return {
+    lib,
+    asked,
+    queue,
+    logged,
+    deliver: (name: string) => settle(name),
+    fail: (name: string, why: string) => settle(name, new Error(why)),
+  }
 }
 
 const item = (lib: Library, id = EDITOR.id) => lib.state().items.find((i) => i.id === id)
@@ -182,6 +190,28 @@ it('leaves a file two models share to the one still wanted when the other is can
   await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'available', size: 90 }))
   expect(await there('vae')).toBe(true)
   expect(item(lib, camera.id)).toMatchObject({ state: 'installed' })
+})
+
+it.each<[string, unknown[], RegExp]>([
+  ['of no files', [{ ...EDITOR, id: 'bad', files: [] }], /^offers of models: bad names no files/],
+  ['without its files', [{ id: 'bad', name: 'bad' }], /^offers of models: bad names no files/],
+  ['of a file of no size', [offer('bad', part('model', 60), part('empty', 0))], /^offers of models: bad names no files, or one without/],
+  ['of a file whose size is no number', [offer('bad', part('model', 60, { size: NaN }))], /^offers of models: bad names no files, or one/],
+  ['with the id of another', [{ ...EDITOR, name: 'bad' }], /^offers of models: two have the id model:editor/],
+])('leaves out an offer %s, and logs that once', async (_, bad, said) => {
+  const { lib, logged } = await open([EDITOR, ...(bad as ModelOffer[])])
+  lib.state()
+  expect(lib.state().items.map((i) => i.name)).toEqual([EDITOR.name])
+  expect(logged).toEqual([expect.stringMatching(said)])
+})
+
+it('offers nothing where the plugin fails to list its offers, and logs why', async () => {
+  const { lib, logged } = await open([], [], () => {
+    throw new Error('no table')
+  })
+  expect(lib.state().items).toEqual([])
+  expect(() => lib.download(EDITOR.id)).not.toThrow()
+  expect(logged).toEqual(['offers of models: they could not be listed: no table'])
 })
 
 it('says why a download the queue refuses did not start', async () => {

@@ -21,6 +21,30 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
   /** Why an offer's download could not be queued, by the offer's id. */
   const refused = new Map<string, string>()
 
+  /** What was wrong with the offers, each said to the log once: they are read at every change. */
+  const said = new Set<string>()
+  const wrong = (what: string) => {
+    if (!said.has(what)) log(`offers of models: ${what}`, 'warn')
+    said.add(what)
+  }
+  /** The plugin's offers without those that could not be shown or fetched; none where its list fails. */
+  const offered = (): ModelOffer[] => {
+    const ids = new Set<string>()
+    try {
+      return list().filter(({ id, files }) => {
+        const sized = Array.isArray(files) && files.length > 0 && files.every((f) => f.size > 0 && Number.isFinite(f.size))
+        const taken = ids.has(id)
+        if (!sized) wrong(`${id} names no files, or one without its size`)
+        else if (taken) wrong(`two have the id ${id}, and the first counts`)
+        else ids.add(id)
+        return sized && !taken
+      })
+    } catch (error) {
+      wrong(`they could not be listed: ${error instanceof Error ? error.message : String(error)}`)
+      return []
+    }
+  }
+
   const pathOf = (f: OfferedFile) => join(f.into === 'models' ? models.dir : dataDir, ...f.file.split('/'))
   const there = (f: OfferedFile) => {
     const path = pathOf(f)
@@ -62,7 +86,7 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
 
   return {
     state: () => ({
-      items: list().map((offer) => {
+      items: offered().map((offer) => {
         const { files: _, ...item } = offer
         return { ...item, kind: 'model', ...standing(offer) }
       }),
@@ -72,7 +96,7 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
       return () => listeners.delete(listener)
     },
     download: (id) => {
-      const offer = list().find((o) => o.id === id)
+      const offer = offered().find((o) => o.id === id)
       if (!offer) return
       refused.delete(id)
       void enqueue(offer)
@@ -84,7 +108,7 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
         .finally(changed)
     },
     cancel: (id) => {
-      const offer = list().find((o) => o.id === id)
+      const offer = offered().find((o) => o.id === id)
       if (!offer) return
       const { own } = queued(offer)
       // One file called off takes the rest of its download with it, also when only one shared with another is to come.
