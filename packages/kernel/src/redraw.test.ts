@@ -59,7 +59,7 @@ describe('redraw', () => {
 
   it('a masked redraw draws only the region around the mask, at about native size', async () => {
     const { calls, engine } = recording()
-    await run(picture(4096, 4096), mask(4096, 4096, { x: 1800, y: 1800, width: 300, height: 300 }), engine)
+    await run(picture(2048, 2048), mask(2048, 2048, { x: 800, y: 800, width: 300, height: 300 }), engine)
     // 300 px and a third of it on each side make 500 px, scaled to the model's native megapixel.
     expect(calls.map((c) => [c.init.width, c.init.height, !!c.mask])).toEqual([[1024, 1024, true]])
   })
