@@ -17,11 +17,12 @@ import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
-import { pictureSize } from './codec'
+import { codec, pictureSize } from './codec'
 import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
-import { levelOf, placesOf, type Input, type Recipe } from './shared/image'
+import { levelOf, placeOf, placesOf, type Input, type Recipe } from './shared/image'
+import { offerWords, type NamedPlaces, type Offer } from './shared/places'
 import type { Bitmap, Codec } from './edits'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import {
@@ -32,6 +33,7 @@ import {
   type Call,
   type Job,
   type PluginCredentials,
+  type CallCheck,
   type RunProgress,
   type TaskCall,
 } from './backend'
@@ -1665,6 +1667,18 @@ describe('Backends', () => {
       ...overrides,
     })
 
+    const offers = (models: ModelChoice[], standing: Partial<BackendCatalog> = {}): BackendCatalog => ({
+      ready: true,
+      models,
+      capabilities: [],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+      ...standing,
+    })
+
     /**
      * Three backends, the cloud one declared first, reached through `calls`; those given models are ready and offer them,
      * the others are still starting. The plugin of `keyless` has no API key yet.
@@ -1687,18 +1701,7 @@ describe('Backends', () => {
         ],
         calls as BackendCalls,
       )
-      for (const [id, list] of Object.entries(models))
-        backends.catalog(id, {
-          ready: true,
-          ...(id === 'cloud' ? { cloud: true } : {}),
-          models: list,
-          capabilities: [],
-          vaes: [],
-          loras: [],
-          samplers: [],
-          schedulers: [],
-          controls: [],
-        })
+      for (const [id, list] of Object.entries(models)) backends.catalog(id, offers(list, id === 'cloud' ? { cloud: true } : {}))
       return backends
     }
 
@@ -1718,9 +1721,21 @@ describe('Backends', () => {
       ['the first local backend that can', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, { model: 'A', backend: '当前' }],
       ['a local backend before a cloud one', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, { model: 'L', backend: '本机' }],
       ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, { model: 'C', backend: '云端' }],
+      [
+        'a model of the same backend that lacks nothing before one that does',
+        { active: [r, { ...cut('a'), lacking: ['VAE'] }, cut('b')], local: [], cloud: [] },
+        {},
+        { model: 'B', backend: '当前' },
+      ],
+      [
+        'a cloud backend when the local model lacks a part',
+        { active: [{ ...r, capabilities: ['remove-background'] as Capability[], lacking: ['VAE'] }], local: [], cloud: [cut('c')] },
+        {},
+        { model: 'C', backend: '云端' },
+      ],
     ])('a task goes to %s', async (_, models, overrides, runs) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
-      expect(await tasks(models, { check }).checkTask(call(overrides))).toEqual({ ok: true, runs })
+      expect(await tasks(models, { check }).checkTask(call(overrides))).toMatchObject({ ok: true, runs })
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs.model.toLowerCase() })
     })
 
@@ -1748,15 +1763,314 @@ describe('Backends', () => {
         {},
         '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
       ],
+      [
+        'the only model that can lacks a part',
+        { active: [r], local: [{ ...cut('l'), lacking: ['VAE'], note: '缺少 VAE：在「模型库」中下载或导入' }], cloud: [] },
+        {},
+        '「本机」能抠图：缺少 VAE：在「模型库」中下载或导入',
+      ],
     ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
       const check = vi.fn()
       expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })
       expect(check).not.toHaveBeenCalled()
     })
 
-    it('a task that a backend still starting may take is refused as one to ask again', async () => {
-      const backends = tasks({ active: [r], local: [] }, { check: vi.fn() }, 'c')
-      expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '正在启动引擎', starting: true })
+    describe('while a local engine that may do a task starts, with a cloud one ready', () => {
+      const starting = [
+        ['has not reported yet', undefined],
+        ['lists no models yet', offers([], { ready: false, busy: '正在识别模型文件' })],
+        ['lists its models already', offers([cut('l')], { ready: false, busy: '正在启动引擎' })],
+      ] as const
+      const run = (catalog: BackendCatalog | undefined) => {
+        const generate = vi.fn(async (backend: string) => Promise.reject(new Error(`ran on ${backend}`)))
+        const check = vi.fn(async (backend: string) => ({
+          ok: true,
+          ...(backend === 'cloud' ? { cost: { amount: 0.04, currency: 'USD' } } : {}),
+        }))
+        const backends = tasks({ active: [r], cloud: [cut('c')] }, { generate, check })
+        if (catalog) backends.catalog('local', catalog)
+        const named = backends.named(call().recipe, undefined)
+        const said: unknown[] = []
+        const running = (to: NamedPlaces = named) =>
+          backends.task(call({ named: to }), '/nowhere', new AbortController().signal, (p) => said.push(p))
+        return { backends, generate, named, running, said }
+      }
+
+      it.each(starting)('the task waits for one that %s, and says so, with what the cloud one would cost', async (_, catalog) => {
+        const { backends, running, said } = run(catalog)
+        const places = { 'remove-background': expect.objectContaining({ backend: 'cloud' }) as unknown }
+        const waits = { why: '正在等待本机启动', instead: { to: '云端', cost: { amount: 0.04, currency: 'USD' }, places } }
+        expect(await backends.checkTask(call())).toEqual({ ok: true, waits, shown: { 'remove-background': null } })
+        const ran = expect(running()).rejects.toThrow('ran on local')
+        backends.catalog('local', offers([cut('l')]))
+        await ran
+        expect(said).toEqual([{ fraction: 0, waits }, { fraction: 0 }])
+      })
+
+      it('the task goes to the cloud one at once for a person who presses that', async () => {
+        const { backends, running } = run(undefined)
+        const { waits } = await backends.checkTask(call())
+        await expect(running(waits?.instead?.places)).rejects.toThrow('ran on cloud')
+      })
+
+      it('the task fails, saying what still starts and still offering the cloud one, when that takes too long', async () => {
+        vi.useFakeTimers()
+        try {
+          const ran = expect(run(undefined).running()).rejects.toMatchObject({
+            message: '「本机」仍在启动：稍后重试',
+            instead: { to: '云端', cost: { amount: 0.04, currency: 'USD' } },
+          })
+          await vi.advanceTimersByTimeAsync(20_000)
+          await ran
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      const PRICE = '重试将改用「云端」，约 US$0.04'
+      const ready = offers([cut('l')])
+      const [NONE, GONE] = ['没有能抠图的本机模型', '「本机」不能再抠图']
+      it.each<[string, BackendCatalog | undefined, BackendCatalog | null, string]>([
+        ['does not start', starting[2][1], offers([cut('l')], { ready: false, problem: '引擎无法启动' }), '「本机」能抠图：引擎无法启动'],
+        [
+          'stops after the run was started',
+          ready,
+          offers([cut('l')], { ready: false, problem: '引擎多次异常退出\n[ERROR] ggml_vulkan: device lost' }),
+          '「本机」能抠图：引擎多次异常退出',
+        ],
+        ['is given up, listing no model', ready, offers([], { ready: false, problem: '插件多次异常退出' }), GONE],
+        ['starts with a model that lacks a part', undefined, offers([{ ...cut('l'), lacking: ['VAE'] }]), '「本机」能抠图：缺少 VAE'],
+        ['starts with no model that can do it', starting[1][1], offers([{ ...r, id: 'l' }]), NONE],
+        ['is turned off after the run was started', ready, null, GONE],
+        ['is turned off while the run waits for it', starting[2][1], null, NONE],
+      ])('the task is not paid for instead when one that is to do it %s, but says what it would cost', async (_, first, then, why) => {
+        const { backends, generate, running, named } = run(first)
+        const waits = !first?.ready
+        if (!waits) backends.catalog('local', then)
+        const failed = expect(running()).rejects.toThrow(`${PRICE}。${why}`)
+        if (waits) backends.catalog('local', then)
+        await failed
+        expect(generate).not.toHaveBeenCalled()
+        // As a run's own check hears it, so that nobody is asked to pay for what is then refused.
+        expect(await backends.checkTask(call({ named }))).toMatchObject({ dearer: { to: '云端', why }, cost: { amount: 0.04 } })
+      })
+
+      it.each<[string, { chosen?: true; named?: true }, CallCheck]>([
+        [
+          'it waits for one the person chose for the picture’s model',
+          { chosen: true },
+          { ok: true, waits: { why: '正在等待租的机器启动' } },
+        ],
+        ['it waits for one the run’s check named', { named: true }, { ok: true, waits: { why: '正在等待租的机器启动' } }],
+        ['it goes on without one nobody sent it to', {}, { ok: true, runs: { model: 'C', backend: '云端' } }],
+      ])('with the engine of a rented machine starting again, %s', async (_, sent, checked) => {
+        const backends = new Backends(
+          () => ({ fields: [], values: {} }),
+          () => undefined,
+          requests,
+        )
+        backends.attach(
+          [
+            { id: 'rented', name: '租的机器', plugin: 'r', version: '1.0.0', billed: true },
+            { id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' },
+          ],
+          { check: async () => ({ ok: true }) } as unknown as BackendCalls,
+        )
+        backends.catalog('cloud', offers([cut('c')], { cloud: true }))
+        backends.catalog('rented', offers([r, cut('x')]))
+        backends.remember({ get: () => ({}), save: async () => undefined })
+        if (sent.chosen) await backends.runOn('r', 'rented', OWNER)
+        const place = backends.named(call().recipe, OWNER)['remove-background']!
+        backends.catalog('rented', offers([], { ready: false, busy: '正在启动引擎' }))
+        const named = sent.named && { 'remove-background': { ...place, backend: 'rented', name: '租的机器', model: 'x' } }
+        expect(await backends.checkTask(call({ account: OWNER, ...(named ? { named } : {}) }))).toMatchObject(checked)
+      })
+
+      it('the task goes to the cloud one its check named, though another engine is starting again', async () => {
+        const { backends, running } = run(offers([], { ready: false, problem: '引擎无法启动' }))
+        backends.restarting('local')
+        await expect(running()).rejects.toThrow('ran on cloud')
+      })
+    })
+
+    describe('a run whose check said where its task goes and what it asks there', () => {
+      /** What each place offers (one `gone` is no longer there), what a check asks in US$ by model and quality, and the card's recipe. */
+      interface Moment {
+        replicate?: ModelChoice[]
+        fal?: ModelChoice[] | 'gone'
+        local?: ModelChoice[]
+        asks?: Record<string, number>
+        card?: Partial<Recipe>
+      }
+      const both = (id: string, more: Partial<ModelChoice> = {}): ModelChoice => ({ ...cut(id), tiers: ['high', 'turbo'], ...more })
+      const hourly = (amount: number) => ({ prices: [{ tier: 'high', per: 'hour' as const, amount, currency: 'USD' }] })
+
+      /**
+       * What becomes of the task of a run started at `then`, once all is as `now` says: the words it fails with and its
+       * button's, and whether the run's own check lets it go on, at no more than it was started at.
+       */
+      async function goes(then: Moment, now: Moment): Promise<[string, string | undefined, boolean]> {
+        const places = [
+          { id: 'replicate', name: 'Replicate', plugin: 'r', version: '1.0.0' },
+          { id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' },
+          { id: 'local', name: '本机', plugin: 'l', version: '1.0.0' },
+        ]
+        let asks = then.asks ?? {}
+        const backends = new Backends(
+          () => ({ fields: [], values: {} }),
+          () => undefined,
+          requests,
+        )
+        const calls = {
+          check: async (_backend: string, { model, tier }: GenerateRequest) => {
+            const amount = asks[`${model} ${tier}`]
+            return { ok: true, ...(amount === undefined ? {} : { cost: { amount, currency: 'USD' } }) }
+          },
+          generate: async (backend: string, r: GenerateRequest) => Promise.reject(new Error(`ran on ${backend}, ${r.model} at ${r.tier}`)),
+        } as unknown as BackendCalls
+        const show = ({ replicate, fal, local }: Moment) => {
+          if (fal === 'gone') backends.catalog('fal', null)
+          backends.attach(fal === 'gone' ? places.filter((p) => p.id !== 'fal') : places, calls)
+          if (replicate) backends.catalog('replicate', offers(replicate, { cloud: true }))
+          if (fal && fal !== 'gone') backends.catalog('fal', offers(fal, { cloud: true }))
+          if (local) backends.catalog('local', offers(local))
+        }
+        show({ replicate: [], fal: [], local: [], ...then })
+        // As a picture in a project names it once the platforms are known.
+        const card = { ...recipe, model: backends.current('model', 'm') ?? 'm', tier: 'turbo' }
+        const named = await backends.quoted(backends.named(card, undefined), card, undefined)
+        asks = now.asks ?? asks
+        show(now)
+        const { signal } = new AbortController()
+        const asked = call({ named, recipe: { ...card, ...now.card } })
+        const { dearer, then: before, cost } = await backends.checkTask(asked)
+        const fits = !dearer && ((before ?? cost)?.amount ?? 0) <= (then.asks?.['m turbo'] ?? 0)
+        const failure = await backends.task(asked, '/nowhere', signal, () => {}).catch((error: Error & { retry?: Offer }) => error)
+        return failure instanceof Error ? [failure.message, failure.retry && offerWords(failure.retry), fits] : ['made', undefined, fits]
+      }
+
+      const M = { fal: [both('m')], asks: { 'm high': 0.211, 'm turbo': 0.006, 'pro high': 0.134, 'pro turbo': 0.134 } }
+      it.each<[string, Moment, Moment, string, string]>([
+        [
+          'the card is set to a dearer quality',
+          M,
+          { card: { tier: 'high' } },
+          '重试约 US$0.211。图片的质量已改为「高」',
+          '重试 · US$0.211',
+        ],
+        [
+          'the card is given a dearer model of the platform',
+          { ...M, fal: [both('m'), both('pro')] },
+          { card: { model: 'pro' } },
+          '重试约 US$0.134。图片的模型已改为「PRO」',
+          '重试 · US$0.134',
+        ],
+        [
+          'the card is given a dearer model of another platform',
+          { ...M, replicate: [both('pro')] },
+          { card: { model: 'pro' } },
+          '重试将改用「Replicate」，约 US$0.134。图片的模型已改为「PRO」',
+          '改用 Replicate · US$0.134',
+        ],
+        [
+          'the card is given a local model that cannot do it, so the platform’s takes it at its own first quality',
+          { ...M, local: [r] },
+          { card: { model: 'r', tier: 'high' } },
+          '重试约 US$0.211。图片的模型已改为「R」',
+          '重试 · US$0.211',
+        ],
+        [
+          'the platform asks more for this task, though its list says nothing of it',
+          M,
+          { asks: { 'm turbo': 0.012 } },
+          '重试约 US$0.012。「fal」已涨价',
+          '重试 · US$0.012',
+        ],
+        [
+          'the platform no longer has the model, and another of it asks more',
+          M,
+          { fal: [both('pro')] },
+          '重试将改用「PRO」，约 US$0.134。「fal」原来的模型不能再抠图',
+          '改用 PRO · US$0.134',
+        ],
+        [
+          'the platform is gone, and another asks more',
+          { ...M, replicate: [both('pro')] },
+          { fal: 'gone' },
+          '重试将改用「Replicate」，约 US$0.134。「fal」不能再抠图',
+          '改用 Replicate · US$0.134',
+        ],
+        [
+          'the card is set to another quality and no price is known',
+          { fal: [both('m')] },
+          { card: { tier: 'high' } },
+          '重试按其价格计费。图片的质量已改为「高」',
+          '重试 · 价格未知',
+        ],
+        [
+          'a server raises its rate',
+          { ...M, fal: [], local: [both('m', hourly(1))] },
+          { local: [both('m', hourly(2))] },
+          '重试约 US$0.006。「本机」已涨价',
+          '重试 · US$0.006',
+        ],
+      ])('is refused where %s, with the place and the price first', async (_, then, now, words, button) => {
+        expect(await goes(then, now)).toEqual([words, button, false])
+      })
+
+      it.each<[string, Moment, Moment, string]>([
+        ['nothing changed', M, {}, 'fal, m at turbo'],
+        ['the platform adds a dearer quality', M, { fal: [both('m', { tiers: ['reference', 'high', 'turbo'] })] }, 'fal, m at turbo'],
+        ['the platform asks less', M, { asks: { 'm turbo': 0.004 } }, 'fal, m at turbo'],
+        [
+          'the card is given a model that asks no more',
+          M,
+          { fal: [both('m'), both('n')], asks: { 'n turbo': 0.006 }, card: { model: 'n' } },
+          'fal, n at turbo',
+        ],
+        [
+          'a platform listed before it can do the task too by now',
+          M,
+          { replicate: [both('x')], asks: { 'm turbo': 0.006, 'x high': 0.05 } },
+          'fal, m at turbo',
+        ],
+        ['no price is known', { fal: [both('m')] }, {}, 'fal, m at turbo'],
+        [
+          'a server’s last runs took longer, so it expects to charge more at the same rate',
+          { ...M, fal: [], local: [both('m', hourly(1))] },
+          { asks: { 'm turbo': 0.009 } },
+          'local, m at turbo',
+        ],
+      ])('goes on where %s', async (_, then, now, ran) => {
+        expect(await goes(then, now)).toEqual([`ran on ${ran}`, undefined, true])
+      })
+    })
+
+    const unfit = '该模型需要 8 GB 显存'
+    it('a run of a model unfit for this machine is refused in its backend’s words', () => {
+      const backends = tasks({ active: [{ ...r, capabilities: [], unfit, lacking: ['VAE'] }], local: [], cloud: [] }, {})
+      expect(backends.blocked({ ...recipe, model: 'r' }, undefined)).toBe(unfit)
+    })
+
+    it.each([
+      ['with why it cannot run here', [], unfit],
+      ['with where to change that, when another place can do it', [cut('r')], `${unfit}：在「运行于」中换一个`],
+    ])('a step on a model chosen for it that is unfit where it runs is refused %s', async (_, local, reason) => {
+      const backends = tasks({ active: [{ ...r, capabilities: [], unfit }], local, cloud: [] }, {})
+      backends.remember({ get: () => ({}), save: async () => undefined })
+      await backends.runOn('r', 'active', OWNER)
+      expect(await backends.checkTask(call({ model: 'r', account: OWNER }))).toEqual({ ok: false, reason })
+    })
+
+    it('a model unfit on one backend runs on the other that offers it, without a choice, and is listed as that one offers it', () => {
+      const info = tasks({ active: [{ ...r, capabilities: [], unfit }], local: [r], cloud: [] }, {}).info(OWNER)
+      expect([placeOf(info, 'r'), info.models[0]]).toEqual(['local', expect.objectContaining({ backend: 'local' })])
+    })
+
+    it('a task on a model chosen for it is refused as one to ask again while the engine that has it starts', async () => {
+      const backends = tasks({ active: [r], local: [], cloud: [] }, { check: vi.fn() })
+      backends.catalog('local', offers([cut('l')], { ready: false, busy: '正在启动引擎' }))
+      expect(await backends.checkTask(call({ model: 'l' }))).toEqual({ ok: false, reason: '正在启动引擎', starting: true })
     })
 
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
@@ -1814,13 +2128,14 @@ describe('Backends', () => {
   describe('edit steps', () => {
     /**
      * Backends whose only one is ready, offers model `m` (with `model`'s fields) for redrawing as `can` says, and the
-     * control adapters `controls`, and is reached through `calls`.
+     * control adapters `controls`, and is reached through `calls`; it reads colours alone with `plainInputs`.
      */
     function editing(
       calls: Partial<BackendCalls>,
       can: Capability[] = ['image-to-image', 'inpaint'],
       model: Partial<ModelChoice> = {},
       controls: ControlChoice[] = [],
+      plainInputs = false,
     ) {
       const backends = new Backends(
         () => ({ fields: [], values: { apiKey: 'k' } }),
@@ -1837,6 +2152,7 @@ describe('Backends', () => {
         samplers: [],
         schedulers: [],
         controls,
+        ...(plainInputs ? { plainInputs } : {}),
       })
       return backends
     }
@@ -1873,7 +2189,7 @@ describe('Backends', () => {
       const on = { ...recipe, model: 'm' }
       const checked = await backends.checkRedraw(on, OWNER, { width: side, height: side }, mask)
       const spec = { input: square(side), mask, prompt: '灯塔', strength: 0.3, seed: 7 }
-      const made = await backends.redraw(on, OWNER_ACCOUNT, spec, codec, new AbortController().signal, () => {})
+      const made = await backends.redraw(on, OWNER_ACCOUNT, {}, spec, codec, new AbortController().signal, () => {})
       return { checked, made, requests: generate.mock.calls.map((c) => c[1]) }
     }
 
@@ -2011,7 +2327,16 @@ describe('Backends', () => {
         resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
       }
       const spec = { input: picture, mask: null, prompt: '把天空换成黄昏', seed: 7 }
-      const [made] = await backends.instruct(recipe, OWNER_ACCOUNT, undefined, spec, codec, new AbortController().signal, () => {})
+      const [made] = await backends.instruct(
+        recipe,
+        OWNER_ACCOUNT,
+        undefined,
+        backends.named(recipe, OWNER),
+        spec,
+        codec,
+        new AbortController().signal,
+        () => {},
+      )
       const checked = await backends.checkInstruct(recipe, OWNER, undefined, picture, null)
       const sent = generate.mock.calls.map((c) => c[1])
       expect(sent.map((r) => [r.task, r.model, r.width, r.height, r.references?.length, r.prompt])).toEqual([
@@ -2021,6 +2346,159 @@ describe('Backends', () => {
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'instruct-edit', width: 1344, height: 768 })
       // 1344×768 is fewer pixels than the 1600×900 it edits.
       expect(checked).toMatchObject({ ok: true, cost, runs: { model: '编辑器', backend: '云端' }, note: expect.any(String) as unknown })
+    })
+
+    it('refuses an instruction edit on a platform the run’s check did not name, with the price of the calls it would make', async () => {
+      const generate = vi.fn()
+      const check = async (_backend: string, r: GenerateRequest) => ({ ok: true, cost: { amount: r.width / 1000, currency: 'USD' } })
+      const priced = {
+        limits: { sizes: [{ width: 2000, height: 2000 }] },
+        prices: [{ tier: 'high', per: 'run' as const, amount: 2, currency: 'USD' }],
+      }
+      const spec = { input: square(64), mask: null, prompt: '把天空换成黄昏', seed: 7, count: 4 }
+      const { signal } = new AbortController()
+      const edit = editing({ generate, check }, ['instruct-edit'], priced).instruct(
+        recipe,
+        OWNER_ACCOUNT,
+        undefined,
+        {},
+        spec,
+        {} as Codec,
+        signal,
+        () => {},
+      )
+      await expect(edit).rejects.toThrow('重试将改用「云端」，约 US$8.00。没有能指令编辑的本机模型')
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('refuses a redraw on the card’s model once the card is set to a dearer quality, before anything is drawn', async () => {
+      const generate = vi.fn()
+      const check = async (_backend: string, { tier }: GenerateRequest) => ({
+        ok: true,
+        cost: { amount: tier === 'high' ? 0.2 : 0.01, currency: 'USD' },
+      })
+      const prices = [{ tier: 'high', per: 'run' as const, amount: 0.2, currency: 'USD' }]
+      const backends = editing({ generate, check }, ['image-to-image', 'inpaint'], { tiers: ['turbo', 'high'], prices })
+      const card = { ...recipe, model: 'm', tier: 'turbo' }
+      const named = await backends.quoted(backends.named(card, OWNER), card, OWNER)
+      const spec = { input: square(64), mask: painted(64), prompt: '灯塔', strength: 0.3, seed: 7 }
+      const { signal } = new AbortController()
+      const redraw = backends.redraw({ ...card, tier: 'high' }, OWNER_ACCOUNT, { named }, spec, {} as Codec, signal, () => {})
+      await expect(redraw).rejects.toThrow('重试约 US$0.20。图片的质量已改为「高」')
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    describe('a picture given to an engine that reads colours alone', () => {
+      let dir = ''
+      beforeAll(async () => {
+        dir = await mkdtemp(join(tmpdir(), 'picreation-plain-'))
+        await writeFile(join(dir, 'cutout.png'), await codec.encode(red(64)))
+      })
+      afterAll(() => rm(dir, { recursive: true, force: true }))
+
+      /** A picture `side` pixels square that shows nothing, with red left where it is see-through. */
+      const red = (side: number): Bitmap => ({
+        ...square(side),
+        data: Uint8Array.from(
+          Array(side * side)
+            .fill([200, 0, 0, 0])
+            .flat(),
+        ),
+      })
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      const m = { ...recipe, model: 'm' }
+      const cutout = () => join(dir, 'cutout.png')
+      const spec = () => ({ input: red(64), mask: painted(64), prompt: '灯塔', strength: 0.3, seed: 7 })
+      const calls: [string, (b: Backends) => Promise<unknown>][] = [
+        [
+          'a run follows',
+          (b) => b.runner(() => cutout()).generate(job([input('reference', 'cutout.png')], { model: 'm', count: 1 }), hooks),
+        ],
+        [
+          'a task is about',
+          (b) =>
+            b.task(
+              { task: 'image-to-image', recipe: m, width: 64, height: 64, media: [cutout()] },
+              join(dir, 'out'),
+              hooks.signal,
+              () => {},
+            ),
+        ],
+        ['a step redraws', (b) => b.redraw(m, OWNER_ACCOUNT, {}, spec(), codec, hooks.signal, () => {})],
+        [
+          'a remote machine sent',
+          (b) =>
+            b.run(
+              'cloud',
+              async () => requestFor(job([input('reference', 'x.png')], { model: 'm' }), 0, catalog, cutout, ''),
+              hooks,
+              async () => {},
+            ),
+        ],
+      ]
+
+      it.each(calls.flatMap(([what, send]) => [true, false].map((plain) => [what, plain, send] as const)))(
+        'that %s is laid on white when the engine says so (%s)',
+        async (_, plain, send) => {
+          const white = async (file: string) => (await codec.read(file)).data.subarray(0, 4).every((value) => value === 255)
+          const seen: boolean[] = []
+          const generate = async (_backend: string, r: GenerateRequest) => {
+            for (const file of [...(r.media ?? []), ...(r.references ?? []), ...(r.init ? [r.init.path] : [])]) seen.push(await white(file))
+            throw new Error('seen')
+          }
+          const backends = editing({ generate }, ['text-to-image', 'references', 'image-to-image', 'inpaint'], {}, [], plain)
+          await expect(send(backends)).rejects.toThrow('seen')
+          expect(seen).toEqual([plain])
+        },
+      )
+
+      it.each(
+        ['redraw', 'instruct'].flatMap((how) =>
+          [
+            ['black', [0, 0, 0]],
+            ['a dark ground', [40, 60, 50]],
+            ['white', [255, 255, 255]],
+          ].map(([what, under]) => [how, what, under] as const),
+        ),
+      )('comes back from a masked %s in the colour the model drew, with %s under what is see-through', async (how, _, under) => {
+        const [side, grey, green] = [256, [128, 128, 128, 255], [20, 200, 20, 255]]
+        const pixels = (at: (x: number, y: number) => number[]): Bitmap => ({
+          ...square(side),
+          data: Uint8Array.from(Array.from({ length: side * side }, (_v, i) => at(i % side, Math.floor(i / side))).flat()),
+        })
+        const within = (x: number, y: number) => x >= 64 && x < 192 && y >= 64 && y < 128
+        // A grey subject, its upper half painted over with the mask, on nothing.
+        const input = pixels((x, y) =>
+          within(x, y) ? green : x >= 64 && x < 192 && y >= 64 && y < 192 ? grey : [...(under as number[]), 0],
+        )
+        const mask = pixels((x, y) => (within(x, y) ? [255, 255, 255, 255] : [0, 0, 0, 255]))
+        /** Makes what is green red and leaves the rest as it was given: the best a model can do. */
+        const generate = async (_backend: string, r: GenerateRequest) => {
+          const seen = await codec.read(r.init?.path ?? r.references![0]!)
+          for (let i = 0; i < seen.data.length; i += 4) {
+            if (seen.data[i + 1]! - seen.data[i]! > 90) seen.data.set([200, 40, 40], i)
+            seen.data[i + 3] = 255
+          }
+          const file = join(r.dir, 'picture.png')
+          await writeFile(file, await codec.encode(seen))
+          return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: seen.width, height: seen.height }] }
+        }
+        const backends = editing({ generate }, ['image-to-image', 'inpaint', 'instruct-edit'], {}, [], true)
+        const spec = { input, mask, prompt: '改成红色', strength: 1, seed: 7 }
+        const [made] =
+          how === 'redraw'
+            ? await backends.redraw(m, OWNER_ACCOUNT, {}, spec, codec, hooks.signal, () => {})
+            : await backends.instruct(m, OWNER_ACCOUNT, 'm', {}, spec, codec, hooks.signal, () => {})
+        const colours = [72, 96, 120].map((y) => [...made!.bitmap.data.subarray((y * side + 128) * 4, (y * side + 128) * 4 + 4)])
+        const off = colours.flatMap((c) => c.map((v, i) => Math.abs(v - [200, 40, 40, 255][i]!)))
+        expect(Math.max(...off)).toBeLessThanOrEqual(2)
+      })
     })
 
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {

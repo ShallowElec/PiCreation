@@ -35,7 +35,8 @@ export interface EngineLimits {
  * megapixel natively, at most 4.2 MP and 4096 on a side, on a grid of 16.
  */
 export function engineLimits(limits?: Limits): EngineLimits {
-  return { native: limits?.pixels?.native ?? 1024 * 1024, maxPixels: limits?.pixels?.max ?? 4.2e6, maxSide: limits?.side ?? 4096, grid: 16 }
+  const { pixels, side = 4096, grid = 16 } = limits ?? {}
+  return { native: pixels?.native ?? 1024 * 1024, maxPixels: pixels?.max ?? 4.2e6, maxSide: side, grid }
 }
 
 /**

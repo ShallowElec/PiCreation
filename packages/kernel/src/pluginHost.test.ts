@@ -12,6 +12,7 @@ import { Net } from './net/service'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
 import { PluginError, PluginHost, type HostEvents } from './pluginHost'
+import { StartError } from './processes'
 import { STRUCK_REASON } from './shared/api'
 import type { AskAnswer } from './shared/ask'
 import { DEFAULT_NET } from './shared/prefs'
@@ -703,27 +704,37 @@ export function activate(context) {
       ])
   })
 
-  it('answers a failed api request with its error and what the engine it ran on said, which the plugin judges, and notes it as the kernel’s, not the plugin’s', async () => {
-    const lines: string[][] = []
-    const source = `export async function activate(context) {
+  it.each([
+    ['refused', new PluginApiError('invalid', 'bad path'), 'invalid'],
+    ['for a program that did not start', new StartError('never-ran', 'bad path'), 'never-ran'],
+    [
+      'of an engine, with what that said',
+      Object.assign(new PluginApiError('invalid', 'bad path'), { said: 'EACCES' }),
+      'invalid',
+      'EACCES',
+    ],
+  ])(
+    'answers a failed api request %s with its error, which the plugin judges, and notes it as the kernel’s',
+    async (_, error, code, said = '') => {
+      const lines: string[][] = []
+      const source = `export async function activate(context) {
   await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log(['answered:', error.code, error.message, error.said].join(' ')))
 }`
-    await start(
-      source,
-      events({
-        api: async () => {
-          throw Object.assign(new PluginApiError('invalid', 'bad path'), { said: 'EACCES' })
-        },
-        log: (from, level, line) => lines.push([from, level, line]),
-      }),
-    )
-    await expect
-      .poll(() => lines.filter(([from, , line]) => from === 'test.c' || line?.includes('failed')), { timeout: 10_000 })
-      .toEqual([
-        ['kernel', 'info', 'test.c: models.register failed: bad path'],
-        ['test.c', 'info', 'answered: invalid bad path EACCES'],
-      ])
-  })
+      await start(
+        source,
+        events({
+          api: () => Promise.reject(error),
+          log: (from, level, line) => lines.push([from, level, line]),
+        }),
+      )
+      await expect
+        .poll(() => lines.filter(([from, , line]) => from === 'test.c' || line?.includes('failed')), { timeout: 10_000 })
+        .toEqual([
+          ['kernel', 'info', 'test.c: models.register failed: bad path'],
+          ['test.c', 'info', `answered: ${code} bad path ${said}`],
+        ])
+    },
+  )
 
   it('drops the answer to a request of a process that was replaced, which numbers its requests anew', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })

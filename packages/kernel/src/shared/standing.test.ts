@@ -96,6 +96,25 @@ it('a model whose remote machine is disconnected names that machine in the picke
   })
 })
 
+it('a model none of its backends can run stands as not supported, with why, whether its engine runs or not', () => {
+  const unfit = '该模型需要 8 GB 显存'
+  for (const ready of [true, false]) {
+    const info = offeredBy({ ready })
+    Object.assign(info.models[0]!, { unfit, capabilities: [] })
+    const model: LibraryModel = { ...remoteModel(), machines: [], unfit, missing: [{ kind: 'vae', offers: [] }] }
+    expect([placeBlocker(info, [], 'm', 'b'), modelStanding(model, info, [])]).toEqual([
+      { state: 'unsupported', why: unfit },
+      { state: 'unsupported', why: unfit, runs: [] },
+    ])
+  }
+})
+
+it('a new picture starts with no model that does not fit this machine, though its engine runs', () => {
+  const info = offeredBy({})
+  Object.assign(info.models[0]!, { unfit: '该模型需要 8 GB 显存', capabilities: [] })
+  expect(newPictureRecipe({ model: 'm', tier: '', width: 1024, height: 1024, count: 1 }, info).model).toBe('')
+})
+
 it('keeps another ready place usable while a remote machine is disconnected', () => {
   const info = offeredBy({ machine: 'gpu-box', machineOffline: true, ready: false, problem: '连接已断开' })
   info.backends.push({ id: 'local', name: '本机引擎', plugin: 'local', ready: true, offers })

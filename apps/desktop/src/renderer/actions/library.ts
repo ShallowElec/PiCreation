@@ -123,6 +123,7 @@ export const models = {
       .then(() => (back ? toast(said, UNDO_MS, { label: '撤销', run: () => void undo().catch(failed) }) : toast(said)), failed)
   },
   refresh: (ids: string[]) => api.refreshModels(ids).catch(failed),
+  downloadAgain: (id: string) => api.downloadModelAgain(id).catch(failed),
   favourite: (ids: string[], on: boolean) => api.favouriteModels(ids, on).catch(failed),
   setType: (id: string, type: ModelType) => api.setModelType(id, type).catch(failed),
   setCard: (id: string, card: Partial<ModelCard>) => api.setModelCard(id, card).catch(failed),

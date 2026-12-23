@@ -2,6 +2,7 @@ import { thumbUrl, type EnvInfo, type OpenRequest, type PluginInfo, type RunStat
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import type { NamedPlace, Offer } from '@picreation/kernel/shared/places'
 import { callOf } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
@@ -796,6 +797,22 @@ it('a card’s run button adds what its edit steps that are on cost up to the fi
   expect(page.text()).toContain('¥0.60')
 })
 
+it('a card made larger prices its edit steps on the picture its run button makes, and a card that was not on the one it has', async () => {
+  vi.useFakeTimers()
+  const usd = (amount: number) => [{ amount, currency: 'USD' }]
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  vi.spyOn(api, 'checkSteps').mockImplementation(async (_, options) => [{ id: 's1', costs: usd(options?.anew ? 0.16 : 0.04) }])
+  const made = { ...result, made: { recipe, inputs: [], seed: 1 } } as never
+  const said = async (width: number) => {
+    const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, width }, results: [made], steps: [step('s1')] }))))
+    await page.settle(() => vi.advanceTimersByTime(400))
+    return /US\$[\d.]+/.exec(page.text())?.[0]
+  }
+  const prices = [await said(recipe.width), await said(recipe.width * 2)]
+  vi.useRealTimers()
+  expect(prices).toEqual(['US$0.04', 'US$0.16'])
+})
+
 it.each<[string, object, string]>([
   ['adds its time to the picture’s', {}, '再生成 1 张，预计约 40 秒'],
   [
@@ -1044,18 +1061,77 @@ it('a failed card, selected or not, says why with 重试 and the kernel’s fixe
   })
 })
 
-const failedAs = (kind: 'generate' | 'steps'): RunState[] => [{ node: 'n1', state: 'failed', kind, message: '显存不足' }]
+/** `store` with the changes in that the tests before it sent, which a press on edit steps waits for. */
+const caughtUp = (store: Store): Store => {
+  store.set({ rev: 1 })
+  return store
+}
 
-it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>([
-  ['the edit steps alone, never a new picture', 'steps', { steps: [['n1']], run: [] }],
-  ['the picture, as its run button does', 'generate', { steps: [], run: [['n1']] }],
-])('重试 of a failed run makes again what failed: %s', async (_, kind, made) => {
+const failedAs = (kind: 'generate' | 'steps', until?: string): RunState[] => [
+  { node: 'n1', state: 'failed', kind, message: '显存不足', ...(until && { until }) },
+]
+
+it.each<[string, RunState[], { steps: string[][]; run: string[][] }]>([
+  ['the edit steps alone, never a new picture', failedAs('steps'), { steps: [['n1']], run: [] }],
+  ['the edit steps up to the one it was asked to go up to', failedAs('steps', 's1'), { steps: [['n1', 's1']], run: [] }],
+  ['the picture, as its run button does', failedAs('generate'), { steps: [], run: [['n1']] }],
+])('重试 of a failed run makes again what failed: %s', async (_, failed, made) => {
   actions.run.mockClear()
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
-  const page = mount(card(storeWith(picture(), failedAs(kind))))
+  const page = mount(card(caughtUp(storeWith(picture(), failed))))
   await page.settle()
   await page.click('重试')
+  await page.settle()
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
+})
+
+const fal: NamedPlace = {
+  backend: 'fal',
+  name: 'fal',
+  model: 'm',
+  tier: 'high',
+  card: { output: 'image', model: 'm', tier: '', width: 512, height: 512, duration: 5 },
+  paid: { cost: { amount: 0.04, currency: 'USD' } },
+}
+/** An instruction edit on fal, for the person to press. */
+const onFal: Offer = { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: { 'instruct-edit': fal } }
+
+it.each<[string, { retry: Offer } | { instead: Offer }, boolean]>([
+  ['in place of 重试, which would stop on its price again', { retry: onFal }, false],
+  ['beside 重试, which waits again for the engine that did not start', { instead: onFal }, true],
+])('a failed card offers the paid place of the step it stopped on, for that step alone, %s', async (_, offers, plain) => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
+  const failed = { ...failedAs('steps')[0]!, step: { id: 's1', input: 'a', call: callOf(step('s1')) }, ...offers } as RunState
+  const page = mount(card(caughtUp(storeWith(picture({ steps: [step('s1'), step('s2')] }), [failed]))))
+  await page.settle()
+  await page.click('改用 fal · US$0.04')
+  await page.settle()
+  expect({ steps: runSteps.mock.calls, plain: page.said().includes('重试') }).toEqual({
+    steps: [['n1', 's1', { shown: { s1: { places: onFal.places, cost: [onFal.cost] } } }]],
+    plain,
+  })
+})
+
+it.each<[string, Scope[], unknown[][]]>([
+  [
+    'offers the paid place with its price, which runs that step there and none after it',
+    ['view', 'edit', 'run'],
+    [['n1', 's1', { shown: { s1: { places: onFal.places, cost: [onFal.cost] } } }]],
+  ],
+  ['offers nothing to press on a page that may not run', ['view', 'edit'], []],
+])('a card whose step waits for an engine says which, and %s', async (_, scopes, ran) => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
+  const waits = { why: '正在等待 stable-diffusion.cpp 启动', instead: onFal }
+  const run: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0, step: { index: 0, count: 2 }, waits }
+  const page = mount(card(caughtUp(storeWith(picture({ steps: [step('s1'), step('s2')] }), [run], scopes))))
+  await page.settle()
+  if (page.said().includes('改用 fal · US$0.04')) await page.click('改用 fal · US$0.04')
+  await page.settle()
+  expect({ why: page.text().includes(waits.why), percent: page.text().includes('0%'), ran: runSteps.mock.calls }).toEqual({
+    why: true,
+    percent: false,
+    ran,
+  })
 })
 
 it.each<'generate' | 'steps'>(['generate', 'steps'])(
@@ -1072,6 +1148,12 @@ it.each<'generate' | 'steps'>(['generate', 'steps'])(
     expect(reconnect.mock.calls).toEqual([['r1']])
   },
 )
+
+it('重试 on a failed card whose platform may have charged for its edit step says that it is paid for again', async () => {
+  const page = mount(card(storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'steps', message: '连接中断', request: 'r1' }])))
+  await page.settle()
+  expect(page.tagged('button').find((b) => b.class === 'chip card2d-retry')?.['data-tip']).toBe('提交新的任务，会再次计费')
+})
 
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParams>, 'generate' | 'steps', number]>([
   ['the one selected whose generation failed, on its run button only', { selected: true, solo: true }, {}, 'generate', 1],
@@ -1193,6 +1275,21 @@ it('a failure of the edit steps offers 重试 only once the check of the step it
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   expect({ before, after: page.said().includes('重试') }).toEqual({ before: false, after: true })
+})
+
+it('重试 of failed edit steps names what they cost together up to the one pressed, with a step added before it since', async () => {
+  vi.useFakeTimers()
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
+  const cost = [{ amount: 0.04, currency: 'USD' }]
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(['added', 's1', 's2'].map((id) => ({ id, costs: cost, shown: onFal.places })))
+  const failed = { ...failedAs('steps', 's1')[0]!, step: { id: 's1', input: ASSET, call: callOf(step('s1')) } } as RunState
+  const page = mount(card(caughtUp(storeWith(picture({ steps: [step('added'), step('s1'), step('s2')] }), [failed]))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  await page.click('重试 · US$0.08')
+  await page.settle()
+  const shown = { places: onFal.places, cost }
+  expect(runSteps.mock.calls).toEqual([['n1', 's1', { shown: { added: shown, s1: shown, s2: shown } }]])
 })
 
 it.each<[string, Partial<Store['state']>, boolean]>([

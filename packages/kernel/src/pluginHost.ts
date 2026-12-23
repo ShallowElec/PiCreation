@@ -3,9 +3,10 @@ import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
 import { nothing, Starting } from './backend'
+import { isFull } from './diskFloor'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
-import { lacksMemory, pluginEnvironment } from './processes'
+import { lacksMemory, pluginEnvironment, StartError } from './processes'
 import { jobRunsOn, PluginGone, Unwatched } from './runs'
 import { saidBy, saidOf, shownSaid } from './said'
 import { STRUCK_REASON } from './shared/api'
@@ -114,6 +115,13 @@ export class PluginError extends Error {
     )
   }
 }
+
+/**
+ * Whether `error`, of a call that may cost money at a platform, says that the platform made what it was asked for, and
+ * charges for it, though the plugin has none of it: it writes no file before.
+ */
+export const paidFor = (error: unknown): boolean =>
+  error instanceof PluginError && (isFull(error) || error.code === 'unfetched' || error.code === 'expired')
 
 /** How a caller of `invoke` hears of the call while it runs, and calls it off. */
 export interface InvokeOptions {
@@ -313,21 +321,21 @@ export class PluginHost {
               this.#ask()
             }, timeoutMs)
       const done =
-        <T>(settle: (v: T) => void, stands = false) =>
+        <T>(settle: (v: T) => void, stands: (v: T) => boolean) =>
         (v: T) => {
           clearTimeout(cancellation)
           clearTimeout(late)
           signal?.removeEventListener('abort', abort)
           over.abort()
           this.#pending.delete(call)
-          // A cancelled call ends as cancelled, whatever the plugin said on its way out.
-          if (signal?.aborted && !stands) reject(signal.reason as Error)
+          // A cancelled call ends as cancelled, whatever else the plugin said on its way out.
+          if (signal?.aborted && !stands(v)) reject(signal.reason as Error)
           else settle(v)
         }
       this.#pending.set(call, {
-        // What a platform made was paid for, so it counts even when it comes after the cancel.
-        resolve: done(resolve, cloud),
-        reject: done(reject),
+        // What a platform made was paid for, so it counts even when it comes after the cancel, or cannot be had.
+        resolve: done(resolve, () => cloud === true),
+        reject: done(reject, (error) => cloud === true && !jobRunsOn(signal?.reason) && paidFor(error)),
         ...(progress ? { progress } : {}),
         ...(spend ? { spend } : {}),
         ...(account === undefined ? {} : { account }),
@@ -491,12 +499,13 @@ export class PluginHost {
         if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${message}`)
         this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${message}`)
         const said = saidOf(error)
+        const coded = error instanceof PluginApiError || error instanceof StartError
         answer({
           type: 'reply',
           request,
           ok: false,
           error: message,
-          ...(error instanceof PluginApiError ? { code: error.code } : {}),
+          ...(coded ? { code: error.code } : {}),
           ...(said === undefined ? {} : { said }),
         })
       },

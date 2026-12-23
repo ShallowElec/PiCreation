@@ -8,6 +8,7 @@ import { constants } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { equal } from '@picreation/core'
 import {
   type BackendCatalog,
   type Capability,
@@ -40,6 +41,8 @@ import {
   capabilitiesOf,
   fitBlocker,
   inputIssue,
+  isPictureAsset,
+  levelOf,
   resolvePlace,
   runnableModels,
   sumCosts,
@@ -62,15 +65,17 @@ import {
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
-import { notApproved, pageElsewhere } from './shared/standing'
+import { dearerWords, type EngineWait, type NamedPlace, type NamedPlaces, type Offer, type StepPlaces } from './shared/places'
+import { notApproved, pageElsewhere, unfitWhy } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
+import { plainPicture } from './codec'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
 import type { PaidRequest, Platform } from './keptRuns'
 import type { PaidCall, Paying, Price } from './paid'
 import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
-import { PluginGone } from './runs'
+import { PluginGone, RunFailure } from './runs'
 import {
   engineLimits,
   redraw,
@@ -117,6 +122,12 @@ export interface TaskCall {
   recipe: Recipe
   /** The model the user chose for the task; left out or '', the app chooses (`Backends.task`). */
   model?: string
+  /**
+   * What the checks named as the run this is of was started. A run goes where its check said, for no more than it said:
+   * what asks more by now is refused, with why and its price (`#asShown`), also on a model the person chose. Left out for
+   * a check of the person's.
+   */
+  named?: NamedPlaces
   /** What it makes; a picture unless said. */
   kind?: MediaKind
   media?: string[]
@@ -146,6 +157,8 @@ export type RunProgress = Omit<Progress, 'fraction'> & {
   step?: { index: number; count: number; base?: true }
   /** It has taken longer than the model usually does, so no time left is known (`estimated`). */
   overdue?: true
+  /** It has not begun: it waits for an engine to start. */
+  waits?: EngineWait
 }
 
 /** The memory in use on the GPU a run uses, and all it has. */
@@ -264,6 +277,53 @@ interface Ready {
   calls: BackendCalls
   credentials: Credentials
 }
+
+/** What `model` costs by the hour, on a server that charges by the time. */
+function rateOf(model: ModelChoice): Cost | undefined {
+  const price = model.prices?.find((p) => p.per === 'hour')
+  return price && { amount: price.amount, currency: price.currency }
+}
+
+/** What a task goes to, and what kept a backend tried before it from taking the task, if one could have. */
+interface Chosen {
+  ready: Ready
+  model: ModelChoice
+  blocked?: string
+}
+
+/** That a task goes nowhere yet, and the engine it waits for, by name: one that may take it and is still starting. */
+interface Waiting {
+  waitsFor: string
+}
+
+/** The model chosen for a redraw, when one was, and what its run's checks named (`TaskCall`). */
+interface Going {
+  model?: string | undefined
+  named?: NamedPlaces | undefined
+}
+
+const isChosen = (goes: Chosen | Waiting | Error): goes is Chosen => 'ready' in goes
+
+/**
+ * What a check of an engine call says: besides the answer, who would run it, a note on how it runs, that a run of it
+ * waits for an engine first, and where it goes, as the page that shows it hands it to the run (`Session.runSteps`).
+ */
+export interface CallCheck extends CheckResult {
+  runs?: ModelOnBackend
+  note?: string
+  waits?: EngineWait
+  shown?: StepPlaces
+  /** For a call of a run, what changed where it costs money the person did not agree to, and what takes it now, where `why` does not name that. */
+  dearer?: { why: string; to?: string }
+  /** For a call of a run on a server, `cost` by the estimate that was shown, which moves with each run while the server's price stays. */
+  then?: Cost
+  /** It would not run now, but may in a moment, as what may take it is still starting. */
+  starting?: true
+}
+
+/** `checked`, for `count` pictures in place of one. */
+const times = <C extends CheckResult>(checked: C, count = 1): C =>
+  checked.cost ? { ...checked, cost: { ...checked.cost, amount: checked.cost.amount * count } } : checked
 
 /** A plugin's credentials as the page sees them, their values, and the title of the first one it needs that is missing. */
 export interface PluginCredentials {
@@ -443,6 +503,24 @@ function ofPass(reason: string, pass: Size, size: Size): string {
   return reason.includes(named) ? reason.replace(named, `重绘区域 ${named}`) : `重绘区域 ${named}：${reason}`
 }
 
+/**
+ * `request` with its pictures as an engine that reads colours alone takes them (`plainInputs`): one that is see-through
+ * or turned by its EXIF is written anew into the request's folder, and the request names that file.
+ */
+async function withPlainInputs(request: GenerateRequest): Promise<GenerateRequest> {
+  const { mask, ...pictures } = request
+  const written = new Map<string, string>()
+  // One after another: each is in memory whole, and a request may follow several photos.
+  for (const file of new Set(inputsOf(pictures).filter(isPictureAsset))) {
+    const plain = await plainPicture(file)
+    if (!plain) continue
+    const to = join(request.dir, `plain-${written.size}.png`)
+    await writeFile(to, plain)
+    written.set(file, to)
+  }
+  return { ...mapInputs(pictures, (file) => written.get(file) ?? file), ...(mask === undefined ? {} : { mask }) }
+}
+
 /** Why `model` cannot redraw a picture, all of it or only where a mask lets through, or null when it can. */
 function redrawBlocker(catalog: BackendCatalog, model: string, masked: boolean): string | null {
   const capability = masked ? 'inpaint' : 'image-to-image'
@@ -452,18 +530,21 @@ function redrawBlocker(catalog: BackendCatalog, model: string, masked: boolean):
 /** `wanted` when the backend lists it or lists none, else the first it lists. */
 const listed = (list: string[], wanted: string) => (list.length === 0 || list.includes(wanted) ? wanted : (list[0] ?? wanted))
 
+/** The quality a task in a picture of `recipe` is asked at on `model`: a tier is the recipe's model's; another starts from its own. */
+const tierOn = (model: ModelChoice, recipe: Recipe) => (model.id === recipe.model ? recipe.tier : (model.tiers[0] ?? ''))
+
 /** The request for a task on `model` of `catalog`, writing into `dir`. */
 function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice, dir: string): GenerateRequest {
   const r = call.recipe
   return {
     kind: call.kind ?? 'image',
     ...sampling(r),
-    // A tier, VAE, LoRAs and sampler name things of the recipe's model and backend; another model starts from its own.
+    tier: tierOn(model, r),
+    // A VAE, LoRAs and sampler name things of the recipe's model and backend; another model starts from its own.
     ...(model.id === r.model
       ? {}
       : {
           negative: '',
-          tier: model.tiers[0] ?? '',
           vae: '',
           loras: [],
           sampler: listed(catalog.samplers, r.sampler),
@@ -481,6 +562,30 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
     ...(call.params ? { params: call.params } : {}),
     dir,
   }
+}
+
+/**
+ * Whether an edit step that sent `request`, its card's recipe being `before`, would send the same with that being `now`:
+ * what the request took nothing of (`taskRequest`, `editRequest`) may have changed. `own` when the step names its model.
+ */
+export function drawsAlike(request: NonNullable<PaidRequest['request']>, before: Recipe, now: Recipe, own: boolean): boolean {
+  // A task on another model than the card's has that model's own quality, VAE and LoRAs.
+  const apart = request.task !== undefined && request.model !== before.model && request.model !== now.model
+  // A plugin puts the card's prompt where it likes, and something of its own in the place of an empty one.
+  const prompt = before.prompt.trim()
+  const worded =
+    !prompt || [request.prompt, ...Object.values(request.params ?? {})].some((v) => typeof v === 'string' && v.includes(prompt))
+  const taken: (keyof Recipe)[] = [
+    'sampler',
+    'scheduler',
+    'steps',
+    'cfg',
+    'shift',
+    ...(worded ? (['prompt'] as const) : []),
+    ...(apart ? [] : (['negative', 'tier', 'vae', 'loras'] as const)),
+    ...(own && (apart || request.task === undefined) ? [] : (['model'] as const)),
+  ]
+  return taken.every((key) => equal(before[key], now[key]))
 }
 
 /**
@@ -699,8 +804,8 @@ export class Backends {
   /** Who makes what `call` asks for, as an AI label names it: the plugin of the platform it runs on, else the app. */
   producer(call: TaskCall): string {
     // A model named runs where it stands, also when its catalog has no such task by name, as with a masked redraw.
-    const chosen = call.model ? { ready: { backend: this.#placeOf(call.model, call.account) } } : this.#choose(call)
-    const backend = chosen instanceof Error ? undefined : chosen.ready.backend
+    const chosen = call.model ? undefined : this.#choose(call)
+    const backend = call.model ? this.#placeOf(call.model, call.account) : chosen && isChosen(chosen) ? chosen.ready.backend : undefined
     return (backend !== undefined && this.#catalogs.get(backend)?.cloud && this.pluginOf(backend)) || APP
   }
 
@@ -1109,11 +1214,26 @@ export class Backends {
    * One busy that lists models has said which it runs; it is not ready, as its blockers say.
    */
   starting(): boolean {
-    const told = (backend: string) => {
-      const c = this.#catalogs.get(backend)
-      return this.#reported.has(backend) && !(c && !c.ready && !c.problem && c.busy !== undefined && c.models.length === 0)
-    }
-    return !this.#plugins || !this.#declared.every((d) => told(d.id))
+    return !this.#plugins || !this.#declared.every((d) => this.#told(d.id))
+  }
+
+  /** Whether backend `backend` has said which models it runs (`starting`). */
+  #told(backend: string): boolean {
+    const c = this.#catalogs.get(backend)
+    return this.#reported.has(backend) && !(c && !c.ready && !c.problem && c.busy !== undefined && c.models.length === 0)
+  }
+
+  /**
+   * An engine that has not said which models it runs, by name, so one of them may do the task of `call` for free;
+   * undefined once all have. A platform costs, so it is none to wait for; nor is a machine billed by the time, which
+   * takes a task only where the person chose it for the picture's model or the check of the run `call` is of named it.
+   */
+  #untold({ task, recipe, account, named }: TaskCall): string | undefined {
+    if (!this.#plugins) return '插件'
+    const { choices } = this.#person(account)
+    const model = this.#now('model', recipe.model)
+    const sent = [Object.hasOwn(choices, model) ? choices[model] : undefined, named?.[task]?.backend]
+    return this.#declared.find((d) => (!d.billed || sent.includes(d.id)) && !this.#catalogs.get(d.id)?.cloud && !this.#told(d.id))?.name
   }
 
   /**
@@ -1142,7 +1262,7 @@ export class Backends {
         !!this.#credentialsOf(
           this.#declared.find((d) => d.id === id),
           account,
-        ).missing,
+        ).missing || this.#catalogs.get(id)?.models.find((m) => m.id === now)?.unfit !== undefined,
     )
   }
 
@@ -1190,13 +1310,14 @@ export class Backends {
           }
         })
     })
-    // A model several backends offer is listed for each, the one it runs on first, so what is looked up by its id alone,
-    // such as the LoRAs it can take, is that backend's. Models keep the order they are first listed in.
+    // A model several backends offer is listed for each, the one it runs on first, then those that can run it, so what is
+    // looked up by its id alone, such as what it can do and the LoRAs it can take, is that backend's. Models keep the
+    // order they are first listed in.
     const first = new Map<string, number>()
     models.forEach((m, i) => first.set(m.id, first.get(m.id) ?? i))
     const ordered = models
       .map((m, i) => ({ m, i, at: first.get(m.id) ?? i, elsewhere: this.#placeOf(m.id, account) === m.backend ? 0 : 1 }))
-      .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || a.i - b.i)
+      .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || Number(!!a.m.unfit) - Number(!!b.m.unfit) || a.i - b.i)
       .map(({ m }) => m)
     return {
       models: ordered,
@@ -1443,18 +1564,30 @@ export class Backends {
     return { generate: (job, hooks) => this.#generate(job, assetPath, hooks) }
   }
 
-  /** `spec` drawn again by `recipe`'s model for `account` (`Call.account`), within the limits its catalog declares; see redraw.ts. */
+  /**
+   * `spec` drawn again by `recipe`'s model, or the `model` chosen for it, for `account` (`Call.account`), within the
+   * limits its catalog declares; see redraw.ts. With what its run's checks `named` (`TaskCall.named`).
+   */
   async redraw(
-    recipe: Recipe,
+    asked: Recipe,
     account: Account | undefined,
+    { model, named }: Going,
     spec: RedrawSpec,
     codec: Codec,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
     pay?: Paying,
   ): Promise<Redrawn[]> {
+    const recipe = model ? { ...asked, model } : asked
     // The limits are the model's, known once its backend has started.
     await this.#started(signal, recipe, account?.id)
+    const goes = named && this.#redrawCall(asked, account?.id, { model, named }, spec.input, spec.mask !== null)
+    const refused =
+      goes &&
+      (await this.#notAgreed(goes.call, goes.chosen, async () =>
+        times(await this.checkRedraw(asked, account?.id, spec.input, spec.mask, spec.mask !== null, { model }), spec.count),
+      ))
+    if (refused) throw refused
     const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, signal, report, pay)
     return redraw(spec, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
   }
@@ -1503,18 +1636,21 @@ export class Backends {
   }
 
   /**
-   * Whether `redraw` would draw a picture of `size` again on `recipe`'s model, through `mask` when it is given, what all
-   * the engine calls that takes would cost, tiles included, and who would run them (`runs`). `mask` may be the box of
-   * what a mask not written yet redraws. `masked` with no mask is a redraw through a mask not known at all, so all of
-   * the picture counts as its region. Checked for `account`, where they run the model, with their keys.
+   * Whether `redraw` would draw a picture of `size` again on `recipe`'s model or the `model` chosen for it, through
+   * `mask` when it is given, what all the engine calls that takes would cost, tiles included, and who would run them
+   * (`runs`). `mask` may be the box of what a mask not written yet redraws. `masked` with no mask is a redraw through a
+   * mask not known at all, so all of the picture counts as its region. Checked for `account`, where they run the model,
+   * with their keys; with `named` for a call of a run (`TaskCall.named`).
    */
   async checkRedraw(
-    recipe: Recipe,
+    asked: Recipe,
     account: string | undefined,
     size: Size,
     mask: Bitmap | Box | null,
     masked = mask !== null,
-  ): Promise<CheckResult & { runs?: ModelOnBackend }> {
+    { model: own, named }: Going = {},
+  ): Promise<CallCheck> {
+    const recipe = own ? { ...asked, model: own } : asked
     const ready = this.#ready(recipe, account)
     const { backend, catalog } = ready
     const model = this.#now('model', recipe.model)
@@ -1553,7 +1689,33 @@ export class Backends {
     // Its passes run one after another, so it takes as long as all of them.
     const timed = results.flatMap(({ result, n }) => (result.seconds === undefined ? [] : [result.seconds * n]))
     const seconds = timed.length ? timed.reduce((a, b) => a + b, 0) : undefined
-    return { ok: true, ...(cost ? { cost } : {}), ...(seconds === undefined ? {} : { seconds }), runs }
+    const checked = { ok: true, ...(cost ? { cost } : {}), ...(seconds === undefined ? {} : { seconds }), runs }
+    const goes = this.#redrawCall(asked, account, { model: own, named }, size, masked)
+    return goes ? this.#withPlace(goes.call, goes.chosen, checked) : checked
+  }
+
+  /** A redraw of a picture of `size` as the task it is, on the `model` chosen for it, or `recipe`'s; undefined where that is not offered. */
+  #redrawCall(
+    recipe: Recipe,
+    account: string | undefined,
+    { model: own, named }: Going,
+    { width, height }: Size,
+    masked: boolean,
+  ): { call: TaskCall; chosen: Chosen } | undefined {
+    const on = own || recipe.model
+    const ready = this.#ready({ ...recipe, model: on }, account)
+    const model = ready.catalog.models.find((m) => m.id === this.#now('model', on))
+    if (!model) return undefined
+    const call: TaskCall = {
+      task: masked ? 'inpaint' : 'image-to-image',
+      recipe,
+      width,
+      height,
+      ...(own ? { model: own } : {}),
+      ...(named ? { named } : {}),
+      ...(account === undefined ? {} : { account }),
+    }
+    return { call, chosen: { ready, model } }
   }
 
   /** Who runs a call: the model and its backend, by the names the user reads. */
@@ -1565,23 +1727,153 @@ export class Backends {
    * Whether a task would run, what it would cost, and who would run it (`runs`); a task no backend
    * can do now is refused with the reason.
    */
-  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend; starting?: true }> {
+  checkTask(call: TaskCall): Promise<CallCheck> {
+    return this.#checked(call, (chosen) => this.#taskCheck(call, chosen))
+  }
+
+  /** What a check of `call` tells, `check` being what the place it goes to says. */
+  async #checked(call: TaskCall, check: (chosen: Chosen) => Promise<CallCheck>): Promise<CallCheck> {
     const chosen = this.#choose(call)
     if (chosen instanceof Error) return refusal(chosen)
-    const { ready, model } = chosen
+    if (!isChosen(chosen)) return { ok: true, waits: await this.#wait(call, chosen, check), shown: { [call.task]: null } }
+    return this.#withPlace(call, chosen, await check(chosen))
+  }
+
+  /** `checked` of `call` at `chosen`, with where it goes, and for one of a run, how that stands to what the person was shown. */
+  async #withPlace(call: TaskCall, chosen: Chosen, checked: CallCheck): Promise<CallCheck> {
+    if (!checked.ok) return checked
+    const answer: CallCheck = { ...checked, shown: await this.#placeOfCall(call, chosen) }
+    if (!call.named || !this.#paid(chosen)) return answer
+    if (!(await this.#asShown(call, chosen))) return { ...answer, dearer: this.#sinceShown(call, chosen) }
+    const was = this.#was(call)
+    if (!checked.cost || !was?.paid?.cost || !this.#rates(call, chosen)) return answer
+    const now = await this.#cost(call, chosen, was.card)
+    return now?.amount
+      ? { ...answer, then: { ...checked.cost, amount: (checked.cost.amount * was.paid.cost.amount) / now.amount } }
+      : answer
+  }
+
+  /** `chosen` for `call` with what it asks, as a check lists it among its step's places (`#taskKey`). */
+  async #placeOfCall(call: TaskCall, chosen: Chosen): Promise<NamedPlaces> {
+    return { [this.#taskKey(call)]: await this.#priced(call, chosen) }
+  }
+
+  /** What `call` is listed by among its step's places: its task, with the model chosen for it, as a step may ask for both. */
+  #taskKey({ task, model }: TaskCall): string {
+    return model ? `${task}:${this.#now('model', model)}` : task
+  }
+
+  /**
+   * Where the check of the run `call` is of named it to go. A chosen model that was not listed is held to what the same
+   * task was, as each call of an instruction edit is, which goes on the model taken for it.
+   */
+  #was(call: TaskCall): NamedPlace | undefined {
+    return call.named?.[this.#taskKey(call)] ?? call.named?.[call.task]
+  }
+
+  /** That `call` waits for the engine `waitsFor`, and what it would cost where it could go at once, as `check` tells. */
+  async #wait(call: TaskCall, { waitsFor }: Waiting, check: (chosen: Chosen) => Promise<CallCheck>): Promise<EngineWait> {
+    const why = `正在等待${/^\w/.test(waitsFor) ? ` ${waitsFor} ` : waitsFor}启动`
+    const other = this.#choose(call, true)
+    // One that cannot be checked is not offered; the wait is for another.
+    const checked = isChosen(other) ? await check(other).catch(() => undefined) : undefined
+    return isChosen(other) && checked?.ok ? { why, instead: await this.#offer(call, other, checked.cost, this.#nameAt(other)) } : { why }
+  }
+
+  /** `call` at `chosen` for the person to press, where it costs `cost`; `to` names what they change to by it, if anything. */
+  async #offer(call: TaskCall, chosen: Chosen, cost: Cost | undefined, to: string | undefined): Promise<Offer> {
+    return { ...(to === undefined ? {} : { to }), ...(cost ? { cost } : {}), places: await this.#placeOfCall(call, chosen) }
+  }
+
+  /** The backend `chosen` runs on, by the name the person reads. */
+  #nameAt({ ready, model }: Chosen): string {
+    return this.#runs(ready.backend, model.name).backend
+  }
+
+  async #taskCheck(call: TaskCall, { ready, model }: Chosen): Promise<CheckResult & { runs: ModelOnBackend }> {
     const request = taskRequest(this.#currentCall(call), ready.catalog, model, join(this.#requests.root, 'check'))
     return { ...(await ready.calls.check(ready.backend, request, ready.credentials)), runs: this.#runs(ready.backend, model.name) }
   }
 
   /**
+   * Where each task goes now for `account` in a picture of `recipe` where nobody chose a model for it, for a run being
+   * started to carry (`TaskCall.named`); nowhere for a task that nothing can do yet. `quoted` adds what each asks.
+   */
+  named(asked: Recipe, account: string | undefined): NamedPlaces {
+    const recipe = this.currentRecipe(asked)
+    const tasks = new Set([...this.#catalogs.values()].flatMap((c) => c.models.flatMap((m) => capabilitiesOf(c, m.id))))
+    return Object.fromEntries(
+      [...tasks].flatMap((task) => {
+        const chosen = this.#choose({ task, recipe, width: 0, height: 0, ...(account === undefined ? {} : { account }) })
+        return isChosen(chosen) ? [[task, this.#namedAt(recipe, chosen)]] : []
+      }),
+    )
+  }
+
+  /** `chosen` for a task of a picture made with `recipe`, as a run carries it, without what the task costs there. */
+  #namedAt({ output, model: own, tier, width, height, duration, ...recipe }: Recipe, chosen: Chosen): NamedPlace {
+    const { ready, model } = chosen
+    const card = { output, model: own, tier, width, height, duration }
+    const rate = rateOf(model)
+    return {
+      backend: ready.backend,
+      name: this.#nameAt(chosen),
+      model: model.id,
+      tier: tierOn(model, { ...recipe, ...card }),
+      card,
+      ...(this.#paid(chosen) ? { paid: rate ? { rate } : {} } : {}),
+    }
+  }
+
+  /** `chosen` as a run of `call` carries it (`#namedAt`), with what the task asks there if it is not free (`#cost`). */
+  async #priced(call: TaskCall, chosen: Chosen): Promise<NamedPlace> {
+    const place = this.#namedAt(this.currentRecipe(call.recipe), chosen)
+    const cost = place.paid && (await this.#cost(call, chosen, place.card))
+    return cost ? { ...place, paid: { ...place.paid, cost } } : place
+  }
+
+  /** `named`, just made for `recipe` and `account`, with what each place that is not free asks for its task (`#cost`). */
+  async quoted(named: NamedPlaces, recipe: Recipe, account: string | undefined): Promise<NamedPlaces> {
+    const places = Object.entries(named).map(async ([task, place]): Promise<[string, NamedPlace]> => {
+      if (!place.paid) return [task, place]
+      const call = { task, recipe, named, width: 0, height: 0, ...(account === undefined ? {} : { account }) }
+      const chosen = this.#choose(call)
+      return [task, isChosen(chosen) ? await this.#priced(call, chosen) : place]
+    })
+    return Object.fromEntries(await Promise.all(places))
+  }
+
+  /**
+   * What the task of `call` asks at `chosen` for a picture of `card`'s size, as the place's own check tells it; none
+   * where that check tells no price or fails, which the task itself then does with its reason.
+   */
+  async #cost({ task, recipe, account }: TaskCall, chosen: Chosen, card: NamedPlace['card']): Promise<Cost | undefined> {
+    const { output, width, height, duration } = card
+    const call: TaskCall = {
+      task,
+      recipe,
+      kind: output,
+      width,
+      height,
+      ...(output === 'image' ? {} : { duration }),
+      ...(account === undefined ? {} : { account }),
+    }
+    const checked = await (task === 'instruct-edit' ? this.#instructCheck(call, chosen, call, null) : this.#taskCheck(call, chosen)).catch(
+      () => undefined,
+    )
+    return checked?.cost
+  }
+
+  /**
    * `spec` edited as its prompt says, on a model that offers `instruct-edit`: `model`, or else the one a task would get
-   * (see #choose), for `account` (`Call.account`). The region goes to it as its reference picture, within its limits and
-   * sizes; see redraw.ts.
+   * (see #choose), for `account` (`Call.account`), with what its run's checks `named` (`TaskCall.named`). The region goes
+   * to it as its reference picture, within its limits and sizes; see redraw.ts.
    */
   async instruct(
     recipe: Recipe,
     account: Account | undefined,
     model: string | undefined,
+    named: NamedPlaces,
     spec: InstructSpec,
     codec: Codec,
     signal: AbortSignal,
@@ -1592,14 +1884,14 @@ export class Backends {
       task: 'instruct-edit',
       recipe,
       ...(model ? { model } : {}),
+      named,
       width: spec.input.width,
       height: spec.input.height,
       ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
     }
-    await this.#settled(signal, () => !(this.#choose(call) instanceof Error))
-    const chosen = this.#choose(call)
-    if (chosen instanceof Error) throw chosen
-    const on = chosen.model
+    const { model: on } = await this.#chosen(call, signal, progress, async (chosen) =>
+      times(await this.#instructCheck(call, chosen, spec.input, spec.mask && maskBox(spec.mask)), spec.count),
+    )
     const engine: InstructEngine = async (reference, size, ask, report) => {
       // The kernel's own: `task` hands the backend a copy of the reference.
       const dir = await mkdtemp(join(tmpdir(), 'picreation-instruct-'))
@@ -1626,7 +1918,7 @@ export class Backends {
   /**
    * Whether `instruct` would edit a picture of `size`, through `mask` when given (a mask, or the box of what a mask not
    * written yet changes), for `account`: what its call would cost, who would run it, and a `note` when the model draws
-   * it smaller.
+   * it smaller. With `named` for a call of a run (`TaskCall.named`).
    */
   async checkInstruct(
     recipe: Recipe,
@@ -1634,26 +1926,33 @@ export class Backends {
     model: string | undefined,
     size: Size,
     mask: Bitmap | Box | null,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string; starting?: true }> {
+    named?: NamedPlaces,
+  ): Promise<CallCheck> {
     const call: TaskCall = {
       task: 'instruct-edit',
       recipe,
       ...(model ? { model } : {}),
+      ...(named ? { named } : {}),
       width: size.width,
       height: size.height,
       ...(account === undefined ? {} : { account }),
     }
-    const chosen = this.#choose(call)
-    if (chosen instanceof Error) return refusal(chosen)
-    const on = chosen.model
     const box = mask && 'data' in mask ? maskBox(mask) : mask
     // A mask that lets nothing through makes no call.
-    if (mask && !box) return { ok: true }
-    const plan = instructPlan(size, box, engineLimits(on.limits), on.limits?.sizes)
+    return this.#checked(call, async (chosen) => (mask && !box ? { ok: true } : this.#instructCheck(call, chosen, size, box)))
+  }
+
+  async #instructCheck(
+    call: TaskCall,
+    { ready, model }: Chosen,
+    size: Size,
+    box: Box | null,
+  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
+    const plan = instructPlan(size, box, engineLimits(model.limits), model.limits?.sizes)
     if (typeof plan === 'string') return { ok: false, reason: plan }
-    const task = this.#currentCall({ ...call, model: on.id, references: ['reference.png'], ...plan.pass.size })
-    const result = await this.#checkPlan(chosen.ready, taskRequest(task, chosen.ready.catalog, on, ''))
-    return { ...result, runs: this.#runs(chosen.ready.backend, on.name), ...(plan.note ? { note: plan.note } : {}) }
+    const task = this.#currentCall({ ...call, model: model.id, references: ['reference.png'], ...plan.pass.size })
+    const result = await this.#checkPlan(ready, taskRequest(task, ready.catalog, model, ''))
+    return { ...result, runs: this.#runs(ready.backend, model.name), ...(plan.note ? { note: plan.note } : {}) }
   }
 
   /**
@@ -1663,10 +1962,7 @@ export class Backends {
    * cloud model `pay` keeps its request.
    */
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void, pay?: Paying): Promise<Made> {
-    await this.#settled(signal, () => !(this.#choose(call) instanceof Error))
-    const chosen = this.#choose(call)
-    if (chosen instanceof Error) throw chosen
-    const { ready, model } = chosen
+    const { ready, model } = await this.#chosen(call, signal, progress, (chosen) => this.#taskCheck(call, chosen))
     const own = await this.#folder(ready.backend, 'task')
     try {
       // A copy-on-write clone where the file system makes one, so a video is not copied byte by byte.
@@ -1821,17 +2117,21 @@ export class Backends {
   }
 
   /**
-   * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
-   * can on a ready local backend, then on a ready cloud one. An error says why there is none:
-   * what a backend able to do it lacks, that backends are still `Starting`, or that none offers it.
+   * The model a task runs on: the one the user chose; else the one the run's check named, unless the picture's own model
+   * is another by now; else the recipe's, when it can do the task; else the first that can on a ready local backend, then
+   * on a ready cloud one, the named one first. While a local one that may do it is still starting, or has not said which
+   * models it runs, the task waits for it: no cloud one is taken by itself but what the run's check named, or with
+   * `now`, for the person to choose. An error says why there is none: what a backend able to do it, or its model, lacks,
+   * that a platform which may is still `Starting`, or that none offers it.
    */
-  #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | Error {
+  #choose(asked: TaskCall, now = false): Chosen | Waiting | Error {
     const call = this.#currentCall(asked)
     const verb = capabilityVerb(call.task)
-    /** The first model of `backend` that can do the task, or model `id` when it can. */
+    /** The first model of `backend` that can do the task, one that lacks nothing before others, or model `id` when it can. */
     const able = (backend: string | undefined, id?: string) => {
       const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
-      return catalog?.models.find((m) => (id === undefined || m.id === id) && capabilitiesOf(catalog, m.id).includes(call.task))
+      const can = catalog?.models.filter((m) => (id === undefined || m.id === id) && capabilitiesOf(catalog, m.id).includes(call.task))
+      return can?.find((m) => !m.lacking?.length) ?? can?.[0]
     }
     if (call.model) {
       // A model the user chose is not swapped for another behind their back: it runs the task, or its reason shows.
@@ -1840,29 +2140,156 @@ export class Backends {
       if (owner === undefined) return this.#unplaced({ model: call.model, refs: call.recipe.refs })
       const model = this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
       if (!model) return new Error(`找不到模型「${call.model}」`)
-      if (!able(owner, model.id)) return new Error(`「${model.name}」不能${verb}`)
+      if (!able(owner, model.id)) {
+        // One this computer cannot run is offered for no task there, whatever it can do elsewhere.
+        const elsewhere = () => [...this.#catalogs.keys()].some((id) => id !== owner && able(id, model.id))
+        return new Error(model.unfit === undefined ? `「${model.name}」不能${verb}` : unfitWhy(model.unfit, elsewhere()))
+      }
       const ready = this.#usable(owner, call.account)
       return ready instanceof Error ? ready : { ready, model }
     }
+    const was = call.named?.[call.task]
     // A machine billed by the time runs only what the person sent there: a task is never moved onto one.
     const where = (cloud: boolean) =>
-      this.#declared.filter((d) => !d.billed && !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
-    const tries: [string | undefined, string?][] = [
-      [this.#placeOf(call.recipe.model, call.account), call.recipe.model],
-      ...[...where(false), ...where(true)].map((id): [string] => [id]),
-    ]
+      this.#declared
+        .filter((d) => !d.billed && !!this.#catalogs.get(d.id)?.cloud === cloud)
+        .map((d): [string] => [d.id])
+        .sort(([a], [b]) => Number(b === was?.backend) - Number(a === was?.backend))
+    const own: [string | undefined, string] = [this.#placeOf(call.recipe.model, call.account), call.recipe.model]
+    const there: [string, string][] = was ? [[was.backend, this.#now('model', was.model)]] : []
+    const tries: [string | undefined, string?][] = this.#moved(call)
+      ? [own, ...where(false), ...there, ...where(true)]
+      : [...there, own, ...where(false), ...where(true)]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
-    let blocked: Error | undefined
-    let starting = this.starting() ? new Starting() : undefined
+    let blocked: string | undefined
+    let waitsFor = now ? undefined : this.#untold(call)
     for (const [backend, id] of tries) {
+      const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
+      if (id === undefined && catalog?.cloud && waitsFor !== undefined) break
       const model = able(backend, id)
-      if (backend === undefined || !model) continue
+      if (!backend || !catalog || !model) continue
+      const name = this.#declared.find((d) => d.id === backend)?.name ?? backend
+      const why = (reason: string) => `「${name}」能${verb}：${reason}`
+      if (model.lacking?.length) {
+        blocked ??= why(model.note ?? `缺少 ${model.lacking.join('、')}`)
+        continue
+      }
       const ready = this.#usable(backend, call.account)
-      if (!(ready instanceof Error)) return { ready, model }
-      if (ready instanceof Starting) starting = ready
-      else blocked ??= new Error(`「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready.message}`)
+      if (!(ready instanceof Error)) return { ready, model, ...(blocked === undefined ? {} : { blocked }) }
+      if (!now && ready instanceof Starting) waitsFor ??= name
+      else blocked ??= why(ready.message)
     }
-    return blocked ?? starting ?? new Error(`没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`)
+    if (waitsFor !== undefined) return { waitsFor }
+    if (blocked !== undefined) return new Error(blocked)
+    return this.starting() ? new Starting() : new Error(`没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`)
+  }
+
+  /**
+   * What a run of `asked` goes to (`#choose`), once the engines that may take it have started, which it says by
+   * `progress` that it waits for. One that names nothing its check said is refused what costs money, whose price `check`
+   * finds out.
+   */
+  async #chosen(
+    asked: TaskCall,
+    signal: AbortSignal,
+    progress: (progress: RunProgress) => void,
+    check: (chosen: Chosen) => Promise<CallCheck>,
+  ): Promise<Chosen> {
+    const call = { ...asked, named: asked.named ?? {} }
+    const waiting = () => {
+      const goes = this.#choose(call)
+      return goes instanceof Error || isChosen(goes) ? undefined : goes
+    }
+    const first = waiting()
+    if (first) progress({ fraction: 0, waits: await this.#wait(call, first, check) })
+    await this.#settled(
+      signal,
+      () => isChosen(this.#choose(call)),
+      () => this.starting() || !!waiting(),
+    )
+    if (first) progress({ fraction: 0 })
+    const chosen = this.#choose(call)
+    if (chosen instanceof Error) throw chosen
+    if (!isChosen(chosen)) {
+      const { instead } = await this.#wait(call, chosen, check)
+      throw new RunFailure(`「${chosen.waitsFor}」仍在启动：稍后重试`, { instead })
+    }
+    const refused = await this.#notAgreed(call, chosen, () => check(chosen))
+    if (refused) throw refused
+    return chosen
+  }
+
+  /** Whether running on `chosen` costs money. */
+  #paid({ ready, model }: Chosen): boolean {
+    return ready.catalog.cloud || this.#billed(ready.backend) || !!model.prices?.length
+  }
+
+  /** Whether the person gave the picture another model since the run `call` is of was started, which counts while none is chosen for the task. */
+  #moved(call: TaskCall): boolean {
+    const was = this.#was(call)
+    return !call.model && was !== undefined && this.#now('model', was.card.model) !== this.#now('model', call.recipe.model)
+  }
+
+  /** Whether `chosen` is the place and model the check of the run `call` is of named for its task. */
+  #sameAsShown(call: TaskCall, { ready, model }: Chosen): boolean {
+    const was = this.#was(call)
+    return was?.backend === ready.backend && this.#now('model', was.model) === model.id
+  }
+
+  /**
+   * What `chosen` asked by the hour as `call`'s run was started, and what it asks now, for the same model of a server: it
+   * prices a run at how long the model's last ones took, which moves with each. Undefined anywhere else.
+   */
+  #rates(call: TaskCall, chosen: Chosen): [Cost, Cost] | undefined {
+    const [was, now] = [this.#was(call)?.paid?.rate, rateOf(chosen.model)]
+    return was && now && this.#sameAsShown(call, chosen) ? [was, now] : undefined
+  }
+
+  /**
+   * Whether `chosen` asks no more for `call`'s task than its run's check said. Both prices are for a picture of the size
+   * it had then, so only what the place asks tells them apart; what the whole step comes to is held to its own
+   * (`EditSteps.check`). Where either is not known, only the same place, model and quality do.
+   */
+  async #asShown(call: TaskCall, chosen: Chosen): Promise<boolean> {
+    const was = this.#was(call)
+    if (!was?.paid) return false
+    const same = this.#sameAsShown(call, chosen)
+    const [before, now] = this.#rates(call, chosen) ?? [was.paid.cost, await this.#cost(call, chosen, was.card)]
+    if (before && now && before.currency === now.currency) return now.amount <= before.amount
+    return same && was.tier === tierOn(chosen.model, this.currentRecipe(call.recipe))
+  }
+
+  /**
+   * Why a run does not go on to `chosen`, which costs money the person did not agree to (`#asShown`), and what trying
+   * again costs, as `check` tells. Null when it goes on, as for a check of theirs.
+   */
+  async #notAgreed(call: TaskCall, chosen: Chosen, check: () => Promise<CheckResult>): Promise<RunFailure | null> {
+    if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen))) return null
+    const { cost } = await check()
+    const since = this.#sinceShown(call, chosen)
+    return new RunFailure(dearerWords(since, cost ? [cost] : []), { retry: await this.#offer(call, chosen, cost, since.to) })
+  }
+
+  /** What changed since the run `call` is of was started, by who changed it, and what takes the task now, where `why` does not name it. */
+  #sinceShown(call: TaskCall, chosen: Chosen): { why: string; to?: string } {
+    const { ready, model, blocked } = chosen
+    const place = this.#nameAt(chosen)
+    const verb = capabilityVerb(call.task)
+    const recipe = this.currentRecipe(call.recipe)
+    const was = this.#was(call)
+    const [same, moved] = [this.#sameAsShown(call, chosen), this.#moved(call)]
+    // The person sees to it, by the picture's settings or the step's.
+    const own = model.id === recipe.model || !!call.model
+    const tier = tierOn(model, recipe)
+    const there = was?.backend === ready.backend
+    if (moved && (own || (same && was?.tier !== tier)))
+      return { why: `图片的模型已改为「${this.#nameOf(recipe)}」`, ...(there ? {} : { to: place }) }
+    if (same && own && was?.tier !== tier) return { why: `图片的质量已改为「${levelOf(tier, model) ?? tier}」` }
+    if (same) return { why: `「${place}」已涨价` }
+    if (call.model) return { why: `运行前未显示「${place}」的价格` }
+    if (there) return { why: `「${place}」原来的模型不能再${verb}`, to: model.name }
+    // An engine that stopped may give its last lines after its reason.
+    return { why: blocked?.split('\n')[0] ?? (was ? `「${was.name}」不能再${verb}` : `没有能${verb}的本机模型`), to: place }
   }
 
   /** Whether `backend` is a machine's that is paid for by the time. */
@@ -1958,8 +2385,10 @@ export class Backends {
     const current = this.currentRecipe(recipe)
     const info = this.info(account)
     // The worker would refuse it as well, but only once it is queued, and in the same words.
-    const approval = info.models.find((m) => m.id === current.model && m.backend === place)?.approval
-    if (approval) return notApproved(approval)
+    const offered = info.models.find((m) => m.id === current.model && m.backend === place)
+    if (offered?.approval) return notApproved(offered.approval)
+    // What it lacks besides would not make it run.
+    if (offered?.unfit !== undefined) return offered.unfit
     // How the picture was made is the page's to show; a run asks only for the files its recipe names, never a plugin.
     const ready = readiness(current, info, this.#files, [])
     const needs = ready && 'needs' in ready ? ready.needs.filter((n) => n.kind !== 'plugin') : []
@@ -2037,10 +2466,10 @@ export class Backends {
    * Waits until `found` holds or no backend is `starting`, for at most START_WAIT_MS: a backend that reports, or ends
    * being busy, ready or with a problem, wakes it to look again.
    */
-  async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
+  async #settled(signal: AbortSignal, found: () => boolean, starting = () => this.starting()): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS
     // Until every backend has said which models it runs, the one that offers the model may still be starting.
-    while ((!this.#plugins || (!found() && this.starting())) && Date.now() < deadline && !signal.aborted) {
+    while ((!this.#plugins || (!found() && starting())) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer)
@@ -2231,9 +2660,12 @@ export class Backends {
       )
     const paid = catalog.cloud && declared ? await pay?.(platform(declared, catalog), request, price) : undefined
     if (paid && 'made' in paid) return paid.made
+    const state = paid?.state ?? call.state
+    // One picked up again was sent already. A remote machine's catalog does not say so here: its own kernel does this.
+    const plain = this.#catalogs.get(backend)?.plainInputs && state === undefined
+    const sent = plain ? await withPlainInputs(request) : request
     try {
-      const state = paid?.state ?? call.state
-      const made = await calls.generate(backend, request, {
+      const made = await calls.generate(backend, sent, {
         ...call,
         credentials,
         ...(state === undefined ? {} : { state }),

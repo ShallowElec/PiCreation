@@ -50,6 +50,7 @@ function queue(cards: Record<string, object>, runs: RunState[], then: (store: St
     documentId: 'document',
     document: { nodes: Object.fromEntries(nodes.map((node) => [node.id, { ...node, position: { x: 0, y: 0 } }])), edges: {} },
     project: { name: '灯塔', dir: '/projects/lighthouse' },
+    rev: 0,
     runs,
     contributions: { entries: [] },
     plugins: { plugins: [] },
@@ -252,6 +253,24 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
   expect(page.text()).not.toMatch(/重试|移除/)
 })
 
+it.each([
+  ['重试', {}, ['n1']],
+  ['重试', { until: 's2' }, ['n1', 's2']],
+  [
+    '重试 · US$0.04',
+    { until: 's2', retry: { cost: { amount: 0.04, currency: 'USD' }, places: {} } },
+    ['n1', 's1', { shown: { s1: { places: {}, cost: [{ amount: 0.04, currency: 'USD' }] } } }],
+  ],
+])('%s in the queue row of steps that failed (%j) runs the steps alone, at a price only the one it is of', async (name, offers, ran) => {
+  const [run, runSteps] = [vi.spyOn(api, 'run').mockResolvedValue({}), vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)]
+  const step = { id: 's1', input: 'a', call: { kind: 'test.edit:crop', version: 1, settings: {} } }
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'steps', message: '「fal」已涨价', step, ...offers })
+  await page.click('失败 1')
+  await page.click(name)
+  await page.settle()
+  expect([run.mock.calls, runSteps.mock.calls]).toEqual([[], [ran]])
+})
+
 it('a failed run’s queue row opens what the engine said in place behind 详情', async () => {
   const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', said: 'CUDA out of memory' })
   await page.click('失败 1')
@@ -402,6 +421,13 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
     ['查询平台', '移出列表'],
   ],
   [
+    'cancelled, whose result was made and paid for by then',
+    { checkable: true, unfetched: true, page: PAGE },
+    '待确认 1',
+    '任务已完成并计费，结果还没有保存到项目',
+    ['查询平台', '移出列表'],
+  ],
+  [
     'cancelled, of which only the platform’s own page tells',
     { page: PAGE },
     '待确认 1',
@@ -454,10 +480,14 @@ it('the queue names a request of no card by what it was for', async () => {
   expect(page.text()).not.toContain('已删除')
 })
 
-it('the queue has a run that made some of its pictures retried, though nothing failed', async () => {
-  const page = openRequest({ status: 'completed' }, { message: '已生成 3 张，第 4 张未生成', partial: { made: 3, of: 4 }, request: 'r0' })
-  await page.click('已中断 1')
-  expect(page.said()).toContain('重试')
+it.each<[string, string, string, Partial<RunState>]>([
+  ['that made some of its pictures', '重试', '已中断 1', { partial: { made: 3, of: 4 }, request: undefined }],
+  ['whose result is gone', '重新生成：提交新的任务，会再次计费', '失败 1', { code: 'expired', interrupted: undefined, request: undefined }],
+  ['whose request was taken off the list', '重试：提交新的任务，会再次计费', '失败 1', { interrupted: undefined, request: 'r0' }],
+])('the queue has a run %s made anew by 「%s」', async (_, button, word, ended) => {
+  const page = openRequest({ status: 'completed' }, { message: '第 4 张未生成', ...ended })
+  await page.click(word)
+  expect(page.said()).toContain(button)
 })
 
 it('the queue tells of a request whose card is deleted', async () => {

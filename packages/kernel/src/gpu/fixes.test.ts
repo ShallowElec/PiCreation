@@ -5,7 +5,7 @@ import { PluginError } from '../pluginHost'
 import { PluginGone, RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
 import type { Recipe } from '../shared/image'
-import { fixesFor, gpuRunner, type Fix, type GpuRunDeps } from './fixes'
+import { fixesFor, gpuRunner, runFailure, type Fix, type GpuRunDeps } from './fixes'
 
 const GiB = 2 ** 30
 const DIFFUSERS = 'picreation.backend-diffusers'
@@ -110,6 +110,15 @@ describe('fixesFor', () => {
     expect(message).toBe('显存不足；其他程序占用 2.0 GB：blender')
   })
 
+  it.each<[string, string, Partial<Recipe> | undefined]>([
+    ['a run that did not start for want of free memory, which no smaller picture would', 'memory_taken', {}],
+    ['an edit step, which has no size of its own', 'out_of_memory', undefined],
+  ])('offers to free memory and names other programs, but no smaller size, for %s', (_, code, over) => {
+    const { message, fixes } = fixesFor({ ...oom(), code }, { ...(over ? { recipe: recipe(over) } : {}), settings: [], gpu: GPU })
+    expect(labels(fixes)).toEqual(['释放「ComfyUI」占用的 3.0 GB 并重试'])
+    expect(message).toBe('显存不足；其他程序占用 2.0 GB：blender')
+  })
+
   it.each<[string, PluginFix, PluginSetting[]]>([
     ['a setting the plugin does not have', { ...LOW, setting: 'cache' }, [vram()]],
     ["another plugin's setting", LOW, [{ ...vram(), plugin: 'picreation.backend-comfyui' }]],
@@ -201,6 +210,10 @@ describe('gpuRunner', () => {
         hooks(() => undefined),
       ),
     ).rejects.toMatchObject({ code: expected, message: error.message })
+  })
+
+  it('keeps that a run did not start for want of free memory as its category', () => {
+    expect(runFailure(new PluginError('显存不足', DIFFUSERS, 'memory_taken', []), { settings: [], gpu: GPU }).code).toBe('memory_taken')
   })
 
   it('fails a run whose plugin said why with the fixes for it, and passes any other failure on as it is', async () => {
