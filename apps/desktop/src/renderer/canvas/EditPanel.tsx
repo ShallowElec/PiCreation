@@ -20,14 +20,15 @@ import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
 import { Bright, BusyAction, PagePanel, Progress, StoppedOr } from './EditFoot'
-import { frames, inputSize, mediaOf, needsHere, taskBlocker, toolIn, type FrameLink, type StepKinds } from './EditLayer'
+import { frames, inputSize, mediaOf, taskBlocker, toolIn, useToolNeeds, type FrameLink, type StepKinds } from './EditLayer'
 import { maskIn, resets, sameResult, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
-import { FirstUse, useTaskNeed } from './FirstUse'
+import { FirstUse } from './FirstUse'
 import type { EditPage } from './hooks/useEditPage'
+import { useMaskTool } from './MaskTool'
 import { MissingStep } from './MissingNode'
-import { runTaskOn, useTaskPlatform } from './objectPlace'
+import { OBJECT_TASK, runTaskOn, useTaskPlatform } from './objectPlace'
 import { PictureResults } from './PictureResults'
 import { awayTip, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
 import { StepSettings, type Sides } from './StepForm'
@@ -48,6 +49,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const mayRun = useStore(store, (s) => holds(s, 'run')) && mayEdit
   const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const backend = useStore(store, (s) => s.backend)
+  const selects = useMaskTool().mode === 'object' && taskBlocker(OBJECT_TASK, backend, mayInstall) === undefined
   const patch = useSyncExternalStore(writer.subscribe, writer.patch)
   const tool = toolIn(c)
   const field = tool?.key
@@ -85,22 +87,23 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
   const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
   const why = c?.enabled && mayRun && !instant && !lost ? offWhy(c) : undefined
-  const needs = useStepNeeds(store, c, settings)
+  const needs = useStepNeeds(store, page, settings)
   const reason = useStepReason(store, page, step, settings, kinds, why, needs.lacks)
   // What the step needs on this machine is told in the panel: one folded away opens for it, and stays as it is then left.
-  const { asks } = needs
+  const { asks, both } = needs
   useEffect(() => {
     if (asks) openPanel(store, 'right', true)
-  }, [store, asks, step.id])
+  }, [store, asks, both, step.id])
 
   /** Why the button of a step of `c` would do nothing, or nothing new. */
   function offWhy(c: StepDef): string | undefined {
     if (undone) return undefined
     if (!step.on) return blockedTip('off', '启用后才能运行')
-    const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
-    if (required) return required
     const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((word) => word !== undefined)
     if (needed !== undefined) return needed
+    const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+    // Something besides that keeps it from running, which the person mends first: nothing filled in would help.
+    if (required) return (check?.cause === 'starting' ? undefined : check?.cause && blockerWords(check)?.tip) ?? asMarked(required)
     if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
     // What was checked before the last change says nothing of what is set now.
     if (pending) return undefined
@@ -108,9 +111,15 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     if (same !== undefined || !checks.checked) return same
     if (check?.blocker !== undefined) {
       if (check.cause === 'starting') return `${check.blocker}…`
-      return check.cause === undefined ? check.blocker : blockerWords(check)?.tip
+      return check.cause === undefined ? asMarked(check.blocker) : blockerWords(check)?.tip
     }
     return undefined
+  }
+
+  /** `text`, why the button is off, as the way to mark in hand has it: with 选择对象 there is nothing to paint. */
+  function asMarked(text: string): string {
+    const marks = tool && c?.data.settings[tool.key]
+    return selects && marks?.type === 'mask' && marks.required === text ? `点选要${c?.data.verb ?? c?.data.name}的对象` : text
   }
 
   const busy = !instant && isBusy(run)
@@ -208,6 +217,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       {c?.enabled && mayEdit && (
         <FirstUse
           key={needs.tasks.join()}
+          bright
           store={store}
           tasks={needs.tasks}
           elsewhere={needs.platform && { ...needs.platform, onUse: () => writer.set(needs.nameIn(needs.platform!.place)) }}
@@ -229,17 +239,16 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   )
 }
 
-/** What a step of `c`, set to `settings`, needs on this machine (FirstUse.tsx), and the platform that would do it for its price. */
-function useStepNeeds(store: Store, c: StepDef | undefined, settings: Settings) {
-  const backend = useStore(store, (s) => s.backend)
-  const tasks = needsHere(c, settings, backend)
-  const need = useTaskNeed(store, tasks)
+/** What the step of `page`, set to `settings`, needs on this machine (FirstUse.tsx), and the platform that would do it for its price. */
+function useStepNeeds(store: Store, page: EditPage, settings: Settings) {
+  const { tasks, need, both } = useToolNeeds(store, page, settings)
   // The field that names the model of the small tool the step is, which a platform is named in from the card too.
-  const [key, task] = Object.entries(c?.data.settings ?? {}).flatMap(([key, f]) =>
+  const [key, task] = Object.entries(page.c?.data.settings ?? {}).flatMap(([key, f]) =>
     f.type === 'model' && SMALL_TOOLS.has(f.task) && tasks.includes(f.task) ? [[key, f.task] as const] : [],
   )[0] ?? ['', '']
   return {
     tasks,
+    both,
     lacks: need !== undefined,
     /** Nothing of it is on its way yet, so the person is asked. */
     asks: need !== undefined && (!need.setup || need.setup.state === 'missing'),

@@ -515,28 +515,37 @@ it('shows on 原图 the words of the shot its card is of, and makes it again wit
   expect([shown, execute.mock.calls, run.mock.calls.map(([ids]) => ids)]).toEqual(['船靠岸', [], [['p']]])
 })
 
-const choice = (...options: [number, string][]) => ({ type: 'choice', options: options.map(([value, title]) => ({ value, title })) })
+const choice = (...options: [number | string, string][]) => ({
+  type: 'choice',
+  options: options.map(([value, title]) => ({ value, title })),
+})
 const CROPS = { crop: { type: 'crop' }, rotate: choice([0, '不旋转'], [90, '顺时针 90°']), flip: { type: 'boolean' } }
 // The picture is 400×300.
-it.each<[string, object, Step['settings'], string | null]>([
-  ['its words', { size: choice([2, '2×']), text: { type: 'text' } }, { size: 2, text: '一只小船\n在海上' }, '一只小船\n在海上'],
-  ['the ratio it widened the picture to', { pad: { type: 'pad' } }, { pad: { left: 67, right: 67, top: 0, bottom: 0 } }, '16:9'],
-  ['the ratio it cut the picture to, as that stands', CROPS, { crop: { x: 0, y: 0, w: 0.75, h: 1 }, rotate: 0, flip: false }, '1:1'],
-  ['an upright ratio', CROPS, { crop: { x: 0, y: 0.125, w: 1, h: 0.75 }, rotate: 90, flip: false }, '9:16'],
-  ['how it turned a picture it cut nothing off', CROPS, { crop: null, rotate: 90, flip: false }, '顺时针 90°'],
-  ['what was picked of a few', { factor: choice([2, '2×'], [4, '4×']) }, { factor: 4 }, '4×'],
+it.each<[string, object, Step['settings'], string]>([
+  ['the ratio it widened the picture to', { pad: { type: 'pad' } }, { pad: { left: 67, right: 67, top: 0, bottom: 0 } }, '局部重绘 16:9'],
+  ['the ratio it cut the picture to', CROPS, { crop: { x: 0, y: 0, w: 0.75, h: 1 }, rotate: 0, flip: false }, '局部重绘 1:1'],
+  ['an upright ratio', CROPS, { crop: { x: 0, y: 0.125, w: 1, h: 0.75 }, rotate: 90, flip: false }, '局部重绘 9:16'],
+  ['how many times as large it made it', { factor: choice([2, '2×'], [4, '4×']) }, { factor: 4 }, '局部重绘 4×'],
+  ['nothing of a turn alone', CROPS, { crop: null, rotate: 90, flip: false }, '局部重绘'],
   [
-    'the tool alone, for no words and nothing picked',
-    { ...CROPS, text: { type: 'text' } },
-    { crop: null, rotate: 0, flip: false, text: ' ' },
-    null,
+    'nothing of what else was picked',
+    { ground: choice(['none', '透明']), text: { type: 'text' } },
+    { ground: 'none', text: ' ' },
+    '局部重绘',
   ],
-])('a card of the row says %s, and whole, after its tool, to who points at it or has it read out', async (_, fields, settings, says) => {
+])('a card of the row without words says its tool, and with it %s', async (_, fields, settings, says) => {
   const { page } = await open({ steps: [paint(settings)], data: { settings: fields }, checks: [check()] })
   const card = page.tagged('button').filter((b) => b.class === 'state-open')[1]
-  const whole = says === null ? '局部重绘' : `局部重绘：${says}`
-  expect([card?.['aria-label'], card?.['data-tip']]).toEqual([`未运行 ${whole}`, says === null ? undefined : whole])
-  expect(page.text()).toContain(`未运行${says ?? '局部重绘'}`)
+  expect([card?.['aria-label'], page.text().includes(`未运行${says}`)]).toEqual([`未运行 ${says}`, true])
+})
+
+it('a card of the row says its words, and whole, after its tool, to who points at it or has it read out', async () => {
+  const settings = { size: choice([2, '2×']), text: { type: 'text' } }
+  const { page } = await open({ steps: [paint({ size: 2, text: '一只小船\n在海上' })], data: { settings }, checks: [check()] })
+  const card = page.tagged('button').filter((b) => b.class === 'state-open')[1]
+  const whole = '局部重绘：一只小船\n在海上'
+  expect([card?.['aria-label'], card?.['data-tip']]).toEqual([`未运行 ${whole}`, whole])
+  expect(page.text()).toContain('未运行一只小船\n在海上')
 })
 
 it('keeps 全部更新 in its place through a run, off and as it read, and brings none for a run of a new step alone', async () => {
@@ -670,6 +679,8 @@ const CUTTING = {
   },
   checks: [check({ blocker: '没有能抠图的模型', cause: 'uninstalled' as const })],
 }
+/** What the kernel says of a step that draws with the picture's model, where nothing here or at a platform makes any. */
+const NO_MODEL = check({ blocker: '还没有能生成的模型', cause: 'missing' })
 const TO_FETCH = {
   models: [{ id: 'cloud:fal:c', name: 'C', backend: 'fal', tiers: [], capabilities: ['remove-background'] }],
   backends: [
@@ -710,6 +721,76 @@ it('a step whose engine is still to install unfolds the panel, where that is off
   const chosen = store.state.inspectorFolded
   await page.settle(() => store.set({ inspectorFolded: true }))
   expect({ before, chosen, folded: store.state.inspectorFolded }).toEqual({ before: true, chosen: false, folded: true })
+})
+
+/** An engine here with a model of 181 MB still to fetch for each of `tasks`, beside the one that is ready. */
+const lackingFor = (store: Store, ...tasks: string[]) => {
+  const items = tasks.map((task) => ({ id: task, kind: 'model', name: task, size: 181e6, state: 'available', capabilities: [task] }))
+  const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'o', ready: false, library: { items } }
+  const { backend } = store.state
+  return { backend: { ...backend, backends: [...backend.backends, engine] } as unknown as Session['backend'] }
+}
+const ERASING = { steps: [paint({ mask: null })], data: { ...MARKED, name: '擦除', needs: ['erase'] }, hand: true }
+
+it('a step and 选择对象 in hand ask for what both lack in one card, which goes back to the step’s once it is put down', async () => {
+  const { page, store } = await open(ERASING)
+  await page.settle(() => store.set({ ...lackingFor(store, 'erase', 'segment') }))
+  const cards = () => page.text().match(/首次使用需下载约 \d+ MB/g)
+  await page.click('选择对象')
+  const both = cards()
+  await page.click('画笔')
+  expect({ both, step: cards() }).toEqual({ both: ['首次使用需下载约 360 MB'], step: ['首次使用需下载约 180 MB'] })
+})
+
+it('a folded panel opens for 选择对象 once its card asks for that too', async () => {
+  const { page, store } = await open(ERASING)
+  await page.settle(() => store.set({ ...lackingFor(store, 'erase', 'segment') }))
+  await page.settle(() => store.set({ inspectorFolded: true, edited: { node: 'p', step: null } }))
+  await page.click('选择对象')
+  expect(store.state.inspectorFolded).toBe(false)
+  await page.click('画笔')
+})
+
+it.each<[string, Setup, string[], boolean]>([
+  ['下载 of the panel, while the step lacks something', ERASING, ['erase', 'segment'], false],
+  ['the step’s own, while 选择对象 alone does', { steps: [paint({ mask: asset('f') })], data: MARKED, hand: true }, ['segment'], true],
+])('lights one button of the page: %s', async (_, setup, lacks, own) => {
+  const { page, store } = await open({ ...setup, checks: [check()] })
+  await page.settle(() => store.set({ ...lackingFor(store, ...lacks) }))
+  await page.click('选择对象')
+  const lit = page.tagged('button').filter((b) => b.class === 'edit-action' && b['aria-disabled'] === undefined)
+  expect([page.text().includes('首次使用'), lit.map((b) => b['data-edit-action'] !== undefined)]).toEqual([true, [own]])
+  await page.click('画笔')
+})
+
+it.each<[string, Setup, string, string[]]>([
+  ['an engine for it', { ...ERASING, data: { ...MARKED, needs: ['inpaint'] }, models: [] }, '没有能局部重绘的模型', ['引擎与平台']],
+  [
+    'a model for the picture',
+    { steps: [paint({ mask: null })], data: MARKED, hand: true, made: true, models: [], checks: [NO_MODEL] },
+    '未安装：还没有能生成的模型',
+    ['去引擎与平台'],
+  ],
+])('says that there is not %s before what is still to be marked, with the one way on', async (_, setup, why, ways) => {
+  const { page, button } = await open(setup)
+  expect(page.text()).toContain(why)
+  expect(button()?.['data-tip']).toContain(why)
+  expect(page.text()).not.toContain('在图上涂出')
+  expect(page.said()).toEqual(expect.arrayContaining(ways))
+  expect(page.text()).not.toContain('换成默认模型')
+})
+
+it.each<[string, string | null]>([
+  ['nothing is marked', null],
+  ['the mark was wiped clean, as the check says', asset('f')],
+])('asks for a click, not a stroke, with 选择对象 in hand while %s', async (_, mask) => {
+  const models = [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['segment'] }]
+  const checks = [check({ blocker: MARKED.settings.mask.required })]
+  const { page } = await open({ steps: [paint({ mask })], data: MARKED, hand: true, models, checks })
+  await page.click('选择对象')
+  const object = ['点选要重绘的对象', '在图上涂出要重绘的部分'].map((words) => page.text().includes(words))
+  await page.click('画笔')
+  expect([object, page.text().includes('在图上涂出要重绘的部分')]).toEqual([[true, false], true])
 })
 
 it('a platform named in a tool’s card is the model of that tool and of the next one taken, until then of none', async () => {

@@ -63,19 +63,22 @@ export const setupSize = (n: number): number => Math.max(1, Math.round(n / 5e6))
 /**
  * The card for the tool that needs `tasks`; nothing once an engine here does them. `name` is the tool's, where the place
  * does not say it; `onCancel` puts the tool down, where it can be. `elsewhere` is what could do it instead for its
- * price, a platform or a server's own engine, which `onUse` names for it. Nothing here stops with the card: a download goes on when the place it stands in closes,
- * and shows as far as it has got when it opens again.
+ * price, a platform or a server's own engine, which `onUse` names for it. Its button is the `bright` one of a page that
+ * has no other to press before it. Nothing here stops with the card: a download goes on when the place it stands in
+ * closes, and shows as far as it has got when it opens again.
  */
 export function FirstUse({
   store,
   tasks,
   name,
+  bright = false,
   elsewhere,
   onCancel,
 }: {
   store: Store
   tasks: readonly string[]
   name?: string
+  bright?: boolean
   elsewhere?: { name: string; price: string; onUse(): void } | undefined
   onCancel?(): void
 }) {
@@ -178,12 +181,12 @@ export function FirstUse({
               {title}
               {setup.ask > 0 && (
                 <>
-                  约<span className="ui-mono"> {bytes(setupSize(setup.ask))}</span>
+                  约<span className="ui-digits"> {bytes(setupSize(setup.ask))}</span>
                 </>
               )}
             </span>
           )}
-          <button className="pill primary" onClick={start}>
+          <button className={`edit-action${bright ? '' : ' quiet'}`} onClick={start}>
             {problem !== undefined ? '重试' : paused ? '继续' : verb}
           </button>
           <Said text={problem?.detail} />

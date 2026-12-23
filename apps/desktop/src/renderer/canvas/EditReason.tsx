@@ -268,13 +268,14 @@ function Mend({
   check: StepCheck
   settings: Step['settings']
 }) {
+  const fallback = useStore(store, act.fallbackModel)
   const own = Object.entries(c.data.settings).find(([, f]) => f.type === 'model')?.[0]
   switch (check.cause) {
     case 'fault':
       return <Way label="重试" go={page.checks.retry} />
     case 'missing':
       if (own !== undefined && settings[own]) return <Way label="改用自动" go={() => page.writer.set({ [own]: '' })} />
-      if (page.doc.recipe) return <SwapModel store={store} ids={[page.node]} />
+      if (page.doc.recipe && fallback !== '') return <SwapModel store={store} ids={[page.node]} />
       return <Way label="去引擎与平台" go={() => jump(store, placeAt('engine'))} />
     case 'refused':
       // It draws with the picture's model, which 原图 changes. A size past the app's own limit is no model's fault.

@@ -358,7 +358,7 @@ async function editedWith(window: Page, kinds: string[]) {
     // their named action is pressed.
     if (tool === '裁剪') {
       await panelOf(window).getByRole('radio', { name: '1:1' }).click()
-      await expect(pageOf(window).locator('.state-card.on .state-name')).toHaveText('1:1')
+      await expect(pageOf(window).locator('.state-card.on .state-name')).toHaveText('裁剪 1:1')
       await panelOf(window).getByRole('button', { name: '完成', exact: true }).click()
     }
   }
@@ -425,7 +425,7 @@ test('in a 1024×640 window the panel folds without losing the selected state, w
     await expect(pageOf(window).locator('.side-panel')).toHaveCount(0)
     await expect(panelOf(window).locator('[data-edit-action]')).toHaveText('扩图')
     const row = pageOf(window).locator('.states')
-    await expect(row.locator('.state-card.on .state-name')).toHaveText('1:1')
+    await expect(row.locator('.state-card.on .state-name')).toHaveText('裁剪 1:1')
     // Off the middle of the window, which is 1024 wide; it glides there as the room the inspector kept goes.
     const off = async () => {
       const box = await row.boundingBox()

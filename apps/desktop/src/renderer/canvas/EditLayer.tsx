@@ -12,13 +12,13 @@ import { backendsFor, engineForTask, engineProblem, keyReason, platformsFor } fr
 import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool as HeldTool } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { stateBox, type Rect } from './camera'
 import { CropFrame, shareAt, turnCrop, turnOf, turnSize, unturnCrop, type Crop, type Turned } from './CropTool'
 import { useTaskNeed } from './FirstUse'
 import { underWay } from './gesture'
 import type { EditPage } from './hooks/useEditPage'
-import { MaskTint, MaskTool } from './MaskTool'
+import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { isPaid, OBJECT_TASK, OBJECT_TASKS, runTaskOn, useTaskPlatform } from './objectPlace'
 import type { Sides, StepInputSize } from './StepForm'
 import { checkStepsOnce, stepChecksKey, stepName } from './stepState'
@@ -68,6 +68,25 @@ export function needsHere(
   if (!kind?.enabled) return NO_TASKS
   const fields = Object.entries(kind.data.settings).flatMap(([key, f]) => (f.type === 'model' ? [settings[key]] : []))
   return fields.some((id) => typeof id === 'string' && isPaid(backend, id)) ? NO_TASKS : kind.data.needs
+}
+
+/**
+ * What the tool of `page`, its step set to `settings`, needs on this machine, as its card in the panel asks for it
+ * (`tasks`, and what of its own keeps it, `need`). While 选择对象 is in hand and lacks as much, that card asks for both
+ * (`both`), and the strip over the picture shows none of its own.
+ */
+export function useToolNeeds(store: Store, page: EditPage, settings: Step['settings']) {
+  const backend = useStore(store, (s) => s.backend)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const { mode } = useMaskTool()
+  const own = needsHere(page.c, settings, backend)
+  const need = useTaskNeed(store, own)
+  const object = useTaskNeed(store, OBJECT_TASKS)
+  const away = useTaskPlatform(store, OBJECT_TASK)?.chosen
+  const marks = page.at.marks === 'ways' && mode === 'object' && !away
+  const both = mayEdit && marks && !!need && !!object && !need.setup === !object.setup
+  const tasks = useMemo(() => (both ? [...own, OBJECT_TASK] : own), [both, own])
+  return { tasks, need, both }
 }
 
 /**

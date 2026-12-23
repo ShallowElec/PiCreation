@@ -1389,7 +1389,7 @@ test('dragging a step card before another reorders the steps and undo puts them 
     const panel = editPanel(window)
     const names = editStates(window).locator('.state-name')
     const faces = editStates(window).locator('.state-face')
-    const [turned, asked] = ['顺时针 90°', '把天空换成黄昏']
+    const [turned, asked] = ['裁剪', '把天空换成黄昏']
     for (const [i, name] of ['裁剪', '指令编辑', '裁剪'].entries()) {
       await rail.getByRole('button', { name }).click()
       if (name === '裁剪') {

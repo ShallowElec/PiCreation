@@ -19,6 +19,8 @@ vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  // A mask from elsewhere is drawn afresh.
+  vi.stubGlobal('Image', class {})
   vi.stubGlobal('innerWidth', 1920)
   vi.stubGlobal('innerHeight', 1080)
 })
@@ -32,6 +34,8 @@ afterEach(() => {
 })
 
 const KIND = 'test.steps:paint'
+/** Long enough, in ms, for a price that has come to be read. */
+const READ = 500
 const RECT = { x: 0, y: 0, w: 4, h: 4 }
 
 /**
@@ -89,8 +93,9 @@ async function objects(platform = false, scopes = ['view', 'edit', 'run', 'admin
     }),
   )
   await page.click('选择对象')
+  const mask = (n: string) => state!.page!.writer.set({ area: `${n.repeat(64)}.png` })
   const click = () => page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1, clientX: 2, clientY: 2 })
-  return { page, store, click, asked, stand: (...now: Parameters<typeof stand>) => page.settle(() => stand(...now)) }
+  return { page, store, click, mask, asked, stand: (...now: Parameters<typeof stand>) => page.settle(() => stand(...now)) }
 }
 
 it('the picture is looked at before the first click, once 选择对象 is in hand and what it needs is there', async () => {
@@ -202,6 +207,7 @@ it('a click that a platform listing no price asks one for says it, and the next 
   await click()
   const kept = () => store.state.preferences.taskModels['segment']
   const before = { said: page.text().includes(why), kept: kept(), chip: page.text().includes('fal价格未知') }
+  vi.advanceTimersByTime(READ)
   await click()
   const unknown = { on: 'fal', model: 'cloud:fal:sam', prices: [] }
   const told = { ...unknown, prices: [{ tier: '', per: 'run', amount: 0.9, currency: 'USD' }] }
@@ -211,6 +217,45 @@ it('a click that a platform listing no price asks one for says it, and the next 
     kept: told,
     chip: true,
   })
+})
+
+it.each<[string, (page: Awaited<ReturnType<typeof objects>>) => unknown]>([
+  ['has only just come', () => undefined],
+  [
+    'went with the way to mark, taken again since',
+    async ({ page }) => {
+      vi.advanceTimersByTime(READ)
+      await page.click('画笔')
+      await page.click('选择对象')
+    },
+  ],
+  [
+    'went as another mask took the place of the one marked',
+    async ({ page, mask }) => {
+      vi.advanceTimersByTime(READ)
+      await page.settle(() => mask('b'))
+    },
+  ],
+  [
+    'was asked by the platform before it listed another',
+    async ({ page, store }) => {
+      vi.advanceTimersByTime(READ)
+      const { backend } = store.state
+      const prices = [{ tier: 'standard', per: 'run' as const, amount: 1, currency: 'USD' }]
+      await page.settle(() => store.set({ backend: { ...backend, models: backend.models.map((m) => ({ ...m, prices })) } }))
+      await page.click('用 falUS$1.00/次')
+    },
+  ],
+])('a click is no yes to a price a click was not sent for that %s', async (_, since) => {
+  const here = await objects(true)
+  const { page, store, click, asked } = here
+  await page.click('用 fal价格未知')
+  vi.mocked(api.selectObject).mockResolvedValue({ why: '重试约 US$0.90', cost: { amount: 0.9, currency: 'USD' } })
+  await click()
+  await since(here)
+  const agreed = store.state.preferences.taskModels['segment']
+  await click()
+  expect([asked().at(-1), store.state.preferences.taskModels['segment']]).toEqual([[1, agreed], agreed])
 })
 
 it('a yes an older app kept, with no word of its price, is asked for again at the price there is', async () => {

@@ -5998,6 +5998,15 @@ input.frame-name {
   margin-left: auto;
 }
 
+/* On the card's own ground the quiet button would read as words. */
+.first-use .edit-action.quiet {
+  background: var(--sr-s4);
+}
+
+.first-use .edit-action.quiet:hover {
+  background: var(--sr-s5);
+}
+
 /* 详情 stands with the buttons, and what it opens under all of them. */
 .first-use .said-box {
   order: 1;

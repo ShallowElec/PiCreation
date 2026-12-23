@@ -10,7 +10,7 @@ import { Area, Lasso, Minus, ObjectSelect, Pencil, Plus } from '../icons'
 import { useKeyOf } from '../registry'
 import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
-import { taskBlocker, toolIn } from './EditLayer'
+import { taskBlocker, toolIn, useToolNeeds } from './EditLayer'
 import { maskIn } from './editPage'
 import { FirstUse } from './FirstUse'
 import type { EditPage } from './hooks/useEditPage'
@@ -29,6 +29,8 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
   const cannotSelect = useStore(store, (s) => taskBlocker(OBJECT_TASK, s.backend, holds(s, 'admin')))
   const platform = useTaskPlatform(store, OBJECT_TASK)
   const { link, c, writer } = page
+  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
+  const { both } = useToolNeeds(store, page, { ...link?.step.settings, ...patch })
   // The panel says what was not stored and stores it again; turned round meanwhile, the mask would lack it.
   const lost = useSyncExternalStore(writer.subscribe, writer.problem) !== undefined
   const tool = toolIn(c)
@@ -69,7 +71,7 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
                 <Said text={status.detail} />
               </div>
             )}
-            {mode === 'object' && !platform?.chosen && (
+            {mode === 'object' && !platform?.chosen && !both && (
               <FirstUse
                 store={store}
                 tasks={OBJECT_TASKS}

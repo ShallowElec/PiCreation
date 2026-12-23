@@ -7,6 +7,7 @@
  * the picture (MarkStrip.tsx).
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react'
+import { equal } from '@picreation/core'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import { perRun, type Listed } from '@picreation/kernel/shared/steps'
@@ -64,6 +65,9 @@ export function chooseMaskMode(mode: MaskMode, blocker?: string): void {
 
 /** Sets whether the tool takes away from the mask. */
 export const eraseMask = (erase: boolean): void => update({ erase })
+
+/** How long, in ms, after a price came a click is no yes to it: it may have been on its way before that could be read. */
+const YES_AFTER_MS = 500
 
 /** How long, in ms, after the brush's size last changed its ring still shows in the middle of the picture. */
 const SIZED_MS = 700
@@ -247,8 +251,11 @@ export function MaskTool({
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
   const object = useRef<Selecting | null>(null)
   const asked = useRef(0)
-  /** `platform` at what it asks, which the status names once a click was not sent for it: the click after is the yes to it. */
-  const dearer = useRef<Listed | undefined>(undefined)
+  /**
+   * The place a click went to (`of`) at what it asks (`at`), once the click was not sent for that, which the status says
+   * since `since`: a later click is the yes to it only while the status still does and clicks still go to `of`.
+   */
+  const dearer = useRef<{ at: Listed; of: Listed; status: MaskState['status']; since: number } | undefined>(undefined)
   /**
    * The `onMask` of the latest render: it puts the mask into the step as the step is then, and a store may end after
    * another setting of the step changed, which an older one would put back.
@@ -354,6 +361,12 @@ export function MaskTool({
     setPicked({ points: now.points, erase: now.erase })
     if (!waits) look()
   }
+  /** The object stays as its last answer drew it; a click that found nothing, as `status` says why, is not one of its points. */
+  const refuse = (now: Selecting, point: ObjectPoint, status: MaskState['status']) => {
+    now.points = now.points.filter((q) => q !== point)
+    setPicked({ points: now.points, erase: now.erase })
+    update({ status })
+  }
   /** Looks for the object clicked, at all its points, and puts what is found into the mask. */
   const find = async () => {
     const ctx = context()
@@ -361,17 +374,21 @@ export function MaskTool({
     const point = now?.points.at(-1)
     if (!ctx || !now || !point) return
     const n = ++asked.current
-    const { current: named } = dearer
+    const { current: told } = dearer
     dearer.current = undefined
-    const at = platform && named?.on === platform.on && named.model === platform.model ? named : platform
-    if (at && at === named) onPlatform(at)
+    const yes = !!told && told.status === state.status && equal(told.of, platform) && performance.now() - told.since >= YES_AFTER_MS
+    const at = yes ? told.at : platform
+    if (yes) onPlatform(told.at)
     update({ status: { text: '正在分析图片…', bad: false } })
     looking++
     try {
       const selected = await api.selectObject(source, now.points, ...(at === undefined ? [] : [at]))
       if (typeof selected === 'object' && selected) {
-        if (at && n === asked.current) dearer.current = { ...at, prices: selected.cost ? [perRun(selected.cost)] : [] }
-        throw new Error(selected.why)
+        if (n !== asked.current) return
+        refuse(now, point, { text: selected.why, bad: true })
+        const prices = selected.cost ? [perRun(selected.cost)] : []
+        if (at) dearer.current = { at: { ...at, prices }, of: at, status: state.status, since: performance.now() }
+        return
       }
       const found = selected && (await pixelsOf(selected, width, height))
       if (n !== asked.current || !found) return
@@ -379,11 +396,8 @@ export function MaskTool({
       update({ status: null })
     } catch (error) {
       if (n !== asked.current) return
-      // The object stays as its last answer drew it; a click that found nothing is not one of its points.
-      now.points = now.points.filter((q) => q !== point)
-      setPicked({ points: now.points, erase: now.erase })
       const { message: text, ...said } = act.wordsOf(error)
-      update({ status: { text, bad: true, ...said } })
+      refuse(now, point, { text, bad: true, ...said })
       return
     } finally {
       looking--
