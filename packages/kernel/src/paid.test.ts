@@ -36,6 +36,8 @@ const platform = {
   stuck: 0,
   /** The status it answers with when asked for what a job made. */
   made: 200,
+  /** The status it answers with at the address of what a job made; 0 while its answer holds the file itself. */
+  file: 0,
   /** It knows the jobs it took. */
   knows: true,
   /** What it waits for before it answers an order. */
@@ -69,7 +71,7 @@ export const activate = (context) => context.backends.register(silent(context.pr
     poll: { call: { url: 'jobs/{{job.id}}' }, max: 10, status: 'status', done: ['completed'], failed: ['cancelled'] },
     result: { url: 'made/' + kind },
     cancel: { method: 'PUT', url: 'jobs/{{job.id}}/cancel' },
-    outputs: { list: 'outputs[]', base64: 'data' },
+    outputs: { list: 'outputs[]', base64: 'data', url: 'url' },
   }])) },
 }, { response: (_, answer) => answer?.status === 'crash' ? process.exit(1) : answer })))
 `
@@ -98,7 +100,10 @@ beforeEach(async () => {
       res.end(JSON.stringify(json))
     }
     const [, of, id = '', verb] = (req.url ?? '').split('/')
-    const made = (video = false) => ({ outputs: [{ data: Buffer.from(video ? mp4() : png(64, 64)).toString('base64') }] })
+    const bytes = (video: boolean) => Buffer.from(video ? mp4() : png(64, 64))
+    const made = (video = false) => ({
+      outputs: [platform.file ? { url: `http://${req.headers.host}/file/${id}` } : { data: bytes(video).toString('base64') }],
+    })
     if (req.method === 'POST') platform.orders++
     const order = platform.orders
     if (platform.drops > 0) {
@@ -113,6 +118,9 @@ beforeEach(async () => {
       platform.cancels++
       if (platform.takesCancel) cancelled.add(id)
       answer({})
+    } else if (of === 'file') {
+      res.writeHead(platform.file)
+      res.end(bytes(id === 'video'))
     } else if (of === 'made' && platform.made !== 200) answer({ error: 'no' }, platform.made)
     else if (of === 'made') answer(made(id === 'video'))
     else if (!platform.knows) answer({ error: 'no such job' }, 404)
@@ -338,6 +346,20 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
         })
         await back()
         await kernel.reconnect(request.id)
+      },
+    ],
+    [
+      'when its file is refused from the moment it is done, as by a proxy, once the person has it fetched again',
+      async (id) => {
+        Object.assign(platform, { file: 403, says: 'completed' })
+        const { id: request, unfetched } = await lost(id)
+        expect({ unfetched, said: (await failure())?.message, spent: (await kernel.session()).spent }).toEqual({
+          unfetched: true,
+          said: '任务已完成并计费，但结果没有保存：平台暂时没有提供结果文件，稍后重试',
+          spent: [{ amount: 0.6, currency: 'USD' }],
+        })
+        platform.file = 200
+        await kernel.reconnect(request)
       },
     ],
     [
