@@ -365,14 +365,23 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
-      asked: (project, ask) => (isWorkerAsk(ask) ? workerAdmin.answer(project.id, ask) : lifecycle.answer(project, ask)),
+      asked: (project, ask) => (isWorkerAsk(ask) ? workerAdmin.answer(project.id, ask) : finished(lifecycle.answer(project, ask))),
       cancelled: () => accounts.list().flatMap((account) => (account.disabled ? [account.id] : [])),
       shared: (project, ids) =>
-        void projects
-          .share(project, ids)
-          .catch((error: unknown) => log(`could not keep the share links of ${project.id}: ${String(error)}`)),
+        void finished(projects.share(project, ids)).catch((error: unknown) =>
+          log(`could not keep the share links of ${project.id}: ${String(error)}`),
+        ),
     })
     const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
+    /** What is written to people's folders and the index for a page or a kernel that may be gone before it is done. */
+    const writing = new Set<Promise<unknown>>()
+    /** `work`, which `close` waits for. */
+    const finished = <T>(work: Promise<T>): Promise<T> => {
+      writing.add(work)
+      const done = () => void writing.delete(work)
+      work.then(done, done)
+      return work
+    }
     /** Each account's first project while it is being made, so two first visits at once make one. */
     const making = new Map<string, Promise<ProjectEntry>>()
     /** The self-signed certificate's fingerprints, which people compare before they trust the server. */
@@ -880,9 +889,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       // Its page, opened: the project the person opened last, which `/` sends them on to.
       if (page)
-        lifecycle
-          .opened(who.account.id, project)
-          .catch((error: unknown) => log(`could not remember the project opened last: ${String(error)}`))
+        finished(lifecycle.opened(who.account.id, project)).catch((error: unknown) =>
+          log(`could not remember the project opened last: ${String(error)}`),
+        )
       // Below the floor the server takes no more pictures, projects and plugins in: they would fill what everyone saves
       // to. An upload in parts is checked whole too: the kernel writes all of it again.
       if ((body || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)) {
@@ -1003,7 +1012,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (safe && pathname === '/') {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res, { href: '/join', text: '我已有账号' })
-        return home(res, who.account, url.searchParams.has('joined'))
+        return finished(home(res, who.account, url.searchParams.has('joined')))
       }
       const call = /^\/gateway\/rpc\/([^/]+)$/.exec(pathname)?.[1]
       if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {
@@ -1117,7 +1126,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         // After the kernels, whose runs it finishes no more and whose last calls it answers.
         await worker.close()
         // While the root is this gateway's alone.
-        await Promise.all([devices.close(), agentTokens.close()])
+        await Promise.all([devices.close(), agentTokens.close(), Promise.allSettled(writing)])
         await unlock()
       },
     }

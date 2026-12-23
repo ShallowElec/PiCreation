@@ -16,6 +16,8 @@ import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
 /** While set, what happens as the gateway next looks into a trash, before it knows what is there. */
 const trashing = vi.hoisted((): { meanwhile: (() => Promise<void>) | null } => ({ meanwhile: null }))
+/** While set, what the next write of a person's state waits for. */
+const saving = vi.hoisted((): { held: Promise<void> | null } => ({ held: null }))
 
 // A file or folder whose name ends in `.vanishing` is deleted just as the gateway looks at it, as a project's kernel
 // renames its temporary files and deletes others while the gateway walks a person's folder.
@@ -32,6 +34,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...fs,
     lstat: (async (path: string, ...rest: []) => (await vanish(path), fs.lstat(path, ...rest))) as typeof fs.lstat,
     readdir: (async (path: string, ...rest: []) => (await vanish(path), fs.readdir(path, ...rest))) as typeof fs.readdir,
+    writeFile: (async (path: string, ...rest: [string]) => {
+      if (String(path).includes('/prefs.json.')) await saving.held
+      return fs.writeFile(path, ...rest)
+    }) as typeof fs.writeFile,
   }
 })
 
@@ -628,6 +634,27 @@ describe("a server's people and their projects", () => {
     await expect
       .poll(async () => (await heard(a)).filter((m) => m['type'] === 'person').at(-1))
       .toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
+  })
+
+  it('lets go of its folder only once the project whose page was opened last is remembered', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const { promise, resolve } = Promise.withResolvers<void>()
+    onTestFinished(() => {
+      saving.held = null
+      resolve()
+    })
+    saving.held = promise
+    await opened(url, ids[0]!, cookie)
+    const { pid } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { pid: number }
+    const closing = stop(running[0]!)
+    // The worker is the last to go: from then on only the write is waited for.
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow('ESRCH'), { timeout: 4_000, interval: 50 })
+    const held = existsSync(join(root, '.lock'))
+    resolve()
+    await closing
+    const home = join(root, 'people', await ownerId())
+    const { lastProject } = JSON.parse(await readFile(join(home, 'prefs.json'), 'utf8')) as Person
+    expect([held, lastProject]).toEqual([true, join(home, 'projects', `项目${ids[0]}`)])
   })
 
   it('sends the person on to the project whose page they opened last, after the gateway started again', async () => {
