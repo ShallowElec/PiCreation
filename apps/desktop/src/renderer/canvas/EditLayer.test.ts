@@ -1,11 +1,7 @@
-import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, chain, type Size, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
-import type { LibraryState } from '@picreation/plugin-api'
-import { afterEach, expect, it, vi } from 'vitest'
-import { api } from '../bridge'
-import { mount } from '../fakeDom'
-import { Store } from '../store'
+import { callOf, chain, type Size, type Step } from '@picreation/kernel/shared/steps'
+import { expect, it, vi } from 'vitest'
 import {
   availability,
   editable,
@@ -23,12 +19,6 @@ import { stepBadge, stepChecksKey } from './stepState'
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-})
-
-afterEach(() => {
-  vi.useRealTimers()
-  vi.restoreAllMocks()
 })
 
 const asset = (n: string) => `${n.repeat(64)}.png`
@@ -45,24 +35,6 @@ const picture = (steps: Step[] = [], outputs: ImageParams['outputs'] = {}): Imag
 const videoPicture = (steps: Step[] = []): ImageParams => ({
   ...picture(steps),
   results: [{ asset: `${'v'.repeat(64)}.mp4`, width: 400, height: 300, kind: 'video' }],
-})
-
-const library = (fraction: number): LibraryState => ({
-  items: [{ id: 'engine', kind: 'engine', name: 'Engine', state: 'downloading', progress: { fraction } }],
-})
-const backendInfo = (fraction: number, runsOn: Record<string, string> = {}): BackendInfo => ({
-  models: [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: [] }],
-  backends: [
-    {
-      id: 'one',
-      name: '一',
-      plugin: 'test',
-      ready: true,
-      offers: { loras: [], vaes: [], samplers: [], schedulers: [], controls: [] },
-      library: library(fraction),
-    },
-  ],
-  runsOn,
 })
 
 it.each([

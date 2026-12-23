@@ -128,7 +128,7 @@ export function useFocusView({
 }
 
 /** Puts older result `card` of picture `id` in use. */
-const useResult = (id: string, card: ResultCard) =>
+const putInUse = (id: string, card: ResultCard) =>
   void (card.step === null ? act.setCurrent(id, card.nth - 1) : act.chooseVariant(id, card.step, card.result.asset))
 
 /**
@@ -139,7 +139,7 @@ export function focusKeysOf(focus: FocusView, mayEdit: boolean) {
   return {
     step: (by: -1 | 1) => focus.choose(stepOlder(focus.cards, focus.chosen, by)),
     use: () => {
-      if (focus.chosen?.kind === 'result' && mayEdit) useResult(focus.id, focus.chosen)
+      if (focus.chosen?.kind === 'result' && mayEdit) putInUse(focus.id, focus.chosen)
     },
     putDown: () => {
       if (!focus.chosen) return false
@@ -390,7 +390,7 @@ export const FocusScene = memo(function FocusScene({
                     className="focus-use"
                     onClick={(e) => {
                       e.stopPropagation()
-                      useResult(id, card)
+                      putInUse(id, card)
                     }}
                   >
                     <icon.Pick />

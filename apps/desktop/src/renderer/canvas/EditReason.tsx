@@ -104,12 +104,14 @@ export function useStepReason(
   if (!step.on)
     return (
       <Reason store={store} text="已停用：生成时跳过这一步">
-        {way('启用', () =>
-          act.setSteps(
-            store,
-            node,
-            stepsOf(page.doc).map((s) => (s.id === step.id ? { ...s, on: true } : s)),
-          ),
+        {way(
+          '启用',
+          () =>
+            void act.setSteps(
+              store,
+              node,
+              stepsOf(page.doc).map((s) => (s.id === step.id ? { ...s, on: true } : s)),
+            ),
         )}
       </Reason>
     )
@@ -200,7 +202,10 @@ function Mend({
       return own === undefined && page.doc.recipe && !(check.output && sizeBlocker(check.output)) ? (
         <Way label="更换模型" go={() => page.do.look(null)} />
       ) : null
-    default:
+    // Mended before it, by the engine coming up, or in its own settings.
+    case 'waiting':
+    case 'starting':
+    case undefined:
       return null
   }
 }

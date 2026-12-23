@@ -26,10 +26,10 @@ import { editArea } from './editPage'
 interface Shaped {
   aspect: number
 }
-export type InputCard = Shaped & ({ kind: 'input'; edge: string; from: string; role: Role } | { kind: 'text'; edge: string; from: string })
+type InputCard = Shaped & ({ kind: 'input'; edge: string; from: string; role: Role } | { kind: 'text'; edge: string; from: string })
 /** An older result: of step `step`, or of the picture as made (null), and its place among those as they came, from 1. */
 export type ResultCard = Shaped & { kind: 'result'; nth: number } & ({ step: null; result: Result } | { step: string; result: StepResult })
-export type PluginCard = Shaped & { kind: 'plugin'; entry: Contribution<'depthCards'> }
+type PluginCard = Shaped & { kind: 'plugin'; entry: Contribution<'depthCards'> }
 export type FocusCard = InputCard | ResultCard | PluginCard
 
 export interface FocusCards {

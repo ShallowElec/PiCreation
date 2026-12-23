@@ -65,7 +65,8 @@ export function Bright({
   off?: string | undefined
   onPress(): void
 }) {
-  const tip = off ?? `${label} ${useKeyOf(store)(keys)}`
+  const keyOf = useKeyOf(store)
+  const tip = off ?? `${label} ${keyOf(keys)}`
   return (
     <button
       className="edit-action"
