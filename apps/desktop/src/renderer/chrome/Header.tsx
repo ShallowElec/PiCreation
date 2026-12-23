@@ -29,7 +29,7 @@ import { useKeymap, useKeyOf, useWhenContext } from '../registry'
 import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { useFailedSave } from '../unsaved'
+import { saveAll, useFailedSave } from '../unsaved'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -378,7 +378,11 @@ function FailedSave({ store, editor }: { store: Store; editor: FilmEditor }) {
           className="home-nav-btn"
           aria-description={unsaved}
           data-tip={unsaved}
-          onClick={() => document.querySelector<HTMLElement>('.film-save-issue')?.focus()}
+          onClick={() => {
+            const issue = document.querySelector<HTMLElement>('.film-save-issue')
+            if (issue) issue.focus()
+            else void saveAll()
+          }}
         >
           <Status tone="danger">未保存</Status>
         </button>

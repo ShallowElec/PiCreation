@@ -349,6 +349,16 @@ it('leads to the notice about what is not saved, which says more and has the way
   expect([found.mock.lastCall, focus.mock.calls.length]).toEqual([['.film-save-issue'], 1])
 })
 
+it('saves again what no notice is about, as what was typed on a picture’s page', async () => {
+  const save = vi.fn(() => Promise.resolve(true))
+  const release = register({ left: () => '局部重绘：磁盘已满', save, hasFailed: () => true })
+  const shown = mount(<Header store={page()} />)
+  vi.spyOn(document, 'querySelector').mockReturnValue(null)
+  await shown.click('未保存')
+  release()
+  expect(save).toHaveBeenCalledOnce()
+})
+
 it('writes a project’s file again on 重试', async () => {
   const sent = vi.spyOn(commands, 'send').mockResolvedValue({ ok: true, rev: 0, result: null } as never)
   const shown = mount(<Header store={page({ at: 'script', saved: { state: 'failed', reason: '磁盘已满' } })} />)

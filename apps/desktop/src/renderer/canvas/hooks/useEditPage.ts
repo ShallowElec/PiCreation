@@ -7,6 +7,7 @@ import * as act from '../../actions'
 import { explain } from '../../actions/commands'
 import { api } from '../../bridge'
 import { holds, personOf, useStore, type Store } from '../../store'
+import { changed, register } from '../../unsaved'
 import {
   frames,
   heldName,
@@ -42,7 +43,7 @@ import {
   type StepDef,
 } from '../editPage'
 import { chooseMaskMode, findsObject, type MaskMode } from '../MaskTool'
-import { isBusy, runMaking, type RunningState } from '../stepState'
+import { isBusy, runMaking, stepName, type RunningState } from '../stepState'
 import { StepWriter, type Sending } from '../stepWriter'
 import type { Editing, EditingState } from './useEditMode'
 
@@ -225,13 +226,18 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     [store, id, step, kind, after],
   )
   // What was typed for a tool or a step just left goes with it. Its panel is gone by the time that fails, so it is said.
-  useEffect(
-    () => () =>
+  useEffect(() => {
+    const left = () => (writer.holds() ? `${stepName(latest.current.kinds, kind ?? '')}：${writer.problem() ?? '正在保存'}` : undefined)
+    const drop = register({ left, save: writer.flush, hasFailed: () => writer.problem() !== undefined })
+    const ignore = writer.subscribe(changed)
+    return () =>
       void writer.flush().then((all) => {
+        ignore()
+        drop()
+        changed()
         if (!all) act.failed(new Error(`更改没有保存：${writer.problem() ?? '连接已断开'}`))
-      }),
-    [writer],
-  )
+      })
+  }, [writer, kind])
 
   const acts = useMemo((): EditActs => {
     /** The steps whose press of the button is on its way. */

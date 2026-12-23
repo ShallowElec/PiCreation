@@ -247,17 +247,23 @@ export function useEditMode(m: EditMode) {
     },
     [view, store, editingRef, openPicture, setEditing],
   )
-  /** Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. */
+  /**
+   * Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. Going to another page of the
+   * film waits for what was typed to be saved, and what cannot be keeps this one open, with its words.
+   */
   const exitEdit = useCallback(
     ({ stay = false } = {}) => {
       const e = editingRef.current
       if (!e) return
-      setEditing(null)
-      if (view.open) view.closeDepth(FLATTEN_MS, e.back)
-      else view.glide(e.back, FLATTEN_MS)
-      if (e.from && !stay) void goTo(store, { workspace: e.from })
+      const close = () => {
+        setEditing(null)
+        if (view.open) view.closeDepth(FLATTEN_MS, e.back)
+        else view.glide(e.back, FLATTEN_MS)
+      }
+      if (!e.from || stay) close()
+      else void goTo(store, { workspace: e.from }).then((went) => (went || !itemsRef.current.has(e.node)) && close())
     },
-    [view, store, editingRef, setEditing],
+    [view, store, editingRef, itemsRef, setEditing],
   )
   // Another page can take the canvas's place while a picture is open on it: the canvas comes back as it was before that,
   // and nothing goes by what it was in meanwhile.

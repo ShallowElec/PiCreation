@@ -8,6 +8,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
 import { toast } from '../toast'
+import { left, saveAll } from '../unsaved'
 import { EditHead, HeldName } from './EditHead'
 import { EditTool, type StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
@@ -20,6 +21,7 @@ import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 vi.mock(import('./MaskTool'), async (original) => ({ ...(await original()), invertMask: vi.fn() }))
 
 vi.hoisted(() => {
@@ -356,6 +358,19 @@ it('says that words typed right before their step was left did not get into the 
   await page.settle(() => at()?.do.look(null))
   await later()
   expect(vi.mocked(toast).mock.calls.at(-1)?.[0]).toBe('更改没有保存：磁盘已满')
+})
+
+it('words that could not be saved wait with the window’s other edits, by their step’s name and why, and are saved with them', async () => {
+  const execute = vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
+  const { page, at, later } = await open({ checks: [check()] })
+  await page.settle(() => at()?.writer.type({ text: '银色' }))
+  const typed = left()
+  await later()
+  const refused = left()
+  execute.mockResolvedValue({ ok: true, rev: 0, result: null })
+  const saving = saveAll()
+  await page.settle()
+  expect([typed, refused, await saving, left()]).toEqual([['局部重绘：正在保存'], ['局部重绘：磁盘已满'], [], []])
 })
 
 it.each<[string, Setup, string]>([

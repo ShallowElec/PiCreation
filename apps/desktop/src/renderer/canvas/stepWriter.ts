@@ -56,6 +56,9 @@ export class StepWriter {
   /** Why something set here is not in the document, in words for the person; undefined while all of it is or goes there. */
   readonly problem = (): string | undefined => this.#lost?.why ?? this.#refused
 
+  /** Whether something set here is not in the document, on its way there or not. */
+  readonly holds = (): boolean => this.#patch !== NONE || this.#lost !== undefined || this.#files.size > 0
+
   /** Whether a file for setting `key` is still being stored, so that it is set in a moment. */
   readonly waitsFor = (key: string): boolean => [...this.#files.values()].includes(key)
 
@@ -119,7 +122,7 @@ export class StepWriter {
   }
 
   /** Sends what is left, and what failed once more, and waits for all of it; whether the page's document has everything set here. */
-  async flush(): Promise<boolean> {
+  readonly flush = async (): Promise<boolean> => {
     this.leave()
     const lost = this.#lost
     if (lost) {
@@ -131,7 +134,7 @@ export class StepWriter {
       last = this.#sending.last
       await Promise.allSettled([last, ...this.#files.keys()])
     } while (last !== this.#sending.last || this.#files.size)
-    return this.#patch === NONE && !this.#lost
+    return !this.holds()
   }
 
   #send(): void {

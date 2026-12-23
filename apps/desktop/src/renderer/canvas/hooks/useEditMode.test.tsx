@@ -21,6 +21,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { storyOf } from '../../storyboard/fakeStory'
+import { register } from '../../unsaved'
 import type { AddRow } from '../addRows'
 import { toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
@@ -246,6 +247,15 @@ it.each([
   act(() => void modes().openPicture({ node: 'p', from: 'board' }))
   await act(async () => modes().exitEdit(how))
   expect(store.state.workspace).toBe(workspace)
+})
+
+it('a picture’s page opened from the storyboard stays while something on it cannot be saved', async () => {
+  const { store, modes, editing } = canvas()
+  act(() => void modes().openPicture({ node: 'p', from: 'board' }))
+  const release = register({ left: () => '局部重绘：磁盘已满', save: () => Promise.resolve(false) })
+  await act(async () => modes().exitEdit())
+  release()
+  expect([store.state.workspace, editing()?.node]).toEqual(['canvas', 'p'])
 })
 
 it('an input opened from the 3D view opens in 3D itself, starting where the camera is, and leads back to where the first was opened', async () => {
