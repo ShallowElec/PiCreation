@@ -95,7 +95,7 @@ it.each<[string, (bill: MachineBilling) => Promise<void>, number]>([
   ['during a session', (bill) => bill.settle(), 3],
   ['at its end', (bill) => bill.end(), 1.5],
   ['at the end of the session before', (bill) => bill.end().then(() => bill.begin()), 3],
-])('keeps standing time it could not charge %s, as with no project open, and charges it the next time', async (_, refused, owed) => {
+])('keeps standing time it could not charge %s, as with no project open, and charges it once, the next time', async (_, refused, owed) => {
   const clock = { now: 0 }
   const charged: Cost[][] = []
   let open = false
@@ -115,6 +115,7 @@ it.each<[string, (bill: MachineBilling) => Promise<void>, number]>([
   await refused(bill)
   open = true
   clock.now = 2 * INCREMENT_MS
+  await bill.settle()
   await bill.settle()
   expect(charged).toEqual([[yuan(owed)]])
 })
