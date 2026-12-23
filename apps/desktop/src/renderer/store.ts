@@ -299,6 +299,11 @@ export interface State {
    */
   askedDraft: Draft | null
   /**
+   * The new pictures the kernel is asked for, each shown as it was written until its picture stands on the canvas, on
+   * whichever canvas shows meanwhile (`useDraft`). They go with the page, which hears no answer after.
+   */
+  making: readonly Draft[]
+  /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
    */
@@ -506,6 +511,7 @@ export class Store {
       awaitingStart: null,
       keptDraft: null,
       askedDraft: null,
+      making: [],
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -620,7 +626,15 @@ export class Store {
       this.set({
         ...fromSession(session),
         ...(changedPerson
-          ? { background: { ...DEFAULT_BACKGROUND }, start: {}, awaitingStart: null, keptDraft: null, askedDraft: null, unsent: {} }
+          ? {
+              background: { ...DEFAULT_BACKGROUND },
+              start: {},
+              awaitingStart: null,
+              keptDraft: null,
+              askedDraft: null,
+              making: [],
+              unsent: {},
+            }
           : {}),
         machines: null,
       })

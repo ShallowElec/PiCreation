@@ -42,10 +42,10 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
-import { besides, nodeRect } from '../canvas/geometry'
+import { besides, draftRect, nodeRect } from '../canvas/geometry'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { createdId, failed, send, setRecipe, setRecipes } from './commands'
+import { createdId, failed, send, setRecipe, setRecipes, type Refusal } from './commands'
 
 export { NODE_SIZE }
 
@@ -123,6 +123,12 @@ export interface Draft {
   fromStart?: boolean
 }
 
+/** The picture the kernel made of draft `d`, once `doc` has it: the one that stands just where the draft was. */
+export const draftPicture = (doc: ProjectDocument, d: Draft) => {
+  const { x, y } = draftRect(d)
+  return Object.values(doc.nodes).find((node) => readImage(node) && node.position.x === x && node.position.y === y)
+}
+
 /**
  * What the picture draft `d` becomes takes of the one 图生视频 was asked of, its name and its shot (`videoOf`). A first
  * frame alone does not tell: a wire let go on empty canvas may start another shot on it.
@@ -180,16 +186,18 @@ const sameInputs = (doc: ProjectDocument, id: string, key: string): PastedLine[]
  * Adds a picture with `lines`, which call it `NEW`, as one step, so undo never leaves it on the canvas without them; its
  * id, or null when it was refused. A video its shot shows from now on (`use`) takes the shot over in the same step. A
  * picture of no shot without lines is no paste, and the undo button does not call it one; one of a shot is, as the paste
- * is what tells when it came to it.
+ * is what tells when it came to it. `refused` as in `send`.
  */
 async function addPicture(
   position: { x: number; y: number },
   params: ImageParams,
   lines: PastedLine[],
   use = false,
+  refused?: (why: Refusal) => void,
 ): Promise<string | null> {
-  if (!lines.length && params.shotId === undefined) return createdId(await send('node.create', { type: IMAGE, position, params }))
-  const outcome = await send('canvas.paste', {
+  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, refused)
+  if (!lines.length && params.shotId === undefined) return createdId(await add('node.create', { type: IMAGE, position, params }))
+  const outcome = await add('canvas.paste', {
     nodes: [{ key: NEW, type: IMAGE, position, params }],
     edges: lines,
     ...(use && { use: [NEW] }),
@@ -197,14 +205,15 @@ async function addPicture(
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }
 
-/** Where the top-left corner of the picture made of a draft goes. */
-const cornerOf = ({ at, recipe }: Draft) => ({ x: at.x - NODE_SIZE / 2, y: at.y - (NODE_SIZE * recipe.height) / recipe.width / 2 })
-
-/** Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when `start`. */
-export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
+/**
+ * Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when
+ * `start`. Why it could not be added is a toast's to say too, or `refused`'s.
+ */
+export async function createPicture(store: Store, draft: Draft, start: boolean, refused?: (why: Refusal) => void): Promise<string | null> {
   const { recipe, inputs, feeds } = draft
   const { doc, backend } = store.state
-  const position = cornerOf(draft)
+  const { x, y } = draftRect(draft)
+  const position = { x, y }
   const params: ImageParams = {
     name: nameFromPrompt(recipe.prompt),
     recipe,
@@ -232,7 +241,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   for (const { from, role } of inputs) draw(from, NEW, role)
   if (feeds) draw(NEW, feeds.node, feeds.role)
   const use = draft.moves !== undefined && takesOver(doc, recipe.output, inputs, draft.moves)
-  const id = await addPicture(position, params, lines, use)
+  const id = await addPicture(position, params, lines, use, refused)
   // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
   if (id && start) void started([id])
   return id
@@ -246,8 +255,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
 export function hearDraft(store: Store): void {
   const { askedDraft: asked, awaitingStart, doc } = store.state
   if (!asked) return
-  const { x, y } = cornerOf(asked)
-  const made = Object.values(doc.nodes).find((node) => readImage(node) && node.position.x === x && node.position.y === y)
+  const made = draftPicture(doc, asked)
   if (!made) return
   store.set({
     askedDraft: null,
@@ -257,8 +265,8 @@ export function hearDraft(store: Store): void {
   })
 }
 
-/** Where the cards on the canvas are, so new ones can be placed clear of them (`cardRects`). */
-export const allRects = (store: Store) => cardRects(store.state.doc)
+/** Where the cards on the canvas are, and those being made, so new ones can be placed clear of them (`cardRects`). */
+export const allRects = (store: Store) => [...cardRects(store.state.doc), ...store.state.making.map(draftRect)]
 
 /**
  * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. It takes the same

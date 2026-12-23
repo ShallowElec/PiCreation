@@ -122,10 +122,28 @@ export function failed(error: unknown): void {
     })
     return
   }
+  tell(worded(error, 'toast'))
+}
+
+/** Why something came to nothing, in words for the person, and in those it came in where they say less (`detail`). */
+export interface Refusal {
+  said: string
+  detail?: string
+}
+
+/** Says in a toast why something came to nothing, for what has no place of its own on the page to say it. */
+export function tell({ said, detail }: Refusal): void {
+  if (detail === undefined) toast(said)
+  else toast(said, 8000, undefined, detail)
+}
+
+/** Why a call failed, told at `where` on the page: its own words, where the person's leave them out, go in 日志 too. */
+function worded(error: unknown, where: string): Refusal {
+  const text = reason(error)
   const said = reasonInWords(error)
-  if (said === text) return void toast(text)
-  toast(said, 8000, undefined, text)
-  logPage('toast', text, 'warn')
+  if (said === text) return { said }
+  logPage(where, text, 'warn')
+  return { said, detail: text }
 }
 
 /** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */
@@ -177,7 +195,8 @@ export function runPluginCommand(id: string): void {
 
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
- * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell.
+ * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. What went
+ * wrong is a toast's to say, or `refused`'s, for a card that shows it itself.
  */
 export async function send(
   command: string,
@@ -185,16 +204,20 @@ export async function send(
   plugin?: string,
   baseRev?: number,
   documentId?: string,
+  refused?: (why: Refusal) => void,
 ): Promise<Outcome | Declined> {
   const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }), ...(documentId === undefined ? {} : { documentId }) }
   const outcome = await noteSending(
     (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
-      failed(error)
+      if (refused) {
+        console.error(error)
+        refused(worded(error, 'canvas'))
+      } else failed(error)
       return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
     }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
-    toast(explain(outcome))
+    (refused ?? tell)({ said: explain(outcome) })
   return outcome
 }
 

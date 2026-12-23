@@ -16,17 +16,17 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
-import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
-import { clearSpot } from '../geometry'
+import { clearSpot, draftRect, draftSize } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { askNeeds, choosePlace, runOrFix } from '../CardControls'
 import { NEEDS_WORDS, othersOf } from '../RecipeBar'
@@ -73,6 +73,15 @@ const written = (d: act.Draft): boolean => !!d.recipe.prompt.trim() || d.inputs.
  */
 const asking = new WeakMap<act.Draft, Promise<string | null>>()
 
+/** Why the kernel did not make a new picture, on its card until it is written otherwise or asked for again. */
+export interface NotMade extends act.Refusal {
+  /** Asks for it again as it was asked for: run, or left as a picture not run. */
+  retry(): void
+}
+
+/** The new pictures the kernel did not make, by why: which goes with what was asked, as a draft changed is another. */
+const refusals = new WeakMap<act.Draft, act.Refusal & { start: boolean; others: act.ModelPick[] }>()
+
 /** The new picture a canvas is to go on with: the one written last, else the one the kernel did not make. */
 const unmade = ({ keptDraft, askedDraft }: Store['state']): act.Draft | null =>
   [keptDraft, askedDraft].find((d) => d && !asking.has(d)) ?? null
@@ -83,13 +92,6 @@ const typing = () => !!document.querySelector<HTMLTextAreaElement>('.draft-card 
 /** Has the field one types in send what was typed, as leaving it does. */
 const leaveField = () => {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-}
-
-const draftSize = (recipe: act.Draft['recipe']) => ({ w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width })
-
-const draftRect = (d: act.Draft): Rect => {
-  const { w, h } = draftSize(d.recipe)
-  return { x: d.at.x - w / 2, y: d.at.y - h / 2, w, h }
 }
 
 /**
@@ -145,8 +147,13 @@ export interface DraftState {
   setSelection(ids: ReadonlySet<string>): void
   /** Where the draft is drawn in the world; null without one. */
   ghost: Rect | null
-  /** A draft is being made into a picture, which the page's copy of the project does not have yet. */
-  making: boolean
+  /** Why the kernel did not make the draft when it was asked last, as long as it is the same. */
+  notMade: NotMade | undefined
+  /**
+   * The drafts being made into pictures, which the page's copy of the project does not have yet, for their cards to stay
+   * until it does; none while something else shows over the canvas, as a draft waits there too.
+   */
+  making: readonly act.Draft[]
   changeDraft(update: (d: act.Draft) => act.Draft): void
   /**
    * Feeds the draft from picture or text `from` in `role`, as a line into a picture's port does, or says why it cannot.
@@ -226,7 +233,12 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
    */
   const kept = useRef('')
   const draftRun = useRef<(() => void) | null>(null)
-  const [making, setMaking] = useState(false)
+  const doc = useStore(store, (s) => s.doc)
+  const sent = useStore(store, (s) => s.making)
+  const making = useMemo(
+    () => (elsewhere ? [] : sent.filter((d) => d !== draft && !act.draftPicture(doc, d))),
+    [sent, doc, draft, elsewhere],
+  )
   const setDraft = useCallback((next: act.Draft | null) => {
     draftRef.current = next
     setDraftState(next)
@@ -428,12 +440,17 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // Each copy for another model picked in 对比 gets the draft's recipe, its words included, and its lines.
       if (start && wantsWords(store, DRAFT, d.recipe, others, words)) return
       const several = start && others.length > 0
-      const create = () => act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several)
+      const create = () =>
+        act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, start && !several, (why) =>
+          refusals.set(d, { ...why, start, others }),
+        )
       const { keptDraft, askedDraft } = store.state
       const before = askedDraft && asking.get(askedDraft)
       // This window keeps the one asked for and one more, so a third stays here until the kernel answers.
       if (before && keptDraft) return
+      refusals.delete(d)
       setDraft(null)
+      const making = [...store.state.making, d]
       if (before) {
         const after = before.then((made) => {
           if (!made) return null
@@ -441,11 +458,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
           return create()
         })
         asking.set(d, after)
-        store.set({ keptDraft: d })
+        store.set({ keptDraft: d, making })
       } else {
         asking.set(d, create())
         // One the kernel did not make, which waited for this one to be done, goes on now.
-        store.set({ askedDraft: d, keptDraft: keptDraft ?? askedDraft })
+        store.set({ askedDraft: d, keptDraft: keptDraft ?? askedDraft, making })
       }
       kept.current = hidden
       // Run, it spends the start it waited on; kept as a picture not run, that picture waits on it in its place, shown
@@ -455,9 +472,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (carried) store.set({ awaitingStart: { ...carried, picture: '' } })
       else if (start) dropStart()
       const mark = moves.current
-      setMaking(true)
       const id = await asking.get(d)
-      void store.caughtUp().then(() => setMaking(false))
+      const settled = () => store.set({ making: store.state.making.filter((other) => other !== d) })
+      if (id) void store.caughtUp().then(settled)
       asking.delete(d)
       const now = store.state
       if (id && now.askedDraft === d)
@@ -473,6 +490,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         if (now.keptDraft) asking.delete(now.keptDraft)
         store.set({ askedDraft: d })
       }
+      if (!id) settled()
+      // Written on again, its card says why. Waiting for another, or gone, it has none, so a toast does.
+      const why = refusals.get(d)
+      if (why && (now.askedDraft !== d || store.state.askedDraft === d)) act.tell(why)
       if (firstPicture && id) store.set({ inspectorFolded: true })
       if (id && several) await withModels(id, others, mark)
       else if (id) selectUnmoved(mark, [id])
@@ -578,12 +599,14 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   // As its run button would, so what still keeps the picture from running opens where that is fixed.
   useAwaitedStart(store, runPicture)
 
+  const why = draft && refusals.get(draft)
   return {
     draft,
     draftRef,
     draftRun,
     setSelection: select,
     ghost: draft ? draftRect(draft) : null,
+    notMade: why ? { ...why, retry: () => void finishDraft(why.start, why.others) } : undefined,
     making,
     changeDraft,
     feedDraft,

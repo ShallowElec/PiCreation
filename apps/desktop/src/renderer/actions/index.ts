@@ -35,9 +35,11 @@ export {
   setRecipe,
   setRecipes,
   setSteps,
+  tell,
   tidy,
   undo,
   undoTurn,
+  type Refusal,
 } from './commands'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
@@ -47,6 +49,7 @@ export {
   createPicture,
   createSweep,
   createVariant,
+  draftPicture,
   draftPrompt,
   draftTextMode,
   fallbackModel,

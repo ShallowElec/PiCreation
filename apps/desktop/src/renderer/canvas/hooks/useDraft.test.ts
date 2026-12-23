@@ -11,7 +11,7 @@ import { mount } from '../../fakeDom'
 import { keepStart, Store, useStore, type AwaitedStart, type State } from '../../store'
 import { toast } from '../../toast'
 import { Text } from '../controls'
-import { cardRect, intersects } from '../geometry'
+import { cardRect, draftRect, intersects } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { DRAFT, useDraft, withDraft, type DraftState } from './useDraft'
 import { NOTHING } from './useScene'
@@ -669,9 +669,98 @@ it('a draft says it is being made until the page shows its picture, so an empty 
   const page = mountDrafting(store, (s) => (seen = s))
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '甲')))
   await react(() => seen.drafting.finishDraft(true))
-  const made = seen.drafting.making
+  const made = seen.drafting.making.length
   await page.settle(() => arrive())
-  expect([made, seen.drafting.making]).toEqual([true, false])
+  expect([made, seen.drafting.making.length]).toEqual([1, 0])
+})
+
+it.each<[string, ('answer' | 'show')[], number]>([
+  ['answers before the page hears of the picture', ['answer', 'show'], 1],
+  ['answers after', ['show', 'answer'], 0],
+])('a new picture stays on the canvas as it was written until its picture stands there, where the kernel %s', async (_, order, between) => {
+  const { answers } = answering()
+  const store = storeOf({})
+  store.set({ backend: inputBackend([{ id: 'm' }]), keptDraft: written })
+  const seen = {} as Seen
+  const page = mountDrafting(store, (now) => Object.assign(seen, now))
+  await page.settle(() => void seen.drafting.finishDraft(true))
+  // The next revision, which the page has yet to hear of.
+  const rev = store.state.rev + 1
+  const { position, params } = vi.mocked(api.execute).mock.calls[0]![0].args as Pick<NodeRecord, 'position' | 'params'>
+  const steps = {
+    answer: () => answers[0]?.resolve({ ok: true, rev, result: { id: 'a' } }),
+    show: () => store.set({ rev, doc: { nodes: { a: { id: 'a', type: IMAGE, position, params } }, edges: {} } }),
+  }
+  const waiting = [seen.drafting.making]
+  for (const step of order) {
+    await page.settle(steps[step])
+    waiting.push(seen.drafting.making)
+  }
+  expect([seen.drafting.draft, ...waiting]).toEqual([null, [written], between ? [written] : [], []])
+})
+
+it('Enter and Escape pressed again while a new picture is being made make no other and leave it there', async () => {
+  const { prompts } = answering()
+  const store = storeOf({})
+  const seen = {} as Seen
+  const page = mountDrafting(store, (now) => Object.assign(seen, now))
+  await write(store, seen, page, '雾', true)
+  await page.settle(() => void seen.drafting.finishDraft(true))
+  await page.settle(() => void seen.drafting.leaveDraft())
+  expect([prompts(), seen.drafting.making.map((d) => d.recipe.prompt)]).toEqual([['雾'], ['雾']])
+})
+
+it('a new picture still being made shows on the canvas opened again, and another begun there lands clear of it', async () => {
+  answering()
+  const store = storeOf({})
+  const seen = {} as Seen
+  const see = (now: Seen) => Object.assign(seen, now)
+  const page = mountDrafting(store, see)
+  await write(store, seen, page, '雾')
+  page.show(null)
+  await page.settle()
+  const again = mountDrafting(store, see)
+  const [first] = seen.drafting.making
+  await again.settle(() => seen.drafting.startDraft(first!.at))
+  expect(first?.recipe.prompt).toBe('雾')
+  expect(intersects(draftRect(first!), seen.drafting.ghost!)).toBe(false)
+})
+
+it.each<[string, boolean]>([
+  ['run', true],
+  ['left by a press away', false],
+])('a new picture %s that the kernel did not make says why until it is asked for again, in the same way', async (_, start) => {
+  const { store, seen, page, refuse } = writing()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  await page.settle(() => void seen.drafting.finishDraft(start))
+  vi.mocked(toast).mockClear()
+  await refuse(LOST)
+  const { said, detail, retry } = seen.drafting.notMade!
+  expect([said, detail, vi.mocked(toast).mock.calls]).toEqual(['操作未完成，请重试', 'Failed to fetch', []])
+  const { answers } = answering()
+  await page.settle(retry)
+  expect([seen.drafting.notMade, seen.drafting.making]).toEqual([undefined, [written]])
+  await page.settle(() => answers[0]?.resolve({ ok: true, rev: store.state.rev, result: { id: 'a' } }))
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual(start ? [['a']] : [])
+})
+
+it('a new picture the kernel refused no longer says why once it is written otherwise', async () => {
+  const { seen, page, refuse } = writing()
+  await page.settle(() => void seen.drafting.finishDraft(true))
+  await refuse(PAUSED)
+  const why = seen.drafting.notMade?.said
+  await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt: '雪夜' } })))
+  expect([why, seen.drafting.notMade]).toEqual([PAUSED.message, undefined])
+})
+
+it('a toast says why the kernel did not make a new picture while another is written in its place', async () => {
+  const { store, seen, page, refuse } = writing()
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  await page.settle(() => seen.drafting.startDraft({ x: 900, y: 0 }, [], act.newRecipe(store, '雪夜')))
+  vi.mocked(toast).mockClear()
+  await refuse(PAUSED)
+  expect([vi.mocked(toast).mock.calls, seen.drafting.notMade]).toEqual([[[PAUSED.message]], undefined])
 })
 
 it('a person’s first picture is selected with the inspector left folded', async () => {
