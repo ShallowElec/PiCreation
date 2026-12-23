@@ -41,8 +41,11 @@ async function turned(bytes: Uint8Array): Promise<Uint8Array> {
   // What a page shows of a photo cut off in transfer is worth handing on, too.
   const image = (await loadSharp())(bytes, { failOn: 'none' })
   const { format, space, xmpAsString: xmp } = await image.metadata()
-  // In its own colour space, as sharp would make 16 bits eight and gray three colours.
-  image.autoOrient().keepMetadata().toColourspace(space)
+  image.autoOrient().keepMetadata()
+  // In its own colour space, as sharp would make 16 bits eight and gray three colours. One made for print is turned as RGB
+  // whatever it is told, and is not taken back to its inks as they were.
+  if (space === 'cmyk') image.withIccProfile('srgb')
+  else image.toColourspace(space)
   // sharp sets the tag in the EXIF to upright, not the one an editor may have put into the XMP.
   if (xmp) image.withXmp(xmp.replace(/(?<=tiff:Orientation(?:=["']|>))\d/g, '1'))
   if (format === 'jpeg') image.jpeg({ quality: 95, chromaSubsampling: '4:4:4' })

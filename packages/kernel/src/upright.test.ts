@@ -36,6 +36,13 @@ async function asset(bytes: Uint8Array, type: string): Promise<string> {
 }
 const upright = (path: string) => uprightCopies(join(dir, 'upright'))(path)
 
+/** How far the colours of two pictures are apart as they show, of 255, on average. */
+async function apart(one: string, other: string): Promise<number> {
+  const shown = (file: string) => sharp(file).autoOrient().toColourspace('srgb').raw().toBuffer()
+  const [first, second] = await Promise.all([shown(one), shown(other)])
+  return first.reduce((sum, value, i) => sum + Math.abs(value - (second[i] ?? 0)), 0) / first.length
+}
+
 describe('uprightCopies', () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])('hands on a photo tagged %i as it shows, with no tag left', async (orientation) => {
     expect(await lies(await upright(await asset(await photo(orientation).jpeg().toBuffer(), 'jpg')))).toEqual(UPRIGHT)
@@ -57,9 +64,15 @@ describe('uprightCopies', () => {
     expect(after.xmpAsString).toBe(xmp.replace('"6"', '"1"'))
   })
 
-  it('keeps the 16 bits of a turned PNG', async () => {
-    const stored = await photo(8).toColourspace('rgb16').png().toBuffer()
-    expect(await sharp(await upright(await asset(stored, 'png'))).metadata()).toMatchObject({ depth: 'ushort', space: 'rgb16' })
+  it.each([
+    ['a PNG of 16 bits', 'png', () => photo(8).toColourspace('rgb16').png(), { depth: 'ushort', space: 'rgb16' }, 0],
+    ['a PNG with a profile', 'png', () => photo(6).withIccProfile('p3').png(), { depth: 'uchar', space: 'srgb' }, 0],
+    ['a JPEG for print', 'jpg', () => photo(6).withIccProfile('cmyk').jpeg({ quality: 95 }), { space: 'srgb' }, 1],
+  ])('keeps the colours of %s', async (_, type, stored, is, most) => {
+    const path = await asset(await stored().toBuffer(), type)
+    const copy = await upright(path)
+    expect(await sharp(copy).metadata()).toMatchObject(is)
+    expect(await apart(path, copy)).toBeLessThanOrEqual(most)
   })
 
   it('makes one copy for all who ask, and none of a copy', async () => {
