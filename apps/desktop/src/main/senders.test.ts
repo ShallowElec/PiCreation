@@ -9,7 +9,7 @@ const SERVER: Shown = { page: 'server', origin: 'https://gpu.example.com:47610' 
 /** The shell's handlers registered for a window showing `shown`, each answering `done`, and a call to one from `origin`. */
 function shellFor(shown: Shown) {
   const registered = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>()
-  const channels = Object.keys(shellChannels).filter((c) => c !== 'updateState')
+  const channels = Object.keys(shellChannels).filter((c) => c !== 'updateState' && c !== 'save')
   const handlers = Object.fromEntries(channels.map((c) => [c, vi.fn(() => 'done')]))
   serve(
     { handle: (channel, handler) => void registered.set(channel, handler) },

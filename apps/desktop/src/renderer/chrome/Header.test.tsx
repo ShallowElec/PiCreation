@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import * as act from '../actions'
 import * as commands from '../actions/commands'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { gateway } from '../gateway'
 import { holdModal } from '../modal'
@@ -34,6 +35,8 @@ vi.mock('../popover', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
+
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -136,7 +139,7 @@ it.each([
 
 it('shows the page pressed as the one to come until this one is saved', async () => {
   const { promise, resolve } = Promise.withResolvers<boolean>()
-  const release = register({ name: '剧本', save: () => promise })
+  const release = register({ left: () => '剧本：正在保存', save: () => promise })
   const shown = mount(<Header store={page({ at: 'script' })} />)
   const look = () => ['aria-current', 'aria-busy'].map((state) => shown.said().filter((_, i) => shown.tagged('button')[i]?.[state]))
   await shown.click('剪辑')
@@ -251,7 +254,8 @@ it.each([
 it('opens another episode from the list of them, once what waited here is saved', async () => {
   const store = page({ at: 'script', episodes: 2 })
   const steps: string[] = []
-  const release = register({ name: '剧本', save: async () => (steps.push(`saved in ${store.state.opened.episode ?? 'the first'}`), true) })
+  const save = async () => steps.push(`saved in ${store.state.opened.episode ?? 'the first'}`) > 0
+  const release = register({ left: () => '剧本：正在保存', save })
   const shown = mount(<Header store={store} />)
   await shown.click('第 1 集')
   await shown.click('第 2 集')
@@ -261,7 +265,7 @@ it('opens another episode from the list of them, once what waited here is saved'
 })
 
 it('makes an episode under the name asked for in the menu, with the next number as its first', async () => {
-  const sent = vi.spyOn(commands, 'send').mockResolvedValue({ ok: false, code: 'failed', rev: 0 } as never)
+  const sent = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 3, result: null })
   const shown = mount(<Header store={page({ episodes: 2 })} />)
   await shown.click('海边灯塔')
   await shown.click('新建剧集')
@@ -269,18 +273,20 @@ it('makes an episode under the name asked for in the menu, with the next number 
   await shown.type('剧集名称', '番外')
   await shown.fire('submit', 'new-episode')
   await shown.settle()
-  const put = sent.mock.calls.flatMap(([, args]) => (args as { put: { params: object }[] }).put.map(({ params }) => params))
+  const put = sent.mock.calls.flatMap(([{ args }]) => (args as { put: { params: object }[] }).put.map(({ params }) => params))
   expect(put).toContainEqual(expect.objectContaining({ name: '番外' }))
 })
+
+const NOTHING_TO_UNDO = { ok: false, code: 'nothing_to_undo', message: '', rev: 0 } as const
 
 it.each([
   ['by its button', async (shown: ReturnType<typeof mount>) => shown.click('撤销')],
   ['by its key', () => press('z')],
 ])('undoes %s only once what is still being written is saved', async (_, go) => {
   const steps: string[] = []
-  vi.spyOn(act, 'undo').mockImplementation(async () => void steps.push('undone'))
+  vi.spyOn(api, 'undo').mockImplementation(async () => (steps.push('undone'), NOTHING_TO_UNDO))
   const store = page({ at: 'board', history: { undo: '修改镜头' } })
-  const release = register({ name: '剧本', save: async () => (steps.push('saved'), true) })
+  const release = register({ left: () => '剧本：正在保存', save: async () => steps.push('saved') > 0 })
   const shown = mount(<Header store={store} />)
   expect(shown.tagged('button').find((b) => b['aria-label'] === '撤销')?.['data-tip']).toContain('撤销「修改镜头」')
   await go(shown)
@@ -301,8 +307,8 @@ it('leaves its keys to a menu or a drawer open over the page', async () => {
 })
 
 it('undoes nothing while what is being written cannot be saved', async () => {
-  const undo = vi.spyOn(act, 'undo').mockResolvedValue(undefined)
-  const release = register({ name: '剧本', save: () => Promise.resolve(false) })
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue(NOTHING_TO_UNDO)
+  const release = register({ left: () => '剧本：正在保存', save: () => Promise.resolve(false) })
   const shown = mount(<Header store={page({ at: 'board', history: { undo: '修改镜头' } })} />)
   await shown.click('撤销')
   await shown.settle()
@@ -311,31 +317,34 @@ it('undoes nothing while what is being written cannot be saved', async () => {
 })
 
 it.each([
-  ['nothing while the file is written', { state: 'saving' }, undefined, undefined],
-  ['nothing once it is', { state: 'saved' }, undefined, undefined],
-  ['why the file could not be written', { state: 'failed', reason: '磁盘已满' }, undefined, '磁盘已满'],
-  ['a system’s error in words', { state: 'failed', reason: 'ENOSPC: no space left on device' }, undefined, '磁盘空间不足'],
-  ['why an edit did not reach the project', { state: 'saved' }, '未连接', '未连接'],
-  ['only that it failed when there is no telling why', { state: 'saved' }, '', undefined],
-])('says of saving %s', (_, saved, failed, why) => {
-  const release = register({ name: '剧本', save: () => Promise.resolve(false), failed })
+  ['nothing while the file is written', { state: 'saving' }, undefined],
+  ['nothing once it is', { state: 'saved' }, undefined],
+  ['why the file could not be written', { state: 'failed', reason: '磁盘已满' }, '磁盘已满'],
+  ['a system’s error in words', { state: 'failed', reason: 'ENOSPC: no space left on device' }, '磁盘空间不足'],
+])('says of saving %s', (_, saved, why) => {
   const shown = mount(<Header store={page({ at: 'script', saved: saved as SaveState })} />)
-  release()
-  const says = saved.state === 'failed' || failed !== undefined
+  const says = saved.state === 'failed'
   expect([shown.text().includes('保存失败'), shown.said().includes('重试'), shown.text().includes('已保存')]).toEqual([says, says, false])
   expect(shown.text()).toContain(why ?? '剧本')
 })
 
-it('writes a project’s file again and saves what waits on 重试', async () => {
+it('leads to the notice about what is not saved, which says more and has the ways on', async () => {
+  const release = register({ left: () => '剧本：未连接', save: () => Promise.resolve(false), hasFailed: () => true })
+  const shown = mount(<Header store={page({ at: 'script' })} />)
+  const focus = vi.fn()
+  const found = vi.spyOn(document, 'querySelector').mockReturnValue({ focus } as unknown as Element)
+  expect([shown.said().includes('重试'), shown.text().includes('未连接')]).toEqual([false, false])
+  await shown.click('未保存')
+  release()
+  expect([found.mock.lastCall, focus.mock.calls.length]).toEqual([['.film-save-issue'], 1])
+})
+
+it('writes a project’s file again on 重试', async () => {
   const sent = vi.spyOn(commands, 'send').mockResolvedValue({ ok: true, rev: 0, result: null } as never)
-  const save = vi.fn(() => Promise.resolve(true))
-  const release = register({ name: '剧本', save })
   const shown = mount(<Header store={page({ at: 'script', saved: { state: 'failed', reason: '磁盘已满' } })} />)
   await shown.click('重试')
   await shown.settle()
-  release()
   expect(sent).toHaveBeenCalledWith('film.save', { put: [], remove: [] }, undefined, 3, 'tide')
-  expect(save).toHaveBeenCalled()
 })
 
 it.each([
