@@ -1,8 +1,24 @@
-import type { Contribution } from '@picreation/kernel/shared/api'
+import type { Contribution, RunState } from '@picreation/kernel/shared/api'
 import { IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import type { Step } from '@picreation/kernel/shared/steps'
+import { callOf, type Step } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
-import { draftOf, fitRail, handOf, opensOn, pageOf, railOf, withTool, type StepDef } from './editPage'
+import background from '../../../../../plugins/step-background/manifest.json'
+import instruct from '../../../../../plugins/step-instruct/manifest.json'
+import basic from '../../../../../plugins/steps-basic/manifest.json'
+import {
+  draftOf,
+  fitRail,
+  handOf,
+  opensOn,
+  pageOf,
+  railOf,
+  sheetHeight,
+  withTool,
+  type Asked,
+  type Page,
+  type Place,
+  type StepDef,
+} from './editPage'
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
@@ -20,7 +36,7 @@ const image = (steps: Step[] = []): ImageParams => {
 }
 const step = (id: string, group: 'change' | 'frame' | undefined, order = 1): StepDef =>
   ({
-    plugin: 'test',
+    plugin: 'test.steps',
     id,
     enabled: true,
     data: {
@@ -43,52 +59,142 @@ it('orders rail tools by declared group and order, leaving ungrouped tools for �
     rest: ['plugin'],
   })
 })
-it('moves tools that cannot fit a short page into 更多', () =>
-  expect(
-    fitRail({ groups: [[step('a', 'change'), step('b', 'change'), step('c', 'change')]], rest: [step('plugin', undefined)] }, 210).more.map(
-      (item) => item.id,
-    ),
-  ).toEqual(['a', 'b', 'c', 'plugin']))
+/** The edit steps the app comes with, as their manifests say them, and a plugin's own that names no group. */
+const builtIn = available(
+  step('own', undefined),
+  ...[instruct, basic, background].flatMap(({ id: plugin, contributes }) =>
+    contributes.editSteps.map((data) => ({ plugin, id: data.id, enabled: true, data }) as unknown as StepDef),
+  ),
+)
+it.each([
+  [1600, 971, '指令编辑 局部重绘 | 扩图 裁剪 | 抠图 | 放大 调整', 'own'],
+  [1024, 640, '指令编辑 局部重绘 | 扩图 裁剪 | 抠图 | 放大 调整', 'own'],
+  // Under 900 px the open panel is a sheet over the page's lower part.
+  [880, 640, '指令编辑', '局部重绘 扩图 裁剪 抠图 放大 调整 own'],
+])('in a window of %i × %i the rail holds %s, and its 更多 %s', (w, h, shown, listed) => {
+  const { groups, more } = fitRail(railOf(builtIn, 'image'), h - sheetHeight({ w, h }, true))
+  const names = (tools: StepDef[]) => tools.map((c) => c.data.name).join(' ')
+  expect([groups.map(names).join(' | '), names(more)]).toEqual([shown, listed])
+})
 it('restores only the current person’s draft and keeps drafts out of ordinary states', () => {
   const steps: Step[] = [
-    { id: 'one', on: true, kind: 'test:paint', version: 1, settings: {} },
-    { id: 'mine', on: true, kind: 'test:paint', version: 1, settings: { text: 'mine' }, draft: 'me' },
-    { id: 'theirs', on: true, kind: 'test:paint', version: 1, settings: { text: 'theirs' }, draft: 'you' },
+    { id: 'one', on: true, kind: 'test.steps:paint', version: 1, settings: {} },
+    { id: 'mine', on: true, kind: 'test.steps:paint', version: 1, settings: { text: 'mine' }, draft: 'me' },
+    { id: 'theirs', on: true, kind: 'test.steps:paint', version: 1, settings: { text: 'theirs' }, draft: 'you' },
   ]
   const original: ImageParams = { ...image(), steps }
   expect(draftOf(original, 'me')).toMatchObject({ after: 'one', step: { id: 'mine' } })
   const kinds = available(step('paint', 'change'))
-  const hand = handOf(original, kinds, 'me', kinds.get('test:paint')!, 'one', new Map())
+  const hand = handOf(original, kinds, 'me', kinds.get('test.steps:paint')!, 'one', new Map())
   expect(withTool(original, { step: 'one', hand }, kinds, 'me').steps.map((item) => item.id)).toEqual(['one', 'mine'])
 })
-it('shows mask controls only while a tool is in hand, so opening a tool creates no saved state', () => {
-  const p = image()
-  const c = {
-    ...step('paint', 'change'),
-    data: { ...step('paint', 'change').data, settings: { area: { type: 'mask', title: '' } } },
-  } as StepDef
-  const kinds = available(c)
-  const hand = handOf(p, kinds, 'me', c, null, new Map())
-  expect(pageOf(p, { step: null, hand, marking: false }, kinds, false)).toMatchObject({
-    cell: 'test:paint',
-    marks: 'button',
-    card: null,
-    panel: 'tool',
-  })
-  expect(pageOf(p, { step: null, hand: null, marking: false }, kinds, false)).toMatchObject({
-    cell: null,
-    marks: 'none',
-    card: null,
-    panel: 'original',
-  })
+const area = { type: 'mask', title: '' }
+const seeded = { text: { type: 'text', title: '内容' }, seed: { type: 'seed' } }
+const marking = (id: string, settings: object) => {
+  const c = step(id, 'change')
+  return { ...c, data: { ...c.data, defaults: { area: null }, settings } } as unknown as StepDef
+}
+/** Tools that mark a part: one that needs it, one that may, and one that works at once; and one that cuts the picture. */
+const tools = available(
+  marking('redraw', { ...seeded, area: { ...area, required: '在图上涂出要重绘的部分' } }),
+  marking('instruct', { ...seeded, area }),
+  marking('blur', { area: { ...area, required: '涂出要模糊的部分' } }),
+  step('cut', 'frame'),
+)
+const made: Step = { id: 'one', on: true, kind: 'test.steps:redraw', version: 1, settings: {} }
+const held = (tool: string, id = 'new', fix = false) => ({
+  kind: `test.steps:${tool}`,
+  id,
+  start: {},
+  ...(fix ? { fix: true as const } : {}),
+})
+it.each<[string, Partial<Place>, boolean, Page]>([
+  ['原图 looked at', {}, false, { cell: null, marks: 'none', pointer: 'arrow', card: null, panel: 'original' }],
+  ['a step looked at', { step: 'one' }, false, { cell: null, marks: 'none', pointer: 'arrow', card: 'one', panel: 'state' }],
+  [
+    'a tool in hand that needs a part marked',
+    { step: 'one', hand: held('redraw') },
+    false,
+    { cell: 'test.steps:redraw', marks: 'ways', pointer: 'tool', card: 'one', panel: 'tool' },
+  ],
+  [
+    'one that may have a part marked',
+    { hand: held('instruct') },
+    false,
+    { cell: 'test.steps:instruct', marks: 'button', pointer: 'arrow', card: null, panel: 'tool' },
+  ],
+  [
+    'that one with 选区 opened',
+    { hand: held('instruct'), marking: true },
+    false,
+    { cell: 'test.steps:instruct', marks: 'ways', pointer: 'tool', card: null, panel: 'tool' },
+  ],
+  [
+    'the part of a step being changed',
+    { step: 'one', hand: held('redraw', 'one', true) },
+    false,
+    { cell: 'test.steps:redraw', marks: 'ways', pointer: 'tool', card: 'one', panel: 'state' },
+  ],
+  [
+    'a tool whose step runs',
+    { hand: held('redraw', 'one') },
+    true,
+    { cell: 'test.steps:redraw', marks: 'ways', pointer: 'arrow', card: 'one', panel: 'tool' },
+  ],
+  [
+    'a tool that works at once, while it runs',
+    { hand: held('blur', 'one') },
+    true,
+    { cell: 'test.steps:blur', marks: 'ways', pointer: 'tool', card: 'one', panel: 'tool' },
+  ],
+])('the page with %s', (_, place, busy, page) => {
+  expect(pageOf(image([made]), { step: null, hand: null, marking: false, ...place }, tools, busy)).toEqual(page)
+})
+
+const png = (n: string) => `${n.repeat(64)}.png`
+it.each<[string, string | null, Partial<Step>, { width: number; height: number }, boolean]>([
+  ['to another tool on the same state', null, {}, { width: 16, height: 16 }, true],
+  ['on to a state of the same shape', 'one', {}, { width: 32, height: 32 }, true],
+  ['no further than a state of another shape', 'one', {}, { width: 16, height: 9 }, false],
+  ['no further than a crop, though the shape is the same', 'one', { kind: 'test.steps:cut' }, { width: 16, height: 16 }, false],
+  ['past a crop that is off', 'one', { kind: 'test.steps:cut', on: false }, { width: 16, height: 16 }, true],
+  ['no further than a step whose plugin is gone', 'one', { kind: 'test.gone:step' }, { width: 16, height: 16 }, false],
+])('a part marked on 原图 goes along %s', (_, to, change, size, along) => {
+  const one = { ...made, ...change }
+  const p = { ...image([one]), outputs: { one: { asset: png('b'), ...size, made: { input: png('a'), step: callOf(one) } } } }
+  const tried = { kind: 'test.steps:redraw', settings: { area: png('m') }, after: null }
+  const hand = handOf(p, tools, 'me', tools.get('test.steps:instruct')!, to, new Map(), tried)
+  expect(hand.start['area']).toBe(along ? png('m') : null)
 })
 
 it.each([
   ['no model', true, undefined],
-  ['a ready model', false, 'test:instruct'],
+  ['a ready model', false, 'test.steps:instruct'],
 ] as const)('opens a picture with %s without guessing another tool', (_, unavailable, expected) => {
   const c = step('instruct', 'change')
   const kinds = available(step('crop', 'frame'), { ...c, data: { ...c.data, needs: ['instruct-edit'] } })
-  const reason = unavailable ? new Map([['test:instruct', '没有模型']]) : new Map<string, string>()
+  const reason = unavailable ? new Map([['test.steps:instruct', '没有模型']]) : new Map<string, string>()
   expect(opensOn(image(), kinds, 'me', undefined, reason).tool).toBe(expected)
+})
+
+const failed: RunState = {
+  node: 'p',
+  state: 'failed',
+  kind: 'steps',
+  message: '显存不足',
+  step: { id: 'one', input: png('a'), call: callOf(made) },
+}
+const left: Step = { ...made, id: 'mine', settings: { area: null, text: '金色' }, draft: 'me' }
+it.each<[string, Step[], RunState | undefined, Asked, ReturnType<typeof opensOn>]>([
+  [
+    'the tool left with something set, on the state it was left on',
+    [made, left],
+    undefined,
+    {},
+    { step: 'one', tool: 'test.steps:redraw' },
+  ],
+  ['the step its last run failed on', [made], failed, {}, { step: 'one' }],
+  ['the state asked for, whatever was left', [made, left], failed, { state: null }, { step: null }],
+])('opens a picture on %s', (_, steps, run, asked, on) => {
+  expect(opensOn(image(steps), tools, 'me', run, new Map(), asked)).toEqual(on)
 })

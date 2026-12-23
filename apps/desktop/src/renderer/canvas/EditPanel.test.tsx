@@ -1,5 +1,5 @@
 import type { Contribution, RunState, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -461,6 +461,49 @@ it.each<[string, string | null, RunState, string, boolean]>([
   expect(page.said()).toContain(card)
   expect(faces).toHaveLength(1)
   expect(at()!.making !== undefined).toBe(over)
+})
+
+it('looks at what a tool made once its run ends, and the tool pressed again works on that, with its settings but no words', async () => {
+  const data = {
+    defaults: { text: '', strength: 1, seed: null },
+    settings: {
+      text: { type: 'text', title: '提示词' },
+      strength: { type: 'number', title: '重绘幅度', min: 0, max: 1 },
+      seed: { type: 'seed' },
+    },
+  }
+  const { page, store, at } = await open({ steps: [], state: null, data })
+  /** The kernel's part: the picture with `step`, a draft of who set something of it until it is run, and what it made. */
+  const change = (step: Step, more: object = {}) => {
+    const { doc } = store.state
+    const node = doc.nodes['p']!
+    store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: [step], ...more } } } } })
+  }
+  vi.spyOn(api, 'execute').mockImplementation((sent) => {
+    const { step, by, set } = sent.args as { step: Step; by: string; set?: string }
+    change(set === undefined ? { ...step, on: true } : { ...step, draft: by })
+    return Promise.resolve({ ok: true, rev: 0, result: null })
+  })
+  vi.spyOn(api, 'runSteps').mockImplementation((_, step) => {
+    store.set({ runs: new Map([['p', { ...onStep, step: { id: step!, index: 0, count: 1 } } as RunState]]) })
+    return Promise.resolve()
+  })
+  await page.settle(() => at()!.do.take(KIND))
+  await page.settle(() => at()!.writer.set({ text: '金色', strength: 0.4 }))
+  await page.click('重绘')
+  const [step] = readImage(store.state.doc.nodes['p'])!.steps
+  expect([at()!.hand?.id, at()!.at.card]).toEqual([step!.id, step!.id])
+  await page.settle(() => {
+    change(step!, { outputs: { [step!.id]: ran(step!) } })
+    store.set({ runs: new Map() })
+  })
+  expect([at()!.hand, at()!.at.card]).toEqual([null, step!.id])
+  await page.settle(() => at()!.do.take(KIND))
+  expect([at()!.at.card, at()!.link?.in?.asset, at()!.link?.step.settings]).toEqual([
+    step!.id,
+    asset('b'),
+    { text: '', strength: 0.4, seed: null },
+  ])
 })
 
 it('keeps what is being made off the state held up to compare', async () => {
