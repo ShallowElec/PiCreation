@@ -11,7 +11,7 @@ import {
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react'
 import { api } from '../bridge'
-import { useEscapeBack } from '../modal'
+import { closesOnEscape, useEscapeBack } from '../modal'
 import type { Store } from '../store'
 import './library.css'
 
@@ -381,7 +381,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     event.dataTransfer.effectAllowed = 'copy'
   }
   return (
-    <aside className={`film-library${expanded ? ' expanded' : ''}`} aria-label="素材与设定">
+    <aside className={`film-library${expanded ? ' expanded' : ''}`} aria-label="素材与设定" onKeyDown={closesOnEscape(onClose)}>
       <header className="film-library-head">
         <nav aria-label="素材与设定分区">
           <button type="button" aria-pressed={tab === 'materials'} onClick={() => setTab('materials')}>

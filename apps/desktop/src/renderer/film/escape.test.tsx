@@ -1,0 +1,140 @@
+/** Escape and a press elsewhere on the pages of a film: each takes away one thing, the last opened, and never the page. */
+import type { Session } from '@picreation/kernel/shared/api'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { holdModal } from '../modal'
+import { openPanel } from '../panels'
+import { newShot } from '../storyboard/draft'
+import { StoryEditor } from '../storyboard/StoryEditor'
+import { Store } from '../store'
+import { makePicture } from './assemble'
+import { FilmWorkspace } from './FilmWorkspace'
+
+type Listener = (event: object) => void
+const onWindow = vi.hoisted(() => {
+  const heard: { type: string; listener: (event: object) => void; capture: boolean }[] = []
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: Listener, capture = false) => heard.push({ type, listener, capture }),
+    removeEventListener: (type: string, listener: Listener) => {
+      const at = heard.findIndex((item) => item.type === type && item.listener === listener)
+      if (at >= 0) heard.splice(at, 1)
+    },
+  })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('Element', class {})
+  vi.stubGlobal('HTMLButtonElement', class {})
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return heard
+})
+vi.mock('./ShotPanel', () => ({ ShotPanel: () => <section aria-label="镜头版本" /> }))
+afterEach(() => vi.restoreAllMocks())
+
+/** 分镜 or 剪辑 of the shots s1 and s2, each cut in, with s1 selected. */
+function filmPage(workspace: 'board' | 'edit') {
+  vi.spyOn(api, 'listProjects').mockResolvedValue([])
+  const episode = emptyEpisode('episode', '第 1 集')
+  episode.story.shots = ['s1', 's2'].map((id) => ({ ...newShot({ action: id }), id }))
+  episode.cuts[0]!.clips = ['s1', 's2'].map((shotId) => ({ ...makePicture(24), id: `k-${shotId}`, name: shotId, shotId }))
+  const film: Film = { ...readFilm({}).film, episodes: [episode] }
+  const nodes = filmEdit(readFilm({}).film, film, {}, 1).put.map(({ id, params }) => ({
+    id,
+    type: filmPlace(id)!.type,
+    params,
+    position: { x: 0, y: 0 },
+  }))
+  const session = {
+    documentId: 'document',
+    document: { nodes: Object.fromEntries(nodes.map((node) => [node.id, node])), edges: {} },
+    rev: 0,
+    project: { name: '潮汐来信', dir: '/projects/tide' },
+    runs: [],
+    backend: { models: [], backends: [], runsOn: {} },
+    preferences: { keys: {}, remoteMachines: false, budget: null },
+    llmSpent: [],
+    spent: [],
+    saved: { state: 'saved' },
+    principal: { name: '小林', kind: 'person', scopes: ['view', 'edit', 'own'] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ workspace, focusShot: 's1' })
+  const page = mount(workspace === 'board' ? <StoryEditor store={store} mode="board" /> : <FilmWorkspace store={store} />)
+  /** Presses `key` with the focus in what has class `at`, heard as in a browser until something stops it. */
+  const press = async (key: string, at: string) => {
+    let stopped = false
+    const stop = () => void (stopped = true)
+    const event = { key, target: document.body, stopPropagation: stop, stopImmediatePropagation: stop, preventDefault: () => undefined }
+    const hear = (capture: boolean) =>
+      page.settle(() => onWindow.filter((l) => l.type === 'keydown' && l.capture === capture).forEach((l) => stopped || l.listener(event)))
+    await hear(true)
+    const { target: _, ...onPage } = event
+    if (!stopped) await page.fire('keydown', at, onPage)
+    if (!stopped) await page.tell('keydown', event)
+    if (!stopped) await hear(false)
+  }
+  /** Presses on what has class `at`, outside all that is open. */
+  const pressOn = async (at: string) => {
+    await page.settle(() => onWindow.filter((l) => l.type === 'pointerdown').forEach((l) => l.listener({ target: document.body })))
+    await page.fire('click', at)
+  }
+  /** What is open over or beside the page, by what it is read out as. */
+  const open = () => [
+    ...page.tagged('aside').map((aside) => (aside.class?.endsWith('expanded') ? '设定与素材（展开）' : aside['aria-label'])),
+    ...page.tagged('section').flatMap((section) => (section['aria-label'] === '镜头版本' ? ['选片'] : [])),
+    ...(page.said().includes('编辑详情') ? ['菜单'] : []),
+  ]
+  return { store, page, press, pressOn, open }
+}
+
+it.each<[string, 'board' | 'edit', string[], string, string[][]]>([
+  [
+    'a menu, then the panel with the focus, on 分镜',
+    'board',
+    ['镜头 1 更多操作'],
+    'side-panel',
+    [['镜头详情', '菜单'], ['镜头详情'], [], []],
+  ],
+  ['the drawer of 选片, then the panel with the focus', 'board', ['选片'], 'side-panel', [['镜头详情', '选片'], ['镜头详情'], [], []]],
+  [
+    'the widened 设定与素材, then that panel, which has the focus, in 剪辑',
+    'edit',
+    ['设定与素材', '展开管理器'],
+    'film-library',
+    [['设定与素材（展开）', '检视器'], ['素材与设定', '检视器'], ['检视器'], ['检视器']],
+  ],
+  ['no panel without the focus in 剪辑', 'edit', [], 'film-monitor-wrap', [['检视器'], ['检视器']]],
+])('Escape closes %s, one press each', async (_, workspace, opening, at, seen) => {
+  const { store, page, press, open } = filmPage(workspace)
+  // Its button is the header's.
+  for (const name of opening) await (name === '设定与素材' ? page.settle(() => openPanel(store, 'left', true)) : page.click(name))
+  const shown = [open()]
+  while (shown.length < seen.length) {
+    await press('Escape', at)
+    shown.push(open())
+  }
+  expect(shown).toEqual(seen)
+  expect(store.state).toMatchObject({ workspace, focusShot: 's1' })
+})
+
+it.each(['镜头 2 更多操作', '选片'])('a press on a row while %s is open closes that and selects the row', async (opened) => {
+  const { store, page, pressOn, open } = filmPage('board')
+  store.set({ focusShot: 's2' })
+  await page.click(opened)
+  const before = open().length
+  await pressOn('board-row')
+  expect([before, open(), store.state.focusShot]).toEqual([2, ['镜头详情'], 's1'])
+})
+
+it('the keys of 剪辑 go to a menu open over it', async () => {
+  const { page, press } = filmPage('edit')
+  const playhead = () => page.tagged('div').find((div) => div.role === 'slider')?.['aria-valuenow']
+  const close = holdModal('menu', { above: true, covers: false })
+  await press('ArrowRight', 'film-monitor-wrap')
+  const under = playhead()
+  close()
+  await press('ArrowRight', 'film-monitor-wrap')
+  expect([under, playhead()]).toEqual([0, 1])
+})

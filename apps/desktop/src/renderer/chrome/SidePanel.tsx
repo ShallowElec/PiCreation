@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react'
 import { IconMenu } from '../canvas/controls'
 import { CancelButton, ChevronDown, IconButton, More } from '../icons'
+import { closesOnEscape } from '../modal'
 import './sidePanel.css'
 
 interface Props {
@@ -20,6 +21,7 @@ interface Props {
    * shows on the arrow. For a panel that always has something to show, in place of ×.
    */
   fold?: { folded: boolean; keys: string; set(folded: boolean): void }
+  /** What × does, and Escape with the focus in the panel. */
   close?: () => void
   /** At the foot's left: what the action takes and costs. */
   foot?: ReactNode
@@ -41,7 +43,7 @@ export function SidePanel({ label, icon, name, menu, fold, close, foot, action, 
       </aside>
     )
   return (
-    <aside className="side-panel" aria-label={label}>
+    <aside className="side-panel" aria-label={label} onKeyDown={close && closesOnEscape(close)}>
       <header>
         {icon}
         <h2>{name}</h2>

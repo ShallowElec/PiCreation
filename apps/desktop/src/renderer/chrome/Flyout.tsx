@@ -1,5 +1,6 @@
 import { motion } from '@picreation/starry'
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useDismiss } from '../modal'
 
 /**
  * A panel that unfolds above the ✦ row and folds away on Escape or a click outside the element it is placed in: the
@@ -17,25 +18,7 @@ export function Flyout({ close, children, size }: { close: () => void; children:
       spec.enter,
     )
   }, [])
-  useEffect(() => {
-    const outside = (e: PointerEvent) => {
-      const corner = ref.current?.parentElement
-      if (corner && !corner.contains(e.target as Node)) close()
-    }
-    // Escape closes only the panel, one step out at a time. Heard on the document, which it reaches before the window
-    // the canvas hears its keys on, and after a field inside that uses Escape itself and stops it.
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      close()
-    }
-    window.addEventListener('pointerdown', outside, true)
-    document.addEventListener('keydown', key)
-    return () => {
-      window.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('keydown', key)
-    }
-  }, [close])
+  useDismiss((target) => !!ref.current?.parentNode?.contains(target), close)
   return (
     <div ref={ref} className={`flyout${size ? ` ${size}` : ''}`}>
       {children}

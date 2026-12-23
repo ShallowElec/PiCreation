@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type Pointe
 import { api, randomId } from '../bridge'
 import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
-import { covered } from '../modal'
+import { held } from '../modal'
 import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, useStore, type Store } from '../store'
@@ -369,7 +369,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       if (
         store.state.exportDialog ||
         store.state.place.place !== 'canvas' ||
-        covered() ||
+        held() ||
         e.defaultPrevented ||
         e.isComposing ||
         (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable=true],[role=dialog]'))
@@ -379,10 +379,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       if (e.ctrlKey || e.metaKey) {
         if (key === 's' && e.shiftKey) saveAs()
         else return
-      } else if (key === 'escape') {
-        if (side) closeSide()
-        else setLibrary(false)
-        pause()
       } else if (key === ' ' && !(e.target instanceof HTMLButtonElement)) play()
       else if (key === 'j') {
         setPlaying(false)

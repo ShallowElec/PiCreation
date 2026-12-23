@@ -1,9 +1,10 @@
 import type { StoryDraft } from '@picreation/kernel/shared/story'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { failed as tell } from '../actions'
 import { addCard } from '../chrome/LibraryPanel'
 import * as icon from '../icons'
+import { useDismiss } from '../modal'
 import { goTo } from '../pages'
 import { holds, useStore, type Store } from '../store'
 import { saveAll } from '../unsaved'
@@ -59,6 +60,9 @@ export function ProjectTools({ store, editor, story, shotId }: { store: Store; e
   const [focus, setFocus] = useState<string>()
   const failed = [...runs.values()].filter((run) => run.state === 'failed' && doc.nodes[run.node]?.params['shotId']).length
   const close = () => setPanel(undefined)
+  const button = useRef<HTMLButtonElement>(null)
+  const drawer = useRef<HTMLDivElement>(null)
+  useDismiss((target) => [button, drawer].some((part) => part.current?.contains(target)), close, panel !== undefined && !away)
   const open = async () => {
     if ((await saveAll()).length) return
     setFocus(shotId)
@@ -66,24 +70,14 @@ export function ProjectTools({ store, editor, story, shotId }: { store: Store; e
   }
   return (
     <>
-      <button type="button" className="story-btn sm" onClick={() => void open()}>
+      <button type="button" ref={button} className="story-btn sm" aria-expanded={panel !== undefined} onClick={() => void open()}>
         <icon.Film />
         <span>选片</span>
         {failed > 0 && <b>{failed} 失败</b>}
       </button>
       {panel &&
         createPortal(
-          <div
-            className="production-drawer"
-            hidden={away}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.stopPropagation()
-                close()
-              }
-            }}
-          >
-            <button type="button" className="film-dismiss" aria-label="关闭面板" onClick={close} />
+          <div ref={drawer} className="production-drawer" hidden={away}>
             {panel === 'shots' && (
               <ShotPanel
                 store={store}

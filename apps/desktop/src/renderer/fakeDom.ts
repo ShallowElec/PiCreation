@@ -86,6 +86,9 @@ class FakeNode {
   removeEventListener(type: string, listener: (event: object) => void) {
     this.listeners[type] = this.listeners[type]?.filter((l) => l !== listener) ?? []
   }
+  contains(node: FakeNode | null): boolean {
+    return !!node && (node === this || this.contains(node.parentNode))
+  }
   get children(): FakeNode[] {
     return this.childNodes.filter((n) => n.nodeType === 1)
   }

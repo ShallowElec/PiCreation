@@ -26,13 +26,6 @@
   background: var(--sr-s2);
   color: var(--sr-t1);
 }
-button.film-dismiss {
-  position: fixed;
-  inset: 0;
-  z-index: 101;
-  background: transparent;
-  cursor: default;
-}
 .production-drawer {
   position: fixed;
   right: 0;
@@ -44,9 +37,6 @@ button.film-dismiss {
 }
 .production-drawer[hidden] {
   display: none;
-}
-.production-drawer > .film-dismiss {
-  z-index: -1;
 }
 .film-save-issue {
   position: fixed;
