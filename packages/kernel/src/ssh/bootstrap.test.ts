@@ -178,7 +178,14 @@ describe('install', () => {
   it('refuses Node whose sha256 is not the one asked for, and leaves nothing behind', async () => {
     const { remote, dataDir, options } = await setUp()
 
-    await expect(install(remote, { ...options, nodeSha256: '0'.repeat(64) })).rejects.toThrow(/gave no archive with sha256 0{64}/)
+    await expect(install(remote, { ...options, nodeSha256: '0'.repeat(64) })).rejects.toMatchObject({
+      message: '无法在这台机器上安装 Node',
+      cause: {
+        errors: expect.arrayContaining([
+          expect.objectContaining({ message: expect.stringMatching(/gave no archive with sha256 0{64}/) as unknown }),
+        ]) as unknown,
+      },
+    })
     expect(await readdir(join(dataDir, 'node'))).toEqual([])
   })
 

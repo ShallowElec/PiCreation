@@ -8,6 +8,7 @@ import { readImage } from '@picreation/kernel/shared/image'
 import { SettingsText } from '../chrome/settings/sections'
 import { Area, Lasso, Minus, ObjectSelect, Pencil, Plus } from '../icons'
 import { useKeyOf } from '../registry'
+import { Said } from '../said'
 import { useStore, type Store } from '../store'
 import { taskBlocker, toolIn } from './EditLayer'
 import { maskIn } from './editPage'
@@ -57,9 +58,12 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
       {open && (
         <>
           {status && (
-            <span className="mark-status" role={status.bad ? 'alert' : 'status'}>
-              <SettingsText store={store} text={status.text} />
-            </span>
+            <div className="mark-status" role={status.bad ? 'alert' : 'status'}>
+              <span>
+                <SettingsText store={store} text={status.text} />
+              </span>
+              <Said text={status.detail} />
+            </div>
           )}
           {WAYS.map((w) => {
             const off = w.mode === 'object' ? cannotSelect : undefined

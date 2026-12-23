@@ -40,6 +40,7 @@ import { originAccount, PluginGone, RunFailure, Unwatched, type RunOrigin } from
 import { STRUCK_REASON } from './shared/api'
 import { money, readImage, sumCosts, type Recipe } from './shared/image'
 import { dearerWords, placesShown, type EngineWait, type NamedPlaces } from './shared/places'
+import { because, UNKNOWN, worded } from './shared/reason'
 import { costSchema, invalidSettings, sizeBlocker, type StepCause, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
 
@@ -196,7 +197,6 @@ const madeSchema = z.object({
     .min(1, '插件没有给出结果'),
 })
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** A failure of the plugin's, in words for the card. */
 const inside = (dir: string, file: string) => resolve(file).startsWith(resolve(dir) + sep)
 
@@ -217,6 +217,7 @@ interface Prepared {
 /** Why a step is not ready to plan or run, and of what kind (`StepCheck.cause`). */
 interface Unready {
   blocker: string
+  detail?: string
   cause?: StepCause
   /** Its settings, migrated from an older version, once they are. */
   settings?: Record<string, unknown>
@@ -224,11 +225,16 @@ interface Unready {
 
 /** What `error`, which a step's plugin answered a quick call with, says of the step. */
 const unanswered = (error: unknown): Unready => {
-  const message = messageOf(error)
-  if (error instanceof Starting) return { blocker: message, cause: 'starting' }
+  if (error instanceof Starting) return { blocker: error.message, cause: 'starting' }
+  const { message } = error instanceof Error ? error : { message: '' }
   // These two say what became of the plugin themselves.
-  const whole = message === UNRESPONSIVE || message === STRUCK_REASON
-  return { blocker: whole ? message : `插件出错：${message}`, cause: 'fault' }
+  return message === UNRESPONSIVE || message === STRUCK_REASON ? { blocker: message, cause: 'fault' } : faulty(because('插件出错', error))
+}
+
+/** `error`, which keeps a step from running, as its card tells it. */
+function faulty(error: unknown): Unready {
+  const { message: blocker, ...rest } = worded(error)
+  return { blocker, ...rest, cause: 'fault' }
 }
 
 /** Resolves once `signal` ends a run that is to wait for no platform's answer (`Unwatched.now`). */
@@ -313,14 +319,14 @@ export class EditSteps implements StepRuns {
       if (job.input) input = await this.#stored(job.input)
     } catch (error) {
       // The picture they work on cannot be handed to any of them.
-      return job.steps.map((step) => ({ id: step.id, blocker: messageOf(error), cause: 'fault', costs: [] }))
+      return job.steps.map((step) => ({ id: step.id, ...faulty(error), costs: [] }))
     }
     const checks: StepCheck[] = []
     for (const step of job.steps) {
       const { check, output } = await this.#check(step, input, job)
       checks.push(check)
       const made = job.made?.get(step.id)
-      if (step.on) input = made ? await this.#stored(made).catch(messageOf) : output
+      if (step.on) input = made ? await this.#stored(made).catch((error: unknown) => worded(error).message) : output
     }
     return checks
   }
@@ -409,16 +415,18 @@ export class EditSteps implements StepRuns {
 
   /**
    * Why a run failed with `error`. Its plugin hears of an engine call that failed in words alone, so where it passes them
-   * on, the failure is the call's own, which says what can be done about it; whatever it says, a paid request left open is
-   * told of.
+   * on, the failure is the call's own, which says what can be done about it; `UNKNOWN` is anyone's, and tells of no call.
+   * Whatever it says, a paid request left open is told of.
    */
   #why({ failed, open, calls }: RunScope, error: unknown): unknown {
-    const cause = open ?? (failed !== undefined && messageOf(failed) === messageOf(error) ? failed : error)
+    const words = error instanceof Error && error.message !== UNKNOWN ? error.message : undefined
+    const passedOn = failed !== undefined && worded(failed).message === words
+    const cause = open ?? (passedOn ? failed : error)
     if (cause instanceof PluginError) return this.#d.failure(cause)
     if (!(cause instanceof RunFailure) || !(cause.retry ?? cause.instead) || calls < 2) return cause
     // What one of several calls would cost is not what the step would.
-    const { to, places } = cause.retry ?? {}
-    return new RunFailure(cause.message, places && { retry: { ...(to === undefined ? {} : { to }), places } })
+    const { detail, retry: { to, places } = {} } = cause
+    return new RunFailure(cause.message, { detail, ...(places ? { retry: { ...(to === undefined ? {} : { to }), places } } : {}) })
   }
 
   running(plugin: string, run: string): boolean {
@@ -676,7 +684,7 @@ export class EditSteps implements StepRuns {
       }
     } catch (error) {
       const cause = error instanceof ModelMissing ? 'missing' : error instanceof Starting ? 'starting' : 'fault'
-      return { blocker: messageOf(error), cause, costs: [] }
+      return { ...faulty(error), cause, costs: [] }
     }
   }
 
@@ -769,7 +777,7 @@ export class EditSteps implements StepRuns {
         if (!file) return { blocker: '这一步用到的文件在项目里找不到了', ...shown }
         assets[key] = file
       } catch (error) {
-        return { blocker: messageOf(error), cause: 'fault', ...shown }
+        return { ...faulty(error), ...shown }
       }
     }
     return {

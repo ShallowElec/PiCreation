@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { app, dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import electronUpdater from 'electron-updater'
 import type { Install } from '@picreation/kernel/shared/api'
+import { because, worded, type Worded } from '@picreation/kernel/shared/reason'
 import type { UpdatePreferences, UpdateState } from '../shared/shell'
 import { feedFor, REPOSITORY } from './updateFeed'
 
@@ -85,7 +86,7 @@ export class Updates {
     autoUpdater.autoInstallOnAppQuit = true
     autoUpdater.on('checking-for-update', () => this.#set({ state: 'checking' }))
     autoUpdater.on('update-not-available', () => {
-      if (this.#rollback) this.#giveUpRollback(`找不到 ${this.#rollback.version} 的安装文件。`)
+      if (this.#rollback) this.#giveUpRollback({ message: `找不到 ${this.#rollback.version} 的安装文件` })
       else this.#set(this.#pin ? this.#resting() : { state: 'latest', checkedAt: Date.now() })
     })
     autoUpdater.on('update-available', (info) => this.#set({ state: 'downloading', version: info.version, percent: 0 }))
@@ -98,8 +99,10 @@ export class Updates {
       this.#set({ state: 'ready', version: info.version, rollback: this.#rollback !== null })
     })
     autoUpdater.on('error', (error) => {
-      if (this.#rollback && this.#state.state !== 'ready') this.#giveUpRollback(error.message)
-      else this.#set({ state: 'error', message: error.message })
+      const what = this.#installing ? '安装更新失败' : this.#state.state === 'downloading' ? '下载更新失败' : '检查更新失败'
+      const failure = worded(because(what, error))
+      if (this.#rollback && this.#state.state !== 'ready') this.#giveUpRollback(failure)
+      else this.#set({ state: 'error', ...failure })
     })
   }
 
@@ -242,11 +245,11 @@ export class Updates {
   }
 
   /** Ends a rollback whose release could not be found or downloaded, back on the user's channel with `message` shown. */
-  #giveUpRollback(message: string): void {
+  #giveUpRollback(failure: Worded): void {
     this.#rollback = null
     // Looking now would replace the failure before the user has seen it.
     this.#follow(false)
-    this.#set({ state: 'error', message })
+    this.#set({ state: 'error', ...failure })
   }
 
   async #look(): Promise<void> {

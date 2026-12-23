@@ -59,6 +59,7 @@ import { Held, lockDataFolder, ProjectInUse } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
+import { messageOf, worded } from './shared/reason'
 import { outliveReaders, stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
@@ -73,8 +74,8 @@ export type FolderHeld = { pid: number; sure: boolean; host?: string }
 /** What the kernel tells the shell that started it. */
 export type KernelReport =
   | { type: 'ready'; port: number }
-  /** With `held` when another kernel has the data folder, with `remedy` as `ProjectInUse` has it. */
-  | { type: 'failed'; message: string; held?: FolderHeld; remedy?: string }
+  /** `detail` is what the system said. With `held` when another kernel has the data folder, with `remedy` as `ProjectInUse` has it. */
+  | { type: 'failed'; message: string; detail?: string; held?: FolderHeld; remedy?: string }
   /** The proxy the user set, empty for none. */
   | { type: 'proxy'; proxy: string }
   /** Asks the keychain to encrypt text (`data`), answered in base64, or to decrypt base64 (`data`), answered as text. */
@@ -170,7 +171,7 @@ if (named === 'mcp') {
     await new Promise((resolve) => stdout.write('', resolve))
     process.exit(0)
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
+    console.error(messageOf(error))
     process.exit(1)
   }
 }
@@ -190,7 +191,7 @@ if (subcommand) {
     const code = await subcommand(process.argv.slice(3), (line) => console.log(line))
     process.exit(typeof code === 'number' ? code : 0)
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
+    console.error(messageOf(error))
     process.exit(1)
   }
 }
@@ -308,7 +309,7 @@ if (values['client-of'] !== undefined && values['worker-token-file'] !== undefin
       ...(gateway ? { admin: gateway } : {}),
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
+    console.error(messageOf(error))
     process.exit(2)
   }
 }
@@ -345,15 +346,15 @@ try {
   const over = values['take-over'] === undefined ? undefined : Number(values['take-over'])
   unlock = worker ? await lockWorker(dataDir) : await lockDataFolder(dataDir, people ? 'machine' : 'home', { over })
 } catch (error) {
-  const message = error instanceof Error ? error.message : String(error)
+  const why = worded(error)
   if (error instanceof Held) {
     const { sure, holder } = error
     const { pid, elsewhere, host } = holder
-    console.error(`${message}（pid ${pid}）${sure ? '' : `。确认没有别的 PiCreation 在运行后，加上 --take-over ${pid} 再启动`}`)
-    await report({ type: 'failed', message, held: { pid, sure, ...(elsewhere ? { host } : {}) } })
+    console.error(`${why.message}（pid ${pid}）${sure ? '' : `。确认没有别的 PiCreation 在运行后，加上 --take-over ${pid} 再启动`}`)
+    await report({ type: 'failed', message: why.message, held: { pid, sure, ...(elsewhere ? { host } : {}) } })
   } else {
-    console.error(message)
-    await report({ type: 'failed', message })
+    console.error(messageOf(error))
+    await report({ type: 'failed', ...why })
   }
   process.exit(1)
 }
@@ -452,10 +453,9 @@ try {
     }
   }
 } catch (error) {
-  const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)
   const remedy = error instanceof ProjectInUse ? error.remedy : undefined
-  await report({ type: 'failed', message, ...(remedy ? { remedy } : {}) })
+  await report({ type: 'failed', ...worded(error), ...(remedy ? { remedy } : {}) })
   process.exit(1)
 }
 

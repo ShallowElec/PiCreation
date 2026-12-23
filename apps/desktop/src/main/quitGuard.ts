@@ -10,6 +10,8 @@
  */
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { because, messageOf, saying } from '@picreation/kernel/shared/reason'
+import { inFull } from '../shared/failure'
 import { unsavedDialog } from './leaveGuard'
 
 /** The person's answer: shut the machines down, or give the GPU back, and quit; quit leaving them on; or stay. */
@@ -152,8 +154,6 @@ export interface QuitDeps {
 /** What asking about the GPUs of Google Colab alone takes. */
 type ColabDeps = Pick<QuitDeps, 'colab' | 'ask' | 'confirm' | 'release' | 'failed' | 'log'>
 
-const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 /**
  * Whether the app may quit now, having asked about changes that are not saved, an export under way and what would go on
  * billing, and done what was chosen. A kernel that cannot say, as one being started again, is asked about nothing, but
@@ -201,7 +201,7 @@ export async function asksToMove(d: ColabDeps): Promise<boolean> {
 const cannotSay =
   <T>(d: ColabDeps, what: string, nothing: T) =>
   (error: unknown) => {
-    d.log(`could not read ${what}: ${reason(error)}`)
+    d.log(`could not read ${what}: ${messageOf(error)}`)
     return nothing
   }
 
@@ -214,7 +214,7 @@ const colabLeft = (d: ColabDeps) => d.colab().catch(cannotSay<ColabLeft>(d, 'Goo
 const failure = (what: string, work: Promise<void>[]) =>
   Promise.all(work).then(
     () => null,
-    (error: unknown) => `${what}：${reason(error)}`,
+    (error: unknown) => inFull(because(what, error)),
   )
 
 /** What to do with the machines that would go on billing, asked again before servers in use are shut down. */
@@ -273,7 +273,8 @@ async function inUse(d: QuitDeps, m: MachineInfo): Promise<string | null> {
     return said.length ? `「${m.name}」上 ${said.join('，')}` : null
   } catch (error) {
     // Not knowing is no reason to shut it down unasked.
-    return `「${m.name}」：无法读取使用情况（${reason(error)}）`
+    d.log(`could not read who uses ${m.name}: ${messageOf(error)}`)
+    return saying(`无法读取「${m.name}」的使用情况`, error)
   }
 }
 
@@ -316,7 +317,7 @@ export class QuitQuestion {
       },
       // The question could not be shown: quitting goes on as it did before there was one.
       (error: unknown) => {
-        this.#d.log(`could not ask before quitting: ${reason(error)}`)
+        this.#d.log(`could not ask before quitting: ${messageOf(error)}`)
         this.#answer = true
         this.#d.quit()
       },

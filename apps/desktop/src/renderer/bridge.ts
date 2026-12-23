@@ -15,11 +15,12 @@ import { CLIENT_HEADER, KernelError, PAUSED_CODE, type ErrorCode } from '@picrea
 export async function answer(res: Response): Promise<unknown> {
   const body = (await res.json()) as unknown
   if (!res.ok) {
-    const { error, code } = (body ?? {}) as { error?: string; code?: ErrorCode | typeof PAUSED_CODE }
+    const { error, code, detail } = (body ?? {}) as { error?: string; code?: ErrorCode | typeof PAUSED_CODE; detail?: string }
     if (code === PAUSED_CODE) tell('paused')
     throw new KernelError(
       code === PAUSED_CODE ? 'unavailable' : (code ?? 'internal'),
       error ?? `PiCreation 出错，请重试（状态码 ${res.status}）`,
+      { detail },
     )
   }
   return body

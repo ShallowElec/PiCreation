@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostKeyInfo, MachineInfo, MachineInstallStep, MachineProbe, SshTarget } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
@@ -53,7 +54,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   const [probe, setProbe] = useState<MachineProbe | null>(null)
   const [added, setAdded] = useState<MachineInfo | null>(null)
   const [installing, setInstalling] = useState<InstallOptions | null>(null)
-  const [installError, setInstallError] = useState<string | null>(null)
+  const [installError, setInstallError] = useState<Worded | null>(null)
   const [steps, setSteps] = useState<InstallSteps>({})
   const reached = (s: Step) => ORDER.indexOf(step) >= ORDER.indexOf(s)
   // Leaving while the install runs asks first: it goes on in the kernel, but its progress and any failure show only here.
@@ -85,7 +86,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
         setStep('done')
         discard()
       },
-      (error: unknown) => setInstallError(act.reason(error)),
+      (error: unknown) => setInstallError(act.wordsOf(error)),
     )
   }
   return (
@@ -218,12 +219,12 @@ function Connect({
   onCancel(): void
   onTrusted(probe: MachineProbe): void
 }) {
-  const [parseError, setParseError] = useState<string | null>(null)
-  const [scanError, setScanError] = useState<string | null>(null)
+  const [parseError, setParseError] = useState<Worded | null>(null)
+  const [scanError, setScanError] = useState<Worded | null>(null)
   const [password, setPassword] = useState('')
   const [same, setSame] = useState(false)
   const [trusting, setTrusting] = useState(false)
-  const [trustError, setTrustError] = useState<string | null>(null)
+  const [trustError, setTrustError] = useState<Worded | null>(null)
   // Only the answer to the latest command counts: an earlier one may come back after it.
   const typed = useRef(0)
   // The machine whose host keys are shown or being read, so an edit that reaches the same one keeps them; and the latest
@@ -238,7 +239,7 @@ function Connect({
     setScanError(null)
     api.machineScan({ name: name.trim() || found.host, host: found.host, port: found.port, user: found.user }).then(
       (keys) => at === scanning.current && setScan(keys),
-      (error: unknown) => at === scanning.current && setScanError(act.reason(error)),
+      (error: unknown) => at === scanning.current && setScanError(act.wordsOf(error)),
     )
   }
 
@@ -274,7 +275,7 @@ function Connect({
       (error: unknown) => {
         if (at !== typed.current) return
         setTarget(null)
-        setParseError(act.reason(error))
+        setParseError(act.wordsOf(error))
         reach(null)
       },
     )
@@ -297,7 +298,7 @@ function Connect({
         setPassword('')
         return api.machineProbe(scan.draft)
       })
-      .then(onTrusted, (error: unknown) => setTrustError(act.reason(error)))
+      .then(onTrusted, (error: unknown) => setTrustError(act.wordsOf(error)))
       .finally(() => setTrusting(false))
   }
 
@@ -328,7 +329,7 @@ function Connect({
           />
         </span>
       </label>
-      <Problem text={parseError} />
+      <Problem why={parseError} />
       {target && (
         <span className="add-fields">
           <Field label="主机">{target.host}</Field>
@@ -360,7 +361,7 @@ function Connect({
             </span>
           ) : scanError ? (
             <div className="add-scan-failed">
-              <Problem text={scanError} />
+              <Problem why={scanError} />
               <button className="link" disabled={!open} onClick={() => scanKeys(target)}>
                 重试
               </button>
@@ -394,7 +395,7 @@ function Connect({
               指纹和服务商页面上的一致
             </label>
           )}
-          <Problem text={trustError} />
+          <Problem why={trustError} />
           <div className="add-actions">
             <button className="pill primary" disabled={!scan || !same || trusting} onClick={trust}>
               {trusting ? '正在连接…' : '信任并连接'}
@@ -492,7 +493,7 @@ function Survey({
   const [idle, setIdle] = useState(15)
   // On unless turned off: a rented machine added and then forgotten would otherwise go on billing.
   const [idleShutdown, setIdleShutdown] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const [checking, setChecking] = useState(false)
   const amount = typedAmount(rate)
   const options = installOptions({ dataDir, rate, cap, currency, idleMinutes: idle, idleShutdown })
@@ -502,7 +503,7 @@ function Survey({
     setError(null)
     api
       .machineProbe(draft)
-      .then(setProbe, (e: unknown) => setError(act.reason(e)))
+      .then(setProbe, (e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setChecking(false))
   }
 
@@ -581,7 +582,7 @@ function Survey({
         </label>
       )}
       <IdleShutdown on={idleShutdown} minutes={idle} disabled={!open} onSwitch={setIdleShutdown} onMinutes={setIdle} />
-      <Problem text={error} />
+      <Problem why={error} />
       {open && (
         <div className="add-actions">
           <button
@@ -617,7 +618,7 @@ function Install({
   steps: InstallSteps
   added: MachineInfo | null
   probe: MachineProbe | null
-  error: string | null
+  error: Worded | null
   onRetry(): void
   onBack(): void
   onDone(): void
@@ -698,7 +699,7 @@ function Install({
           </div>
         )
       })}
-      <Problem text={error} />
+      <Problem why={error} />
       {error && (
         <div className="add-actions">
           <button className="pill primary" onClick={onRetry}>

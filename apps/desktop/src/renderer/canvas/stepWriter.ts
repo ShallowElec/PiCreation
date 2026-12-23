@@ -1,5 +1,6 @@
 import type { Step } from '@picreation/kernel/shared/steps'
-import { reasonInWords } from '../actions/commands'
+import type { Worded } from '@picreation/kernel/shared/reason'
+import { wordsOf } from '../../shared/failure'
 import { randomId } from '../bridge'
 
 type Settings = Step['settings']
@@ -20,7 +21,7 @@ export interface Sending {
 /** A file painted for setting `key` that is not in the project, why, and what stores it again. */
 interface Lost {
   key: string
-  why: string
+  why: Worded
   again: () => Promise<unknown>
 }
 
@@ -40,7 +41,7 @@ export class StepWriter {
   /** Files being stored, each with the setting it is for. */
   readonly #files = new Map<Promise<unknown>, string>()
   #lost: Lost | undefined
-  #refused: string | undefined
+  #refused: Worded | undefined
   readonly #listeners = new Set<() => void>()
   readonly #sending: Sending
   readonly #put: Put
@@ -54,7 +55,7 @@ export class StepWriter {
   readonly patch = (): Settings => this.#patch
 
   /** Why something set here is not in the document, in words for the person; undefined while all of it is or goes there. */
-  readonly problem = (): string | undefined => this.#lost?.why ?? this.#refused
+  readonly problem = (): Worded | undefined => this.#lost?.why ?? this.#refused
 
   /** Whether something set here is not in the document, on its way there or not. */
   readonly holds = (): boolean => this.#patch !== NONE || this.#lost !== undefined || this.#files.size > 0
@@ -112,7 +113,7 @@ export class StepWriter {
     this.#tell()
     void file
       .catch((error: unknown) => {
-        this.#lost = { key, why: reasonInWords(error), again }
+        this.#lost = { key, why: wordsOf(error), again }
         this.#tell()
       })
       .finally(() => {
@@ -150,7 +151,7 @@ export class StepWriter {
         const left = Object.entries(this.#patch).filter(([key, value]) => !(key in settings) || settings[key] !== value)
         this.#keep(left.length ? Object.fromEntries(left) : NONE)
       } catch (error) {
-        this.#refused = reasonInWords(error)
+        this.#refused = wordsOf(error)
         this.#unsent = { ...settings, ...this.#unsent }
         this.#tell()
       }

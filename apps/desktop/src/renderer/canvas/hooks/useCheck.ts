@@ -14,7 +14,7 @@ import {
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
-import { reason } from '../../actions/commands'
+import { wordsOf } from '../../../shared/failure'
 import { api } from '../../bridge'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
@@ -79,8 +79,10 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
           const pick = picks[i]!
           const model = modelName(backend, library, { ...pick, refs: recipe.refs })
           if (s.status === 'fulfilled') return { pick, model, result: s.value }
-          const why = reason(s.reason)
-          return { pick, model, result: { ok: false, ...(/\p{Script=Han}/u.test(why) ? { reason: why } : {}) }, unavailable: true }
+          // Only the kernel's own words tell more than that it could not be asked, which its button says with what to do.
+          const said = s.reason instanceof Error && /\p{Script=Han}/u.test(s.reason.message)
+          const why = said ? { reason: wordsOf(s.reason).message } : {}
+          return { pick, model, result: { ok: false, ...why }, unavailable: true }
         })
         setResult({ key, checks })
       })

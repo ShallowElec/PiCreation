@@ -97,17 +97,20 @@ it.each([
   }
 })
 
-it('leaves the notice of a project that would not open for the page, after the shell asked what is under way', async () => {
+it.each([
+  ['is damaged', (last: string) => writeFile(join(last, 'project.json'), '{'), '项目文件已损坏，无法读取'],
+  ['has a folder in its place', (last: string) => mkdir(join(last, 'project.json')), '需要文件，不是文件夹'],
+])('leaves the notice of a project whose file %s for the page, after the shell asked what is under way', async (_, left, why) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const last = join(dir, 'damaged')
   await mkdir(last)
-  await writeFile(join(last, 'project.json'), '{')
+  await left(last)
   await mkdir(join(dir, 'data'))
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
     expect(await kernel.admin('work', [])).toEqual({ unsaved: null, runs: [], turns: 0, film: null, downloads: [] })
-    expect((await kernel.session()).notice).toContain('无法打开上次的项目「damaged」')
+    expect((await kernel.session()).notice).toBe(`无法打开上次的项目「damaged」：${why}`)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -154,14 +157,15 @@ describe('opening another project while the changes to the open one cannot be sa
     await kernel.dispatch('answerAsk', [ask!.id, action === 'accept' ? { action, values: {} } : { action }], page)
     return { ask, said: await opened, at: (await kernel.session()).project.dir }
   }
-  const CHECK = '检查项目文件夹是否可以写入'
+  /** Why a project cannot be saved that is `blocked`, in the table's words. */
+  const FOLDER = '需要文件，不是文件夹'
 
   it('is refused with nobody to ask, and goes on once they can be', async () => {
     await blocked()
     await write()
-    await expect(kernel.openProject(other)).rejects.toMatchObject({ code: 'unavailable', message: `更改还没有保存：${CHECK}` })
-    await expect(kernel.newProject()).rejects.toThrow(CHECK)
-    expect([(await kernel.session()).project, await kernel.admin('work', [])]).toMatchObject([project, { unsaved: CHECK }])
+    await expect(kernel.openProject(other)).rejects.toMatchObject({ code: 'unavailable', message: `更改还没有保存：${FOLDER}` })
+    await expect(kernel.newProject()).rejects.toThrow(FOLDER)
+    expect([(await kernel.session()).project, await kernel.admin('work', [])]).toMatchObject([project, { unsaved: FOLDER }])
     expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
     await rm(file(), { recursive: true })
     await kernel.openProject(other)
@@ -169,7 +173,7 @@ describe('opening another project while the changes to the open one cannot be sa
   })
 
   it.each<[string, () => Promise<void>, string]>([
-    ['its file cannot be written', blocked, CHECK],
+    ['its file cannot be written', blocked, FOLDER],
     ['its folder was deleted', () => rm(project.dir, { recursive: true }), '找不到文件夹「未命名项目」，可能已删除或磁盘已断开'],
     [
       'its disk does not answer',
@@ -178,7 +182,7 @@ describe('opening another project while the changes to the open one cannot be sa
         // A link to itself answers as a mount that dropped does.
         await symlink(project.dir, project.dir)
       },
-      CHECK,
+      '检查项目文件夹是否可以写入',
     ],
   ])('asks as %s, stays when one more try fails, and opens it once they are given up', async (_, spoil, why) => {
     await spoil()
@@ -209,7 +213,7 @@ describe('opening another project while the changes to the open one cannot be sa
     const { path } = await kernel.exportProject({ dir: other, folder: dir })
     await blocked()
     await write()
-    await expect(kernel.importProject({ path: path! })).rejects.toThrow(CHECK)
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow(FOLDER)
     expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
   })
 
@@ -600,7 +604,11 @@ it('logs what a plugin says, and says on the card what its run failed with, with
           vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
         onCatalog: () => () => {},
         check: async () => ({ ok: true }),
-        generate: async () => { throw new Error(${JSON.stringify(`cannot open ${dir}/a.png, token=abc`)}) },
+        generate: async (request) => {
+          if (request.prompt === 'lost')
+            return { outputs: [{ kind: 'image', file: request.dir + '/lost.png', mime: 'image/png', width: 64, height: 64 }], seed: 1 }
+          throw new Error(${JSON.stringify(`cannot open ${dir}/a.png, token=abc`)})
+        },
       })
     }`,
   )
@@ -612,15 +620,29 @@ it('logs what a plugin says, and says on the card what its run failed with, with
   })
   try {
     const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
-    const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
-    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
-    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
-    if (!outcome.ok) throw new Error(outcome.message)
-    await kernel.run([(outcome.result as { id: string }).id])
-    const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.state === 'failed'))
-    expect(runs).toMatchObject([{ message: 'cannot open a.png, token=••••' }])
+    for (const [name, prompt] of [
+      ['灯塔', 'a lighthouse'],
+      ['海雾', 'lost'],
+    ] as const) {
+      const recipe = { ...newPictureRecipe(defaultSettings([]), backend, prompt), count: 1 }
+      const params = { name, recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+      const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+      if (!outcome.ok) throw new Error(outcome.message)
+      await kernel.run([(outcome.result as { id: string }).id])
+    }
+    const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.filter((r) => r.state === 'failed').length === 2)
+    const gone = '找不到要用的文件或文件夹，它可能已被移走或删除'
+    expect(runs).toMatchObject([
+      { message: '操作未完成，请重试', detail: 'cannot open a.png, token=••••' },
+      { message: gone, detail: expect.stringContaining('ENOENT') },
+    ])
     const lines = (await kernel.logs()).entries.map((e) => e.message)
-    expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', '「灯塔」生成失败：cannot open a.png, token=••••']))
+    const failed = [
+      expect.stringContaining('（cannot open a.png, token=••••'),
+      '「灯塔」生成失败：操作未完成，请重试',
+      expect.stringMatching(`「海雾」生成失败：${gone}（ENOENT.*lost.png`),
+    ]
+    expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', ...failed]))
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

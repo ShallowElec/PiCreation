@@ -11,6 +11,7 @@ import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { inFull } from '../../shared/failure'
 import { api } from '../bridge'
 import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
@@ -591,7 +592,19 @@ it.each<[string, Error, unknown[]]>([
     new TypeError('Failed to fetch'),
     ['操作未完成，请重试', 8000, undefined, 'Failed to fetch'],
   ],
+  [
+    'the shell’s, over Electron, says its sentence, what the system said behind 详情',
+    new Error(
+      `Error invoking remote method 'shell:reveal': Error: ${inFull(new Error('无法打开文件夹', { cause: new Error('EACCES: /a') }))}`,
+    ),
+    ['无法打开文件夹', 8000, undefined, 'EACCES: /a'],
+  ],
   ['the kernel wrote in Chinese says it as it is', new Error('没有这个文件夹，请检查路径'), ['没有这个文件夹，请检查路径']],
+  [
+    'the kernel’s words beside the system’s says the first, the others behind 详情',
+    new KernelError('unavailable', '无法移动项目：这个位置只能读，不能写入', { detail: "EROFS: read-only file system, rename '/a'" }),
+    ['无法移动项目：这个位置只能读，不能写入', 8000, undefined, "EROFS: read-only file system, rename '/a'"],
+  ],
 ])('a failed call whose error is %s', (_, error, said) => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)

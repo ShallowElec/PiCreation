@@ -6,13 +6,13 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
-import { NO_ROOM } from './diskFloor'
 import { Downloads } from './downloads'
 import { createKernel, type Kernel } from './kernel'
 import { Ledger, type LedgerEntry } from './ledger'
 import { ModelLibrary } from './modelLibrary'
 import type { JobRequest, WorkerState } from './shared/calls/worker'
 import { IMAGE, type ImageParams } from './shared/image'
+import { NO_ROOM } from './shared/reason'
 import { gguf } from './testing'
 
 /**
@@ -121,7 +121,7 @@ it('tells a full disk once for all that could not be saved, and saves the projec
   disk.refuses = 'EIO'
   await vi.waitFor(async () => {
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(toast.mock.calls.slice(1)).toEqual([[expect.stringContaining('EIO')]])
+    expect(toast.mock.calls.slice(1)).toEqual([['项目保存失败：磁盘读写出错，请检查这块磁盘']])
   })
   await vi.advanceTimersByTimeAsync(30_000)
   disk.refuses = ''

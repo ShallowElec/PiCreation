@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
 import { accountOf, namedAccount, requireScope } from '../auth'
-import { belowFloor, DISK_FULL } from '../diskFloor'
+import { belowFloor } from '../diskFloor'
 import { NoFfmpeg } from '../film/ffmpeg'
 import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
 import { diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
@@ -19,6 +19,7 @@ import type { filmCalls } from '../shared/calls/film'
 import { filmId, readFilm, type FilmExport } from '../shared/film'
 import { followCut } from '../shared/followCut'
 import type { Offering } from '../shared/image'
+import { DISK_FULL, isFull, messageOf } from '../shared/reason'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
 import { audible, laidOut, pictureLength, playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { pathCutter } from '../withoutPaths'
@@ -145,9 +146,9 @@ export function filmRoutes(
     } catch (error) {
       if (signal?.aborted) throw error
       const why = error instanceof KernelError ? error.cause : error
-      if (why) warn(`a film's work failed: ${why instanceof Error ? why.message : String(why)}`)
+      if (why) warn(`a film's work failed: ${messageOf(why)}`)
       if (error instanceof KernelError) throw error
-      throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
+      throw isFull(error) ? diskFull() : new KernelError('unavailable', said, { cause: error })
     }
   }
   /** Starts `work` as `s`'s film job, once `turn` has come if it waits for one. */
