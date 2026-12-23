@@ -580,8 +580,8 @@ it('looks at what a tool made once its run ends, and the tool pressed again work
     store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: [step], ...more } } } } })
   }
   vi.spyOn(api, 'execute').mockImplementation((sent) => {
-    const { step, by, set } = sent.args as { step: Step; by: string; set?: string }
-    change(set === undefined ? { ...step, on: true } : { ...step, draft: by })
+    const { step, set } = sent.args as { step: Step; set?: string }
+    change(set === undefined ? { ...step, on: true } : { ...step, draft: 'owner' })
     return Promise.resolve({ ok: true, rev: 0, result: null })
   })
   vi.spyOn(api, 'runSteps').mockImplementation((_, step) => {

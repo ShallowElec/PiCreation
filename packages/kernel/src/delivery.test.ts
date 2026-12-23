@@ -660,7 +660,7 @@ describe('recipe files', () => {
       settings: { factor: 2, strength: 0.3, seed: null },
     }
     await kernel.execute({ command: 'image.setSteps', args: { id: b, steps: [painted, upscale] } })
-    await kernel.execute({ command: 'image.putStep', args: { id: b, by: 'owner', after: 's1', step: { ...upscale, id: 'd' } } })
+    await kernel.execute({ command: 'image.putStep', args: { id: b, after: 's1', step: { ...upscale, id: 'd' } } })
     const before = (await kernel.session()).document
     const file = recipeFile(before, [a, b], [{ id: 'moss-image', name: 'MOSS Image' }], maskOnly)
     const plan = importRecipes(JSON.stringify(file), { x: 5000, y: 5000 })

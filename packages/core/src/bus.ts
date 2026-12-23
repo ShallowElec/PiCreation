@@ -291,7 +291,7 @@ export class CommandBus {
     let result: unknown
     try {
       // A copy, so the caller keeps no handle on what ends up in the document.
-      result = command.run(tx, jsonCopy(parsed.data))
+      result = command.run(tx, jsonCopy(parsed.data), invocation)
     } catch (error) {
       if (error instanceof CommandError) return this.#fail('failed', error.message)
       throw error

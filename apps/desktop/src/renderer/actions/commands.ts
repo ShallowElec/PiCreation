@@ -428,7 +428,7 @@ export async function setSteps(store: Store, id: string, steps: Step[], visit?: 
  * Puts what the tool in the hand of person `by` is set to into picture `id`, as their draft or, on, as the step it
  * becomes (`image.putStep`). `set` names the setting that changed, `visit` as in `send`.
  */
-export const putStep = (id: string, args: Tool & { by: string; set?: string }, visit?: string) =>
+export const putStep = (id: string, args: Tool & { set?: string }, visit?: string) =>
   send('image.putStep', { id, ...args }, undefined, undefined, undefined, visit)
 
 /** Changes `settings` of step `step` of picture `id`, of the settings' `version`, and keeps the rest; `visit` as in `send`. */

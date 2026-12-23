@@ -1,7 +1,8 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
-import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Transaction } from '@picreation/core'
+import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Sender, type Transaction } from '@picreation/core'
 import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { OWNER } from './shared/calls/worker'
 import { filmName, filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
@@ -136,11 +137,13 @@ const setSteps = (kindOf: StepKindOf) =>
     },
   })
 
+/** Whose drafts a sender's are: on a server those of the person it is for, an agent's and a plugin's too; elsewhere the owner's. */
+const personOf = ({ account }: Sender): string => account ?? OWNER.id
+
 /**
- * Puts in what the tool in the hand of `by`, a person's account, is set to, after step `after` or before the first: off,
- * it is kept as their draft (`Step.draft`); on, it is the step the draft becomes as it runs. Either takes the place of
- * the draft they had, and nobody else's. The undo step is named for the setting `set` a draft got, or for the tool that
- * runs.
+ * Puts in what the tool in the sender's hand is set to, after step `after` or before the first: off, it is kept as their
+ * draft (`Step.draft`); on, it is the step the draft becomes as it runs. Either takes the place of the draft they had,
+ * and nobody else's. The undo step is named for the setting `set` a draft got, or for the tool that runs.
  */
 const putStep = (kindOf: StepKindOf) =>
   defineCommand({
@@ -149,8 +152,9 @@ const putStep = (kindOf: StepKindOf) =>
     label: ({ step, set }) =>
       step.on ? (kindOf(step.kind)?.name ?? '添加步骤') : settingsLabel(kindOf, step.kind, set === undefined ? [] : [set]),
     effect: 'edit',
-    args: z.strictObject({ id: z.string(), by: z.string().min(1), ...toolSchema.shape, set: z.string().optional() }),
-    run(tx, { id, by, after, step: { draft: _draft, ...step } }) {
+    args: z.strictObject({ id: z.string(), ...toolSchema.shape, set: z.string().optional() }),
+    run(tx, { id, after, step: { draft: _draft, ...step } }, sender) {
+      const by = personOf(sender)
       const node = tx.node(id)
       const p = readImage(node)
       if (!p) throw new CommandError('this node is not a picture')
@@ -165,7 +169,7 @@ const putStep = (kindOf: StepKindOf) =>
 /**
  * Changes some settings of one edit step and keeps the rest, and every other step, as the kernel's document has them, as
  * `image.setRecipe` does a recipe's. `version` is the one `settings` are of: for a step saved at an older one, which its
- * plugin brings up to date, they are all it has.
+ * plugin brings up to date, they are all it has. Another person's draft is no step to the sender.
  */
 const setStep = (kindOf: StepKindOf) =>
   defineCommand({
@@ -180,10 +184,11 @@ const setStep = (kindOf: StepKindOf) =>
       version: z.int().min(1),
       settings: z.record(z.string(), z.json()),
     }),
-    run(tx, { id, step, version, settings }) {
+    run(tx, { id, step, version, settings }, sender) {
       const node = tx.node(id)
       const p = readImage(node)
-      if (!p?.steps.some((s) => s.id === step)) throw new CommandError(`this picture has no step ${step}`)
+      if (!p?.steps.some((s) => s.id === step && (s.draft === undefined || s.draft === personOf(sender))))
+        throw new CommandError(`this picture has no step ${step}`)
       const steps = p.steps.map((s) =>
         s.id === step ? { ...s, version, settings: s.version === version ? { ...s.settings, ...settings } : settings } : s,
       )

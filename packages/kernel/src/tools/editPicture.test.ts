@@ -227,7 +227,7 @@ describe('edit_picture', () => {
     const { call, callTool, picture } = await setup()
     const draft = { id: 'd', on: false, kind: 'acme.steps:inpaint', version: 1, settings: { mask: null, prompt: '海鸥' } }
     await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
-    session.execute({ command: 'image.putStep', args: { id: 'id1', by: 'owner', after: 'step-1', step: draft } }, undefined)
+    session.execute({ command: 'image.putStep', args: { id: 'id1', after: 'step-1', step: draft } }, undefined)
     await callTool('look', {})
     const listed = await call({ picture: 'p1', add: [{ step: 'acme.steps:cutout' }] })
     const changed = await callTool('edit_steps', { item: 'p1', ops: [{ remove: 2 }] })

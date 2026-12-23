@@ -177,7 +177,6 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           : await act.putStep(
               id,
               {
-                by: who,
                 after,
                 step: {
                   id: step,
@@ -281,7 +280,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         if (made && page.c && fieldBlocker(page.c.data, made.settings)) return
         if (made) {
           const { documentId } = store.state
-          const outcome = await act.putStep(page.node, { by: who, after: page.step, step: made })
+          const outcome = await act.putStep(page.node, { after: page.step, step: made })
           if (!outcome.ok) return
           if (!(await store.received(documentId, outcome.rev))) {
             if (store.state.documentId === documentId) throw new Error('连接已断开，还没有开始')

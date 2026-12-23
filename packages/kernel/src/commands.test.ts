@@ -343,7 +343,9 @@ describe('a picture’s edit steps', () => {
         throw error
       },
     })
-    const run = (command: string, args: object) => bus.execute({ command: `image.${command}`, args: { id: 'p', ...args }, actor: 'user' })
+    /** Sends `command` for the person `account`, or with none for the owner of a computer of their own. */
+    const run = (command: string, args: object, account?: string) =>
+      bus.execute({ command: `image.${command}`, args: { id: 'p', ...args }, actor: 'user', ...(account && { account }) })
     /** Each step by its id, a draft with whose it is: `m`, `d:ann`. */
     const order = () => readImage(bus.document.nodes['p'])!.steps.map((s) => (s.draft === undefined ? s.id : `${s.id}:${s.draft}`))
     return { bus, run, order }
@@ -365,18 +367,18 @@ describe('a picture’s edit steps', () => {
 
   it('hold one draft for each person, which their next tool’s takes the place of, while another person’s stays', () => {
     const { run, order } = withSteps([mask, other])
-    run('putStep', { by: 'ann', after: 'm', step: { ...mask, id: 'd', on: false } })
-    run('putStep', { by: 'bo', after: 'm', step: { ...mask, id: 'e', on: false } })
-    run('putStep', { by: 'ann', after: 'o', step: { ...other, id: 'f', on: false } })
+    run('putStep', { after: 'm', step: { ...mask, id: 'd', on: false } }, 'ann')
+    run('putStep', { after: 'm', step: { ...mask, id: 'e', on: false } }, 'bo')
+    run('putStep', { after: 'o', step: { ...other, id: 'f', on: false } }, 'ann')
     expect(order()).toEqual(['m', 'e:bo', 'o', 'f:ann'])
   })
 
   it('take a draft in as a step, others’ drafts staying where they are, and one undo makes it the draft it was', () => {
     const { bus, run, order } = withSteps([mask, other])
-    run('putStep', { by: 'ann', after: 'm', step: { ...mask, id: 'd', on: false }, set: 'mask' })
-    run('putStep', { by: 'bo', after: 'm', step: { ...mask, id: 'e', on: false }, set: 'strength' })
+    run('putStep', { after: 'm', step: { ...mask, id: 'd', on: false }, set: 'mask' }, 'ann')
+    run('putStep', { after: 'm', step: { ...mask, id: 'e', on: false }, set: 'strength' }, 'bo')
     const labels = [bus.undoLabel]
-    run('putStep', { by: 'ann', after: 'm', step: { ...mask, id: 'd' } })
+    run('putStep', { after: 'm', step: { ...mask, id: 'd' } }, 'ann')
     labels.push(bus.undoLabel)
     expect({ order: order(), labels }).toEqual({ order: ['m', 'e:bo', 'd', 'o'], labels: ['修改重绘幅度', '局部重绘'] })
     bus.undo({ actor: 'user' })
@@ -403,7 +405,7 @@ describe('a picture’s edit steps', () => {
   })
 
   it.each([
-    ['put after', 'putStep', { by: 'ann', after: 'gone', step: { ...mask, id: 'd' } }],
+    ['put after', 'putStep', { after: 'gone', step: { ...mask, id: 'd' } }],
     ['changed', 'setStep', { step: 'gone', version: 1, settings: {} }],
   ])('refuse a step %s one that is gone', (_, command, args) => {
     const { run, order } = withSteps([mask])
