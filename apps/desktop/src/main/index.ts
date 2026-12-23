@@ -139,10 +139,9 @@ const updates = new Updates(
     ask: () => quitQuestion.ask(),
     stop: () => {
       hideWindows()
-      // The updated app may start before this one has ended.
-      app.releaseSingleInstanceLock()
       return localKernel.stop()
     },
+    makeWay: () => app.releaseSingleInstanceLock(),
     reopen: () => {
       app.requestSingleInstanceLock()
       void openWindow(null).catch(cannotStart)
@@ -717,6 +716,7 @@ const sayStarting = startingNotice(askAlone, () => void openLogs(), starting.sig
 
 // Someone started the app again. One without a window, as on macOS, opens one.
 app.on('second-instance', () => {
+  if (updates.installing) return
   const { window } = theWindow
   if (window?.isMinimized()) window.restore()
   if (window) window.focus()
