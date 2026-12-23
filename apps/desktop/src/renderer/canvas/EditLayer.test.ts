@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { Store, type State } from '../store'
+import { noteSending, Store, type State } from '../store'
 import * as toasts from '../toast'
 import {
   applyStep,
@@ -1023,35 +1023,39 @@ const presses: [string, boolean, (store: Store) => Promise<unknown>][] = [
   ['重试', false, (store) => act.retrySteps(store, stopped)],
   ['生成 or 全部更新', false, (store) => act.run(store, ['p'])],
   ['重新生成', false, (store) => act.runAnew(store, 'p')],
+  ['生成 with models to compare', false, (store) => act.runWithModels(store, 'p', [])],
   ['重试 · US$0.04', true, (store) => act.retrySteps(store, { ...stopped, retry: onFal })],
   ['改用 fal · US$0.04', true, (store) => act.runSteps(store, 'p', 'a', { offer: offerOf(onFal, 'a') })],
 ]
 /** The buttons that make the picture first, whose price is of the steps on the picture to come. */
-const makes = ['生成 or 全部更新', '重新生成']
+const makes = ['生成 or 全部更新', '重新生成', '生成 with models to compare']
 /**
  * What the page showed of the step before the press, for how many pictures: on the picture it has, `before` a change of
- * its settings, and on the one to come at another size, once that was checked. What it costs by the press is not asked
- * again: the kernel holds the run to what is carried.
+ * its settings, and on the one to come at another size, once that was checked; and in the `meanwhile` of the press, as
+ * it waits for a change of theirs to be saved. What it costs by the press is not asked again: the kernel holds the run
+ * to what is carried.
  */
-const moments: [string, { shown: number | null; before?: true; toCome?: number }][] = [
+const moments: [string, { shown: number | null; before?: true; toCome?: number; meanwhile?: number }][] = [
   ['only its own price where nothing was shown', { shown: null }],
   ['the price shown', { shown: 1 }],
   ['the price shown, though 数量 was raised just before the press', { shown: 1, before: true }],
   ['the price its button said, with the picture to come larger', { shown: 1, toCome: 4 }],
+  ['the price shown at the press, though a higher one comes in as it waits', { shown: 1, meanwhile: 4 }],
 ]
 it.each(
   presses.flatMap(([button, offers, press]) =>
-    moments.map(([says, { shown, before, toCome }]) => ({
+    moments.map(([says, { shown, before, toCome, meanwhile }]) => ({
       button,
       says,
       shown,
       before,
       toCome,
+      meanwhile,
       press,
       carries: offers ? 1 : ((makes.includes(button) ? toCome : undefined) ?? shown),
     })),
   ),
-)('$button carries $says', async ({ shown, before, toCome, press, carries }) => {
+)('$button carries $says', async ({ shown, before, toCome, meanwhile, press, carries }) => {
   const params = { ...picture('m'), results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }], steps: [xStep('a')], outputs: {} }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
   const session = {
@@ -1069,12 +1073,47 @@ it.each(
   if (toCome) noteStepChecks(entries, 'p', key, [atFal(toCome)], true)
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
-  await press(store)
+  // The pictures of other models, made beside it once it runs, are not added.
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'declined', rev: 0 } as never)
+  const saving = Promise.withResolvers<void>()
+  if (meanwhile) void noteSending(saving.promise)
+  const pressed = press(store)
+  if (meanwhile) noteStepChecks(entries, 'p', key, [atFal(meanwhile)])
+  saving.resolve()
+  await pressed
   const sent = [
     ...run.mock.calls.map(([, options]) => options?.shown?.['p']),
     ...runSteps.mock.calls.map(([, , options]) => options?.shown),
   ]
   expect(sent).toEqual([carries === null ? undefined : { a: { places: { 'instruct-edit': fal }, cost: [usd(0.04 * carries)] } }])
+})
+
+it('运行到这一步 carries the price shown at the press, though a higher one comes in while the setting just changed is saved', async () => {
+  const saving = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
+  vi.spyOn(api, 'execute').mockReturnValue(saving.promise)
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const page = await timeline([atFal(1)], [], 'a', { crop: { type: 'crop', title: '裁剪' } })
+  await page.click('16:9')
+  await page.click('运行到这一步')
+  const { doc, contributions } = page.store.state
+  noteStepChecks(contributions.entries, 'p', stepChecksKey(readImage(doc.nodes['p'])!, page.store.state), [atFal(4)])
+  saving.resolve({ ok: true, rev: 0, result: null })
+  await page.settle()
+  expect(runSteps.mock.calls).toEqual([['p', 'a', { shown: { a: { places: { 'instruct-edit': fal }, cost: [usd(0.04)] } } }]])
+})
+
+it('Enter on a step that was up to date until its setting changed carries the price its panel shows', async () => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const { store } = await timeline([atFal(1)], [], 'a', {}, true)
+  const saving = Promise.withResolvers<void>()
+  void noteSending(saving.promise)
+  const pressed = applyStep(store, 'p', 'a')
+  const p = store.state.doc.nodes['p']!
+  const steps = [{ ...xStep('a'), settings: { instruction: '加一艘船' } }]
+  store.set({ doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...(p.params as object), steps } } } } as State['doc'] })
+  saving.resolve()
+  await pressed
+  expect(runSteps.mock.calls).toEqual([['p', 'a', { shown: { a: { places: { 'instruct-edit': fal }, cost: [usd(0.04)] } } }]])
 })
 
 it.each([

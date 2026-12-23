@@ -855,6 +855,31 @@ it('重新生成 with a fixed seed agrees to pay only for the edit steps its but
   expect({ said: page.text().includes('US$0.08'), agreed }).toEqual({ said: true, agreed: [{ s2: { places: shown, cost: [cost] } }] })
 })
 
+it('Enter in the prompt agrees to the price its run button said, not to a higher one that comes in while the words are saved', async () => {
+  vi.useFakeTimers()
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  const paid = (amount: number) => [{ id: 's1', costs: [usd(amount)], shown: { 'instruct-edit': fal } }]
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+  const checked = vi.spyOn(api, 'checkSteps').mockResolvedValue(paid(0.04))
+  const saving = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
+  vi.spyOn(api, 'execute').mockReturnValue(saving.promise)
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const store = caughtUp(storeWith(picture({ results: [], steps: [step('s1')] })))
+  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.type('描述你想要的画面，回车生成', '江上的渡轮')
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  checked.mockResolvedValue(paid(0.16))
+  const models = store.state.backend.models.map((m) => ({ ...m, prices: [{ ...usd(1), tier: '', per: 'hour' as const }] }))
+  await page.settle(() => store.set({ backend: { ...store.state.backend, models } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const said = page.text().includes('US$0.20')
+  await page.settle(() => saving.resolve({ ok: true, rev: 1, result: null }))
+  const agreed = started.mock.calls.map(([, options]) => options?.shown?.['n1']?.['s1']?.cost)
+  expect({ said, agreed }).toEqual({ said: true, agreed: [[usd(0.04)]] })
+})
+
 it('a card’s run button agrees to no price of an edit step after one that cannot run, though that one is turned off before the press', async () => {
   vi.useFakeTimers()
   const cost = { amount: 0.04, currency: 'USD' }

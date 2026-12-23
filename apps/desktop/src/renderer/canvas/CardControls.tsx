@@ -653,7 +653,10 @@ export function PromptField({
         placeholder="描述你想要的画面，回车生成"
         onCommit={(prompt) => void commit(prompt)}
         onDraft={change}
-        onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
+        onSubmit={(prompt) => {
+          const change = act.setRecipe(store, id, { prompt })
+          if (run) void act.afterChange(store, id, change, run)
+        }}
         onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
       {/* A textarea cannot end a line with an ellipsis, so the line at rest is drawn over it; a click goes through. */}

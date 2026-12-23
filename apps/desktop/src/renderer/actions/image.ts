@@ -372,35 +372,68 @@ export interface ModelPick {
 }
 
 /**
- * Where the page last showed picture `id`'s edit steps go and what each costs, for a run of them to carry, so that it
- * costs no more than the person saw: of the steps the button's sum counts (`dueChecks`), as one after a step that cannot
- * run is not in it; with `anew`, for a run that makes the picture first, as that run's button said it; for the `offer`
- * they pressed, as that says. Its settings may have changed since, the words typed last coming in as
- * they press, say: the run checks the steps as they are then, and stops before one that costs more, naming its price.
+ * Where the page shows picture `id`'s edit steps go and what each costs, for a run of them to carry, so that it costs no
+ * more than the person saw: of the steps the button's sum counts (`dueChecks`), as one after a step that cannot run is
+ * not in it; with `anew`, for a run that makes the picture first, as that run's button says it; for the `offer` they
+ * pressed, as that says. Step `open` is counted though it is current, as its panel says its price. Read at the press,
+ * before anything is waited for, as a check that answers later was not seen. Its settings may change by the run, the
+ * words typed last coming in as they press, say: it checks the steps as they are then, and stops before one that costs
+ * more, naming its price.
  */
-export async function shownSteps(
+export function shownSteps(
   store: Store,
   id: string,
-  { offer, anew }: { offer?: StepsOffer; anew?: true } = {},
-): Promise<ShownPlaces> {
-  await store.settled()
+  { offer, anew, open }: { offer?: StepsOffer; anew?: true; open?: string } = {},
+): ShownPlaces {
   const { doc, contributions } = store.state
   const p = readImage(doc.nodes[id])
   const links = anew ? remadeLinks(doc, id) : p ? stepChain(p) : []
+  const counted = links.map((l) => (l.step.id === open ? { ...l, fresh: false } : l))
   const last = lastStepChecks(contributions.entries, id, anew)
-  return { ...placesOf(last ? dueChecks(links, last.checks) : []), ...offer?.places }
+  return { ...placesOf(last ? dueChecks(counted, last.checks) : []), ...offer?.places }
+}
+
+/** Those of pictures `ids` that have edit steps. */
+const stepped = (store: Store, ids: string[]) => ids.filter((id) => readImage(store.state.doc.nodes[id])?.steps.length)
+
+/** What the page showed as the person pressed, while a press that waited for their own change goes on (`afterChange`). */
+let atPress: Record<string, ShownPlaces> | undefined
+
+/** What the page shows of the edit steps that a run making pictures `ids` comes to after each (`shownSteps`). */
+const shownRun = (store: Store, ids: string[]): Record<string, ShownPlaces> =>
+  atPress ??
+  Object.fromEntries(
+    stepped(store, ids).flatMap((id) => {
+      const steps = shownSteps(store, id, { anew: true })
+      return Object.keys(steps).length ? [[id, steps]] : []
+    }),
+  )
+
+/**
+ * Calls `press`, which makes picture `id`, once `change` is in, as Enter in the prompt sends the words first. What it
+ * starts carries what the page shows now, not a price that comes in meanwhile.
+ */
+export async function afterChange(store: Store, id: string, change: Promise<unknown>, press: () => void): Promise<void> {
+  const shown = shownRun(store, [id])
+  await change
+  atPress = shown
+  try {
+    press()
+  } finally {
+    atPress = undefined
+  }
 }
 
 /**
- * Starts the given pictures, with `options` as the kernel's `run` takes them, and what the page showed of their edit
- * steps, which run after them; null, said in a toast, when the kernel did not take them.
+ * Starts the given pictures, with `options` as the kernel's `run` takes them, and what the page shows of their edit
+ * steps, which run after them, unless `shown` says what it did at the press; null, said in a toast, when the kernel did
+ * not take them.
  */
 export async function started(store: Store, ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> {
-  const stepped = ids.filter((id) => readImage(store.state.doc.nodes[id])?.steps.length)
+  const { shown = shownRun(store, ids), ...how } = options ?? {}
   try {
-    const shown = await Promise.all(stepped.map(async (id) => [id, await shownSteps(store, id, { anew: true })] as const))
-    const places = shown.filter(([, steps]) => Object.keys(steps).length)
-    return await api.run(ids, places.length ? { ...options, shown: Object.fromEntries(places) } : options)
+    if (stepped(store, ids).length) await store.settled()
+    return await api.run(ids, Object.keys(shown).length ? { ...how, shown } : options && how)
   } catch (error) {
     failed(error)
     return null
@@ -430,8 +463,9 @@ export async function runSteps(
   until?: string,
   { free, shown, offer }: { free?: true; shown?: ShownPlaces; offer?: StepsOffer } = {},
 ): Promise<void> {
+  const places = free ? {} : (shown ?? shownSteps(store, id, offer && { offer }))
   try {
-    const places = free ? {} : (shown ?? (await shownSteps(store, id, offer && { offer })))
+    if (!free) await store.settled()
     const options = { ...(free && { free }), ...(Object.keys(places).length && { shown: places }) }
     if (Object.keys(options).length) await api.runSteps(id, until ?? null, options)
     else await (until === undefined ? api.runSteps(id) : api.runSteps(id, until))
@@ -518,6 +552,7 @@ export async function applyFix(id: string, index: number): Promise<void> {
  * first, or none when the user declined past the budget or a run could not be started.
  */
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
+  const shown = shownRun(store, [id])
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
   await store.caughtUp()
   const node = store.state.doc.nodes[id]
@@ -558,7 +593,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
     }
     return { key: `beside-${i}`, type: IMAGE, position, params }
   })
-  const first = await started(store, [id], { planned })
+  const first = await started(store, [id], { planned, shown })
   if (!first) return []
   const edges = nodes.flatMap(({ key }) => sameInputs(store.state.doc, id, key))
   const outcome = await send('canvas.paste', { nodes, edges })

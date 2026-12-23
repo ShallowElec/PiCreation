@@ -22,6 +22,7 @@ import {
   sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import {
   chain,
   failedStep,
@@ -780,12 +781,12 @@ const runTipOf = (run: { blocked?: { tip: string } | undefined; costs?: Cost[] }
 /**
  * Runs picture `id`'s steps up to step `step`, as 运行到这一步 does, once the page's own changes are in, as the last of
  * them may be what the steps lacked. Steps not checked as they are now, or that could not run then, are checked first,
- * which shows the person nothing: the run carries what they saw before it (`shownSteps`). Answers why the steps still
- * cannot run, if so. Nothing while the step is current or off, or a run is under way.
+ * which shows the person nothing: the run carries what they saw as they pressed (`shown`, from `shownSteps`). Answers why
+ * the steps still cannot run, if so. Nothing while the step is current or off, or a run is under way.
  */
-async function runUpTo(store: Store, id: string, step: string): Promise<{ tip: string } | undefined> {
+async function runUpTo(store: Store, id: string, step: string, shown: ShownPlaces): Promise<{ tip: string } | undefined> {
   if (!holds(store.state, 'run')) return undefined
-  const shown = await act.shownSteps(store, id)
+  await store.settled()
   const p = readImage(store.state.doc.nodes[id])
   if (!p) return undefined
   const key = stepChecksKey(p, store.state)
@@ -799,7 +800,7 @@ async function runUpTo(store: Store, id: string, step: string): Promise<{ tip: s
 
 /** Runs picture `id`'s steps up to step `step`, as Enter in the edit view asks; when they cannot run, it says why. */
 export async function applyStep(store: Store, id: string, step: string): Promise<void> {
-  const blocked = await runUpTo(store, id, step)
+  const blocked = await runUpTo(store, id, step, act.shownSteps(store, id, { open: step }))
   if (blocked) toast(blocked.tip)
 }
 
@@ -1343,7 +1344,10 @@ function StepPanel({
   const blocker = check?.blocker ?? problem
   /** The change last sent from here, such as the text of a field a press on a run button took the focus from. */
   const sending = useRef<Promise<void>>(Promise.resolve())
-  const runTill = (last: string) => void sending.current.then(() => runUpTo(store, id, last)).catch(act.failed)
+  const runTill = (last: string) => {
+    const shown = act.shownSteps(store, id, { open: step.id })
+    void sending.current.then(() => runUpTo(store, id, last, shown)).catch(act.failed)
+  }
   // The model field's chooser names the model the step runs on, so the facts do not name it again.
   const chooser = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'model')
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
