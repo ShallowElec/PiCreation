@@ -7,6 +7,7 @@ import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import type { Point } from '../canvas/camera'
 import { holds, useStore, type Store } from '../store'
+import { register } from '../unsaved'
 import { applyShots } from './apply'
 import { emptyShot, type Shot } from './plan'
 
@@ -19,6 +20,7 @@ export function newShot(fields: Partial<Shot> = {}): StoryShot {
 type DraftState = {
   plan: StoryDraft
   status: 'saved' | 'saving' | 'error' | 'conflict'
+  /** Why it could not be saved, empty when there is no telling. */
   error: string
 }
 
@@ -133,7 +135,7 @@ class Writer {
     this.publish({ ...this.state, status: 'saving', error: '' })
     for (;;) {
       const { plan } = this.state
-      if (!this.store.state.online) return this.fail('未连接，请重试')
+      if (!this.store.state.online) return this.fail('未连接')
       // Taking a shot out writes its cards too, and one written since the script was is no other script.
       if (this.seesOwn()) this.base = this.store.state.rev
       const result = await send('film.save', { put: [{ id: this.id, params: plan }], remove: [] }, undefined, this.base, this.documentId)
@@ -145,9 +147,9 @@ class Writer {
       const { rev, doc } = this.store.state
       if (!result.ok) {
         if (result.rev >= 0 && result.rev <= rev && equal(doc.nodes[this.id]?.params, plan)) this.base = result.rev
-        return this.fail('保存失败，请重试')
+        return this.fail('')
       }
-      if (!(await this.store.received(this.documentId, result.rev))) return this.fail('未连接，请重试')
+      if (!(await this.store.received(this.documentId, result.rev))) return this.fail('未连接')
       this.record = this.store.state.doc.nodes[this.id]
       if (!equal(this.record?.params, plan)) return this.fail('剧本已在其他窗口修改', 'conflict')
       this.base = result.rev
@@ -182,6 +184,8 @@ export function useStory(store: Store) {
   // An undo can open another episode, or take this one away: what was typed here stays on screen until it is saved.
   if (writer.episode !== open && writer.settled) setWriter(new Writer(store, open))
   const film = useMemo(() => openFilm(stored, { ...opened, episode: writer.episode }), [stored, opened, writer])
+  const failed = state.status === 'error' ? state.error : undefined
+  useEffect(() => register({ name: '剧本', save: writer.flush, failed }), [writer, failed])
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (writer.settled) return

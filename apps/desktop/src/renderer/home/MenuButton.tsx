@@ -2,13 +2,14 @@ import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { place, Popover } from '../popover'
 
-/** A button of the project page that opens a menu under it, their right edges in line. */
+/** A button that opens a menu under it, their right edges in line, or their left ones with `align`. */
 export function MenuButton({
   look,
   label,
   menuClass,
   role,
   disabled,
+  align = 'right',
   menu,
   children,
 }: {
@@ -18,6 +19,7 @@ export function MenuButton({
   menuClass: string
   role?: string
   disabled?: boolean
+  align?: 'left' | 'right'
   menu(close: () => void, button: HTMLElement | null): ReactNode
   children: ReactNode
 }) {
@@ -45,8 +47,8 @@ export function MenuButton({
           close={close}
           className={menuClass}
           role={role}
-          where={({ top, bottom, right }, size, screen) =>
-            place({ top, bottom, right, left: right - size.width }, size, screen, 'below', 'start', 6)
+          where={({ top, bottom, left, right }, size, screen) =>
+            place({ top, bottom, right, left: align === 'left' ? left : right - size.width }, size, screen, 'below', 'start', 6)
           }
         >
           {menu(close, root.current)}

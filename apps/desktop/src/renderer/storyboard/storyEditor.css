@@ -4,20 +4,12 @@
 
 .story-workspace {
   position: fixed;
-  inset: 0;
+  inset: 48px 0 0;
   display: flex;
   flex-direction: column;
   background: var(--sr-void);
   color: var(--sr-t1);
   user-select: text;
-}
-
-.story-workspace .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
 }
 
 .story-workspace .mono {
@@ -33,45 +25,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* ---- 48px Project Workspace Topbar ---- */
-
-.story-topbar {
-  flex: none;
-  height: 48px;
-  display: grid;
-  grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr);
-  align-items: center;
-  gap: 12px;
-  padding: 0 clamp(14px, 2vw, 28px);
-  background: var(--sr-s0);
-  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.07);
-}
-
-.story-topbar-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.story-project-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--sr-t1);
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.story-topbar-right {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
 }
 
 /* ---- Inline Banners (Save Error / Conflict / Confirmation) ---- */
@@ -169,8 +122,7 @@
 }
 
 .story-btn.quiet:hover:not(:disabled),
-.story-btn.quiet.active,
-.story-btn.active {
+.story-btn.quiet.active {
   background: var(--sr-s2);
   color: var(--sr-t1);
 }
@@ -253,9 +205,9 @@
 
 .story-content {
   flex: 1;
+  position: relative;
   min-height: 0;
   display: flex;
-  flex-direction: column;
 }
 
 .story-content[inert] {
@@ -265,6 +217,7 @@
 
 .story-main {
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -279,7 +232,8 @@
   box-sizing: border-box;
   width: min(1760px, 100%);
   margin: 0 auto;
-  padding: clamp(20px, 2.8vh, 42px) clamp(24px, 4vw, 72px) 84px;
+  /* It starts right of ✦, so nothing scrolls under it. */
+  padding: clamp(20px, 2.8vh, 42px) clamp(24px, 4vw, 72px) 84px clamp(64px, 4vw, 72px);
 }
 
 .script-container.single {
@@ -644,7 +598,7 @@
 .board-shell {
   box-sizing: border-box;
   width: 100%;
-  padding: clamp(16px, 2vw, 28px) clamp(24px, 3.8vw, 68px) 72px;
+  padding: clamp(16px, 2vw, 28px) clamp(24px, 3.8vw, 68px) 72px clamp(64px, 3.8vw, 68px);
 }
 
 .board-top {
@@ -681,7 +635,7 @@
   flex-wrap: wrap;
 }
 
-.board-heading h1 {
+.board-heading h2 {
   margin: 0;
   font-size: clamp(20px, 1.5vw, 25px);
   font-weight: 600;
@@ -949,6 +903,14 @@
   font: inherit;
   font-size: clamp(15.5px, 1.05vw, 19px);
   line-height: 1.62;
+}
+
+/* The words stand beside their picture here, in a column the panel narrows: all of them show, up to eight lines. */
+.board-row .shot-text-input {
+  field-sizing: content;
+  min-height: 2lh;
+  max-height: 8lh;
+  resize: none;
 }
 
 .shot-text-input:focus {
@@ -1221,45 +1183,7 @@
   gap: 4px;
 }
 
-/* ---- Non-Reflowing Right Detail Panel ---- */
-
-.board-detail-panel {
-  width: 320px;
-  flex: none;
-  height: 100%;
-  background: var(--sr-s0);
-  border-left: 1px solid oklch(0.975 0.014 85 / 0.08);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.board-detail-head {
-  padding: 12px 14px;
-  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.board-detail-head h3 {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.board-detail-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 14px 14px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
+/* ---- A shot's details, in the page's side panel ---- */
 
 .detail-grid-2 {
   display: grid;
@@ -1411,55 +1335,59 @@
   border-top: 1px solid oklch(0.975 0.014 85 / 0.08);
 }
 
-/* ---- Responsive Breakpoints ---- */
+/* ---- Less room: a narrow window, or the panels beside the page (chrome/SidePanel.tsx, chrome/LibraryPanel.tsx) ---- */
 
-@media (max-width: 1440px) {
+.script-shell,
+.board-main {
+  container-type: inline-size;
+}
+
+@container (max-width: 1440px) {
   .board-grid-view.cells-mid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 1040px) {
+@container (max-width: 960px) {
+  .board-grid-view.cells-few,
+  .board-grid-view.cells-mid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 900px) {
   .script-spread {
     grid-template-columns: 1fr;
   }
 
   .board-row-main {
-    grid-template-columns: 32px minmax(160px, 32vw) minmax(0, 1fr) auto;
+    grid-template-columns: 32px minmax(150px, 30cqw) minmax(0, 1fr) auto;
   }
 }
 
-@media (max-width: 960px) {
-  .board-grid-view.cells-few,
-  .board-grid-view.cells-mid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container (max-width: 640px) {
+  .board-row-main {
+    grid-template-columns: 24px minmax(110px, 30cqw) minmax(0, 1fr);
+    gap: 10px 14px;
   }
 
-  .board-detail-panel {
-    width: 280px;
+  .board-row-end {
+    grid-column: 2 / -1;
+  }
+
+  .board-row.no-still .board-row-main {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .board-grid-view.cells-few,
+  .board-grid-view.cells-mid {
+    grid-template-columns: 1fr;
   }
 }
 
 @media (max-width: 720px) {
-  .story-topbar {
-    grid-template-columns: auto 1fr auto;
+  .script-container,
+  .board-shell {
+    padding-left: 24px;
   }
-
-  .story-project-name {
-    display: none;
-  }
-
-  .board-row-main {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .board-grid-view.cells-few,
-  .board-grid-view.cells-mid {
-    grid-template-columns: 1fr;
-  }
-}
-
-:root[data-motion='off'] :is(.story-btn, .script-shot-item, .board-row, .board-grid-card, .board-strip-card, .board-reorder) {
-  transition: none;
 }

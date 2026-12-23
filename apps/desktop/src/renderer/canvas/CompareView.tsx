@@ -10,7 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
-import { FocusBack } from '../chrome/TopClusters'
+import { FocusBack } from '../chrome/Header'
 import { Check, Globe, Heart, IconButton, Machine, Models, Monitor, Play } from '../icons'
 import { modelTitle, tierName } from '../labels'
 import { duration } from '../motion'
