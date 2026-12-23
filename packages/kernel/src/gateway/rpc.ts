@@ -71,7 +71,7 @@ export async function gatewayCall(name: string, req: IncomingMessage, res: Serve
     answer(res, 200, await handler(...args, caller))
   } catch (error) {
     if (!(error instanceof KernelError)) throw error
-    const { code, message, detail } = told(error, true)
+    const { code, message, detail } = told(error, true, caller.account.role === 'owner')
     failed(res, code, message, detail)
   }
 }

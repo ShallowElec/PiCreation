@@ -1179,6 +1179,24 @@ describe('a gateway naming the person a request is for', () => {
   })
 
   it.each([
+    ['a member, whose folder it is not', 'member', 'flux'],
+    ['its owner', 'owner', '/srv/模型/flux'],
+  ] as const)('names a folder of a server’s in a sentence as %s may know it, and leaves its other slashes', async (_, role, folder) => {
+    const said = (at: string) => `图片/视频（9:16/3:4，2026/12/23）不能放在 ${at}`
+    const refused = new KernelError('refused', said('/srv/模型/flux'))
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(refused) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
+    const logged = vi.spyOn(console, 'warn').mockReturnValue()
+    try {
+      const { body } = await at(own.url, TOKEN, person('小明', [...ROLES[role]]), 'fail')
+      expect(body).toEqual({ error: said(folder), code: 'refused' })
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
+
+  it.each([
     ['the launch token, to a kernel told to heed it: the person', true, 'launch', 200, '小明'],
     ['the launch token, to a kernel not told to: the owner', false, 'launch', 200, '所有者'],
     ['another token: refused', true, 'editor', 403, undefined],

@@ -99,8 +99,11 @@ const CODE = new RegExp(String.raw`\b(?:${Object.keys(WORDS).join('|')}|${TLS}\w
 const SQLITE: Readonly<Record<number, string>> = { 5: IN_USE, 6: IN_USE, 8: READ_ONLY }
 /** How Node's fetch tells what a proxy answered in place of letting it through. */
 const PROXY_SAID = /Proxy response \((\d+)\)/
-/** What is quoted, and an absolute path: a name in Chinese there makes no Chinese sentence. */
-const NAMES = /(["'`]).*?\1|(?<![^\s:(=])(?:[A-Za-z]:)?[\\/]\S*/g
+/**
+ * What is quoted, and an absolute path, up to its last separator, as its folders may have spaces in their names: a name
+ * in Chinese there makes no Chinese sentence.
+ */
+const NAMES = /(["'`]).*?\1|(?<![^\s:(=])(?:[A-Za-z]:)?[\\/](?:[^\n"'`:：]*[\\/])?\S*/g
 
 const textOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const isChinese = (text: string): boolean => /\p{Script=Han}/u.test(text.replace(NAMES, ''))

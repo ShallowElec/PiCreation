@@ -128,7 +128,13 @@ it.each([
     '项目「灯塔」正在另一台电脑上打开',
   ],
   ['an English sentence that names a file in Chinese', new Error('Input file is missing: /home/ming/图片/雾港.png'), undefined],
+  ['one whose folder has a space in its name', new Error('Input file is missing: /srv/bob/情人节 惊喜/assets/gone.png'), undefined],
   ['one that quotes it', new Error("cannot use '雾 港.png'"), undefined],
+  [
+    'a sentence that starts with a folder and has a slash later',
+    new Error('/srv/models 不是空文件夹：先移走图片/视频'),
+    '/srv/models 不是空文件夹：先移走图片/视频',
+  ],
   ['a file’s own text that JSON.parse quotes', parsing('{"名字": 灯塔海边的图}'), undefined],
   ['nothing it knows', new Error('Unexpected token } in JSON'), undefined],
   ['nothing at all', undefined, undefined],

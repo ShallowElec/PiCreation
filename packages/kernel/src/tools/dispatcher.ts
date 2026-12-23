@@ -135,7 +135,7 @@ export class Dispatcher {
     } catch (error) {
       // With what the system said, as an agent mends by it what it wrote. Where that is all there is, it stands alone:
       // an agent would take the 请重试 before it at its word.
-      const { message, detail } = told(error, this.#options.served)
+      const { message, detail } = told(error, this.#options.served, scope.admin)
       const text = [message === UNKNOWN && detail ? [] : message, detail ?? []].flat().join(': ')
       if (error instanceof KernelError) return { text, isError: true }
       this.#options.error(`tool ${name} failed: ${messageOf(error)}`)

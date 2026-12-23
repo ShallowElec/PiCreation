@@ -345,6 +345,12 @@ describe('Dispatcher', () => {
       "repair failed: 没有读写这个文件或文件夹的权限: EACCES: permission denied, open 'x.safetensors'",
     ],
     [
+      'nor in one that names a file in Chinese',
+      true,
+      new Error('Input file is missing: /srv/people/bob/projects/情人节 惊喜/assets/gone.png'),
+      'repair failed: Input file is missing: gone.png',
+    ],
+    [
       'that alone where there are no words',
       false,
       new TypeError('items.map is not a function'),
@@ -362,6 +368,23 @@ describe('Dispatcher', () => {
       run: () => Promise.reject(error),
     })
     expect(await call('repair', {})).toEqual({ isError: true, text })
+  })
+
+  it.each([
+    ['a member', false, '文件夹「flux」'],
+    ['its owner', true, '文件夹「/srv/models/flux」'],
+  ])('names a folder of a server’s in a sentence as %s may know it', async (_, admin, folder) => {
+    const { call, registry } = await setup('accept', 0.5, undefined, true)
+    registry.register({
+      name: 'repair',
+      title: '修复',
+      description: 'A repair that is refused.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      run: () => Promise.reject(new KernelError('refused', '文件夹「/srv/models/flux」已经在用')),
+    })
+    expect(await call('repair', {}, { admin })).toEqual({ isError: true, text: `${folder}已经在用` })
   })
 
   it('starts runs through the gate as the caller in its turn, not as the person', async () => {

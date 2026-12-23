@@ -532,9 +532,12 @@ export async function serve(
   }, EXPIRY_SWEEP_MS)
   sweep.unref()
 
-  /** Answers with what the person is told of `error`; on a server a full disk is one they cannot make room on. */
+  /**
+   * Answers with what the person is told of `error`; on a server a full disk is one they cannot make room on, and only its
+   * `owner` is told a folder of it.
+   */
   const failed = (res: ServerResponse, { code, message, detail }: KernelError) => failCall(res, STATUS[code], code, message, detail)
-  const failure = (error: unknown) => told(error, principalHeader !== undefined)
+  const failure = (error: unknown, owner = false) => told(error, principalHeader !== undefined, owner)
 
   /** Answers 403 with why, unless `principal` has `scope`. */
   const allowed = (res: ServerResponse, principal: Principal, scope: Scope) => {
@@ -561,7 +564,7 @@ export async function serve(
       }
       json(res, 200, await kernel.dispatch(name, args, ctx))
     } catch (error) {
-      const answer = failure(error)
+      const answer = failure(error, principal.scopes.includes('admin'))
       // Expected failures, such as a remote machine being away, are one line each; only a bug's stack helps. The line
       // gives the code and not the message, which may quote a machine's address and user, as an ssh failure does.
       if ((error instanceof KernelError && error.code !== 'internal') || error instanceof Unreachable)
@@ -578,7 +581,7 @@ export async function serve(
     } catch (error) {
       if (error instanceof SyntaxError || error instanceof TooLarge) return failCall(res, 400, 'invalid', error.message)
       if (!(error instanceof KernelError)) console.error('[admin]', name, error)
-      failed(res, failure(error))
+      failed(res, failure(error, true))
     }
   }
 
