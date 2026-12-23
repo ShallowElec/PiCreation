@@ -37,6 +37,7 @@ import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import {
+  Alert,
   CancelButton,
   ChevronDown,
   Close,
@@ -123,7 +124,7 @@ import { InputPorts } from './Ports'
 import { runLook } from './runLook'
 import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
-import { DRAFT, ownWordsShown } from './hooks/useDraft'
+import { DRAFT, ownWordsShown, type NotMade } from './hooks/useDraft'
 import { useNewPicture } from './hooks/useNewPicture'
 import type { Pulse } from './view'
 import { portName, readInputs } from './wires'
@@ -979,7 +980,9 @@ export const PictureCard = memo(PictureCardView, sameProps)
  * as a press away from it does, which keeps it as a picture not run. It is the page's own until made, so a picture
  * nobody went on to write never reaches the project, its undo or the others on it. While nothing can run, its 生成 offers
  * the ways to start; a start asked for there shows in place of its empty picture, and the card runs once something can.
- * Kept as a picture not run, that picture waits on the start in its place; 关闭 drops it.
+ * Kept as a picture not run, that picture waits on the start in its place; 关闭 drops it. While the kernel is asked for
+ * it (`making`), the card stays as it was written, says so once that takes a while, and takes no press or key; not made,
+ * it is written on again, with why on it (`notMade`).
  */
 export function DraftCard({
   store,
@@ -987,6 +990,8 @@ export function DraftCard({
   rect,
   takes: dragTakes = null,
   drop = null,
+  making = false,
+  notMade,
   change,
   create,
   cancel,
@@ -1001,6 +1006,8 @@ export function DraftCard({
   takes?: string | null | undefined
   /** A wire or file dragged onto the draft card. */
   drop?: DropZones | null | undefined
+  making?: boolean
+  notMade?: NotMade | undefined
   change(update: (draft: Draft) => Draft): void
   /** Makes it, with `start` running it with its own model and each of `others`. */
   create(start: boolean, others: ModelPick[]): void
@@ -1048,13 +1055,14 @@ export function DraftCard({
       remove: () => change((d) => ({ ...d, inputs: d.inputs.filter((x) => !(x.from === input.from && x.role === input.role)) })),
     }
   })
-  const awaited = useStore(store, (s) => s.awaitingStart !== null && s.awaitingStart.picture === undefined)
+  // The start is the new picture's still being written, not of one the kernel is asked for.
+  const awaited = useStore(store, (s) => !making && s.awaitingStart !== null && s.awaitingStart.picture === undefined)
   // The start the person asked for is ready once something can run and the draft has its model: it runs, once, as they
   // asked, through the spend gate as any run. A model they picked meanwhile that still cannot run is left to its badge,
   // with nothing opened by itself. The store is read as it is, so the run is not asked twice.
   useEffect(() => {
     const asked = store.state.awaitingStart
-    if (!asked || asked.picture !== undefined || !ready) return
+    if (making || !asked || asked.picture !== undefined || !ready) return
     store.set({ awaitingStart: null })
     if (!blocked) create(true, others)
   })
@@ -1068,7 +1076,7 @@ export function DraftCard({
       value={words}
       blank={act.draftPrompt(doc, { ...draft, recipe: { ...recipe, prompt: '' } })}
       placeholder="描述你想要的画面，回车生成"
-      focus
+      focus={!making}
       onCommit={setPrompt}
       onDraft={fromText ? setPrompt : undefined}
       onSubmit={go}
@@ -1226,16 +1234,41 @@ export function DraftCard({
     </Chip>
   )
   return (
-    <div className="card2d selected draft-card" data-node={DRAFT} data-tier="full" style={placed(rect, 'full')}>
+    <div
+      className={`card2d selected ${making ? 'making-card' : 'draft-card'}`}
+      data-node={making ? undefined : DRAFT}
+      data-tier="full"
+      style={placed(rect, 'full')}
+    >
       <TitleRow icon={video ? <Film /> : <Picture />} name={video ? '新建视频' : '新建图片'}>
-        <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={cancel}>
-          <Close />
-        </button>
+        {!making && (
+          <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={cancel}>
+            <Close />
+          </button>
+        )}
       </TitleRow>
       <div className="card2d-stack">
-        <div className="card2d-box">
+        <div className="card2d-box" inert={making}>
           <div className="card2d-media" style={{ height: rect.h }}>
             {awaited && starts ? <StartProgress store={store} /> : <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>}
+            {notMade && (
+              <div className="card2d-over" style={OVER_STYLE}>
+                <div className="card2d-error" role="alert">
+                  <Alert />
+                  <span className="card2d-reason" data-tip={notMade.detail ? `${notMade.said}（${notMade.detail}）` : notMade.said}>
+                    {notMade.said}
+                  </span>
+                  {/* Pressed while the words are typed on, it leaves them their field until it sends them with the rest. */}
+                  <button
+                    className="chip card2d-retry"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={notMade.disconnect ?? notMade.retry}
+                  >
+                    {notMade.disconnect ? '断开' : '重试'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
           <div className="card2d-body">
             <CardInputs
@@ -1320,9 +1353,23 @@ export function DraftCard({
             drop={drop}
           />
         </div>
+        {making && <MakingBadge />}
       </div>
     </div>
   )
+}
+
+/** How long, in ms, the kernel may take to make a new picture before its card says that it does. */
+const AT_ONCE_MS = 300
+
+/** What a new picture's card says on its media while the kernel is asked for it, unless the answer comes at once. */
+function MakingBadge() {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), AT_ONCE_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return <div role="status">{late && <span className="card2d-state running making">正在新建</span>}</div>
 }
 
 /** A titled group of a menu's items. */
