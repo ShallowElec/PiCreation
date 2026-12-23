@@ -5,7 +5,7 @@
  * inline, in base64. Plain `fetch` reaches it, not `context.net.fetch`: the server is on this machine, so the user's
  * proxy has no business with it, and a video's answer can be bigger than `net.fetch` takes.
  */
-import type { CancelSignal } from '@picreation/plugin-api'
+import type { CancelSignal, RunError } from '@picreation/plugin-api'
 import type { Server } from './engine.ts'
 
 export interface JobProgress {
@@ -36,17 +36,49 @@ const POLL_MS = 500
 function reason(text: string): string {
   try {
     const { error, message } = JSON.parse(text) as { error?: unknown; message?: unknown }
-    return [error, message].filter((s) => typeof s === 'string').join('：') || text
+    const errorMessage = error && typeof error === 'object' && 'message' in error ? (error as { message?: unknown }).message : error
+    return [errorMessage, message].filter((s) => typeof s === 'string').join('：') || text
   } catch {
     return text // not JSON: the text is the reason
   }
 }
 
-/** A failed job's error in words for the user; sd.cpp's message stays for the details. */
-function explain(error: Job['error']): string {
-  const message = error?.message ?? '未知错误'
-  if (error?.code === 'out_of_memory') return `显存不足：减小尺寸或时长后重试（${message}）`
-  return `stable-diffusion.cpp 生成失败：${message}`
+/** One line of an engine message that is safe to put in the UI, without its local paths or credentials. */
+function detail(message: string | undefined): string {
+  return (message ?? '')
+    .split(/\r?\n/, 1)[0]!
+    .replace(/(?:token|api[_-]?key|secret|password)\s*(?:=|:)\s*[^\s,;]+/gi, '已隐藏的凭据')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer 已隐藏')
+    .replace(/(?:[A-Za-z]:)?(?:[\\/][^\s:()]+)+/g, '本地文件')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240)
+}
+
+/** The codes the kernel can act on; upstream-specific codes are still logged by the engine, not exposed to the UI. */
+function codeOf(code: string | undefined): RunError['code'] {
+  if (code === 'out_of_memory' || code === 'cuda' || code === 'model' || code === 'io' || code === 'exited') return code
+  return 'engine_error'
+}
+
+/** A failed job's error in words for the user, with an actionable code for the kernel. */
+function runError(code: string | undefined, message?: string): RunError {
+  const safe = detail(message)
+  const suffix = safe ? `：${safe}` : ''
+  const known = codeOf(code)
+  const words =
+    known === 'out_of_memory'
+      ? `显存不足：减小尺寸或时长后重试${suffix}`
+      : known === 'cuda'
+        ? `显卡运行失败：检查显卡驱动后重试${suffix}`
+        : known === 'model'
+          ? `无法加载模型：检查模型文件是否完整${suffix}`
+          : known === 'io'
+            ? `无法读写生成所需的文件${suffix}`
+            : known === 'exited'
+              ? 'stable-diffusion.cpp 引擎已停止：请在「引擎与平台」中检查并重试'
+              : `stable-diffusion.cpp 引擎出错${suffix}`
+  return Object.assign(new Error(words), { code: known, fixes: [] })
 }
 
 /** Resolves after `ms`, or at once when `signal` aborts, so a run called off is cancelled without waiting a poll. */
@@ -93,7 +125,7 @@ export class SdClient {
         await this.#call('POST', `${path}/cancel`)
       }
       const job = await this.#call<Job>('GET', path)
-      if (job.status === 'failed') throw new Error(explain(job.error))
+      if (job.status === 'failed') throw runError(job.error?.code, job.error?.message)
       if (signal.aborted && (job.status === 'cancelled' || job.status === 'completed')) throw signal.reason
       if (job.status === 'cancelled') throw new Error('stable-diffusion.cpp 取消了这次生成')
       if (job.status === 'completed') return job.result
@@ -107,11 +139,18 @@ export class SdClient {
       method,
       headers: { ...this.#server.headers, ...(body ? { 'content-type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
-    }).catch((error: Error) => {
-      throw new Error(`无法连接 stable-diffusion.cpp 引擎：${error.message}`)
+    }).catch(() => {
+      throw runError('exited')
     })
     const text = await response.text()
-    if (!response.ok) throw new Error(`stable-diffusion.cpp 出错：${reason(text)}（状态码 ${response.status}）`)
-    return JSON.parse(text) as T
+    if (!response.ok) {
+      const code = response.status >= 500 ? 'exited' : 'engine_error'
+      throw runError(code, reason(text))
+    }
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      throw runError('engine_error', '引擎返回了不兼容的响应')
+    }
   }
 }

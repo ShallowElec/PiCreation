@@ -62,11 +62,24 @@ const previewEvery = (r: GenerateRequest) => Math.max(1, Math.ceil(r.steps / (r.
 const phases: Record<string, string> = { text_encoder: '编码提示词', dit_load: '加载模型', denoise: '生成中', decode: '解码' }
 export const phaseName = (phase: unknown): string | undefined => (typeof phase === 'string' ? (phases[phase] ?? phase) : undefined)
 
-/** An engine error in words for the user; the engine's message stays for the details. */
+const BF16_HIGH_EXACT =
+  'tier high with attention exact on a bf16 dit and text encoder is the reference configuration; use tier reference, or 8-bit attention'
+
+/** The one broad engine error that has a stable, safe recovery action in the app. */
+export function errorCode(code: string, message: string): string {
+  return code === 'invalid_argument' && message.toLowerCase().includes(BF16_HIGH_EXACT) ? 'incompatible_tier' : code
+}
+
+/** An engine error in words for the user. Engine diagnostics stay in the local engine log. */
 export function explainError(code: string, message: string): string {
-  if (code === 'out_of_memory') return `显存不足：${message}`
-  if (code === 'cuda') return `显卡错误，引擎将重新启动：${message}`
-  if (code === 'model') return `模型文件错误：${message}`
-  if (code === 'io') return `无法读取文件：${message}`
-  return message
+  if (errorCode(code, message) === 'incompatible_tier') return '当前模型和运行环境不支持「高」质量。请把质量改为「最高」后重新生成。'
+  if (code === 'invalid_params' || code === 'invalid_argument') return '当前生成参数无效。请检查模型支持的尺寸、质量和输入图片。'
+  if (code === 'not_supported') return '当前引擎不支持此操作。请检查所选模型或更换运行位置。'
+  if (code === 'out_of_memory') return '显存不足。请关闭占用显卡的应用、降低分辨率或改用较低质量后重试。'
+  if (code === 'cuda') return '显卡运行错误，引擎将重新启动。请重试；如仍出现，请检查显卡驱动。'
+  if (code === 'model') return '模型文件错误。请在「模型库」中检查或重新下载模型。'
+  if (code === 'io') return '无法读取所需文件。请确认文件仍存在且当前账户有读取权限。'
+  if (code === 'exited') return 'MOSS 引擎已退出。请重试；如仍出现，请在「引擎与平台」中检查引擎。'
+  if (code === 'busy') return 'MOSS 引擎正忙。请等待当前任务结束后重试。'
+  return 'MOSS 引擎运行失败。请重试；如仍出现，请在「引擎与平台」中查看诊断。'
 }

@@ -44,6 +44,16 @@ const SCHEDULERS = [
   { name: 'automatic', label: 'Automatic' },
   { name: 'karras', label: 'Karras' },
 ]
+const VAES = [{ model_name: 'clearvae.safetensors', filename: '/webui/models/VAE/clearvae.safetensors' }]
+const LORAS = [{ name: 'cinematic', alias: 'cinematic style', path: '/webui/models/Lora/cinematic.safetensors', metadata: {} }]
+const CONTROL = 'control_v11f1p_sd15_depth [cfd03158]'
+const CONTROL_TYPES = {
+  control_types: {
+    Depth: { model_list: ['None', CONTROL], module_list: ['depth_midas'] },
+    Canny: { model_list: [CONTROL], module_list: ['canny'] },
+    All: { model_list: [CONTROL], module_list: ['none'] },
+  },
+}
 const LISTS: Record<string, Handler> = {
   'GET /sdapi/v1/sd-models': () => MODELS,
   'GET /sdapi/v1/samplers': () => SAMPLERS,
@@ -168,7 +178,9 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     const held: (() => void)[] = []
     vi.stubGlobal('fetch', (url: string, init: { headers: Record<string, string> }) => {
       const auth = init.headers['authorization']!
-      const response = { ok: true, status: 200, json: async () => answers[auth]![new URL(url).pathname] }
+      const answer = answers[auth]![new URL(url).pathname]
+      const response =
+        answer === undefined ? { ok: false, status: 404, json: async () => undefined } : { ok: true, status: 200, json: async () => answer }
       if (auth === `Basic ${btoa('old:1')}`) return Promise.resolve(response)
       return new Promise((resolve) => held.push(() => resolve(response)))
     })
@@ -221,6 +233,159 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
       mask: (await readFile(mask)).toString('base64'),
       inpainting_fill: 1,
     })
+  })
+
+  it('lists the WebUI VAEs and LoRAs, and applies the selected VAE and safe LoRA alias to one request', async () => {
+    const { url, received } = await webui({
+      ...generating('txt2img'),
+      'GET /sdapi/v1/sd-vae': () => VAES,
+      'GET /sdapi/v1/loras': () => LORAS,
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    expect(backend.catalog()).toMatchObject({
+      vaes: [{ id: 'clearvae.safetensors', name: 'clearvae' }],
+      loras: [{ id: 'cinematic', name: 'cinematic style' }],
+    })
+    const request = await requestFor({
+      model: 'sd_xl_base_1.0',
+      vae: 'clearvae.safetensors',
+      loras: [{ id: 'cinematic', strength: 0.65 }],
+    })
+    await backend.generate(request, job({ url }).context)
+    expect(received.find((r) => r.path === '/sdapi/v1/txt2img')?.json).toMatchObject({
+      prompt: 'a lighthouse at dusk <lora:cinematic style:0.65>',
+      override_settings: { sd_vae: 'clearvae.safetensors' },
+    })
+  })
+
+  it('keeps an older WebUI usable without optional VAE or LoRA routes, and refuses a saved choice it cannot verify', async () => {
+    const { url, received } = await webui(generating('txt2img'))
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    expect(backend.catalog()).toMatchObject({ ready: true, vaes: [], loras: [] })
+    const vae = await requestFor({ model: 'sd_xl_base_1.0', vae: 'clearvae.safetensors' })
+    await expect(backend.generate(vae, job({ url }).context)).rejects.toMatchObject({ code: 'webui_vae_unavailable' })
+    const lora = await requestFor({ model: 'sd_xl_base_1.0', loras: [{ id: 'cinematic', strength: 0.65 }] })
+    await expect(backend.generate(lora, job({ url }).context)).rejects.toMatchObject({ code: 'webui_lora_unavailable' })
+    expect(received.filter((r) => r.path === '/sdapi/v1/txt2img')).toEqual([])
+  })
+
+  it('falls back to the safe LoRA name when its alias could inject another prompt tag', async () => {
+    const { url } = await webui({
+      ...LISTS,
+      'GET /sdapi/v1/sd-vae': () => VAES,
+      'GET /sdapi/v1/loras': () => [{ name: 'safe', alias: 'safe><lora:other:1', path: '/webui/models/Lora/safe.safetensors' }],
+    })
+    const backend = new WebUiBackend(credentials({ url }))
+    await backend.refresh()
+    expect(backend.catalog().loras).toMatchObject([{ id: 'safe', name: 'safe' }])
+  })
+
+  it('offers ControlNet only when its typed model list is present, and sends a documented always-on unit', async () => {
+    const { url, received } = await webui({ ...generating('txt2img'), 'GET /controlnet/control_types': () => CONTROL_TYPES })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    expect(backend.catalog()).toMatchObject({
+      capabilities: expect.arrayContaining(['control']),
+      controls: [{ id: CONTROL, kinds: ['canny', 'depth'] }],
+    })
+    const control = await inputPicture()
+    const request = await requestFor({
+      model: 'sd_xl_base_1.0',
+      control: { adapter: CONTROL, kind: 'depth', path: control, strength: 0.65, start: 0.1, end: 0.8 },
+    })
+    await backend.generate(request, job({ url }).context)
+    expect(received.find((r) => r.path === '/sdapi/v1/txt2img')?.json).toMatchObject({
+      alwayson_scripts: {
+        controlnet: {
+          args: [
+            {
+              enabled: true,
+              image: (await readFile(control)).toString('base64'),
+              module: 'none',
+              model: CONTROL,
+              weight: 0.65,
+              guidance_start: 0.1,
+              guidance_end: 0.8,
+            },
+          ],
+        },
+      },
+    })
+  })
+
+  it('keeps a WebUI without ControlNet usable, and refuses a saved ControlNet choice it cannot verify', async () => {
+    const { url, received } = await webui(generating('txt2img'))
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    expect(backend.catalog()).toMatchObject({ ready: true, controls: [] })
+    const request = await requestFor({
+      model: 'sd_xl_base_1.0',
+      control: { adapter: CONTROL, kind: 'depth', path: await inputPicture(), strength: 1, start: 0, end: 1 },
+    })
+    await expect(backend.generate(request, job({ url }).context)).rejects.toMatchObject({ code: 'webui_control_unavailable' })
+    expect(received.filter((r) => r.path === '/sdapi/v1/txt2img')).toEqual([])
+  })
+
+  it('refuses a ControlNet kind that the selected adapter did not advertise', async () => {
+    const { url, received } = await webui({ ...generating('txt2img'), 'GET /controlnet/control_types': () => CONTROL_TYPES })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const request = await requestFor({
+      model: 'sd_xl_base_1.0',
+      control: { adapter: CONTROL, kind: 'pose', path: await inputPicture(), strength: 1, start: 0, end: 1 },
+    })
+    await expect(backend.generate(request, job({ url }).context)).rejects.toMatchObject({ code: 'webui_control_kind_missing' })
+    expect(received.filter((r) => r.path === '/sdapi/v1/txt2img')).toEqual([])
+  })
+
+  it('refuses inputs the connected WebUI did not advertise instead of silently using a default', async () => {
+    const { url, received } = await webui(generating('txt2img'))
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const request = await requestFor({ model: 'sd_xl_base_1.0', sampler: 'not-installed' })
+    await expect(backend.generate(request, job({ url }).context)).rejects.toThrow('WebUI 中没有采样器 not-installed')
+    await expect(backend.generate(request, job({ url }).context)).rejects.toMatchObject({ code: 'webui_sampler_missing' })
+    expect(received.filter((r) => r.path === '/sdapi/v1/txt2img')).toEqual([])
+  })
+
+  it('reports an unusable catalog reply without exposing a WebUI address or parser error', async () => {
+    const { url } = await webui({ ...LISTS, 'GET /sdapi/v1/sd-models': () => ({ models: MODELS }) })
+    const backend = new WebUiBackend(credentials({ url }))
+    await backend.refresh()
+    expect(backend.catalog()).toMatchObject({ ready: false, problem: 'WebUI 返回的模型列表格式无效：请更新 WebUI 或检查反向代理' })
+  })
+
+  it('refuses a mask without an image instead of sending it to txt2img where the WebUI ignores it', async () => {
+    const { url, received } = await webui(generating('txt2img'))
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const request = await requestFor({ model: 'sd_xl_base_1.0', mask: await inputPicture() })
+    await expect(backend.generate(request, job({ url }).context)).rejects.toThrow('修补需要先提供要重绘的图片')
+    expect(received.filter((r) => r.path === '/sdapi/v1/txt2img')).toEqual([])
+  })
+
+  it('reports the same unsupported selection from check before a run reads images or calls the WebUI', async () => {
+    const { url, received } = await webui(generating('txt2img'))
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const before = received.length
+    const request = await requestFor({ model: 'sd_xl_base_1.0', sampler: 'not-installed' })
+    await expect(backend.check(request, { url })).resolves.toEqual({ ok: false, reason: 'WebUI 中没有采样器 not-installed' })
+    expect(received).toHaveLength(before)
+  })
+
+  it('leaves PiCreation’s scheduler placeholder to an older WebUI that does not list schedulers', async () => {
+    const routes = generating('txt2img')
+    delete routes['GET /sdapi/v1/schedulers']
+    const { url, received } = await webui(routes)
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const request = await requestFor({ model: 'sd_xl_base_1.0', scheduler: 'moss' })
+    await expect(backend.check(request, { url })).resolves.toEqual({ ok: true })
+    await backend.generate(request, job({ url }).context)
+    expect(received.find((r) => r.path === '/sdapi/v1/txt2img')?.json).not.toHaveProperty('scheduler')
   })
 
   it('interrupts the WebUI when the run is cancelled', async () => {

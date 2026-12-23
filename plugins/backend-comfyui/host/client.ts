@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import type { CancelSignal, Progress } from '@picreation/plugin-api'
+import type { CancelSignal, Progress, RunError } from '@picreation/plugin-api'
 import { choicesOf, type NodeInfo, type ObjectInfo } from './editor.ts'
 import type { Graph } from './workflows.ts'
 
@@ -46,6 +46,19 @@ interface History {
 
 /** A websocket message's binary frame: a preview is event 1, then 1 for JPEG or 2 for PNG, then the picture. */
 const PREVIEW = 1
+/** A server that has not opened a local WebSocket by then will not receive this run. */
+const SOCKET_OPEN_MS = 10_000
+
+const runError = (message: string, code: string): RunError => Object.assign(new Error(message), { code })
+
+/** Credentials and local paths never belong in a message shown outside this backend. */
+function serverName(base: string): string {
+  try {
+    return new URL(base).origin
+  } catch {
+    return '配置的地址'
+  }
+}
 
 export class Comfy {
   readonly base: string
@@ -61,7 +74,11 @@ export class Comfy {
     const response = await this.#fetch(path, body, signal)
     const text = await response.text()
     if (!response.ok) throw failure(response.status, text)
-    return (text ? JSON.parse(text) : null) as T
+    try {
+      return (text ? JSON.parse(text) : null) as T
+    } catch {
+      throw runError('ComfyUI 返回的数据格式无效：请更新 ComfyUI 或检查反向代理', 'comfy_invalid_response')
+    }
   }
 
   async #fetch(path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
@@ -73,7 +90,7 @@ export class Comfy {
       ...(signal ? { signal } : {}),
     }).catch((error: unknown) => {
       if (signal?.aborted) throw error
-      throw new Error(`无法连接到 ${this.base} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`)
+      throw runError(`无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`, 'comfy_unreachable')
     })
   }
 
@@ -145,12 +162,20 @@ export class Comfy {
     try {
       submitted(queued)
       if (follow.signal.aborted) throw follow.signal.reason
-      const sent = await this.json<{ prompt_id: string }>('/prompt', {
+      const sent = await this.json<{ prompt_id?: unknown; node_errors?: unknown }>('/prompt', {
         prompt: graph,
         client_id: queued.client,
         prompt_id: queued.prompt,
         extra_data: { preview_method: 'auto' },
       })
+      if (typeof sent.prompt_id !== 'string' || !sent.prompt_id) {
+        throw runError(
+          sent.node_errors && typeof sent.node_errors === 'object'
+            ? 'ComfyUI 拒绝了工作流：检查缺少的节点、模型和输入后重试'
+            : 'ComfyUI 没有确认工作流：请检查 ComfyUI 是否仍在运行后重试',
+          sent.node_errors && typeof sent.node_errors === 'object' ? 'comfy_workflow_invalid' : 'comfy_invalid_response',
+        )
+      }
       // A server older than client-chosen ids makes up its own.
       if (sent.prompt_id !== queued.prompt) {
         watch.prompt = sent.prompt_id
@@ -188,20 +213,54 @@ export class Comfy {
   async download(image: Image, file: string): Promise<void> {
     const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder, type: image.type })
     const response = await fetch(`${this.base}/view?${query}`)
-    if (!response.ok) throw new Error(`无法从 ComfyUI 取回文件 ${basename(image.filename)}（HTTP ${response.status}）`)
+    if (!response.ok)
+      throw runError(`无法从 ComfyUI 取回文件 ${basename(image.filename)}：请确认输出仍保留在 ComfyUI 中`, 'comfy_output_missing')
     await writeFile(file, Buffer.from(await response.arrayBuffer()))
   }
 
-  #socket(client: string): Promise<WebSocket> {
+  #socket(client: string, signal: CancelSignal): Promise<WebSocket> {
     return new Promise((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason)
       const socket = new WebSocket(`${this.base.replace(/^http/, 'ws')}/ws?clientId=${client}`)
       socket.binaryType = 'arraybuffer'
-      socket.addEventListener('open', () => resolve(socket), { once: true })
-      socket.addEventListener(
-        'error',
-        () => reject(new Error(`无法连接到 ${this.base} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`)),
-        { once: true },
-      )
+      let settled = false
+      const clear = () => {
+        clearTimeout(timeout)
+        signal.removeEventListener('abort', stopped)
+        socket.removeEventListener('open', opened)
+        socket.removeEventListener('error', failed)
+        socket.removeEventListener('close', failed)
+      }
+      const finish = (outcome: () => void) => {
+        if (settled) return
+        settled = true
+        clear()
+        outcome()
+      }
+      const failed = () => {
+        finish(() =>
+          reject(
+            runError(`无法连接到 ${serverName(this.base)} 上的 ComfyUI：请确认它在运行，或在插件设置中填写它的地址`, 'comfy_unreachable'),
+          ),
+        )
+      }
+      const stopped = () => {
+        finish(() => {
+          socket.close()
+          reject(signal.reason)
+        })
+      }
+      const opened = () => finish(() => resolve(socket))
+      const timeout = setTimeout(() => {
+        finish(() => {
+          socket.close()
+          reject(runError('连接 ComfyUI 超时：请确认 ComfyUI 正在运行且地址可访问', 'comfy_unreachable'))
+        })
+      }, SOCKET_OPEN_MS)
+      signal.addEventListener('abort', stopped, { once: true })
+      socket.addEventListener('open', opened, { once: true })
+      socket.addEventListener('error', failed, { once: true })
+      socket.addEventListener('close', failed, { once: true })
     })
   }
 
@@ -210,7 +269,7 @@ export class Comfy {
    * cancelled, and once it has ended reads what it made (`images`). `prompt` can change until the server has said it.
    */
   async #watch(queued: Queued, { signal, progress, preview }: Follow) {
-    const socket = await this.#socket(queued.client)
+    const socket = await this.#socket(queued.client, signal)
     let prompt = queued.prompt
     let last: Progress = { phase: '排队中' }
     progress(last)
@@ -227,7 +286,9 @@ export class Comfy {
     signal.addEventListener('abort', cancel, { once: true })
     const ended = new Promise<void>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
-      socket.addEventListener('close', () => reject(new Error('与 ComfyUI 的连接断开了')))
+      socket.addEventListener('close', () =>
+        reject(runError('与 ComfyUI 的连接断开了：请确认 ComfyUI 没有重启后重试', 'comfy_connection_lost')),
+      )
       socket.addEventListener('message', (event: MessageEvent) => {
         if (event.data instanceof ArrayBuffer) {
           const bytes = Buffer.from(event.data)
@@ -250,8 +311,11 @@ export class Comfy {
         const { type, data } = message
         if (data?.['prompt_id'] !== prompt) return
         if (type === 'execution_start') progress((last = { phase: '生成中' }))
-        else if (type === 'progress' && typeof data['value'] === 'number' && typeof data['max'] === 'number')
-          progress((last = { phase: '生成中', fraction: data['value'] / data['max'] }))
+        else if (type === 'progress' && typeof data['value'] === 'number' && typeof data['max'] === 'number') {
+          const [value, max] = [data['value'], data['max']]
+          if (Number.isFinite(value) && Number.isFinite(max) && max > 0)
+            progress((last = { phase: '生成中', fraction: Math.min(1, Math.max(0, value / max)) }))
+        }
         // The server stores the history before it says the workflow is no longer executing anything.
         else if (type === 'executing' && data['node'] === null) resolve()
       })
@@ -281,8 +345,17 @@ function imagesOf(entry: History): Image[] {
   if (entry.status?.status_str === 'error') {
     const messages = entry.status.messages ?? []
     const failed = messages.find(([type]) => type === 'execution_error')?.[1]
-    if (failed) throw new Error(`ComfyUI 运行失败（${String(failed['node_type'])}）：${String(failed['exception_message']).trim()}`)
-    throw new Error(messages.some(([type]) => type === 'execution_interrupted') ? 'ComfyUI 中断了这次运行' : 'ComfyUI 运行失败')
+    if (failed) {
+      const reason = String(failed['exception_message'] ?? '')
+      if (/out of memory|cuda.*memory|显存不足/i.test(reason)) throw runError('ComfyUI 显存不足：减小图片尺寸或步数后重试', 'out_of_memory')
+      throw runError('ComfyUI 节点执行失败：检查模型、节点输入和 ComfyUI 日志', 'comfy_execution')
+    }
+    throw runError(
+      messages.some(([type]) => type === 'execution_interrupted')
+        ? 'ComfyUI 中断了这次运行'
+        : 'ComfyUI 运行失败：检查模型、节点输入和 ComfyUI 日志',
+      'comfy_execution',
+    )
   }
   const images = Object.values(entry.outputs ?? {}).flatMap((o) => [...(o.images ?? []), ...(o.gifs ?? [])])
   // A workflow that saves its pictures may preview steps on the way; what it saved is what it made.
@@ -291,21 +364,10 @@ function imagesOf(entry: History): Image[] {
 }
 
 /** A failed answer in words for the user: what ComfyUI said, then its status. */
-function failure(status: number, text: string): Error {
-  const why = explain(text)
-  return new Error(`ComfyUI 出错${why ? `：${why}` : ''}（状态码 ${status}）`)
-}
-
-/** ComfyUI's error answer in words: the message and the first node error's details. */
-function explain(text: string): string {
-  try {
-    const json = JSON.parse(text) as {
-      error?: { message?: string; details?: string }
-      node_errors?: Record<string, { errors?: { details?: string }[] }>
-    }
-    const nodeError = Object.values(json.node_errors ?? {})[0]?.errors?.[0]?.details
-    return [json.error?.message, nodeError || json.error?.details].filter(Boolean).join('：')
-  } catch {
-    return text.slice(0, 300) // not JSON: a proxy in front of ComfyUI, or something else at that address
-  }
+function failure(status: number, _text: string): RunError {
+  if (status === 401 || status === 403) return runError('ComfyUI 拒绝访问：检查反向代理的登录设置', 'comfy_auth')
+  if (status === 404) return runError('没有找到 ComfyUI API：检查地址和 ComfyUI 版本', 'comfy_api_missing')
+  if (status === 400 || status === 422) return runError('ComfyUI 拒绝了请求：检查工作流、模型和节点输入后重试', 'comfy_invalid_request')
+  if (status >= 500) return runError('ComfyUI 执行失败：请检查模型、节点输入和 ComfyUI 日志', 'comfy_execution')
+  return runError(`ComfyUI 请求失败（状态码 ${status}）：请检查 ComfyUI 是否可用`, 'comfy_request_failed')
 }
