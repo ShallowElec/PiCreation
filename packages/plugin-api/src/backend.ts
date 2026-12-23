@@ -310,7 +310,7 @@ export interface Made {
   outputs: Output[]
   /** The seed used, when the backend has one. */
   seed?: number
-  /** What the run cost. */
+  /** What the run cost. Left out by `resume` when the provider does not say it: the app goes by what the job was sent at. */
   cost?: Cost
   /**
    * How long it held the GPU, in seconds, waiting for it not counted, when the app measured it: a run on a remote

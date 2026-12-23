@@ -155,18 +155,29 @@ class Picture implements Lazy {
   }
 }
 
-/** What the app keeps of a submitted job: the operation and what the definition's `job` kept of the submit's answer. */
+/** What the app keeps of a request a platform took, to have what it makes later. */
 interface Kept {
   operation: string
+  /** What the definition's `job` kept of the submit's answer; empty for an operation that keeps no job. */
   job: Record<string, Json>
+  /** The answer to an operation that keeps no job, while the files it made are still to be fetched from the addresses in it. */
+  answer?: Json
 }
 
 function kept(state: JobState): Kept {
   const s = state as Partial<Kept> | null
   if (typeof s?.operation !== 'string' || !s.job || typeof s.job !== 'object' || Array.isArray(s.job))
     throw new Error('这个任务的记录不完整，无法继续')
-  return { operation: s.operation, job: s.job }
+  return { operation: s.operation, job: s.job, ...(s.answer === undefined ? {} : { answer: s.answer }) }
 }
+
+/** Whether `answer` holds what was made by its address, which the platform keeps for a while, and not as its bytes. */
+const linked = (spec: ProviderOperation['outputs'], answer: Json) =>
+  select(answer, spec.list).some((item) => {
+    if (spec.base64 && typeof first(item, spec.base64) === 'string') return false
+    const url = spec.url && first(item, spec.url)
+    return typeof url === 'string' && !url.startsWith('data:')
+  })
 
 const defaultWait = (ms: number, signal: CancelSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -392,10 +403,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
    * Answers what `ask` does, asked again while the platform cannot be reached or has trouble of its own, as a job goes on
    * there meanwhile; the last failure is thrown once SILENT_MS went by without one answer. That time is the waits asked
    * for and what each try took, at most its limit, so hours the computer slept are not counted as silence. A platform
-   * that says it has no such job, or does not give its file, is asked again for MISSING_MS. A run that is called off
-   * ends at the next wait: only the request under way is let end.
+   * that says it has no such job, or does not give its file, is asked again for MISSING_MS. The waits end with
+   * `waiting`: as the run is called off, where the platform keeps the job, and only the request under way is let end.
    */
-  async function persist<T>(job: JobContext, ask: () => Promise<T>): Promise<T> {
+  async function persist<T>(job: JobContext, ask: () => Promise<T>, waiting = job.signal): Promise<T> {
     let silent = 0
     let missing = 0
     for (let pause = 2; ; pause = Math.min(LONGEST_PAUSE, pause * 2)) {
@@ -410,7 +421,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           if (silent > SILENT_MS) throw new CallFailed(MESSAGES.unreachable, { cause: error })
           job.progress({ phase: '连接中断，正在重连' })
         }
-        await net.wait(pause * 1000, job.signal)
+        await net.wait(pause * 1000, waiting)
       }
     }
   }
@@ -593,8 +604,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       else outputs.push({ kind: 'image', file, mime, ...size })
     }
     if (outputs.length) return outputs
-    // A job's result can be fetched again; one that came with the answer to its request cannot.
-    if (!invalid || !op.job) job.ended?.()
+    // What has a job or an address can be fetched again; what came with the answer to its request cannot.
+    if (!invalid || !(op.job || linked(spec, answer))) job.ended?.()
     if (invalid) throw new Error('平台返回的结果文件无效，请重试')
     const refused = spec.refusal?.some(({ path, values }) => select(answer, path).some((v) => !values || among(values, v)))
     throw new Error(refused ? MESSAGES.refused : '平台没有返回结果')
@@ -610,7 +621,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     const name = resumed?.operation ?? routed?.operation ?? ''
     const op = def.operations[name]
     if (!op) throw new Error(`这个任务的操作 ${name} 已不存在，无法继续`)
-    if (resumed && (!op.job || !op.poll)) throw new Error('平台已不支持恢复此任务。请先到平台查看原任务，避免重复计费。')
+    if (resumed && resumed.answer === undefined && (!op.job || !op.poll))
+      throw new Error('平台已不支持恢复此任务。请先到平台查看原任务，避免重复计费。')
     let found = resumed?.job ?? {}
     const vars = variables(r, params, job, found)
     const grace = graceAfter(job.signal)
@@ -626,11 +638,13 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     const submit = (answerMs: number) => call(name, op.submit, vars, grace, { ...waits(job), answerMs, paid })
     let answer: Json
     let following: Following | undefined
-    if (!op.job) {
+    if (resumed?.answer !== undefined) answer = resumed.answer
+    else if (!op.job) {
       job.progress({ phase: '生成中' })
       // One request makes the picture and answers only once it is made, so it may take longer than an answer usually
       // does: a slow model's own time, with room to spare.
       answer = await submit(Math.max(ANSWER_MS, (model?.seconds ?? 0) * 3000))
+      if (linked(op.outputs, answer)) job.submitted({ operation: name, job: {}, answer })
     } else {
       if (!op.poll) throw new Error(`operation ${name} keeps a job but does not say how to poll it`)
       if (!resumed) {
@@ -650,31 +664,39 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     }
     job.progress({ phase: '下载结果' })
     let again = false
-    const outputs = await persist(job, async () => {
-      if (again && following) answer = await resultAgain(following, grace)
-      again = true
-      return saved(op, answer, r, job, grace)
-    }).catch((error: unknown) => {
-      // Paid for either way. A refused file may be gone, or only kept from here, as by a proxy: a job can be asked again.
-      const code = following ? 'unfetched' : 'expired'
-      if (error instanceof NotAllowed) throw Object.assign(error, { code })
-      throw gone(error) ? ending(code, error) : error
+    const outputs = await persist(
+      job,
+      async () => {
+        if (again && following) answer = await resultAgain(following, grace)
+        again = true
+        return saved(op, answer, r, job, grace)
+      },
+      // Nothing at the platform says again where a file is that came with no job, so it is tried for as long as may be.
+      following ? job.signal : grace,
+    ).catch((error: unknown) => {
+      // Paid for, and the app has what finds it again: a refused file may be gone, or only kept from here, as by a proxy.
+      if (error instanceof NotAllowed) throw Object.assign(error, { code: 'unfetched' })
+      throw gone(error) ? ending('unfetched', error) : error
     })
     const where = { response: answer, job: found }
     const seed = op.seed ? Number(first(where, op.seed)) : NaN
-    // The actual cost where the answer says it, else the estimate: some providers send it only now and then.
+    // The actual cost where the answer says it, else the estimate: some providers send it only now and then. The app knows
+    // at what price it sent what is only fetched now, which may be another by now.
     const values = (model?.cost ?? op.cost ?? []).map((t) => ({ value: first(where, t.path), rate: t.rate }))
     const cost: Cost | undefined = values.some((v) => v.value !== undefined)
       ? {
           amount: Math.round(values.reduce((sum, v) => sum + Number(v.value ?? 0) * v.rate, 0) * 1e6) / 1e6,
           currency: def.currency,
         }
-      : model && estimate(model, r)
+      : model && !resumed
+        ? estimate(model, r)
+        : undefined
     return { outputs, ...(Number.isFinite(seed) ? { seed } : {}), ...(cost ? { cost } : {}) }
   }
 
   async function query(state: JobState, credentials: Credentials): Promise<JobStatus> {
-    const { operation, job } = kept(state)
+    const { operation, job, answer } = kept(state)
+    if (answer !== undefined) return 'completed'
     const poll = def.operations[operation]?.poll
     if (!poll) return 'unknown'
     try {
@@ -698,7 +720,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     },
     generate: (r, job) => run(r, job),
     resume: (r, state, job) => run(r, job, state),
-    ...(Object.values(def.operations).some((op) => op.poll) ? { query } : {}),
+    query,
   }
   const signedIn = async (c: ProviderCall, credentials: Credentials) =>
     send(def, net, await build(def, c, { credentials }), new AbortController().signal, { aboutKey: true })
