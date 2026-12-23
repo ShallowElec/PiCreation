@@ -678,6 +678,8 @@ it.each(things)(
   async (thing) => {
     const id = await ordered(thing)
     const files = [await runsFile(), join((await kernel.session()).project.dir, 'project.json')]
+    // Told of before it is on disk: killed until then, the app does not know the job, and says that it may cost money.
+    await soon(async () => expect(await readFile(files[0]!, 'utf8')).toContain('"status":"sent"'))
     for (const file of files) await copyFile(file, `${file}-killed`)
     expect(await readFile(files[0]!, 'utf8')).not.toContain('charged')
     platform.says = 'completed'
