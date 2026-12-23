@@ -36,6 +36,15 @@ class Model:
             raise tasks.Cancelled()
 
 
+class Sam(Model):
+    """SAM, which answers a click with its scores of the masks and the masks, `answer`."""
+
+    files = {"encoder": "sam.onnx"}
+
+    def __call__(self, part, inputs, outputs=None):
+        return [numpy.zeros(1)] if part == "encoder" else [each[None, None] for each in self.answer]
+
+
 @unittest.skipIf(LACKING and not os.environ.get("CI"), f"needs {LACKING}")
 class Pictures(unittest.TestCase):
     def setUp(self):
@@ -48,9 +57,9 @@ class Pictures(unittest.TestCase):
         Image.fromarray(numpy.asarray(pixels, numpy.uint8)).save(path)
         return path
 
-    def made(self, task, run, *media):
+    def made(self, task, run, *media, **params):
         output = os.path.join(self.folder, "made.png")
-        size = task(run, {"media": list(media), "output": output})
+        size = task(run, {"media": list(media), "output": output, **params})
         pixels = numpy.asarray(Image.open(output)).astype(int)
         self.assertEqual(size, pixels.shape[1::-1])
         return pixels
@@ -60,6 +69,46 @@ class Pictures(unittest.TestCase):
         clear[0] = (200, 0, 0, 255)
         seen = numpy.asarray(tasks.read(self.saved("clear.png", clear)))
         self.assertEqual(seen[:, 0].tolist(), [[200, 0, 0], [255, 255, 255]])
+
+    def selected(self, points, *offers):
+        """What `points`, (x, y, include), pick out of a picture of 256 x 256, as many as SAM's cells, when it offers `offers`."""
+        guesses, masks = (numpy.array(each, numpy.float32) for each in zip(*offers))
+        clicks = [{"x": x, "y": y, "include": include} for x, y, include in points]
+        picture = self.saved("in.png", numpy.zeros((256, 256, 3)))
+        return self.made(tasks.segment, Sam((guesses, masks)), picture, points=clicks) > 0
+
+    def square(self, side, score=5):
+        """A mask of the square of `side` round (128, 128), its cells scored `score`, those outside the opposite."""
+        far = numpy.abs(numpy.arange(256) - 127.5)
+        return numpy.where(numpy.maximum(far, far[:, None]) < side / 2, score, -score)
+
+    def test_takes_the_thing_clicked_and_not_a_part_of_it(self):
+        click, more = (128, 128, True), (140, 128, True)
+        for what, points, whole, all_of_it, side in [
+            ("scored nearly as well as the part", [click], (0.65, self.square(100, 0.5)), 0.1, 100),
+            ("scored low, with a firm outline", [click], (0.1, self.square(100)), 0.1, 100),
+            ("scored low, with one that is not", [click], (0.5, self.square(100, 0.5)), 0.1, 20),
+            ("beside the whole picture, scored best", [click], (0.65, self.square(100, 0.5)), 0.95, 100),
+            ("of two clicks, what SAM scores best", [click, more], (0.8, self.square(100)), 0.1, 20),
+        ]:
+            with self.subTest(what):
+                made = self.selected(points, (0.9, self.square(20)), whole, (all_of_it, self.square(250)))
+                self.assertEqual(made.sum(), side * side)
+
+    def test_takes_specks_away_and_fills_small_holes_but_for_one_that_was_clicked(self):
+        mask = self.square(100)
+        speck, hole, piece = (slice(10, 12), slice(20, 22)), (slice(100, 102), slice(90, 92)), (slice(200, 210), slice(10, 20))
+        mask[speck], mask[hole], mask[piece] = 5, -5, 5
+        for what, clicks, there in [
+            ("both not clicked", [], (False, True)),
+            ("the speck wanted", [(21, 11, True)], (True, True)),
+            ("the hole wanted", [(91, 101, False)], (False, False)),
+            ("the speck clicked away", [(21, 11, False)], (False, True)),
+        ]:
+            with self.subTest(what):
+                made = self.selected([(128, 128, True), *clicks], (0.9, mask))
+                self.assertEqual((made[speck].all(), made[hole].all()), there)
+                self.assertTrue(made[piece].all())
 
     def cut_out(self, **run):
         """A red subject on a blue ground, 300 x 200, half of each mixed over 60 px between them, cut out just so."""
