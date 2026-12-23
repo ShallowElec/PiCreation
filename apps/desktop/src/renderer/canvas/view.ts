@@ -30,6 +30,8 @@ export interface Pulse {
   still: boolean
 }
 
+/** The distance a throw at 1 px/ms travels, independent of animation speed. */
+const COAST = 220
 /** How long a pulse lasts, at normal speed. */
 export const PULSE_MS = 1200
 /** How long, in ms, the camera flies into a focus view, and out of it again. */
@@ -72,7 +74,7 @@ export class View {
   readonly #listeners = new Set<() => void>()
   #animation = 0
   /** The zoom a run of wheel notches is heading for, and the screen point it keeps still. */
-  #zoomGoal: { z: number; at: Point } | null = null
+  #zoomGoal: { z: number; at: Point; drawn: number } | null = null
   /** Told whether the camera got where `fly` sent it, or another move took over first. */
   #landing: ((arrived: boolean) => void) | null = null
   /** Where the `glide` or `fly` under way is taking the camera, until it lands or another move takes over. */
@@ -123,31 +125,33 @@ export class View {
 
   /**
    * Zooms by `factor` about the screen point `at`, eased: each wheel notch moves the goal and the camera keeps closing
-   * in on it, so a run of notches is one smooth zoom instead of steps.
+   * in on it, so a run of notches is one smooth zoom instead of steps. The time since the last frame `drawn` counts on
+   * across notches: they come with a frame's start, so counted from the notch no time would pass before the frame.
    */
   zoomSmoothly(factor: number, at: Point): void {
-    const goal = { z: zoomBy(this.#zoomGoal?.z ?? this.camera.z, factor), at }
+    const before = this.#zoomGoal
+    const goal = { z: zoomBy(before?.z ?? this.camera.z, factor), at, drawn: before?.drawn ?? performance.now() }
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = goal
-    if (duration('glide', 1) === 0) {
+    const tau = duration('glide', 60)
+    if (!tau) {
       this.#zoomGoal = null
       this.camera = zoomAt(this.camera, at, goal.z / this.camera.z)
+      this.#settle()
       this.#emit()
       return
     }
-    let last = performance.now()
     const frame = (now: number) => {
-      // Covers about two thirds of what is left every 60 ms, whatever the frame rate.
-      const k = 1 - Math.exp(-(now - last) / 60)
-      last = now
+      const k = 1 - Math.exp(-Math.max(0, now - goal.drawn) / tau)
+      goal.drawn = now
       const z = this.camera.z + (goal.z - this.camera.z) * k
-      this.camera = zoomAt(this.camera, goal.at, z / this.camera.z)
-      if (Math.abs(goal.z - this.camera.z) / goal.z > 0.002 && this.#zoomGoal === goal) this.#animation = requestAnimationFrame(frame)
-      else {
+      const arrived = Math.abs(goal.z - z) / goal.z <= 0.002
+      this.camera = zoomAt(this.camera, goal.at, (arrived ? goal.z : z) / this.camera.z)
+      if (arrived) {
         this.#zoomGoal = null
         this.#settle()
-      }
+      } else this.#animation = requestAnimationFrame(frame)
       this.#emit()
     }
     this.#animation = requestAnimationFrame(frame)
@@ -157,17 +161,20 @@ export class View {
   coast(velocity: Point): void {
     this.#land(false)
     cancelAnimationFrame(this.#animation)
-    if (duration('coast', 1) === 0) return
-    let v = velocity
-    let last = performance.now()
+    this.#zoomGoal = null
+    const tau = duration('coast', COAST)
+    if (!tau) return
+    const start = performance.now()
+    const { x, y } = this.camera
+    const distance = Math.hypot(velocity.x, velocity.y) * COAST
+    // Integrating from the release point avoids overshooting on a late frame.
     const frame = (now: number) => {
-      const dt = now - last
-      last = now
-      this.camera = { ...this.camera, x: this.camera.x + v.x * dt, y: this.camera.y + v.y * dt }
-      const keep = Math.exp(-dt / 220)
-      v = { x: v.x * keep, y: v.y * keep }
+      const left = Math.exp(-Math.max(0, now - start) / tau)
+      const arrived = left * distance < 0.1
+      const moved = arrived ? COAST : COAST * (1 - left)
+      this.camera = { ...this.camera, x: x + velocity.x * moved, y: y + velocity.y * moved }
+      if (!arrived) this.#animation = requestAnimationFrame(frame)
       this.#emit()
-      if (Math.hypot(v.x, v.y) > 0.02) this.#animation = requestAnimationFrame(frame)
     }
     this.#animation = requestAnimationFrame(frame)
   }

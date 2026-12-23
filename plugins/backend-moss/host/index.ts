@@ -22,7 +22,7 @@ import type {
 import { Engine, EngineError, type EngineEvent } from './engine.ts'
 import { MossLibrary } from './library.ts'
 import { BUNDLE, choicesFrom, fromLibrary, type Found, type Inspected } from './models.ts'
-import { engineParams, explainError, phaseName, type EngineParams } from './request.ts'
+import { engineParams, errorCode, explainError, phaseName, type EngineParams } from './request.ts'
 
 /** The protocol this plugin speaks (MossInfer's docs/server-protocol.md). */
 const PROTOCOL = 2
@@ -45,6 +45,18 @@ interface Hello {
   capabilities: Record<string, boolean>
   values: Record<string, string[]>
 }
+
+/** Keeps the protocol category while replacing an engine-only message with an actionable, safe one. */
+const userError = (code: string, message: string) => {
+  const classified = errorCode(code, message)
+  return new EngineError(classified, explainError(classified, message))
+}
+
+const asUserError = (error: unknown): unknown => (error instanceof EngineError ? userError(error.code, error.message) : error)
+
+/** These check refusals depend on the final request or files, unlike momentary GPU availability. */
+const blocksRun = (code: string): boolean =>
+  ['incompatible_tier', 'invalid_params', 'invalid_argument', 'not_supported', 'model'].includes(code)
 
 const exists = (path: string) =>
   access(path).then(
@@ -384,6 +396,8 @@ class MossBackend implements Backend {
   async check(r: GenerateRequest): Promise<CheckResult> {
     const engine = await this.#ready()
     const params = this.#params(r)
+    // Older protocol-compatible engines do not provide a dry run. They retain their own validation at load/generate.
+    if (!this.#hello?.capabilities['check']) return { ok: true }
     // The engine checks one request at a time; a check asked while another runs waits its turn.
     for (let attempt = 0; ; attempt++) {
       try {
@@ -395,12 +409,14 @@ class MossBackend implements Backend {
         if (!result.ok)
           return {
             ok: false,
-            reason: result.error ? explainError(result.error.code, result.error.message) : '引擎不支持这项操作：换一个模型或运行位置',
+            reason: result.error
+              ? explainError(result.error.code, result.error.message)
+              : '引擎不支持这项操作：请换一个模型或运行位置后重试',
           }
         const seconds = result.plan?.estimate?.total_s
         return { ok: true, ...(seconds !== undefined ? { seconds } : {}) }
       } catch (error) {
-        if (!(error instanceof EngineError && error.code === 'busy') || attempt >= 5) throw error
+        if (!(error instanceof EngineError && error.code === 'busy') || attempt >= 5) throw asUserError(error)
         await new Promise((resolve) => setTimeout(resolve, 300))
       }
     }
@@ -410,7 +426,9 @@ class MossBackend implements Backend {
     const params = this.#params(r)
     const label = this.#found.models.find((m) => m.id === r.model)?.name ?? r.model
     const lease = await this.#context.gpu.acquire({ label, signal: job.signal })
-    const made = this.#make(r, params, job)
+    const made = this.#make(r, params, job).catch((error: unknown) => {
+      throw asUserError(error)
+    })
     // Only waited on: how the run ended is its caller's to hear.
     this.#run = made.then(
       () => {},
@@ -426,13 +444,17 @@ class MossBackend implements Backend {
   async #make(r: GenerateRequest, { load, generate }: EngineParams, { signal, progress }: JobContext): Promise<Made> {
     const engine = await this.#ready()
     const output = { kind: 'image', file: join(r.dir, PICTURE), mime: 'image/png', width: r.width, height: r.height } as const
+    if (signal.aborted) throw signal.reason as Error
+    await this.#checkRun(engine, load, generate)
+    if (signal.aborted) throw signal.reason as Error
+    if (!engine.alive) throw new EngineError('exited', 'MOSS 引擎已退出')
     const loadKey = JSON.stringify(load)
     if (this.#loaded !== loadKey) {
       this.#loaded = null
       await engine.request('load', load)
       this.#loaded = loadKey
+      if (signal.aborted) throw signal.reason as Error
     }
-    if (signal.aborted) throw signal.reason as Error
     return new Promise((resolve, reject) => {
       let last: Progress = { fraction: 0 }
       const onEvent = (event: EngineEvent) => {
@@ -455,7 +477,7 @@ class MossBackend implements Backend {
             const code = error?.code ?? 'error'
             // After a CUDA error the engine cannot be trusted; the next run starts a fresh one.
             if (code === 'cuda') void engine.stop()
-            reject(new Error(explainError(code, error?.message ?? '生成失败')))
+            reject(new EngineError(code, error?.message ?? '生成失败'))
           }
         }
       }
@@ -467,8 +489,29 @@ class MossBackend implements Backend {
       started.catch((error: unknown) => {
         engine.stopListening(started.id)
         signal.removeEventListener('abort', cancel)
-        reject(error instanceof EngineError ? new Error(explainError(error.code, error.message)) : error)
+        reject(error)
       })
     })
+  }
+
+  /**
+   * The final request can differ from the UI preview (for example after adding the edit LoRA), so check this exact
+   * load/generate pair on the engine that will run it. Only documented request, model, and compatibility refusals are
+   * stable enough to reject here: a busy check, an old engine, or a temporary memory estimate still gets the engine's
+   * normal run.
+   */
+  async #checkRun(engine: Engine, load: Record<string, unknown>, generate: Record<string, unknown>): Promise<void> {
+    if (!this.#hello?.capabilities['check']) return
+    try {
+      const result = await engine.request<{ ok: boolean; error: { code: string; message: string } | null }>('check', { load, generate })
+      if (result.ok || !result.error) return
+      const code = errorCode(result.error.code, result.error.message)
+      if (blocksRun(code)) throw new EngineError(code, result.error.message)
+    } catch (error) {
+      if (!engine.alive) throw new EngineError('exited', 'MOSS 引擎已退出')
+      // Some older builds advertise the method but reject it at the protocol level.
+      if (error instanceof EngineError && ['busy', 'invalid_method', 'method_not_found', 'out_of_memory'].includes(error.code)) return
+      throw error
+    }
   }
 }

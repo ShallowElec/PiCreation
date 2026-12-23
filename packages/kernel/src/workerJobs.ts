@@ -32,6 +32,7 @@ import {
   type QueuedJob,
 } from './shared/calls/worker'
 import type { UsageLine } from './workerUsage'
+import { RUN_FAILURE_CODES, type RunFailureCode } from './shared/api'
 
 /** How long a job and its files are kept once its client acknowledged it. */
 const ACKED_MS = 24 * 3600_000
@@ -47,6 +48,12 @@ const AGAIN_MS = 5_000
 const HEARD_AFTER = 3
 /** How many jobs one account may have queued at once. */
 const QUEUED_MAX = 20
+
+/** Only categories the controller understands cross the worker boundary. */
+const failureCode = (error: unknown): RunFailureCode | undefined => {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  return RUN_FAILURE_CODES.find((allowed) => allowed === code)
+}
 
 /** Who calls on the jobs: the client its token is, and whether it is the admin, who reaches every job. */
 export interface Caller {
@@ -463,7 +470,13 @@ export class WorkerJobs {
       const held = this.#used(job, gpuSeconds(), status)
       if (status === 'cancelled') return this.#recordSurely(job, { type: status, gpuSeconds: held })
       const reason = reasonOf(error)
-      return this.#recordSurely(job, { type: status, reason: this.#deps.told?.(reason) ?? reason, gpuSeconds: held })
+      const code = failureCode(error)
+      return this.#recordSurely(job, {
+        type: status,
+        reason: this.#deps.told?.(reason) ?? reason,
+        ...(code ? { code } : {}),
+        gpuSeconds: held,
+      })
     }
     await this.#recordSurely(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds(), 'done') })
   }

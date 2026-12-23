@@ -53,6 +53,16 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
   }
 })
 
+/** Waits until the project holds `words` as the `field` of its script or of a shot: the page saves by itself, in silence. */
+const saved = (window: Page, field: 'script' | 'action', words: string) =>
+  expect
+    .poll(() =>
+      window.evaluate(async () =>
+        (await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })).text(),
+      ),
+    )
+    .toContain(`"${field}":${JSON.stringify(words)}`)
+
 /** Loads the project anew from its canvas, which opens once what was typed is saved, and opens its page `name` again. */
 async function reopen(window: Page, name: string) {
   const views = window.getByRole('navigation', { name: '视图' })
@@ -90,9 +100,10 @@ test('the 画面 of a shot in the list shows all its words, up to eight lines', 
     const hidden = () => words.evaluate((field) => field.scrollHeight - field.clientHeight)
     await words.fill('阿遥提着录音机跑向灯塔。'.repeat(9))
     await expect.poll(hidden).toBe(0)
-    await words.fill('阿遥提着录音机跑向灯塔。'.repeat(60))
+    const long = '阿遥提着录音机跑向灯塔。'.repeat(60)
+    await words.fill(long)
     await expect.poll(hidden).toBeGreaterThan(0)
-    await leaveSaved(window)
+    await saved(window, 'action', long)
   } finally {
     await app.close()
   }

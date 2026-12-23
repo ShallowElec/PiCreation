@@ -11,7 +11,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import { jump } from '../places/places'
-import type { Store } from '../store'
+import { orderedBy, useStore, type Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { LATE, startsInText, type StatusLine } from './RecipeBar'
@@ -87,6 +87,7 @@ export function RunStatus({
       )}
       {status?.cost && <Chip tone="warn">约 {money(status.cost)}</Chip>}
       {vram && <span className="run-vram">{vram}</span>}
+      <OrderedBy store={store} run={run} />
       {onFix &&
         run?.state === 'failed' &&
         run.fixes?.map((fix, i) => (
@@ -104,6 +105,12 @@ export function RunStatus({
         ))}
     </div>
   )
+}
+
+/** Who sent the job that failed run `run` ended on, when that is someone else than the page's person (`orderedBy`). */
+export function OrderedBy({ store, run }: { store: Store; run: RunState | undefined }) {
+  const by = useStore(store, (s) => orderedBy(s, run))
+  return by === undefined ? null : <Chip tip={`只有 ${by} 能重新连接这个任务`}>由 {by} 提交</Chip>
 }
 
 /** Remote machine `machine`, which a run is on, while the connection to it is not up; undefined while it is, or for none. */

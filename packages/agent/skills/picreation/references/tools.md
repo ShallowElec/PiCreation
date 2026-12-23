@@ -47,8 +47,11 @@ Examples:
 | `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                 |
 | `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.                |
 | `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.    |
+| `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another.  |
 
 A plan the person accepts sets the cap the turn may spend and the deletions it may make without asking again. A declined plan means do not do it. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
+
+A run that lost its platform may still be done and paid for there. `generate` and `edit_picture` refuse such a picture until its request is settled: call `recover_run`. When that cannot tell, ask the person, who alone can have another ordered.
 
 ## External agents only
 
