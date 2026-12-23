@@ -27,7 +27,7 @@ import type { BackendCalls, Backends, Call } from '../backend'
 import { DISK_FULL, NO_ROOM } from '../diskFloor'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
-import { RunFailure } from '../runs'
+import { failureCode, RunFailure } from '../runs'
 import type { BackendInfo, BackendModel, GpuState, Plugins, ServerInfo } from '../shared/api'
 import {
   AWAY,
@@ -307,7 +307,7 @@ const jobEvent = z.discriminatedUnion('type', [
     cost: z.object({ amount: z.number(), currency: z.string() }).optional(),
     gpuSeconds: z.number().nonnegative(),
   }),
-  z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string() }),
+  z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string(), code: failureCode.optional() }),
   z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
 ])
 /**
@@ -1883,7 +1883,7 @@ export class Machine {
         }
         // A job already running finishes past the cap; only new ones are refused.
         const capped = this.#billing.capped()
-        if (capped) throw new RunFailure(capped, [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }])
+        if (capped) throw new RunFailure(capped, { fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }] })
         // A new run is refused at once while the machine is not connected; one handed over waits for it below.
         this.#connected()
         this.#named(call.account)
@@ -2046,10 +2046,13 @@ export class Machine {
               call.progress(progress)
             } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
-            else if (event.type === 'failed' || event.type === 'interrupted')
-              throw new Error(event.reason === NO_ROOM ? this.#diskFull() : event.reason)
-            // A job cancelled as the machine was taken away ends its run with the reason for that.
-            else if (event.type === 'cancelled') throw new Error(this.#gone ?? '远程机器上的任务被取消了')
+            else if (event.type === 'failed' || event.type === 'interrupted') {
+              const reason = event.reason === NO_ROOM ? this.#diskFull() : event.reason
+              throw event.type === 'failed' && event.code ? new RunFailure(reason, { code: event.code }) : new Error(reason)
+            } else if (event.type === 'cancelled') {
+              // A job cancelled as the machine was taken away ends its run with the reason for that.
+              throw new Error(this.#gone ?? '远程机器上的任务被取消了')
+            }
             // Only once it was handled: what was cut off in the middle is asked for again.
             from = event.seq + 1
           }

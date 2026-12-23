@@ -6,7 +6,15 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, MediaKind } from '@picreation/plugin-api'
-import { thumbUrl, type BackendInfo, type BackendModel, type EnvInfo, type RunState } from '@picreation/kernel/shared/api'
+import {
+  leftOf,
+  thumbUrl,
+  type BackendInfo,
+  type BackendModel,
+  type EnvInfo,
+  type OpenRequest,
+  type RunState,
+} from '@picreation/kernel/shared/api'
 import {
   connectedSockets,
   fitBlocker,
@@ -72,9 +80,9 @@ import { modelTitle, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
-import { quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
+import { lostJob, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
+import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
@@ -82,6 +90,8 @@ import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useChec
 import type { NodeActions } from './ImageNode'
 import { engineBlocker, ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
+  againLabel,
+  awayTip,
   checked,
   declared,
   DurationItems,
@@ -95,7 +105,10 @@ import {
   SwapModel,
   TierItems,
   useServerRate,
+  WaitAgain,
   waiting,
+  waitLabel,
+  waitTip,
   type Estimated,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
@@ -374,14 +387,20 @@ function inputShortLabel(issue: string): string {
 /** What keeps a picture from running here: where it runs, what it lacks, invalid/missing inputs, or no words. */
 type Stop = PlaceBlocker | 'lacking' | 'prompt' | { input: string }
 
+/** What keeps a run from having `lost`, a job its platform still has: the platform's plugin, which alone can ask for it, is off. */
+const awayStop = (lost: OpenRequest): PlaceBlocker | null =>
+  lost.away ? { reason: blockedTip('off', awayTip(lost)), label: BLOCKED.off, fix: 'engine' } : null
+
 /**
  * What keeps picture `id` from running here (`recipeStop`), then input conflicts or missing required inputs, then
  * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
- * null when nothing does or it has no recipe.
+ * null when nothing does or it has no recipe, or while running it only waits for a job that was lost (`lostJob`).
  */
 export function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return null
+  const lost = lostJob(store.state, id)
+  if (lost) return awayStop(lost)
   const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)
   if (recipe) return recipe
   const input = cardInputIssue(store.state.backend, p.recipe, connectedSockets(store.state.doc, id))
@@ -447,7 +466,10 @@ export function runOrFix(
 ): void {
   if (store.state.quietSample) store.set({ quietSample: false })
   const stop = stopOf(store, id)
+  const lost = lostJob(store.state, id)
   if (stop) openFix(store, stop, { ...fix, model: () => chooseModel(store, id), prompt: () => actions.askPrompt(id) })
+  // Its own job and nothing beside it: the models picked to compare are ordered from once the button says so again.
+  else if (lost) void api.reconnect(lost.id).catch(act.failed)
   else actions.run(id)
 }
 
@@ -1511,11 +1533,21 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
   const input = quiet ? null : cardInputIssue(backend, recipe, connectedSockets(doc, id))
-  const why = input || silent || quiet ? undefined : check?.find((c) => !c.result.ok)?.result.reason
-  const refusal = why === undefined ? undefined : `无法生成：${why}`
+  const answers = input || silent || quiet ? null : check
+  const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
+  const unasked = answers?.find((c) => c.unavailable)
+  const refusal = refused
+    ? { label: '无法生成', tip: `无法生成：${refused.result.reason || '引擎不支持当前参数，请检查模型设置。'}` }
+    : unasked
+      ? {
+          label: '未能预检',
+          tip: unasked.result.reason ? `未能预检：${unasked.result.reason}` : '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。',
+        }
+      : undefined
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
-  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, recipe.count)
+  const left = useStore(store, (s) => leftOf(s.runs.get(id), recipe.count))
+  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, left)
   // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
   const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
   const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
@@ -1528,7 +1560,12 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const models = [recipe.model, ...others.map((o) => o.model)]
   const rate = useServerRate(store, models)
   const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, models) && !rate
-  return { blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
+  // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
+  const lost = useStore(store, (s) => lostJob(s, id))
+  if (lost) {
+    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
+  }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
 }
 
 /**
@@ -1629,8 +1666,8 @@ export function RunSummary({
         </span>
       ) : (
         refusal && (
-          <span className="card2d-warn" data-tip={refusal}>
-            无法生成
+          <span className="card2d-warn" data-tip={refusal.tip}>
+            {refusal.label}
           </span>
         )
       )}
@@ -1786,11 +1823,16 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
       const p = readImage(doc.nodes[id])
       return p?.results[p.current] !== undefined
     })
-  const label = mixed
-    ? `${again ? '全部重新生成' : '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}`
-    : again
-      ? '全部重新生成'
-      : '全部生成'
+  // While each it runs has a job that was lost, it only waits for those, as the one picture's button does.
+  const requests = useStore(store, (s) => s.openRequests)
+  const lost = runs.flatMap((id) => lostJob({ openRequests: requests }, id) ?? [])
+  const waits = runs.length > 0 && lost.length === runs.length
+  const waited = {
+    ...(lost.every((r) => r.unfetched) && { unfetched: true as const }),
+    ...(lost.some((r) => r.outdated) && { outdated: true as const }),
+  }
+  const verb = waits ? waitLabel(waited) : again ? '全部重新生成' : undefined
+  const label = mixed ? `${verb ?? '生成'} ${runnable.length}/${runnable.length + blocked.length} ${unit}` : (verb ?? '全部生成')
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store, first)
@@ -1816,7 +1858,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           : 'input' in stop
             ? stop.input
             : stop.reason
-      : `${label}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
+      : `${label}${waits ? `：${waitTip(waited)}` : ''}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
   return (
     <>
       <span className="inspector-summary">
@@ -1839,7 +1881,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
           data-tip={tip}
           onClick={() => runAll(store, ids, { select: actions.select, lacking: () => needing[1](true), prompt: actions.askPrompt })}
         >
-          {again ? <Again /> : <Generate />}
+          {again || waits ? <Again /> : <Generate />}
           <span className="card2d-value">{label}</span>
         </button>
         {declined && <DeclinedMenu store={store} anchor={at} shown={needing} rows={rows} />}
@@ -1894,17 +1936,23 @@ function useRunGo(
   others: ModelPick[],
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
-  const { blocked, needs, input, refusal, estimated, unknownCost } = check
-  const label = runLabel(run, freshness, recipe)
+  const { lost, blocked, needs, input, refusal, estimated, unknownCost } = check
+  const label = lost ? waitLabel(lost) : runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated, unknownCost)
   const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
-  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal ? '无法生成' : undefined
+  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal?.label
   const text: RunText = blocked
     ? blockedText(label, blocked)
     : inputLabel
       ? { word: inputLabel, estimate: null }
       : { word: label, estimate, ...(badge && { badge }) }
-  return { ...check, label, estimate, inputLabel, text }
+  // What a request of the last run was, or may have been, charged for is charged for again.
+  const again = run?.state === 'failed' && run.kind === 'generate' && (run.code === 'expired' || run.request !== undefined)
+  const left = leftOf(run, recipe.count)
+  const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
+  const does = [rest, again && ORDERS_AGAIN].filter(Boolean).join('，')
+  const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost)}`
+  return { ...check, label, about, estimate, inputLabel, text }
 }
 
 /** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
@@ -1925,7 +1973,7 @@ function RunButton({
   said: ReturnType<typeof useRunGo>
   lacksApart?: boolean
 }) {
-  const { blocked, needs, input, inputLabel, refusal, estimated, unknownCost, stop, label, estimate } = said
+  const { blocked, needs, input, inputLabel, refusal, stop, label, about, estimate } = said
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
@@ -1938,7 +1986,7 @@ function RunButton({
   const declined = blocked?.fix === 'swap'
   // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
-  const tip = blocked?.reason ?? lacking ?? input ?? refusal ?? `${label}${estimateTip(estimated, unknownCost)}${stops} ${key('run')}`
+  const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${about}${stops} ${key('run')}`
   if (busy) return null
   if (stopped) return <Stopped said={stopped} />
   return (
@@ -1952,7 +2000,9 @@ function RunButton({
         {label === '生成' ? <Generate /> : <Again />}
         {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || inputLabel || refusal) && <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? '无法生成')}</span>}
+        {(blocked || inputLabel || refusal) && (
+          <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? refusal?.label)}</span>
+        )}
       </button>
       {needs && !lacksApart && (
         <ReadinessChip
@@ -2189,7 +2239,10 @@ export function Failed({
   mayRun: boolean
   mayEdit: boolean
   actions: CardActions
-  /** Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. */
+  /**
+   * Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. A job of an
+   * earlier run that was lost is waited for instead.
+   */
   retry: (() => void) | undefined
   /** The inspector is on this card: the card is the one selected. */
   inspected: boolean
@@ -2198,6 +2251,7 @@ export function Failed({
 }) {
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
+  const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
   // 详情 opens what is already on screen while the inspector shows this card's 状态, so it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
@@ -2215,9 +2269,10 @@ export function Failed({
         model={model}
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
       />
-      {retry && !failure?.stuck && !failure?.checking && (
-        <button className="chip card2d-retry" onClick={retry}>
-          重试
+      {lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
+      {retry && !lost && !failure?.stuck && !failure?.checking && (
+        <button className="chip card2d-retry" data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined} onClick={retry}>
+          {againLabel(run)}
         </button>
       )}
       {!shown && (

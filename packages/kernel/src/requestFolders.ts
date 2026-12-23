@@ -8,6 +8,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { KernelError } from './shared/rpc'
 
 export class RequestFolders {
   readonly root: string
@@ -39,8 +40,13 @@ export class RequestFolders {
 
   /** A new empty folder for one call of plugin `plugin`, its name starting with `kind`. */
   async folder(plugin: string, kind: string): Promise<string> {
-    await mkdir(this.of(plugin), { recursive: true })
-    return mkdtemp(join(this.of(plugin), `${kind}-`))
+    try {
+      await mkdir(this.of(plugin), { recursive: true })
+      return await mkdtemp(join(this.of(plugin), `${kind}-`))
+    } catch (error) {
+      // The system's own words name a path, and a card would show them.
+      throw new KernelError('unavailable', '无法创建临时文件夹：检查磁盘空间后重试', { cause: error })
+    }
   }
 
   /** Removes a temporary root with what calls left in it. */

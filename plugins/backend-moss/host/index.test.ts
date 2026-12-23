@@ -22,7 +22,7 @@ if (fs.existsSync(path.join(__dirname, 'dead'))) process.exit(1)
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
   if (method === 'hello') {
-    const capabilities = { release: fs.existsSync(path.join(__dirname, 'release')) }
+    const capabilities = { release: fs.existsSync(path.join(__dirname, 'release')), check: !fs.existsSync(path.join(__dirname, 'no-check')) }
     send({ id, result: { protocol_version: 2, version: 'test', capabilities, values: {} } })
   }
   if (method === 'inspect') {
@@ -37,11 +37,29 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
   if (['load', 'generate', 'release', 'unload'].includes(method)) {
     note(method)
-    send({ id, result: {} })
+    const failure = fs.existsSync(path.join(__dirname, 'failure')) ? fs.readFileSync(path.join(__dirname, 'failure'), 'utf8') : ''
+    if (failure === method) send({ id, error: { code: 'io', message: 'cannot read /private/models/token-secret.safetensors' } })
+    else send({ id, result: {} })
+  }
+  if (method === 'check') {
+    if (fs.existsSync(path.join(__dirname, 'no-check'))) send({ id, error: { code: 'invalid_method', message: 'check is unavailable' } })
+    else if (fs.existsSync(path.join(__dirname, 'check-exit'))) process.exit(1)
+    else if (fs.existsSync(path.join(__dirname, 'check-busy'))) send({ id, error: { code: 'busy', message: 'another check is running' } })
+    else if (fs.existsSync(path.join(__dirname, 'incompatible-tier')))
+      send({ id, result: { ok: false, refused_by: 'load', error: { code: 'invalid_argument', message: 'tier high with attention exact on a bf16 DiT and text encoder is the Reference configuration; use tier reference, or 8-bit attention' }, planned: false, plan: null } })
+    else if (fs.existsSync(path.join(__dirname, 'check-refusal'))) {
+      const code = fs.readFileSync(path.join(__dirname, 'check-refusal'), 'utf8')
+      send({ id, result: { ok: false, refused_by: 'generate', error: { code, message: 'refused by the checked request' }, planned: false, plan: null } })
+    } else send({ id, result: { ok: true, refused_by: null, error: null, planned: true, plan: null } })
   }
   if (method === 'generate') {
-    send({ event: 'progress', id, phase: 'denoise', fraction: 0.5 })
-    send({ event: 'done', id, status: 'ok', report: { seed_used: 3 } })
+    const failure = fs.existsSync(path.join(__dirname, 'failure')) ? fs.readFileSync(path.join(__dirname, 'failure'), 'utf8') : ''
+    const doneFailure = fs.existsSync(path.join(__dirname, 'done-failure')) ? fs.readFileSync(path.join(__dirname, 'done-failure'), 'utf8') : ''
+    if (!failure && doneFailure) send({ event: 'done', id, status: 'error', error: { code: doneFailure, message: 'private diagnostic' } })
+    else if (!failure) {
+      send({ event: 'progress', id, phase: 'denoise', fraction: 0.5 })
+      send({ event: 'done', id, status: 'ok', report: { seed_used: 3 } })
+    }
   }
   if (method === 'shutdown') {
     if (fs.existsSync(path.join(__dirname, 'slow-stop'))) setTimeout(() => process.exit(0), 200)
@@ -277,6 +295,94 @@ describe('the moss backend', () => {
     ).toMatchObject({ seed: 3 })
     expect(during).toEqual([true])
     expect(gpu.leased()).toBe(false)
+  })
+
+  it.each([
+    ['invalid_argument', '当前生成参数无效'],
+    ['invalid_params', '当前生成参数无效'],
+    ['not_supported', '当前引擎不支持此操作'],
+  ])('gives the same actionable %s reason at check and execution time', async (code, why) => {
+    await writeFile(join(dir, 'check-refusal'), code)
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    const check = await b.check!(request(), {})
+    expect(check).toMatchObject({ ok: false, reason: expect.stringContaining(why) })
+    await expect(b.generate(request(), job())).rejects.toMatchObject({ code, message: check.reason })
+    expect(await noted()).toEqual([])
+  })
+
+  it('rejects the documented BF16 high exact-attention conflict before loading or generating', async () => {
+    await writeFile(join(dir, 'incompatible-tier'), '')
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    await expect(b.generate(request(), job())).rejects.toMatchObject({
+      code: 'incompatible_tier',
+      message: expect.stringContaining('请把质量改为「最高」'),
+    })
+    expect(await noted()).toEqual([])
+  })
+
+  it.each(['invalid_params', 'invalid_argument', 'not_supported', 'model'])(
+    'does not load or generate after a deterministic check refusal of %s',
+    async (code) => {
+      await writeFile(join(dir, 'check-refusal'), code)
+      const { backend: b } = backend([await bundle()])
+      await ready(b)
+      await expect(b.generate(request(), job())).rejects.toMatchObject({ code })
+      expect(await noted()).toEqual([])
+    },
+  )
+
+  it.each(['busy', 'out_of_memory', 'cuda', 'io'])('leaves a non-deterministic check result of %s to the actual run', async (code) => {
+    if (code === 'busy') await writeFile(join(dir, 'check-busy'), '')
+    else await writeFile(join(dir, 'check-refusal'), code)
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    await expect(b.generate(request(), job())).resolves.toMatchObject({ seed: 3 })
+    expect(await noted()).toEqual(['load', 'generate'])
+  })
+
+  it('stops before loading when the engine exits during the dry run', async () => {
+    await writeFile(join(dir, 'check-exit'), '')
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    await expect(b.generate(request(), job())).rejects.toMatchObject({
+      code: 'exited',
+      message: expect.stringContaining('MOSS 引擎已退出'),
+    })
+    expect(await noted()).toEqual([])
+  })
+
+  it('leaves validation to a protocol-compatible engine that does not advertise check', async () => {
+    await writeFile(join(dir, 'no-check'), '')
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    await expect(b.check!(request(), {})).resolves.toEqual({ ok: true })
+    await expect(b.generate(request(), job())).resolves.toMatchObject({ seed: 3 })
+  })
+
+  it.each(['load', 'generate'])('keeps the immediate %s error category while giving the user a safe diagnostic', async (method) => {
+    await writeFile(join(dir, 'failure'), method)
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    await expect(b.generate(request(), job())).rejects.toMatchObject({
+      code: 'io',
+      message: expect.stringContaining('无法读取所需文件'),
+    })
+    await expect(b.generate(request(), job())).rejects.not.toThrow('/private/models')
+  })
+
+  it.each([
+    ['out_of_memory', '显存不足'],
+    ['cuda', '显卡运行错误'],
+    ['model', '模型文件错误'],
+    ['io', '无法读取所需文件'],
+    ['exited', 'MOSS 引擎已退出'],
+  ])('keeps the done %s category with an actionable error', async (code, message) => {
+    await writeFile(join(dir, 'done-failure'), code)
+    const { backend: b } = backend([await bundle()])
+    await ready(b)
+    await expect(b.generate(request(), job())).rejects.toMatchObject({ code, message: expect.stringContaining(message) })
   })
 
   it.each([

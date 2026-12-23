@@ -2138,6 +2138,14 @@ input.number {
   grid-column: 1 / -1;
 }
 
+/* What is known of an open request takes a full row rather than squeezing its state. */
+.flyout .run-request-text {
+  grid-column: 1 / -1;
+  color: var(--sr-t3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 /*
  * The meter's line kept while the run has no meter, as tall as its track (`.ui-meter-track`): a row whose run starts
  * grows by nothing, so the rows under it stay put.

@@ -1991,6 +1991,16 @@ describe('sharing a project', () => {
     expect(named.at(-1)?.args[1]).toEqual([c.id])
   })
 
+  it('tells a project’s kernel that a member who was deleted may not open it any more', async () => {
+    const { url, owner, project, ownerId, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [memberId] } })
+    await callGateway(url, owner, 'members.delete', memberId)
+    expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: expect.any(String) })
+    expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [] } })
+  })
+
   it('does not bring a deleted member back onto a project when the member whose archive held it is restored', async () => {
     const { url, owner, memberId } = await ownerAndMember()
     const c = await another(url, owner, '小蓝')

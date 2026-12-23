@@ -11,6 +11,7 @@ export type {
   GenerateRequest,
   JobContext,
   JobState,
+  JobStatus,
   KnownCapability,
   Limits,
   Made,

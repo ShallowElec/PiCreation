@@ -56,6 +56,23 @@ describe('Google Gemini', () => {
     await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow('未通过平台安全审核')
   })
 
+  it.each([
+    ['prompt feedback', { promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } }, '未通过平台安全审核'],
+    ['the token limit', { candidates: [{ finishReason: 'MAX_TOKENS' }] }, '平台未返回图片：输出达到长度上限，请缩短提示词后重试'],
+    ['an image generation failure', { candidates: [{ finishReason: 'IMAGE_OTHER' }] }, '平台未返回图片：模型未能生成图片，请稍后重试'],
+  ])('explains why an image response with no picture ended: %s', async (_, reply, message) => {
+    const backend = await google({ [generate]: { json: reply } })
+    await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow(message)
+  })
+
+  it.each([{ candidates: { finishReason: 'MAX_TOKENS' } }, { candidates: [null, { content: { parts: {} } }] }])(
+    'lets the kit describe malformed candidates without leaking a TypeError: %j',
+    async (reply) => {
+      const backend = await google({ [generate]: { json: reply } })
+      await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow('平台没有返回结果')
+    },
+  )
+
   it('makes a video between a first and last frame as a background interaction, and collects it after a restart', async () => {
     const backend = await google({
       [`POST ${api}/interactions`]: { json: created },

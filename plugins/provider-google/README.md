@@ -17,6 +17,8 @@ Read on 2026-11-24:
 - https://ai.google.dev/gemini-api/docs/pricing, https://ai.google.dev/gemini-api/docs/billing
 - https://ai.google.dev/gemini-api/docs/deprecations, https://ai.google.dev/gemini-api/docs/imagen, https://ai.google.dev/gemini-api/docs/video
 
+What becomes of a request that is cancelled or lost, read on 2026-12-23 in https://ai.google.dev/gemini-api/docs/background-execution, https://ai.google.dev/gemini-api/docs/billing and https://aistudio.google.com/docs/long-decode: a cancel is answered with `status: cancelled`, which the interaction itself shows a little later, and work done before that is paid for. The page's list of models that run in the background leaves out Omni, so that its videos can be cancelled is not confirmed. A picture's request has no job, so one whose answer was lost cannot be asked about. `jobsUrl` is AI Studio's log of interactions, which Google lists for projects of the paid tier.
+
 Not settled by the docs:
 
 - The guide's picture samples use `/v1/`, the REST reference `/v1beta/`; this uses `/v1beta/`.

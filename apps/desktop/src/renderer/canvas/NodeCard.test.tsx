@@ -1,4 +1,4 @@
-import { thumbUrl, type EnvInfo, type PluginInfo, type RunState, type Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type EnvInfo, type OpenRequest, type PluginInfo, type RunState, type Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
@@ -611,6 +611,24 @@ it('a picture whose model takes no prompt runs from its run button without askin
   expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [], ran: [['n1']] })
 })
 
+it.each([
+  ['the kernel’s own words where it has some', '插件「云平台」已停用', '未能预检：插件「云平台」已停用'],
+  ['no raw exception', 'ECONNRESET /private/file', '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。'],
+])('tells a lost check apart from a refusal and leaves generation on, with %s', async (_, message, tip) => {
+  actions.run.mockClear()
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockRejectedValue(new Error(message))
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔' } }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect(page.text()).toContain('未能预检')
+  expect(page.text()).not.toContain('无法生成')
+  expect(run?.['data-tip']).toBe(tip)
+  await page.fire('click', 'card2d-run')
+  expect(actions.run).toHaveBeenCalledWith('n1')
+})
+
 it.each<[string, string, { warned: boolean; tip: string }]>([
   ['with no prompt is no refusal: it asks for one once pressed', ' ', { warned: false, tip: '再生成 1 张' }],
   ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', { warned: true, tip: '无法生成：输入「海」还没有图片' }],
@@ -622,6 +640,57 @@ it.each<[string, string, { warned: boolean; tip: string }]>([
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   expect({ warned: page.text().includes('无法生成'), tip: String(run?.['data-tip']).split('，')[0]?.trim() }).toEqual(said)
+})
+
+it.each<[string, Partial<OpenRequest>, string, string[]]>([
+  [
+    'lost waits for that again, whatever keeps it from running now',
+    { status: 'lost', reconnects: true },
+    '重新连接：继续等待已提交的任务，不会再次计费 ',
+    ['r1'],
+  ],
+  [
+    'lost says that it makes what the picture asked for then, once that changed',
+    { status: 'lost', reconnects: true, outdated: true },
+    '重新连接：继续等待已提交的任务，不会再次计费，结果按提交时的提示词生成 ',
+    ['r1'],
+  ],
+  ['may never have got orders another, once it can run', { status: 'unknown' }, '', []],
+])('the run button of a picture whose last run ended on a job its platform %s', async (_, request, tip, waited) => {
+  actions.run.mockClear()
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+  reconnect.mockClear()
+  const ended: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', interrupted: true, request: 'r1' }
+  const store = storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), [ended])
+  store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'lost', ...request }] })
+  const page = mount(soloCard(store))
+  await page.settle()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  await page.fire('click', 'card2d-run')
+  expect(page.text()).toContain(waited.length ? '重新连接' : '重新生成')
+  expect(run?.['data-tip']).toContain(tip)
+  expect({ waited: reconnect.mock.calls.flat(), ran: actions.run.mock.calls }).toEqual({ waited, ran: [] })
+})
+
+it('the run button of a picture whose last run made three of its four makes the one left, at the price of one', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
+  const message = '已生成 3 张，第 4 张未生成'
+  const ended: RunState = { node: 'n1', state: 'failed', kind: 'generate', message, interrupted: true, partial: { made: 3, of: 4 } }
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔', count: 4 } }), [ended])))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect(run?.['data-tip']).toMatch(/^重试：只生成剩余的 1 张/)
+  expect(page.text()).toContain('¥0.10')
+})
+
+it('the run button of a picture whose platform charged for a result it no longer has makes it anew, and says that costs again', async () => {
+  const message = '任务已完成并计费，但结果已过期，无法取回'
+  const page = mount(soloCard(storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'generate', code: 'expired', message }])))
+  await page.settle()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect(run?.['data-tip']).toMatch(/^重新生成：提交新的任务，会再次计费/)
 })
 
 it.each<[string, RunState[], boolean]>([
@@ -930,6 +999,21 @@ it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>(
   await page.click('重试')
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
 })
+
+it.each<'generate' | 'steps'>(['generate', 'steps'])(
+  'a failed card with an earlier job lost waits for that in place of 重试: %s',
+  async (kind) => {
+    const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+    reconnect.mockClear()
+    const store = storeWith(picture(), failedAs(kind))
+    store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'n1', kind, at: 1, status: 'lost', reconnects: true }] })
+    const page = mount(card(store))
+    await page.settle()
+    expect(page.said()).not.toContain('重试')
+    await page.click('重新连接')
+    expect(reconnect.mock.calls).toEqual([['r1']])
+  },
+)
 
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParams>, 'generate' | 'steps', number]>([
   ['the one selected whose generation failed, on its run button only', { selected: true, solo: true }, {}, 'generate', 1],

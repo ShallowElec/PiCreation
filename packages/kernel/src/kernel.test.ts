@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -815,6 +815,24 @@ it('closes the open project it takes down, so a later change cannot save it in t
     }
     const file = JSON.parse(await readFile(join(taken[0]?.dir ?? '', 'project.json'), 'utf8')) as { version: number }
     expect(file.version).toBe(FORMAT - 1)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('goes on with a project that could not close, and lets go of it as the app stops all the same', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  const text = { command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } } }
+  try {
+    const project = join(dir, 'projects', 'a')
+    await withProject(project)
+    await kernel.openProject(project)
+    vi.spyOn(Session.prototype, 'close').mockRejectedValue(new Error('磁盘已满'))
+    await expect(kernel.admin('projects.downgrade', [{ to: FORMAT - 1 }])).rejects.toThrow('磁盘已满')
+    expect(await kernel.execute(text)).toMatchObject({ ok: true })
+    await kernel.close()
+    await expect(access(join(project, LOCK))).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
