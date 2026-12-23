@@ -758,7 +758,12 @@ app.on('before-quit', (event) => {
   if (quitting || !quitQuestion.answered()) return
   quitting = true
   hideWindows()
-  kernel.once('exit', () => app.quit())
+  kernel.once('exit', () => {
+    app.quit()
+    // A page hidden right after a click may never say that it may close: Chromium waits a second for it, but without end
+    // while a debugger is attached, such as Playwright's. Not at once, as a server's page sends its last edits there.
+    setTimeout(() => BrowserWindow.getAllWindows().forEach((open) => open.destroy()), 1000)
+  })
   // A kernel that already lost its channel is on its way out by itself.
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
 })

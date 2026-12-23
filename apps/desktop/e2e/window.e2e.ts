@@ -37,6 +37,20 @@ test('quitting stops the kernel cleanly, which removes the kernel.json it publis
   expect(existsSync(published)).toBe(false)
 })
 
+test('the app quits although its hidden page no longer answers', async () => {
+  const app = await launch()
+  await app.firstWindow()
+  // Only once the window is hidden: the trace is saved before that, for which the page has to answer.
+  await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows()
+    window!.once('hide', () => void window!.webContents.executeJavaScript('for (;;);'))
+  })
+  // Playwright forgets the process once the app is closed.
+  const child = app.process()
+  await app.close()
+  await expect.poll(() => child.exitCode).toBe(0)
+})
+
 test('a launch after one that died before its window painted goes without hardware acceleration, once', async () => {
   const home = newHome()
   const pending = join(home, 'user-data', 'start-pending')
