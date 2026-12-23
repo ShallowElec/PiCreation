@@ -172,6 +172,13 @@ export function mount(first: ReactNode) {
   })
   // The page is a desktop's: wide and tall, motion not reduced, so no media query the page asks about matches.
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
+  // There is no layout, so nothing is ever told of a change.
+  const Observer = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  for (const observer of ['ResizeObserver', 'MutationObserver']) if (!(observer in globalThis)) vi.stubGlobal(observer, Observer)
   if (!('innerWidth' in globalThis)) vi.stubGlobal('innerWidth', 1600)
   if (!('innerHeight' in globalThis)) vi.stubGlobal('innerHeight', 900)
   const page = new FakeNode('DIV')

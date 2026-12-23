@@ -19,7 +19,7 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useAble } from '../firstRun/able'
 import { awaitStart } from '../firstRun/start'
 import { useNarrow, useSheet } from '../narrow'
-import { holds, useStore, type Store } from '../store'
+import { holds, NO_FOCUS, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { otherResult, type Compared } from './CompareView'
@@ -417,6 +417,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useLayoutEffect(() => {
     store.set({ edited: editedNode === null ? null : { node: editedNode, step: editedStep } })
   }, [store, editedNode, editedStep])
+  // Another page can take the canvas's place while a picture is open or edited on it: the canvas comes back as it was
+  // before that, and nothing goes by what it was in meanwhile.
+  useLayoutEffect(
+    () => () => {
+      view.leave(editingRef.current?.back)
+      store.set({ edited: null, focus: NO_FOCUS })
+    },
+    [store, view, editingRef],
+  )
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
   const keys = keyHandlers({
@@ -669,7 +678,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       framesIn: (area) => frames.flatMap((f) => (!f.f.collapsed && intersects(f.box, area) ? [f.box] : [])),
       // The page's own controls and panels over the window, which the wires keep from under, the inspector and the
       // minimap too: measured once the canvas has drawn, since they stand still on screen while the camera moves.
-      chrome: measured([...document.querySelectorAll('.rail, .corner .star, .cluster, .inspector, .inspector-tab, .minimap-map')]),
+      chrome: measured([
+        ...document.querySelectorAll('.frame-header, .rail, .corner .star, .cluster, .inspector, .inspector-tab, .minimap-map'),
+      ]),
       grids,
       selected,
       wire: edgeSelected,

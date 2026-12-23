@@ -5,6 +5,7 @@ import { emptyCut } from '@picreation/kernel/shared/timeline'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { Header } from '../chrome/Header'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { toast } from '../toast'
@@ -101,7 +102,9 @@ function page(filmJob = job()) {
     document: documentOf(film()),
     rev: 0,
     project: { name: '潮汐来信', dir: '/projects/tide' },
+    history: {},
     runs: [],
+    downloads: { downloads: [] },
     asks: [],
     plugins: { plugins: [] },
     contributions: { entries: [] },
@@ -248,6 +251,12 @@ it('opens at the shot asked for once, and an episode opened again where its play
 
 it.each(['画布', '项目'])('hands the shot it was opened at on to %s while nobody moved the playhead', async (way) => {
   const { store, shown } = cutPage('s9')
+  shown.show(
+    <>
+      <Header store={store} />
+      <FilmWorkspace store={store} />
+    </>,
+  )
   await shown.click(way)
   expect(store.state).toMatchObject({ workspace: 'canvas', focusShot: 's9' })
 })

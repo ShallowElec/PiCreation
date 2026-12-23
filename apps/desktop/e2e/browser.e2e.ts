@@ -176,7 +176,7 @@ test('in a browser, the project menu’s greyed 在文件夹中显示 says why b
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '项目菜单' }).click()
+    await page.locator('button.header-project').click()
     const reveal = page.getByRole('button', { name: '在文件夹中显示' })
     const above = reveal.locator('xpath=preceding-sibling::*[1]')
     await reveal.hover()

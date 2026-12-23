@@ -83,6 +83,9 @@ const SYSTEM_ERRORS: Record<string, string> = {
   EAI_AGAIN: '找不到这个地址，请检查网络',
 }
 
+/** The system error whose code `text` names, in words for the user; undefined for any other text. */
+export const systemError = (text: string): string | undefined => SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? '']
+
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
 let pageStore: Store | undefined
 
@@ -108,8 +111,7 @@ export function failed(error: unknown): void {
     })
     return
   }
-  const plain =
-    SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? undefined : '操作未完成，请重试')
+  const plain = systemError(text) ?? (/\p{Script=Han}/u.test(text) ? undefined : '操作未完成，请重试')
   if (plain) {
     toast(plain, 8000, undefined, text)
     logPage('toast', text, 'warn')

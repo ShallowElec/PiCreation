@@ -5,7 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
@@ -35,6 +35,7 @@ export function ScriptWorkspace({
   focus,
   writing,
   showAnchors,
+  tools,
   litShotId,
   locateShotId,
   importOpen,
@@ -77,6 +78,8 @@ export function ScriptWorkspace({
   /** It opens to be written in: the script has the caret, after the words already there. */
   writing: boolean
   showAnchors: boolean
+  /** What stands last in the page's head. */
+  tools: ReactNode
   litShotId: string | null
   locateShotId: string | null
   importOpen: boolean
@@ -282,6 +285,7 @@ export function ScriptWorkspace({
                 <span>导入分镜</span>
               </button>
             )}
+            {tools}
           </div>
         </header>
 

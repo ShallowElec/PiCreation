@@ -13,17 +13,13 @@ import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
-import { BillingPills } from '../chrome/BillingPill'
-import { ServerStatus } from '../chrome/ServerStatus'
-import { WorkspaceTabs } from '../chrome/TopClusters'
 import { ProjectTools } from '../film/ProjectTools'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotMedia'
 import * as icon from '../icons'
 import { goTo } from '../pages'
-import { chooseShot, holds, useStore, type Store, type Workspace } from '../store'
+import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { Chip, Status } from '../ui/labels'
 import { referenceChoices } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
 import { newShot, useStory, type StoryShot } from './draft'
@@ -161,9 +157,7 @@ const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
   )
 
 export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
-  const project = useStore(store, (s) => s.project)
   const doc = useStore(store, (s) => s.doc)
-  const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const onServer = useStore(store, (s) => Boolean(s.server))
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
@@ -177,16 +171,19 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [hideStills, setHideStills] = useState(false)
   const [hideNotes, setHideNotes] = useState(false)
   const [boardFilter, setBoardFilter] = useState<BoardFilter>('all')
-  // The shot selected on every page, which the board begins with its first of until one is chosen. It may be one of
-  // another episode, or one since deleted, and nothing may be saved under those here.
-  const chosen = useStore(store, (s) => s.focusShot)
-  const shotAt = chosen === undefined && mode === 'board' ? plan.shots[0]?.id : chosen
-  const shotId = plan.shots.find((shot) => shot.id === shotAt)?.id ?? null
+  const shotId = useStore(store, (s) => shotAmong(s, plan.shots)?.id ?? null)
   const [rulerOpen, setRulerOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [importedText, setImportedText] = useState('')
   const [localError, setLocalError] = useState('')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
+  // What the one page says or asks is not the other's.
+  const [shownMode, setShownMode] = useState(mode)
+  if (shownMode !== mode) {
+    setShownMode(mode)
+    setLocalError('')
+    setPendingConfirm(null)
+  }
   const [busy, setBusy] = useState(false)
   const [requestAgents, setRequestAgents] = useState<StoryRequestAgent[] | null>(null)
   const [requestLoading, setRequestLoading] = useState(false)
@@ -220,12 +217,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setSubmittedRequest(null)
   }, [episode.suggestions, pendingRequest, submittedRequest])
 
-  const switchMode = (next: Workspace) => {
-    setPendingConfirm(null)
-    setLocalError('')
-    void goTo(store, { workspace: next })
-  }
-
   const locateAllOnCanvas = () => {
     const cards = plan.shots.flatMap((shot) => linked(shot.id) ?? [])
     if (cards.length) void goTo(store, { cards })
@@ -238,9 +229,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setPendingConfirm(null)
     const at = store.state.storyAt ?? (view ? toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }) : { x: 0, y: 0 })
     try {
-      await goTo(store, { cards: await apply(at) })
+      const cards = await apply(at)
+      // The header can have taken the person elsewhere meanwhile, where they stay.
+      if (store.state.workspace === 'board') await goTo(store, { cards })
     } catch (reason) {
-      setLocalError(reason instanceof Error ? reason.message : '添加到画布失败，请重试')
+      setLocalError((reason instanceof Error && reason.message) || '添加到画布失败，请重试')
     } finally {
       setBusy(false)
     }
@@ -272,7 +265,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     }
     setLocalError('')
     if (!(await flush())) {
-      setLocalError(error || '保存失败，未复制')
+      setLocalError('保存失败，未复制')
       return
     }
     const { id, name, story } = savedEpisode()
@@ -582,62 +575,21 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     })
   }
 
-  const saveTone = status === 'error' ? 'danger' : status === 'conflict' ? 'warn' : status === 'saving' ? 'neutral' : 'ok'
-  const saveText = status === 'error' ? '保存失败' : status === 'conflict' ? '版本冲突' : status === 'saving' ? '正在保存' : '已保存'
+  const tools = (
+    <ProjectTools
+      store={store}
+      story={plan}
+      {...(shotId ? { shotId } : {})}
+      onLocate={(start, end) => {
+        const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
+        textarea?.focus()
+        textarea?.setSelectionRange(start, end)
+      }}
+    />
+  )
 
   return (
     <div className="story-workspace">
-      <header className="story-topbar">
-        <div className="story-topbar-left">
-          {mayOwn && (
-            <>
-              <button type="button" className="project-home" disabled={busy} onClick={() => void goTo(store, { home: true })}>
-                <icon.Back />
-                项目
-              </button>
-              <span className="project-sep" aria-hidden="true">
-                /
-              </span>
-            </>
-          )}
-          <span className="story-project-name" data-tip={project.name}>
-            {project.name}
-          </span>
-          <Status tone={saveTone} tip={error || saveText}>
-            {saveText}
-          </Status>
-          {!mayEdit && <Chip icon={<icon.Eye />}>仅查看</Chip>}
-        </div>
-
-        <WorkspaceTabs active={mode} disabled={busy} onSelect={switchMode} />
-
-        <div className="story-topbar-right">
-          <ProjectTools
-            store={store}
-            story={plan}
-            {...(shotId ? { shotId } : {})}
-            onLocate={(start, end) => {
-              const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
-              textarea?.focus()
-              textarea?.setSelectionRange(start, end)
-            }}
-          />
-          <BillingPills store={store} />
-          <ServerStatus store={store} />
-        </div>
-      </header>
-
-      {status === 'error' && (
-        <div className="story-banner danger" role="alert">
-          <span>{error || '保存失败，草稿已保留'}</span>
-          <div className="story-banner-actions">
-            <button type="button" className="story-btn sm" onClick={() => void flush()}>
-              重试
-            </button>
-          </div>
-        </div>
-      )}
-
       {status === 'conflict' && (
         <div className="story-banner warn" role="alert">
           <span>{error || '项目中的剧本和分镜已在别处更新，本地修改已保留'}</span>
@@ -699,6 +651,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             focus={scriptFocus}
             writing={writing}
             showAnchors={showAnchors}
+            tools={tools}
             litShotId={shotId}
             locateShotId={locateShotId}
             importOpen={importOpen}
@@ -744,6 +697,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             hideStills={hideStills}
             hideNotes={hideNotes}
             filter={boardFilter}
+            tools={tools}
             detailShotId={shotId}
             firstShotId={firstShot?.id}
             rulerOpen={rulerOpen}

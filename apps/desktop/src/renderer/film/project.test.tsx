@@ -154,13 +154,13 @@ it('saves what is changed again during a save after it, all at once', async () =
 })
 
 it.each<[string, (page: ReturnType<typeof open>) => void, string]>([
-  ['the connection is lost', ({ store }) => store.set({ online: false }), '未连接，已保留改动'],
+  ['the connection is lost', ({ store }) => store.set({ online: false }), '未连接'],
   [
     // The kernel's document then has the edit all the same.
     'the disk is full',
     ({ saves, write }) =>
       void saves.mockImplementationOnce(async ({ args }) => ({ ...write(args as FilmEdit), ok: false, code: 'failed', message: '' })),
-    '保存失败，请重试',
+    '',
   ],
 ])('keeps an edit when %s, and saves it when asked again', async (_, trouble, error) => {
   const page = open()

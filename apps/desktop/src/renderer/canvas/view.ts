@@ -193,6 +193,12 @@ export class View {
     this.#emit()
   }
 
+  /** Has no picture open any more, at once, with the camera at `back` or else where the canvas's was behind the picture. */
+  leave(back = this.open?.back): void {
+    if (this.open) this.setOpen(null)
+    if (back) this.setCamera(back)
+  }
+
   /** Moves the camera to `target` smoothly; an input during the move takes over from wherever it got to. */
   glide(target: Camera, ms = 320): void {
     this.#glide(target, ms, false)

@@ -10,7 +10,7 @@ import * as act from '../../actions'
 import { Choice } from '../../canvas/controls'
 import { gateway, pageProject } from '../../gateway'
 import { Close, IconButton, Plus } from '../../icons'
-import { hueOf } from '../TopClusters'
+import { hueOf } from '../Header'
 import { Foot, Group, Row } from './primitives'
 
 const ROLES: { value: ProjectRole; label: string }[] = [

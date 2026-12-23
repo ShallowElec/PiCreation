@@ -59,7 +59,8 @@ class Editor {
   /** The edit being sent, which later ones no longer join. */
   private sending?: Edit
   private saving?: Promise<void>
-  private error = ''
+  /** Why the last edit or save failed, empty when there is no telling; none while nothing failed. */
+  private error: string | undefined
   private documentId = ''
   private seen!: State
   private value: Work
@@ -86,8 +87,8 @@ class Editor {
     return {
       film: openFilm(film, opened),
       nodes,
-      status: refused.length ? 'conflict' : this.error ? 'failed' : this.edits.length ? 'saving' : 'saved',
-      error: refused[0]?.refused ?? (this.error || (unreadable.length ? `无法读取${namesOf(nodes, unreadable)}` : '')),
+      status: refused.length ? 'conflict' : this.error !== undefined ? 'failed' : this.edits.length ? 'saving' : 'saved',
+      error: refused[0]?.refused ?? this.error ?? (unreadable.length ? `无法读取${namesOf(nodes, unreadable)}` : ''),
       closed: new Set([...refused.flatMap((edit) => [...edit.writes.keys()]), ...unreadable]),
     }
   }
@@ -177,7 +178,7 @@ class Editor {
   private async send(): Promise<void> {
     // This ends, and clears `saving`, in the very step that finds nothing left to send: an edit made after it starts anew.
     await Promise.resolve()
-    this.error = ''
+    this.error = undefined
     try {
       for (;;) {
         this.publish()
@@ -188,7 +189,7 @@ class Editor {
           for (const edit of this.edits) edit.refused = '项目已切换'
           continue
         }
-        if (!online) return void this.fail('未连接，已保留改动')
+        if (!online) return void this.fail('未连接')
         // A change the page has seen since, it would write over unasked.
         const theirs = [...edit.writes].flatMap(([id, { node, on }]) =>
           [...on, node?.params].some((params) => equal(paramsOf(doc.nodes, id), params)) ? [] : id,
@@ -205,8 +206,8 @@ class Editor {
         for (const { node, on } of edit.writes.values()) on.push(node?.params)
         const received = await this.store.received(documentId, result.rev)
         delete this.sending
-        if (!result.ok && result.code !== 'stale') return void this.fail('保存失败，请重试')
-        if (!received) return void this.fail('未连接，已保留改动')
+        if (!result.ok && result.code !== 'stale') return void this.fail('')
+        if (!received) return void this.fail('未连接')
         if (result.ok) this.edits = this.edits.filter((other) => other !== edit)
         // Refused with nothing newer to look at: the revision was of a project open before this one.
         else if (this.store.state.rev === rev) edit.refused = '项目已切换'
@@ -242,7 +243,8 @@ export function useFilm(store: Store) {
   const editor = useMemo(() => new Editor(store), [store])
   const value = useSyncExternalStore(editor.subscribe, editor.snapshot)
   const change = useCallback((next: Parameters<Editor['change']>[0]) => editor.change(next, value), [editor, value])
-  useEffect(() => register({ name: '影片', save: editor.flush }), [editor])
+  const failed = value.status === 'failed' ? value.error : undefined
+  useEffect(() => register({ name: '影片', save: editor.flush, failed }), [editor, failed])
   useEffect(() => {
     const protect = (event: BeforeUnloadEvent) => {
       if (editor.snapshot().status === 'saved') return

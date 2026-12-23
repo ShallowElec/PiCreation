@@ -20,6 +20,7 @@ export function newShot(fields: Partial<Shot> = {}): StoryShot {
 type DraftState = {
   plan: StoryDraft
   status: 'saved' | 'saving' | 'error' | 'conflict'
+  /** Why it could not be saved, empty when there is no telling. */
   error: string
 }
 
@@ -137,16 +138,16 @@ class Writer {
     this.publish({ ...this.state, status: 'saving', error: '' })
     for (;;) {
       const { plan } = this.state
-      if (!this.store.state.online) return this.fail('未连接，请重试')
+      if (!this.store.state.online) return this.fail('未连接')
       const result = await send('film.save', { put: [{ id: this.id, params: plan }], remove: [] }, undefined, this.base, this.documentId)
       if (!result.ok && result.code === 'stale') return this.fail('剧本已在其他窗口修改', 'conflict')
       // A disk error can occur after the project has already accepted and broadcast the edit.
       const { rev, doc } = this.store.state
       if (!result.ok) {
         if (result.rev >= 0 && result.rev <= rev && equal(doc.nodes[this.id]?.params, plan)) this.base = result.rev
-        return this.fail('保存失败，请重试')
+        return this.fail('')
       }
-      if (!(await this.store.received(this.documentId, result.rev))) return this.fail('未连接，请重试')
+      if (!(await this.store.received(this.documentId, result.rev))) return this.fail('未连接')
       this.record = this.store.state.doc.nodes[this.id]
       if (!equal(this.record?.params, plan)) return this.fail('剧本已在其他窗口修改', 'conflict')
       this.base = result.rev
@@ -180,7 +181,8 @@ export function useStory(store: Store) {
   if (writer.episode !== open && writer.settled) setWriter(new Writer(store, open))
   const film = useMemo(() => openFilm(stored, { ...opened, episode: writer.episode }), [stored, opened, writer])
   const byShot = useMemo(() => links(doc), [doc])
-  useEffect(() => register({ name: '剧本', save: writer.flush }), [writer])
+  const failed = state.status === 'error' ? state.error : undefined
+  useEffect(() => register({ name: '剧本', save: writer.flush, failed }), [writer, failed])
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (writer.settled) return

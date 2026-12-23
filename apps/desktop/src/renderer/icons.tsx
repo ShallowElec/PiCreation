@@ -598,6 +598,14 @@ export const Film = () => (
   </Icon>
 )
 
+/** A book: what a film's people, places and things are settled as. */
+export const Book = () => (
+  <Icon>
+    <path d="M5 17.8V6a2 2 0 0 1 2-2h12v16H7.2A2.2 2.2 0 0 1 5 17.8z" />
+    <path d="M5 17.8a2.2 2.2 0 0 1 2.2-2.2H19" />
+  </Icon>
+)
+
 /** A strip of film with its holes: shots. */
 export const Shots = () => (
   <Icon>

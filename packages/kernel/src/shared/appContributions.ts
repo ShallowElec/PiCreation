@@ -104,7 +104,6 @@ export const APP_COMMANDS = [
   { id: 'members', title: '成员', effect: 'read', when: 'scope.admin' },
   // Only the desktop app's windows offer it, as the servers are the shell's; a server's own page too, to go back.
   { id: 'servers', title: '服务器', effect: 'read' },
-  { id: 'presence', title: '在线', effect: 'read', when: 'presence' },
 ] as const satisfies NonNullable<Contributes['commands']>
 
 export type AppCommand = (typeof APP_COMMANDS)[number]['id']
@@ -226,7 +225,6 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['settings'],
   ['members'],
   ['servers'],
-  ['presence'],
 ]
 
 export const APP_MENUS: Entry[] = STAR_ROW.map(([command, when], i) => ({

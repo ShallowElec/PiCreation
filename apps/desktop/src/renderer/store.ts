@@ -167,6 +167,8 @@ export interface State {
   focusShot?: string | null
   /** What was chosen in 剪辑, unless something was chosen on another page since: a clip, a sound or a caption. */
   focusClip?: string
+  /** What the person opened or closed beside each page of a film (panels.ts); this device keeps it (`keepPanels`). */
+  panels: Panels
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport } | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
@@ -303,6 +305,9 @@ export interface State {
 
 export type Workspace = 'canvas' | 'script' | 'board' | 'edit'
 
+/** Of each page the panels the person opened or closed, and whether they show. */
+export type Panels = Partial<Record<Workspace, Partial<Record<'left' | 'right', boolean>>>>
+
 /** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
 export type RailTool = 'brush' | 'lasso' | 'object' | 'crop' | 'pad' | 'trim'
 
@@ -325,7 +330,7 @@ export interface Focus {
   comparing: boolean
 }
 
-const NO_FOCUS: Focus = { depth: false, selection: false, edit: false, mask: false, review: false, comparing: false }
+export const NO_FOCUS: Focus = { depth: false, selection: false, edit: false, mask: false, review: false, comparing: false }
 const NONE: ReadonlySet<string> = new Set()
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
@@ -429,6 +434,7 @@ export class Store {
       openSearch: false,
       home: false,
       workspace: 'canvas',
+      panels: {},
       exportDialog: null,
       storyAt: null,
       firstShot: false,
@@ -597,7 +603,7 @@ type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
  * Sets `part` of `store`'s state as `storage` last kept it under `key`, then keeps it there as it changes, so it stays as
  * the user left it across restarts. A view of this device, as the window's size is, not the person's preference.
  */
-function keep<P extends 'foldedSections' | 'opened'>(
+function keep<P extends 'foldedSections' | 'opened' | 'panels'>(
   store: Store,
   storage: DeviceStorage,
   key: string,
@@ -624,6 +630,16 @@ function keep<P extends 'foldedSections' | 'opened'>(
 export const keepFolds = (store: Store, storage: DeviceStorage): void =>
   keep(store, storage, 'picreation.foldedSections', 'foldedSections', (kept) =>
     Array.isArray(kept) && kept.every((name) => typeof name === 'string') ? kept : undefined,
+  )
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
+
+/** Keeps which panels are open beside each page on this device, for every project. */
+export const keepPanels = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, 'picreation.panels', 'panels', (kept) =>
+    isRecord(kept) && Object.values(kept).every((page) => isRecord(page) && Object.values(page).every((open) => typeof open === 'boolean'))
+      ? (kept as Panels)
+      : undefined,
   )
 
 /** What a page's own copy of something is kept by for each project: its folder, or its name at a page not told that. */
@@ -657,6 +673,15 @@ export function chooseShot(store: Store, shot: string | null, clip?: string): vo
   const { focusShot, focusClip, selected } = store.state
   const same = shot !== null && shot === focusShot
   store.set({ focusShot: shot, focusClip: clip ?? (same ? focusClip : undefined), selected: same ? selected : NONE })
+}
+
+/**
+ * The selected one of `shots`, an episode's; 分镜 begins with the first of them until one is chosen. None when the shot
+ * selected is another episode's, or was deleted since.
+ */
+export function shotAmong<T extends { id: string }>({ focusShot, workspace }: State, shots: readonly T[]): T | undefined {
+  const at = focusShot === undefined && workspace === 'board' ? shots[0]?.id : focusShot
+  return shots.find(({ id }) => id === at)
 }
 
 /** Where a window keeps what was written on the empty canvas of the project in `dir`. */
@@ -781,6 +806,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   }
   const ready = new Store(session, updates)
   keepFolds(ready, localStorage)
+  keepPanels(ready, localStorage)
   keepOpened(ready, localStorage)
   keepStart(ready, sessionStorage)
   keepShot(ready, sessionStorage)

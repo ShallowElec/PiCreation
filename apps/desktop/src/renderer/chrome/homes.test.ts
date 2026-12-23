@@ -8,7 +8,6 @@ it.each([
   ['a place', 'settings', 'places'],
   ['undo', 'undo', 'history'],
   ['the queue', 'queue', 'find'],
-  ['who is here', 'presence', 'people'],
 ])('puts %s of the ✦ row in its home', (_, key, home) => {
   expect(homeOf(key)).toBe(home)
 })

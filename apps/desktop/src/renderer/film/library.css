@@ -8,9 +8,15 @@
   color: var(--sr-t1, #f2ede5);
   font-size: 13px;
 }
+/* Managed, it takes the page under the header, and its end clears the star. */
 .film-library.expanded {
-  width: min(520px, 42vw);
-  min-width: 380px;
+  position: fixed;
+  inset: 48px 0 0;
+  z-index: 8;
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
+  padding: 0 28px 64px 64px;
 }
 .film-library-head {
   position: sticky;
@@ -246,8 +252,11 @@
   color: var(--sr-t2, #bbb4aa);
   background: oklch(0.76 0.13 75 / 0.12);
 }
+.film-library.expanded .film-library-section {
+  max-width: 1200px;
+}
 .film-library.expanded .film-library-materials {
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
 }
 .film-library small {
   color: var(--sr-t3, #827b73);

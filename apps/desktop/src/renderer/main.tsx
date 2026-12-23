@@ -21,6 +21,7 @@ import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrom
 import { Corners } from './chrome/Corners'
 import { CollaborationProvider } from './collaboration/Collaboration'
 import { FileBrowser } from './chrome/FileBrowser'
+import { Header } from './chrome/Header'
 import { ProjectsHome } from './home/ProjectsHome'
 import { motionOff, setMotion } from './motion'
 import { Stage } from './places/Stage'
@@ -57,12 +58,17 @@ function App({ store }: { store: Store }) {
         <Stage store={store}>
           {home ? (
             <ProjectsHome store={store} />
-          ) : workspace === 'canvas' ? (
-            <Canvas store={store} view={view} navigation={navigation} />
           ) : (
-            <Beside store={store} view={view}>
-              {workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} view={view} />}
-            </Beside>
+            <>
+              <Header store={store} />
+              {workspace === 'canvas' ? (
+                <Canvas store={store} view={view} navigation={navigation} />
+              ) : (
+                <Beside store={store} view={view}>
+                  {workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} view={view} />}
+                </Beside>
+              )}
+            </>
           )}
         </Stage>
         <Corners store={store} view={view} navigation={navigation} />

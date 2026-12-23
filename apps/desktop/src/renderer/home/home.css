@@ -1,43 +1,4 @@
-/*
- * Independent Projects Home page (Design Draft 03 aesthetic on Starry warm-graphite tokens)
- * and the visible 「项目」 return button on the canvas top-left cluster.
- */
-
-/* ---- Visible return button in canvas ProjectCluster ---- */
-
-.project-home {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 28px;
-  padding: 0 8px 0 5px;
-  border-radius: 7px;
-  color: var(--sr-t2);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    background var(--sr-quick),
-    color var(--sr-quick);
-}
-
-.project-home:hover {
-  background: oklch(0.975 0.014 85 / 0.08);
-  color: var(--sr-t1);
-}
-
-.project-home svg {
-  width: 15px;
-  height: 15px;
-}
-
-.project-sep {
-  color: var(--sr-t4);
-  font-size: 12px;
-  user-select: none;
-}
-
-/* ---- Independent Projects Home page ---- */
+/* The project page (Design Draft 03 aesthetic on Starry warm-graphite tokens). */
 
 .projects-home {
   position: fixed;
@@ -621,6 +582,6 @@
   }
 }
 
-:root[data-motion='off'] :is(.project-home, .home-nav-btn, .home-filter, .home-cover-img, .home-round, .home-start-cover svg) {
+:root[data-motion='off'] :is(.home-nav-btn, .home-filter, .home-cover-img, .home-round, .home-start-cover svg) {
   transition: none;
 }

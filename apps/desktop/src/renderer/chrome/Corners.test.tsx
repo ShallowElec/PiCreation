@@ -613,15 +613,16 @@ it.each([
   expect(text.includes('登录 OpenAI')).toBe(shown)
 })
 
-it('returns to the Projects Home page from the visible 项目 button and hides canvas clusters while home is open', async () => {
+it.each([
+  ['the project page', { home: true }],
+  ['剧本', { workspace: 'script' }],
+] as const)('on %s only the ✦ is left of what is around the canvas', async (_, at) => {
   let store: Store | undefined
   const page = rail('canvas', {}, (s) => (store = s))
-  expect(page.said()).toContain('项目')
-  expect(page.said()).toEqual(expect.arrayContaining(['画布', '剧本', '分镜']))
-  await page.click('项目')
-  expect(store?.state.home).toBe(true)
-  expect(page.said().some((name) => name.startsWith('添加'))).toBe(false)
-  expect(page.said()).not.toContain('剧本')
+  const adds = () => page.said().some((name) => name.startsWith('添加'))
+  const before = adds()
+  await page.settle(() => store!.set(at))
+  expect([before, adds(), page.said().includes('页面')]).toEqual([true, false, true])
 })
 
 it('the ✦ on the project page opens the places', async () => {
@@ -638,13 +639,4 @@ it('the ✦ on the project page opens the places', async () => {
   await page.click('页面')
   await page.click('模型库')
   expect(store?.state.place).toMatchObject({ place: 'models' })
-})
-
-it('switches to 剧本 from the canvas view tabs and hides canvas-only clusters while keeping the corner star', async () => {
-  let store: Store | undefined
-  const page = rail('canvas', {}, (s) => (store = s))
-  await page.click('剧本')
-  expect(store?.state.workspace).toBe('script')
-  expect(page.said().some((name) => name.startsWith('添加'))).toBe(false)
-  expect(page.said()).toContain('页面')
 })

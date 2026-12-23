@@ -3,13 +3,12 @@ import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
 import { pictureLength, sourceSchema, type Cut, type FilmSource, type FilmClip, type SoundClip } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
-import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
-import { BillingPills } from '../chrome/BillingPill'
-import { WorkspaceTabs } from '../chrome/TopClusters'
 import * as icon from '../icons'
+import { covered } from '../modal'
 import { goTo } from '../pages'
-import { chooseShot, holds, useStore, type Store, type Workspace } from '../store'
+import { openPanel, usePanel } from '../panels'
+import { chooseShot, holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Ring } from '../ui/meters'
 import { changeRate, fromBoard, makePicture, timecode } from './assemble'
@@ -21,7 +20,7 @@ import { Library } from './Library'
 import { Monitor } from './Monitor'
 import { elapsedFrames, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
-import { Episodes, SaveProblem } from './ProjectTools'
+import { SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
 import { Versions } from './Versions'
 import './workspace.css'
@@ -76,14 +75,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const cut = activeCut(episode)
   const { story } = episode
   const doc = useStore(store, (s) => s.doc)
-  const project = useStore(store, (s) => s.project)
   const author = useStore(store, (s) => s.principal.name)
   const own = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayTranscribe = useStore(store, (s) => !s.server && holds(s, 'own') && holds(s, 'run') && holds(s, 'edit'))
   const readOnly = !mayEdit || editor.closed.has(filmId('cut', episode.id, cut.id))
   const [panel, setPanel] = useState<Panel>()
-  const [library, setLibrary] = useState(false)
+  const library = usePanel(store, 'left')
+  const setLibrary = (open: boolean) => openPanel(store, 'left', open)
   const [dropTarget, setDropTarget] = useState<string>()
   const [ripple, setRipple] = useState(false)
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
@@ -335,18 +334,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     edit({ type: 'split', clip: range.clip.id, at: frame - range.start, nextId })
     select(nextId, range.clip.shotId)
   }
-  const go = (workspace: Workspace, home = false) => {
+  const toBoard = () => {
     pause()
-    void goTo(store, { workspace, home })
+    void goTo(store, { workspace: 'board' })
   }
   /** 分镜 at the shot of clip `id`. */
   const showShot = (id: string) => {
     select(id)
-    go('board')
-  }
-  const travel = async (direction: 'undo' | 'redo') => {
-    pause()
-    if (await editor.flush()) await (direction === 'undo' ? undo(store) : redo(store))
+    toBoard()
   }
   const cutPoint = (forward: boolean) => {
     const points = ranges.map((s) => s.start)
@@ -363,6 +358,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       if (
         store.state.exportDialog ||
         store.state.place.place !== 'canvas' ||
+        covered() ||
         e.defaultPrevented ||
         e.isComposing ||
         (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable=true],[role=dialog]'))
@@ -371,7 +367,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       const key = e.key.toLowerCase()
       if (e.ctrlKey || e.metaKey) {
         if (key === 's' && e.shiftKey) saveAs()
-        else if (key === 'z' && !readOnly) void travel(e.shiftKey ? 'redo' : 'undo')
         else return
       } else if (key === 'escape') {
         if (panel) setPanel(undefined)
@@ -423,35 +418,58 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
   return (
     <main className="film-workspace" aria-label="剪辑" onDragEnd={() => setDropTarget(undefined)}>
-      <header className="story-topbar">
-        <div className="story-topbar-left">
-          {own && (
-            <button type="button" className="project-home" onClick={() => go('canvas', true)}>
-              <icon.Back />
-              项目
-            </button>
-          )}
-          <span className="story-project-name">{project.name}</span>
-          <Episodes editor={editor} readonly={!mayEdit} />
-          <span className="film-save">
-            {!mayEdit ? '仅查看' : editor.status === 'saved' ? '已保存' : editor.status === 'saving' ? '正在保存' : '未保存'}
-          </span>
-        </div>
-        <WorkspaceTabs
-          active="edit"
-          onSelect={(next) => {
-            if (next !== 'edit') go(next)
-          }}
-        />
-        <div className="story-topbar-right">
-          <BillingPills store={store} />
-          <button className="film-tool" type="button" aria-pressed={panel === 'versions'} onClick={() => toggle('versions')}>
-            版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
+      {/* Everything else about saving is the header's to say. */}
+      {editor.status === 'conflict' && <SaveProblem editor={editor} />}
+      <div className="film-commandbar">
+        <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
+          {episode.cuts.map((c) => (
+            <option value={c.id} key={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        {!readOnly && (
+          <button type="button" className="film-tool" aria-label="另存版本" data-tip="另存版本" onClick={saveAs}>
+            <icon.Copy />
           </button>
-          {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
-        </div>
-      </header>
-      <SaveProblem editor={editor} />
+        )}
+        {loose > 0 && length > 0 && !readOnly && (
+          <button type="button" className="film-tool" onClick={assemble}>
+            添加 {loose} 镜
+          </button>
+        )}
+        {placeholders.length > 0 && (
+          <button
+            type="button"
+            className="film-tool film-alert"
+            aria-label={placeholders.length + ' 镜待补画面'}
+            data-tip="定位下一个缺少画面的镜头"
+            onClick={nextMissing}
+          >
+            {placeholders.length} 镜待补画面
+          </button>
+        )}
+        {library && chosen && !readOnly && (
+          <select aria-label="替换时长" value={ripple ? 'ripple' : 'keep'} onChange={(e) => setRipple(e.target.value === 'ripple')}>
+            <option value="keep">保持时长</option>
+            <option value="ripple">波纹替换</option>
+          </select>
+        )}
+        <span className="film-spacer" />
+        <button
+          type="button"
+          className="film-tool"
+          aria-label="剪辑设置"
+          aria-pressed={panel === 'settings'}
+          onClick={() => toggle('settings')}
+        >
+          {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
+        </button>
+        <button className="film-tool" type="button" aria-pressed={panel === 'versions'} onClick={() => toggle('versions')}>
+          版本与审阅{reviewCount > 0 && <b>{reviewCount}</b>}
+        </button>
+        {own && <ExportButton store={store} readOnly={readOnly} empty={!length} onOpen={() => void showExport()} />}
+      </div>
       <div className="film-upper">
         {library && (
           <Library
@@ -466,56 +484,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           />
         )}
         <section className="film-program">
-          <div className="film-commandbar">
-            <button type="button" className="film-tool" aria-pressed={library} onClick={() => setLibrary(!library)}>
-              <icon.Folder />
-              素材
-            </button>
-            <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
-              {episode.cuts.map((c) => (
-                <option value={c.id} key={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            {!readOnly && (
-              <button type="button" className="film-tool" aria-label="另存版本" data-tip="另存版本" onClick={saveAs}>
-                <icon.Copy />
-              </button>
-            )}
-            {loose > 0 && length > 0 && !readOnly && (
-              <button type="button" className="film-tool" onClick={assemble}>
-                添加 {loose} 镜
-              </button>
-            )}
-            {placeholders.length > 0 && (
-              <button
-                type="button"
-                className="film-tool film-alert"
-                aria-label={placeholders.length + ' 镜待补画面'}
-                data-tip="定位下一个缺少画面的镜头"
-                onClick={nextMissing}
-              >
-                {placeholders.length} 镜待补画面
-              </button>
-            )}
-            {library && chosen && !readOnly && (
-              <select aria-label="替换时长" value={ripple ? 'ripple' : 'keep'} onChange={(e) => setRipple(e.target.value === 'ripple')}>
-                <option value="keep">保持时长</option>
-                <option value="ripple">波纹替换</option>
-              </select>
-            )}
-            <span className="film-spacer" />
-            <button
-              type="button"
-              className="film-tool"
-              aria-label="剪辑设置"
-              aria-pressed={panel === 'settings'}
-              onClick={() => toggle('settings')}
-            >
-              {cut.width} × {cut.height} · {cut.fps} fps <icon.Settings />
-            </button>
-          </div>
           <div className="film-monitor-wrap" {...dropEvents(true)}>
             {dropTarget && (
               <span className="film-drop">{dropTarget === 'append' ? '追加到末尾' : ripple ? '波纹替换' : '替换画面 · 保持时长'}</span>
@@ -556,7 +524,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                         导入素材
                       </button>
                     )}
-                    <button type="button" className="film-tool" onClick={() => go('board')}>
+                    <button type="button" className="film-tool" onClick={toBoard}>
                       查看分镜
                     </button>
                   </div>
@@ -733,12 +701,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 </button>
                 <button type="button" className="film-tool" onClick={addCaption} disabled={!length}>
                   字幕
-                </button>
-                <button type="button" className="film-tool" aria-label="撤销" onClick={() => void travel('undo')}>
-                  <icon.Undo />
-                </button>
-                <button type="button" className="film-tool" aria-label="重做" onClick={() => void travel('redo')}>
-                  <icon.Redo />
                 </button>
               </>
             )

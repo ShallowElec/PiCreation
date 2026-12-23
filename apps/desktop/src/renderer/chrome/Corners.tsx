@@ -2,8 +2,8 @@
  * What is not the canvas sits in clusters around it, each entry of menu `star.row` (the app's first, APP_MENUS, then
  * plugins', less what the page's token may not do) by its home (homes.ts). A rail at the left holds the tools (添加,
  * 选择, 平移; the edit tools while a picture is edited), the search, the agent, liked only and the queue, undo and redo,
- * and ⋯ for the rest, plugins' entries with it, opening its panels beside it. The project is at the top left and the
- * people and the money at the top right (TopClusters.tsx); the view is the zoom pill's under the minimap (ViewMenu.tsx).
+ * and ⋯ for the rest, plugins' entries with it, opening its panels beside it. The view is the zoom pill's under the
+ * minimap (ViewMenu.tsx); the project, the people and the money are the header's (Header.tsx).
  * The star in the bottom-left corner unfolds into the places beside the canvas (the model library, whose icon counts the
  * downloads, engines and platforms, whose icon counts the log's new lines, plugins, settings, and 成员 for a server's
  * owner; places/Stage.tsx); in a place it leads back to the canvas, and so does any entry that acts on the canvas,
@@ -34,7 +34,6 @@ import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { useHover } from '../hover'
 import { stayed } from '../modal'
-import { goTo } from '../pages'
 import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
@@ -49,6 +48,7 @@ import { comingText, isPaused, laneName, mayContinue, queueText } from './queue'
 import { ServerStatus } from './ServerStatus'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
+import { FocusBack } from './Header'
 import { homeOf, type Home } from './homes'
 import { ImportNotice } from './ImportNotice'
 import { overlapsAny } from './overlap'
@@ -56,7 +56,6 @@ import { SearchPanel } from './SearchPanel'
 import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
-import { FocusBack, PeopleCluster, presenceLabel, ProjectCluster, WorkspaceTabs } from './TopClusters'
 import { Item } from './ViewMenu'
 
 /** The rail's panels, each by the command of the entry that opens it. */
@@ -118,8 +117,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const tool = useStore(store, (s) => s.tool)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const edited = useStore(store, (s) => s.edited)
-  // Comparing and reviewing hold the canvas's place with a way back of their own; the rail and the project would act on
-  // the canvas hidden behind them.
+  // Comparing and reviewing hold the canvas's place with a way back of their own; the rail would act on the canvas
+  // hidden behind them.
   const covered = useStore(store, (s) => s.focus.comparing || s.focus.review)
   // Runs of pictures that are gone are not shown anywhere, so they are not counted either.
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
@@ -218,7 +217,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const downloads = useStore(store, (s) => s.downloads.downloads)
   const downloading = downloads.filter((d) => d.state === 'queued' || d.state === 'running' || d.state === 'verifying').length
   const stalled = downloads.some((d) => d.state === 'failed')
-  const present = useStore(store, (s) => s.clients)
   // How each of the app's commands in the row shows.
   const app: Partial<Record<AppCommand, Omit<RowItem, 'key'>>> = {
     undo: {
@@ -298,11 +296,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       onClick: () => again('plugins'),
       on: place === 'plugins',
       ...(repair ? { mark: '!' } : {}),
-    },
-    presence: {
-      label: presenceLabel(present),
-      icon: <icon.People />,
-      mark: String(present.length),
     },
     settings: {
       label: PLACE_NAMES.settings,
@@ -479,7 +472,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         >
           <icon.Star size={22} />
         </button>
-        {/* They are the top right's, and the star's while a place hides the canvas's clusters. */}
+        {/* They are the header's, and the star's while a place hides the page it is on. */}
         {away && <BillingPills store={store} />}
         {away && <ServerStatus store={store} />}
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
@@ -513,11 +506,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             </nav>
           )}
           {/* While a picture is edited, its edit view holds the way back here (EditLayer.tsx). */}
-          {covered ? null : open ? <FocusBack onClick={() => view.closeDepth()} /> : !edited && <ProjectCluster store={store} />}
-          {!covered && !open && !edited && (
-            <WorkspaceTabs store={store} floating active="canvas" onSelect={(workspace) => void goTo(store, { workspace })} />
-          )}
-          <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
+          {!covered && open && <FocusBack onClick={() => view.closeDepth()} />}
         </>
       )}
       {!home && !inStory && <div className="agent-dock">{prompt}</div>}

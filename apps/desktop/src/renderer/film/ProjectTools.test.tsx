@@ -2,6 +2,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { Header } from '../chrome/Header'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { ProjectTools } from './ProjectTools'
@@ -14,7 +15,8 @@ vi.hoisted(() => {
 })
 
 const sea: FilmSource = { asset: `${'a'.repeat(64)}.png`, kind: 'image', name: '海面' }
-vi.mock('./Library', () => ({
+vi.mock(import('./Library'), async (original) => ({
+  ...(await original()),
   Library: ({ onUse }: { onUse(source: FilmSource): void }) => <button onClick={() => onUse(sea)}>使用</button>,
 }))
 vi.mock('./ShotPanel', () => ({
@@ -27,7 +29,14 @@ function atShot() {
     project: { name: '潮汐来信', dir: '/projects/tide' },
     document: { nodes: {}, edges: {} },
     rev: 0,
+    history: {},
     runs: [],
+    downloads: { downloads: [] },
+    contributions: { entries: [] },
+    preferences: { keys: {}, budget: null },
+    llmSpent: [],
+    spent: [],
+    saved: { state: 'saved' },
     principal: { scopes: ['view', 'edit'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
@@ -35,10 +44,10 @@ function atShot() {
   return store
 }
 
-it('使用 has the canvas show the card it adds, once the page holds it', async () => {
+it('使用 in 设定与素材 has the canvas show the card it adds, once the page holds it', async () => {
   const store = atShot()
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'added' } })
-  const page = mount(<ProjectTools store={store} />)
+  const page = mount(<Header store={store} />)
   await page.click('设定与素材')
   await page.click('使用')
   const waits = store.state.showNode
@@ -49,7 +58,7 @@ it('使用 has the canvas show the card it adds, once the page holds it', async 
 
 it('选片 has the canvas show the card asked for', async () => {
   const store = atShot()
-  const page = mount(<ProjectTools store={store} story={{ title: '潮汐来信', script: '', shots: [] }} />)
+  const page = mount(<ProjectTools store={store} story={{ title: '潮汐来信', script: '', shots: [] }} onLocate={() => undefined} />)
   await page.click('选片')
   await page.click('查看画布图')
   expect(store.state).toMatchObject({ workspace: 'canvas', showNode: 'held' })

@@ -5,7 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
@@ -50,6 +50,7 @@ export function BoardWorkspace({
   hideStills,
   hideNotes,
   filter,
+  tools,
   detailShotId,
   firstShotId,
   rulerOpen,
@@ -89,6 +90,8 @@ export function BoardWorkspace({
   hideStills: boolean
   hideNotes: boolean
   filter: BoardFilter
+  /** What stands before the page's one bright button. */
+  tools: ReactNode
   detailShotId: string | null
   /** The empty shot the board was begun with: its words take the keys as it comes. */
   firstShotId?: string | undefined
@@ -985,6 +988,8 @@ export function BoardWorkspace({
                   <span>添加镜头</span>
                 </button>
               )}
+
+              {tools}
 
               {plan.shots.length > 0 && unlinkedCount === 0 ? (
                 <button type="button" className="story-btn sm primary" onClick={onLocateAllCanvas}>

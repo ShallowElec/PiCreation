@@ -6996,6 +6996,15 @@ p.offline {
   animation: toast-in 360ms var(--sr-drift);
 }
 
+/* Under the header while it shows, and on 剧本, 分镜 and 剪辑 under the page's own head too, whose buttons it would cover. */
+.stage:not(.away):has(.frame-header) ~ p.offline {
+  top: 60px;
+}
+
+.stage:not(.away):has(:is(.story-workspace, .film-workspace)) ~ p.offline {
+  top: 118px;
+}
+
 p.offline button {
   padding: 3px 12px;
   border-radius: 999px;

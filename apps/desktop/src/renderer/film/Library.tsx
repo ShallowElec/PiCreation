@@ -11,6 +11,7 @@ import {
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react'
 import { api } from '../bridge'
+import { useEscapeBack } from '../modal'
 import type { Store } from '../store'
 import './library.css'
 
@@ -143,7 +144,9 @@ function MediaPreview({ source }: { source: FilmSource }) {
   return <img className="film-library-thumb" src={src} alt={source.name} />
 }
 
-const hasPicture = (revision: EntityRevision) => revision.references.some((source) => source.kind === 'image')
+/** A setting that has no picture to go by yet, which a voice has no use for. */
+export const lacksPicture = ({ kind, revisions, current }: Entity): boolean =>
+  kind !== 'voice' && !revisions.find(({ id }) => id === current)?.references.some((source) => source.kind === 'image')
 
 const compatibleReference = (entity: Entity, source: FilmSource) =>
   entity.kind === 'voice' ? source.kind === 'audio' : source.kind === 'image'
@@ -154,6 +157,7 @@ const wrongReference = (entity: Entity, revision: EntityRevision) =>
 export function Library({ store, film, onChange, readOnly, onUse, onClose, shotId, useLabel, showSettings }: LibraryProps) {
   const [tab, setTab] = useState<Tab>(showSettings ? 'entities' : 'materials')
   const [expanded, setExpanded] = useState(false)
+  useEscapeBack('library', () => setExpanded(false), expanded)
   const [query, setQuery] = useState('')
   const [tag, setTag] = useState('')
   const [collection, setCollection] = useState('')
@@ -508,9 +512,11 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                   <b data-tip={material.source.name}>{material.source.name}</b>
                   <small>{[material.collection, material.origin, ...material.tags].filter(Boolean).join(' · ') || '未分类'}</small>
                 </div>
-                <button type="button" onClick={() => onUse(material.source)}>
-                  {material.source.kind === 'audio' ? '添加音频' : (useLabel ?? '使用')}
-                </button>
+                {!readOnly && (
+                  <button type="button" onClick={() => onUse(material.source)}>
+                    {material.source.kind === 'audio' ? '添加音频' : (useLabel ?? '使用')}
+                  </button>
+                )}
                 {expanded && !readOnly && (
                   <button
                     type="button"
@@ -639,7 +645,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                   <header>
                     <b>{entity.name}</b>
                     <small>{kindName[entity.kind]}</small>
-                    {entity.kind !== 'voice' && !hasPicture(current) && <em>缺图</em>}
+                    {lacksPicture(entity) && <em>缺图</em>}
                     {wrongReference(entity, current) && <em>参考类型不符</em>}
                   </header>
                   {current.references.map((source) => (
