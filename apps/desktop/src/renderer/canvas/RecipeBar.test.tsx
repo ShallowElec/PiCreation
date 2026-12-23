@@ -549,6 +549,18 @@ it('picking another model drops the ref of a model dragged from the 模型库', 
   expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
 })
 
+it('a new picture given another model drops the file its workflow was brought in by, which the kernel refuses with that model', async () => {
+  noFavourites()
+  const store = firstRun()
+  store.set({ backend: { ...reported(true), models: [model('sketch', 'local'), model('flow', 'local')] } as unknown as BackendInfo })
+  const source = { model: 'flow', plugin: 'p', asset: `${'a'.repeat(64)}.json` }
+  const { page, seen } = drafting(store, { recipe: { ...act.newRecipe(store, '灯塔'), model: 'flow', source } })
+  await page.settle()
+  await page.click('flow')
+  await page.fire('click', 'sketch')
+  expect([seen.draft?.recipe.model, seen.draft?.recipe.source]).toEqual(['sketch', undefined])
+})
+
 const film = (id: string) => ({ ...model(id, 'local'), capabilities: ['image-to-video'] })
 
 /** A new video of a shot of 6 s, as 图生视频 begins one on `sketch`, but for what somebody `picked`, where `models` run. */

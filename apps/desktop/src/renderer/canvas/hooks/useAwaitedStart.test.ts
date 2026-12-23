@@ -1,5 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { filmId } from '@picreation/kernel/shared/film'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { StoryShot } from '@picreation/kernel/shared/story'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -17,10 +19,9 @@ vi.hoisted(() => {
 
 const sketch = { id: 'sketch', name: 'sketch', backend: 'local', tiers: ['high'], capabilities: ['text-to-image'] }
 
-/** `local`, which runs `model` once the start asked for has come (`ready`). */
-const backend = (ready: boolean, model: object = sketch) => {
+/** `local`, which runs `models` once the start asked for has come (`ready`). */
+const backend = (ready: boolean, models: object[] = [sketch]) => {
   const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
-  const models = [model]
   return { ...offers, models, backends: [{ id: 'local', name: '本地', plugin: 'p', ready, offers }], runsOn: {} } as never
 }
 
@@ -55,14 +56,23 @@ it.each<[string, string, string[][]]>([
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(ran)
 })
 
-it('a video of a shot that waited on a start covers the shot on the model it is given', async () => {
+it.each<[string, string, Partial<StoryShot>, number, number]>([
+  ['covers the shot on the model it is given', 'gone', { duration: '6s', held: true }, 6, 8],
+  ['is no longer than that takes, whatever its old model made', 'clip', { duration: '6s' }, 10, 8],
+  ['is as short as a shot of no length takes', 'clip', {}, 5, 4],
+])('a video of a shot that waited on a start %s', async (_, model, shot, asked, seconds) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  const film = { ...sketch, id: 'film', capabilities: ['text-to-video'], limits: { durations: [5, 10] } }
-  const recipe = { ...defaultRecipe(start, backend(false)), model: 'gone', output: 'video', duration: 6 }
-  const nodes = storyOf('s1', '船靠岸', { duration: '6s', held: true })
+  execute.mockClear()
+  const makes = (id: string, durations: number[]) => ({ ...sketch, id, capabilities: ['text-to-video'], limits: { durations } })
+  const recipe = { ...defaultRecipe(start, backend(false)), model, output: 'video', duration: asked }
+  const record = { id: filmId('shot', 'episode-1', 's1'), type: 'shot', position: { x: 0, y: 0 }, params: { references: [], card: 'a' } }
+  const nodes = { ...storyOf('s1', '船靠岸', shot), [record.id]: record }
   const { store, page } = waiting(recipe, { of: { shotId: 's1' }, nodes, rev: 99 })
-  await page.settle(() => store.set({ backend: backend(true, film), settings: { ...store.state.settings, model: 'film' } }))
+  // `clip` is listed still, of a platform whose key is refused, say.
+  const clip = { ...makes('clip', [5, 10]), backend: 'cloud' }
+  const now = backend(true, [makes('film', [4, 8, 12]), clip])
+  await page.settle(() => store.set({ backend: now, settings: { ...store.state.settings, model: 'film' } }))
   expect(execute.mock.calls).toMatchObject([
-    [{ command: 'image.setRecipes', args: { items: [{ id: 'a', recipe: { model: 'film', duration: 10 } }] } }],
+    [{ command: 'image.setRecipes', args: { items: [{ id: 'a', recipe: { model: 'film', duration: seconds } }] } }],
   ])
 })

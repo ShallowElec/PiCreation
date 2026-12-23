@@ -146,10 +146,12 @@ export function startedAgain(recipe: Recipe, next: Recipe, startOf: (recipe: Rec
   return { ...next, ...(!sized && { width, height }), ...(!timed && { duration }) }
 }
 
-/** Draft `d` with `patch` over its recipe. */
+/** Draft `d` with `patch` over its recipe. The file its old model was brought in by goes with that model, as in `fitChange`. */
 export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: Partial<Recipe>): Draft {
   const startOf = (recipe: Recipe) => shotRecipe(doc, draftShows(doc, { ...d, recipe }).shotId, recipe, backend)
-  return { ...d, recipe: startedAgain(d.recipe, { ...d.recipe, ...patch }, startOf) }
+  const { source, ...rest } = { ...d.recipe, ...patch }
+  const next = source?.model === rest.model ? { ...rest, source } : rest
+  return { ...d, recipe: startedAgain(d.recipe, next, startOf) }
 }
 
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */
@@ -200,7 +202,7 @@ const cornerOf = ({ at, recipe }: Draft) => ({ x: at.x - NODE_SIZE / 2, y: at.y 
 
 /** Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when `start`. */
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
-  const { recipe, inputs, moves, feeds } = draft
+  const { recipe, inputs, feeds } = draft
   const { doc, backend } = store.state
   const position = cornerOf(draft)
   const params: ImageParams = {
