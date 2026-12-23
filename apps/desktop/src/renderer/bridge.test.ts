@@ -60,8 +60,8 @@ it('checks the protocol and opens the event stream under the page’s base', asy
 const STARTING = { error: '正在准备这个项目', code: 'unavailable' }
 
 /**
- * A started page whose event stream dropped, after which the server answers every call `said` with `status`: the
- * streams the page opened, by their listeners, and the connection states it told.
+ * A started page whose event stream dropped, after which the server answers every call `said` with `status` until it is
+ * `up` again: the streams the page opened, by their listeners, the connection states it told, and what it asked for.
  */
 async function dropped(status: number, said: object) {
   vi.resetModules()
@@ -70,7 +70,11 @@ async function dropped(status: number, said: object) {
   // Signed out, the device still has `hello` answered by a desktop's kernel, which answers it to anyone.
   const refused = (url: string) => down && (url !== 'hello' || status !== 401)
   const answer = (url: string) => (refused(url) ? Response.json(said, { status }) : Response.json({ protocol: PROTOCOL }))
-  vi.stubGlobal('fetch', (url: string) => Promise.resolve(answer(url)))
+  const asked: string[] = []
+  vi.stubGlobal('fetch', (url: string) => {
+    asked.push(url)
+    return Promise.resolve(answer(url))
+  })
   const opened: Record<string, () => void>[] = []
   vi.stubGlobal(
     'EventSource',
@@ -92,7 +96,7 @@ async function dropped(status: number, said: object) {
   vi.useFakeTimers()
   down = true
   opened[0]?.['error']?.()
-  return { bridge, opened, states }
+  return { bridge, opened, states, asked, up: () => (down = false) }
 }
 
 it.each([
@@ -110,6 +114,33 @@ it.each([
   const { opened, states } = await dropped(status, said)
   await vi.advanceTimersByTimeAsync(1000)
   expect([states, opened.length]).toEqual([heard, streams])
+})
+
+it('sends what was asked for while the kernel was gone once it is back, one time', async () => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const calls = () => asked.filter((url) => url === 'rpc/newProject').length
+  const sent = bridge.api.newProject()
+  await vi.advanceTimersByTimeAsync(4000)
+  expect(calls()).toBe(0)
+  up()
+  opened.at(-1)?.['open']?.()
+  await sent
+  expect(calls()).toBe(1)
+})
+
+it.each([
+  ['at once when the kernel answers all the same', 200, {}, 0],
+  ['at once when a server paused the project', 503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }, 0],
+  ['after 15 s when the kernel is still gone', 503, STARTING, 15_000],
+])('sends a call made after the event stream dropped %s', async (_, status, said, after) => {
+  const { bridge } = await dropped(status, said)
+  const from = Date.now()
+  const waited = bridge.api
+    .newProject()
+    .catch(() => undefined)
+    .then(() => Date.now() - from)
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(await waited).toBe(after)
 })
 
 it('opens the dropped event stream again at once when asked to, not after the wait', async () => {

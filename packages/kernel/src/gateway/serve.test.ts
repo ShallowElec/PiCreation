@@ -479,6 +479,35 @@ describe("the gateway's projects", () => {
     await vi.waitFor(() => expect(program!.destroyed).toBe(true))
   })
 
+  it('starts a kernel that ended by itself again under the open pages, three times in ten minutes', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const path = `/p/${ids[0]}/`
+    await opened(url, ids[0]!, cookie)
+    const crash = () => post(url, `${path}crash`, cookie)
+    for (let i = 0; i < 3; i++) {
+      await crash()
+      // Asked for as an open page does, which starts no kernel.
+      await echoed(url, path, cookie)
+    }
+    await crash()
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie)).json()).toMatchObject({ code: 'paused' }))
+    ahead += 10 * MINUTE
+    await opened(url, ids[0]!, cookie)
+    await crash()
+    await echoed(url, path, cookie)
+  })
+
+  it('pauses a project whose kernel ended and does not start again, and opening it says why', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const path = `/p/${ids[0]}/`
+    await opened(url, ids[0]!, cookie)
+    onTestFinished(() => void vi.unstubAllEnvs())
+    vi.stubEnv('FAKE_KERNEL_FAIL', '找不到显卡驱动')
+    await post(url, `${path}crash`, cookie)
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie)).json()).toMatchObject({ code: 'paused' }), { timeout: 4_000 })
+    await vi.waitFor(async () => expect(await (await get(url, path, cookie, PAGE)).text()).toContain('找不到显卡驱动'), { timeout: 4_000 })
+  })
+
   it('starts a kernel only once the one before it has let go of its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]

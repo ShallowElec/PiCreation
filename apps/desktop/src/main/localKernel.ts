@@ -4,12 +4,13 @@
  * or an external agent paired to it, a device reaching it over remote access, a remote machine or a GPU of Google Colab
  * that would go on billing with no kernel to turn it off (what quitting asks about, `quitGuard.ts`), or work under way
  * that stopping would cut short: a run, an agent turn, a film job or a download. It starts again before the window comes
- * back to 本机.
+ * back to 本机. A kernel that ends by itself is started again under a window that stays, as often as `Restarts` allows.
  */
 import type { Work } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { Restarts } from '@picreation/kernel/shared/restarts'
 
 /** What could rely on the kernel besides the window: who reaches it, and the work under way on it. */
 export interface Reliance extends Work {
@@ -42,6 +43,10 @@ export interface KernelDeps {
   start(): Promise<void>
   /** Stops the kernel after its last save; resolves once it exited. */
   stop(): Promise<void>
+  /** Says that the kernel ended too often, last for `why`, and waits until the person has it started again or quits. */
+  gaveUp(why: string): Promise<void>
+  /** Whether the app is quitting, which starts no kernel. */
+  quitting(): boolean
   /** Whether the window shows a server now that it reaches without the kernel. */
   onServer(): boolean
   reliance(): Promise<Reliance>
@@ -52,6 +57,7 @@ export interface KernelDeps {
 export class LocalKernel {
   readonly #d: KernelDeps
   #running = true
+  #restarts = new Restarts()
   #steps: Promise<void> = Promise.resolve()
 
   /** For the kernel started with the app. */
@@ -66,10 +72,36 @@ export class LocalKernel {
   /** Starts the kernel unless it runs: the window is about to show it. */
   run(): Promise<void> {
     return this.#step(async () => {
-      if (this.#running) return
-      await this.#d.start()
-      this.#running = true
+      if (!this.#running) await this.#start()
     })
+  }
+
+  /** Starts the kernel again, which ended by itself for `why`: the window waits for it, and so may what relies on it. */
+  ended(why: string): Promise<void> {
+    return this.#step(async () => {
+      // Stopped meanwhile, it was no longer needed.
+      if (!this.#running) return
+      this.#running = false
+      await this.#start(why)
+    })
+  }
+
+  /** Starts the kernel, after it ended for `why` if given, until it runs or the app quits, which fails. */
+  async #start(why = ''): Promise<void> {
+    while (!this.#running) {
+      if (why && !this.#d.quitting() && !this.#restarts.again(Date.now())) {
+        await this.#d.gaveUp(why)
+        this.#restarts = new Restarts()
+      }
+      if (this.#d.quitting()) throw new Error(why || 'the app is quitting')
+      if (why) this.#d.log(`starting the kernel again: ${why}`)
+      try {
+        await this.#d.start()
+        this.#running = true
+      } catch (error) {
+        why = error instanceof Error ? error.message : String(error)
+      }
+    }
   }
 
   /** Stops the kernel whatever relies on it: the app is about to restart into an update. */

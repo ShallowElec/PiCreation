@@ -270,9 +270,12 @@ async function startKernel(token: string, asked: number): Promise<number> {
   })
   kernel = child
   return new Promise((resolve, reject) => {
+    let listened = false
     child.on('message', (report: KernelReport) => {
-      if (report.type === 'ready') resolve(report.port)
-      else if (report.type === 'failed') reject(new Error(report.message))
+      if (report.type === 'ready') {
+        listened = true
+        resolve(report.port)
+      } else if (report.type === 'failed') reject(new Error(report.message))
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
@@ -281,11 +284,8 @@ async function startKernel(token: string, asked: number): Promise<number> {
       if (kernel === child) kernel = null
       const problem = `后台服务已退出（${code ?? signal}）`
       reject(new Error(problem))
-      // Without the kernel the window can do nothing; say so rather than leave it looking alive.
-      if (!quitting && child !== stopping && theWindow.window) {
-        showFailure('PiCreation 意外停止', `${problem}，请重新打开应用。`)
-        app.quit()
-      }
+      if (listened && !quitting && child !== stopping)
+        localKernel.ended(problem).catch((error: unknown) => console.error('[kernel] could not start the kernel again:', error))
     })
   })
 }
@@ -312,6 +312,8 @@ function hideWindows(): void {
  * stays black.
  */
 function cannotStart(error: unknown): void {
+  // Quitting ended the kernel, or the person was told why there is none already (`gaveUp`).
+  if (quitting) return
   showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
   app.quit()
 }
@@ -335,13 +337,48 @@ const listMachines = () =>
 /** What the kernel knows of the GPUs of Google Colab its tasks hold or left held, waited for as the machines are. */
 const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${token}`, [false], AbortSignal.timeout(ANSWER_MS))
 
+/**
+ * Joins the window to the kernel started again, on another port than before if it `moved`. A page of this machine's
+ * finds it by itself on the same port, and a server's page its server once the tunnel there is back on its own.
+ */
+async function rejoin(moved: boolean): Promise<void> {
+  if (!theWindow.window) return
+  const { page, origin } = theWindow.shown
+  const { current } = servers.list
+  if (page === 'local') {
+    if (moved) showWindow(null)
+  } else if (current?.ssh && current.url === origin) {
+    const at = await servers.open(current).catch(() => null)
+    if (at?.url !== origin) showWindow(current)
+  }
+}
+
 const localKernel = new LocalKernel({
   start: async () => {
-    // Where it listened before: the address anything outside the app was given this launch.
-    port = await startKernel(token, local.listening)
+    // Where it listened before: the address the window and anything outside the app was given this launch.
+    const before = local.listening
+    port = await startKernel(token, before)
     local = { ...local, listening: port }
+    await rejoin(port !== before)
   },
   stop: stopKernel,
+  gaveUp: async (why) => {
+    const options: Electron.MessageBoxOptions = {
+      type: 'error',
+      title: 'PiCreation 意外停止',
+      message: '后台服务多次意外停止，可以重新打开。',
+      detail: `原因：${why}\n日志在 ${logFolder()}`,
+      buttons: ['重新打开', '查看日志', '退出'],
+      defaultId: 0,
+      cancelId: 2,
+    }
+    let chosen: number
+    while ((chosen = await choice(options)) === 1) await shell.openPath(logFolder())
+    if (chosen === 0) return
+    quitting = true
+    app.quit()
+  },
+  quitting: () => quitting,
   // A server reached over SSH is reached through this kernel's tunnel.
   onServer: () => theWindow.shown.page === 'server' && !servers.list.current?.ssh,
   // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
@@ -384,7 +421,7 @@ async function choose(id: string | null): Promise<void> {
   // elsewhere is dropped: the window goes where it was asked to last.
   if (entry ? shown.page === 'server' && shown.origin === entry.url : shown.page === 'local') return theWindow.stay()
   // Not awaited: the page that asked is replaced before the new one loads.
-  void openWindow(entry).catch((error: unknown) => console.error('[window] could not move the window:', error))
+  showWindow(entry)
 }
 
 function handleShellRequests(): void {
@@ -580,6 +617,11 @@ async function openWindow(to: ServerEntry | null): Promise<void> {
     const shown = at ?? to
     servers.watch(shown, (error) => void fallBack(shown, error))
   }
+}
+
+/** Moves the window as `openWindow` does, for what does not wait for it: a move that fails is logged. */
+function showWindow(to: ServerEntry | null): void {
+  openWindow(to).catch((error: unknown) => console.error('[window] could not move the window:', error))
 }
 
 /** A window for `to`, or for this machine's kernel with null, where `before` was. */
@@ -818,7 +860,11 @@ if (proxying) {
       servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
         open: (server, local) => rpc('sshTunnel', server, local),
         close: async (alias) => void (await rpc('sshTunnelClose', alias)),
-        check: async (alias) => void (await rpc('sshTunnelCheck', alias)),
+        check: async (alias) => {
+          // One being started again opens the tunnel again first (`rejoin`).
+          await localKernel.run()
+          await rpc('sshTunnelCheck', alias)
+        },
       })
       await servers.list.load()
       started = true

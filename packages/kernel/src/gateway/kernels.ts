@@ -8,7 +8,8 @@
  * while it reports runs, agent turns, film jobs or exports under way (`KernelReport` `busy`), or while a page made a
  * call that changes something in the last 10 minutes: a page left open with its event stream alone is not. When the
  * server is full, the kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no
- * such call for `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its
+ * such call for `idleMs` and nothing under way stops (`stopIdle`). One that ends by itself is started again, as often as
+ * `Restarts` allows, for the pages open on its project. Stopping tells it `shutdown`, which it does after its
  * last save; one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the
  * gateway's close, for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
  *
@@ -31,6 +32,7 @@ import type { KernelReport, ShellMessage } from '../cli'
 import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
 import type { Busy } from '../kernel'
 import { dataFolderHeld } from '../lock'
+import { Restarts } from '../shared/restarts'
 import { KernelError } from '../shared/rpc'
 import { FilmTurns } from './filmTurns'
 import type { ProjectEntry } from './projects'
@@ -110,6 +112,8 @@ export class Kernels {
   readonly #filmTurns = new FilmTurns()
   /** The kernels being stopped, by project, until they exited: one of a project starts only after. */
   readonly #stopping = new Map<string, Promise<void>>()
+  /** How often each project's kernel was started again, by project. */
+  readonly #restarts = new Map<string, Restarts>()
   /** What every kernel is told once it is ready (`announce`). */
   readonly #announced: ShellMessage[] = []
   #closed = false
@@ -321,6 +325,19 @@ export class Kernels {
     return stopped
   }
 
+  /** Starts the kernel of `project`, which went on its own, again, so that the pages open there keep what is typed in them. */
+  #again(project: ProjectEntry): void {
+    const { id } = project
+    const restarts = this.#restarts.get(id) ?? new Restarts()
+    this.#restarts.set(id, restarts)
+    if (this.#closed || !restarts.again(this.#now())) return
+    this.ready(project).then(
+      // Forgotten if it did not start: its pages say it is paused, and one opened then starts it and says why it fails.
+      () => this.retry(id),
+      (error: unknown) => this.#o.log(`the kernel of project ${id} was not started again: ${String(error)}`),
+    )
+  }
+
   #fail(kernel: Kernel, message: string): void {
     kernel.state = { phase: 'failed', message }
     kernel.started.resolve()
@@ -442,9 +459,9 @@ export class Kernels {
       kernel.waiting.clear()
       if (kernel.state.phase === 'starting') this.#fail(kernel, kernel.lastLine || `项目已停止运行（${code ?? signal}）`)
       else if (kernel.state.phase === 'ready' && this.#kernels.get(id) === kernel) {
-        // It went on its own: the next request starts it again.
         this.#kernels.delete(id)
         this.#o.log(`the kernel of project ${id} exited (${code ?? signal})${kernel.lastLine && `: ${kernel.lastLine}`}`)
+        this.#again(kernel.project)
       }
     })
   }

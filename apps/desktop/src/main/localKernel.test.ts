@@ -1,6 +1,6 @@
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { LocalKernel, type Reliance } from './localKernel'
 
 const token = (kind: Principal['kind'], scopes: Principal['scopes'], expiresAt: number | null = null): Principal => ({
@@ -35,21 +35,32 @@ const NOTHING: Reliance = {
   downloads: [],
 }
 
-/** The kernel with the window on a server, or on 本机 once `back` is called; what it was told to do. */
-function kernel(reliance: Reliance | Error) {
+afterEach(() => void vi.useRealTimers())
+
+/**
+ * The kernel with the window on a server, or on 本机 once `back` is called, whose starts go as `start` says; what it was
+ * told to do.
+ */
+function kernel(reliance: Reliance | Error, start: () => Promise<void> = async () => undefined) {
   const did: string[] = []
   let onServer = true
+  let quitting = false
   const local = new LocalKernel({
-    start: async () => void did.push('start'),
+    start: () => {
+      did.push('start')
+      return start()
+    },
     stop: async () => void did.push('stop'),
     onServer: () => onServer,
     reliance: async () => {
       if (reliance instanceof Error) throw reliance
       return reliance
     },
+    gaveUp: async (why) => void did.push(`gave up: ${why}`),
+    quitting: () => quitting,
     log: (message) => did.push(message),
   })
-  return { local, did, back: () => (onServer = false) }
+  return { local, did, back: () => (onServer = false), quit: () => (quitting = true) }
 }
 
 it.each<[string, Reliance | Error, boolean]>([
@@ -100,6 +111,8 @@ it('leaves the kernel running when the window came back to 本机 while it was a
     stop: async () => void did.push('stop'),
     onServer: () => onServer,
     reliance: () => new Promise((resolve) => (answer = resolve)),
+    gaveUp: async () => undefined,
+    quitting: () => false,
     log: (message) => did.push(message),
   })
   const settling = local.settle()
@@ -116,4 +129,37 @@ it('starts again after it was stopped for an update that could not be installed,
   await local.stop()
   await local.run()
   expect(did).toEqual(['stop', 'start'])
+})
+
+it('starts a kernel that ended by itself again, three times in ten minutes, and then once the person says so', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const { local, did } = kernel(NOTHING)
+  const again = ['starting the kernel again: 已退出', 'start']
+  for (let i = 0; i < 4; i++) await local.ended('已退出')
+  expect(did).toEqual([...again, ...again, ...again, 'gave up: 已退出', ...again])
+  expect(local.running).toBe(true)
+  for (let i = 0; i < 3; i++) await local.ended('已退出')
+  vi.setSystemTime(10 * 60_000)
+  await local.ended('已退出')
+  expect(did.filter((what) => what.startsWith('gave up'))).toHaveLength(1)
+})
+
+it('counts a start that fails among them, and starts nothing once the app quits over it', async () => {
+  const failing = kernel(NOTHING, async () => {
+    if (failing.did.some((what) => what.startsWith('gave up'))) failing.quit()
+    throw new Error('端口被占用')
+  })
+  await expect(failing.local.ended('已退出')).rejects.toThrow('端口被占用')
+  await expect(failing.local.run()).rejects.toThrow()
+  expect(failing.did.filter((what) => !what.startsWith('starting'))).toEqual([
+    ...Array<string>(3).fill('start'),
+    'gave up: 端口被占用',
+    'start',
+  ])
+})
+
+it('leaves a kernel that ended by itself down once it is not needed', async () => {
+  const { local, did } = kernel(NOTHING)
+  await Promise.all([local.stop(), local.ended('已退出')])
+  expect(did).toEqual(['stop'])
 })

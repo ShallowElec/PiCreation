@@ -37,11 +37,29 @@ export const client = randomId()
  */
 const GOING_MS = 1_000
 
+/** How long, in ms, a request waits at most for a kernel that is gone to be back, as while it is started again. */
+const BACK_MS = 15_000
+/** Settles once the kernel answers again, or the page stops trying; null while nothing says that it is gone. */
+let gone: PromiseWithResolvers<void> | null = null
+
+/**
+ * Holds a request back while the kernel is gone, so that what is typed meanwhile is sent once it is back. Only one not
+ * sent yet can wait: the kernel may have done what an unanswered one asked before it ended.
+ */
+const there = () => Promise.race([gone?.promise, new Promise((resolve) => setTimeout(resolve, BACK_MS))])
+
+/** The kernel answers, or never will: what waited for it goes on. */
+function back(): void {
+  gone?.resolve()
+  gone = null
+}
+
 const call =
   (name: string) =>
   async (...args: unknown[]): Promise<unknown> => {
     // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
     while (args.length && args.at(-1) === undefined) args.pop()
+    if (gone) await there()
     try {
       return await answer(
         await fetch(`rpc/${name}`, {
@@ -79,12 +97,12 @@ function tell(next: Connection): void {
 }
 
 /**
- * Why trying again would not bring the event stream back, if it would not: a server paused the project, or the
- * page's device is signed out. It asks a call, not `hello`, which a desktop's kernel answers anyone; `installs` only
- * reads, and any device may make it. An answer that is not JSON, or none, is a server or kernel not back yet, which the
- * next try finds.
+ * How the kernel stands as the event stream is lost: `there` when it answers all the same, or why trying again would
+ * not bring the stream back, a server that paused the project or the page's device signed out. It asks a call, not
+ * `hello`, which a desktop's kernel answers anyone; `installs` only reads, and any device may make it. An answer that is
+ * not JSON, or none, is a server or kernel not back yet, which the next try finds.
  */
-const stopped = (): Promise<'paused' | 'signedOut' | null> =>
+const standing = (): Promise<'there' | 'paused' | 'signedOut' | null> =>
   fetch('rpc/installs', { method: 'POST', headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client }, body: '[]' })
     .then(async (res) => {
       if (res.status === 401) {
@@ -96,7 +114,8 @@ const stopped = (): Promise<'paused' | 'signedOut' | null> =>
           )) ?? why
         return 'signedOut'
       }
-      return !res.ok && ((await res.json()) as { code?: unknown }).code === PAUSED_CODE ? 'paused' : null
+      if (res.ok) return 'there'
+      return ((await res.json()) as { code?: unknown }).code === PAUSED_CODE ? 'paused' : null
     })
     .catch(() => null)
 
@@ -140,6 +159,7 @@ function heard(channel: string, data: string): void {
 function connected(): void {
   wait = RETRY_FIRST_MS
   opened()
+  back()
   tell('online')
 }
 
@@ -152,8 +172,10 @@ let retry: ReturnType<typeof setTimeout> | undefined
  */
 function lost(): void {
   tell('offline')
-  void stopped().then((signedOut) => {
-    if (signedOut) return tell(signedOut)
+  gone ??= Promise.withResolvers()
+  void standing().then((now) => {
+    if (now) back()
+    if (now === 'paused' || now === 'signedOut') return tell(now)
     retry = setTimeout(listen, wait)
     wait = Math.min(wait * 2, RETRY_MAX_MS)
   })
@@ -296,6 +318,7 @@ async function inParts(path: string, body: Blob): Promise<Response> {
 
 /** Posts `body` to `path` under the page's base; on a server, one larger than a part goes in parts. */
 async function upload(path: 'assets' | 'media' | 'projects/import' | 'plugin-archive', body: Blob): Promise<unknown> {
+  if (gone) await there()
   const res = body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body })
   return answer(res)
 }
