@@ -169,7 +169,7 @@ function joints({ clips, sounds }: Laid) {
     for (const left of on.get(clip.id) ?? [])
       for (const right of on.get(playing[i + 1]?.id ?? '') ?? []) {
         if (endOf(left.played) !== right.played.start || right.played.start === endOf(clip)) continue
-        if (left.item.track !== right.item.track && (left.item.source || right.item.source)) continue
+        if (left.item.track !== right.item.track && !(ofClip(left.item, clip) && ofClip(right.item, playing[i + 1]!))) continue
         joined.end.add(left.item.id)
         joined.start.add(right.item.id)
       }
@@ -296,7 +296,8 @@ export function changedLock(before: Cut, after: Cut): Track | undefined {
   if (!before.locked.length) return
   const [was, now] = [before, after].map((cut) => {
     const { clips, sounds, captions } = laidOut(cut)
-    const shown = [...sounds.values(), ...captions.values()].map(({ drawn, played }) => ({ ...drawn, out: !played }))
+    // Which sound a caption is of is not shown: a split makes it the half that its words are in.
+    const shown = [...sounds.values(), ...captions.values()].map(({ drawn, played }) => ({ ...drawn, soundId: undefined, out: !played }))
     return (track: Track) =>
       track === 'picture' ? [...clips.values()] : shown.filter((item) => ('track' in item ? item.track : 'captions') === track)
   })
@@ -350,7 +351,9 @@ function applied(cut: Cut, action: EditAction): Cut {
       return [{ ...sound, frames: at - n, cutEnd: true, fadeOut: 0 }, half]
     })
     // A caption goes with its words. One across the cut stands on both halves, each with all of its words and as far as they are
-    // heard there, so that it is whole again with its sound.
+    // heard there, so that it is whole again with its sound. On a track that is locked or not in sync it stays as it is, on the half
+    // in which it begins.
+    const parted = cut.sync.includes('captions') && !cut.locked.includes('captions')
     const spoken = settled({ ...cut, sync: [...cut.sync, 'captions'] }).captions
     const captions = spoken.flatMap((caption, i): Caption | Caption[] => {
       const half = halves.get(caption.soundId ?? '')
@@ -360,12 +363,13 @@ function applied(cut: Cut, action: EditAction): Cut {
       const { lead, trail, ...words } = caption
       const rest = { ...words, soundId: half!.id, start: [half!.id, n - first] as [string, number], ...(trail && { trail }) }
       if (n >= first) return { ...rest, ...(lead && { lead }) }
-      return n + caption.frames <= first
-        ? caption
-        : [
-            { ...words, ...(lead && { lead }) },
-            { ...rest, id: fresh() },
-          ]
+      const over = n + caption.frames - first
+      if (over <= 0) return caption
+      if (!parted) return { ...caption, frames: caption.frames - over, trail: over + (trail ?? 0) }
+      return [
+        { ...words, ...(lead && { lead }) },
+        { ...rest, id: fresh() },
+      ]
     })
     const clips = [...cut.clips.slice(0, index), left, right, ...cut.clips.slice(index + 1)]
     return moved({ ...cut, clips, sounds, captions }, clip.id, (n) => (n < at ? [clip.id, n] : [right.id, n - at]))
@@ -445,12 +449,12 @@ function applied(cut: Cut, action: EditAction): Cut {
     const [clip] = item(cut.clips, action.clip, '画面片段')
     if (clip.excluded) fail('不能分离已排除镜头')
     if (clip.source?.kind !== 'video') fail('镜头没有可分离原声')
-    if (clip.volume === 0) fail('镜头已静音')
     const laid = laidOut(cut)
     const linked = cut.sounds.filter((sound) => tied(sound.start)?.[0] === clip.id)
     if (linked.some(({ id, source }) => (source ? source.asset === clip.source!.asset : laid.sounds.has(id)))) fail('镜头原声已分离')
     // One of which edits have left nothing can't be reached in the timeline. It is there again, with its words.
     const lost = linked.find(({ source }) => !source)
+    if (!lost && clip.volume === 0) fail('镜头已静音')
     const over = laid.clips.get(clip.id)!
     const heard = [...laid.sounds.values()].flatMap(({ played }) => played ?? [])
     const vacant = [...(lost ? [lost.track] : []), ...audioTracks].filter(

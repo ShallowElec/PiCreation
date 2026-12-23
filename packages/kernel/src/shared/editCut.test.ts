@@ -423,12 +423,27 @@ describe('editCut', () => {
     expect(again.reduce(editCut, without)).toEqual(editCut(initial, said))
   })
 
-  it('detaches no sound without an unlocked track for it, nor from a still', () => {
+  it('detaches the sound of the second half of a split again when edits have left nothing of it', () => {
+    const lost: EditAction[] = [
+      { type: 'detachAudio', clip: 'b', nextId: 'own' },
+      { type: 'split', clip: 'b', at: 10, nextId: 'b2' },
+      { type: 'trimSound', sound: 'b2-1', start: 50 },
+      { type: 'rippleTrim', clip: 'b2', frames: 8 },
+    ]
+    const without = lost.reduce(editCut, { ...cut(), sounds: [], captions: [] })
+    expect(playedCut(without).sounds).toMatchObject([{ id: 'own' }])
+    const again = editCut(without, { type: 'detachAudio', clip: 'b2', nextId: 'again' })
+    expect(playedCut(again).sounds).toMatchObject([{ id: 'own' }, { id: 'b2-1', start: 40, frames: 8 }])
+  })
+
+  it('detaches no sound without an unlocked track for it, nor from a still or a muted clip', () => {
     const initial = cut()
     const detach = (value: Cut) => editCut(value, { type: 'detachAudio', clip: 'a', nextId: 'a-audio' })
     expect(() => detach({ ...initial, locked: ['dialogue', 'ambience', 'effects', 'music'] })).toThrow('轨道已锁定')
     const still = { ...initial.clips[0]!, source: { ...video, kind: 'image' as const } }
     expect(() => detach({ ...initial, clips: [still, ...initial.clips.slice(1)] })).toThrow('镜头没有可分离原声')
+    const muted = { ...initial.clips[0]!, volume: 0 }
+    expect(() => detach({ ...initial, clips: [muted, ...initial.clips.slice(1)] })).toThrow('镜头已静音')
   })
 
   it('lets a sound go as far into its file as its speed takes it', () => {
@@ -669,6 +684,15 @@ describe('an edit of a clip', () => {
     expect([first![0]! + first![1]!, own![0]]).toEqual([b![0]! + at, b![0]! + at])
   })
 
+  it('has the sounds of two clips go on meeting once one that was moved away is back, on whichever tracks they are', () => {
+    const edits: EditAction[] = [
+      { type: 'moveSound', sound: 'own', start: 47 },
+      { type: 'moveSound', sound: 'own', start: 46 },
+      { type: 'roll', left: 'a', frames: 5 },
+    ]
+    expect(played(edits.reduce(editCut, met(6)))).toMatchObject({ first: [0, 51, 10], own: [51, 23, 46] })
+  })
+
   it.each<[string, EditAction]>([
     ['trimmed back', { type: 'trimSound', sound: 'first', frames: 40 }],
     ['moved', { type: 'moveSound', sound: 'first', start: 1 }],
@@ -734,12 +758,14 @@ describe('an edit of a clip', () => {
     }
   })
 
+  const split: EditAction = { type: 'split', clip: 'b', at: 10, nextId: 'b2' }
+  /** What is shown of the words after `actions`, and whether it is to be checked. */
+  const halvesOf = (initial: Cut, ...actions: EditAction[]) => {
+    const { captions } = playedCut(actions.reduce(editCut, initial))
+    return captions.filter(({ id }) => id !== 'typed').map(({ start, frames, text, review }) => [start, frames, text, review ?? false])
+  }
+  const halves = (...actions: EditAction[]) => halvesOf(scene(), ...actions)
   it('shows both halves of what is said across a split, and has either checked without the other', () => {
-    const halves = (...actions: EditAction[]) => {
-      const { captions } = playedCut(actions.reduce(editCut, scene()))
-      return captions.filter(({ id }) => id !== 'typed').map(({ start, frames, text, review }) => [start, frames, text, review ?? false])
-    }
-    const split: EditAction = { type: 'split', clip: 'b', at: 10, nextId: 'b2' }
     expect(halves(split)).toEqual([
       [44, 6, '船来了', false],
       [50, 6, '船来了', false],
@@ -751,6 +777,31 @@ describe('an edit of a clip', () => {
     expect(halves({ type: 'trimSound', sound: 'own', frames: 46 }, short, split)).toEqual([
       [44, 6, '船来了', false],
       [50, 4, '船来了', true],
+    ])
+  })
+
+  it.each<[string, boolean, ...EditAction[]]>([
+    ['words are cut out between them', true, { type: 'split', clip: 'b2', at: 3, nextId: 'b3' }, { type: 'rippleDelete', clip: 'b2' }],
+    ['the first ends sooner', true, { type: 'rippleTrim', clip: 'b', frames: 7 }],
+    ['the second begins later', true, { type: 'trimStart', clip: 'b2', frames: 26 }],
+    ['the second plays a later part', true, { type: 'slip', clip: 'b2', frames: 6 }],
+    ['the cut between them is rolled', false, { type: 'roll', left: 'b', frames: 3 }],
+    ['the first plays slower, which rounds a frame of the words away', false, { type: 'setSpeed', clip: 'b', speed: 1.2 }],
+  ])('has both halves of what is said checked or not, though they meet, when %s: %s', (_, checked, ...actions) => {
+    const [first, second, ...others] = halves(split, ...actions)
+    expect([first![0] as number, others]).toEqual([(second![0] as number) - (first![1] as number), []])
+    expect([first![3], second![3]]).toEqual([checked, checked])
+  })
+
+  it.each<[string, Partial<Cut>]>([
+    ['locked', { locked: ['captions'] }],
+    ['not in sync', { sync: [] }],
+  ])('leaves what is said across a split in one piece on a track that is %s', (_, track) => {
+    const initial = { ...scene(), ...track }
+    initial.captions.push({ id: 'later', start: 58, frames: 6, text: '靠岸了', soundId: 'own' })
+    expect(halvesOf(initial, split)).toEqual([
+      [44, 12, '船来了', false],
+      [58, 6, '靠岸了', false],
     ])
   })
 

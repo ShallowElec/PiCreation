@@ -296,8 +296,8 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     const drawn = { ...sound, ...from, start: start + first, frames }
     sounds.set(item.id, { item, start, drawn, played: source && !out ? { ...drawn, source } : undefined })
   }
-  /** Captions of which words are not heard, at their start or at their end. */
-  const short: { drawn: PlayedCaption; start: boolean; end: boolean }[] = []
+  /** Of each caption, from which frame to which its words are heard, out of so many. */
+  const spoken: { drawn: PlayedCaption; out: boolean; from: number; to: number; of: number }[] = []
   for (const item of cut.captions) {
     const { lead = 0, trail = 0, ...caption } = item
     const place = at(item.start, item.frames)
@@ -309,18 +309,25 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
     const less = to - from < item.frames
     if ((less && to === from) || start + frames <= 0) continue
     const drawn: PlayedCaption = { ...caption, start: Math.max(0, start), frames: frames + Math.min(0, start) }
-    if (less) short.push({ drawn, start: from > place.start, end: to < place.start + item.frames })
     const out = place.out || (item.soundId !== undefined && !sounds.get(item.soundId)?.played)
+    spoken.push({ drawn, out, from: from - place.start, to: to - place.start, of: item.frames })
     captions.set(item.id, { item, start, drawn, played: out ? undefined : drawn })
   }
+  const short = spoken.filter(({ from, to, of }) => from > 0 || to < of)
   if (short.length) {
-    // A split leaves a caption on either half of its sound, each with all of its words. While the two meet, nothing is missing.
-    const said = (at: (caption: PlayedCaption) => number) =>
-      new Set([...captions.values()].flatMap(({ played }) => (played ? `${at(played)} ${played.text}` : [])))
-    const [begin, end] = [said(({ start }) => start), said(endOf)]
-    for (const { drawn, ...missing } of short)
-      if ((missing.start && !end.has(`${drawn.start} ${drawn.text}`)) || (missing.end && !begin.has(`${endOf(drawn)} ${drawn.text}`)))
-        drawn.review = true
+    // A split leaves a caption on either half of its sound, each with all of its words. Nothing is missing while the two meet and
+    // the second goes on in the words where the first stops, but for a frame that a speed or a frame rate rounds away.
+    const heard = spoken.filter(({ out }) => !out)
+    const begin = Map.groupBy(heard, ({ drawn }) => `${drawn.start} ${drawn.text}`)
+    const end = Map.groupBy(heard, ({ drawn }) => `${endOf(drawn)} ${drawn.text}`)
+    type Spoken = (typeof spoken)[number]
+    const goesOn = (a: Spoken, b: Spoken) => Math.abs(a.to * b.of - b.from * a.of) <= Math.max(a.of, b.of)
+    for (const half of short) {
+      const { drawn, from, to, of } = half
+      const before = from === 0 || end.get(`${drawn.start} ${drawn.text}`)?.some((other) => goesOn(other, half))
+      const after = to === of || begin.get(`${endOf(drawn)} ${drawn.text}`)?.some((other) => goesOn(half, other))
+      if (!before || !after) drawn.review = true
+    }
   }
   return { clips, sounds, captions }
 }
@@ -344,6 +351,17 @@ export function playedCut(cut: Cut): PlayedCut {
     sounds: [...sounds.values()].flatMap(({ played }) => played ?? []),
     captions: [...captions.values()].flatMap(({ played }) => played ?? []),
   }
+}
+
+/** The captions of a cut as a caption file has them. The two halves of one that was split with its sound are read as one. */
+export function captionLines(cut: Pick<PlayedCut, 'captions'>): PlayedCaption[] {
+  const lines: PlayedCaption[] = []
+  for (const caption of cut.captions.filter(({ frames, text }) => frames > 0 && text.trim())) {
+    const before = lines.findLast((line) => endOf(line) === caption.start && line.text === caption.text)
+    if (before) before.frames += caption.frames
+    else lines.push({ ...caption })
+  }
+  return lines
 }
 
 /**
