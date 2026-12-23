@@ -29,6 +29,8 @@ export interface TimelineProps {
   tools?: ReactNode
   /** A local-only URL resolver. It is deliberately optional so project data never stores a path. */
   audioUrl?(source: FilmSource): string | undefined
+  /** The clips' own sounds of which nothing is heard. */
+  silent?: readonly string[]
 }
 
 type Drag = {
@@ -263,7 +265,7 @@ function TrackControls({ cut, track, onChange, readOnly }: Pick<TimelineProps, '
   )
 }
 
-export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onChange, readOnly, audioUrl, tools }: TimelineProps) {
+export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onChange, readOnly, audioUrl, silent, tools }: TimelineProps) {
   const [scale, setScale] = useState(3)
   const [width, setWidth] = useState(960)
   const [hidden, setHidden] = useState<Track[]>([])
@@ -525,6 +527,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
                                 <span className="film-sound-content">
                                   <span className="film-sound-title">
                                     <b>{soundName(item)}</b>
+                                    {silent?.includes(item.id) && <span className="film-sound-review">待复核</span>}
                                   </span>
                                   <AudioWave
                                     url={item.source && audioUrl?.(item.source)}

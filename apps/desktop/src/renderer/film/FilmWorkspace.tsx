@@ -4,6 +4,7 @@ import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Epi
 import {
   framesLeft,
   laidOut,
+  ownSounds,
   pictureLength,
   playedCut,
   sourceSchema,
@@ -13,7 +14,7 @@ import {
   type FilmClip,
   type FilmSource,
 } from '@picreation/kernel/shared/timeline'
-import { useCallback, useEffect, useMemo, useState, type PointerEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
 import { redo, undo } from '../actions'
 import { api, randomId } from '../bridge'
 import { BillingPills } from '../chrome/BillingPill'
@@ -86,6 +87,26 @@ function ExportButton({ store, readOnly, empty, onOpen }: { store: Store; readOn
   )
 }
 
+/** The clips' own sounds that nothing is heard of. Whether a video has a sound the kernel is asked, once, if one may. */
+function useSilent(cut: Cut, mayAsk: boolean): string[] {
+  const [heard, setHeard] = useState<Record<string, boolean>>({})
+  const asked = useRef(new Set<string>())
+  const own = useMemo(() => ownSounds(cut), [cut])
+  useEffect(() => {
+    if (!mayAsk) return
+    for (const asset of new Set(own.flatMap(({ source }) => source?.asset ?? []))) {
+      if (asked.current.has(asset)) continue
+      asked.current.add(asset)
+      api.filmHasSound(asset).then(
+        (sound) => setHeard((known) => ({ ...known, [asset]: sound })),
+        // A video that cannot be read goes unmarked here, and an export names it.
+        () => undefined,
+      )
+    }
+  }, [own, mayAsk])
+  return own.flatMap(({ id, source }) => (!source || heard[source.asset] === false ? id : []))
+}
+
 function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor }) {
   const { film } = editor
   const episode = activeEpisode(film)
@@ -110,6 +131,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)
   const played = useMemo(() => playedCut(cut), [cut])
+  const silent = useSilent(cut, mayEdit)
   const ranges = useMemo(() => visualSlices(played), [played])
   const key = store.state.documentId + '-' + episode.id
   const [opened] = useState(() => {
@@ -607,6 +629,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               takes={episode.takes}
               soundSources={film.materials.map((material) => material.source)}
               onDetachAudio={detachAudio}
+              silent={silent}
               {...(mayTranscribe ? { onTranscribe: transcribe } : {})}
             />
           </>
@@ -752,6 +775,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           onChange={update}
           readOnly={readOnly}
           audioUrl={audioUrl}
+          silent={silent}
         />
       </div>
       {exporting && <ExportDialog store={store} episode={episode} onClose={() => store.set({ exportDialog: null })} onSelect={jump} />}

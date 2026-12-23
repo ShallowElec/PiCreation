@@ -39,6 +39,8 @@ export interface InspectorProps {
   /** Project-owned audio choices. The current source remains selectable if it was later removed from the library. */
   soundSources?: readonly FilmSource[]
   onDetachAudio?(clip: FilmClip): Promise<void>
+  /** The clips' own sounds of which nothing is heard. */
+  silent?: readonly string[]
   onTranscribe?(sound: DrawnSound, language: 'auto' | 'zh' | 'en', signal: AbortSignal): Promise<string>
 }
 
@@ -170,6 +172,7 @@ export function Inspector({
   takes,
   soundSources = [],
   onDetachAudio,
+  silent,
   onTranscribe,
 }: InspectorProps) {
   const [error, setError] = useState('')
@@ -601,6 +604,11 @@ export function Inspector({
           <p className="film-inspector-name">{soundName(sound)}</p>
           <p className="film-inspector-note">{soundTrackName[sound.track]}</p>
           <p className="film-inspector-timing">时间线 {range(sound.start, sound.frames, cut.fps)}</p>
+          {silent?.includes(sound.id) && (
+            <p className="film-inspector-warning" role="status">
+              声音待复核：画面没有原声
+            </p>
+          )}
           <ActionRow>
             <button
               type="button"

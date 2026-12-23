@@ -326,8 +326,8 @@ describe('film render', () => {
   })
 
   /** What the last FFmpeg of an export of `value` mixes its sound from. */
-  const mixed = async (value: Cut) => {
-    const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'])
+  const mixed = async (value: Cut, state?: Parameters<typeof fakeFfmpeg>[3]) => {
+    const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, state)
     await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir: join(folder, 'mixed'), format: 'mp4', captions: 'none' })
     const film = runs.find((args) => args.at(-1) === 'film.mp4')!
     return film[film.indexOf('-filter_complex') + 1]!
@@ -344,6 +344,27 @@ describe('film render', () => {
     expect(await mixed(value)).toContain(heard)
     value.clips[0]!.excluded = true
     expect(await mixed(value)).not.toContain('volume=0.4')
+  })
+
+  it('goes on without a detached sound whose clip has been given a take without one, and says which', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    const { source: _source, inFrame: _inFrame, ...own } = value.sounds[0]!
+    value.sounds.push({ ...own, id: 'own', start: ['a', 0, 'cut', 'own'], frames: 24, volume: 0.7, track: 'effects' })
+    expect(await mixed(value)).toContain('volume=0.7')
+    const state = { [media('mp4', 'c')]: 'without a sound' } as const
+    const graph = await mixed(value, state)
+    expect(graph).toContain('volume=0.4')
+    expect(graph).not.toContain('volume=0.7')
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, state)
+    const check = await preflightCut(value, (asset) => asset, { runtime })
+    expect(check).toMatchObject({ errors: [], warnings: [{ code: 'sound-review', item: 'own' }] })
+    value.muted = ['effects']
+    expect((await preflightCut(value, (asset) => asset, { runtime })).warnings).toEqual([])
+  })
+
+  it('refuses a sound whose own file has no audio', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    await expect(mixed(value, { [media('wav', 'e')]: 'without a sound' })).rejects.toThrow('声音「录音」没有音频')
   })
 
   it.each([4 / 3, 1.5, 3])('plays a sound at %f times the speed no further than its file of two seconds goes', async (speed) => {

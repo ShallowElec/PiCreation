@@ -193,6 +193,25 @@ it('detaches the sound of a clip as soon as its video is known to have one', asy
   expect(shown.headings()).toContain('混音')
 })
 
+it.each([
+  ['a video with a sound', 'ferry', true, []],
+  ['a video without one', 'ferry', false, ['待复核', '声音待复核：画面没有原声']],
+  ['a still', 'shot', true, ['待复核', '声音待复核：画面没有原声']],
+])('marks a detached sound for review while its clip shows %s', async (_, clip, heard, said) => {
+  const store = page()
+  const edited = film()
+  const plain = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  edited.episodes[0]!.cuts[0]!.sounds.push({ ...plain, id: 'own', start: [clip, 0, 'cut', 'own'], frames: 24 })
+  store.set({ doc: documentOf(edited) })
+  vi.spyOn(api, 'filmHasSound').mockResolvedValue(heard)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.settle()
+  const marks = () => shown.text().match(/(声音)?待复核(：画面没有原声)?/g) ?? []
+  expect(marks()).toEqual(said.slice(0, 1))
+  await shown.fire('click', 'film-sound')
+  expect(marks().toSorted()).toEqual(said.toSorted())
+})
+
 it('opens the sound of a clip that detaching has brought back', async () => {
   const store = page()
   const edited = film()

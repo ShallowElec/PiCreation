@@ -325,6 +325,15 @@ export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>)
   return { clips, sounds, captions }
 }
 
+/** The sounds that belong to a clip that is seen. They are heard while its media is a video, and that has a sound. */
+export function ownSounds(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>): DrawnSound[] {
+  const { clips, sounds } = laidOut(cut)
+  return [...sounds.values()].flatMap(({ item, drawn }) => {
+    const clip = item.source ? undefined : clips.get(tied(item.start)?.[0] ?? '')
+    return clip?.source && !clip.excluded ? drawn : []
+  })
+}
+
 /** `cut` as it is played. The monitor, the check and the export all start from this. */
 export function playedCut(cut: Cut): PlayedCut {
   const { locked: _locked, sync: _sync, ...rest } = cut

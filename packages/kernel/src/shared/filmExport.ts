@@ -17,6 +17,7 @@ export interface FilmIssue {
     | 'muted-sound'
     | 'transition-clamped'
     | 'caption-review'
+    | 'sound-review'
     | 'caption-burn'
     | 'encoder'
     /** The server's disk has no room left for a film. */

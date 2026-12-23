@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { cutSchema, emptyCut, playedCut, settled, type Cut, type FilmClip, type FilmSource } from './timeline'
+import { cutSchema, emptyCut, ownSounds, playedCut, settled, type Cut, type FilmClip, type FilmSource } from './timeline'
 
 const video: FilmSource = { asset: `${'a'.repeat(64)}.mp4`, kind: 'video', duration: 10, name: '渡轮' }
 const audio: FilmSource = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio', duration: 60, name: '潮声' }
@@ -49,6 +49,16 @@ it.each<[string, Cut['sounds'][number], object]>([
   ['after its file ends', { ...sound, start: ['b', 0, 'cut', 'own'], frames: 200 }, { start: 48, inFrame: 24, frames: 144 }],
 ])('plays nothing of a sound %s', (_, item, played) => {
   expect(playedCut(cut({ sounds: [item] })).sounds).toMatchObject([played])
+})
+
+it.each<[string, Partial<FilmClip>, (string | undefined)[]]>([
+  ['with the video it comes from', {}, [video.asset]],
+  ['without one while its clip shows a still', { source: { ...video, kind: 'image' } }, [undefined]],
+  ['not while its clip is left out', { excluded: true }, []],
+  ['not while its clip has no media', { source: undefined }, []],
+])('lists the own sound of a clip %s', (_, over, assets) => {
+  const own = ownSounds(cut({ clips: [clip('a', over)], sounds: [{ ...sound, start: ['a', 0, 'cut', 'own'] }] }))
+  expect(own.map(({ source }) => source?.asset)).toEqual(assets)
 })
 
 it.each<[string, Partial<Cut>, Cut['sounds'][number]['start']]>([

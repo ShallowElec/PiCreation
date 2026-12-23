@@ -10,6 +10,7 @@ import {
   endOf,
   fadeFrames,
   fitsSource,
+  ownSounds,
   pictureLength,
   playedCut,
   sourceEnd,
@@ -263,6 +264,17 @@ async function drawsCaptions(runtime: FilmRuntime): Promise<boolean> {
   return !said.some((line) => line.startsWith('Unknown filter'))
 }
 
+/** The clips' own sounds that nothing is heard of: their clip shows a still, or a video without a sound, as a new take may be. */
+async function silentSounds(cut: Cut, resolve: ResolveFilmAsset, runtime: FilmRuntime): Promise<string[]> {
+  const own = ownSounds(cut).filter(({ track }) => audible(cut, track))
+  const silent = new Set<string | undefined>([undefined])
+  for (const asset of new Set(own.flatMap(({ source }) => source?.asset ?? []))) {
+    const path = await resolve(asset)
+    if (path && (await probe(runtime, path))?.audio === false) silent.add(asset)
+  }
+  return own.flatMap(({ id, source }) => (silent.has(source?.asset) ? id : []))
+}
+
 /** Checks timeline geometry and only resolves opaque asset ids; paths never enter the timeline. */
 export async function preflightCut(
   cutInput: Cut,
@@ -324,6 +336,9 @@ export async function preflightCut(
       errors.push({ code: 'audio-overflow', message: '声音超出画面', item: sound.id })
     }
   }
+  // Another take was chosen for the picture, which is no reason not to export.
+  for (const item of options?.runtime ? await silentSounds(cutInput, resolve, options.runtime) : [])
+    warnings.push({ code: 'sound-review', message: '声音待复核：画面没有原声', item })
   if (cut.sounds.length && !sounds.length) {
     warnings.push({ code: 'muted-sound', message: '全部声音轨已静音' })
   }
@@ -801,7 +816,8 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     clips.push({ clip, path, audio, mono, hold, hd: !source.tagged && source.height >= 720, alpha: false })
   }
   const sounds: SoundInput[] = []
-  for (const sound of cut.sounds.filter((sound) => audible(cut, sound.track))) {
+  const silent = check.warnings.flatMap(({ code, item }) => (code === 'sound-review' ? item : []))
+  for (const sound of cut.sounds.filter(({ id, track }) => audible(cut, track) && !silent.includes(id))) {
     const path = await options.resolve(sound.source.asset)
     if (!path) throw new KernelError('not-found', `${soundNamed(sound)}找不到媒体`)
     const source = await probe(options.runtime, path, options.signal)
