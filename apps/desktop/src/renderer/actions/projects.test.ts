@@ -1,6 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
 import type * as Bridge from '../bridge'
 import { api } from '../bridge'
@@ -49,6 +49,7 @@ vi.mock('../bridge', () => ({
   randomId: () => 'job-1',
   api: {
     exportProject: vi.fn(),
+    cleanUnused: vi.fn(),
     importProject: vi.fn(() => Promise.resolve({ navigate: '/p/fedcba9876543210/' })),
     forgetProject: vi.fn(() => Promise.resolve()),
     openProject: vi.fn(() => Promise.resolve(null)),
@@ -137,6 +138,16 @@ it('saves what was typed here before another project opens, and again before a s
   await projects.open('/projects/harbor')
   forget()
   expect(did).toEqual(['saved', 'opened', 'saved', '/p/fedcba9876543210/'])
+})
+
+it.each([
+  ['导出', '未导出', () => projects.export({ dir: '/projects/harbor', name: '雾港', open: true }), api.exportProject],
+  ['清理未使用的文件', '未清理', () => projects.clean(() => undefined), api.cleanUnused],
+])('%s of the open project is not done without an edit that cannot be saved, which it says', async (_, not, act, asked) => {
+  onTestFinished(register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) }))
+  vi.mocked(asked).mockClear()
+  await act()
+  expect([vi.mocked(asked).mock.calls, vi.mocked(toast).mock.lastCall]).toEqual([[], [`剧本：未连接，${not}`]])
 })
 
 it.each([

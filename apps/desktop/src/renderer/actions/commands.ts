@@ -637,7 +637,7 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
  * Saves what is still being typed, which is the newest step, before `then` goes by what the project holds. Whether all of
  * it is saved: with some of it left, `then` is not to happen, which a toast says.
  */
-export async function allSaved(then: '撤销' | '重做' | '生成' | '切换'): Promise<boolean> {
+export async function allSaved(then: '撤销' | '重做' | '生成' | '导出' | '清理'): Promise<boolean> {
   const [left] = await saveAll()
   if (left) toast(`${left}，未${then}`)
   return !left

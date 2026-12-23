@@ -15,7 +15,7 @@ import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { keep as keepToast, toast } from '../toast'
 import { saveAll, saveToOpen } from '../unsaved'
-import { failed, reason, reasonInWords, Stays } from './commands'
+import { allSaved, failed, reason, reasonInWords, Stays } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
@@ -189,7 +189,8 @@ export const projects = {
   },
 
   /** The desktop app asks for a folder to write the file into; a browser downloads it. */
-  async export({ dir, name }: Listed): Promise<void> {
+  async export({ dir, name, open }: Listed): Promise<void> {
+    if (open && !(await allSaved('导出'))) return
     if (!shell) {
       const fetched = api.exportProject({ dir }).then(({ download: url }) => void (url && download(url)))
       // Where it fails nothing opens either, once: the next page would not show why.
@@ -263,6 +264,8 @@ export const projects = {
 
   /** Moves the open project's unused files to its trash; `counted` counts them again, after the move and after 撤销. */
   async clean(counted: () => void): Promise<void> {
+    // The kernel sees no file as used that only an edit it does not have names.
+    if (!(await allSaved('清理'))) return
     const { batch, count, bytes: size } = await api.cleanUnused()
     counted()
     if (!batch) {
