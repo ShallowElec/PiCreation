@@ -89,7 +89,8 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { createNote, createText, latestText, setText, textFor } from './text'
+export { cardKey, named, withAdded, type Added } from './added'
+export { createNote, createText, dropAdded, latestText, setText, textFor, writeAdded } from './text'
 export { saveView } from './views'
 export {
   catalogOffer,

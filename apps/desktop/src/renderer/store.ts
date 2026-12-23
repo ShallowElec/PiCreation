@@ -36,6 +36,7 @@ import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
+import type { Added } from './actions/added'
 import type { Draft } from './actions/image'
 import type { Arriving } from './actions/incoming'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
@@ -312,6 +313,8 @@ export interface State {
    * not come in is asked for again or given up (`importPictures`). They go with the page, which alone has the files.
    */
   arriving: readonly Arriving[]
+  /** The texts and notes added on this page, each on its card before the kernel has made it (`Added`). */
+  added: readonly Added[]
   /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
@@ -528,6 +531,7 @@ export class Store {
       drafts: [],
       making: [],
       arriving: [],
+      added: [],
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -604,7 +608,7 @@ export class Store {
    * broadcasts its change separately, so the answer can come first.
    */
   caughtUp(): Promise<void> {
-    return this.#until(() => !this.#behind)
+    return this.until(() => !this.#behind)
   }
 
   /**
@@ -618,16 +622,17 @@ export class Store {
 
   /** Resolves once this copy shows the document at revision `rev` or later. */
   reached(rev: number): Promise<void> {
-    return this.#until(() => this.#state.rev >= rev)
+    return this.until(() => this.#state.rev >= rev)
   }
 
   /** A pending editor must remain usable if its broadcast never arrives before the connection drops. */
   async received(documentId: string, rev: number): Promise<boolean> {
-    await this.#until(() => this.#state.rev >= rev || !this.#state.online || this.#state.documentId !== documentId)
+    await this.until(() => this.#state.rev >= rev || !this.#state.online || this.#state.documentId !== documentId)
     return this.#state.rev >= rev && this.#state.documentId === documentId
   }
 
-  #until(done: () => boolean): Promise<void> {
+  /** Resolves once `done` holds, which is looked at as anything here changes. */
+  until(done: () => boolean): Promise<void> {
     return new Promise((resolve) => {
       const look = () => {
         if (!done()) return
@@ -665,6 +670,7 @@ export class Store {
               drafts: [],
               making: [],
               arriving: [],
+              added: [],
               unsent: {},
             }
           : {}),

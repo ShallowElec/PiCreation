@@ -122,7 +122,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const look = useMemo(() => editing && { node: editing.node, step: editing.step, held: editing.held, inHand }, [editing, inHand])
   // Its step checks, which tell whether a mask is painted before the steps ahead of it run; shared with the timeline's.
   const { checks: editChecks } = useStepChecks(store, editing?.node ?? '', editing ? readImage(doc.nodes[editing.node]) : null, steps)
-  const scene = useScene(doc, look, selection, view, steps, editChecks)
+  const added = useStore(store, (s) => s.added)
+  const scene = useScene(doc, look, selection, view, steps, editChecks, added)
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
@@ -245,7 +246,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     restOf,
     solo,
     frame: soloFrame,
-    card: selected.size === 1 ? ([...selected].find((id) => cardById.has(id)) ?? null) : null,
+    card: scene.adding ?? (selected.size === 1 ? ([...selected].find((id) => cardById.has(id)) ?? null) : null),
     ghost,
     draftRef,
     still: gesture === null,
@@ -928,7 +929,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           <NodesLayer
             store={store}
             view={view}
-            doc={doc}
+            doc={scene.doc}
             runs={runs}
             backend={backend}
             items={items}
@@ -1058,11 +1059,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               port.close()
               // A new text beside the picture, to write words in that go after its prompt and other pictures can take too.
               if (popped.role === PROMPT) {
-                void act.textFor(store, popped.node).then((id) => {
-                  if (!id) return
-                  setSelection(new Set([id]))
-                  store.set({ writeText: id })
-                })
+                const text = act.textFor(store, popped.node)
+                if (text === null) return
+                setSelection(new Set([text]))
+                store.set({ writeText: text })
                 return
               }
               // The panel left of the port; what it adds, left of the picture it feeds, as a picture dropped on the port lands.

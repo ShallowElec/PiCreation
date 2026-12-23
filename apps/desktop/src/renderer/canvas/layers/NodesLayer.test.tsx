@@ -3,12 +3,16 @@ import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
+import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Arriving } from '../../actions'
+import { createText, type Arriving } from '../../actions'
+import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { Store } from '../../store'
+import { Store, useStore } from '../../store'
 import { cardRect } from '../geometry'
 import { sourcesFor } from '../hooks/usePortPick'
+import { useScene } from '../hooks/useScene'
+import { useSelection } from '../hooks/useShowNode'
 import { View } from '../view'
 import { NodesLayer, type Picture } from './NodesLayer'
 
@@ -143,6 +147,42 @@ it.each<[string, NonNullable<Arriving['notMade']>, boolean]>([
   expect([page.text().includes(notMade.said), page.text().includes('重试')]).toEqual([true, again])
   await page.fire('click', '关闭')
   expect(store.state.arriving).toEqual([])
+})
+
+it('a text just added is written in before the kernel has made it, and its field goes on as it does', async () => {
+  const { store, view, page, scene } = layer()
+  const execute = vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  let select: (ids: ReadonlySet<string>) => void = () => undefined
+  /** The canvas as far as its selection and its cards go. */
+  function Board() {
+    const [selection, setSelection] = useSelection(store)
+    const added = useStore(store, (s) => s.added)
+    const { doc, cards, cardById, selected } = useScene(
+      useStore(store, (s) => s.doc),
+      null,
+      selection,
+      view,
+      new Map(),
+      new Map(),
+      added,
+    )
+    select = setSelection
+    const drawn = { doc, cards, selected, rectOf: (id: string) => cardById.get(id)?.rect ?? null }
+    return <NodesLayer {...(scene().props as ComponentProps<typeof NodesLayer>)} items={[]} {...drawn} />
+  }
+  page.show(<Board />)
+  await page.settle(() => {
+    const text = createText(store, { x: 2000, y: 0 })
+    select(new Set([text]))
+    store.set({ writeText: text })
+  })
+  const hint = '写下可复用的提示词'
+  await page.type(hint, '雾中')
+  const { type, position, params } = execute.mock.calls[0]![0].args as Omit<NodeRecord, 'id'>
+  const changes = [{ table: 'nodes' as const, id: 't', after: { id: 't', type, position, params } }]
+  await page.settle(() => store.update({ broadcast: { rev: 1, actor: 'user', command: 'node.create', changes }, history: {} }))
+  const card = page.tagged('div').find((d) => d['data-node'] === 't')
+  expect([card?.class?.split(' ').includes('selected'), page.valueOf(hint), page.focused()]).toEqual([true, '雾中', ''])
 })
 
 it('draws the picture being edited whole and at full strength, though it is out of date', async () => {

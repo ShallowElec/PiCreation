@@ -41,7 +41,7 @@ import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
-import { NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
+import { NEW_TEXT_MODE, readWords, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { api, randomId } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -49,6 +49,7 @@ import type { DraggedModel } from '../canvas/incoming'
 import { besides, draftRect, nodeRect } from '../canvas/geometry'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
+import { withAdded } from './added'
 import { createdId, failed, send, setRecipe, setRecipes, tell, type Refusal } from './commands'
 
 export { NODE_SIZE }
@@ -365,11 +366,11 @@ export function hearDrafts(store: Store): void {
 }
 
 /**
- * Where the cards on the canvas are, and those of what is being made or brought in, so new ones can be placed clear of
- * them (`cardRects`).
+ * Where the cards on the canvas are (`cardRects`), with those of what is being added, made or brought in, so new ones can
+ * be placed clear of them.
  */
-export const allRects = ({ state: { doc, making, arriving } }: Store) => [
-  ...cardRects(doc),
+export const allRects = ({ state: { doc, added, making, arriving } }: Store) => [
+  ...cardRects(withAdded(doc, added)),
   ...making.map(draftRect),
   ...arriving.map((a) => a.rect),
 ]
@@ -421,7 +422,11 @@ export const started = (ids: string[], options?: Parameters<typeof api.run>[1]):
 /** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
 export async function run(store: Store, ids: string[]): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (runnable.length) await started(runnable)
+  if (!runnable.length) return
+  // Words written on a text as it is added follow once the kernel has made it: a run ahead of them would go without.
+  const written = () => store.state.added.some((a) => !a.notMade && readWords(a.node)?.text)
+  if (written()) await store.until(() => !written())
+  await started(runnable)
 }
 
 /** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */

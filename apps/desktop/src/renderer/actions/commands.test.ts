@@ -202,7 +202,7 @@ it('adds a text asked for over a picture clear of it, so its port does not land 
   const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 't' }, rev: 2 })
-  await createText(store, { x: 0, y: 128 })
+  createText(store, { x: 0, y: 128 })
   const { position } = (execute.mock.calls[0]?.[0] as { args: { position: { x: number; y: number } } }).args
   expect(intersects({ ...position, ...textBox('') }, { x: 0, y: 0, w: 256, h: 256 })).toBe(false)
 })

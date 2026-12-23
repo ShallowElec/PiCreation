@@ -17,7 +17,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from '
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
-import type { Arriving, ModelPick } from '../../actions'
+import { cardKey, type Arriving, type ModelPick } from '../../actions'
 import type { CardActions } from '../CardControls'
 import { ImageNode, type DropZones } from '../ImageNode'
 import { lodOf } from '../lod'
@@ -281,13 +281,15 @@ export function NodesLayer({
       />
     )
   }
+  // A text or note added here keeps its card, and the field typed in on it, as the kernel makes it.
+  const added = useStore(store, (s) => s.added)
   const drawCard = (node: NodeRecord) => {
     if (hidden.has(node.id)) return null
     const rect = rectOf(node.id)
     if (rect && holdsWords(node))
       return (
         <TextCard
-          key={node.id}
+          key={cardKey(added, node.id)}
           store={store}
           id={node.id}
           rect={rect}

@@ -1,6 +1,7 @@
 import { readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { cardOfShot } from '@picreation/kernel/shared/shots'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { named } from '../../actions'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Navigation } from '../navigation'
@@ -11,10 +12,10 @@ import { NOTHING } from './useScene'
  * left, of which `useScene` leaves out what is gone since. A shot chosen on such a page wins: the card it shows is
  * selected, as 分镜's 定位 finds it, unless one of its cards still is, and a shot with no card leaves nothing selected. So
  * does a node such a page asks for, which is selected once the camera is there: a card selected before would turn the
- * camera back to itself on the way.
+ * camera back to itself on the way. What was selected as it was added stays so by the id the kernel gives it (`named`).
  */
-export const useSelection = (store: Store) =>
-  useState<ReadonlySet<string>>(() => {
+export function useSelection(store: Store) {
+  const [held, setSelection] = useState<ReadonlySet<string>>(() => {
     const { showNode, focusShot, selected, doc } = store.state
     if (showNode) return NOTHING
     const ofShot = (id: string) => readImage(doc.nodes[id])?.shotId === focusShot
@@ -22,6 +23,11 @@ export const useSelection = (store: Store) =>
     const card = cardOfShot(doc, focusShot)
     return card === undefined ? NOTHING : new Set([card])
   })
+  const added = useStore(store, (s) => s.added)
+  const selection = useMemo(() => named(held, added), [held, added])
+  useEffect(() => setSelection((now) => (now === held ? selection : now)), [held, selection])
+  return [selection, setSelection] as const
+}
 
 /**
  * Keeps what is selected for what opens away from the canvas and for the canvas's next opening, and the one shot it is

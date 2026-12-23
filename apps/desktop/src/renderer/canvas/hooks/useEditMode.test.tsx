@@ -85,7 +85,7 @@ const picture = {
 /** Where the canvas's camera starts. */
 const START = { x: -100, y: 50, z: 0.7 }
 
-/** Picture `p` (or with `text`, a card that is no picture, as a text), with edit steps `edits`, on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
+/** Picture `p` (or with `text`, a card of that id that is no picture, as a text), with edit steps `edits`, on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
 function canvas(
   steps: StepKinds = new Map(),
   selected: { root: HTMLDivElement } | null = null,
@@ -93,7 +93,7 @@ function canvas(
   writing = false,
   ghost: Rect | null = null,
   frame: string | null = null,
-  text = false,
+  text: string | null = null,
 ) {
   const node = { ...picture, params: { ...picture.params, steps: edits } }
   const p = readImage(node)
@@ -111,7 +111,7 @@ function canvas(
     } as unknown as Session,
     { state: 'idle' },
   )
-  if (writing) store.set({ writeText: 'p' })
+  if (writing) store.set({ writeText: text ?? 'p' })
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   view.setCamera(START)
@@ -139,7 +139,7 @@ function canvas(
       },
       solo,
       frame,
-      card: selected && text ? 'p' : null,
+      card: selected ? text : null,
       ghost,
       draftRef,
       still: true,
@@ -167,13 +167,19 @@ function canvas(
     items = new Map([['p', { ...item, rect: { ...item.rect, h }, frame }]])
     page.show(<Probe />)
   }
+  /** The kernel has made the text added, as node `id`. */
+  const made = (id: string) => {
+    act(() => store.set({ added: [{ key: text ?? '', asks: { command: 'node.create', args: null, id: 'r' }, id }] }))
+    text = id
+    page.show(<Probe />)
+  }
   /** Picture `id` selected on its own, or none, once another page has had the canvas's place when it is `left`. */
   const select = (id: string | null, left = false) => {
     if (left) page.show(null)
     solo = id
     page.show(<Probe />)
   }
-  return { store, view, modes, held, reshape, write, select, item, editing: () => state.current?.editing ?? null }
+  return { store, view, modes, held, reshape, write, made, select, item, editing: () => state.current?.editing ?? null }
 }
 
 it.each([
@@ -399,9 +405,9 @@ it('a selected card the inspector is unfolded over is brought out from under it,
 })
 
 it.each([
-  ['just added to write in comes near enough to read, as a new picture’s card does', true, false, 1],
-  ['selected to look at keeps the zoom it has', false, false, 0.7],
-  ['that is a text just added to write in comes near enough to read too', true, true, 1],
+  ['just added to write in comes near enough to read, as a new picture’s card does', true, null, 1],
+  ['selected to look at keeps the zoom it has', false, null, 0.7],
+  ['that is a text just added to write in comes near enough to read too', true, 'k', 1],
 ])('a card %s', (_, writing, text, zoom) => {
   vi.stubGlobal('CSS', { escape: (s: string) => s })
   const box = { querySelectorAll: () => [{ getBoundingClientRect: () => ({ left: 600, right: 824, top: 300, bottom: 380 }) }] }
@@ -409,9 +415,11 @@ it.each([
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
     querySelector: (selector: string) => (selector.startsWith('[data-node') ? box : null),
   } as unknown as HTMLDivElement
-  const { view, store } = canvas(new Map(), { root }, [], writing, null, null, text)
+  const { view, store, made } = canvas(new Map(), { root }, [], writing, null, null, text)
   // The card lets go of the ask as its field takes the keys, before the camera has measured it.
   act(() => store.set({ writeText: null }))
+  // So may the kernel have made it by then.
+  if (text) made('p')
   frames(21)
   expect(view.camera.z).toBeCloseTo(zoom)
 })

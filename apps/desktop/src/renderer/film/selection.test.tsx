@@ -65,7 +65,7 @@ let selectCards: (ids: ReadonlySet<string>) => void = () => undefined
 function Canvas({ store }: { store: Store }) {
   const [selection, setSelection] = useSelection(store)
   const doc = useStore(store, (s) => s.doc)
-  const { selected, byId } = useScene(doc, null, selection, view, NONE, NONE)
+  const { selected, byId } = useScene(doc, null, selection, view, NONE, NONE, [])
   useKeepSelection(store, selected, byId)
   selectCards = setSelection
   return null

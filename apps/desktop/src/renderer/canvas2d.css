@@ -988,6 +988,16 @@ body,
   gap: var(--over-gap);
 }
 
+/* A card of words says below its box what a picture's says over its media: how the kernel gets on with making it. */
+.card2d-under {
+  margin-top: 8px;
+}
+
+.card2d-under .card2d-state {
+  position: static;
+  width: max-content;
+}
+
 /* Above a video's length and scrubber, as the count is. */
 .card2d .clip-length ~ .card2d-over {
   bottom: var(--over-video);

@@ -1350,11 +1350,14 @@ export function DraftCard({
 /** What went wrong, whole, for a tip. */
 const whyInFull = ({ said, detail }: act.Refusal) => (detail ? `${said}（${detail}）` : said)
 
-/** Over the foot of a card's media: why the kernel did not make it, or bring it in, and the one thing that may help. */
-function NotMadeBand({ notMade }: { notMade: NotMade }) {
+/**
+ * Why the kernel did not make a card, or bring it in, and the one thing that may help: over the foot of its media, or
+ * `under` the box of a card of words, which it would cover.
+ */
+function NotMadeBand({ notMade, under = false }: { notMade: NotMade; under?: boolean }) {
   const go = notMade.disconnect ?? notMade.retry
   return (
-    <div className="card2d-over" style={OVER_STYLE}>
+    <div className={under ? 'card2d-under' : 'card2d-over'} style={OVER_STYLE}>
       <div className="card2d-error" role="alert">
         <Alert />
         <span className="card2d-reason" data-tip={whyInFull(notMade)}>
@@ -1370,6 +1373,11 @@ function NotMadeBand({ notMade }: { notMade: NotMade }) {
     </div>
   )
 }
+
+/** `NotMadeBand` where the card is too small on screen for its words. */
+const NotMadeDot = ({ notMade }: { notMade: act.Refusal }) => (
+  <span className="card2d-state dot failed" role="img" aria-label={whyInFull(notMade)} data-tip={whyInFull(notMade)} />
+)
 
 /**
  * The card of a file being brought in, from the drop until its picture stands there (`Arriving`): the picture as the page
@@ -1416,9 +1424,7 @@ export function ArrivingCard({
           )}
         </div>
         {!notMade && <MakingBadge words="正在导入" dot={!full} />}
-        {notMade && !full && (
-          <span className="card2d-state dot failed" role="img" aria-label={whyInFull(notMade)} data-tip={whyInFull(notMade)} />
-        )}
+        {notMade && !full && <NotMadeDot notMade={notMade} />}
       </div>
     </div>
   )
@@ -1555,7 +1561,8 @@ const COMPACT_WORDS = 2
 /**
  * The card of a text: its words, to write in while it is selected, and the port its line leaves by for the 文本 port of
  * each picture that adds them to its prompt. `feeds` says some picture does. A note's card is the same but for the port:
- * its words feed nothing.
+ * its words feed nothing. One just added is written in before the kernel has made it (`Added`), and says under its box
+ * when that takes a while or came to nothing.
  */
 export const TextCard = memo(function TextCard({
   store,
@@ -1587,7 +1594,10 @@ export const TextCard = memo(function TextCard({
   /** Someone else with the project open who has it selected. */
   seenBy?: Presence | undefined
 }) {
-  const node = useStore(store, (s) => s.doc.nodes[id])
+  const added = useStore(store, (s) => s.added.find((a) => (a.id ?? a.key) === id))
+  const kept = useStore(store, (s) => s.doc.nodes[id])
+  const node = added?.node ?? kept
+  const waiting = !!added && added.id === undefined
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const renaming = useStore(store, (s) => s.renameNode === id)
   const text = useMemo(() => readWords(node), [node])
@@ -1595,7 +1605,8 @@ export const TextCard = memo(function TextCard({
   const Glyph = note ? NoteGlyph : TextGlyph
   // Near enough to read its words, it is near enough to write them: a text added zoomed out takes what is typed next.
   const near = tier === 'full' || tier === 'compact'
-  const writable = near && selected && mayEdit
+  const chosen = selected || waiting
+  const writable = near && chosen && mayEdit
   const writing = useStore(store, (s) => s.writeText === id)
   // Its field took the keys as it showed; selected again later, the text is only selected.
   useEffect(() => {
@@ -1625,14 +1636,19 @@ export const TextCard = memo(function TextCard({
   const hint = note ? '写下备注' : '写下可复用的提示词'
   return (
     <div
-      className={`node card2d text${note ? ' note' : ''}${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
+      className={`${waiting ? 'making-card' : 'node'} card2d text${note ? ' note' : ''}${chosen ? ' selected' : ''}${seenBy ? ' seen' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
       data-node={id}
       data-tier={tier}
       style={placed(rect, tier, seenBy)}
     >
       {near && (
-        <TitleRow icon={<Glyph />} name={text.name} rename={{ store, id }} renaming={renaming} titled={titled}>
+        <TitleRow icon={<Glyph />} name={text.name} {...(!waiting && { rename: { store, id } })} renaming={renaming} titled={titled}>
           <SeenTag by={seenBy} />
+          {waiting && added.notMade && (
+            <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={() => act.dropAdded(store, id)}>
+              <Close />
+            </button>
+          )}
         </TitleRow>
       )}
       <div className="card2d-box" style={{ height: rect.h }}>
@@ -1652,6 +1668,7 @@ export const TextCard = memo(function TextCard({
                 placeholder={hint}
                 autoFocus={writing}
                 onCommit={(next) => {
+                  if (added?.node) return act.writeAdded(store, added.key, next)
                   const draft = store.state.growing
                   void act
                     .setText(store, id, next)
@@ -1677,7 +1694,7 @@ export const TextCard = memo(function TextCard({
           </div>
         )}
         {/* Too far to draw a line from, as a picture's card at that tier has no port either. */}
-        {near && !note && (
+        {near && !note && !waiting && (
           <span
             className={`card2d-out text${feeds ? ' fed' : ''}`}
             style={{ top: rect.h / 2 }}
@@ -1689,6 +1706,19 @@ export const TextCard = memo(function TextCard({
         )}
         {pulse && <PulseRing key={pulse.n} pulse={pulse} />}
       </div>
+      {waiting && !added.notMade && (
+        <div className="card2d-under">
+          <MakingBadge dot={tier !== 'full'} />
+        </div>
+      )}
+      {added?.notMade &&
+        (tier === 'full' ? (
+          <NotMadeBand notMade={added.notMade} under />
+        ) : (
+          <div className="card2d-under">
+            <NotMadeDot notMade={added.notMade} />
+          </div>
+        ))}
     </div>
   )
 }, sameProps)

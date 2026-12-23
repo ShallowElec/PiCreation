@@ -1983,6 +1983,26 @@ it.each(['full', 'compact'] as const)('a text just added at %s shows its field, 
   expect({ fields: page.tagged('textarea').length, asking: store.state.writeText }).toEqual({ fields: 1, asking: null })
 })
 
+it('a text the kernel did not make keeps its words, says why, and can be written on, asked for again or closed', async () => {
+  const store = fed()
+  const retry = vi.fn()
+  const node = { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 2', text: '雾中灯塔' } }
+  store.set({
+    added: [{ key: 'k', asks: { command: 'node.create', args: node, id: 'r' }, node, notMade: { said: '磁盘空间不足', retry } }],
+  })
+  const page = mount(
+    <TextCard store={store} id="k" rect={{ x: 0, y: 0, ...textBox('') }} tier="full" selected={false} feeds={false} dimmed={false} />,
+  )
+  await page.settle()
+  expect([page.valueOf('写下可复用的提示词'), page.text().includes('磁盘空间不足')]).toEqual(['雾中灯塔', true])
+  await page.type('写下可复用的提示词', '雾中的灯塔')
+  await page.fire('focusout', 'card2d-field')
+  expect(store.state.added[0]?.node?.params.text).toBe('雾中的灯塔')
+  await page.click('重试')
+  await page.click('关闭')
+  expect([retry.mock.calls.length, store.state.added]).toEqual([1, []])
+})
+
 it('a text’s card grows with the lines written in it before they are sent, and only the page knows of them', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
