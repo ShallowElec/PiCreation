@@ -40,8 +40,12 @@ const VALUE = String.raw`(?:(\\*["'])(?:(?!\3)\\*[^\\\n])*|(?=${BARE})(?:(?<!:\s
  * is worse.
  */
 const SECRETS: readonly (readonly [RegExp, string])[] = [
-  // The query of an address, which may sign it, also of one without its server, as urllib3 names it.
-  [/\?(?!…)(?:(?<=:\/\/[^\s"'<>?]{1,2000}\?)|(?=[\w.~%+-]{1,100}=))[^\s"'<>\x7F-\uFFFF]*/g, '?…'],
+  // The query of an address, which may sign it, also of one without its server, as urllib3 names it. A job's id in it
+  // stays, as that is what a person asks its platform about.
+  [
+    /\?(?!…)(?:(?<=:\/\/[^\s"'<>?]{1,2000}\?)|(?=[\w.~%+-]{1,100}=))(?:[^\s"'<>\x7F-\uFFFF]*?(?<=[?&])((?:(?:job|request|task)_?)?id=[\w-]{1,100}))?[^\s"'<>\x7F-\uFFFF]*…?/gi,
+    '?$1…',
+  ],
   // The login in an address.
   [/\b([a-z][a-z\d+.-]{0,15}:\/\/)[^\s/"'<>]*@/gi, `$1${HIDDEN}@`],
   // The rest of these headers, once it starts as theirs do: to the quote before the name, as in `-H 'Cookie: a=b'`, or the line's end.

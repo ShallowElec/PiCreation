@@ -12,6 +12,7 @@ import {
   type Cost,
   type DownloadInfo,
   type JobState,
+  type JobStatus,
   type Json,
   type Kind,
   type Made,
@@ -42,6 +43,7 @@ import { READY_TIMEOUT_MS, type ProcessSupervisor } from './processes'
 import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
+import { PluginGone } from './runs'
 import { newer } from './runtimes'
 import { shownSaid } from './said'
 import { OWNER } from './auth'
@@ -99,14 +101,12 @@ const HINT_MIN_LENGTH = 12
 const RESTARTS_ENGINE = new Set<LibraryMethod>(['use', 'remove'])
 
 const JSON_VALUE = z.json()
-const STATUS = z.enum(['unknown', 'cancelled', 'completed', 'failed'])
-const TRACKED = z.object({
-  state: z.custom<JobState>(isJobState),
-  reference: z.object({ operation: z.string().regex(/^[\w.-]{1,100}$/), id: z.string().regex(/^[\w-][\w.-]{0,255}$/) }),
-})
+const STATUS = z.enum(['running', 'completed', 'failed', 'unknown']) satisfies z.ZodType<JobStatus>
 
 /** Values returned by a plugin cross a process boundary, so their TypeScript declarations cannot make them safe here. */
 const COST = costSchema.passthrough()
+/** A field a result can do without: one that is not what it should be is left out, as what was made is paid for. */
+const spared = <T extends z.ZodType>(type: T) => type.optional().catch(undefined)
 const OUTPUT = z.discriminatedUnion('kind', [
   z
     .object({ kind: z.literal('image'), file: z.string(), mime: z.string(), width: z.number().finite(), height: z.number().finite() })
@@ -120,7 +120,7 @@ const OUTPUT = z.discriminatedUnion('kind', [
       height: z.number().finite(),
       duration: z.number().finite(),
       fps: z.number().finite(),
-      poster: z.string().optional(),
+      poster: spared(z.string()),
     })
     .passthrough(),
   z.object({ kind: z.literal('audio'), file: z.string(), mime: z.string(), duration: z.number().finite() }).passthrough(),
@@ -131,10 +131,10 @@ const CHECK_RESULT = z
 const MADE = z
   .object({
     outputs: z.array(OUTPUT),
-    seed: z.int().optional(),
-    cost: COST.optional(),
-    gpuSeconds: z.number().nonnegative().optional(),
-    note: z.string().trim().optional(),
+    seed: spared(z.int()),
+    cost: spared(COST),
+    gpuSeconds: spared(z.number().nonnegative()),
+    note: spared(z.string().trim()),
   })
   .passthrough()
 const PROGRESS = z
@@ -167,8 +167,15 @@ function checkedProgress(value: unknown): Progress | undefined {
   return parsed.success ? parsed.data : undefined
 }
 
-function isJobState(value: unknown): value is JobState {
-  return jsonBytes(value) !== undefined
+/** `value` as the JSON a job's state is kept as, which leaves out what JSON has no word for; undefined when it is none. */
+function jobState(value: unknown): JobState | undefined {
+  try {
+    const text = JSON.stringify(value) as string | undefined
+    return text === undefined ? undefined : (JSON.parse(text) as JobState)
+  } catch {
+    // A cycle, a BigInt or nesting too deep, as in `jsonBytes`: not JSON, which is the answer.
+    return undefined
+  }
 }
 
 /**
@@ -409,7 +416,7 @@ export class PluginManager {
       const waking = plugin === undefined ? undefined : this.#wake(plugin)
       if (waking) await waking
       const host = plugin === undefined ? undefined : this.#hosts.get(plugin)
-      if (!host) throw new Error(`引擎「${declared?.name ?? backend}」的插件没有运行`)
+      if (!host) throw new PluginGone(`引擎「${declared?.name ?? backend}」的插件没有运行`)
       return use(host)
     }
     // The targets a backend's plugin registers for it in its process: `backend:<id>` and, with a library, `library:<id>`.
@@ -420,13 +427,13 @@ export class PluginManager {
             host.invoke(`backend:${backend}`, 'check', [request, credentials], { timeoutMs: CHECK_TIMEOUT_MS }),
           ),
         ),
-      queryCancellation: async (backend, reference, credentials) => {
-        const answer = await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'queryCancellation', [reference, credentials]))
+      query: async (backend, state, credentials) => {
+        const answer = await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'query', [state, credentials]))
         const result = STATUS.safeParse(answer)
         if (!result.success) throw invalidBackendReply('任务状态')
         return result.data
       },
-      generate: async (backend, request, { credentials, signal, progress, submitted, state, cancelled, sending }) => {
+      generate: async (backend, request, { credentials, signal, progress, submitted, state, paid }) => {
         const resuming = state !== undefined
         const [method, args] = resuming ? ['resume', [request, credentials, state]] : ['generate', [request, credentials]]
         let progressError: Error | undefined
@@ -435,31 +442,24 @@ export class PluginManager {
             // A run may take as long as it takes; the user sees its progress and can cancel it.
             timeoutMs: null,
             signal,
-            cloud: !!cancelled,
+            cloud: !!paid,
             progress: (kind, value) => {
-              if (kind === 'cancelled') {
-                if (signal.aborted && value === null) cancelled?.()
-                return
-              }
+              if (kind === 'ended') return paid?.ended()
               if (kind === 'sending') {
-                sending?.()
-                return
-              }
-              if (kind === 'tracked') {
-                const tracked = TRACKED.safeParse(value)
-                if (tracked.success) submitted(tracked.data.state, tracked.data.reference)
-                else progressError = invalidBackendReply('提交状态')
-                return
+                const cost = COST.safeParse(value)
+                return paid?.sending(cost.success ? cost.data : undefined)
               }
               if (kind === 'submitted') {
-                if (isJobState(value)) submitted(value)
+                const state = jobState(value)
+                if (state !== undefined) submitted(state)
                 else progressError = invalidBackendReply('提交状态')
-                return
+                return undefined
               }
-              if (signal.aborted) return
+              if (signal.aborted) return undefined
               const checked = checkedProgress(value)
               if (checked) progress(checked)
               else progressError = invalidBackendReply('进度')
+              return undefined
             },
           }),
         )

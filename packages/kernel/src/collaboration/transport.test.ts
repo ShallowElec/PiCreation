@@ -337,4 +337,13 @@ describe('serviceTransport', () => {
     controller.abort(new DOMException('Stopped', 'AbortError'))
     expect(last!.sent.destroy).toHaveBeenCalled()
   })
+
+  it('fails only the request that a service answers with an event stream of a status that has no body', async () => {
+    const transport = serviceTransport(origin, pin())
+    const reply = new PendingReply()
+    reply.statusCode = 204
+    answer(reply)
+    const events = transport.fetch(new URL('/rooms/x/events', origin), { signal: new AbortController().signal })
+    await expect(events).rejects.toThrow('Invalid response status code 204')
+  })
 })

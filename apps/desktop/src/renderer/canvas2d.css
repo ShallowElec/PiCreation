@@ -623,6 +623,23 @@ body,
   display: none;
 }
 
+/* The way back to the words of the card's shot stands at the end of its line, clear of the prompt. */
+.prompt-field.one-line .prompt-restore {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  padding: 0;
+}
+
+.node.card2d .card2d-line .prompt-field.one-line:has(.prompt-restore) {
+  padding-right: 32px;
+}
+
+.prompt-field.one-line:has(.prompt-restore) .prompt-rest {
+  right: 32px;
+}
+
 /* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
 .card2d-controls {
   display: flex;
@@ -1230,6 +1247,7 @@ body,
 
 .prompt-full-toggle,
 .prompt-copy,
+.prompt-restore,
 .prompt-summary .chip {
   display: inline-flex;
   align-items: center;
@@ -1257,7 +1275,8 @@ body,
   color: var(--sr-type-text);
 }
 
-.prompt-summary svg {
+.prompt-summary svg,
+.prompt-restore svg {
   width: 14px;
   height: 14px;
 }
@@ -1266,7 +1285,8 @@ body,
   transform: rotate(-90deg);
 }
 
-.prompt-summary button:hover {
+.prompt-summary button:hover,
+.prompt-restore:hover {
   background: var(--sr-chip);
   color: var(--sr-t1);
 }

@@ -159,7 +159,7 @@ class SdcppBackend implements Backend {
       ...(this.#phase ? { busy: this.#phase } : {}),
       note: '使用 stable-diffusion.cpp 在本机运行 GGUF 等量化模型，支持 NVIDIA、AMD、Intel 显卡和 Apple 芯片。',
       models: this.#found.models,
-      capabilities: ['text-to-image', 'image-to-image', 'inpaint', 'text-to-video'],
+      capabilities: ['text-to-image', 'image-to-image', 'inpaint'],
       vaes: [],
       loras: [],
       samplers: SAMPLER_NAMES,
@@ -259,18 +259,6 @@ class SdcppBackend implements Backend {
     if (model.unsupported) return `stable-diffusion.cpp 暂不支持 ${model.unsupported}`
     if (model.missing.length) return `缺少 ${model.missing.join('、')}：在「模型库」中下载或导入`
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
-    if (r.loras.length) return 'stable-diffusion.cpp 暂不支持 LoRA'
-    if (r.vae) return 'stable-diffusion.cpp 只能使用模型自带的 VAE'
-    if (r.control) return 'stable-diffusion.cpp 暂不支持控制图'
-    if (r.references?.length) return 'stable-diffusion.cpp 暂不支持参考图'
-    if (model.kind === 'video') {
-      if (r.task && r.task !== 'text-to-video') return '这个 Wan 模型只支持文生视频'
-      if (r.firstFrame || r.lastFrame) return '这个 Wan 模型不支持首帧或尾帧'
-      if (r.init || r.mask) return '这个 Wan 模型不支持图片重绘或局部重绘'
-    } else {
-      if (r.task && !['text-to-image', 'image-to-image', 'inpaint'].includes(r.task)) return '这个模型不支持这项任务'
-      if (r.mask && !r.init) return '局部重绘需要一张要重绘的图片'
-    }
     return undefined
   }
 

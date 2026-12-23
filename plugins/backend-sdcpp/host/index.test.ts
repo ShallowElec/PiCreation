@@ -186,18 +186,6 @@ it('leaves one sd-server running, of the build chosen last, when the build is ch
   expect(backend.catalog()).toMatchObject({ engine: { version: TAG } })
 })
 
-it('declares the video capability, while each image model keeps only image capabilities', async () => {
-  const { backend } = await setUp('cpu', [SDXL, WAN, UMT5, WAN_VAE])
-
-  expect(backend.catalog().capabilities).toContain('text-to-video')
-  expect(backend.catalog().models.find((model) => model.id === SDXL.path)?.capabilities).toEqual([
-    'text-to-image',
-    'image-to-image',
-    'inpaint',
-  ])
-  expect(backend.catalog().models.find((model) => model.id === WAN.path)?.capabilities).toEqual(['text-to-video'])
-})
-
 describe('runs', () => {
   it.each<[string, ModelEntry[], string[]]>([
     ['an SDXL checkpoint', [SDXL], ['--model', SDXL.path]],
@@ -279,39 +267,6 @@ describe('runs', () => {
       reason: expect.stringContaining('缺少 T5-XXL、Flux VAE'),
     })
     await expect(backend.generate(request({ model: FLUX.path }), job())).rejects.toThrow('缺少 T5-XXL、Flux VAE')
-  })
-
-  it.each<[string, Partial<GenerateRequest>, string]>([
-    ['a LoRA', { loras: [{ id: '/lora.safetensors', strength: 1 }] }, '暂不支持 LoRA'],
-    ['a non-default VAE', { vae: '/vae.safetensors' }, '只能使用模型自带的 VAE'],
-    [
-      'a control image',
-      { control: { adapter: 'canny', kind: 'image', path: '/control.png', strength: 1, start: 0, end: 1 } },
-      '暂不支持控制图',
-    ],
-    ['a reference picture', { references: ['/reference.png'] }, '暂不支持参考图'],
-  ])('refuses %s instead of silently dropping it from an sd.cpp request', async (_, rest, why) => {
-    const { backend } = await setUp('cpu', [SDXL])
-    await expect(backend.check!(request(rest), {})).resolves.toMatchObject({ ok: false, reason: expect.stringContaining(why) })
-  })
-
-  it.each([
-    ['an image-to-video task', { task: 'image-to-video' }, '只支持文生视频'],
-    ['a first frame', { firstFrame: '/first.png' }, '不支持首帧或尾帧'],
-  ] as const)('refuses Wan %s that its request cannot represent', async (_, rest, why) => {
-    const { backend } = await setUp('cpu', [WAN, UMT5, WAN_VAE])
-    await expect(backend.check!(request({ kind: 'video', model: WAN.path, ...rest }), {})).resolves.toMatchObject({
-      ok: false,
-      reason: expect.stringContaining(why),
-    })
-  })
-
-  it('keeps an sd.cpp out-of-memory error actionable without exposing its path', async () => {
-    const { backend } = await setUp('cpu', [SDXL])
-    const failed = await backend.generate(request({ prompt: 'out of memory' }), job()).catch((error: unknown) => error)
-
-    expect(failed).toMatchObject({ code: 'out_of_memory', fixes: [], message: expect.stringContaining('显存不足') })
-    expect((failed as Error).message).not.toContain('/private/models/secret.safetensors')
   })
 
   it('stops sd-server when another runtime needs the GPU, and starts it again at the next run', async () => {

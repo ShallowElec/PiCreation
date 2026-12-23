@@ -204,6 +204,8 @@ export interface BackendCatalog {
   note?: string
   /** It runs at a provider over the network: runs cost money and need the plugin's credentials. */
   cloud?: boolean
+  /** The provider's own page of what the user's account asked it for, for a job the app cannot learn the end of. */
+  jobsUrl?: string
   models: ModelChoice[]
   /** What its models can do, unless a model says otherwise. */
   capabilities: Capability[]
@@ -373,16 +375,17 @@ export type Credentials = Readonly<Record<string, string>>
 /** JSON, which is all the app keeps of a job. */
 export type JobState = string | number | boolean | null | JobState[] | { [key: string]: JobState }
 
-/** A provider's opaque id for read-only status checks. Never include a URL, prompt or credentials. */
-export interface JobReference {
-  operation: string
-  id: string
-}
-export type CancellationStatus = 'cancelled' | 'completed' | 'failed' | 'unknown'
+/** Where a submitted job stands: `failed` when it ended without a result, also one refused or cancelled. */
+export type JobStatus = 'running' | 'completed' | 'failed' | 'unknown'
 
 /** What a run gets besides its request. */
 export interface JobContext {
-  /** Aborts when the user cancels the run; the backend then cancels it at the provider too, if it can. */
+  /**
+   * Aborts when the user cancels the run; the backend then cancels it at the provider too, if it can. A cloud run has
+   * 15 s for that, and may still resolve with what the provider had made by then: it was paid for, so the app keeps it.
+   * With a `reason` named `Unwatched` the user cancelled nothing: the app stops watching, as when another project opens,
+   * and resumes the job later, so the backend lets a request half sent end and leaves the job running.
+   */
   readonly signal: CancelSignal
   readonly credentials: Credentials
   /** Report now and then, with or without a `fraction`. */
@@ -391,11 +394,18 @@ export interface JobContext {
    * Says the job now lives somewhere that outlives the app, such as a provider's queue, with what `resume` needs to
    * find it again (its id, the endpoint). The app keeps the latest state until the job ends.
    */
-  submitted(state: JobState, reference?: JobReference): void
-  /** Called at the point a provider request may start spending, after preparing its inputs. */
-  sending?(): void
-  /** The provider reported a terminal cancelled state for this request. Accepting a cancel request is insufficient. */
-  cancelled?(): void
+  submitted(state: JobState): void
+  /**
+   * Called right before each request that may cost money leaves, once its inputs are ready, with what it is expected to
+   * cost. The request may be sent only once this resolves, as the app has then written it down; it rejects when the app
+   * cannot, or when the run was cancelled.
+   */
+  sending?(cost?: Cost): Promise<void>
+  /**
+   * The provider gave its final answer to the request last sent, and it makes nothing: refused, failed, or cancelled
+   * there. A lost connection, or a cancel the provider only accepted, is no such answer: the job may still cost money.
+   */
+  ended?(): void
 }
 
 /**
@@ -412,11 +422,13 @@ export interface PluginFix {
 /**
  * What a run may reject with to say more than its message: `code` names what went wrong, and for `out_of_memory` the
  * app adds fixes of its own (freeing what another of its runtimes holds on the GPU, a smaller size, a shorter video)
- * after the backend's `fixes`. `said` is what the engine or platform itself said, as it came: the message is one
- * sentence for the person, and the app shows this behind 「详情」 and writes it to the log, without the computer's paths
- * and the user's keys. At most its last 4,000 characters are kept; leave out what the request held, such as the prompt.
- * Host code has no runtime import of this package, so a backend assigns the fields to an Error:
- * `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes, said })`.
+ * after the backend's `fixes`. `expired` is for a job the provider did, and charges for, but whose result it no longer
+ * has: the app writes the cost down and waits for it no more. `missing` is for a job the provider took and does not know
+ * any more: the app keeps it, as one that may be charged for. `said` is what the engine or platform itself said, as it
+ * came: the message is one sentence for the person, and the app shows this behind 「详情」 and writes it to the log,
+ * without the computer's paths and the user's keys. At most its last 4,000 characters are kept; leave out what the
+ * request held, such as the prompt. Host code has no runtime import of this package, so a backend assigns the fields to
+ * an Error: `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes, said })`.
  */
 export interface RunError extends Error {
   code: string
@@ -440,8 +452,8 @@ export interface Backend {
    * may start it afresh when this method is unavailable.
    */
   resume?(request: GenerateRequest, state: JobState, job: JobContext): Promise<Made>
-  /** Looks up an existing task without submitting, resuming, cancelling or collecting it. */
-  queryCancellation?(reference: JobReference, credentials: Credentials): Promise<CancellationStatus>
+  /** Asks the provider where the job `submitted` handed over as `state` stands, and changes nothing there. */
+  query?(state: JobState, credentials: Credentials): Promise<JobStatus>
   /** What is left on the account, when the provider tells; an answer also says the provider takes `credentials`. */
   balance?(credentials: Credentials): Promise<Cost>
   /**

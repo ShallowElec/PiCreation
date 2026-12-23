@@ -1,51 +1,142 @@
 /**
- * The runs of a project that make something, kept on disk while they last so that a restart picks them up: each with
- * its job as it was queued, the results of the requests already finished (stored in the project), the request it is
- * on, whether it started, and the state the backend handed over for it once a provider took it. With them, the
- * project's failed runs (`RunQueue.failures`), so a picture whose run failed still says why after a restart. Kept in
- * the data folder, one file per project: it is the app's state, not part of the project.
+ * What a project's runs leave on disk while they last, one file per project in the data folder: it is the app's state,
+ * not part of the project. The runs that make something, so that a restart picks them up: each with its job as it was
+ * queued, the results of the requests already finished (stored in the project), the request it is on, and whether it
+ * started. What those that are over made, until the project's own file has it (`Finished`). The requests that cost money
+ * (`PaidRequest`), which outlive their runs. And the project's failed runs (`RunQueue.failures`), so a picture whose run
+ * failed still says why after a restart.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { JobState } from '@picreation/plugin-api'
+import type { GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import type { Job } from './backend'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
-import type { Cancellation } from './shared/api'
-import { KernelError } from './shared/rpc'
-import { failedStepSchema } from './shared/steps'
-
-const lookupSchema = z.object({
-  backend: z.string(),
-  plugin: z.string(),
-  platform: z.string(),
-  reference: z.object({ operation: z.string(), id: z.string() }).optional(),
-})
+import { costSchema, failedStepSchema } from './shared/steps'
 
 export interface KeptRun {
   job: Job
   results: Result[]
   /** The request it is on, counting from 0. */
   index: number
+  /**
+   * What finds the request again on a remote machine or a local engine that keeps its jobs; a platform's is in its
+   * `PaidRequest`. An app before those kept a platform's here as well.
+   */
   state?: JobState
-  lookup?: z.infer<typeof lookupSchema>
   origin?: RunOrigin
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
 
+/**
+ * Results a run or a fetched job put on card `node`, whose write to the project's file has yet to succeed: without them
+ * a crash or a full disk then would lose what was paid for. The card shows the first of the `shown` ones.
+ */
+export interface Finished {
+  node: string
+  results: Result[]
+  shown: number
+}
+
+const jobSchema = z.object({
+  node: z.string(),
+  recipe: recipeSchema,
+  ownPrompt: z.string().optional(),
+  followed: z.string().optional(),
+  inputs: z.array(inputSchema),
+  skip: z.int().optional(),
+})
+
 const keptSchema = z.object({
-  job: z.object({ node: z.string(), recipe: recipeSchema, ownPrompt: z.string().optional(), inputs: z.array(inputSchema) }),
+  job: jobSchema,
   results: z.array(resultSchema),
   index: z.int().min(0),
   state: z.json().optional(),
-  lookup: lookupSchema.optional(),
   origin: originSchema.optional(),
   sent: z.literal(true).optional(),
 })
+
+const finishedSchema = z.object({ node: z.string(), results: z.array(resultSchema), shown: z.int().min(0) })
+
+const isObject = (value: unknown) => typeof value === 'object' && value !== null
+
+/** The platform a request went to: its backend and the plugin that offers it, its name, and its own page of requests. */
+const platformSchema = z.object({ backend: z.string(), plugin: z.string(), platform: z.string(), page: z.string().optional() })
+export type Platform = z.infer<typeof platformSchema>
+
+/** What an engine takes for an edit step from its card's recipe (`sampling` in backend.ts). */
+const drawnSchema = recipeSchema.pick({
+  prompt: true,
+  negative: true,
+  model: true,
+  tier: true,
+  vae: true,
+  loras: true,
+  sampler: true,
+  scheduler: true,
+  steps: true,
+  cfg: true,
+  shift: true,
+})
+
+/** What a request asked for, without the folder it wrote into, which is gone by the time it is read again. */
+type Asked = Omit<GenerateRequest, 'dir' | 'preview'>
+
+const stepFromSchema = failedStepSchema.omit({ id: true }).extend({ recipe: drawnSchema.nullable() })
+export type StepFrom = z.infer<typeof stepFromSchema>
+
+const paidSchema = z.object({
+  id: z.string().min(1),
+  /**
+   * `sending`: it is leaving, and no answer came yet. `sent`: the platform has it, and a run waits for it.
+   * `unknown`: it left, and whether the platform got it is not known. `lost`: no run waits for it any more.
+   * `cancelling` and `stopped`: the person called it off, and the platform has yet to say that it is cancelled, or never
+   * did. `made`: an edit step's, whose files wait in `made` for the rest of its step. `completed`, `expired` and
+   * `failed`: over, and kept for the person to read; what an `expired` one made cannot be had any more.
+   */
+  status: z.enum(['sending', 'sent', 'unknown', 'lost', 'cancelling', 'stopped', 'made', 'completed', 'expired', 'failed']),
+  /** When it came to this, in ms since the epoch. */
+  at: z.int().nonnegative(),
+  /** Unknown for a job from an app that did not keep it, until the backend of its model is there. */
+  to: platformSchema.optional(),
+  /** What it is for, as the ledger titles it, and the card it is for. */
+  title: z.string(),
+  node: z.string().optional(),
+  origin: originSchema.optional(),
+  /**
+   * A generation's request `index`, or one of edit step `step`, which `key` tells from the step's others. `from` is what
+   * the step read and drew with, its card's recipe among it when that has one: once any of it changed, the step asks for
+   * something else.
+   */
+  of: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('generate'), job: jobSchema, index: z.int().min(0) }),
+      z.object({ kind: z.literal('step'), step: z.string(), key: z.string(), from: stepFromSchema }),
+    ])
+    .optional(),
+  /** As it was sent, less the folder it wrote into. */
+  request: z.custom<Asked>(isObject).optional(),
+  /** About what it costs. */
+  cost: costSchema.optional(),
+  /** Its platform made it, so what it cost is in the ledger; see `Followed.owed`. */
+  charged: z.literal(true).optional(),
+  /** What finds it again at the platform (`JobContext.submitted`). */
+  state: z.json().optional(),
+  /** What it made, each file an asset of the project. */
+  made: z.custom<Made>((made) => isObject(made) && Array.isArray((made as Made).outputs)).optional(),
+  /** It is lost because its plugin stopped, so it goes on by itself once the plugin is back. */
+  gone: z.literal(true).optional(),
+  /** It was made after the person had called it off, which they have yet to be told. */
+  late: z.literal(true).optional(),
+})
+/** One request that costs money, from before it leaves until its platform's final answer; see paid.ts. */
+export interface PaidRequest extends Omit<z.infer<typeof paidSchema>, 'of'> {
+  of?: { kind: 'generate'; job: Job; index: number } | { kind: 'step'; step: string; key: string; from: StepFrom }
+}
 
 const failedSchema = z.object({
   node: z.string(),
@@ -57,31 +148,65 @@ const failedSchema = z.object({
   lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),
+  request: z.string().optional(),
+  partial: z.object({ made: z.int(), of: z.int() }).optional(),
 }) satisfies z.ZodType<FailedRun>
 
-// A cancellation replaces the runnable job atomically. It cannot be replayed, even if a provider changed versions.
+/** What an unreleased build kept of a job at a platform beside its run, and of one that was cancelled. */
+const lookupSchema = platformSchema.extend({ reference: z.object({ operation: z.string(), id: z.string() }).optional() })
 const cancellationSchema = z.object({
-  version: z.literal(1),
   id: z.string().min(1),
   account: z.string().min(1),
   node: z.string(),
   platform: z.string(),
-  index: z.int().nonnegative(),
   at: z.int().nonnegative(),
   status: z.enum(['cancelling', 'unknown', 'cancelled', 'failed', 'completed']),
   lookup: lookupSchema.optional(),
 })
-export type KeptCancellation = z.infer<typeof cancellationSchema>
 
-const entrySchema = z.union([keptSchema, z.object({ failed: failedSchema }), z.object({ cancellation: cancellationSchema })])
+const entrySchema = z.union([
+  keptSchema.extend({ lookup: lookupSchema.optional() }),
+  z.object({ finished: finishedSchema }),
+  z.object({ failed: failedSchema }),
+  z.object({ paid: paidSchema }),
+  z.object({ cancellation: cancellationSchema }),
+])
+
+/** What `cancellation` tells of its request, whose job only its reference finds again; none once it was cancelled. */
+function cancelledRequest({ id, account, node, platform, at, status, lookup }: z.infer<typeof cancellationSchema>): PaidRequest[] {
+  if (status === 'cancelled') return []
+  const { reference, ...to } = lookup ?? { backend: '', plugin: '', platform }
+  return [
+    {
+      id,
+      at,
+      node,
+      to,
+      title: '生成',
+      status: status === 'completed' || status === 'failed' ? status : 'stopped',
+      origin: { actor: 'user', account },
+      ...(reference ? { state: { operation: reference.operation, job: { id: reference.id } } } : {}),
+    },
+  ]
+}
+
+/** `request` as the app finds it when it starts again: one cut off as it left, or as it was called off, ended there. */
+function cutOff(request: PaidRequest): PaidRequest {
+  if (request.status === 'sending') return { ...request, status: 'unknown' }
+  return request.status === 'cancelling' ? { ...request, status: 'stopped' } : request
+}
 
 export class KeptRuns {
   readonly #file: string
   /** By node: a node runs one thing at a time. */
   readonly #runs: Map<string, KeptRun>
+  readonly #finished = new Set<Finished>()
   #failures: FailedRun[] = []
-  readonly #cancellations = new Map<string, KeptCancellation>()
+  readonly #paid = new Map<string, PaidRequest>()
+  /** The paid requests the app was stopped on before it knew whether they arrived. */
+  readonly #cut = new Set<string>()
   #saving: Promise<void> = Promise.resolve()
+  #unsaved = false
 
   private constructor(file: string) {
     this.#file = file
@@ -128,11 +253,25 @@ export class KeptRuns {
     for (const entry of entries) {
       const read = entrySchema.safeParse(entry)
       if (!read.success) damaged(read.error)
+      else if ('finished' in read.data) kept.#finished.add(read.data.finished)
       else if ('failed' in read.data) kept.#failures.push(read.data.failed)
-      else if ('cancellation' in read.data) {
-        const record = read.data.cancellation
-        kept.#cancellations.set(record.id, record.status === 'cancelling' ? { ...record, status: 'unknown' } : record)
-      } else kept.#runs.set(read.data.job.node, read.data)
+      else if ('paid' in read.data) {
+        const { paid } = read.data
+        kept.#paid.set(paid.id, cutOff(paid))
+        if (paid.status === 'sending') kept.#cut.add(paid.id)
+      } else if ('cancellation' in read.data)
+        for (const request of cancelledRequest(read.data.cancellation)) kept.#paid.set(request.id, request)
+      else {
+        const { lookup, ...run } = read.data
+        kept.#runs.set(run.job.node, run)
+        if (!lookup || run.state === undefined) continue
+        const { reference: _, ...to } = lookup
+        const { node } = run.job
+        const { state, origin } = run
+        const of = { kind: 'generate' as const, job: run.job, index: run.index }
+        const id = randomUUID()
+        kept.#paid.set(id, { id, status: 'sent', at: Date.now(), to, title: '生成', node, of, state, ...(origin ? { origin } : {}) })
+      }
     }
     return kept
   }
@@ -141,37 +280,48 @@ export class KeptRuns {
     return [...this.#runs.values()]
   }
 
-  cancellations(account: string): Cancellation[] {
-    return [...this.#cancellations.values()].flatMap(({ account: owner, id, node, platform, at, status, lookup }) =>
-      account === owner
-        ? [{ id, node, platform, at, status, ...(lookup?.reference && status === 'unknown' ? { checkable: true as const } : {}) }]
-        : [],
-    )
+  /** The requests that cost money, in the order they were made. */
+  paid(): PaidRequest[] {
+    return [...this.#paid.values()]
   }
 
-  pending(account: string, id: string): KeptCancellation | undefined {
-    const record = this.#cancellations.get(id)
-    return record?.account === account && record.status === 'unknown' ? record : undefined
+  /** Whether the app was stopped as paid request `id` left, in the run before this one. */
+  wasCut(id: string): boolean {
+    return this.#cut.has(id)
   }
 
-  /** Only the first transition may take a job off the queue. The same node can later have another run. */
-  cancel(record: KeptCancellation): Promise<void> {
-    if (record.status === 'cancelling') this.#runs.delete(record.node)
-    this.#cancellations.set(record.id, record)
+  /** What is on its card and may not be in the project's file yet. */
+  finished(): Finished[] {
+    return [...this.#finished]
+  }
+
+  /**
+   * Keeps `made`, now on its card, until `written`. In the same write its node's run is forgotten, when `run`, and so is
+   * the paid request `paid`, which it came from.
+   */
+  finish(made: Finished, { run = false, paid }: { run?: boolean; paid?: string | undefined }): Promise<void> {
+    this.#finished.add(made)
+    if (run) this.#runs.delete(made.node)
+    if (paid !== undefined) this.#paid.delete(paid)
     return this.#save()
   }
 
-  async dismiss(account: string, id: string, confirmed = false): Promise<void> {
-    const record = this.#cancellations.get(id)
-    if (!record || record.account !== account || (!confirmed && record.status === 'cancelling'))
-      throw new KernelError('not-found', '没有这条待核实的任务')
-    this.#cancellations.delete(id)
-    try {
-      await this.#save()
-    } catch (error) {
-      this.#cancellations.set(id, confirmed ? { ...record, status: 'unknown' } : record)
-      throw error
-    }
+  /** The project's file has `made`, or nothing is to have it any more. */
+  written(made: Finished): Promise<void> {
+    this.#finished.delete(made)
+    return this.#save()
+  }
+
+  /** Keeps paid request `request` as it is now. */
+  keepPaid(request: PaidRequest): Promise<void> {
+    this.#paid.set(request.id, request)
+    return this.#save()
+  }
+
+  /** Forgets the paid requests `ids`, which are over. */
+  releasePaid(...ids: string[]): Promise<void> {
+    const known = ids.filter((id) => this.#paid.delete(id))
+    return known.length ? this.#save() : this.#saving
   }
 
   /** The failed runs, as `fail` was last given them. */
@@ -186,9 +336,10 @@ export class KeptRuns {
     return this.#save()
   }
 
-  /** Keeps a node's run as it is now. */
-  set(run: KeptRun): Promise<void> {
+  /** Keeps a node's run as it is now, in one write with letting go of the paid request `done`, whose results it has. */
+  set(run: KeptRun, done?: string): Promise<void> {
     this.#runs.set(run.job.node, run)
+    if (done !== undefined) this.#paid.delete(done)
     return this.#save()
   }
 
@@ -204,15 +355,28 @@ export class KeptRuns {
     return this.#saving
   }
 
+  /** The last write failed, so the file lacks what changed; `save` writes it all again. */
+  get unsaved(): boolean {
+    return this.#unsaved
+  }
+
+  save(): Promise<void> {
+    return this.#save()
+  }
+
   /** Saves one after another, so an older list never lands after a newer one. */
   #save(): Promise<void> {
     const data = JSON.stringify([
       ...this.list(),
+      ...this.finished().map((finished) => ({ finished })),
       ...this.#failures.map((failed) => ({ failed })),
-      ...[...this.#cancellations.values()].map((cancellation) => ({ cancellation })),
+      ...this.paid().map((paid) => ({ paid })),
     ])
     const saved = this.#saving.then(() => writeAtomic(this.#file, data))
-    this.#saving = saved.catch(() => undefined)
+    this.#saving = saved.then(
+      () => void (this.#unsaved = false),
+      () => void (this.#unsaved = true),
+    )
     return saved
   }
 }

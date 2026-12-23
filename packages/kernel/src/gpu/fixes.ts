@@ -8,7 +8,7 @@
 import type { Limits, PluginFix } from '@picreation/plugin-api'
 import type { Runner } from '../backend'
 import { PluginError } from '../pluginHost'
-import { RunFailure } from '../runs'
+import { PluginGone, RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
 import { gb } from '../shared/gpu'
 import type { Recipe } from '../shared/image'
@@ -108,6 +108,8 @@ function smallerSize({ width, height }: Recipe, limits: Limits | undefined): { w
   return Math.min(size.width, size.height) >= MIN_SIDE ? size : undefined
 }
 
+const onThisMachine = (place: ReturnType<GpuRunDeps['model']>) => place?.cloud === false && place.machine === undefined
+
 /** The next shorter length: the longest of the model's own below `duration`, else 60 % of it in whole seconds. */
 function shorterDuration(duration: number, limits: Limits | undefined): number | undefined {
   if (limits?.durations?.length) {
@@ -139,7 +141,7 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
     generate: async (job, hooks) => {
       const place = deps.model(job.recipe.model, job.account)
       const machine = place?.machine
-      const local = place?.cloud === false && machine === undefined
+      const local = onThisMachine(place)
       const progress: typeof hooks.progress = (p) => {
         if (machine !== undefined) return hooks.progress({ ...p, machine })
         const device = local ? deps.gpu().devices[0] : undefined
@@ -149,15 +151,19 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
       try {
         await runner.generate(job, { ...hooks, progress })
       } catch (error) {
+        // Its process went, which no setting mends; why is for the card to know.
+        if (error instanceof PluginGone && error.code) throw new RunFailure(error.message, { code: error.code })
         if (!(error instanceof PluginError)) throw error
-        const limits = place?.limits
+        // An engine still starting as the run began has listed its models since.
+        const now = deps.model(job.recipe.model, job.account) ?? place
+        const limits = now?.limits
         const { message, fixes } = fixesFor(error, {
           recipe: job.recipe,
           ...(limits ? { limits } : {}),
           settings: deps.settings(error.plugin),
-          ...(local ? { gpu: deps.gpu() } : {}),
+          ...(onThisMachine(now) ? { gpu: deps.gpu() } : {}),
         })
-        throw new RunFailure(message, fixes, undefined, error.code, error.said)
+        throw new RunFailure(message, { fixes, code: error.code, said: error.said })
       }
     },
   }

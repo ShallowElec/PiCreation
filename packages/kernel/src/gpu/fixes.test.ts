@@ -2,10 +2,10 @@ import type { Limits, PluginFix } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import type { GenerateHooks, Job, Runner } from '../backend'
 import { PluginError } from '../pluginHost'
-import { RunFailure } from '../runs'
+import { PluginGone, RunFailure } from '../runs'
 import type { GpuState, PluginSetting } from '../shared/api'
 import type { Recipe } from '../shared/image'
-import { fixesFor, gpuRunner, type Fix } from './fixes'
+import { fixesFor, gpuRunner, type Fix, type GpuRunDeps } from './fixes'
 
 const GiB = 2 ** 30
 const DIFFUSERS = 'picreation.backend-diffusers'
@@ -172,6 +172,23 @@ describe('gpuRunner', () => {
     },
   )
 
+  it('offers a run that began while its engine was starting what its model allows by the time it fails', async () => {
+    let place: ReturnType<GpuRunDeps['model']>
+    const error = new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [])
+    const starting: Runner = {
+      generate: () => {
+        place = { cloud: false, limits: { sizes: [{ width: 768, height: 768 }] } }
+        return Promise.reject(error)
+      },
+    }
+    const run = gpuRunner(starting, { model: () => place, settings: () => [], gpu: () => GPU }).generate(
+      job,
+      hooks(() => undefined),
+    )
+    const { fixes } = (await run.catch((e: unknown) => e)) as RunFailure
+    expect(labels(fixes)).toEqual(['释放「ComfyUI」占用的 3.0 GB 并重试', '改为 768×768 后重试'])
+  })
+
   it.each([
     ['incompatible_tier', 'incompatible_tier'],
     ['unknown plugin diagnostic', 'engine_error'],
@@ -196,6 +213,8 @@ describe('gpuRunner', () => {
     expect(failure).toBeInstanceOf(RunFailure)
     expect(labels((failure as RunFailure).fixes)).toContain(LOW.label)
     expect((failure as RunFailure).said).toBe('CUDA oom')
+    const killed = await failing(new PluginGone('「引擎甲」意外退出，可能是内存不足', 'exited')).catch((e: unknown) => e)
+    expect(killed).toEqual(new RunFailure('「引擎甲」意外退出，可能是内存不足', { code: 'exited' }))
     const other = new Error('网络断开')
     await expect(failing(other)).rejects.toBe(other)
   })

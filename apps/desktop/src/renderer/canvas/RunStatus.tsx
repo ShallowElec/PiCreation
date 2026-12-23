@@ -8,13 +8,13 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import { jump } from '../places/places'
 import { Said } from '../said'
-import type { Store } from '../store'
+import { orderedBy, useStore, type Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { LATE, startsInText, type StatusLine } from './RecipeBar'
@@ -35,7 +35,8 @@ export function vramLine(run: RunState | undefined): string | null {
  * remote machine, such as raising its cap, is the person's to make on its card, which it takes the page to, and one with
  * an address theirs to make in the browser, which it opens there. A settings path the status names is a link to that
  * section, the 模型库 searched for `model`, the picture's model, when given. With `onWhole`, a click on the line anywhere
- * else does it, to show the whole of what is cut to one line here.
+ * else does it, to show the whole of what is cut to one line here. `first` stands before the fixes, as waiting again for
+ * a job a platform may still charge for does.
  */
 export function RunStatus({
   status,
@@ -43,6 +44,7 @@ export function RunStatus({
   className,
   onFix,
   onWhole,
+  first,
   store,
   model,
 }: {
@@ -51,6 +53,7 @@ export function RunStatus({
   className: string
   onFix?: (index: number) => void
   onWhole?: () => void
+  first?: ReactNode
   store: Store
   model?: string | undefined
 }) {
@@ -96,6 +99,8 @@ export function RunStatus({
       )}
       {status?.cost && <Chip tone="warn">约 {money(status.cost)}</Chip>}
       {vram && <span className="run-vram">{vram}</span>}
+      <OrderedBy store={store} run={run} />
+      {first}
       {onFix &&
         run?.state === 'failed' &&
         run.fixes?.map((fix, i) => (
@@ -114,6 +119,12 @@ export function RunStatus({
       {run?.state === 'failed' && run.said && <Said text={run.said} />}
     </div>
   )
+}
+
+/** Who sent the job that failed run `run` ended on, when that is someone else than the page's person (`orderedBy`). */
+export function OrderedBy({ store, run }: { store: Store; run: RunState | undefined }) {
+  const by = useStore(store, (s) => orderedBy(s, run))
+  return by === undefined ? null : <Chip tip={`只有 ${by} 能重新连接这个任务`}>由 {by} 提交</Chip>
 }
 
 /** Remote machine `machine`, which a run is on, while the connection to it is not up; undefined while it is, or for none. */

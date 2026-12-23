@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
 import { migrate, type RawProject } from './formats'
-import { LOCK, lockProject, refuseInUse } from './lock'
+import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseFolderGone, refuseMissing, writeAtomic } from './project'
@@ -236,6 +236,14 @@ async function copyAcross(from: string, to: string, warn: (message: string) => v
   )
 }
 
+/** The cards and lines of a project file but for what is no record at all; what each holds is for its reader to check. */
+function recordsOf(document: unknown): ProjectDocument {
+  const records = (table: unknown) =>
+    Object.fromEntries(Object.entries(isObject(table) ? table : {}).filter(([, record]) => isObject(record)))
+  const { nodes, edges } = isObject(document) ? document : {}
+  return { nodes: records(nodes), edges: records(edges) } as ProjectDocument
+}
+
 export interface ProjectsOptions {
   workspace: Workspace
   /** A private, local-only record of same-volume renames that stopped before their related state followed. */
@@ -267,9 +275,9 @@ export interface ProjectsOptions {
  * and never recursively, so a file that turns up meanwhile, or a link to a folder elsewhere, stops it rather than going
  * too.
  */
-export async function deleteEmpty(at: string): Promise<boolean> {
+export async function deleteEmpty(at: string, folder: ProjectFolder = 'shared'): Promise<boolean> {
   if (!(await lstat(at)).isDirectory()) return false
-  await refuseInUse(at)
+  await refuseInUse(at, folder)
   const entries = await readdir(at, { withFileTypes: true })
   const empty = async (name: string) => (await readdir(join(at, name))).length === 0
   for (const e of entries) {
@@ -795,9 +803,8 @@ export class Projects {
     let shown: Omit<Contents, 'name' | 'format' | 'app' | 'problem' | 'bytes'>
     try {
       file = JSON.parse(text) as RawProject
-      const { document } = migrate(file)
-      const nodes = isObject(document) && isObject(document['nodes']) ? document['nodes'] : {}
-      shown = { ...miniatureOf(Object.values(nodes)), ...filmSummary(nodes) }
+      const doc = recordsOf(migrate(file)['document'])
+      shown = { ...miniatureOf(Object.values(doc.nodes)), ...filmSummary(doc) }
     } catch (error) {
       return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }
@@ -873,7 +880,7 @@ export class Projects {
     if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
     this.refuseMoving(at)
     await holdsProject(at)
-    await refuseInUse(at)
+    await refuseInUse(at, this.#o.gateway ? 'home' : 'shared')
     return Project.open(at, basename(at), app, (message) => this.#o.warn(message))
   }
 

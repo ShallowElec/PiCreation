@@ -656,7 +656,7 @@ it('takes no new job, nor a download a kernel client asks for, while its disk is
     const { client, token } = await clients.add('kernel', '项目')
     await clients.setAccounts(client.id, ['alice'])
     const asClient = { principal: clients.verify(token) ?? undefined }
-    const refused = { code: 'refused', message: '服务器磁盘空间不足' }
+    const refused = { code: 'refused', message: '服务器磁盘空间不足，请所有者腾出空间' }
     await expect(full.dispatch('jobsSubmit', ['fake', request, 'full', ALICE], asClient)).rejects.toMatchObject(refused)
     await expect(full.dispatch('jobsSubmit', ['fake', request, 'full'], {})).rejects.toMatchObject(refused)
     await expect(full.dispatch('downloadsStart', [DOWNLOAD, ALICE], asClient)).rejects.toMatchObject(refused)

@@ -6,7 +6,15 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useState } from 'react'
-import type { BackendInfo, BackendModel, Contribution, EnvInfo, RunState } from '@picreation/kernel/shared/api'
+import {
+  leftOf,
+  type BackendInfo,
+  type BackendModel,
+  type Contribution,
+  type EnvInfo,
+  type OpenRequest,
+  type RunState,
+} from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
@@ -29,6 +37,7 @@ import {
   type Role,
   type Socket,
   unfitWords,
+  USUAL_SIZES,
 } from '@picreation/kernel/shared/image'
 import { droppedWords, withoutField } from '@picreation/kernel/shared/modelFields'
 import { autoV2 } from '@picreation/kernel/shared/models'
@@ -42,21 +51,12 @@ import { Engine, Text } from '../icons'
 import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
-import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
+import { blockedTip, FETCHES_AGAIN, Stat, StateBadge, Unavailable, WAITS_AGAIN } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { engineAt, placeName, runBlocker } from './ModelPicker'
 import { knownStepChecks, runStepOf, stepCheckAnswers, stepChecksKey, stepsSeconds, type RunStep } from './stepState'
-
-/** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
-const SIZES = [
-  { width: 1024, height: 1024 },
-  { width: 1024, height: 768 },
-  { width: 768, height: 1024 },
-  { width: 1344, height: 768 },
-  { width: 768, height: 1344 },
-]
 
 /** Lengths and frame rates offered for a video model that does not say which it takes. */
 const DURATIONS = [3, 5, 8, 10]
@@ -93,7 +93,7 @@ export function shapeOf(width: number, height: number): string {
 
 /** The sizes `model` takes, by their shape, or the usual ones when it does not say. */
 const sizesOf = (model: BackendModel | undefined) =>
-  (model?.limits?.sizes ?? SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
+  (model?.limits?.sizes ?? USUAL_SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
 
 /** What a chip's menu gets: the recipe's model as its backend has it, how to change the recipe, and how to close. */
 interface ItemsProps {
@@ -1083,6 +1083,28 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
   })
 }
 
+/** The word for running again what failed as `run`; what its platform made and charged for already is no retry. */
+export const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
+
+/** The word for having `lost`, a job its platform still has: waited for again, or fetched once it is done and paid for. */
+export const waitLabel = (lost: Pick<OpenRequest, 'unfetched'>): string => (lost.unfetched ? '取回结果' : '重新连接')
+export const waitTip = (lost: Pick<OpenRequest, 'unfetched' | 'outdated'>): string =>
+  `${lost.unfetched ? FETCHES_AGAIN : WAITS_AGAIN}${lost.outdated ? '，结果按提交时的提示词生成' : ''}`
+/** Why neither can be done while its platform's plugin is off. */
+export const awayTip = ({ platform }: OpenRequest): string => `「${platform ?? '平台'}」插件没有在运行`
+
+/** The button that does it, of class `look`. */
+export const WaitAgain = ({ lost, look }: { lost: OpenRequest; look: string }) =>
+  lost.away ? (
+    <Unavailable look={look} reason="off" why={awayTip(lost)}>
+      {waitLabel(lost)}
+    </Unavailable>
+  ) : (
+    <button className={look} data-tip={waitTip(lost)} onClick={() => void api.reconnect(lost.id).catch(act.failed)}>
+      {waitLabel(lost)}
+    </button>
+  )
+
 /**
  * The run button's word for the picture's state. One that matches its result is made again into more results beside
  * the ones it has, so it says it adds and how many of `recipe`'s pictures or clips (再生成 N 张, 再生成 N 段): 重新生成
@@ -1090,9 +1112,10 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
  */
 export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pick<Recipe, 'count' | 'output'>): string {
   // A failure of the edit steps is retried on its own (Failed); this button makes the picture again. A run the app was
-  // closed on did not fail, so making it again is no retry, and nor is it of a task on Google Colab (`onColab`).
-  if (run?.state === 'failed' && run.interrupted) return '重新生成'
-  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return '重试'
+  // closed on did not fail, so making it again is no retry, unless some of its pictures are there and the button makes
+  // the others (`leftOf`); nor is it one of a task on Google Colab (`onColab`).
+  if (run?.state === 'failed' && run.kind === 'generate' && run.interrupted && leftOf(run, recipe.count) === recipe.count) return '重新生成'
+  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return againLabel(run)
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return `再生成 ${recipe.count} ${recipe.output === 'video' ? '段' : '张'}`

@@ -429,9 +429,10 @@ export const workerCalls = {
   /**
    * The worker's FFmpeg, downloaded first when it has none, which a kernel on its server works its project's film with
    * itself: both run on one machine, where the clips are. Null while it still downloads after a minute, as a request
-   * waits no longer than its client does: it is asked for again. The path is the kernel's alone, and no page's.
+   * waits no longer than its client does: it is asked for again. With false nothing is downloaded, and null is that it has
+   * none. The path is the kernel's alone, and no page's.
    */
-  filmTools: call('run').returns<FilmTools | null>(),
+  filmTools: call('run', z.boolean().optional()).returns<FilmTools | null>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
   storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>(),
   /**

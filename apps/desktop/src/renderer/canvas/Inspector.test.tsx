@@ -4,11 +4,13 @@ import { composePrompt, replacesOwn, TEXT, TEXT_OUT, type TextMode } from '@picr
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createSweep } from '../actions/image'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { CANVAS, placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { chooseModel, runAll } from './CardControls'
 import { FocusBar, FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
@@ -907,6 +909,22 @@ it.each([
   const page = mount(inspector(storeWith([picture('a'), b], [], offered), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   expect(page.said()).toContain(label)
+})
+
+it.each<[string, string[], string, string | null]>([
+  ['only waits for the jobs each of them lost, at no price', ['a', 'b'], '重新连接', null],
+  ['makes the ones that lost none, at the price of those alone', ['a'], '全部重新生成', '¥0.10'],
+])('the run button of several pictures %s', async (_, lost, label, price) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
+  const store = storeWith([picture('a'), picture('b')], [], offered)
+  store.set({
+    openRequests: lost.map((node) => ({ id: `r-${node}`, title: '生成', node, kind: 'generate', at: 1, status: 'lost', reconnects: true })),
+  })
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect({ label: page.said().includes(label), price: /¥[\d.]+/.exec(page.text())?.[0] ?? null }).toEqual({ label: true, price })
 })
 
 it.each<[string, Inspected]>([
@@ -2071,6 +2089,40 @@ it('the 参数网格… command on the one picture selected unfolds 对比与网
     after: true,
     scrolled: 1,
   })
+})
+
+it.each<[string, ReturnType<typeof storyOf>, string]>([
+  ['that says what its shot does follow it too', storyOf('s3', '船靠岸'), ''],
+  ['whose shot was taken out say what that said last', storyOf('s4', ''), '船靠岸'],
+])('the cells 生成网格 makes of a card %s', async (_, story, prompt) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 5 })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, rev: 1, result: { ids: ['f', 'a', 'b'] } })
+  const card = picture('n1', made({ prompt }))
+  const followed = { recipe: made({ prompt: '船离岸' }), inputs: [], seed: 1, followed: '船离岸' }
+  const params = { ...card.params, shotId: 's3', results: card.params.results.map((r) => ({ ...r, made: followed })) }
+  const store = storeWith([{ ...card, params }], [], three)
+  // At the revision the tests before left the kernel at, so the grid, which waits to be caught up, does not wait.
+  store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...story } }, rev: 1, sweeping: 'n1' })
+  const page = mount(
+    <Inspector
+      {...{ store, tiers: new CardTiers(), actions, picks: {}, setPicks: none, deselect: none }}
+      inspected={{ kind: 'picture', id: 'n1' }}
+      sweep={(id, cells, title) => void createSweep(store, id, cells, title, () => true)}
+    />,
+  )
+  await page.settle()
+  await page.click('对比与网格')
+  await page.type('横轴的值', '3, 5')
+  await page.click('生成网格')
+  const { nodes } = execute.mock.calls[0]?.[0].args as { nodes: ReturnType<typeof picture>[] }
+  expect({
+    weighed: run.mock.calls[0]?.[1]?.planned?.map(({ recipe }) => recipe.prompt),
+    kept: nodes.filter((n) => n.type === IMAGE).map((n) => n.params.recipe.prompt),
+  }).toEqual({ weighed: ['船靠岸', '船靠岸'], kept: [prompt, prompt] })
 })
 
 /** An element of the fake page, as a ref hands it over. */

@@ -1,6 +1,7 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
+import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
   framesLeft,
   laidOut,
@@ -87,7 +88,10 @@ function ExportButton({ store, readOnly, empty, onOpen }: { store: Store; readOn
   )
 }
 
-/** The clips' own sounds that nothing is heard of. Whether a video has a sound the kernel is asked, once, if one may. */
+/**
+ * The clips' own sounds that nothing is heard of. Whether a video has a sound the kernel is asked, if one may, until it knows:
+ * it needs an FFmpeg for that, and downloads none because a cut is open.
+ */
 function useSilent(cut: Cut, mayAsk: boolean): string[] {
   const [heard, setHeard] = useState<Record<string, boolean>>({})
   const asked = useRef(new Set<string>())
@@ -98,7 +102,10 @@ function useSilent(cut: Cut, mayAsk: boolean): string[] {
       if (asked.current.has(asset)) continue
       asked.current.add(asset)
       api.filmHasSound(asset).then(
-        (sound) => setHeard((known) => ({ ...known, [asset]: sound })),
+        (sound) => {
+          if (sound === null) asked.current.delete(asset)
+          else setHeard((known) => ({ ...known, [asset]: sound }))
+        },
         // A video that cannot be read goes unmarked here, and an export names it.
         () => undefined,
       )
@@ -232,7 +239,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const assemble = () => {
     try {
-      update(fromBoard(episode, story, doc))
+      update(fromBoard(episode, story, doc, store.state.backend))
     } catch (error) {
       message(error)
     }
@@ -317,7 +324,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const detachAudio = async (clip: FilmClip) => {
     if (readOnly || !(await editor.flush())) throw new Error('请先保存剪辑')
-    if (!(await api.filmHasSound(clip.source!.asset))) throw new Error('视频没有原声')
+    if (!(await api.filmHasSound(clip.source!.asset, true))) throw new Error('视频没有原声')
     if (!editor.isCurrent(film)) throw new Error('剪辑已变更，请重试')
     const next = editCut(cut, { type: 'detachAudio', clip: clip.id, nextId: randomId() })
     update(next)
@@ -626,7 +633,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
               readOnly={readOnly}
               onShot={(id) => void go('board', id)}
               onClose={() => setPanel(undefined)}
-              takes={episode.takes}
+              versions={chosen?.shotId ? shotVersions(doc, chosen.shotId).map(({ source }) => source) : []}
               soundSources={film.materials.map((material) => material.source)}
               onDetachAudio={detachAudio}
               silent={silent}

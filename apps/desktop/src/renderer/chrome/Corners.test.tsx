@@ -1,10 +1,11 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
-import type { ImportReport, RunState, Session } from '@picreation/kernel/shared/api'
+import type { ImportReport, OpenRequest, RunState, Session } from '@picreation/kernel/shared/api'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import type { JobStatus } from '@picreation/plugin-api'
 import { afterEach, expect, it, vi } from 'vitest'
 import { importedReport } from '../actions'
 import { api } from '../bridge'
@@ -95,14 +96,18 @@ it.each([
   expect(page.said().find((name) => name.startsWith('整理'))).toMatch(/^整理画布/)
 })
 
-it.each([
-  ['cancelling', '正在取消', '已请求平台取消，正在等待确认。'],
-  ['unknown', '取消状态未知', '已停止等待，平台未确认是否取消，可能仍会计费。请前往平台查看，避免重复提交。移出列表不会取消平台任务。'],
-  ['unsaved', '取消记录未保存', '取消状态尚未保存，请重新保存，避免重复提交。'],
-] as const)('the queue keeps a %s platform cancellation visible after its node is gone', async (status, state, detail) => {
+/** The canvas with the queue on its rail: card `n1`, whose last run ended as `ended`, and request `r1`, on card `node`. */
+function openRequest(request: Partial<OpenRequest>, ended?: Partial<RunState>, node: string | null = 'n1') {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const page = rail('canvas', {
-    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status }],
+  const offered = { models: [], samplers: [], schedulers: [], controls: [] } as never
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 4 }, offered)
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 200 }
+  return rail('canvas', {
+    document: { nodes: { n1: { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    runs: ended ? [{ node: 'n1', state: 'failed', kind: 'generate', interrupted: true, request: 'r1', ...ended }] : [],
+    openRequests: [
+      { id: 'r1', title: '生成', ...(node === null ? {} : { node }), platform: '云平台', at: 1, status: 'stopped', ...request },
+    ],
     contributions: {
       entries: [
         { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
@@ -110,91 +115,156 @@ it.each([
       ],
     },
   })
-  await page.click('队列：1 项取消待确认')
-  expect(page.text()).toContain(state)
-  expect(page.text()).toContain(detail)
-  expect(page.text()).toContain('Moss')
+}
+
+const PAGE = 'https://cloud.example/jobs'
+
+it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
+  [
+    'whose answer never came',
+    { status: 'unknown', page: PAGE },
+    '1 项待确认',
+    '不确定「云平台」是否收到了这次请求，可能会计费',
+    ['打开平台', '移出列表'],
+  ],
+  [
+    'lost, whose card is there',
+    { status: 'lost', reconnects: true, checkable: true, page: PAGE },
+    '1 项待确认',
+    '与「云平台」的连接中断，任务可能已经完成并计费',
+    ['重新连接', '移出列表'],
+  ],
+  [
+    'whose result is made and paid for but not stored',
+    { status: 'lost', reconnects: true, checkable: true, unfetched: true, page: PAGE },
+    '1 项待确认',
+    '任务已完成并计费，结果还没有保存到项目',
+    ['取回结果', '移出列表'],
+  ],
+  [
+    'of someone who may not open the project any more',
+    { status: 'lost', by: '小红', page: PAGE },
+    '1 项待确认',
+    '由 小红 提交',
+    ['打开平台', '移出列表'],
+  ],
+  ['being cancelled', { status: 'cancelling' }, '1 项待确认', '正在等待「云平台」确认取消', []],
+  [
+    'cancelled, which the platform can be asked about',
+    { checkable: true, page: PAGE },
+    '1 项待确认',
+    '已停止等待，「云平台」上的任务可能仍会计费',
+    ['查询平台', '移出列表'],
+  ],
+  [
+    'cancelled, of which only the platform’s own page tells',
+    { page: PAGE },
+    '1 项待确认',
+    '已停止等待，「云平台」上的任务可能仍会计费',
+    ['打开平台', '移出列表'],
+  ],
+  ['done all the same', { status: 'completed' }, '1 项有结果', '任务已完成并计费，结果已保存到「灯塔」', ['查看', '移出列表']],
+  [
+    'done, for an edit step',
+    { status: 'made', title: '指令编辑' },
+    '1 项有结果',
+    '任务已完成并计费，再次运行「指令编辑」时直接使用结果',
+    ['移出列表'],
+  ],
+  [
+    'done, whose result its platform no longer has',
+    { status: 'expired' },
+    '1 项有结果',
+    '任务已完成并计费，但结果已无法取回',
+    ['移出列表'],
+  ],
+  ['that made nothing', { status: 'failed' }, '1 项有结果', '「云平台」上的任务失败，没有生成结果', ['移出列表']],
+  ['not on disk', { unsaved: true }, '1 项待确认', '这条记录还没有保存', ['重新保存', '移出列表']],
+])('the queue tells of a request %s, with the one way on', async (_, request, rail, text, ways) => {
+  const page = openRequest(request)
+  await page.click(`队列：${rail}`)
+  expect(page.text()).toContain(text)
+  const offered = [...page.said(), ...page.links().map((link) => link.name)]
+  const known = ['重新保存', '重新连接', '取回结果', '查询平台', '打开平台', '重新生成', '查看', '移出列表']
+  expect(known.filter((way) => offered.includes(way))).toEqual(ways)
 })
 
-it('removes an unknown cancellation from the list without claiming to cancel the platform job', async () => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const dismiss = vi.spyOn(api, 'dismissCancellation').mockResolvedValue(undefined)
-  const page = rail('canvas', {
-    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status: 'unknown' }],
-    contributions: {
-      entries: [
-        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
-        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
-      ],
-    },
-  })
-  await page.click('队列：1 项取消待确认')
-  await page.click('移出列表')
-  expect(dismiss).toHaveBeenCalledWith('cancel-1')
-  expect(page.text()).toContain('移出列表不会取消平台任务。')
+it.each<[string, Partial<OpenRequest>]>([
+  ['约 ¥2.00', { cost: { amount: 2, currency: 'CNY' } }],
+  ['价格未知', {}],
+])('the queue shows what an open request may cost: %s', async (text, request) => {
+  const page = openRequest(request)
+  await page.click('队列：1 项待确认')
+  expect(page.text()).toContain(text)
 })
 
-it('retries saving an unsaved cancellation record', async () => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const save = vi.spyOn(api, 'saveCancellation').mockResolvedValue(undefined)
-  const page = rail('canvas', {
-    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status: 'unsaved' }],
-    contributions: {
-      entries: [
-        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
-        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
-      ],
-    },
-  })
-  await page.click('队列：1 项取消待确认')
-  await page.click('重新保存')
-  expect(save).toHaveBeenCalledWith('cancel-1')
+it.each<[string, Partial<OpenRequest>]>([
+  ['重新连接', { status: 'lost', reconnects: true, checkable: true, away: true }],
+  ['查询平台', { checkable: true, away: true }],
+])('%s is greyed in the queue while the platform’s plugin is off, which its tip says', async (way, request) => {
+  const page = openRequest(request)
+  await page.click('队列：1 项待确认')
+  const button = page.tagged('button').find((b) => b['aria-label'] === way)
+  expect(button).toMatchObject({ 'aria-disabled': 'true', 'data-tip': '已停用：「云平台」插件没有在运行' })
 })
 
-it.each([
-  ['completed', '平台任务已完成', '已在平台完成，请到平台查看结果和费用。'],
-  ['failed', '平台任务失败', '平台任务失败，请到平台查看原因和费用。'],
-  ['cancelled', '已确认取消', '平台已确认取消。'],
-] as const)('keeps a %s platform cancellation as a result that can be acknowledged', async (status, state, detail) => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const dismiss = vi.spyOn(api, 'dismissCancellation').mockResolvedValue(undefined)
-  const page = rail('canvas', {
-    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status }],
-    contributions: {
-      entries: [
-        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
-        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
-      ],
-    },
-  })
-  await page.click('队列：1 项取消结果')
-  expect(page.text()).toContain(state)
-  expect(page.text()).toContain(detail)
-  await page.click('移出列表')
-  expect(dismiss).toHaveBeenCalledWith('cancel-1')
+it('the queue names a request of no card by what it was for', async () => {
+  const page = openRequest({ status: 'unknown', title: '选择物体' }, undefined, null)
+  await page.click('队列：1 项待确认')
+  expect(page.text()).toContain('选择物体')
+  expect(page.text()).not.toContain('已删除')
 })
 
-it('queries a checkable unknown cancellation once and says when the platform still has not confirmed it', async () => {
-  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  let settle!: () => void
-  const pending = new Promise<void>((resolve) => (settle = resolve))
-  const refresh = vi.spyOn(api, 'refreshCancellation').mockReturnValue(pending)
-  const page = rail('canvas', {
-    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status: 'unknown', checkable: true }],
-    contributions: {
-      entries: [
-        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
-        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
-      ],
-    },
-  })
-  await page.click('队列：1 项取消待确认')
+it('the queue has a run that made some of its pictures retried, though nothing failed', async () => {
+  const page = openRequest({ status: 'completed' }, { message: '已生成 3 张，第 4 张未生成', partial: { made: 3, of: 4 }, request: 'r0' })
+  await page.click('队列：1 项有结果')
+  expect(page.said()).toContain('重试')
+})
+
+it('the queue tells of a request whose card is deleted', async () => {
+  const page = openRequest({ status: 'completed' }, undefined, 'deleted')
+  await page.click('队列：1 项有结果')
+  expect(page.text()).toContain('任务已完成并计费，结果在已删除的卡片上')
+})
+
+it('a run that ended on an open request shows once, in its own words, and is made anew only as the person asks', async () => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const message = '已生成 2 张，第 3 张：不确定「云平台」是否收到了这次请求，可能会计费'
+  const page = openRequest({ status: 'unknown' }, { message })
+  await page.click('队列：1 项待确认')
+  expect(page.text().split('可能会计费')).toHaveLength(2)
+  expect(page.text()).toContain(message)
+  expect(run).not.toHaveBeenCalled()
+  await page.click('重新生成')
+  expect(run.mock.calls).toEqual([[['n1'], { anew: true }]])
+})
+
+it.each<[string, Partial<OpenRequest>, JobStatus, string]>([
+  ['still runs', {}, 'running', '刚刚查询，平台仍在运行这个任务'],
+  ['is done though its card was deleted', { homeless: true }, 'completed', '任务已完成并计费，撤销删除后可以取回结果'],
+])('asks the platform once about a request that %s, and says what it answered', async (_, request, says, text) => {
+  const answer = Promise.withResolvers<JobStatus>()
+  const check = vi.spyOn(api, 'checkRequest').mockReturnValue(answer.promise)
+  const page = openRequest({ checkable: true, ...request })
+  await page.click('队列：1 项待确认')
   await page.click('查询平台')
   await page.click('查询平台')
-  expect(refresh).toHaveBeenCalledTimes(1)
-  settle()
+  expect(check.mock.calls).toEqual([['r1']])
+  answer.resolve(says)
   await page.settle()
-  expect(page.text()).toContain('刚刚查询，平台仍未确认取消。')
+  expect(page.text()).toContain(text)
+})
+
+it.each([
+  ['重新连接', 'reconnect', { status: 'lost', reconnects: true }, ['r1']],
+  ['移出列表', 'dismissRequest', {}, ['r1']],
+  ['重新保存', 'saveRequests', { unsaved: true }, []],
+] as const)('%s on a request in the queue calls %s', async (way, call, request, args) => {
+  const called = vi.spyOn(api, call).mockResolvedValue(undefined)
+  const page = openRequest(request)
+  await page.click('队列：1 项待确认')
+  await page.click(way)
+  expect(called.mock.calls).toEqual([args])
 })
 
 it('a part of the canvas that failed to draw opens the log at the page’s lines, with 返回 to the canvas', async () => {
@@ -390,6 +460,17 @@ it('a failed run’s queue row opens what the engine said in place behind 详情
   const before = page.text().includes('CUDA out of memory')
   await page.click('详情')
   expect({ before, after: page.text().includes('CUDA out of memory') }).toEqual({ before: false, after: true })
+})
+
+it('a failed run’s queue row waits for a job its picture lost before, in place of 重试, which would only do that', async () => {
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+  const openRequests: OpenRequest[] = [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'lost', reconnects: true }]
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '余额不足' }, (store) => store.set({ openRequests }))
+  await page.settle()
+  await page.click(page.said().find((name) => name.startsWith('队列'))!)
+  expect(page.said()).not.toContain('重试')
+  await page.click('重新连接')
+  expect(reconnect.mock.calls).toEqual([['r1']])
 })
 
 it('a failed task on Google Colab offers 移除 in its queue row but no 重试, which would run the card’s own recipe', async () => {

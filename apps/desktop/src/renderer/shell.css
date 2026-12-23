@@ -1970,6 +1970,10 @@ input.number {
   background: var(--sr-err);
 }
 
+.icon-button .mark.warn {
+  background: var(--sr-warn);
+}
+
 /* Under way, with nothing to count: a dot that breathes as the star does. */
 .icon-button .mark.busy {
   top: 3px;
@@ -2186,8 +2190,8 @@ input.number {
   width: 100%;
 }
 
-/* A platform cancellation is a warning, not a run: its explanation gets a full row rather than squeezing its status. */
-.flyout .run-cancellation-detail {
+/* What is known of an open request takes a full row rather than squeezing its state. */
+.flyout .run-request-text {
   grid-column: 1 / -1;
   color: var(--sr-t3);
   font-size: 12px;

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -847,6 +847,24 @@ it('closes the open project it takes down, so a later change cannot save it in t
   }
 })
 
+it('goes on with a project that could not close, and lets go of it as the app stops all the same', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  const text = { command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } } }
+  try {
+    const project = join(dir, 'projects', 'a')
+    await withProject(project)
+    await kernel.openProject(project)
+    vi.spyOn(Session.prototype, 'close').mockRejectedValue(new Error('磁盘已满'))
+    await expect(kernel.admin('projects.downgrade', [{ to: FORMAT - 1 }])).rejects.toThrow('磁盘已满')
+    expect(await kernel.execute(text)).toMatchObject({ ok: true })
+    await kernel.close()
+    await expect(access(join(project, LOCK))).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('opens the project a server gives it, and no other', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const project = join(dir, 'projects', '海边')
@@ -1018,6 +1036,44 @@ it('on a server, goes on with a member’s kept run where they chose to run its 
   try {
     const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.node === node && r.state === 'failed'))
     expect(runs.find((r) => r.node === node)).toMatchObject({ state: 'failed', message: expect.stringContaining('b 接着生成') })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('on a server, opens a project whose lock was left by a kernel in a container since made anew', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  await withProject(project)
+  await writeFile(join(project, LOCK), '1\nold-container\n0\nold-container\n')
+  const { link } = gatewayOf(new Map())
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3', principalHeader: true }
+  const kernel = await createKernel({ ...options, gateway: link })
+  try {
+    expect(await readFile(join(project, LOCK), 'utf8')).toMatch(new RegExp(`^${process.pid}\n`))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('on a server, neither opens nor exports a project a laptop may have open on a folder both share', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const [free, taken] = [join(dir, 'projects', '海边'), join(dir, 'projects', '山里')]
+  for (const project of [free, taken]) await withProject(project)
+  await writeFile(join(taken, LOCK), '104\nlaptop-id\n0 kernel\n笔记本\n')
+  const options = { projectsDir: join(dir, 'projects'), version: '1.2.3', principalHeader: true, gateway: gatewayOf(new Map()).link }
+  const refused = {
+    code: 'refused',
+    message: '「笔记本」可能正在使用这个项目',
+    remedy: expect.stringContaining(join(taken, LOCK)) as string,
+  }
+  await expect(createKernel({ ...options, dataDir: join(dir, 'taken'), project: taken })).rejects.toMatchObject(refused)
+  const kernel = await createKernel({ ...options, dataDir: join(dir, 'free'), project: free })
+  try {
+    await expect(kernel.exportProject({ dir: taken, folder: dir })).rejects.toMatchObject(refused)
+    expect(await readFile(join(taken, LOCK), 'utf8')).toContain('笔记本')
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

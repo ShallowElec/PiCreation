@@ -20,7 +20,9 @@ import {
   readImage,
   replacedLine,
   runnableModels,
+  runRecipe,
   sameShot,
+  shotPrompt,
   videoOf,
   type ImageParams,
   type Recipe,
@@ -30,10 +32,12 @@ import {
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
+import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
-import { composePrompt, NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
+import { NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -119,6 +123,37 @@ export interface Draft {
   fromStart?: boolean
 }
 
+/**
+ * What the picture draft `d` becomes takes of the one 图生视频 was asked of, its name and its shot (`videoOf`). A first
+ * frame alone does not tell: a wire let go on empty canvas may start another shot on it.
+ */
+const draftShows = (doc: ProjectDocument, d: Draft) => (d.moves === undefined ? {} : videoOf(doc, d.recipe.output, d.inputs, d.moves))
+
+/** What draft `d` says before a text's words join it: its own prompt, or without one the words of the shot it is for. */
+export const draftPrompt = (doc: ProjectDocument, d: Draft): string =>
+  d.recipe.prompt.trim() ? d.recipe.prompt : (shotPrompt(doc, draftShows(doc, d).shotId, d.recipe.output) ?? d.recipe.prompt)
+
+/**
+ * `next`, what a change made of `recipe`, for a card that starts with `startOf` its recipe (`shotRecipe`). On another model
+ * its size and its length start from its shot again, as that model may make others that are nearer it, but for one that
+ * somebody has set to something else.
+ */
+export function startedAgain(recipe: Recipe, next: Recipe, startOf: (recipe: Recipe) => Recipe): Recipe {
+  if (next.model === recipe.model) return next
+  const [was, { width, height, duration }] = [startOf(recipe), startOf(next)]
+  const sized = was.width !== recipe.width || was.height !== recipe.height
+  const timed = was.duration !== recipe.duration
+  return { ...next, ...(!sized && { width, height }), ...(!timed && { duration }) }
+}
+
+/** Draft `d` with `patch` over its recipe. The file its old model was brought in by goes with that model, as in `fitChange`. */
+export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: Partial<Recipe>): Draft {
+  const startOf = (recipe: Recipe) => shotRecipe(doc, draftShows(doc, { ...d, recipe }).shotId, recipe, backend)
+  const { source, ...rest } = { ...d.recipe, ...patch }
+  const next = source?.model === rest.model ? { ...rest, source } : rest
+  return { ...d, recipe: startedAgain(d.recipe, next, startOf) }
+}
+
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */
 export const draftTextMode = (d: Draft): TextMode | undefined => (d.textMode === undefined ? NEW_TEXT_MODE : (d.textMode ?? undefined))
 
@@ -143,11 +178,22 @@ const sameInputs = (doc: ProjectDocument, id: string, key: string): PastedLine[]
 
 /**
  * Adds a picture with `lines`, which call it `NEW`, as one step, so undo never leaves it on the canvas without them; its
- * id, or null when it was refused. One with no line is no paste, and the undo button does not call it one.
+ * id, or null when it was refused. A video its shot shows from now on (`use`) takes the shot over in the same step. A
+ * picture of no shot without lines is no paste, and the undo button does not call it one; one of a shot is, as the paste
+ * is what tells when it came to it.
  */
-async function addPicture(position: { x: number; y: number }, params: ImageParams, lines: PastedLine[]): Promise<string | null> {
-  if (!lines.length) return createdId(await send('node.create', { type: IMAGE, position, params }))
-  const outcome = await send('canvas.paste', { nodes: [{ key: NEW, type: IMAGE, position, params }], edges: lines })
+async function addPicture(
+  position: { x: number; y: number },
+  params: ImageParams,
+  lines: PastedLine[],
+  use = false,
+): Promise<string | null> {
+  if (!lines.length && params.shotId === undefined) return createdId(await send('node.create', { type: IMAGE, position, params }))
+  const outcome = await send('canvas.paste', {
+    nodes: [{ key: NEW, type: IMAGE, position, params }],
+    edges: lines,
+    ...(use && { use: [NEW] }),
+  })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }
 
@@ -156,7 +202,7 @@ const cornerOf = ({ at, recipe }: Draft) => ({ x: at.x - NODE_SIZE / 2, y: at.y 
 
 /** Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when `start`. */
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
-  const { recipe, inputs, moves, feeds } = draft
+  const { recipe, inputs, feeds } = draft
   const { doc, backend } = store.state
   const position = cornerOf(draft)
   const params: ImageParams = {
@@ -167,8 +213,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
     size: NODE_SIZE,
     steps: [],
     outputs: {},
-    // A first frame alone does not tell: a wire let go on empty canvas may start another shot on it.
-    ...(moves !== undefined && videoOf(doc, recipe.output, inputs, moves)),
+    ...draftShows(doc, draft),
   }
   // Each line is checked as one drawn by hand is (`connect`), on the canvas with the picture and the lines before it.
   let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, [NEW]: { id: NEW, type: IMAGE, position, params } } }
@@ -186,7 +231,8 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   }
   for (const { from, role } of inputs) draw(from, NEW, role)
   if (feeds) draw(NEW, feeds.node, feeds.role)
-  const id = await addPicture(position, params, lines)
+  const use = draft.moves !== undefined && takesOver(doc, recipe.output, inputs, draft.moves)
+  const id = await addPicture(position, params, lines, use)
   // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
   if (id && start) void started([id])
   return id
@@ -226,7 +272,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
   const at = besides(source, { w: source.w, h: source.h }, allRects(store))
   const recipe = { ...p.recipe, seed: null }
   const params: ImageParams = {
-    ...sameShot(p),
+    ...sameShot(p, recipe.prompt),
     recipe,
     results: [],
     current: 0,
@@ -261,6 +307,11 @@ const started = (ids: string[], options?: Parameters<typeof api.run>[1]): Promis
 export async function run(store: Store, ids: string[]): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
   if (runnable.length) await started(runnable)
+}
+
+/** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */
+export async function runAnew(id: string): Promise<void> {
+  await started([id], { anew: true })
 }
 
 /**
@@ -365,12 +416,12 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   const planned: { on: string; recipe: Recipe }[] = []
   const nodes = others.map((pick, i) => {
     const fitted = fitChange(recipe, pick, store.state.backend)
-    planned.push({ on: id, recipe: fitted })
+    planned.push({ on: id, recipe: runRecipe(doc, id, fitted) })
     const size = { w: p.size, h: (p.size * fitted.height) / fitted.width }
     const position = besides(source, size, taken)
     taken.push({ ...position, ...size })
     const params: ImageParams = {
-      ...sameShot(p),
+      ...sameShot(p, recipe.prompt),
       recipe: fitted,
       results: [],
       current: 0,
@@ -416,22 +467,25 @@ export async function createSweep(
   const node = doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe || !cells.length) return null
-  // A cell whose prompt the sweep left as the source's words keeps the source's own prompt and the text's line, joined
-  // as the source's are, so writing in the text changes it too; one whose prompt it changed holds the words as its own.
+  // A cell whose prompt the sweep left as the source's words keeps the source's own prompt, or its shot to follow, and
+  // the text's line, joined as the source's are, so writing in the text or the shot changes it too; one whose prompt it
+  // changed holds the words as its own.
   const text = promptSource(doc, id)
   const own = p.recipe.prompt
-  const keeps = (c: Cell) => !!text && c.recipe.prompt === composePrompt(own, text.text.text, text.mode)
+  const words = runRecipe(doc, id, p.recipe).prompt
+  const keeps = (c: Cell) => c.recipe.prompt === words
   // One cell size for the grid, as tall as the tallest picture, so its rows and columns line up whatever the shapes.
   const heightOf = (r: Recipe) => (p.size * r.height) / r.width
   const cellH = Math.max(...cells.map((c) => heightOf(c.recipe)))
   // Cells are pitched by all a card draws, its title, ports and control row, so none lands on its neighbour's.
   const footprint = pictureFootprint({ x: 0, y: 0, w: p.size, h: cellH })
   const placed = cells.map((c, i) => {
+    const recipe = keeps(c) ? { ...c.recipe, prompt: own } : c.recipe
     const params: ImageParams = {
-      ...sameShot(p),
+      ...sameShot(p, recipe.prompt),
       // A cell is told from the others by its values.
       name: c.name,
-      recipe: keeps(c) ? { ...c.recipe, prompt: own } : c.recipe,
+      recipe,
       results: [],
       current: 0,
       size: p.size,

@@ -2,7 +2,6 @@
 import type { Broadcast, Invocation, ProjectDocument } from '@picreation/core'
 import type {
   BackendCatalog,
-  CancellationStatus,
   Capability,
   ComponentId,
   ContributionData,
@@ -209,18 +208,56 @@ export interface RunLane {
 /** Making a picture from its recipe, or running its edit steps. */
 export type RunKind = 'generate' | 'steps'
 
-/** Only the account that sent the request sees this warning. Its id is local, never the provider's job token. */
-export interface Cancellation {
+/**
+ * A request that cost money, or may, and whose run is over: only the account that sent it sees it. `unknown`: whether the
+ * platform got it is not known. `lost`: the platform has it, and no run waits for it. `cancelling` and `stopped`: the
+ * person called it off, and the platform has yet to say that it is cancelled, or did not. `completed`: it was done all
+ * the same, and is on its card; `made`: the same of an edit step, which uses it as it runs again. `expired`: it was done
+ * and is paid for, and what it made cannot be had any more. `failed`: the platform says it made nothing.
+ */
+export interface OpenRequest {
   id: string
-  node: string
-  platform: string
+  /** What it was for: 生成, or its edit step's name. */
+  title: string
+  node?: string
+  /** What it makes of its card; absent for one that is over, and for one beside the runs. */
+  kind?: RunKind
+  /** Who sent it, for the owner of a project they may not open any more, who sees to it in their place. */
+  by?: string
+  /** Its card or its edit step was deleted, so what it makes has no place until an undo brings that back. */
+  homeless?: true
+  platform?: string
+  /** The platform's own page of what the account asked for. */
+  page?: string
   at: number
-  status: 'cancelling' | 'unsaved' | CancellationStatus
+  status: 'unknown' | 'lost' | 'cancelling' | 'stopped' | 'completed' | 'made' | 'expired' | 'failed'
+  cost?: Cost
+  /** Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it. */
+  unfetched?: true
+  /** The platform took it and does not know it any more, so whether it was done, and what it cost, cannot be learnt. */
+  missing?: true
+  /** `reconnect` can go on waiting for it: its card, or its edit step as it is now, takes what it makes. */
+  reconnects?: true
+  /** Its picture was changed since, and what it makes is of what the picture was made from as it was sent. */
+  outdated?: true
+  /** Its platform's plugin is not running, so nothing can ask the platform about it now. */
+  away?: true
+  /** `checkRequest` can ask the platform about it. */
   checkable?: true
+  /** What is known of it is not on disk (`saveRequests`). */
+  unsaved?: true
 }
 
-/** Categories safe to keep with a failed run. A plugin's own diagnostic codes stay in its process logs. */
+/** Where a request's end is known: only the person has yet to hear of it. */
+export const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed', 'made', 'expired', 'failed'])
+
+/**
+ * Categories safe to keep with a failed run. A plugin's own diagnostic codes stay in its process logs. `expired`: the
+ * platform made it, and charged for it, but no longer has the result, or gave it only with an answer that did not fit
+ * on the disk.
+ */
 export const RUN_FAILURE_CODES = [
+  'expired',
   'out_of_memory',
   'incompatible_tier',
   'cuda',
@@ -235,6 +272,19 @@ export const RUN_FAILURE_CODES = [
   'engine_error',
 ] as const
 export type RunFailureCode = (typeof RUN_FAILURE_CODES)[number]
+
+/** How far a generation came that made some of its pictures and not the others: `made` of the `of` it was to make. */
+export interface PartlyMade {
+  made: number
+  of: number
+}
+
+/**
+ * How many pictures running a card again makes that asks for `count`, after `run`: what that did not come to, while the
+ * card asks for as many as it did.
+ */
+export const leftOf = (run: RunState | undefined, count: number): number =>
+  run?.state === 'failed' && run.partial?.of === count ? count - run.partial.made : count
 
 /**
  * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
@@ -283,9 +333,11 @@ export type RunState =
    * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
    * such as on a picture with nothing to edit.
    * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
-   * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
-   * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry. `said`
-   * is what the engine itself said (plugin-api's `RunError.said`), which pages keep behind 「详情」.
+   * `interrupted` says the run ended without its answer, as one the app was closed on, rather than that it failed: pages
+   * show it apart from a failure, with `message` in the status form, and offer to make the picture again rather than to
+   * retry. `request` is the open request (`OpenRequest`) it ended on, by id, whose job may be waited for again instead.
+   * `partial` says what a generation made before it ended: run again, the card makes the rest (`leftOf`).
+   * `said` is what the engine itself said (plugin-api's `RunError.said`), which pages keep behind 「详情」.
    */
   | {
       node: string
@@ -298,6 +350,8 @@ export type RunState =
       step?: FailedStep
       lane?: RunLane
       interrupted?: true
+      request?: string
+      partial?: PartlyMade
     }
 
 /**
@@ -759,7 +813,7 @@ export interface Session {
   saved: SaveState
   backend: BackendInfo
   runs: RunState[]
-  cancellations?: Cancellation[]
+  openRequests?: OpenRequest[]
   /**
    * What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: on a
    * server, what the person the session is for spent so. No picture records it.
@@ -959,7 +1013,7 @@ export const EVENTS = {
   update: project<Update>('view'),
   save: project<SaveState>('view'),
   runs: project<RunState[]>('view'),
-  cancellations: person<Cancellation[]>('view'),
+  openRequests: person<OpenRequest[]>('view'),
   /**
    * What the open project's calls to language models and tools have cost, per currency, after another was recorded: on
    * a server, what the hearer spent so.

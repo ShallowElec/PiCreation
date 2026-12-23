@@ -326,6 +326,15 @@ export class Components {
     return s.ours
   }
 
+  /** What `found` gives as it is on the machine now, null when it would download first. */
+  async present(id: ComponentId): Promise<Found | null> {
+    this.#here()
+    const e = await this.#provided(id)
+    await (e.looked ?? this.#look(e))
+    const { ours, system, job } = e.status
+    return job ? null : (ours ?? system)
+  }
+
   /**
    * Downloads it (again, for an update); resolves when done, and rejects when it failed, which the state says too. One
    * called off resolves: it was removed, which whoever removed it knows, or its plugin is gone and it with it.

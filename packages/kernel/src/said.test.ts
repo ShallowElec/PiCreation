@@ -22,6 +22,11 @@ it.each([
   // What signs an address, with and without its server, as urllib3 names it.
   ['403 for https://cdn.example.com/a.safetensors?X-Amz-Signature=0f3c&e=1', '403 for https://cdn.example.com/a.safetensors?…'],
   ['见https://cdn.example.com/a?sig=0f3c，下载失败', '见https://cdn.example.com/a?…，下载失败'],
+  // A job's id is what its platform is asked about.
+  [
+    '504 for https://api.bfl.ai/v1/get_result?sig=0f3c&id=764cabcf-b745&e=1 at fal',
+    '504 for https://api.bfl.ai/v1/get_result?id=764cabcf-b745… at fal',
+  ],
   ['with url: /repos/a/b?X-Amz-Signature=0f3c&Key-Pair-Id=K1 (Caused by x)', 'with url: b?… (Caused by x)'],
   ['X-Amz-Credential=AKIA/eu&X-Amz-Expires=60', 'X-Amz-Credential=••••&X-Amz-Expires=••••'],
   // The login of an address.
@@ -66,7 +71,7 @@ it.each([
 })
 
 it('shows what is shown already as it is', () => {
-  const said = `GET https://ann:pw@a.example.com/b?c=1 from ann@gpu01: 401, token=abc, Authorization: Basic YTpi, ${homedir()}/x.png`
+  const said = `GET https://ann:pw@a.example.com/b?c=1&id=j1 from ann@gpu01: 401, token=abc, Authorization: Basic YTpi, ${homedir()}/x.png`
   const shown = shownSaid(said, [homedir()])
   expect(shown).not.toBe(said)
   expect(shownSaid(shown, [homedir()])).toBe(shown)

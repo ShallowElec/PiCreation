@@ -41,6 +41,7 @@ const MINUTE = 60_000
 
 let root = ''
 let printed: string[] = []
+let logged: string[] = []
 /** The free and total bytes of the disk the gateway sees. */
 let space = { free: 500e9, total: 1000e9 }
 /** While set, the gateway's next look at the disk says it has begun and waits for `held`. */
@@ -51,6 +52,7 @@ const running: Gateway[] = []
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-gateway-'))
   printed = []
+  logged = []
   ahead = 0
   space = { free: 500e9, total: 1000e9 }
   diskHeld = null
@@ -83,7 +85,7 @@ async function start({ newOwnerInvite = false, maxProjects = 8, pluginCatalog = 
       return space
     },
     print: (line) => printed.push(line),
-    log: () => undefined,
+    log: (line) => logged.push(line),
   })
   running.push(gateway)
   return gateway
@@ -109,12 +111,32 @@ const redeem = (link: string, code: string, headers: Record<string, string> = { 
     body: new URLSearchParams([...[...code].map((digit) => ['code', digit]), ['name', '书房的电脑']]),
   })
 
+/** Writes lock `file` as a version before the marks would for process `pid`, which nothing tells from a later one of it. */
+async function unmarkedLock(file: string, pid: number): Promise<void> {
+  const unlock = await takeLock(file)
+  const text = await readFile(file, 'utf8')
+  await unlock()
+  await writeFile(file, text.replace(/^\d+/, String(pid)).replace(/^(\d+) .*$/m, '$1'))
+}
+
 const accounts = async () => (JSON.parse(await readFile(join(root, 'accounts.json'), 'utf8')) as { accounts: unknown[] }).accounts
 
 describe('the gateway', () => {
   it('answers /hello without a device', async () => {
     const { url } = await start()
     expect(await (await fetch(new URL('hello', url))).json()).toMatchObject({ server: true, name: '测试服务器' })
+  })
+
+  it('names the lock to delete when another program may have the pid of the one before it', async () => {
+    const lock = join(root, '.lock')
+    await unmarkedLock(lock, process.ppid)
+    await expect(start()).rejects.toThrow(`（pid ${process.ppid}）可能正在使用 ${root}。确认没有别的服务器在运行后，删除 ${lock}`)
+  })
+
+  it('leaves a folder another computer may run a server on, as its disk may be shared, and names the lock to delete', async () => {
+    const lock = join(root, '.lock')
+    await writeFile(lock, '104\nstudio-id\n0 server\nstudio\n')
+    await expect(start()).rejects.toThrow(`「studio」上的 PiCreation 服务器可能正在使用 ${root}。确认没有别的服务器在运行后，删除 ${lock}`)
   })
 
   it('makes the owner and an invite on its first start, and neither when started again', async () => {
@@ -482,7 +504,7 @@ describe("the gateway's projects", () => {
   it('starts a kernel only once the one before it has let go of its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
-    const release = await takeLock(join(root, 'kernels', a, '.lock'), false)
+    const release = await takeLock(join(root, 'kernels', a, '.lock'))
     expect((await get(url, `/p/${a}/`, cookie, PAGE)).status).toBe(503)
     // A kernel started after it is up by now, so one started without waiting would have found the lock and failed.
     await opened(url, b, cookie)
@@ -677,6 +699,28 @@ describe("a server's people and their projects", () => {
     await rm(join(home, '作品'), { recursive: true })
     expect((await get(url, '/', cookie)).headers.get('location')).toMatch(/^\/p\/[0-9a-f]{16}\/$/)
     expect([await readdir(join(home, 'projects')), existsSync(join(home, '作品'))]).toEqual([['未命名项目'], false])
+  })
+
+  it('renames a project whose lock was left by a kernel in a container since made anew', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    await opened(url, ids[0]!, cookie)
+    const dir = await folderOf(ids[1]!)
+    await writeFile(join(dir, '.lock'), '1\nold-container\n0\nold-container\n')
+    expect(await ask(url, ids[0]!, cookie, { op: 'rename', account: await ownerId(), dir, name: '海报' })).toEqual({ value: null })
+    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ name: '海报' })
+  })
+
+  it('neither renames nor deletes a project a laptop may have open on a folder both share', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    const account = await ownerId()
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'create', account })
+    const dir = await folderOf((value as { navigate: string }).navigate.split('/')[2]!)
+    await writeFile(join(dir, '.lock'), '104\nlaptop-id\n0 kernel\n笔记本\n')
+    const refused = { error: { code: 'refused', message: '「笔记本」可能正在使用这个项目' } }
+    expect(await ask(url, ids[0]!, cookie, { op: 'rename', account, dir, name: '海报' })).toEqual(refused)
+    expect(await ask(url, ids[0]!, cookie, { op: 'removeEmpty', account, dir })).toEqual(refused)
+    expect(existsSync(join(dir, 'project.json'))).toBe(true)
   })
 
   it("refuses to open a folder outside the person's own", async () => {
@@ -1374,7 +1418,7 @@ describe('share links and the disk', () => {
     // The floor is 2 GiB, whatever the disk's size.
     space = { free: 2 * 2 ** 30 - 1, total: 1000e9 }
     const refused = await upload()
-    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'refused' }])
     expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({
       free: 2 * 2 ** 30 - 1,
       total: 1000e9,
@@ -1431,7 +1475,7 @@ describe('uploads in parts', () => {
     const id = 'c'.repeat(32)
     expect((await putPart(url, cookie, id, 0, 2, `${home}assets`, 'part0;')).status).toBe(204)
     const last = await putPart(url, cookie, id, 1, 2, `${home}assets`, 'part1;')
-    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'refused' }])
   })
 
   it.each([
@@ -1904,6 +1948,16 @@ describe('sharing a project', () => {
     expect(named.at(-1)?.args[1]).toEqual([c.id])
   })
 
+  it('tells a project’s kernel that a member who was deleted may not open it any more', async () => {
+    const { url, owner, project, ownerId, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [memberId] } })
+    await callGateway(url, owner, 'members.delete', memberId)
+    expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: expect.any(String) })
+    expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [] } })
+  })
+
   it('does not bring a deleted member back onto a project when the member whose archive held it is restored', async () => {
     const { url, owner, memberId } = await ownerAndMember()
     const c = await another(url, owner, '小蓝')
@@ -1912,6 +1966,47 @@ describe('sharing a project', () => {
     await callGateway(url, owner, 'members.delete', memberId)
     expect((await callGateway(url, owner, 'members.restore', c.id)).status).toBe(200)
     expect((await entries()).find((p) => p.id === c.project)?.members).toEqual([])
+  })
+
+  it('says that another process may have the folder of a kernel, and to the server’s owner alone which lock to delete', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    const lock = join(root, 'kernels', project, '.lock')
+    await unmarkedLock(lock, process.ppid)
+    const shown = async (as: string) => (await get(url, `/p/${project}/`, as, PAGE)).text()
+    const failed = await vi.waitFor(
+      async () => {
+        ahead += 40_000
+        const page = await shown(owner)
+        if (!page.includes('无法打开项目')) throw new Error('still waiting')
+        return page
+      },
+      { timeout: 4_000 },
+    )
+    const why = `另一个进程（pid ${process.ppid}）可能正在使用这个项目`
+    expect(failed).toContain(`${why}。确认它不是 PiCreation 后，删除 ${lock}`)
+    expect(logged.join('\n')).toContain(lock)
+    const theirs = await shown(cookie)
+    expect(theirs).toContain(why)
+    expect(theirs).not.toContain(root)
+  })
+
+  it('tells the server’s owner alone what a kernel that did not start says someone there can do about it', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    vi.stubEnv('FAKE_KERNEL_FAIL', '「笔记本」可能正在使用这个项目')
+    vi.stubEnv('FAKE_KERNEL_REMEDY', '删除 /srv/海边/.lock')
+    onTestFinished(() => void vi.unstubAllEnvs())
+    const shown = async (as: string) => (await get(url, `/p/${project}/`, as, PAGE)).text()
+    const failed = await vi.waitFor(async () => {
+      const page = await shown(owner)
+      if (!page.includes('无法打开项目')) throw new Error('still starting')
+      return page
+    }, 4_000)
+    expect(failed).toContain('「笔记本」可能正在使用这个项目。删除 /srv/海边/.lock')
+    const theirs = await shown(cookie)
+    expect(theirs).toContain('「笔记本」可能正在使用这个项目')
+    expect(theirs).not.toContain('/srv')
   })
 
   it('lets only the owner share a project, rename or trash it', async () => {
@@ -2106,7 +2201,7 @@ describe("a person's agent tokens", () => {
     const { url, cookie, desktop, own } = people
     const { token, info } = await agentOf(url, desktop)
     // The kernel waits for its folder's lock before it starts.
-    const release = await takeLock(join(root, 'kernels', own, '.lock'), false)
+    const release = await takeLock(join(root, 'kernels', own, '.lock'))
     const answer = mcp(url, own, { authorization: `Bearer ${token}` })
     await vi.waitFor(async () => expect(await (await get(url, `/p/${own}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' }))
     expect((await callGateway(url, people[by], call, of === 'token' ? info.id : people.memberId)).status).toBe(200)

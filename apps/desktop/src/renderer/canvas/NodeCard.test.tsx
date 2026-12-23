@@ -1,4 +1,4 @@
-import { thumbUrl, type EnvInfo, type PluginInfo, type RunState, type Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type EnvInfo, type OpenRequest, type PluginInfo, type RunState, type Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
@@ -12,6 +12,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
@@ -650,16 +651,20 @@ it('a check that fails while the engines start reads as that, and leaves the pic
   expect(actions.run).toHaveBeenCalledWith('n1')
 })
 
-it('tells a lost check apart from a refusal without printing the raw exception or disabling generation', async () => {
+it.each([
+  ['the kernel’s own words where it has some', '插件「云平台」已停用', '未能预检：插件「云平台」已停用'],
+  ['no raw exception', 'ECONNRESET /private/file', '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。'],
+])('tells a lost check apart from a refusal and leaves generation on, with %s', async (_, message, tip) => {
+  actions.run.mockClear()
   vi.useFakeTimers()
-  vi.spyOn(api, 'check').mockRejectedValue(new Error('ECONNRESET /private/file'))
+  vi.spyOn(api, 'check').mockRejectedValue(new Error(message))
   const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔' } }))))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   expect(page.text()).toContain('未能预检')
   expect(page.text()).not.toContain('无法生成')
-  expect(run?.['data-tip']).toBe('未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。')
+  expect(run?.['data-tip']).toBe(tip)
   await page.fire('click', 'card2d-run')
   expect(actions.run).toHaveBeenCalledWith('n1')
 })
@@ -675,6 +680,57 @@ it.each<[string, string, { warned: boolean; tip: string }]>([
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   expect({ warned: page.text().includes('无法生成'), tip: String(run?.['data-tip']).split('，')[0]?.trim() }).toEqual(said)
+})
+
+it.each<[string, Partial<OpenRequest>, string, string[]]>([
+  [
+    'lost waits for that again, whatever keeps it from running now',
+    { status: 'lost', reconnects: true },
+    '重新连接：继续等待已提交的任务，不会再次计费 ',
+    ['r1'],
+  ],
+  [
+    'lost says that it makes what the picture asked for then, once that changed',
+    { status: 'lost', reconnects: true, outdated: true },
+    '重新连接：继续等待已提交的任务，不会再次计费，结果按提交时的提示词生成 ',
+    ['r1'],
+  ],
+  ['may never have got orders another, once it can run', { status: 'unknown' }, '', []],
+])('the run button of a picture whose last run ended on a job its platform %s', async (_, request, tip, waited) => {
+  actions.run.mockClear()
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+  reconnect.mockClear()
+  const ended: RunState = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', interrupted: true, request: 'r1' }
+  const store = storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), [ended])
+  store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'lost', ...request }] })
+  const page = mount(soloCard(store))
+  await page.settle()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  await page.fire('click', 'card2d-run')
+  expect(page.text()).toContain(waited.length ? '重新连接' : '重新生成')
+  expect(run?.['data-tip']).toContain(tip)
+  expect({ waited: reconnect.mock.calls.flat(), ran: actions.run.mock.calls }).toEqual({ waited, ran: [] })
+})
+
+it('the run button of a picture whose last run made three of its four makes the one left, at the price of one', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
+  const message = '已生成 3 张，第 4 张未生成'
+  const ended: RunState = { node: 'n1', state: 'failed', kind: 'generate', message, interrupted: true, partial: { made: 3, of: 4 } }
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔', count: 4 } }), [ended])))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect(run?.['data-tip']).toMatch(/^重试：只生成剩余的 1 张/)
+  expect(page.text()).toContain('¥0.10')
+})
+
+it('the run button of a picture whose platform charged for a result it no longer has makes it anew, and says that costs again', async () => {
+  const message = '任务已完成并计费，但结果已过期，无法取回'
+  const page = mount(soloCard(storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'generate', code: 'expired', message }])))
+  await page.settle()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect(run?.['data-tip']).toMatch(/^重新生成：提交新的任务，会再次计费/)
 })
 
 it.each<[string, RunState[], boolean]>([
@@ -983,6 +1039,21 @@ it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>(
   await page.click('重试')
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
 })
+
+it.each<'generate' | 'steps'>(['generate', 'steps'])(
+  'a failed card with an earlier job lost offers to wait for that in place of 重试, before its fixes: %s',
+  async (kind) => {
+    const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
+    reconnect.mockClear()
+    const store = storeWith(picture(), [{ node: 'n1', state: 'failed', kind, message: '显存不足', fixes: [{ label: '降低尺寸' }] }])
+    store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'n1', kind, at: 1, status: 'lost', reconnects: true }] })
+    const page = mount(card(store))
+    await page.settle()
+    expect(page.said().filter((b) => ['重试', '重新连接', '降低尺寸'].includes(b))).toEqual(['重新连接', '降低尺寸'])
+    await page.click('重新连接')
+    expect(reconnect.mock.calls).toEqual([['r1']])
+  },
+)
 
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParams>, 'generate' | 'steps', number]>([
   ['the one selected whose generation failed, on its run button only', { selected: true, solo: true }, {}, 'generate', 1],
@@ -2129,6 +2200,31 @@ it('a refused edit leaves the next run’s full prompt at the saved wording', as
   expect(page.text()).toContain('江上的渡轮，阴天')
   await page.fire('focusout', 'card2d-field')
   expect(page.text()).toContain('海边的灯塔，阴天')
+})
+
+it('a card of a shot says what the shot does, until it is written in, and again once 恢复为分镜文字 or an empty field takes that back', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  const field = '描述你想要的画面，回车生成'
+  const saying = (prompt: string) => {
+    const store = storeWith()
+    const n2 = { ...picture({ shotId: 's1', recipe: { ...recipe, prompt } }), id: 'n2' }
+    store.set({ doc: { nodes: { n2, ...storyOf('s1', '船靠岸') }, edges: {} } })
+    return mount(soloCard(store, { id: 'n2' }))
+  }
+  const follows = saying('')
+  expect([follows.text().includes('船靠岸'), follows.said().includes('恢复为分镜文字')]).toEqual([true, false])
+  await follows.type(field, '')
+  await follows.fire('focusout', 'card2d-field')
+  expect([follows.valueOf(field), execute.mock.calls]).toEqual(['船靠岸', []])
+  await follows.type(field, '雾中的码头')
+  await follows.fire('focusout', 'card2d-field')
+  const own = saying('雾中的码头')
+  await own.click('恢复为分镜文字')
+  expect(execute.mock.calls.map(([{ args }]) => args)).toEqual([
+    { id: 'n2', recipe: { prompt: '雾中的码头' } },
+    { id: 'n2', recipe: { prompt: '' } },
+  ])
 })
 
 it('copying a long prompt includes the original lines and the entire snippet', async () => {

@@ -2355,49 +2355,31 @@ describe('each person’s keys and choices', () => {
     expect([a.ok, b.ok]).toEqual([true, false])
   })
 
-  it('never hands a saved cloud job to a replacement provider for the same model', async () => {
+  it('never hands a job sent to a platform to a replacement of its plugin for the same model', async () => {
     const { backends, sent } = server({ a: 'sk-a' }, [M])
-    const from = { index: 0, state: { id: 'already-paid' }, provider: { backend: 'cloud', plugin: 'previous' } }
-    await expect(backends.runner(files).generate({ ...job([]), account: 'a' }, { ...hooks(), from })).rejects.toThrow('原平台')
+    const from = { index: 0, sent: { to: { backend: 'cloud', plugin: 'previous', platform: '云端' } } }
+    await expect(backends.runner(files).generate({ ...job([]), account: 'a' }, { ...hooks(), from })).rejects.toThrow(
+      '「云端」插件没有在运行',
+    )
     expect(sent).toEqual([])
   })
 
-  it('queries a cloud cancellation only through its owner plugin and the requesting account’s key', async () => {
-    const queryCancellation = vi.fn(async () => 'cancelled' as const)
-    const backends = new Backends(
-      (_plugin, account) => ({ fields: [], values: { apiKey: account === 'a' ? 'sk-a' : 'sk-b' } }),
-      () => undefined,
-      requests,
-    )
-    backends.attach(
-      [
-        { id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' },
-        { id: 'local', name: '本机', plugin: 'l', version: '1.0.0' },
-      ],
-      { queryCancellation } as unknown as BackendCalls,
-    )
+  it.each<[string, { plugin: string; key?: string }, string, unknown[][]]>([
+    [
+      'asks the platform’s own plugin where a job stands, with the key of whose it is',
+      { plugin: 'c', key: 'sk-a' },
+      'completed',
+      [['cloud', { id: 'r1' }, { apiKey: 'sk-a' }]],
+    ],
+    ['asks no replacement of the plugin a job was sent by', { plugin: 'other', key: 'sk-a' }, 'unknown', []],
+    ['asks nothing without a key', { plugin: 'c' }, 'unknown', []],
+  ])('%s', async (_, { plugin, key }, status, asked) => {
+    const query = vi.fn(async () => 'completed' as const)
+    const { backends } = server(key ? { a: key } : {}, [M])
+    backends.attach([{ id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' }], { query } as unknown as BackendCalls)
     backends.catalog('cloud', offering(true, [M]))
-    backends.catalog('local', offering(false, [M]))
-    const reference = { operation: 'generate', id: 'remote-task' }
-    await expect(backends.queryCancellation('cloud', 'c', reference, 'a')).resolves.toBe('cancelled')
-    await expect(backends.queryCancellation('cloud', 'other', reference, 'a')).resolves.toBe('unknown')
-    await expect(backends.queryCancellation('local', 'l', reference, 'a')).resolves.toBe('unknown')
-    expect(queryCancellation).toHaveBeenCalledTimes(1)
-    expect(queryCancellation).toHaveBeenCalledWith('cloud', reference, { apiKey: 'sk-a' })
-  })
-
-  it('does not query cancellation when the platform has no query capability or key', async () => {
-    const withoutCapability = server({ a: 'sk-a' }, [M]).backends
-    await expect(withoutCapability.queryCancellation('cloud', 'c', { operation: 'generate', id: 'remote-task' }, 'a')).resolves.toBe(
-      'unknown',
-    )
-
-    const queryCancellation = vi.fn(async () => 'completed' as const)
-    const { backends } = server({}, [M])
-    backends.attach([{ id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' }], { queryCancellation } as unknown as BackendCalls)
-    backends.catalog('cloud', offering(true, [M]))
-    await expect(backends.queryCancellation('cloud', 'c', { operation: 'generate', id: 'remote-task' }, 'a')).resolves.toBe('unknown')
-    expect(queryCancellation).not.toHaveBeenCalled()
+    expect(await backends.query({ backend: 'cloud', plugin, platform: '云端' }, { id: 'r1' }, 'a')).toBe(status)
+    expect(query.mock.calls).toEqual(asked)
   })
 
   it.each([

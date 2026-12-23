@@ -11,14 +11,13 @@ import type {
   BackendCatalog,
   CancelSignal,
   Capability,
-  CancellationStatus,
   CheckResult,
   Cost,
   Credentials,
   GenerateRequest,
   JobContext,
-  JobReference,
   JobState,
+  JobStatus,
   Json,
   Made,
   Output,
@@ -31,8 +30,9 @@ import {
   type ProviderDefinition,
   type ProviderModel,
   type ProviderOperation,
+  type ProviderPoll,
 } from './definition.ts'
-import { ANSWER_MS, answered, build, known, MESSAGES, said, send, type Transport } from './http.ts'
+import { ANSWER_MS, answered, build, CallFailed, known, MESSAGES, redact, said, send, type Paid, type Transport } from './http.ts'
 import { extension, pictureSize, sniff } from './media.ts'
 import { decodePng, encodePng } from './png.ts'
 import { first, select, type Lazy } from './template.ts'
@@ -172,38 +172,45 @@ const defaultWait = (ms: number, signal: CancelSignal) =>
     signal.addEventListener('abort', abort, { once: true })
   })
 
-/** How long a cancel may take at the provider once the user has called a run off; the run ends either way. */
+/**
+ * How long a run called off still goes on at the platform: to let a request half sent end, cancel the job, and learn
+ * whether that stopped it. As long as the app waits for a cancelled cloud run.
+ */
 const CANCEL_MS = 15_000
+/** The waits between two looks at a job being cancelled, in seconds: a platform takes a moment to stop one. */
+const CONFIRM_EVERY = [1, 2, 4]
 
-const OPAQUE_OPERATION = /^[\w.-]{1,100}$/
-const OPAQUE_ID = /^[\w-][\w.-]{0,255}$/
+/** The longest wait between two tries to reach a platform that does not answer, in seconds. */
+const LONGEST_PAUSE = 30
+/** How long a platform may go without one answer before a run stops waiting for its job; the app keeps the job. */
+const SILENT_MS = 10 * 60_000
+/**
+ * How long a platform is asked again about a job it took and says it does not have: a new job, or its result, may not be
+ * known to every server of a platform at once, and a request believed gone too soon is forgotten or paid for twice.
+ */
+const MISSING_MS = 30_000
 
-/** A status endpoint that can be reconstructed from just the saved operation and opaque provider id. */
-function referenceFor(operation: string, op: ProviderOperation, job: Record<string, Json>): JobReference | undefined {
-  const id = job['id']
-  const poll = op.poll
-  const call = poll?.call
-  if (
-    typeof id !== 'string' ||
-    !OPAQUE_OPERATION.test(operation) ||
-    !OPAQUE_ID.test(id) ||
-    !call ||
-    (call.method ?? 'GET') !== 'GET' ||
-    call.json !== undefined ||
-    call.multipart !== undefined ||
-    call.query !== undefined ||
-    call.headers !== undefined ||
-    !call.url.startsWith('/') ||
-    call.url.startsWith('//') ||
-    call.url.includes('\\') ||
-    call.url.replace('{{job.id}}', '').includes('{{') ||
-    call.url.includes('://') ||
-    call.url.includes('?') ||
-    call.url.includes('#') ||
-    call.url.split('{{job.id}}').length !== 2
-  )
-    return undefined
-  return { operation, id }
+/** The file a finished job answered with is not at its address any more: such addresses hold for a while only. */
+class FileGone extends Error {}
+
+/** Aborts CANCEL_MS after `signal` does. */
+function graceAfter(signal: CancelSignal): AbortSignal {
+  const over = new AbortController()
+  const start = () => void setTimeout(() => over.abort(signal.reason), CANCEL_MS).unref()
+  if (signal.aborted) start()
+  else signal.addEventListener('abort', start, { once: true })
+  return over.signal
+}
+
+/** A submitted job while its run follows it. */
+interface Following {
+  name: string
+  op: ProviderOperation
+  poll: ProviderPoll
+  vars: Record<string, unknown>
+  job: JobContext
+  /** Aborts CANCEL_MS after the run is called off (`graceAfter`). */
+  grace: AbortSignal
 }
 
 /**
@@ -220,6 +227,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     ready: true,
     cloud: true,
     ...(def.note ? { note: def.note } : {}),
+    ...(def.jobsUrl ? { jobsUrl: def.jobsUrl } : {}),
     models: def.models.map((m) => ({
       id: m.id,
       name: m.name,
@@ -293,19 +301,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     operation: string,
     c: ProviderCall,
     variables: Record<string, unknown>,
-    job: Pick<JobContext, 'signal' | 'progress' | 'sending'>,
-    answerMs?: number,
-    sending = false,
-  ) {
-    const request = await build(def, c, variables)
-    if (sending) {
-      if (job.signal.aborted) throw job.signal.reason
-      job.sending?.()
-    }
-    const answer = await send(def, net, request, job.signal, {
-      progress: job.progress,
-      ...(answerMs === undefined ? {} : { answerMs }),
-    })
+    signal: CancelSignal,
+    options?: Parameters<typeof send>[4],
+  ): Promise<Json> {
+    const answer = await send(def, net, await build(def, c, variables), signal, options)
     return hooks.response ? hooks.response(operation, answer) : answer
   }
 
@@ -372,66 +371,160 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     return hooks.variables ? hooks.variables(vars, r) : vars
   }
 
-  /** Polls a submitted job until it ends and answers what holds its outputs; cancels it at the provider when called off. */
-  async function follow(name: string, op: ProviderOperation, vars: Record<string, unknown>, job: JobContext): Promise<Json> {
-    const poll = op.poll
-    if (!poll) throw new Error(`operation ${name} keeps a job but does not say how to poll it`)
+  /**
+   * Answers what `ask` does, asked again while the platform cannot be reached or has trouble of its own, as a job goes on
+   * there meanwhile; the last failure is thrown once SILENT_MS went by without one answer. That time is the waits asked
+   * for and what each try took, at most its limit, so hours the computer slept are not counted as silence. A platform
+   * that says it has no such job is asked again for MISSING_MS.
+   */
+  async function persist<T>(job: JobContext, signal: CancelSignal, ask: () => Promise<T>): Promise<T> {
+    let silent = 0
+    let missing = 0
+    for (let pause = 2; ; pause = Math.min(LONGEST_PAUSE, pause * 2)) {
+      const asked = performance.now()
+      try {
+        return await ask()
+      } catch (error) {
+        if (unknownJob(error) && missing < MISSING_MS) missing += pause * 1000
+        else {
+          if (!(error instanceof CallFailed) || !error.passing) throw error
+          silent += Math.min(performance.now() - asked, ANSWER_MS) + pause * 1000
+          if (silent > SILENT_MS) throw new CallFailed(MESSAGES.unreachable, { cause: error })
+          job.progress({ phase: '连接中断，正在重连' })
+        }
+        await net.wait(pause * 1000, signal)
+      }
+    }
+  }
+
+  /** Where a job stands by its poll's `answer`, and why it failed, when it did. */
+  function standing(poll: ProviderPoll, answer: Json): { status: Exclude<JobStatus, 'unknown'>; reason?: string } {
+    const status = first(answer, poll.status)
+    if (among(poll.refused, status)) return { status: 'failed', reason: MESSAGES.refused }
+    const error = poll.error === undefined ? undefined : first(answer, poll.error)
+    if (error !== undefined || among(poll.failed, status)) {
+      const { codes, message } = said(def, answer)
+      // `said` keeps the provider's explanation and hides the credentials and signed links it may echo, as `redact` does.
+      const detail = message || (typeof error === 'string' && redact(error)) || (typeof status === 'string' ? status : '平台未说明原因')
+      return { status: 'failed', reason: known(def, codes) ?? `平台任务失败：${detail}` }
+    }
+    return { status: among(poll.done, status) ? 'completed' : 'running' }
+  }
+
+  /** Whether `error`, of asking after a job, says that the platform has no such job, or none any more. */
+  const unknownJob = (error: unknown) => error instanceof CallFailed && (error.status === 404 || error.status === 410)
+
+  /** What the platform answers of a job. One it does not know is a failure, whichever way it says so. */
+  async function look(
+    { name, poll, vars }: Pick<Following, 'name' | 'poll' | 'vars'>,
+    signal: CancelSignal,
+    job?: JobContext,
+  ): Promise<Json> {
+    const answer = await call(name, poll.call, vars, signal, job)
+    if (among(poll.unknown, first(answer, poll.status))) throw new CallFailed(MESSAGES.missing, { status: 404 })
+    return answer
+  }
+
+  /** A run's end that `code` names for the app (`RunError`). */
+  const ending = (code: 'expired' | 'missing', cause: unknown) => Object.assign(new CallFailed(MESSAGES[code], { cause }), { code })
+
+  /** Follows a submitted job until it ends and answers what holds its outputs; cancels it at the platform when called off. */
+  async function follow(f: Following): Promise<Json> {
+    const { poll, job } = f
     let interval = poll.every
     try {
       for (;;) {
         await net.wait(interval * 1000, job.signal)
-        const answer = await call(name, poll.call, vars, job)
-        const status = first(answer, poll.status)
-        const error = poll.error === undefined ? undefined : first(answer, poll.error)
-        if (among(poll.refused, status)) throw new Error(MESSAGES.refused)
-        if (error !== undefined || among(poll.failed, status)) {
-          const { codes, message } = said(def, answer)
-          // `said` preserves the useful provider explanation while removing credentials and signed links. Do not use
-          // poll.error directly: definitions may point it at an object, or at text the platform reflected from us.
-          const detail = message || '平台未说明具体原因'
-          throw new Error(known(def, codes) ?? `平台任务失败：${detail}`)
+        const answer = await persist(job, job.signal, () => look(f, job.signal, job))
+        const { status, reason } = standing(poll, answer)
+        if (status === 'failed') {
+          job.ended?.()
+          throw new Error(reason)
         }
-        if (among(poll.done, status)) return op.result ? await call(name, op.result, vars, job) : answer
-        job.progress({ phase: among(poll.queued, status) ? '排队中' : '生成中' })
+        if (status === 'completed') return await resultOf(f, answer, job.signal)
+        job.progress({ phase: among(poll.queued, first(answer, poll.status)) ? '排队中' : '生成中' })
         interval = Math.min(poll.max, interval * 1.5)
       }
     } catch (error) {
-      if (!job.signal.aborted || !op.cancel) throw error
-      // One deadline covers both calls. A successful DELETE/POST means only that the platform accepted it; the app may
-      // mark the run cancelled only after this operation's poll endpoint reports its explicit terminal state.
-      const deadline = AbortSignal.timeout(CANCEL_MS)
-      const cancel = await build(def, op.cancel, vars)
-      const cancelled = await answered(net, cancel.url, cancel.init, deadline).then(
-        (response) => response.ok,
-        () => false,
-      )
-      if (!cancelled) throw new Error('已取消，但平台上的任务可能仍在计费', { cause: error })
-      if (job.cancelled && among(poll.failed, 'cancelled')) {
-        const request = await build(def, poll.call, vars)
-        const terminal = await answered(net, request.url, request.init, deadline)
-          .then(async (response) => {
-            if (!response.ok) return false
-            try {
-              return first(JSON.parse(await response.text()) as Json, poll.status) === 'cancelled'
-            } catch {
-              return false
-            }
-          })
-          .catch(() => false)
-        if (terminal) job.cancelled()
-      }
+      // The app resumes a job it only stops watching (`JobContext.signal`), so that one runs on.
+      if (job.signal.aborted && (job.signal.reason as Error | undefined)?.name !== 'Unwatched') return callOff(f)
+      // It took the job, so what became of that, and what it cost, is only not known any more.
+      if (unknownJob(error)) throw ending('missing', error)
+      if (error instanceof Error && error.message === MESSAGES.refused) job.ended?.()
       throw error
     }
   }
 
+  /** What holds the outputs of a job that is done, whose poll answered `answer`. */
+  async function resultOf({ name, op, vars, job }: Following, answer: Json, signal: CancelSignal): Promise<Json> {
+    const { result } = op
+    if (!result) return answer
+    try {
+      return await persist(job, signal, () => call(name, result, vars, signal, job))
+    } catch (error) {
+      // It was done, and is paid for: a platform keeps what it made for a while only.
+      if (unknownJob(error)) throw ending('expired', error)
+      // A platform may tell only here that the job failed. A refused key says nothing of the job.
+      if (error instanceof CallFailed && !error.passing && error.message !== MESSAGES.auth) job.ended?.()
+      throw error
+    }
+  }
+
+  /** As `resultOf`, asking the platform again about a job it said was done, for a file's new address. */
+  async function resultAgain(f: Following, signal: CancelSignal): Promise<Json> {
+    const answer = await persist(f.job, signal, () => look(f, signal, f.job)).catch((error: unknown) => {
+      throw unknownJob(error) ? ending('expired', error) : error
+    })
+    if (standing(f.poll, answer).status !== 'completed') throw ending('expired', undefined)
+    return resultOf(f, answer, signal)
+  }
+
+  /**
+   * Calls a job off at the platform, within `grace`, and answers what it holds when it was done all the same. It is asked
+   * where the job stands first, and again after the cancel, as a platform that takes a cancel may still finish the job:
+   * the app hears `ended` only once the job is said to make nothing. What cannot be learnt in time stays open there.
+   */
+  async function callOff(f: Following): Promise<Json> {
+    const { name, op, poll, vars, job, grace } = f
+    let asked = false
+    for (const wait of [0, ...CONFIRM_EVERY]) {
+      if (wait) await net.wait(wait * 1000, grace)
+      let status: JobStatus = 'unknown'
+      try {
+        const answer = await look(f, grace)
+        status = standing(poll, answer).status
+        if (status === 'completed') return await resultOf(f, answer, grace)
+      } catch (error) {
+        if (grace.aborted || status === 'completed') throw error
+      }
+      if (status === 'failed') {
+        job.ended?.()
+        break
+      }
+      if (!op.cancel) break
+      if (status === 'running' && !asked) {
+        asked = true
+        // Refused or lost, the next look says what became of the job.
+        await call(name, op.cancel, vars, grace).catch(() => undefined)
+      }
+    }
+    throw job.signal.reason
+  }
+
+  /** The file at `request`'s address. */
+  async function download(request: { url: URL; init: RequestInit }, signal: CancelSignal): Promise<Uint8Array> {
+    const response = await answered(net, request.url, request.init, signal)
+    if ([403, 404, 410].includes(response.status)) throw new FileGone()
+    if (!response.ok) throw new CallFailed(`下载结果失败，稍后重试（状态码 ${response.status}）`, { status: response.status })
+    const bytes = await response.arrayBuffer().catch((error: unknown) => {
+      if (signal.aborted) throw signal.reason
+      throw new CallFailed(MESSAGES.unreachable, { cause: error })
+    })
+    return new Uint8Array(bytes)
+  }
+
   /** Saves the files an answer holds into the request's folder. */
-  async function save(
-    op: ProviderOperation,
-    answer: Json,
-    r: GenerateRequest,
-    credentials: Credentials,
-    signal: CancelSignal,
-  ): Promise<Output[]> {
+  async function saved(op: ProviderOperation, answer: Json, r: GenerateRequest, job: JobContext, signal: CancelSignal): Promise<Output[]> {
     const spec = op.outputs
     const outputs: Output[] = []
     let invalid = false
@@ -455,11 +548,9 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         bytes = result
       } else if (typeof url === 'string') {
         const request = spec.auth
-          ? await build(def, { url, method: 'GET' }, { credentials })
+          ? await build(def, { url, method: 'GET' }, { credentials: job.credentials })
           : { url: new URL(url), init: { method: 'GET' } }
-        const response = await answered(net, request.url, request.init, signal)
-        if (!response.ok) throw new Error(`下载结果失败，稍后重试（状态码 ${response.status}）`)
-        bytes = new Uint8Array(await response.arrayBuffer())
+        bytes = await persist(job, signal, () => download(request, signal))
         if (!bytes.length) {
           invalid = true
           continue
@@ -482,32 +573,50 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       else outputs.push({ kind: 'image', file, mime, ...size })
     }
     if (outputs.length) return outputs
+    // A job's result can be fetched again; one that came with the answer to its request cannot.
+    if (!invalid || !op.job) job.ended?.()
     if (invalid) throw new Error('平台返回的结果文件无效，请重试')
     const refused = spec.refusal?.some(({ path, values }) => select(answer, path).some((v) => !values || among(values, v)))
     throw new Error(refused ? MESSAGES.refused : '平台没有返回结果')
   }
 
   async function run(r: GenerateRequest, job: JobContext, state?: JobState): Promise<Made> {
-    const routed = route(r)
-    if (typeof routed === 'string') throw new Error(routed)
-    const { model, params } = routed
     const resumed = state === undefined ? undefined : kept(state)
-    const name = resumed?.operation ?? routed.operation
+    const routed = resumed ? undefined : route(r)
+    if (typeof routed === 'string') throw new Error(routed)
+    // A job sent before is only fetched, also when an update of the definition took its model away or changed its limits.
+    const model = def.models.find((m) => m.id === r.model)
+    const params = { ...model?.params, ...model?.uses[needs(r)]?.params }
+    const name = resumed?.operation ?? routed?.operation ?? ''
     const op = def.operations[name]
     if (!op) throw new Error(`这个任务的操作 ${name} 已不存在，无法继续`)
     if (resumed && (!op.job || !op.poll)) throw new Error('平台已不支持恢复此任务。请先到平台查看原任务，避免重复计费。')
     let found = resumed?.job ?? {}
     const vars = variables(r, params, job, found)
+    const grace = graceAfter(job.signal)
+    const paid: Paid = {
+      sending: async () => {
+        if (job.signal.aborted) throw job.signal.reason
+        await job.sending?.(model && estimate(model, r))
+      },
+      ended: () => job.ended?.(),
+      once: !op.job,
+      signal: job.signal,
+    }
+    // A request half sent when the run is called off is let end, so what became of it is known.
+    const submit = (answerMs: number) => call(name, op.submit, vars, grace, { progress: job.progress, answerMs, paid })
     let answer: Json
+    let following: Following | undefined
     if (!op.job) {
       job.progress({ phase: '生成中' })
       // One request makes the picture and answers only once it is made, so it may take longer than an answer usually
       // does: a slow model's own time, with room to spare.
-      answer = await call(name, op.submit, vars, job, Math.max(ANSWER_MS, (model.seconds ?? 0) * 3000), true)
+      answer = await submit(Math.max(ANSWER_MS, (model?.seconds ?? 0) * 3000))
     } else {
+      if (!op.poll) throw new Error(`operation ${name} keeps a job but does not say how to poll it`)
       if (!resumed) {
         job.progress({ phase: '提交中' })
-        const submitted = await call(name, op.submit, vars, job, undefined, true)
+        const submitted = await submit(ANSWER_MS)
         found = Object.fromEntries(
           Object.entries(op.job).flatMap(([key, path]) => {
             const value = first(submitted, path)
@@ -515,46 +624,45 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           }),
         )
         vars['job'] = found
-        const state = { operation: name, job: found }
-        job.submitted(state, referenceFor(name, op, found))
+        job.submitted({ operation: name, job: found })
       }
-      answer = await follow(name, op, vars, job)
+      following = { name, op, poll: op.poll, vars, job, grace }
+      answer = await follow(following)
     }
     job.progress({ phase: '下载结果' })
-    const outputs = await save(op, answer, r, job.credentials, job.signal)
+    const save = () => saved(op, answer, r, job, grace)
+    // A job done a while ago, as while the app was closed, may still give its files at new addresses. It is paid for.
+    const expired = (error: unknown) => {
+      throw error instanceof FileGone ? ending('expired', error) : error
+    }
+    const outputs = await save().catch(async (error: unknown) => {
+      if (!(error instanceof FileGone) || !following) return expired(error)
+      answer = await resultAgain(following, grace)
+      return save().catch(expired)
+    })
     const where = { response: answer, job: found }
     const seed = op.seed ? Number(first(where, op.seed)) : NaN
     // The actual cost where the answer says it, else the estimate: some providers send it only now and then.
-    const values = (model.cost ?? op.cost ?? []).map((t) => ({ value: first(where, t.path), rate: t.rate }))
+    const values = (model?.cost ?? op.cost ?? []).map((t) => ({ value: first(where, t.path), rate: t.rate }))
     const cost: Cost | undefined = values.some((v) => v.value !== undefined)
       ? {
           amount: Math.round(values.reduce((sum, v) => sum + Number(v.value ?? 0) * v.rate, 0) * 1e6) / 1e6,
           currency: def.currency,
         }
-      : estimate(model, r)
+      : model && estimate(model, r)
     return { outputs, ...(Number.isFinite(seed) ? { seed } : {}), ...(cost ? { cost } : {}) }
   }
 
-  const queryable = Object.entries(def.operations).some(([operation, op]) => referenceFor(operation, op, { id: 'x' }) !== undefined)
-  const queryCancellation = async (reference: JobReference, credentials: Credentials): Promise<CancellationStatus> => {
-    if (!OPAQUE_OPERATION.test(reference.operation) || !OPAQUE_ID.test(reference.id)) return 'unknown'
-    const op = def.operations[reference.operation]
-    if (!op || !referenceFor(reference.operation, op, { id: reference.id })) return 'unknown'
-    const poll = op.poll
+  async function query(state: JobState, credentials: Credentials): Promise<JobStatus> {
+    const { operation, job } = kept(state)
+    const poll = def.operations[operation]?.poll
     if (!poll) return 'unknown'
     try {
-      const request = await build(def, poll.call, { credentials, job: { id: reference.id } })
-      const response = await answered(net, request.url, request.init, new AbortController().signal)
-      if (!response.ok) return 'unknown'
-      const answer = JSON.parse(await response.text()) as Json
-      const status = first(answer, poll.status)
-      if (status === 'cancelled' && among(poll.failed, status)) return 'cancelled'
-      if (among(poll.done, status)) return 'completed'
-      if (among(poll.failed, status)) return 'failed'
-    } catch {
-      // A cancellation lookup is advisory. Its network and parsing failures must not become a new run diagnostic.
+      return standing(poll, await look({ name: operation, poll, vars: { credentials, job } }, new AbortController().signal)).status
+    } catch (error) {
+      if (unknownJob(error)) return 'unknown'
+      throw error
     }
-    return 'unknown'
   }
 
   const backend: Backend = {
@@ -570,7 +678,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     },
     generate: (r, job) => run(r, job),
     resume: (r, state, job) => run(r, job, state),
-    ...(queryable ? { queryCancellation } : {}),
+    ...(Object.values(def.operations).some((op) => op.poll) ? { query } : {}),
   }
   const signedIn = async (c: ProviderCall, credentials: Credentials) =>
     send(def, net, await build(def, c, { credentials }), new AbortController().signal, { aboutKey: true })

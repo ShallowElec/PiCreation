@@ -475,6 +475,21 @@ it('a clip in its focus view plays on as one of its edit steps is chosen, and st
   expect({ withStep, withOlder: pause.mock.calls.length }).toEqual({ withStep: 0, withOlder: 1 })
 })
 
+it('a picture in its focus view whose edit step lost its job waits for that job, and runs no step', async () => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const calls: string[] = []
+  vi.spyOn(api, 'reconnect').mockImplementation(async (id) => void calls.push(`reconnect ${id}`))
+  vi.spyOn(api, 'runSteps').mockImplementation(async (id) => void calls.push(`run ${id}`))
+  const page = scene(docOf(1, 0, ['s1']), {
+    runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '连接中断', interrupted: true, request: 'r1' }],
+    openRequests: [{ id: 'r1', title: '裁剪', node: 'p', kind: 'steps', at: 1, status: 'lost', reconnects: true }],
+    backend: { models: [], backends: [], runsOn: {} },
+  } as unknown as Partial<Session>)
+  await page.settle()
+  await page.click('重新连接')
+  expect(calls).toEqual(['reconnect r1'])
+})
+
 /** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed on a blocker its check still has. */
 async function failedOnCrop(actions?: CardActions) {
   vi.useFakeTimers()

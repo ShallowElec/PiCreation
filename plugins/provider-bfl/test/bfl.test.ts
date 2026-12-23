@@ -122,6 +122,13 @@ describe('Black Forest Labs', () => {
     await expect(runOn(backend, { model: 'flux-pro-1.1' })).rejects.toThrow(message)
   })
 
+  it('does not take a job Black Forest Labs no longer finds to have cost nothing', async () => {
+    const backend = await bfl({ ...job('flux-pro-1.1'), [poll]: { json: { id: submit.id, status: 'Task not found', result: null } } })
+    const heard: string[] = []
+    await expect(runOn(backend, { model: 'flux-pro-1.1' }, { heard })).rejects.toMatchObject({ code: 'missing' })
+    expect(heard).toEqual(['sending', 'submitted'])
+  })
+
   it('tells the balance in dollars from the credits left', async () => {
     const backend = await bfl({ 'GET api.bfl.ai/v1/credits': { json: credits } })
     expect(await backend.balance!({ apiKey: 'k' })).toEqual({ amount: 12.5, currency: 'USD' })

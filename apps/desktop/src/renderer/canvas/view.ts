@@ -71,7 +71,7 @@ export class View {
   readonly #listeners = new Set<() => void>()
   #animation = 0
   /** The zoom a run of wheel notches is heading for, and the screen point it keeps still. */
-  #zoomGoal: { z: number; at: Point } | null = null
+  #zoomGoal: { z: number; at: Point; drawn: number } | null = null
   /** Told whether the camera got where `fly` sent it, or another move took over first. */
   #landing: ((arrived: boolean) => void) | null = null
   /** Where the `glide` or `fly` under way is taking the camera, until it lands or another move takes over. */
@@ -122,10 +122,12 @@ export class View {
 
   /**
    * Zooms by `factor` about the screen point `at`, eased: each wheel notch moves the goal and the camera keeps closing
-   * in on it, so a run of notches is one smooth zoom instead of steps.
+   * in on it, so a run of notches is one smooth zoom instead of steps. The time since the last frame `drawn` counts on
+   * across notches: they come with a frame's start, so counted from the notch no time would pass before the frame.
    */
   zoomSmoothly(factor: number, at: Point): void {
-    const goal = { z: zoomBy(this.#zoomGoal?.z ?? this.camera.z, factor), at }
+    const before = this.#zoomGoal
+    const goal = { z: zoomBy(before?.z ?? this.camera.z, factor), at, drawn: before?.drawn ?? performance.now() }
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = goal
@@ -137,10 +139,9 @@ export class View {
       this.#emit()
       return
     }
-    let last = performance.now()
     const frame = (now: number) => {
-      const k = 1 - Math.exp(-Math.max(0, now - last) / tau)
-      last = now
+      const k = 1 - Math.exp(-Math.max(0, now - goal.drawn) / tau)
+      goal.drawn = now
       const z = this.camera.z + (goal.z - this.camera.z) * k
       const arrived = Math.abs(goal.z - z) / goal.z <= 0.002
       this.camera = zoomAt(this.camera, goal.at, (arrived ? goal.z : z) / this.camera.z)

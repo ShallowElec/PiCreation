@@ -208,14 +208,16 @@ describe('PluginHost', () => {
     const told: string[] = []
     for (const restartIn of [1_000, 2_000, 0]) {
       await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
-      await host.invoke('backend:b', 'generate', [{}, {}], { cloud: true }).catch((error: Error) => told.push(error.message))
+      await host
+        .invoke('backend:b', 'generate', [{}, {}], { cloud: true })
+        .catch((error: Error) => told.push(`${error.name}: ${error.message}`))
       vi.advanceTimersByTime(restartIn)
     }
     const maybe = '这次生成可能已经提交，请先查看结果或平台账单'
     expect(told).toEqual([
-      `「fal」意外退出，正在重新启动。${maybe}`,
-      `「fal」意外退出，正在重新启动。${maybe}`,
-      `「fal」多次意外退出，已停止运行。${maybe}`,
+      `PluginGone: 「fal」意外退出，正在重新启动。${maybe}`,
+      `PluginGone: 「fal」意外退出，正在重新启动。${maybe}`,
+      `PluginGone: 「fal」多次意外退出，已停止运行。${maybe}`,
     ])
   })
 
@@ -322,7 +324,7 @@ export function activate(context) {
       job.progress({ fraction: 0.5 })
       if (request.prompt === 'leak') throw new Error('平台返回 ' + job.credentials.key, { cause: new Error(encodeURIComponent(job.credentials.key)) })
       if (request.prompt === 'hang') return
-      if (request.prompt === 'confirm') return job.signal.addEventListener('abort', () => { job.cancelled(); resolve({ outputs: [] }) })
+      if (request.prompt === 'confirm') return job.signal.addEventListener('abort', () => { job.ended(); resolve({ outputs: [] }) })
       if (request.prompt !== 'wait') resolve({ outputs: [] })
       else job.signal.addEventListener('abort', () => { context.log('aborted'); resolve({ outputs: [] }) })
     }),
@@ -427,7 +429,7 @@ export function activate(context) {
       expect(said.join(' ')).not.toContain('private')
     })
 
-    it('delivers a terminal cancellation receipt before ending the aborted call', async () => {
+    it('hears that a job called off is over before its call ends', async () => {
       const host = await active()
       const abort = new AbortController()
       const seen: string[] = []
@@ -439,7 +441,7 @@ export function activate(context) {
         },
       })
       await expect(running).rejects.toThrow()
-      expect(seen).toContain('cancelled')
+      expect(seen).toContain('ended')
     })
 
     it('bounds the wait for a silent cloud plugin only after cancellation', async () => {
@@ -509,9 +511,11 @@ export function activate(context) {
 
       it('does not invite a second paid run once it ended one, nor say that memory ran out', { timeout: 20_000 }, async () => {
         const late = expect(read('loops', 5_000)).rejects.toThrow('没有在 5 秒内回应')
-        const paid = expect(host!.invoke('importer:i', 'read', ['fine'], { timeoutMs: null, cloud: true })).rejects.toThrow(
-          '「Test」停止响应，正在重新启动。这次生成可能已经提交，请先查看结果或平台账单',
-        )
+        const paid = expect(host!.invoke('importer:i', 'read', ['fine'], { timeoutMs: null, cloud: true })).rejects.toMatchObject({
+          // So that the job it sent is waited for again rather than ordered anew.
+          name: 'PluginGone',
+          message: '「Test」停止响应，正在重新启动。这次生成可能已经提交，请先查看结果或平台账单',
+        })
         vi.advanceTimersByTime(5_000)
         await late
         vi.advanceTimersByTime(10_000)
@@ -569,6 +573,9 @@ export function activate(context) {
       job: () => 'nothing runs',
       estimate: async () => [],
       charged: () => [],
+      lostJob: () => undefined,
+      othersJobs: () => [],
+      openCosts: () => [],
       generate: () => {},
       runSteps: () => {},
     }
@@ -653,6 +660,30 @@ export function activate(context) {
       }),
     )
     await expect.poll(() => said, { timeout: 10_000 }).toEqual([JSON.stringify(gpu)])
+  })
+
+  it('goes on after a rejection its plugin did not handle, and logs it under the plugin as an error', async () => {
+    const lines: string[] = []
+    const source = `export function activate(context) {
+  const rescan = async () => { throw new Error('no such folder') }
+  void rescan()
+  setTimeout(() => context.log('still here', 'info'), 20)
+}`
+    const host = await start(source, events({ log: (from, level, line) => from === 'test.c' && lines.push(`${level} ${line}`) }))
+    await expect.poll(() => lines.at(-1), { timeout: 10_000 }).toBe('info still here')
+    expect(lines[0]).toMatch(/^error .*Error: no such folder\n\s+at rescan /)
+    expect(host.status()).toEqual({ state: 'active' })
+  })
+
+  it('logs what ended its process under the plugin before it starts again', async () => {
+    const lines: string[] = []
+    const source = "export function activate() { setTimeout(() => { throw new Error('broken') }) }"
+    const host = await start(source, events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
+    await expect.poll(() => host.status(), { timeout: 10_000 }).toEqual({ state: 'crashed', restartIn: 1_000 })
+    expect(lines.slice(1)).toEqual([
+      expect.stringMatching(/^test\.c error [^]*Error: broken/),
+      'kernel warn plugin test.c exited with code 1; restarting in 1 s',
+    ])
   })
 
   it('passes on the level a plugin logs at, debug as well, and one it does not know as info', async () => {

@@ -67,7 +67,6 @@ const episode: Episode = {
       captions: [{ ...base.captions[0]!, text: '等海水退去。' }],
     },
   ],
-  takes: [],
   shots: [],
   history: [],
   exports: [],
