@@ -29,7 +29,7 @@ function timeOf(text: string): number {
  * The seconds that `text` says, as a person types them or a shot table has them; undefined when it says none. 3-6秒 and
  * 0:03-0:06 are from one time to another, so both are 3 s.
  */
-function readSeconds(text: string): number | undefined {
+export function readSeconds(text: string): number | undefined {
   const plain = inFigures(text.normalize('NFKC').toLowerCase())
     .replace(/\s|左右/gu, '')
     .replace(/^(?:大?约|~)/u, '')
@@ -44,7 +44,7 @@ function readSeconds(text: string): number | undefined {
 const HEARD = /^(?:(?:环境|背景)?(?:音效|音乐|声音|音响|音|声)|环境|配乐|bgm|sfx|sound|music|ambience)$/i
 
 /** What is said in a shot, one for each line of its sound such as 林晚：船要开了。 */
-function linesOf(sound: string): { speaker: string; words: string }[] {
+export function linesOf(sound: string): { speaker: string; words: string }[] {
   return sound.split('\n').flatMap((line) => {
     const [, name = '', said = ''] = /^([^：:]{1,24})[：:](.+)$/u.exec(line) ?? []
     const [speaker, words] = [name.trim(), said.trim()]

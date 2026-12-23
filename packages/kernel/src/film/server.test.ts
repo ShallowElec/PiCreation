@@ -15,6 +15,7 @@ import { ProcessSupervisor } from '../processes'
 import { ROLES, type Principal } from '../shared/auth'
 import { emptyEpisode, filmEdit, readFilm } from '../shared/film'
 import { filmUnderWay, type FilmJob } from '../shared/filmExport'
+import { storedCut } from '../shared/followCut'
 import { emptyCut, type Cut } from '../shared/timeline'
 import { WorkerClients } from '../workerClients'
 import { fakeFfmpeg } from './fakeFfmpeg'
@@ -104,7 +105,12 @@ async function open(name: string): Promise<Kernel> {
   }
   const { nodes } = (await opened.session()).document
   const { film } = readFilm(nodes)
-  const args = filmEdit(film, { ...film, episodes: [{ ...emptyEpisode('one', '第 1 集'), cuts: [cut], activeCut: cut.id }] }, nodes, 1)
+  const args = filmEdit(
+    film,
+    { ...film, episodes: [{ ...emptyEpisode('one', '第 1 集'), cuts: [storedCut(cut)], activeCut: cut.id }] },
+    nodes,
+    1,
+  )
   expect(await opened.execute({ command: 'film.save', args })).toMatchObject({ ok: true })
   // Before a test turns the clock on, by which a connection is given up.
   await vi.waitFor(async () => expect((await opened.session()).serverState).toMatchObject({ online: true }))

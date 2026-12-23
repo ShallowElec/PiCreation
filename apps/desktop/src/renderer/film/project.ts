@@ -1,16 +1,20 @@
-import { equal } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import {
   activeCut,
   activeEpisode,
   emptyEpisode,
-  filmEdit,
   filmId,
   filmPlace,
   filmRecords,
   openFilm,
   readFilm,
+  replaceEpisode,
+  type Episode,
+  type JoinedShot,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
+import { filmChange } from '@picreation/kernel/shared/reviews'
+import { joinsFollowed } from '@picreation/kernel/shared/shots'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
@@ -34,6 +38,8 @@ interface Work {
   film: OpenFilm
   /** The records it was read from, so what an edit of it was made on is known. */
   nodes: Nodes
+  /** The project with those, for what a shot shows and how long it is. */
+  doc: ProjectDocument
   status: 'saved' | 'saving' | 'offline' | 'failed' | 'conflict'
   error: string
   /** Where someone else changed the same as an edit that waits: the person is to say what stands there. */
@@ -108,7 +114,9 @@ class Writer {
 
   private read(): Work {
     const { doc, opened, online } = this.seen
-    const nodes = withRecords(doc.nodes, this.over)
+    const laid = withRecords(doc.nodes, this.over) as ProjectDocument['nodes']
+    const followed = joinsFollowed({ ...doc, nodes: laid }, Date.now())
+    const nodes = followed.length ? { ...laid, ...Object.fromEntries(followed.map((node) => [node.id, node])) } : laid
     const { film, unreadable } = readFilm(nodes)
     const asked = this.edits.flatMap(({ clashes }) => clashes ?? [])
     const refused = this.edits.some((edit) => edit.refused !== undefined)
@@ -129,6 +137,7 @@ class Writer {
     return {
       film: openFilm(film, opened),
       nodes,
+      doc: { ...doc, nodes },
       status,
       error: says[status]() || this.refused || (unreadable.length ? `无法读取${listed(nodes, unreadable)}` : ''),
       asked,
@@ -221,18 +230,25 @@ class Writer {
    * Takes an edit: the film made of the one `from` shows, or what to make of the film as it is now. What it opens, anyone
    * may; what it changes needs `edit`. Resolves with whether it was taken: then it shows, and is saved as soon as it can be.
    */
-  change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.snapshot()): Promise<boolean> => {
+  change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.snapshot(), joined?: JoinedShot[]): Promise<boolean> => {
     if (typeof next === 'function') return this.change(next(this.snapshot().film))
-    const { put, remove } = filmEdit(from.film, next, from.nodes, Date.now())
+    const { put, remove } = filmChange(from.doc, from.film, next, this.seen.backend, Date.now())
     const made = [...put, ...remove.map((id) => ({ id, params: undefined }))]
-    if (made.length && !this.take(made, from.nodes)) return false
+    if (made.length && !this.take(made, from.nodes, joined)) return false
     const { id, activeCut } = activeEpisode(next)
     if (id !== from.film.activeEpisode || activeCut !== from.film.episodes.find((e) => e.id === id)?.activeCut) this.show(id, activeCut)
     return true
   }
 
+  /** Takes what `edit` makes of the episode open now, and of the shots it makes one; whatever that refuses, it throws. */
+  changeEpisode = (edit: (doc: ProjectDocument, episode: Episode) => { episode: Episode; joined?: JoinedShot[] }): Promise<boolean> => {
+    const now = this.snapshot()
+    const { episode, joined } = edit(now.doc, activeEpisode(now.film))
+    return this.change(replaceEpisode(now.film, episode), now, joined)
+  }
+
   /** Takes the records an edit made of those in `from`; whether it may. */
-  private take(made: { id: string; params: Held }[], from: Nodes): boolean {
+  private take(made: { id: string; params: Held }[], from: Nodes, joined: JoinedShot[] = []): boolean {
     const { nodes, closed } = this.snapshot()
     if (!holds(this.store.state, 'edit') || made.some(({ id }) => closed.has(id))) return false
     this.refused = ''
@@ -250,7 +266,7 @@ class Writer {
       writes.set(id, { base, mine, was: base })
     }
     const now = Date.now()
-    const edit: Edit = { writes, due: now }
+    const edit: Edit = { writes, due: now, ...(joined.length && { joined }) }
     if (isTyping(edit)) Object.assign(edit, { since: now, due: this.flushing ? now : now + PAUSE })
     const last = join(this.edits, edit)
     if (last) last.due = last.since === undefined ? now : Math.min(edit.due, last.since + LONGEST_PAUSE)
@@ -376,12 +392,15 @@ class Writer {
     const { nodes: before, asked: now } = this.snapshot()
     const ids = [...this.over.keys()]
     const still = asked.filter((one) => now.some((other) => equal(one, other)))
+    const joined = this.edits.flatMap((edit) => edit.joined ?? [])
     this.over = settle(this.edits, this.seen.doc.nodes, this.seen.rev, still, whose)
     this.publish()
     void this.save()
     const { nodes } = this.snapshot()
     const given = ids.map((id) => ({ id, params: paramsOf(before, id) })).filter(({ id, params }) => !equal(params, paramsOf(nodes, id)))
-    if (whose === 'theirs' && given.length) toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given, nodes) })
+    const parted = joined.filter((one) => !this.edits.some((edit) => edit.joined?.includes(one)))
+    if (whose === 'theirs' && given.length)
+      toast('已改用对方的', GIVEN_UP_MS, { label: '撤销', run: () => void this.take(given, nodes, parted) })
   }
 
   /** Opens the episode `id` on this page, making it first when it is given a name; resolves with whether it is open. */
@@ -420,6 +439,6 @@ export function useFilm(store: Store) {
     }
   }, [])
   const isCurrent = useCallback((film: OpenFilm) => here.current && writer.isCurrent(film), [writer])
-  return { ...value, change, open: writer.open, flush: writer.flush, answer: writer.answer, isCurrent }
+  return { ...value, change, changeEpisode: writer.changeEpisode, open: writer.open, flush: writer.flush, answer: writer.answer, isCurrent }
 }
 export type FilmEditor = ReturnType<typeof useFilm>

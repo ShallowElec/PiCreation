@@ -1,5 +1,13 @@
 /** Timeline-to-preview mapping: picture time never shrinks, including during a dissolve. */
-import { audible, fadeFrames, pictureLength, type PlayedClip, type PlayedCut, type PlayedSound } from '@picreation/kernel/shared/timeline'
+import {
+  audible,
+  fadeFrames,
+  framesLeft,
+  pictureLength,
+  type PlayedClip,
+  type PlayedCut,
+  type PlayedSound,
+} from '@picreation/kernel/shared/timeline'
 
 export interface VisualSlice {
   clip: PlayedClip
@@ -55,10 +63,11 @@ export function activeVisuals(cut: PlayedCut, frame: number): ActiveVisual[] {
   return [{ ...current, opacity: Math.min(inOpacity, outOpacity), frozen: false }]
 }
 
-/** Seconds inside a visual source, including its in point and clip speed. */
-export function visualSourceTime(slice: VisualSlice, frame: number, fps: number, frozen = false): number {
-  const local = frozen ? slice.clip.frames - 1 : frame - slice.start
-  return (slice.clip.inFrame + local * slice.clip.speed) / fps
+/** Where in its file a layer is, in seconds, and whether it stays there: in a dissolve, or past the end of a file too short. */
+export function visualSource({ clip, start, frozen }: ActiveVisual, frame: number, fps: number): { time: number; held: boolean } {
+  const local = frozen ? clip.frames - 1 : frame - start
+  const last = Math.max(0, framesLeft(clip, fps) - 1)
+  return { time: (clip.inFrame + Math.min(local, last) * clip.speed) / fps, held: frozen || local > last }
 }
 
 function fadedVolume(sound: PlayedSound, frame: number): number {

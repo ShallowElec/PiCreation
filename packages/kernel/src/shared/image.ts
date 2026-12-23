@@ -75,6 +75,12 @@ type AllOffered = {
   backends: { id: string; offers: Offers; machine?: string; cloud?: boolean }[]
 }
 
+/**
+ * No models at all, where what is worked out has to follow from the document alone. Nothing says then that a model takes no
+ * length, and a video that is yet to be made is as long as its recipe asks for.
+ */
+export const NOTHING_OFFERED: Offering = { models: [], backends: [] }
+
 /** What tells what a model can do: one backend's catalog, or every backend's models with their capabilities. */
 type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'> | AllOffered
 
@@ -494,14 +500,22 @@ export function cardRects(doc: ProjectDocument): { x: number; y: number; w: numb
   })
 }
 
+/** Every card asks for its lines on every change of the document, so they are sorted by where they end once for each set. */
+const byEnd = new WeakMap<ProjectDocument['edges'], ReadonlyMap<string, readonly EdgeRecord[]>>()
+
+/** The lines that end at `node`, whatever they bring it. */
+function linesTo({ edges }: ProjectDocument, node: string): readonly EdgeRecord[] {
+  let lines = byEnd.get(edges)
+  if (!lines) byEnd.set(edges, (lines = Map.groupBy(Object.values(edges), ({ to }) => to.node)))
+  return lines.get(node) ?? []
+}
+
 /** Every edge arriving at a node, with its role. Edges whose port is not a role are not inputs. */
 export function inputEdges(doc: ProjectDocument, node: string): { edge: EdgeRecord; role: Role }[] {
-  const found: { edge: EdgeRecord; role: Role }[] = []
-  for (const edge of Object.values(doc.edges)) {
+  return linesTo(doc, node).flatMap((edge) => {
     const role = roles.find((r) => r === edge.to.port)
-    if (edge.to.node === node && role) found.push({ edge, role })
-  }
-  return found
+    return role ? [{ edge, role }] : []
+  })
 }
 
 /** The pictures a run of `node` would use now. A source with no picture yet makes the input `null`. */
@@ -534,8 +548,8 @@ export function promptSource(
   doc: ProjectDocument,
   node: string,
 ): { edge: EdgeRecord; text: TextParams; mode: TextMode | undefined } | null {
-  for (const edge of Object.values(doc.edges)) {
-    if (edge.to.node !== node || edge.to.port !== PROMPT) continue
+  for (const edge of linesTo(doc, node)) {
+    if (edge.to.port !== PROMPT) continue
     const text = readText(doc.nodes[edge.from.node])
     if (text) return { edge, text, mode: storedTextMode(doc.nodes[node]) }
   }

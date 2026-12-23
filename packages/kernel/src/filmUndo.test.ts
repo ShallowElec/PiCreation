@@ -11,8 +11,10 @@ import { Project } from './project'
 import type { AskRequest } from './shared/ask'
 import { editCut, type EditAction } from './shared/editCut'
 import { emptyEpisode, filmEdit, readFilm, replaceEpisode, type Entity, type Episode, type Film } from './shared/film'
+import { followCut, storedCut } from './shared/followCut'
+import { NOTHING_OFFERED } from './shared/image'
 import type { StoryDraft } from './shared/story'
-import { emptyCut, playedCut, type Cut, type FilmClip } from './shared/timeline'
+import { emptyCut, playedCut, type Cut, type FilmClip, type StoredCut } from './shared/timeline'
 import { undoAsking } from './undo'
 
 type Edit = (film: Film) => Film
@@ -71,8 +73,11 @@ const inEpisode =
     replaceEpisode(film, { ...film.episodes[at]!, ...change(film.episodes[at]!) })
 const inStory = (change: (story: StoryDraft) => Partial<StoryDraft>, at?: number) =>
   inEpisode(({ story }) => ({ story: { ...story, ...change(story) } }), at)
+/** A cut none of whose clips is a shot's, as it is seen. */
+const seen = (cut: StoredCut): Cut =>
+  followCut({ nodes: {}, edges: {} }, { story: { title: '', script: '', shots: [] }, shots: [] }, cut, NOTHING_OFFERED)
 const inCut = (change: (cut: Cut) => Partial<Cut>, at?: number) =>
-  inEpisode(({ cuts: [first, ...others] }) => ({ cuts: [{ ...first!, ...change(first!) }, ...others] }), at)
+  inEpisode(({ cuts: [first, ...others] }) => ({ cuts: [storedCut({ ...seen(first!), ...change(seen(first!)) }), ...others] }), at)
 const inEntity =
   (change: (entity: Entity) => Partial<Entity>): Edit =>
   (film) => ({ ...film, entities: film.entities.map((entity) => ({ ...entity, ...change(entity) })) })
@@ -89,6 +94,8 @@ const source = { asset: `${'a'.repeat(64)}.png`, kind: 'image' as const, name: '
 const clip = (id: string): FilmClip => {
   return { id, name: id, inFrame: 0, frames: 24, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 }
 }
+/** It as the project holds it. */
+const loose = (id: string) => storedCut({ ...emptyCut('cut-1'), clips: [clip(id)] }).clips[0]!
 const shot = (id: string, action = '') => {
   return { id, action, number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
 }
@@ -132,7 +139,7 @@ describe('taking back an edit of a film others work in', () => {
   })
 
   it.each<[string, Edit, Edit]>([
-    ['剪辑「预告片」', newCut('cut-2', '预告片'), inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'cut-2', { clips: [clip('c1')] }) }))],
+    ['剪辑「预告片」', newCut('cut-2', '预告片'), inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'cut-2', { clips: [loose('c1')] }) }))],
     ['设定「林晚」', (film) => ({ ...film, entities: [entity('lin', '林晚')] }), inEntity(() => ({ current: 'v2' }))],
   ])('asks before it takes away %s with what someone else put in it, and keeps it when told to', async (name, made, filled) => {
     const { asked, edit, film, undo, reopened } = setup()
@@ -307,9 +314,9 @@ describe('taking back an edit of a film others work in', () => {
 
   it('still asks about a clip in a cut whose own undo was refused', async () => {
     const { asked, edit, undo } = setup()
-    const inSecond = (change: Partial<Cut>) => inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'cut-2', change) }))
+    const inSecond = (change: Partial<StoredCut>) => inEpisode(({ cuts }) => ({ cuts: changed(cuts, 'cut-2', change) }))
     edit('a', newCut('cut-2', '预告片'))
-    edit('b', inSecond({ clips: [clip('c1')] }))
+    edit('b', inSecond({ clips: [loose('c1')] }))
     edit('c', inSecond({ fps: 48 }))
     expect(await undo('b')).toMatchObject(refused)
     await undo('c')
@@ -374,7 +381,7 @@ describe('taking back an edit of a film others work in', () => {
       inCut((cut) => editCut(cut, since)),
     )
     expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 0 } })
-    const { sounds, captions } = playedCut(film().episodes[0]!.cuts[0]!)
+    const { sounds, captions } = playedCut(seen(film().episodes[0]!.cuts[0]!))
     expect(Object.fromEntries([...sounds, ...captions].map((item) => [item.id, item.start]))).toEqual(starts)
   })
 
@@ -403,7 +410,7 @@ describe('taking back an edit of a film others work in', () => {
       inCut((cut) => ({ captions: changed(cut.captions, 't1', { start: 34 }) })),
     )
     expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 1 } })
-    const left = film().episodes[0]!.cuts[0]!
+    const left = seen(film().episodes[0]!.cuts[0]!)
     expect(left.sync).toEqual(sync)
     expect(playedCut(left)).toEqual(playedCut({ ...left, ...was, captions: changed(captions, 't1', { start: 34 }) }))
   })
@@ -552,7 +559,7 @@ describe('taking back an edit of a film others work in', () => {
       const int = (below: number) => (state = (state * 48271) % 2147483647) % below
       const pick = <T>(items: readonly T[]) => items[int(items.length)]!
       const { edit, film, undo, redo } = setup()
-      const cut = () => film().episodes[0]!.cuts[0]!
+      const cut = () => seen(film().episodes[0]!.cuts[0]!)
       const clips = Array.from({ length: 12 }, (_, i) => clip(`c${i}`))
       const sounds = [1, 5, 9].map((i) => ({ ...sound, id: `w${i}`, start: i * 24 }))
       const captions = [2, 6, 10].map((i) => ({ ...caption, id: `t${i}`, start: i * 24 + 6 }))
@@ -661,12 +668,12 @@ describe('taking back an edit of a film others work in', () => {
         history: [],
         suggestions: [{ id: 'g1', created: 1, by: 'external:claude', title: '', source: '', shots: [shot('s3')], notes: '' }],
         cuts: [
-          {
+          storedCut({
             ...emptyCut('cut-1'),
             clips: [clip('c1'), clip('c2')],
             sounds: [sound],
             captions: [{ ...caption, soundId: 'w1' }],
-          },
+          }),
         ],
         shots: [{ id: 's1', references: [] }],
         reviews: [{ id: 'n1', cutId: 'cut-1', created: 1, time: 0, text: '太暗', author: 'a', assignee: '', status: 'open' }],
@@ -716,7 +723,7 @@ describe('taking back an edit of a film others work in', () => {
       'a deleted clip, under another trimmed since',
       inCut((cut) => editCut(cut, { type: 'rippleDelete', clip: 'c1' })),
       inCut((cut) => editCut(cut, { type: 'rippleTrim', clip: 'c2', frames: 12 })),
-      (_, { cuts: [cut] }) => [cut!.clips.map((c) => c.frames), ...standing(cut!)],
+      (_, { cuts: [cut] }) => [cut!.clips.map((c) => c.frames), ...standing(seen(cut!))],
       [
         [24, 12],
         ['w1', ['c1', 0]],
