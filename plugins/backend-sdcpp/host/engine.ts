@@ -25,6 +25,7 @@ import type {
   OfferedFile,
   PluginServices,
   ProcessService,
+  StartFailure,
   Supervised,
 } from '@picreation/plugin-api'
 import { runsMore } from './models.ts'
@@ -86,7 +87,7 @@ export const RELEASE: Release = {
 const urlOf = (tag: string, asset: Asset) => `https://github.com/leejet/stable-diffusion.cpp/releases/download/${tag}/${asset.name}`
 
 /** The app's shared libraries a build loads, each needed by the kernel before it starts sd-server. */
-const COMPONENTS: Partial<Record<Variant, ComponentId[]>> = { cuda12: ['cuda-12', 'cudart-12'] }
+export const COMPONENTS: Partial<Record<Variant, ComponentId[]>> = { cuda12: ['cuda-12', 'cudart-12'] }
 /**
  * What fetching those means for the first start, where the machine has none of its own: PyPI's wheels of cuBLAS were
  * 553 MB for Windows and 581 for Linux in December 2026.
@@ -156,12 +157,24 @@ export interface Engine {
 /** Kept in place of a build where the person took the recommended one. */
 const RECOMMENDED = 'recommended'
 
+/** What `engine.json` keeps; builds go by the name of their folder. */
+interface Kept {
+  /** The build in use. */
+  active?: string | undefined
+  /** What the person asked for by hand last: a build, or the one the app recommends, whichever that comes to be. */
+  chosen?: string | undefined
+  /** The build in use before the one now, until that has started once. */
+  before?: string | undefined
+  /** The build that does not start and gave way to the one before it, and that in words. */
+  refused?: { variant: Variant; problem: string } | undefined
+}
+
 /**
  * The engine builds as library items: one per build this machine has, the recommended one marked. What is installed is
  * read from disk and what downloads from the queue, and a build is installed once its archive is there, whether it was
  * asked for here or came with a model, so all of it carries on through a restart. The recommended build is used as soon
  * as it is installed, unless the person chose the one in use by hand, and gives way to that one again when it does not
- * start; all three are kept in `engine/engine.json`.
+ * start (`back`); all of it is kept in `engine/engine.json`.
  */
 export class Engines implements Library {
   readonly #root: string
@@ -170,13 +183,9 @@ export class Engines implements Library {
   readonly #offered: Partial<Record<Variant, Asset>>
   readonly #listeners = new Set<() => void>()
   #installed: Engine[] = []
-  #active: string | undefined
-  /** What the person asked for by hand last: a build, or the one the app recommends, whichever that comes to be. */
-  #chosen: string | undefined
-  /** The build in use before the one now, until that has started once. */
-  #before: string | undefined
-  /** The build that did not start and gave way to the one before it, and that in words. */
-  #refused: { variant: Variant; problem: string } | undefined
+  #kept: Kept = {}
+  /** The build that runs in place of the one in use until the app opens again, as that one could not be tried, and why. */
+  #instead: { dir: string; problem: string } | undefined
   #recommended: Variant | null = null
   /** Settles once the GPUs answered, or did not. */
   #asked: Promise<void> = Promise.resolve()
@@ -193,10 +202,7 @@ export class Engines implements Library {
   }
 
   async start(): Promise<void> {
-    const saved = await this.#saved()
-    this.#active = saved.active
-    this.#chosen = saved.chosen
-    this.#before = saved.before
+    this.#kept = await this.#saved()
     await rm(join(this.#root, '.staging'), { recursive: true, force: true })
     await this.#read()
     this.#hooks.downloads.onProgress((download) => {
@@ -215,10 +221,10 @@ export class Engines implements Library {
   }
 
   /**
-   * The build in use, the one before it and the one chosen by hand as `engine.json` names them. A missing file names
-   * none; so does one that cannot be read or is not what `#keep` writes, such as one cut short, which is logged, and the user picks a build again.
+   * What `engine.json` keeps. A missing file names no build; so does one that cannot be read or is not what `#write`
+   * writes, such as one cut short, which is logged, and the user picks a build again.
    */
-  async #saved(): Promise<{ active?: string; chosen?: string; before?: string }> {
+  async #saved(): Promise<Kept> {
     const file = join(this.#root, 'engine.json')
     const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') this.#hooks.log(`${file} could not be read, so no engine is in use: ${error.message}`, 'warn')
@@ -232,13 +238,17 @@ export class Engines implements Library {
       this.#hooks.log(`${file} is not JSON, so no engine is in use: ${(error as Error).message}`, 'warn')
       return {}
     }
-    const { active, chosen, before } = (saved ?? {}) as { active?: unknown; chosen?: unknown; before?: unknown }
+    const { active, chosen, before, refused } = (saved ?? {}) as Record<keyof Kept, unknown>
+    const { variant, problem } = (refused ?? {}) as { variant?: unknown; problem?: unknown }
     if (active !== undefined && typeof active !== 'string')
       this.#hooks.log(`${file} names no engine folder, so no engine is in use`, 'warn')
     return {
       ...(typeof active === 'string' ? { active } : {}),
       ...(typeof chosen === 'string' ? { chosen } : {}),
       ...(typeof before === 'string' ? { before } : {}),
+      ...(typeof problem === 'string' && Object.hasOwn(VARIANTS, String(variant))
+        ? { refused: { variant: variant as Variant, problem } }
+        : {}),
     }
   }
 
@@ -254,9 +264,9 @@ export class Engines implements Library {
     return { ...this.#request(variant, asset), has }
   }
 
-  /** Notes `variant` as asked for by hand; the recommended one is no choice against a better one that a new card brings. */
-  #choose(variant: Variant): void {
-    this.#chosen = variant === this.#recommended ? RECOMMENDED : variant
+  /** `variant` as kept once asked for by hand; the recommended one is no choice against a better one that a new card brings. */
+  #choice(variant: Variant): string {
+    return variant === this.#recommended ? RECOMMENDED : variant
   }
 
   /**
@@ -264,9 +274,10 @@ export class Engines implements Library {
    * the CPU's may have come by itself on a machine that is to have another.
    */
   #byHand(): boolean {
-    const variant = this.engine()?.variant
-    if (variant === undefined || this.#chosen === RECOMMENDED) return false
-    return this.#chosen === undefined ? variant !== 'cpu' && variant !== this.#recommended : variant === this.#chosen
+    const { active, chosen } = this.#kept
+    const variant = this.#installed.find((e) => e.dir === active)?.variant
+    if (variant === undefined || chosen === RECOMMENDED) return false
+    return chosen === undefined ? variant !== 'cpu' && variant !== this.#recommended : variant === chosen
   }
 
   /** The build a model's download brings (`needed`) while it is not there, and what that may fetch as it starts, in words. */
@@ -287,9 +298,14 @@ export class Engines implements Library {
     return this.engine()?.variant === 'cpu' && this.#recommended !== 'cpu' && !!this.needed()?.has?.()
   }
 
-  /** The engine in use, when it is installed. */
+  /** The folder of the build that runs. */
+  get #running(): string | undefined {
+    return this.#instead?.dir ?? this.#kept.active
+  }
+
+  /** The engine that runs, when it is installed. */
   engine(): Engine | null {
-    const found = this.#installed.find((e) => e.dir === this.#active)
+    const found = this.#installed.find((e) => e.dir === this.#running)
     return found ? { ...found, dir: join(this.#root, found.dir) } : null
   }
 
@@ -323,10 +339,21 @@ export class Engines implements Library {
       tip: VARIANTS[variant].tip + (update ? `；可更新至 ${this.#release.tag}` : ''),
       ...(asset && (!installed || update) ? { size: asset.size } : {}),
       ...status,
-      ...(installed && this.#refused?.variant === variant ? { problem: this.#refused.problem } : {}),
-      ...(installed && installed.dir === this.#active ? { active: true } : {}),
+      ...(installed && installed.dir !== this.#running ? this.#unused(installed) : {}),
+      ...(installed && installed.dir === this.#running ? { active: true } : {}),
       ...(variant === this.#recommended ? { recommended: true } : {}),
     }
+  }
+
+  /** Why `engine`, installed, is not the one that runs, where that is not as the person had it. */
+  #unused({ dir, tag, variant }: Engine): Pick<LibraryItem, 'problem'> {
+    const { active, refused } = this.#kept
+    const problem =
+      (dir === active ? this.#instead?.problem : undefined) ??
+      (refused?.variant === variant ? refused.problem : undefined) ??
+      // Installed, and then not put into use, as on a full disk.
+      (tag === this.#release.tag ? this.#failed.get(`engine:${variant}`) : undefined)
+    return problem === undefined ? {} : { problem }
   }
 
   onChange(listener: () => void): () => void {
@@ -352,50 +379,65 @@ export class Engines implements Library {
     }
   }
 
-  async #use(dir: string | undefined, waits = false, before?: string): Promise<void> {
-    this.#active = dir
-    this.#before = before
-    this.#refused = undefined
-    await this.#keep()
+  /** Changes what is in use and starts it; where that cannot be written, as on a full disk, nothing has changed. */
+  async #use(change: Kept, waits = false): Promise<void> {
+    const was = this.#kept
+    const next = { ...was, ...change }
+    this.#kept = next
+    try {
+      await this.#write(next)
+    } catch (error) {
+      // Another choice made meanwhile stands.
+      if (this.#kept === next) this.#kept = was
+      throw error
+    }
+    this.#instead = undefined
     await this.#hooks.engineChanged(waits)
   }
 
   /** The engine in `dir` runs on this machine, so the build before it is not needed again. */
   async started(dir: string): Promise<void> {
-    if (this.#before === undefined || this.engine()?.dir !== dir) return
-    this.#before = undefined
-    await this.#note()
+    if (this.#kept.before === undefined || this.#instead || this.engine()?.dir !== dir) return
+    await this.#note({ before: undefined })
   }
 
   /**
-   * The engine in `dir` did not start: where it was put into use as it was installed, the build before it is in use
-   * again, which is said in words. None when it has started before, or another was chosen since.
+   * The engine in `dir` did not start, by `error`: where it was put into use as it was installed, the build before it
+   * runs again, which is said in words. For good where the program ran and ended by itself; one that never ran, as its
+   * libraries did not arrive, or was only too slow stays the one in use, and is tried again once the app opens. None when
+   * it has started before, another was chosen since, or it was stopped on request.
    */
-  async back(dir: string): Promise<string | undefined> {
+  async back(dir: string, error: Error & { code?: StartFailure }): Promise<string | undefined> {
     const engine = this.engine()
-    const before = this.#installed.find((e) => e.dir === this.#before)
-    if (!before || engine?.dir !== dir) return undefined
-    const problem = `${VARIANTS[engine.variant].name} 版引擎无法启动，已改回 ${VARIANTS[before.variant].name} 版`
-    this.#active = before.dir
-    this.#before = undefined
-    this.#refused = { variant: engine.variant, problem }
-    await this.#note()
+    const before = this.#installed.find((e) => e.dir === this.#kept.before)
+    if (!error.code || !before || engine?.dir !== dir) return undefined
+    const { variant } = engine
+    const [name, old] = [VARIANTS[variant].name, VARIANTS[before.variant].name]
+    if (error.code === 'exited') {
+      const problem = `${name} 版引擎无法启动，已改回 ${old} 版`
+      await this.#note({ active: before.dir, before: undefined, refused: { variant, problem } })
+      this.#changed()
+      return problem
+    }
+    const why = error instanceof LibrariesMissing ? error.message : `${name} 版引擎${error.code === 'timed-out' ? '启动超时' : '无法启动'}`
+    this.#instead = { dir: before.dir, problem: `${why}，先用 ${old} 版` }
     this.#changed()
-    return problem
+    return this.#instead.problem
   }
 
-  /** `#keep` for what no press waits for: where it cannot be written, it holds until the app closes. */
-  #note(): Promise<void> {
-    return this.#keep().catch((error: Error) => this.#hooks.log(`could not note the build in use: ${error.message}`, 'warn'))
+  /** Keeps `change`, for which no press waits: where it cannot be written, it holds until the app closes. */
+  #note(change: Kept): Promise<void> {
+    this.#kept = { ...this.#kept, ...change }
+    return this.#write(this.#kept).catch((error: Error) => this.#hooks.log(`could not note the build in use: ${error.message}`, 'warn'))
   }
 
-  async #keep(): Promise<void> {
+  async #write(kept: Kept): Promise<void> {
     await mkdir(this.#root, { recursive: true })
     // Written beside it and renamed over it, so a crash mid-write leaves the old file whole; under a name of its own,
     // so two choices made at once do not write into one file.
     const file = join(this.#root, 'engine.json')
     const next = `${file}.${randomBytes(4).toString('hex')}`
-    await writeFile(next, JSON.stringify({ active: this.#active, chosen: this.#chosen, before: this.#before }))
+    await writeFile(next, JSON.stringify(kept))
     await rename(next, file)
   }
 
@@ -417,10 +459,7 @@ export class Engines implements Library {
     if (!asset) return
     this.#failed.delete(id)
     // An update is no choice of another build.
-    if (!this.#installed.some((e) => e.variant === variant)) {
-      this.#choose(variant)
-      void this.#note()
-    }
+    if (!this.#installed.some((e) => e.variant === variant)) void this.#note({ chosen: this.#choice(variant) })
     // A download that fails says so in the queue.
     void this.#hooks.downloads
       .enqueue(this.#request(variant, asset))
@@ -431,7 +470,8 @@ export class Engines implements Library {
   #fail(variant: Variant, error: unknown): void {
     const message = error instanceof Error ? error.message : String(error)
     this.#hooks.log(`install of engine:${variant} failed: ${message}`, 'error')
-    this.#failed.set(`engine:${variant}`, message)
+    const full = (error as NodeJS.ErrnoException).code === 'ENOSPC'
+    this.#failed.set(`engine:${variant}`, full ? '磁盘空间不足，腾出空间后重试' : message)
   }
 
   /** Installs every build whose archive is there: the queue gives a file its name once it is whole and its SHA-256 right. */
@@ -466,10 +506,14 @@ export class Engines implements Library {
     }
     const older = this.#installed.filter((e) => e.variant === variant && e.dir !== dir)
     await this.#read()
-    const suits = variant === this.#chosen || (variant === this.#recommended && !this.#byHand())
-    const updates = older.some((e) => e.dir === this.#active)
+    const { active, chosen, before, refused } = this.#kept
+    const replaces = (build: string | undefined) => older.some((e) => e.dir === build)
+    const suits = [chosen, refused?.variant].includes(variant) || (variant === this.#recommended && !this.#byHand())
     // The older one is deleted, so there is no going back to it.
-    if (!this.engine() || suits || updates) await this.#use(dir, true, updates ? undefined : this.engine() ? this.#active : undefined)
+    if (replaces(before)) await this.#use({ before: dir }, true)
+    else if (replaces(active)) await this.#use({ active: dir }, true)
+    else if (!this.engine() || suits)
+      await this.#use({ active: dir, before: this.engine() ? this.#running : undefined, refused: undefined }, true)
     for (const e of older) await rm(join(this.#root, e.dir), { recursive: true, force: true })
     await this.#read()
   }
@@ -482,9 +526,11 @@ export class Engines implements Library {
 
   async remove(id: string): Promise<void> {
     this.#failed.delete(id)
-    if (id === `engine:${this.#refused?.variant}`) this.#refused = undefined
     const dirs = this.#installed.filter((e) => `engine:${e.variant}` === id).map((e) => e.dir)
-    if (this.#active && dirs.includes(this.#active)) await this.#use(this.#installed.find((e) => !dirs.includes(e.dir))?.dir)
+    const { active, refused } = this.#kept
+    if (dirs.some((dir) => dir === active || dir === this.#running)) {
+      await this.#use({ active: this.#installed.find((e) => !dirs.includes(e.dir))?.dir, before: undefined, refused: undefined })
+    } else if (id === `engine:${refused?.variant}`) await this.#note({ refused: undefined })
     for (const dir of dirs) await rm(join(this.#root, dir), { recursive: true, force: true })
     await this.#read()
     this.#changed()
@@ -493,8 +539,11 @@ export class Engines implements Library {
   async use(id: string): Promise<void> {
     const engine = this.#installed.find((e) => `engine:${e.variant}` === id)
     if (!engine) throw new Error('这个引擎还没有安装')
-    this.#choose(engine.variant)
-    await this.#use(engine.dir)
+    const { active, before } = this.#kept
+    this.#failed.delete(id)
+    // One that could not be tried yet keeps the build before it to fall back on.
+    const again = engine.dir === active ? before : undefined
+    await this.#use({ active: engine.dir, chosen: this.#choice(engine.variant), before: again, refused: undefined })
     this.#changed()
   }
 
@@ -502,6 +551,15 @@ export class Engines implements Library {
   async refresh(): Promise<void> {
     await this.#read()
     this.#changed()
+  }
+}
+
+/** Shared libraries a build loads could not be had, so its sd-server never ran. */
+export class LibrariesMissing extends Error {
+  readonly code: StartFailure = 'never-ran'
+
+  constructor(variant: Variant, why: string) {
+    super(`${VARIANTS[variant].name} 版的运行库没有下载完（${why}）`)
   }
 }
 

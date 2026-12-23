@@ -25,7 +25,7 @@ export interface LibraryItem {
    */
   state: 'available' | 'downloading' | 'installed' | 'update' | 'failed'
   progress?: { fraction: number; bytesPerSecond?: number; etaSeconds?: number }
-  /** Why it `failed`; for an engine build installed and not in use, why the app uses another. */
+  /** Why it `failed`; for an engine build installed and not in use, why the app uses another, which 重试 (`use`) changes. */
   problem?: string
   /** For an engine: the one in use. */
   active?: boolean

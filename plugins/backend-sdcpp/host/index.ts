@@ -25,7 +25,7 @@ import type {
   Supervised,
 } from '@picreation/plugin-api'
 import { CardFull, SdClient, type Job } from './client.ts'
-import { cardsOf, Engines, supervise, type Server } from './engine.ts'
+import { cardsOf, COMPONENTS, Engines, LibrariesMissing, supervise, type Engine, type Server } from './engine.ts'
 import { GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
 import { choicesFrom, lacks, wantsHeader, type Found, type Lora, type Model } from './models.ts'
 import { withOffers } from './offers.ts'
@@ -230,13 +230,14 @@ class SdcppBackend implements Backend {
       this.#running = null
       this.#version = undefined
       await running?.program.dispose()
-      if (!this.#engines.engine()) {
+      const engine = this.#engines.engine()
+      if (!engine) {
         this.#say(NO_ENGINE)
         return
       }
       this.#say(undefined, '正在启动引擎')
       try {
-        await this.#begin()
+        await this.#begin(engine)
         if (stale()) return
         this.#version = this.#engines.engine()?.tag
         this.#say(undefined)
@@ -246,20 +247,28 @@ class SdcppBackend implements Backend {
     })
   }
 
-  /** Starts the engine in use with no model; a build put into use as it was installed gives way when it does not start. */
-  async #begin(): Promise<void> {
+  /** Starts `engine`, the one in use, with no model; a build put into use as it was installed gives way when it does not start. */
+  async #begin(engine: Engine): Promise<void> {
     try {
+      await this.#libraries(engine)
       await this.#launch()
-      await this.#engines.started(this.#running!.dir)
+      await this.#engines.started(engine.dir)
     } catch (error) {
-      const running = this.#running
-      // One stopped on request meanwhile, as when the app closes, has not failed.
-      const failed = running && ['backoff', 'exited'].includes(running.program.state())
-      const problem = failed ? await this.#engines.back(running.dir) : undefined
+      const problem = await this.#engines.back(engine.dir, error as Error)
       if (!problem) throw error
-      this.#context.log(`${problem}：${error instanceof Error ? error.message : String(error)}`, 'error')
+      this.#context.log(`${problem}：${(error as Error).message}`, 'error')
+      // It may run on other cards, which other models fit.
+      void this.find()
       await this.#launch()
     }
+  }
+
+  /** Has the shared libraries `engine` loads fetched, which its start would too, but not say that they are what failed. */
+  async #libraries({ variant }: Engine): Promise<void> {
+    const fetched = (COMPONENTS[variant] ?? []).map((id) => this.#context.components.need(id))
+    await Promise.all(fetched).catch((error: Error) => {
+      throw new LibrariesMissing(variant, error.message)
+    })
   }
 
   /** The server of the engine in use for `model`, or for none yet: the one that runs, or a new one in its place. */

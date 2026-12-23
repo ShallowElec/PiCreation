@@ -80,7 +80,10 @@ export type KernelMessage =
   | { type: 'invoke'; call: number; target: string; method: string; args: unknown[] }
   /** Aborts the signal of the `invoke` with the same `call`. */
   | { type: 'cancel'; call: number }
-  /** The answer to the `api` request with the same `request`; `code` says why the facade refused it. */
+  /**
+   * The answer to the `api` request with the same `request`; `code` says why the facade refused it, or which way a
+   * program failed to start.
+   */
   | { type: 'reply'; request: number; ok: true; value?: unknown }
   | { type: 'reply'; request: number; ok: false; error: string; code?: string }
   | TopicEvent

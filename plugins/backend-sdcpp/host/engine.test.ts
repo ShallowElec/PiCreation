@@ -202,8 +202,11 @@ describe('a machine with an engine from before the app noted what the person cho
       await vi.waitFor(() => expect(engines.needed()).toBeDefined())
       return engines
     }
-    return { queue, waited, again }
+    return { root: join(root, 'engine'), queue, waited, again }
   }
+
+  /** How a start ends in which the program ran and ended by itself. */
+  const died = Object.assign(new Error('sd-server 已退出（代码 1）'), { code: 'exited' as const })
 
   it('gets the build for the card with a model, which is used once the run under way has ended', async () => {
     const { queue, waited, again } = await machine()
@@ -222,9 +225,45 @@ describe('a machine with an engine from before the app noted what the person cho
     await vi.waitFor(() => expect(first.engine()?.variant).toBe('vulkan'))
     const { dir } = first.engine()!
     const [next, other] = [await again(), await again()]
-    expect([await next.back(dir), next.engine()?.variant]).toEqual(['Vulkan 版引擎无法启动，已改回 CPU 版', 'cpu'])
+    expect([await next.back(dir, died), next.engine()?.variant]).toEqual(['Vulkan 版引擎无法启动，已改回 CPU 版', 'cpu'])
     await other.started(dir)
-    expect([await other.back(dir), other.engine()?.variant]).toEqual([undefined, 'vulkan'])
+    expect([await other.back(dir, died), other.engine()?.variant]).toEqual([undefined, 'vulkan'])
+  })
+
+  /** Puts build `dir` beside the others in `root`, with what `engine.json` keeps. */
+  async function beside(root: string, dir: string, kept: object) {
+    await mkdir(join(root, dir))
+    await copyFile(FAKE_SERVER, join(root, dir, 'sd-server'))
+    await writeFile(join(root, 'engine.json'), JSON.stringify(kept))
+  }
+
+  it('goes back to the build before as it was updated meanwhile', async () => {
+    const { root, waited, again } = await machine()
+    await beside(root, 'v0-vulkan', { active: 'v1-cpu', before: 'v0-vulkan' })
+    const engines = await again()
+    engines.download('engine:vulkan')
+    await vi.waitFor(() => expect(waited).toEqual([true]))
+    await engines.back(join(root, 'v1-cpu'), died)
+    expect(engines.engine()).toMatchObject({ variant: 'vulkan', tag: 'v1' })
+  })
+
+  it('uses a build that did not start again once it is updated', async () => {
+    const { root, again } = await machine('vulkan', nvidia('580.97'))
+    await beside(root, 'v0-cuda12', { active: 'v1-vulkan', refused: { variant: 'cuda12', problem: 'CUDA 12 版引擎无法启动' } })
+    const engines = await again()
+    engines.download('engine:cuda12')
+    await vi.waitFor(() => expect(engines.engine()).toMatchObject({ variant: 'cuda12', tag: 'v1' }))
+  })
+
+  it('leaves the build in use as it was when the choice of another cannot be written', async () => {
+    const { root, waited, again } = await machine()
+    await beside(root, 'v1-vulkan', { active: 'v1-cpu' })
+    const engines = await again()
+    // A folder stands where the file is to go, which fails to be replaced as a file on a full disk fails to be written.
+    await rm(join(root, 'engine.json'))
+    await mkdir(join(root, 'engine.json'))
+    await expect(engines.use('engine:vulkan')).rejects.toThrow()
+    expect([engines.engine()?.variant, waited]).toEqual(['cpu', []])
   })
 
   it.each<[string, Variant, boolean]>([

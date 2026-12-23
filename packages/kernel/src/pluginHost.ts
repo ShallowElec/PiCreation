@@ -5,7 +5,7 @@ import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } f
 import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
-import { pluginEnvironment } from './processes'
+import { pluginEnvironment, StartError } from './processes'
 import { STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
 
@@ -430,7 +430,8 @@ export class PluginHost {
         const message = error instanceof Error ? error.message : String(error)
         if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${message}`)
         this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${message}`)
-        answer({ type: 'reply', request, ok: false, error: message, ...(error instanceof PluginApiError ? { code: error.code } : {}) })
+        const coded = error instanceof PluginApiError || error instanceof StartError
+        answer({ type: 'reply', request, ok: false, error: message, ...(coded ? { code: error.code } : {}) })
       },
     )
   }

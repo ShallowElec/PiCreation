@@ -72,13 +72,23 @@ export type ProcessState =
   /** It exited or failed to start; `ready()` starts it again. */
   | 'exited'
 
+/** Why a program is not up, as `code` on the error of its `ready()`. */
+export type StartFailure =
+  /** It never ran: its shared libraries, its environment or a free port could not be had, or the system did not run it. */
+  | 'never-ran'
+  /** It ran, and was stopped as it was not up in the time its `ready` gives it. */
+  | 'timed-out'
+  /** It ran, and ended by itself. */
+  | 'exited'
+
 /** One program the kernel supervises for the plugin; it starts at the first `ready()`. */
 export interface Supervised {
   readonly name: string
   state(): ProcessState
   /**
    * Starts it if it is not running and resolves once it is up, with its port; rejects when it fails to start, with its
-   * last lines of stderr, and, during a restart wait, with why it went down.
+   * last lines of stderr, and, during a restart wait, with why it went down: which way, its `code` says (`StartFailure`).
+   * One stopped on request has none.
    */
   ready(): Promise<{ port?: number }>
   /** Writes `line` and a line break to its stdin; a line written while it starts goes in once it has been spawned. */

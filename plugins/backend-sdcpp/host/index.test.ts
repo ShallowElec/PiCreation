@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -32,9 +32,12 @@ const TAG = 'master-2-abc1234'
 
 let root = ''
 let close: (() => Promise<void>) | undefined
+/** Why a shared library cannot be had; the machine has each of them when undefined. */
+let missing: string | undefined
 afterEach(async () => {
   await close?.()
   close = undefined
+  missing = undefined
   await rm(root, { recursive: true, force: true })
 })
 
@@ -140,11 +143,17 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}, de
     join(root, 'engine', 'engine.json'),
     JSON.stringify({ active: `${TAG}-${build}`, ...(before ? { before: `${TAG}-${before}` } : {}) }),
   )
-  const work = join(root, 'work')
-  await mkdir(work)
-  await writeFile(join(work, 'fake.json'), JSON.stringify(fake))
+  await mkdir(join(root, 'work'))
+  await writeFile(join(root, 'work', 'fake.json'), JSON.stringify(fake))
   await writeFile(join(root, 'ffmpeg'), FAKE_FFMPEG)
   await chmod(join(root, 'ffmpeg'), 0o755)
+  return open(library, devices)
+}
+
+/** `setUp` on the folder it made, as when the app opens again. */
+async function open(library: ModelEntry[] = [], devices: GpuDevice[] = []): Promise<Setup> {
+  const work = join(root, 'work')
+  await close?.()
   const processes = localProcesses(() => {})
   close = () => processes.close()
   const gpu = localGpu(devices)
@@ -162,13 +171,16 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}, de
       onChange: () => () => {},
       offers: (list: Parameters<PluginContext['models']['offers']>[0]) => modelOffers(context, list),
     },
-    components: { need: async (id: string) => (id === 'ffmpeg' ? join(root, 'ffmpeg') : Promise.reject(new Error(id))) },
+    components: { need: async (id: string) => (missing === undefined ? join(root, id) : Promise.reject(new Error(missing))) },
     downloads: { list: () => [], onProgress: () => () => {} },
     process: {
       run: processes.run,
       supervise: (spec: ProcessSpec) => {
-        // The CUDA libraries a build loads are not on this machine, and the fake server needs none.
-        const program = processes.supervise({ ...spec, components: [] })
+        // The CUDA libraries a build loads are not on this machine, and the fake server needs none. The one that stalls
+        // is not waited for as long as a real one.
+        const stalls = readFileSync(join(work, 'fake.json'), 'utf8').includes('stalls') && spec.command.includes('-vulkan')
+        const ready = stalls && spec.ready ? { ready: { ...spec.ready, timeoutMs: 1_000 } } : {}
+        const program = processes.supervise({ ...spec, components: [], ...ready })
         programs.set(program, spec.command)
         return {
           ...program,
@@ -244,16 +256,47 @@ it('offers no model whose file has become something else, and one whose file can
   expect(backend.catalog().models.map((m) => m.id)).toEqual([SDXL.path, away.path])
 })
 
-it('goes back to the build before one just installed that does not start, and says so until it is used again', async () => {
-  const { backend, programs } = await setUp('vulkan', [SDXL], { vulkan: 'crashes' }, [], 'cpu')
-  const vulkan = () => backend.library!.state().items.find((i) => i.id === 'engine:vulkan')
-  expect(backend.catalog()).toMatchObject({ ready: true, engine: { version: TAG } })
-  expect([...programs.values()]).toEqual([join(root, 'engine', `${TAG}-cpu`, 'sd-server')])
-  expect([vulkan()?.active, vulkan()?.problem]).toEqual([undefined, 'Vulkan 版引擎无法启动，已改回 CPU 版'])
-  // Chosen by hand it stays in use, and the backend says why it does not run.
+/** The build whose sd-server runs, and what `backend` says of `build`. */
+const standing = ({ backend, programs }: Setup, build: string) => ({
+  runs: [...programs.values()].map((command) => dirname(command).split('-').at(-1)),
+  says: backend.library!.state().items.find((i) => i.id === `engine:${build}`)?.problem,
+})
+
+it('goes back for good to the build before one just installed that ends as it starts, and says so until that is used', async () => {
+  const gone = { runs: ['cpu'], says: 'Vulkan 版引擎无法启动，已改回 CPU 版' }
+  const first = await setUp('vulkan', [SDXL], { vulkan: 'crashes' }, [], 'cpu')
+  expect(first.backend.catalog()).toMatchObject({ ready: true, engine: { version: TAG } })
+  expect(standing(first, 'vulkan')).toEqual(gone)
+  await writeFile(join(first.work, 'fake.json'), '{}')
+  const again = await open([SDXL])
+  expect(standing(again, 'vulkan')).toEqual(gone)
+  await again.backend.library!.use!('engine:vulkan')
+  expect(standing(again, 'vulkan')).toEqual({ runs: ['vulkan'], says: undefined })
+})
+
+it('keeps a build the person chose by hand in use though it does not start, and says why it does not run', async () => {
+  const { backend } = await setUp('cpu', [SDXL], { vulkan: 'crashes' })
   await backend.library!.use!('engine:vulkan')
-  expect([vulkan()?.active, vulkan()?.problem]).toEqual([true, undefined])
+  expect(backend.library!.state().items.find((i) => i.active)?.id).toBe('engine:vulkan')
   expect(backend.catalog().problem).toMatch(/^引擎无法启动：/)
+})
+
+it('runs the build before while the libraries of a new one do not arrive, with the reason, and tries it again when the app opens', async () => {
+  const waits = { runs: ['vulkan'], says: 'CUDA 12 版的运行库没有下载完（下载失败：网络不可用），先用 Vulkan 版' }
+  missing = '下载失败：网络不可用'
+  const at = await setUp('cuda12', [SDXL], {}, [], 'vulkan')
+  expect([at.backend.catalog().ready, standing(at, 'cuda12')]).toEqual([true, waits])
+  await at.backend.library!.use!('engine:cuda12')
+  expect(standing(at, 'cuda12')).toEqual(waits)
+  missing = undefined
+  expect(standing(await open(), 'cuda12')).toEqual({ runs: ['cuda12'], says: undefined })
+})
+
+it('runs the build before one too slow to start only until the app opens again', async () => {
+  const slow = await setUp('vulkan', [], { vulkan: 'stalls' }, [], 'cpu')
+  expect(standing(slow, 'vulkan')).toEqual({ runs: ['cpu'], says: 'Vulkan 版引擎启动超时，先用 CPU 版' })
+  await writeFile(join(slow.work, 'fake.json'), '{}')
+  expect(standing(await open(), 'vulkan')).toEqual({ runs: ['vulkan'], says: undefined })
 })
 
 it('keeps a build just installed in use when the app closes as it starts for the first time', async () => {
