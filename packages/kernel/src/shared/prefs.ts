@@ -13,6 +13,7 @@ export const settingsSchema = z.object({
   height: z.int().min(64).max(4096),
   count: z.int().min(1).max(4),
 })
+export const taskPlaceSchema = z.strictObject({ on: z.string().min(1), model: z.string().min(1) })
 export const preferencesSchema = z.object({
   wheel: z.enum(['zoom', 'pan']),
   sky: z.boolean(),
@@ -40,7 +41,7 @@ export const preferencesSchema = z.object({
   // Any section id: one a later version no longer has opens the place's first.
   modelsTab: z.string().min(1),
   recentAdds: z.array(z.string().min(1)),
-  taskModels: z.record(z.string(), z.string()),
+  taskModels: z.record(z.string(), taskPlaceSchema),
   advanced: z.boolean(),
   exportFolder: z.string(),
   formerProjects: z.string(),

@@ -17,7 +17,7 @@ import {
   type Outcome,
   type ProjectDocument,
 } from '@picreation/core'
-import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
+import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, TaskPlace, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
 import {
@@ -672,14 +672,14 @@ export class Session {
    * points again, and a backend whose model encodes the picture once keeps that itself. The model may be a cloud one
    * that charges for each click, so the task is handed to `pay`, which puts it through the budget gate. It runs for
    * `account` (`Call.account`), the one who clicked, with their keys. With no points the engine only looks at the
-   * picture (`#lookAt`), and there is no mask. `model` is the one the person chose for it, else the app picks.
+   * picture (`#lookAt`), and there is no mask. `place` is what the person chose for it, else the app picks.
    */
   async selectObject(
     asset: string,
     points: readonly ObjectPoint[],
     pay: (spend: Spend) => Promise<unknown>,
     account: Account | undefined,
-    model?: string,
+    place?: TaskPlace,
   ): Promise<string | null> {
     const path = this.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -688,7 +688,7 @@ export class Session {
       task: 'segment',
       // No picture's recipe: no picture's model selects.
       recipe: this.#backends.newRecipe(),
-      ...(model ? { model } : {}),
+      ...place,
       media: [path],
       // The page points in shares of what it shows; the task takes the picture's pixels.
       params: { points: points.map((p) => ({ x: p.x * width, y: p.y * height, include: p.include })) },

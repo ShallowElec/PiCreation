@@ -442,13 +442,18 @@ describe('taskSetup', () => {
   const ready = engine([selects({ state: 'installed' })], { ready: true })
   const offered = { id: 'm', name: 'M', backend: 'onnx', tiers: [], capabilities: ['segment'] } as BackendInfo['models'][number]
   /** An engine that offers `items`, beside another backend, ready, standing as `how` says, that lists a model for `task`. */
-  const beside = (how: Partial<BackendSummary>, items: LibraryItem[], task = 'segment'): Omit<BackendInfo, 'runsOn'> => ({
-    models: [{ ...offered, backend: 'other', capabilities: [task] }],
+  const beside = (
+    how: Partial<BackendSummary> & Pick<BackendInfo['models'][number], 'prices'>,
+    items: LibraryItem[],
+    task = 'segment',
+  ): Omit<BackendInfo, 'runsOn'> => ({
+    models: [{ ...offered, backend: 'other', capabilities: [task], ...(how.prices ? { prices: how.prices } : {}) }],
     backends: [{ id: 'other', name: 'other', plugin: 'o', ready: true, offers, ...how }, ...engine(items).backends],
   })
 
-  it.each<[string, Partial<BackendSummary>]>([
+  it.each<[string, Parameters<typeof beside>[0]]>([
     ['a platform with its key, as that charges', { cloud: true }],
+    ['another engine of the server, as its owner set a price', { prices: [{ tier: '', per: 'hour', amount: 6, currency: 'CNY' }] }],
     ['a machine paid for by the time, which runs only what is sent there', { machine: 'gpu-box', billed: true }],
   ])('a small tool still offers the setup of the engine here beside %s', (_, how) => {
     expect(taskSetup(['segment'], beside(how, [selects()]), [python('absent')], [uv()])).toMatchObject({ state: 'missing' })

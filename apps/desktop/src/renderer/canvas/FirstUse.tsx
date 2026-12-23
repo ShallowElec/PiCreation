@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { capabilityVerb } from '@picreation/kernel/shared/api'
-import { backendsFor, engineProblem, SMALL_TOOLS, taskSetup, type TaskSetup } from '@picreation/kernel/shared/standing'
+import { backendsFor, engineProblem, platformsFor, SMALL_TOOLS, taskSetup, type TaskSetup } from '@picreation/kernel/shared/standing'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
@@ -25,7 +25,7 @@ interface TaskNeed {
 
 /**
  * What keeps this machine from `tasks`: what it lacks, on a page that may fetch it, as a server's member may not, else
- * for a small tool, which goes to no platform by itself, why no engine here does it. Undefined where nothing does.
+ * for a small tool, which goes nowhere that costs by itself, why no engine here does it. Undefined where nothing does.
  */
 export function needOf(s: Pick<State, 'principal' | 'backend' | 'envs' | 'components'>, tasks: readonly string[]): TaskNeed | undefined {
   const { backend } = s
@@ -35,7 +35,8 @@ export function needOf(s: Pick<State, 'principal' | 'backend' | 'envs' | 'compon
   const undone = backend.starting ? undefined : tasks.find((t) => SMALL_TOOLS.has(t) && !backendsFor(backend, t).length)
   if (undone === undefined) return undefined
   const engine = engineProblem(backend, undone, mayInstall)
-  return { why: engine ? `「${engine.name}」：${engine.problem}` : `没有能${capabilityVerb(undone)}的引擎` }
+  const free = platformsFor(backend, undone).length ? '免费' : ''
+  return { why: engine ? `「${engine.name}」：${engine.problem}` : `没有能${capabilityVerb(undone)}的${free}引擎` }
 }
 
 /**
@@ -61,8 +62,8 @@ export const setupSize = (n: number): number => Math.max(1, Math.round(n / 5e6))
 
 /**
  * The card for the tool that needs `tasks`; nothing once an engine here does them. `name` is the tool's, where the place
- * does not say it; `onCancel` puts the tool down, where it can be. `elsewhere` is a platform that could do it instead,
- * which `onUse` names for it. Nothing here stops with the card: a download goes on when the place it stands in closes,
+ * does not say it; `onCancel` puts the tool down, where it can be. `elsewhere` is what could do it instead for its
+ * price, a platform or a server's own engine, which `onUse` names for it. Nothing here stops with the card: a download goes on when the place it stands in closes,
  * and shows as far as it has got when it opens again.
  */
 export function FirstUse({

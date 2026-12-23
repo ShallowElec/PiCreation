@@ -60,7 +60,7 @@ import {
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
-import { engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS } from './shared/standing'
+import { costsNothing, engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS } from './shared/standing'
 import type { Box, Lack, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
@@ -1794,17 +1794,22 @@ export class Backends {
   /**
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
    * can on a ready local backend, in the order `PREFERS` gives the task, then on a ready cloud one. A small tool goes
-   * to nothing that is paid for unless the user chose it (`SMALL_TOOLS`), and a `free` call to no platform at all. A
+   * to nothing that costs unless the user chose it (`SMALL_TOOLS`), and a `free` call to no platform at all. A
    * string says why there is none: what a backend able to do it lacks, that backends are still starting, or that none
    * offers it, which it says too of a platform that lacks its key where an engine here could be set up for it.
    */
   #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
     const call = this.#currentCall(asked)
     const verb = capabilityVerb(call.task)
-    /** The first model of `backend` that can do the task, or model `id` when it can. */
+    const small = SMALL_TOOLS.has(call.task)
+    const free = (backend: string, model: ModelChoice) =>
+      costsNothing({ cloud: !!this.#catalogs.get(backend)?.cloud, billed: this.#billed(backend) }, model)
+    /** The first model of `backend` that can do the task, for a small tool one that costs nothing first; or model `id` when it can. */
     const able = (backend: string | undefined, id?: string) => {
       const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
-      return catalog?.models.find((m) => (id === undefined || m.id === id) && capabilitiesOf(catalog, m.id).includes(call.task))
+      if (backend === undefined || !catalog) return undefined
+      const models = catalog.models.filter((m) => (id === undefined || m.id === id) && capabilitiesOf(catalog, m.id).includes(call.task))
+      return (small ? models.find((m) => free(backend, m)) : undefined) ?? models[0]
     }
     if (call.model) {
       // A model the user chose is not swapped for another behind their back: it runs the task, or its reason shows.
@@ -1848,7 +1853,7 @@ export class Backends {
       if (cloud && call.free) continue
       const ready = this.#usable(backend, call.account)
       if (typeof ready !== 'string') {
-        if (!SMALL_TOOLS.has(call.task) || !(cloud || this.#billed(backend))) return { ready, model }
+        if (!small || free(backend, model)) return { ready, model }
         passed = true
         continue
       }
@@ -1858,24 +1863,31 @@ export class Backends {
     if (blocked) return blocked
     if (this.starting()) return '引擎启动中，稍后重试'
     if (here) return why(here.name, here.problem)
-    if (passed && !call.free) return `没有能${verb}的引擎：在「引擎与平台」中安装，或选择平台的模型`
+    // Nothing names a platform here: an agent reads this too, and only the person may send a picture to one.
+    if (passed && !call.free) return `没有能${verb}的免费引擎：在「引擎与平台」中安装`
     return `没有能${verb}的模型：在「引擎与平台」中安装引擎${call.free ? '' : '或启用平台'}`
   }
 
   /** The engines of this machine, each with its library and why it does not run, as the page's rules for a tool read them. */
-  #engines(): Pick<BackendSummary, 'id' | 'name' | 'problem' | 'library'>[] {
+  #engines(): Pick<BackendSummary, 'id' | 'name' | 'ready' | 'problem' | 'library'>[] {
     return this.#declared.flatMap((d) => {
       const catalog = this.#catalogs.get(d.id)
       if (!ownMachine(d) || catalog?.cloud) return []
       const library = this.#libraries.get(d.id)
       const problem = catalog?.ready ? undefined : catalog?.problem
-      return [{ id: d.id, name: d.name, ...(problem === undefined ? {} : { problem }), ...(library ? { library } : {}) }]
+      const ready = !!catalog?.ready
+      return [{ id: d.id, name: d.name, ready, ...(problem === undefined ? {} : { problem }), ...(library ? { library } : {}) }]
     })
   }
 
   /** Why no engine of this machine does small tool `task`, as the page asks (`engineProblem`). */
   #engineProblem(task: Capability): ReturnType<typeof engineProblem> {
-    return engineProblem({ models: [], backends: this.#engines() }, task)
+    const backends = this.#engines()
+    const models = backends.flatMap(({ id }) => {
+      const catalog = this.#catalogs.get(id)
+      return (catalog?.models ?? []).map((m) => ({ backend: id, capabilities: capabilitiesOf(catalog!, m.id) }))
+    })
+    return engineProblem({ models, backends }, task)
   }
 
   /** Whether an engine of this machine offers to download a model for `task`, or has it (`engineForTask`, as the page asks). */

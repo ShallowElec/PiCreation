@@ -15,6 +15,7 @@ import {
   type BackendSummary,
   type Contribution,
   type RunState,
+  type TaskPlace,
 } from '@picreation/kernel/shared/api'
 import {
   currentResult,
@@ -61,7 +62,7 @@ import { FirstUse, useTaskNeed } from './FirstUse'
 import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
-import { OBJECT_TASK, OBJECT_TASKS, runTaskOn, taskPlatform, useTaskPlatform } from './objectPlace'
+import { isPaid, OBJECT_TASK, OBJECT_TASKS, runTaskOn, taskPlatform, useTaskPlatform } from './objectPlace'
 import { phaseOf, SwapModel } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
@@ -115,18 +116,17 @@ export function taskBlocker(task: string, backend: Backends, mayInstall: boolean
 }
 
 /**
- * The engine tasks of `step`, of kind `kind`, that an engine of this machine does: none once a platform's model was
- * chosen for the step, which stays the one it runs on.
+ * The engine tasks of `step`, of kind `kind`, that an engine of this machine does for nothing: none once a model that
+ * costs, such as a platform's, was chosen for the step, which stays the one it runs on.
  */
 export function needsHere(
   kind: Contribution<'editSteps'> | undefined,
   step: Step,
-  backend: Pick<BackendInfo, 'models' | 'backends'>,
+  backend: Pick<BackendInfo, 'models' | 'backends' | 'runsOn'>,
 ): readonly string[] {
   if (!kind) return NONE
   const fields = Object.entries(kind.data.settings).flatMap(([key, f]) => (f.type === 'model' ? [step.settings[key]] : []))
-  const platforms = new Set(backend.backends.flatMap((b) => (b.cloud ? [b.id] : [])))
-  return backend.models.some((m) => fields.includes(m.id) && platforms.has(m.backend)) ? NONE : kind.data.needs
+  return fields.some((id) => typeof id === 'string' && isPaid(backend, id)) ? NONE : kind.data.needs
 }
 
 /**
@@ -412,7 +412,7 @@ export function newStep(c: Contribution<'editSteps'>, state: Pick<State, 'backen
   const settings = { ...c.data.defaults }
   for (const [key, f] of Object.entries(c.data.settings)) {
     const platform = f.type === 'model' && SMALL_TOOLS.has(f.task) ? taskPlatform(state, f.task) : undefined
-    if (platform?.chosen) settings[key] = platform.model
+    if (platform?.chosen) settings[key] = platform.place.model
   }
   return { id: crypto.randomUUID(), on: true, kind: stepKind(c.plugin, c.id), version: c.data.version, settings }
 }
@@ -1427,9 +1427,9 @@ function StepPanel({
   const set = (patch: Record<string, unknown>) => {
     if (kind) sending.current = onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })
   }
-  const nameIn = (model: string) => {
-    runTaskOn(store, modelTask, model)
-    set({ [modelKey]: model })
+  const nameIn = (place: TaskPlace) => {
+    runTaskOn(store, modelTask, place)
+    set({ [modelKey]: place.model })
   }
   const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
   const variants = link.output?.variants ?? []
@@ -1461,7 +1461,7 @@ function StepPanel({
           key={asked.join()}
           store={store}
           tasks={asked}
-          elsewhere={platform && { ...platform, onUse: () => nameIn(platform.model) }}
+          elsewhere={platform && { ...platform, onUse: () => nameIn(platform.place) }}
         />
         {/* Else the tool works on an earlier picture than the step will read (a mask, which the step scales to it), or
             on none: the steps before it run from here, in place. */}
@@ -1708,7 +1708,7 @@ export function EditTool({
           height={frame.height}
           source={input?.asset ?? frame.asset}
           waits={!platform?.chosen && need !== undefined}
-          platform={platform?.chosen ? platform.model : undefined}
+          platform={platform?.chosen ? platform.place : undefined}
           mask={typeof value === 'string' ? value : null}
           onMask={set}
         />

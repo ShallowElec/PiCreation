@@ -1794,7 +1794,7 @@ describe('Backends', () => {
         ['is not installed', 'absent', '「本机」能抠图：未安装运行环境', 'uninstalled'],
         ['crashed too often', 'crashed', `「本机」能抠图：${STRUCK_REASON}`, 'stopped'],
         ['does not run on this system', 'unsupported', '「本机」能抠图：需要 macOS 14', 'unsupported'],
-        ['is not made for it', 'none', '没有能抠图的引擎：在「引擎与平台」中安装，或选择平台的模型', 'uninstalled'],
+        ['is not made for it', 'none', '没有能抠图的免费引擎：在「引擎与平台」中安装', 'uninstalled'],
         ['has not told what it does yet', 'starting', '引擎启动中，稍后重试', undefined],
       ] as const)('goes to no platform by itself, and nothing leaves, while the engine here %s', async (_, how, reason, lacks) => {
         const { backends, check } = besidePlatform('remove-background', how, unnamed)
@@ -1812,6 +1812,19 @@ describe('Backends', () => {
         expect(check).not.toHaveBeenCalled()
       },
     )
+
+    it('a small tool goes to a free engine, however good one its server’s owner set a price for is, and to that only by name', async () => {
+      const check = vi.fn(async () => ({ ok: true }))
+      const priced = { ...cut('a'), tiers: ['high'], prices: [{ tier: 'high', per: 'hour' as const, amount: 6, currency: 'CNY' }] }
+      const both = tasks({ active: [r, priced], local: [at('remove-background', 'b', 'turbo')], cloud: [] }, { check })
+      expect(await both.checkTask(call())).toMatchObject({ ok: true, runs: { model: 'B' } })
+      const alone = tasks({ active: [r, priced], local: [], cloud: [] }, { check })
+      check.mockClear()
+      const reason = '没有能抠图的免费引擎：在「引擎与平台」中安装'
+      expect(await alone.checkTask(call({ recipe: { ...recipe, model: 'a' } }))).toMatchObject({ ok: false, reason })
+      expect(check).not.toHaveBeenCalled()
+      expect(await alone.checkTask(call({ model: 'a' }))).toMatchObject({ ok: true, runs: { model: 'A' } })
+    })
 
     it('a small tool goes to no machine paid for by the time by itself, though the picture was made there', async () => {
       const check = vi.fn(async () => ({ ok: true }))

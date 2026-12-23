@@ -18,7 +18,7 @@ import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import { CropRatios, type Crop } from './CropTool'
 import { MaskPanel } from './MaskTool'
 import { placeName, taskRows } from './ModelPicker'
-import { runTaskOn } from './objectPlace'
+import { isPaid, runTaskOn } from './objectPlace'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -215,8 +215,8 @@ function StepField({
       const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : '自动'
       const at = id ? placeOf(models, id) : undefined
       const only = able[0]?.model
-      // A small tool runs on a platform only where that is chosen here.
-      const asked = !!only && placeName(models, only.backend).cloud && SMALL_TOOLS.has(f.task)
+      // A small tool runs on a model that costs, such as a platform's, only where that is chosen here.
+      const asked = !!only && isPaid(models, only.id) && SMALL_TOOLS.has(f.task)
       // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that
       // is no longer offered keeps the menu, to go to the one that can run it or back to 自动.
       const fixed = able.length <= 1 && (id === '' || id === only?.id) && !asked
@@ -224,8 +224,8 @@ function StepField({
       const tip = id === '' && resolved ? `${f.title}：自动（${resolved}）` : `${f.title}：${name}`
       const pick = (model: string) => {
         onChange(model)
-        // Off the platform that the card had the tool run on, the next such step starts on none either.
-        if (SMALL_TOOLS.has(f.task) && !placesOf(models, model).some((b) => placeName(models, b).cloud)) runTaskOn(store, f.task, '')
+        // Off what the card had the tool run on for a price, the next such step starts on nothing that costs either.
+        if (SMALL_TOOLS.has(f.task) && !isPaid(models, model)) runTaskOn(store, f.task)
       }
       return (
         <>

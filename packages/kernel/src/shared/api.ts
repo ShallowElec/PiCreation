@@ -129,6 +129,12 @@ export type UpdatePolicy = 'notify' | 'auto' | 'pinned'
 export type KeyCheck =
   { state: 'valid'; balance?: Cost } | { state: 'invalid'; reason: string } | { state: 'unknown'; reason?: string; offline?: true }
 
+/** A model for an engine task on the backend that runs it, each by its id. */
+export interface TaskPlace {
+  on: string
+  model: string
+}
+
 /** A backend the plugins declare, as the 引擎与平台 place shows it. */
 export interface BackendSummary {
   id: string
@@ -343,8 +349,11 @@ export interface Preferences {
   modelsTab: string
   /** What the canvas's add panel added last, newest first, by its rows' keys; its 最近 lists them. */
   recentAdds: string[]
-  /** The platform's model the person last had a small tool (`SMALL_TOOLS`) run on, by its engine task; none, or '', for none. */
-  taskModels: Record<string, string>
+  /**
+   * What the person had a small tool (`SMALL_TOOLS`) run on last for its price, by its engine task: their yes to that
+   * model there, and to no other; none once they took it back.
+   */
+  taskModels: Record<string, TaskPlace>
   /** The inspector's 高级 section is open, as the person last left it: the sampler's settings and the VAE. */
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */

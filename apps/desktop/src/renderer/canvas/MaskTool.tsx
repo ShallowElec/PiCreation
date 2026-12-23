@@ -16,7 +16,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { assetUrl } from '@picreation/kernel/shared/api'
+import { assetUrl, type TaskPlace } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
@@ -187,7 +187,7 @@ async function invert(mask: string | null, width: number, height: number): Promi
  * The mask on the picture, in world units over its box (`style`): `width` × `height` are the picture's pixels, which
  * the mask has too; `source` is the picture the step reads, where an object is looked for. What looks for it may still
  * have to be fetched (`waits`, see FirstUse.tsx): objects are clicked all the same, and found once it is there. With
- * `platform`, that platform's model looks for it, as the person chose (objectPlace.tsx), at the clicks made since.
+ * `platform`, the model there looks for it, as the person chose (objectPlace.tsx), at the clicks made since.
  */
 export function MaskTool({
   style,
@@ -204,7 +204,7 @@ export function MaskTool({
   height: number
   source: string
   waits: boolean
-  platform?: string | undefined
+  platform?: TaskPlace | undefined
   mask: string | null
   onMask(mask: string): void
 }) {
@@ -362,7 +362,7 @@ export function MaskTool({
     // Kept until what it needs was there, or until the person named a platform beside its price, which is their yes to it.
     if (kept) void finding.current()
     // Looking at a picture takes an engine seconds and the mask of a click a tenth of one, so it looks before the first
-    // click. If it cannot, that click says why. A platform would charge for the look.
+    // click. If it cannot, that click says why. A model with a price would charge for the look.
     else if (platform === undefined) api.selectObject(source, []).catch(() => undefined)
   }, [mode, waits, source, platform])
 
@@ -545,7 +545,7 @@ export function MaskPanel({
           store={store}
           tasks={OBJECT_TASKS}
           name="选择对象"
-          elsewhere={platform && { ...platform, onUse: () => runTaskOn(store, OBJECT_TASK, platform.model) }}
+          elsewhere={platform && { ...platform, onUse: () => runTaskOn(store, OBJECT_TASK, platform.place) }}
           onCancel={() => chooseMaskMode('brush')}
         />
       )}

@@ -1,4 +1,5 @@
 import { STRUCK_REASON, type BackendInfo, type Contribution, type Session } from '@picreation/kernel/shared/api'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { createElement, Fragment } from 'react'
@@ -295,8 +296,8 @@ it('a platform ready to select is offered in the card with its price, and gets t
   const { taskModels } = store.state.preferences
   expect({ before, taskModels, asked: asked(), card: page.text().includes('首次使用') }).toEqual({
     before: { asked: [], card: true },
-    taskModels: { segment: 'cloud:fal:sam' },
-    asked: [[1, 'cloud:fal:sam']],
+    taskModels: { segment: { on: 'fal', model: 'cloud:fal:sam' } },
+    asked: [[1, { on: 'fal', model: 'cloud:fal:sam' }]],
     card: false,
   })
 })
@@ -324,8 +325,43 @@ it('a server’s member, who installs nothing there, is asked too before a platf
   expect({ before, list, taken: store.state.preferences.taskModels }).toEqual({
     before: { asked: [], card: true },
     list: true,
-    taken: { segment: '' },
+    taken: {},
   })
+})
+
+it('an engine of the server with a price is offered with it as a platform is, and gets no click before', async () => {
+  const { page, store, pointer, asked } = await objects(false, ['view', 'edit', 'run'])
+  const { backend } = store.state
+  const prices = [{ tier: '', per: 'hour', amount: 6, currency: 'CNY' }]
+  const priced = { id: 'd', name: 'Diffusers（服务器）', ownName: 'Diffusers', plugin: 'd', machine: SERVER_MACHINE, ready: true }
+  const model = { id: 'sam2', name: 'SAM', backend: 'd', tiers: [], capabilities: ['segment'], prices }
+  await page.settle(() =>
+    store.set({ backend: { ...backend, models: [model], backends: [...backend.backends, priced] } as unknown as BackendInfo }),
+  )
+  await pointer('pointerdown', 1, 2)
+  const before = { asked: asked(), card: page.text().includes('用 Diffusers¥6.00/小时') }
+  await page.click('用 Diffusers¥6.00/小时')
+  const named = asked()
+  await page.click('运行于：Diffusers')
+  await page.click('自动')
+  expect({ before, named, taken: store.state.preferences.taskModels }).toEqual({
+    before: { asked: [], card: true },
+    named: [[1, { on: 'd', model: 'sam2' }]],
+    taken: {},
+  })
+})
+
+it('a yes to one platform is none to another that offers the same model', async () => {
+  const { page, store, pointer, asked } = await objects(true)
+  await page.click('用 fal价格未知')
+  const { backend } = store.state
+  const moved = {
+    models: backend.models.map((m) => ({ ...m, backend: 'rep' })),
+    backends: backend.backends.map((b) => (b.id === 'fal' ? { ...b, id: 'rep', name: 'Replicate' } : b)),
+  }
+  await page.settle(() => store.set({ backend: { ...backend, ...moved } }))
+  await pointer('pointerdown', 1, 2)
+  expect({ asked: asked(), card: page.text().includes('用 Replicate价格未知') }).toEqual({ asked: [], card: true })
 })
 
 it('while a platform selects, the end of the row says so and leads back to this computer', async () => {

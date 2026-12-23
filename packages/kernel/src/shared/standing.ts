@@ -316,11 +316,18 @@ export function localStart(backends: readonly BackendSummary[], envs: Envs, mach
 }
 
 /**
- * The engine tasks of the small tools, which an engine without a GPU does on any computer. The app takes no platform for
- * one by itself, whoever asks and however the engines stand, since that gets the picture and charges for it: the person
- * names it (`platformsFor`).
+ * The engine tasks of the small tools, which an engine without a GPU does on any computer. The app takes nothing that
+ * costs for one by itself (`costsNothing`), whoever asks and however the engines stand: the person names it
+ * (`platformsFor`).
  */
 export const SMALL_TOOLS: ReadonlySet<string> = new Set(['segment', 'remove-background', 'erase', 'depth'])
+
+/**
+ * Whether what model `m` does on backend `b` costs nothing: not on a platform, which gets the picture too, nor on a
+ * machine paid for by the time, nor on a server whose owner has set a price for its GPU.
+ */
+export const costsNothing = (b: { cloud?: boolean; billed?: boolean }, m: Pick<BackendModel, 'prices'>): boolean =>
+  !b.cloud && !b.billed && !m.prices?.some((p) => p.amount > 0)
 
 /** Whether `c`, the machine's Python, is of version `minor`, e.g. '3.12': an environment is built from no other. */
 const isPython = (c: ComponentInfo, minor: string) => !!c.path && !!c.version?.startsWith(`${minor}.`)
@@ -361,15 +368,17 @@ const DOWN = new Set<string | undefined>([FAILED_REASON, STRUCK_REASON])
 export function engineProblem(
   info: {
     models: readonly Pick<BackendModel, 'backend' | 'capabilities'>[]
-    backends: readonly Pick<BackendSummary, 'id' | 'name' | 'cloud' | 'machine' | 'problem' | 'busy' | 'library'>[]
+    backends: readonly Pick<BackendSummary, 'id' | 'name' | 'ready' | 'cloud' | 'machine' | 'problem' | 'busy' | 'library'>[]
   },
   task: string,
   mayInstall = true,
 ): { name: string; problem: string; lacks: Lack } | undefined {
   if (!SMALL_TOOLS.has(task)) return undefined
   const does = (list: readonly { capabilities?: readonly string[] }[] = []) => list.some((x) => x.capabilities?.includes(task))
-  const engines = info.backends.filter((b) => !b.cloud && ownMachine(b))
-  const made = engines.filter((b) => does(b.library?.items) || does(info.models.filter((m) => m.backend === b.id)))
+  const has = (b: { id: string }) => does(info.models.filter((m) => m.backend === b.id))
+  // One that has the model and runs it is passed over for its price, which is no problem of its own.
+  const engines = info.backends.filter((b) => !b.cloud && ownMachine(b) && !(b.ready && has(b)))
+  const made = engines.filter((b) => does(b.library?.items) || has(b))
   for (const b of made.length ? made : engines.filter((b) => DOWN.has(b.problem))) {
     const own = mayInstall || !modelForTask(b.library, task) ? (b.problem ?? b.busy) : '联系所有者安装'
     const problem = b.library?.unsupported ?? own
@@ -385,16 +394,25 @@ const readyFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string):
   return info.backends.filter((b) => offering.has(b.id) && b.ready && !keyReason(b))
 }
 
+/** Whether a model of `b` that can do engine task `task` costs nothing there (`costsNothing`). */
+const freeFor = (info: Pick<BackendInfo, 'models'>, b: BackendSummary, task: string): boolean =>
+  info.models.some((m) => m.backend === b.id && m.capabilities.includes(task) && costsNothing(b, m))
+
 /**
  * The backends that can do engine task `task` now where the person chose no model for it: on no machine paid for by the
- * time, which runs only what is sent there, and for a small tool on no platform either (`SMALL_TOOLS`).
+ * time, which runs only what is sent there, and for a small tool only where it costs nothing (`SMALL_TOOLS`).
  */
 export const backendsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] =>
-  readyFor(info, task).filter((b) => !b.billed && !(b.cloud && SMALL_TOOLS.has(task)))
+  readyFor(info, task).filter((b) => !b.billed && (!SMALL_TOOLS.has(task) || freeFor(info, b, task)))
 
-/** The platforms that can do engine task `task` now, once the person names one of their models for it. */
-export const platformsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] =>
-  readyFor(info, task).filter((b) => b.cloud)
+/**
+ * The platforms that can do engine task `task` now, once the person names one of their models for it. A server's engine
+ * that does it only for a price is one of them, and comes first: the picture stays on the server.
+ */
+export const platformsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] => {
+  const paid = readyFor(info, task).filter((b) => !b.billed && !freeFor(info, b, task))
+  return [...paid.filter((b) => !b.cloud), ...paid.filter((b) => b.cloud)]
+}
 
 /** About what uv downloads for a Python, which nothing tells before it does: 20 to 35 MB by the system. */
 const PYTHON_BYTES = 30e6
