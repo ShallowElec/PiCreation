@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import sharp from 'sharp'
@@ -106,6 +106,18 @@ describe('uprightCopies', () => {
     await writeFile(path, whole)
     expect(await lies(await ask(path))).toEqual(UPRIGHT)
   })
+
+  // Windows and root read whatever a mode forbids.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'hands on the copy of a photo that could not be read at first, once it can be',
+    async () => {
+      const path = await asset(await photo(6).jpeg().toBuffer(), 'jpg')
+      await chmod(path, 0)
+      expect(await upright(path)).toBe(path)
+      await chmod(path, 0o600)
+      expect(await lies(await upright(path))).toEqual(UPRIGHT)
+    },
+  )
 
   it('hands on another picture under the name of one it has a copy of as it is', async () => {
     const path = await asset(await photo(6).jpeg().toBuffer(), 'jpg')

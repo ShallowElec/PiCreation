@@ -32,7 +32,9 @@ export async function liesTurned(file: string): Promise<boolean> {
   // One that is no picture is for whoever reads it next to say so.
   const image = (await loadSharp())(file)
   const meta = await image.metadata().catch(() => null)
-  const isTurned = (meta?.orientation ?? 1) > 1
+  // Nor is that remembered: it may only be out of reach for a moment.
+  if (!meta) return false
+  const isTurned = (meta.orientation ?? 1) > 1
   lying.set(as, isTurned)
   return isTurned
 }

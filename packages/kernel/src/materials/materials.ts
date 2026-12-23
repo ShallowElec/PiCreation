@@ -183,10 +183,7 @@ export class Materials {
         this.#changed(byHand)
         this.read(false)
       },
-      dropped: (hashes: string[]) =>
-        void this.#serially(() => this.#dropMade(hashes)).catch((error: unknown) =>
-          options.warn(`could not delete what was made from files of the library: ${messageOf(error)}`),
-        ),
+      dropped: (hashes: string[]) => void this.#serially(() => this.#dropMade(hashes)),
       warn: options.warn,
     }
     this.folders = new LinkedFolders({
@@ -802,11 +799,13 @@ export class Materials {
     }
   }
 
-  /** Deletes what was made from files that nothing points to any more. */
+  /** Deletes what was made from files that nothing points to any more. What stays, as a program has it open, is logged. */
   async #dropMade(hashes: string[]): Promise<void> {
     if (!hashes.length) return
-    for (const hash of hashes) for (const width of THUMB_WIDTHS) await rm(this.#small(hash, width), { force: true })
-    await this.#o.dropped(hashes)
+    const tried = (deleting: Promise<void>) =>
+      deleting.catch((error: unknown) => this.#o.warn(`could not delete what was made from files of the library: ${messageOf(error)}`))
+    for (const hash of hashes) for (const width of THUMB_WIDTHS) await tried(rm(this.#small(hash, width), { force: true }))
+    await tried(this.#o.dropped(hashes))
   }
 
   /**

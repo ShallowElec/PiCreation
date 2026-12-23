@@ -792,7 +792,7 @@ it('has what 素材库 keeps of a project lead to where it was moved, at the nex
   }
 })
 
-it('hands a photo on upright to an edit step, and once it is deleted for good keeps nothing it made of it', async () => {
+it('hands a photo on upright to an edit step, and once it is deleted for good keeps nothing it made of it that no card needs', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const read = { id: 'read', name: '读取', hue: 10, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} }
   const manifest = {
@@ -826,15 +826,25 @@ it('hands a photo on upright to an edit step, and once it is deleted for good ke
     expect(await lies(check!.blocker!)).toEqual(UPRIGHT)
 
     const [hash] = asset.split('.') as [string]
-    const [added] = await kernel.addMaterials([{ path }])
-    const { id } = added as { id: string }
+    const deleteForGood = async () => {
+      const [added] = await kernel.addMaterials([{ path }])
+      const { id } = added as { id: string }
+      await kernel.deleteMaterials([id])
+      await kernel.emptyMaterials([id])
+      return (await readdir(dataDir, { recursive: true })).filter((name) => name.includes(hash)).toSorted()
+    }
+    await kernel.addMaterials([{ path }])
     for (const width of [1024, 512, 256] as const) {
       expect(await kernel.materialThumbnail(hash, width)).not.toBeNull()
       expect(await kernel.thumbnail(asset, width)).not.toBeNull()
     }
-    await kernel.deleteMaterials([id])
-    await kernel.emptyMaterials([id])
-    expect((await readdir(dataDir, { recursive: true })).filter((name) => name.includes(hash))).toEqual([])
+    // One that cannot be deleted, as a program has it open, keeps no other.
+    const stuck = join('thumbs', '64', hash)
+    await mkdir(join(dataDir, stuck), { recursive: true })
+    expect(await deleteForGood()).toEqual([stuck, join('upright', `${hash}.upright.jpg`)])
+    await rm(join(dataDir, stuck), { recursive: true })
+    await kernel.newProject()
+    expect(await deleteForGood()).toEqual([])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

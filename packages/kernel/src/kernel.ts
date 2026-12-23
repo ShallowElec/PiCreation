@@ -68,7 +68,7 @@ import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
 import { ProcessSupervisor, runSpecSchema } from './processes'
 import { PrefsStore } from './prefs'
-import { namesIn, PROJECT_FILE } from './project'
+import { ASSETS, namesIn, PROJECT_FILE } from './project'
 import { Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
@@ -810,8 +810,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A picture that is in a project as well has them made again when they are next asked for.
     dropped: async (hashes) => {
       const gone = new Set(hashes)
-      for (const folder of [...THUMB_WIDTHS.map((width) => join(thumbDir, String(width))), uprightDir])
-        for (const name of await namesIn(folder)) if (gone.has(name.slice(0, 64))) await rm(join(folder, name), { force: true })
+      const drop = async (folder: string) => {
+        for (const name of await namesIn(folder))
+          if (gone.has(name.slice(0, 64)))
+            await rm(join(folder, name), { force: true }).catch((error: unknown) =>
+              logs.add('kernel', 'warn', `could not delete ${join(folder, name)}: ${String(error)}`),
+            )
+      }
+      for (const width of THUMB_WIDTHS) await drop(join(thumbDir, String(width)))
+      // A run of the open project may be about to read the upright copy of a photo in it, which goes at the next start.
+      if (session) for (const name of await namesIn(join(session.project.dir, ASSETS))) gone.delete(name.slice(0, 64))
+      await drop(uprightDir)
     },
     changed: () => materialsNews.changed(),
     warn: (message) => logs.add('kernel', 'warn', message),

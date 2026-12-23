@@ -418,6 +418,18 @@ describe('deleting', () => {
     expect(() => materials.restore([first])).toThrow('已彻底删除，无法恢复')
   })
 
+  it('is emptied though something made of a file cannot be deleted, as a program has it open', async () => {
+    await materials.close()
+    const dropped = () => Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }))
+    materials = await openLibrary(join(dir, 'library'), { dropped })
+    const ids = [await keep('一.png'), await keep('二.png')]
+    await allRead()
+    await mkdir(join(dir, 'library', 'derived', '64', `${search().tiles[0]!.hash}.webp`), { recursive: true })
+    materials.delete(ids)
+    await materials.empty()
+    expect([found({ in: 'bin' }), await blobs()]).toEqual([[], []])
+  })
+
   it('deletes for good what has been in the 回收站 for 30 days', async () => {
     materials.delete([await keep('旧.png')])
     vi.setSystemTime(Date.now() + 29 * 24 * 3_600_000)
