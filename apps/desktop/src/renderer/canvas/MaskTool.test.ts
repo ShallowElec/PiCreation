@@ -58,7 +58,7 @@ it('reports a pending mask store and publishes its resulting asset only after th
   await pointer('pointerup', 1, 2)
   expect({ pending: onStoring.mock.calls.length, published: onMask.mock.calls }).toEqual({ pending: 1, published: [] })
   await page.settle(() => finish(mask))
-  expect(onMask).toHaveBeenCalledExactlyOnceWith(mask)
+  expect(onMask).toHaveBeenCalledExactlyOnceWith(mask, null)
 })
 
 it('does not bring back a mask cleared while its last stroke is being stored', async () => {

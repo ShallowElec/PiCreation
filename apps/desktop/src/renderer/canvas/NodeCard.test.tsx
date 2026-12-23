@@ -14,6 +14,7 @@ import { commandsOf, mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
+import { endsInEdit } from '../unsaved'
 import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
@@ -62,6 +63,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
   new Store(
     {
       document: { nodes: { n1: node }, edges: {} },
+      project: { dir: '/projects/sea' },
       rev: 0,
       runs,
       backend: info,
@@ -856,14 +858,15 @@ it('重新生成 with a fixed seed agrees to pay only for the edit steps its but
   expect({ said: page.text().includes('US$0.08'), agreed }).toEqual({ said: true, agreed: [{ s2: { places: shown, cost: [cost] } }] })
 })
 
-it('Enter in the prompt agrees to the price its run button said, not to a higher one that comes in while the words are saved', async () => {
+it('Enter in the prompt agrees to the price its run button said, not to a higher one that comes in while a mask is stored', async () => {
   vi.useFakeTimers()
   const usd = (amount: number) => ({ amount, currency: 'USD' })
   const paid = (amount: number) => [{ id: 's1', costs: [usd(amount)], shown: { 'instruct-edit': fal } }]
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
   const checked = vi.spyOn(api, 'checkSteps').mockResolvedValue(paid(0.04))
-  const saving = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
-  vi.spyOn(api, 'execute').mockReturnValue(saving.promise)
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const stored = Promise.withResolvers<void>()
+  void endsInEdit({ name: '局部重绘', card: 'n1', place: 'x', store: () => stored.promise })
   const started = vi.spyOn(api, 'run').mockResolvedValue({})
   const store = caughtUp(storeWith(picture({ results: [], steps: [step('s1')] })))
   const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
@@ -876,7 +879,8 @@ it('Enter in the prompt agrees to the price its run button said, not to a higher
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const said = page.text().includes('US$0.20')
-  await page.settle(() => saving.resolve({ ok: true, rev: 1, result: null }))
+  await page.settle(() => stored.resolve())
+  await page.settle()
   const agreed = started.mock.calls.map(([, options]) => options?.shown?.['n1']?.['s1']?.cost)
   expect({ said, agreed }).toEqual({ said: true, agreed: [[usd(0.04)]] })
 })
