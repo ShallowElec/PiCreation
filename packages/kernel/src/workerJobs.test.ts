@@ -380,6 +380,8 @@ it.each<[string, (jobs: WorkerJobs) => Promise<{ ids: string[]; jobs: WorkerJobs
     'after the worker restarted',
     async (jobs) => {
       const first = await jobs.submit('b', REQUEST, 'k', C, ALICE)
+      // Or both workers may run it, the second making its folder after the test.
+      await run(0)
       const again = await restart(jobs)
       return { ids: [first, await again.submit('b', REQUEST, 'k', C, ALICE)], jobs: again }
     },
