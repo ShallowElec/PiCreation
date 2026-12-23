@@ -900,6 +900,31 @@ it('a new picture being written goes as someone else signs in, and does not run 
   expect([seen.drafting.draft, run.mock.calls]).toEqual([null, []])
 })
 
+it('what one person was writing, on the canvas and before that, is not the next one’s who signs in, and is back with them', async () => {
+  const { answers } = answering()
+  const store = windowed()(storeOf({}))
+  const seen = {} as Seen
+  const page = mountDrafting(store, (now) => Object.assign(seen, now))
+  await write(store, seen, page, '雾')
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 5000 }, [], act.newRecipe(store, '雾中灯塔')))
+  /** `id` signs in from another tab, which this one finds out as its connection comes back. */
+  const signIn = (id: string) => {
+    const { project, backend, settings, doc: document, rev } = store.state
+    const session = { project, backend, settings, document, rev, runs: [], principal: { id } } as unknown as Session
+    vi.spyOn(api, 'session').mockResolvedValueOnce(session)
+    return page.settle(() => void store.reload())
+  }
+  await signIn('bob')
+  const next = [seen.drafting.draft, store.state.drafts]
+  await write(store, seen, page, '雪')
+  await page.settle(() => answers.at(-1)?.resolve({ ok: true, rev: store.state.rev, result: { id: 'a' } }))
+  await signIn('me')
+  expect([next, await drafted(seen, page)]).toEqual([
+    [null, []],
+    ['雾中灯塔', '雾'],
+  ])
+})
+
 it('a new picture moved before the kernel answers for it runs', async () => {
   const { store, seen, page } = writing()
   const run = vi.spyOn(api, 'run').mockResolvedValue({})

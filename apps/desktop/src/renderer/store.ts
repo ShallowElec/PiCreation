@@ -460,6 +460,7 @@ export class Store {
   readonly #listeners = new Set<() => void>()
   /** Updates that arrive while the session is asked for again, applied once it is in. */
   #held: Update[] | null = null
+  readonly #leaving = new Set<() => void>()
 
   constructor(session: Session, updates: UpdateState) {
     this.#state = {
@@ -538,6 +539,15 @@ export class Store {
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
+  }
+
+  /**
+   * Calls `leave` before the page goes to someone else signed in here: what only a part of the page holds yet it puts
+   * into the state, which is kept for the person it is of.
+   */
+  beforeHandover(leave: () => void): () => void {
+    this.#leaving.add(leave)
+    return () => this.#leaving.delete(leave)
   }
 
   set(patch: Partial<State>): void {
@@ -637,6 +647,7 @@ export class Store {
       const session = await api.session()
       if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home, this)
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
+      if (changedPerson) for (const leave of this.#leaving) leave()
       this.set({
         ...fromSession(session),
         ...(changedPerson
@@ -773,36 +784,52 @@ export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.a
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
  * (`State.awaitingStart`), and the new pictures that are not made yet (`State.drafts`). The page loads anew with each
  * project it opens, and all of it is there again when the person comes back to this one, as from the sample. A project
- * without words is cleared away then, and a new one may get its folder.
+ * without words is cleared away then, and a new one may get its folder. Someone else who signs in here has their own,
+ * and the one before has theirs again once they are back.
  */
 export function keepStart(store: Store, storage: VisitStorage): void {
   const key = startKey(store.state.project.dir)
-  const kept = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & { by?: string; awaited?: AwaitedStart; drafts?: Draft[] }
-  const { by, recipe, picked, offer, awaited } = kept
-  if (by === personOf(store.state)) {
+  /** By the person. */
+  const read = () =>
+    JSON.parse(storage.getItem(key) ?? '{}') as Record<string, StartDraft & { awaited?: AwaitedStart; drafts?: readonly Draft[] }>
+  const take = () => {
+    const kept = read()[personOf(store.state)]
+    if (!kept) return
+    const { recipe, picked, offer, awaited } = kept
     // One an older version of the app wrote may not fit this one.
-    const read = recipeSchema.safeParse(recipe)
+    const own = recipeSchema.safeParse(recipe)
     const drafts = (kept.drafts ?? []).flatMap((left) => {
       const { success, data } = recipeSchema.safeParse(left.recipe)
       return success ? [{ ...left, recipe: data }] : []
     })
-    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, drafts })
-    // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
-    // picture, or the next one written would wait on it instead.
-    if (awaited && (awaited.picture || drafts.length))
-      store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
+    store.set({
+      start: { ...(own.success && { recipe: own.data, picked }), offer },
+      drafts,
+      // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
+      // picture, or the next one written would wait on it instead.
+      ...(awaited &&
+        (awaited.picture || drafts.length) && {
+          awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' },
+        }),
+    })
   }
-  let { start, awaitingStart, drafts } = store.state
+  take()
+  let last = store.state
   store.subscribe(() => {
-    const now = store.state
-    if (now.start === start && now.awaitingStart === awaitingStart && now.drafts === drafts) return
-    ;({ start, awaitingStart, drafts } = now)
-    const kept = {
+    const [before, now] = [last, store.state]
+    last = now
+    if (personOf(now) !== personOf(before)) return take()
+    const { start, awaitingStart, drafts } = now
+    if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts) return
+    const kept = read()
+    const own = {
       ...(startWritten(now) && start),
       ...(drafts.length && { drafts }),
       ...(awaitingStart && { awaited: awaitingStart }),
     }
-    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify({ ...kept, by: personOf(store.state) }))
+    if (Object.keys(own).length) kept[personOf(now)] = own
+    else delete kept[personOf(now)]
+    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
     else storage.removeItem(key)
   })
 }

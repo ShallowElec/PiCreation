@@ -315,6 +315,17 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [store],
   )
+  // What the one before was writing goes with them as someone else signs in: it is not the next one's to read, or to
+  // run. First of what listens here, as the next one's own drafts are in the list by then.
+  useEffect(() => {
+    let person = personOf(store.state)
+    return store.subscribe(() => {
+      if (personOf(store.state) === person) return
+      person = personOf(store.state)
+      kept.current = ''
+      setDraft(null)
+    })
+  }, [store, setDraft])
   const free = draft === null
   // A draft that is no picture yet and shows nowhere (`unmade`) goes on here once the canvas alone shows, with no other
   // on it. In a picture opened over it, it waits: there it would take each press and Escape for its own.
@@ -601,15 +612,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   )
   // One the kernel had made after all, its answer lost, goes on by itself once its picture shows, as if answered.
   useEffect(() => {
-    let person = personOf(store.state)
     const hear = () => {
-      if (personOf(store.state) !== person) {
-        // What the one before was writing goes with them: it is not the next one's to read, or to run.
-        person = personOf(store.state)
-        kept.current = ''
-        setDraft(null)
-        return
-      }
       const { doc, drafts, making } = store.state
       const stands = (d: act.Draft) => act.draftPicture(store.state, d) !== undefined
       // Seen once, a picture gone again is not still being made, as one undone before the kernel answered.
@@ -630,7 +633,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     }
     hear()
     return store.subscribe(hear)
-  }, [store, ask, changeDraft, setDraft])
+  }, [store, ask, changeDraft])
   const finishDraft = useCallback(
     (start: boolean, others?: act.ModelPick[]) => {
       leaveField()
@@ -666,7 +669,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     return () => void (writing = undefined)
   }, [finishDraft])
   // Loaded anew by anything else, as when another window opens another project, this window keeps the draft for when the
-  // project is open in it again; one with no words and no line goes, as a press away drops it.
+  // project is open in it again, and as someone else signs in, for when the person is back; one with no words and no
+  // line goes, as a press away drops it.
   useEffect(() => {
     const keep = () => {
       if (!draftRef.current) return
@@ -679,7 +683,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     }
     window.addEventListener('pagehide', keep)
     window.addEventListener('pageshow', back)
+    const stay = store.beforeHandover(keep)
     return () => {
+      stay()
       window.removeEventListener('pagehide', keep)
       window.removeEventListener('pageshow', back)
     }
