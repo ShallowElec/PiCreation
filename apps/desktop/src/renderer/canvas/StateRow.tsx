@@ -1,13 +1,14 @@
 /**
  * The states of a picture in a row: 原图, the picture as made, then each edit step with what it made of the one before. On
  * the picture's page a press looks at a state; in the panel of a picture selected on the canvas it opens the page there.
+ * Under a card stands what was asked of that step, as its tool's name would be the same under many (`stepSays`).
  * A card's ⋯ turns its step off, moves or removes it, and a drag moves it too, each one undo step. 全部更新 stands at the
  * end only while something is out of date.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, remakesSame, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
-import { failedStep, staleSteps, stepsOf, type Step } from '@picreation/kernel/shared/steps'
+import { failedStep, staleSteps, stepsOf, type Size, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { Again, Back, Eye, More, Off, Trash } from '../icons'
 import { motionOff } from '../motion'
@@ -16,9 +17,13 @@ import { holds, useStore, type Store } from '../store'
 import { stateTip } from '../ui/labels'
 import { useStopped } from './CardControls'
 import { IconMenu, MenuAction } from './controls'
+import { cropRatio, turnOf, turns, type Crop } from './CropTool'
 import { changedSince, recipeFieldOf } from './differences'
-import { frames, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
+import { frames, inputSize, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
+import type { StepDef } from './editPage'
+import { stepIcon } from './EditRail'
 import { aboutSeconds, priceText, useStepsPrice } from './RecipeBar'
+import { padRatio, type Sides } from './StepForm'
 import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
 
 /** How far, in px, a card has to be dragged before it moves; less is a press that chooses it. */
@@ -170,6 +175,26 @@ function useStepDrag(store: Store, id: string, steps: readonly Step[], row: Reac
   return { drag, start, moved }
 }
 
+/**
+ * What step `step` of kind `c` was asked to do to a picture of `size`, in a few words: its words; else the setting that
+ * says most, the ratio it cut or widened the picture to, or what was picked of a few. Null for one that says neither.
+ */
+function stepSays({ data }: StepDef, { settings }: Step, size: Size | null): string | null {
+  const fields = Object.entries(data.settings).map(([key, field]) => ({ field, value: settings[key] }))
+  for (const { field, value } of fields) if (field.type === 'text' && typeof value === 'string' && value.trim()) return value.trim()
+  const turned = turnOf(data.settings, settings)
+  for (const { field, value } of fields) {
+    let says: string | null | undefined
+    if (field.type === 'crop') says = size && cropRatio(value as Crop | null, size, turned)
+    else if (field.type === 'pad') says = size && value ? padRatio(value as Sides, size) : null
+    // A crop that turns nothing does not say so.
+    else if (field.type === 'choice' && !(turns(data.settings) && !turned.rotate))
+      says = field.options.find((o) => o.value === value)?.title
+    if (says) return says
+  }
+  return null
+}
+
 export function StateRow({
   store,
   id,
@@ -227,6 +252,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
         />
         {links.map((l, i) => {
           const { step } = l
+          const c = kinds.get(step.kind)
           const badge = stepBadge(
             l,
             checks.get(step.id),
@@ -238,7 +264,9 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
             <StateCard
               key={step.id}
               step={step}
+              icon={c && stepIcon(c)}
               name={stepName(kinds, step.kind)}
+              says={c && stepSays(c, step, inputSize(links, checks, step.id))}
               still={stillFor(l)}
               preview={running === step.id ? preview : undefined}
               waits={!l.used}
@@ -293,7 +321,9 @@ function stillFor({ used, output, in: input }: FrameLink): string | undefined {
 
 function StateCard({
   step,
+  icon,
   name,
+  says,
   still,
   preview,
   waits,
@@ -307,7 +337,11 @@ function StateCard({
 }: {
   /** The step it stands for; none for the picture as made. */
   step?: Step
+  /** Its tool's icon, before what the card says. */
+  icon?: React.ReactNode
   name: string
+  /** What was asked of it, which the card says instead of its name. */
+  says?: string | null | undefined
   still: string | undefined
   /** While it is being made, how it looks so far. */
   preview: string | undefined
@@ -324,6 +358,8 @@ function StateCard({
   menu?: (close: () => void) => React.ReactNode
 }) {
   const off = step?.on === false
+  // The card cuts long words short: whoever points at it or has it read out gets them whole, with the tool's name.
+  const whole = says ? `${name}：${says}` : name
   const card = useRef<HTMLDivElement>(null)
   // The row alone scrolls: `scrollIntoView` to the middle would move whatever around it can. A row that gets another width
   // has another middle.
@@ -346,9 +382,9 @@ function StateCard({
       <button
         className="state-open"
         disabled={!onOpen}
-        aria-label={[badge?.text, name].filter(Boolean).join(' ')}
+        aria-label={[badge?.text, whole].filter(Boolean).join(' ')}
         aria-current={chosen || undefined}
-        data-tip={badge?.tip}
+        data-tip={[says && whole, badge?.tip].filter(Boolean).join('\n') || undefined}
         aria-description={badge?.tip}
         onClick={onOpen}
         onPointerDown={onDragStart}
@@ -368,7 +404,10 @@ function StateCard({
             )
           )}
         </span>
-        <span className="state-name">{name}</span>
+        <span className="state-name">
+          {icon}
+          <span>{says ?? name}</span>
+        </span>
       </button>
       {menu && (
         <IconMenu label="更多" icon={<More />}>

@@ -266,7 +266,7 @@ test('the 原图 state in a square-cropped picture page still shows the original
     await window.emulateMedia({ reducedMotion: 'reduce' })
     await editedWith(window, ['裁剪'])
     const states = pageOf(window).getByRole('list', { name: '编辑步骤' })
-    await expect(states).toContainText('裁剪')
+    await expect(states).toContainText('1:1')
     /** Width over height of the big picture's card and of the file it shows, once that has loaded. */
     const shapes = () =>
       window.locator('.canvas.editing .pile .card').evaluate((main) => {
@@ -359,7 +359,7 @@ async function editedWith(window: Page, kinds: string[]) {
     // their named action is pressed.
     if (tool === '裁剪') {
       await panelOf(window).getByRole('radio', { name: '1:1' }).click()
-      await expect(pageOf(window).locator('.state-card.on .state-name')).toHaveText('裁剪')
+      await expect(pageOf(window).locator('.state-card.on .state-name')).toHaveText('1:1')
       await panelOf(window).getByRole('button', { name: '完成', exact: true }).click()
     }
   }
@@ -387,7 +387,7 @@ test('an instruction typed into 指令编辑 runs from its one page action witho
     await panel.getByPlaceholder('例如：把天空换成黄昏').fill('把天空换成黄昏')
     const runTo = panel.locator('[data-edit-action]')
     await runTo.click()
-    await expect(pageOf(window).getByRole('list', { name: '编辑步骤' })).toContainText('指令编辑', TWO_RUNS)
+    await expect(pageOf(window).getByRole('list', { name: '编辑步骤' })).toContainText('把天空换成黄昏', TWO_RUNS)
   } finally {
     await app.close()
   }
@@ -425,7 +425,7 @@ test('in a 1024×640 window the panel folds without losing the selected state, w
     await expect(pageOf(window).locator('.side-panel')).toHaveCount(0)
     await expect(panelOf(window).locator('[data-edit-action]')).toHaveText('扩图')
     const row = pageOf(window).locator('.states')
-    await expect(row.locator('.state-card.on .state-name')).toHaveText('裁剪')
+    await expect(row.locator('.state-card.on .state-name')).toHaveText('1:1')
     // Off the middle of the window, which is 1024 wide; it glides there as the room the inspector kept goes.
     const off = async () => {
       const box = await row.boundingBox()

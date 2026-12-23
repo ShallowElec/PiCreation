@@ -15,7 +15,20 @@ import type { Store } from '../store'
 import { Chip as Badge } from '../ui/labels'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
-import { CropRatios, FREE, RatioField, ratioThat, turnCrop, turnOf, turns, turnSize, unturnCrop, type Crop, type Turned } from './CropTool'
+import {
+  CropRatios,
+  FREE,
+  RatioField,
+  ratioThat,
+  readRatio,
+  turnCrop,
+  turnOf,
+  turns,
+  turnSize,
+  unturnCrop,
+  type Crop,
+  type Turned,
+} from './CropTool'
 import { placeName, taskRows } from './ModelPicker'
 import { trimClock, type Trim } from './TrimBar'
 
@@ -404,17 +417,28 @@ function padTo(ratio: number, w: number, h: number): Sides {
   return { left: Math.round(x), right: Math.round(x), top: Math.round(y), bottom: Math.round(y) }
 }
 
+/** The size border `pad` makes a picture of `w`×`h`, and its ratio by name: 自由 for no border and for no such ratio. */
+function padded(pad: Sides, w: number, h: number): { wide: number; tall: number; name: string } {
+  const [wide, tall] = [w + pad.left + pad.right, h + pad.top + pad.bottom]
+  const has = (ratio: number) => Math.abs(wide - tall * ratio) <= Math.max(1, ratio)
+  return { wide, tall, name: wide === w && tall === h ? FREE : ratioThat(has, w / h, tall > wide) }
+}
+
+/** The ratio border `pad` widens a picture of `size` to, as its tile reads; null for no border and for no such ratio. */
+export function padRatio(pad: Sides, size: { width: number; height: number }): string | null {
+  const { wide, tall, name } = padded(pad, size.width, size.height)
+  return name === FREE ? null : readRatio(name, tall > wide)
+}
+
 /** The ratios to extend a picture to, of the border it has the one that makes. */
 function PadRatios({ pad, input, onChange }: { pad: Sides; input: StepInputSize | null; onChange(pad: Sides): void }) {
   const [w, h] = [input?.width ?? 1024, input?.height ?? 1024]
-  const [wide, tall] = [w + pad.left + pad.right, h + pad.top + pad.bottom]
-  const upright = tall > wide
-  const none = wide === w && tall === h
+  const { wide, tall, name } = padded(pad, w, h)
   return (
     <RatioField
-      name={none ? FREE : ratioThat((ratio) => Math.abs(wide - tall * ratio) <= Math.max(1, ratio), w / h, upright)}
+      name={name}
       aspect={w / h}
-      upright={upright}
+      upright={tall > wide}
       why={wide === tall ? '正方形不分横竖' : undefined}
       onPick={(_, ratio) => ratio !== null && onChange(padTo(ratio, w, h))}
       onTurn={() => onChange(padTo(tall / wide, w, h))}

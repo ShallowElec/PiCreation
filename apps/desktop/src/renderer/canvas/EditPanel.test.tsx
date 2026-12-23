@@ -329,8 +329,32 @@ it('says that the picture’s words changed on 原图 alone, as its steps stand 
   const cards = page.tagged('button').filter((b) => b.class === 'state-open')
   expect(cards.map((b) => [b['aria-label'], b['data-tip']])).toEqual([
     ['已改动 原图', '已改动：提示词已更改'],
-    ['局部重绘', undefined],
+    ['局部重绘：金色', '局部重绘：金色'],
   ])
+})
+
+const choice = (...options: [number, string][]) => ({ type: 'choice', options: options.map(([value, title]) => ({ value, title })) })
+const CROPS = { crop: { type: 'crop' }, rotate: choice([0, '不旋转'], [90, '顺时针 90°']), flip: { type: 'boolean' } }
+// The picture is 400×300.
+it.each<[string, object, Step['settings'], string | null]>([
+  ['its words', { size: choice([2, '2×']), text: { type: 'text' } }, { size: 2, text: '一只小船\n在海上' }, '一只小船\n在海上'],
+  ['the ratio it widened the picture to', { pad: { type: 'pad' } }, { pad: { left: 67, right: 67, top: 0, bottom: 0 } }, '16:9'],
+  ['the ratio it cut the picture to, as that stands', CROPS, { crop: { x: 0, y: 0, w: 0.75, h: 1 }, rotate: 0, flip: false }, '1:1'],
+  ['an upright ratio', CROPS, { crop: { x: 0, y: 0.125, w: 1, h: 0.75 }, rotate: 90, flip: false }, '9:16'],
+  ['how it turned a picture it cut nothing off', CROPS, { crop: null, rotate: 90, flip: false }, '顺时针 90°'],
+  ['what was picked of a few', { factor: choice([2, '2×'], [4, '4×']) }, { factor: 4 }, '4×'],
+  [
+    'the tool alone, for no words and nothing picked',
+    { ...CROPS, text: { type: 'text' } },
+    { crop: null, rotate: 0, flip: false, text: ' ' },
+    null,
+  ],
+])('a card of the row says %s, and whole, after its tool, to who points at it or has it read out', async (_, fields, settings, says) => {
+  const { page } = await open({ steps: [paint(settings)], data: { settings: fields }, checks: [check()] })
+  const card = page.tagged('button').filter((b) => b.class === 'state-open')[1]
+  const whole = says === null ? '局部重绘' : `局部重绘：${says}`
+  expect([card?.['aria-label'], card?.['data-tip']]).toEqual([`未运行 ${whole}`, says === null ? undefined : whole])
+  expect(page.text()).toContain(`未运行${says ?? '局部重绘'}`)
 })
 
 /** Event `type`, sent at `timeStamp`, which an event made here does not take. */
@@ -451,8 +475,8 @@ it('shows a running step’s percent and remaining time, with one stop action', 
 const onStep: RunState = { node: 'p', state: 'running', kind: 'steps', progress: 0.5, preview: 2, step: { id: 's', index: 0, count: 1 } }
 const onPicture: RunState = { node: 'p', state: 'running', kind: 'generate', progress: 0.5, preview: 2 }
 it.each<[string, string | null, RunState, string, boolean]>([
-  ['a step while 原图 is looked at', null, onStep, '50% 局部重绘', false],
-  ['the step looked at', 's', onStep, '50% 局部重绘', true],
+  ['a step while 原图 is looked at', null, onStep, '50% 局部重绘：金色', false],
+  ['the step looked at', 's', onStep, '50% 局部重绘：金色', true],
   ['原图 while a step is looked at', 's', onPicture, '50% 原图', false],
   ['原图, looked at', null, onPicture, '50% 原图', true],
 ])('shows what is being made in its own card, and over the picture only when it is looked at: %s', async (_, state, run, card, over) => {

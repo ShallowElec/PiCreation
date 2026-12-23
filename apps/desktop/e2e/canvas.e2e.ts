@@ -1243,7 +1243,7 @@ test('double-clicking a picture outside its media opens its flat editor, where a
     await edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '裁剪' }).click()
     await edit.getByRole('button', { name: '向右转 90°' }).click()
     await edit.getByRole('complementary', { name: '编辑面板' }).getByRole('button', { name: '完成' }).click()
-    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('裁剪')
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('顺时针 90°')
     await window.keyboard.press('Escape')
     await expect(edit).toHaveCount(0)
     // Turned a quarter, the landscape picture now stands upright on the canvas.
@@ -1388,6 +1388,7 @@ test('dragging a step card before another reorders the steps and undo puts them 
     const panel = editPanel(window)
     const names = editStates(window).locator('.state-name')
     const faces = editStates(window).locator('.state-face')
+    const [turned, asked] = ['顺时针 90°', '把天空换成黄昏']
     for (const [i, name] of ['裁剪', '指令编辑', '裁剪'].entries()) {
       await rail.getByRole('button', { name }).click()
       if (name === '裁剪') {
@@ -1395,10 +1396,10 @@ test('dragging a step card before another reorders the steps and undo puts them 
         await expect(names).toHaveCount(i + 2)
         await panel.getByRole('button', { name: '完成' }).click()
       } else {
-        await panel.getByLabel('修改内容').fill('把天空换成黄昏')
+        await panel.getByLabel('修改内容').fill(asked)
         await panel.getByRole('button', { name: '修改', exact: true }).click()
       }
-      await expect(editStates(window).locator('.state-card.on .state-name')).toHaveText(name, TWO_RUNS)
+      await expect(editStates(window).locator('.state-card.on .state-name')).toHaveText(name === '裁剪' ? turned : asked, TWO_RUNS)
       await expect(panel.getByRole('button', { name: '停止' })).toHaveCount(0)
     }
     const third = await faces.nth(3).boundingBox()
@@ -1408,9 +1409,9 @@ test('dragging a step card before another reorders the steps and undo puts them 
     await window.mouse.down()
     await window.mouse.move(first.x + first.width / 4, first.y + first.height / 2, { steps: 8 })
     await window.mouse.up()
-    await expect(names).toHaveText(['原图', '裁剪', '裁剪', '指令编辑'])
+    await expect(names).toHaveText(['原图', turned, turned, asked])
     await window.keyboard.press('Control+z')
-    await expect(names).toHaveText(['原图', '裁剪', '指令编辑', '裁剪'])
+    await expect(names).toHaveText(['原图', turned, asked, turned])
   } finally {
     await app.close()
   }

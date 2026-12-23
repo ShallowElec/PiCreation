@@ -128,6 +128,20 @@ function heldRatio(chosen: string | null, crop: Crop | null, aspect: number): st
   return (crop && RATIOS.find((r) => r.of(aspect) !== null && has(r.name))?.name) ?? FREE
 }
 
+/** Ratio `name` as it reads of something `upright`: 3:4 for 4:3. */
+export const readRatio = (name: string, upright: boolean): string =>
+  upright && RATIOS.some((r) => r.name === name && r.turns) ? name.split(':').reverse().join(':') : name
+
+/**
+ * The ratio crop `crop` cuts a picture of `size` to, turned as `turned`, as its tile reads; null for no crop and for no
+ * such ratio.
+ */
+export function cropRatio(crop: Crop | null, size: { width: number; height: number }, turned: Turned): string | null {
+  const [shown, { width, height }] = [turnCrop(crop, turned), turnSize(size, turned)]
+  const name = heldRatio(null, shown, width / height)
+  return name === FREE ? null : readRatio(name, upright(shown, width / height))
+}
+
 /** The first of the ratios, by name, for which `has` its value on a picture of `aspect`, turned for an `upright` one; else 自由. */
 export const ratioThat = (has: (ratio: number) => boolean, aspect: number, upright: boolean): string =>
   RATIOS.find((r) => {
@@ -365,7 +379,7 @@ export function RatioField({
               label: (
                 <>
                   <i className={ratio === null ? 'free' : undefined} style={shapeStyle(ratio)} />
-                  {r.turns && upright ? r.name.split(':').reverse().join(':') : r.name}
+                  {readRatio(r.name, upright)}
                 </>
               ),
             }

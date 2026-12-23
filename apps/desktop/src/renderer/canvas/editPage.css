@@ -473,7 +473,19 @@
 }
 
 .state-name {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.state-name > :is(svg, img) {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.state-name > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

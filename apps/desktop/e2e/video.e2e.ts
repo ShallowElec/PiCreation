@@ -138,7 +138,7 @@ test('interpolating a video doubles its frame rate', async () => {
     await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('原图')
     await edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '补帧' }).click()
     await edit.getByRole('complementary', { name: '编辑面板' }).getByRole('button', { name: '补帧' }).click()
-    await expect(edit.getByRole('list', { name: '编辑步骤' }).getByRole('button', { name: '补帧', exact: true })).toHaveAttribute(
+    await expect(edit.getByRole('list', { name: '编辑步骤' }).getByRole('button', { name: '补帧：2 倍', exact: true })).toHaveAttribute(
       'aria-current',
       'true',
       TWO_RUNS,
