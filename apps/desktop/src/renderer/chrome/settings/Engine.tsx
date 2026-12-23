@@ -40,7 +40,7 @@ import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitiv
 import { SettingsText, sectionsNamedIn, useSections } from './sections'
 import type { SettingId } from './settingsIndex'
 
-// The model library, the first-run keys and their tests import these from this page.
+// The model library, the ways to start and their tests import these from this page.
 export { engineState, platformState, type EngineState, type PlatformState }
 
 type Look = { tone: Tone; label: string; tip?: string }
@@ -145,9 +145,9 @@ export function Engines({ store }: { store: Store }) {
     else if (wasAdding.current) machines.current?.scrollIntoView({ block: 'start' })
     wasAdding.current = adding
   }, [adding, place])
-  // A machine's backends show on its own card, not as this machine's engines. Of those not ready, the one the first-run
-  // map starts with leads, and keeps its place while it installs: the recommended start's (`localStart`), as sd.cpp's
-  // without an NVIDIA GPU. A start without a model gives way to a starter plan that fits, as on the map: the plan's
+  // A machine's backends show on its own card, not as this machine's engines. Of those not ready, the one the empty
+  // canvas offers to start with leads, and keeps its place while it installs: the recommended start's (`localStart`), as
+  // sd.cpp's without an NVIDIA GPU. A start without a model gives way to a starter plan that fits, as there: the plan's
   // engine leads then. Which plans fit is the kernel's to say (`firstRun`), so nothing leads until it has.
   const state = (b: BackendSummary) =>
     engineState(
@@ -308,7 +308,7 @@ const runsOn = (plugin: string, backend: string, b: BackendSummary) =>
   plugin === b.plugin && b.id === (b.machine === undefined ? backend : `${backend}@${b.machine}`)
 
 /**
- * The starter plans that fit the machine, as the kernel weighs them for the first-run map, asked only while `wanted`:
+ * The starter plans that fit the machine, as the kernel weighs them for the ways to start, asked only while `wanted`:
  * null until the kernel answers, undefined while not wanted. Asked again when what the kernel weighs changes, the plans
  * turned on or the GPUs, and null again until it answers, so no plan that fitted before leads meanwhile. A failed ask
  * is told, and leaves none to lead.

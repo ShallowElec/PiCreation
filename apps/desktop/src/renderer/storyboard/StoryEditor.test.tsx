@@ -448,6 +448,33 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s1'])
 })
 
+it.each<[string, string[], string[], string | undefined]>([
+  ['without shots starts with an empty one, whose words have the keys', [], [''], '画面'],
+  ['with shots keeps them as they are', ['灯塔亮起'], ['灯塔亮起'], undefined],
+])('a board begun from an empty canvas %s', async (_, actions, shots, focused) => {
+  draftHarness.initial = { title: '', script: '', shots: actions.map((action) => makeShot({ action })) }
+  const store = storyStore()
+  store.set({ workspace: 'board', firstShot: true })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.settle()
+  expect({ shots: draftHarness.latest?.shots.map((s) => s.action), focused: shown.focused(), asked: store.state.firstShot }).toEqual({
+    shots,
+    focused,
+    asked: false,
+  })
+})
+
+it.each<[string, { x: number; y: number } | null, string | undefined]>([
+  ['begun from the canvas, as by 写剧本, has the keys', { x: 0, y: 0 }, '剧本'],
+  ['opened from the tabs leaves the keys where they are', null, undefined],
+])('a script %s', async (_, storyAt, focused) => {
+  const store = storyStore()
+  store.set({ workspace: 'script', storyAt })
+  const shown = mount(<StoryEditor store={store} mode="script" />)
+  await shown.settle()
+  expect(shown.focused()).toBe(focused)
+})
+
 it('accepts custom framing and camera notes without requiring a preset or a value', async () => {
   draftHarness.initial = { title: '', script: '', shots: [makeShot({ action: '渡轮靠岸' })] }
   const store = storyStore()

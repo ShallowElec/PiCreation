@@ -71,7 +71,6 @@ import { ROLES, type Scope } from '../shared/auth'
 import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type SignedOutWhy } from '../shared/gateway'
 import { isWorkerAsk } from '../gatewayLink'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
-import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
 import { agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
@@ -700,7 +699,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (!device || !account || account.disabled) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       if (account.role !== 'owner' && !MEMBER_SITES_CALLS.has(call))
         return turnAway(req, res, 'forbidden', '只有服务器所有者的浏览器扩展能读取模型页和下载模型')
-      const project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      const project = await lifecycle.last(account.id)
       if (!project) return turnAway(req, res, 'not-found', '还没有打开项目：先在 PiCreation 里打开一个')
       let state: KernelState
       try {
@@ -786,21 +785,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     /**
-     * Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. A device
-     * that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
+     * Sends `account` on to the project it opened last, or the newest it owns; one is made when none is there, as on its
+     * first visit. A device that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
      */
     async function home(res: ServerResponse, account: Account, joined: boolean) {
-      let project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      let project = await lifecycle.last(account.id)
       if (!project) {
-        const made =
-          making.get(account.id) ??
-          (async () => {
-            const folder = join('people', account.id, 'projects', NEW_PROJECT)
-            await mkdir(join(root, folder), { recursive: true })
-            const entry = await projects.add(NEW_PROJECT, account.id, folder)
-            log(`made the first project ${entry.id} of ${account.name} (${account.id})`)
-            return entry
-          })().finally(() => making.delete(account.id))
+        const made = making.get(account.id) ?? lifecycle.create(account.id, true).finally(() => making.delete(account.id))
         making.set(account.id, made)
         project = await made
       }

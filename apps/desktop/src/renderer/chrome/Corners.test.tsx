@@ -510,6 +510,7 @@ it.each<[string, (page: ReturnType<typeof mount>, store: Store, view: View) => P
       await page.settle(() => store.set({ place: CANVAS }))
     },
   ],
+  ['the project page opens or closes', (page, store) => page.settle(() => store.set({ home: true }))],
   ['a picture is edited', (page, store) => page.settle(() => store.set({ edited: { node: 'n1', step: null } }))],
   ['a picture is looked into', (page, _, view) => page.settle(() => view.setOpen({ node: 'n1', depth: 1 } as Open))],
 ])('the unfolded ✦ row folds once %s', async (_, leave) => {
@@ -621,6 +622,22 @@ it('returns to the Projects Home page from the visible 项目 button and hides c
   expect(store?.state.home).toBe(true)
   expect(page.said().some((name) => name.startsWith('添加'))).toBe(false)
   expect(page.said()).not.toContain('剧本')
+})
+
+it('the ✦ on the project page opens the places', async () => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  let store: Store | undefined
+  const entries = [
+    ...APP_COMMANDS.map((c) => ({ ...app, kind: 'commands', id: c.id, data: c })),
+    ...APP_MENUS.map((m, i) => ({ ...app, kind: 'menus', id: String(i), data: m })),
+  ]
+  const page = rail('canvas', { contributions: { entries } }, (s) => {
+    store = s
+    s.set({ home: true })
+  })
+  await page.click('页面')
+  await page.click('模型库')
+  expect(store?.state.place).toMatchObject({ place: 'models' })
 })
 
 it('offers no other page until the camera is back from the projects', async () => {

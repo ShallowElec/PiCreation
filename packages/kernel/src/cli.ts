@@ -31,11 +31,12 @@
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes;
- * with `--project`, also `{ type: 'busy', runs, turns, films }` whenever the runs, agent turns or film jobs under way
- * change in number, and `{ type: 'shares', ids }` with the project's share links once it is open and whenever they
- * change. It shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
- * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
- * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
+ * with `--project`, also `{ type: 'busy', runs, turns, films, exports }` whenever the runs, agent turns or film jobs
+ * under way change in number, or the projects it exports (`exports`, their folders), and `{ type: 'shares', ids }` with
+ * the project's share links once it is open and whenever they change. It shuts down after the last save when told
+ * `{ type: 'shutdown' }` or when the shell goes away. Started with `--keychain`, the kernel keeps its secrets with the
+ * shell's OS keychain, asking it `{ type: 'keychain', id, op, data }` to encrypt or decrypt and hearing
+ * `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
  */
 import { randomBytes } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
