@@ -140,6 +140,15 @@ export const kept = ({ data }: StepDef, settings: Settings): Settings =>
     ]),
   )
 
+/** What 还原设置 sets of a step of `c`: each field not as it starts, but the words and the mask, which are the person's own work. */
+export const resets = ({ data }: StepDef, settings: Settings): Settings =>
+  Object.fromEntries(
+    Object.entries(data.defaults).filter(([key, own]) => {
+      const type = data.settings[key]?.type
+      return type !== 'text' && type !== 'mask' && !equal(settings[key], own)
+    }),
+  )
+
 /** The mask `settings` of a step of `c` hold; null for none, and for a kind that takes none. */
 export function maskIn(c: StepDef | undefined, settings: Settings): string | null {
   const tool = toolIn(c)

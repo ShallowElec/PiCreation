@@ -131,7 +131,7 @@ export function mergeObject(before: Uint8ClampedArray, found: Uint8ClampedArray,
 }
 
 /** The pixels of picture `asset`, drawn at `width` × `height`. */
-async function pixelsOf(asset: string, width: number, height: number): Promise<Uint8ClampedArray> {
+export async function pixelsOf(asset: string, width: number, height: number): Promise<Uint8ClampedArray> {
   const img = new Image()
   img.src = assetUrl(asset)
   await img.decode()

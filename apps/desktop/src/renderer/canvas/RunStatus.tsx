@@ -98,7 +98,7 @@ export function RunStatus({
 }
 
 /** Remote machine `machine`, which a run is on, while the connection to it is not up; undefined while it is, or for none. */
-function useAway(store: Store, machine: string | undefined): MachineInfo | undefined {
+export function useAway(store: Store, machine: string | undefined): MachineInfo | undefined {
   const { machines } = useMachines(store, machine !== undefined)
   const m = machines?.machines.find((x) => x.id === machine)
   return m && m.state.state !== 'connected' ? m : undefined
@@ -109,7 +109,7 @@ function useAway(store: Store, machine: string | undefined): MachineInfo | undef
  * back, as the worker's answer had not come; the app tries again as the machine's state says, and on a machine paid for
  * by the time, the time is still paid for, and what a job made waits there.
  */
-function Away({ m, submitting }: { m: MachineInfo; submitting: boolean }) {
+export function Away({ m, submitting }: { m: MachineInfo; submitting: boolean }) {
   const lost = m.state.state === 'lost' ? m.state : undefined
   const now = useNow(lost !== undefined)
   const seconds = lost ? Math.ceil((lost.retryAt - now) / 1000) : 0

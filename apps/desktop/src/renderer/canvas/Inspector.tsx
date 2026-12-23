@@ -412,16 +412,24 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           bodies={own.bodies}
           vae={own.vae}
           lackedVae={own.lackedVae}
-          others={others}
-          setOthers={(also) => setPicks(id, also)}
           choosing={choosing}
-          sweeping={[sweeping, (on) => store.set({ sweeping: on ? id : null })]}
           go={mayRun ? go : undefined}
-          sweep={(cells, title) => sweep(id, cells, title)}
+          compare={
+            <CompareSection
+              store={store}
+              id={id}
+              recipe={recipe}
+              others={others}
+              setOthers={(also) => setPicks(id, also)}
+              sweeping={[sweeping, (on) => store.set({ sweeping: on ? id : null })]}
+              sweep={(cells, title) => sweep(id, cells, title)}
+              locked={!mayEdit}
+            />
+          }
           locked={!mayEdit}
         />
       )}
-      {(p.results.length > 0 || stepsOf(p).length > 0) && <StateRow store={store} id={id} open={mayEdit ? editStep : undefined} />}
+      {(p.results.length > 0 || stepsOf(p).length > 0) && <StateRow store={store} id={id} open={editStep} />}
       {sections.map((entry) => (
         <Section key={contributionId(entry)} store={store} name={entry.data.title}>
           <SectionBody store={store} id={id} entry={entry} />
@@ -619,9 +627,10 @@ function Fixed({ fixed }: { fixed: NonNullable<ModelChoice['fixed']> }) {
  * (`Preferences.advanced`); a model that takes none of them has no 高级, and a VAE the recipe names that no file here
  * answers to stays in sight in 模型设置, as what the picture lacks. `bodies`, `vae` and `lackedVae` are its detail cards'
  * settings by layer, its VAE field and whether that field is such a VAE (useDetailBodies); `go` runs it, as Enter in its
- * description does, on a page that may run.
+ * description does, on a page that may run. `compare` is 对比与网格; without it, as on the page of one picture, which
+ * makes no others beside it, all after 模型设置 waits folded under 更多参数.
  */
-function RecipeSections({
+export function RecipeSections({
   store,
   id,
   recipe,
@@ -629,12 +638,9 @@ function RecipeSections({
   bodies,
   vae,
   lackedVae,
-  others,
-  setOthers,
   choosing,
-  sweeping,
   go,
-  sweep,
+  compare,
   locked,
 }: {
   store: Store
@@ -644,17 +650,13 @@ function RecipeSections({
   bodies: ReactNode[]
   vae: ReactNode
   lackedVae: boolean
-  others: ModelPick[]
-  setOthers(others: ModelPick[]): void
   choosing: readonly [boolean, (open: boolean) => void]
-  sweeping: readonly [boolean, (on: boolean) => void]
   go: (() => void) | undefined
-  sweep(cells: Cell[], title: string): void
+  compare?: ReactNode
   locked: boolean
 }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
-  const envs = useStore(store, (s) => s.envs)
   const library = useStore(store, (s) => s.models.models)
   const { entries } = useStore(store, (s) => s.contributions)
   const plugins = useStore(store, (s) => s.plugins.plugins)
@@ -663,8 +665,6 @@ function RecipeSections({
   const choosingModel = [modelChosen, (open: boolean) => store.set({ choosingModel: open ? id : null })] as const
   const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
-  // A run refused for a model picked in 对比 flashes 对比, whose menu marks the model.
-  const refused = useRefusedPick(store, id, others)
   const model = backend.models.find((m) => m.id === recipe.model)
   const offers = offersFor(backend, recipe.model)
   const taken = takes(backend, recipe)
@@ -676,16 +676,9 @@ function RecipeSections({
   const outputs = outputsOf(backend, recipe)
   // A text that feeds the picture's prompt shows by its own, before or after it, or in its place.
   const source = promptSource(doc, id)
-  const roles = inputEdges(doc, id).map((e) => e.role)
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
-  // The form opened from the card's menu or the command is at the panel's foot, out of sight under the sections above it.
-  const grid = useRef<HTMLSpanElement>(null)
-  const swept = sweeping[0]
-  useEffect(() => {
-    if (swept) grid.current?.scrollIntoView({ block: 'start' })
-  }, [swept])
   const prompted = taken.prompt || !!source
   const lackedLoras = recipe.refs.some((r) => r.kind === 'lora')
   const advanced = useStore(store, (s) => s.preferences.advanced)
@@ -700,7 +693,7 @@ function RecipeSections({
       />
     </>
   )
-  return (
+  const first = (
     <>
       {(prompted || taken.negative) && (
         <Section store={store} name="提示词" locked={locked}>
@@ -761,6 +754,10 @@ function RecipeSections({
         {lackedVae && vae}
         {model?.fixed && <Fixed fixed={model.fixed} />}
       </Section>
+    </>
+  )
+  const rest = (
+    <>
       <Section store={store} name="输入" locked={locked}>
         {bodies[4]}
       </Section>
@@ -820,50 +817,7 @@ function RecipeSections({
           <PluginFieldRows group={fields} set={setField} />
         </Section>
       )}
-      <Section store={store} name="对比与网格" locked={locked}>
-        {field(
-          '对比',
-          <Chip
-            label={others.length ? `另用 ${others.length} 个模型` : '不对比'}
-            title="同时用其他模型生成"
-            warn={!!refused}
-            pulse={refused?.n}
-          >
-            {() => (
-              <CompareMenu
-                backend={backend}
-                envs={envs}
-                recipe={recipe}
-                roles={source ? [...roles, PROMPT] : roles}
-                also={others}
-                refused={refused}
-                toggle={(pick) =>
-                  setOthers(
-                    others.some((o) => o.model === pick.model && o.tier === pick.tier)
-                      ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
-                      : [...others, pick],
-                  )
-                }
-              />
-            )}
-          </Chip>,
-        )}
-        <span className="chip-wrap" ref={grid}>
-          <button
-            className="chip"
-            aria-expanded={sweeping[0]}
-            aria-description="按参数取值生成网格"
-            data-tip="按参数取值生成网格"
-            onClick={() => sweeping[1](!sweeping[0])}
-          >
-            <Value>参数网格</Value>
-          </button>
-        </span>
-        {/* A sweep of a picture a text feeds varies the prompt it runs with, which a cell it changes then holds as its own. */}
-        {sweeping[0] && (
-          <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
-        )}
-      </Section>
+      {compare}
       {pluginFields(entries, recipe.plugins, plugins).map((group) => (
         <Section key={group.plugin} store={store} name={group.name} icon={<Plugin />} locked={locked}>
           <PluginFieldRows
@@ -873,6 +827,107 @@ function RecipeSections({
         </Section>
       ))}
     </>
+  )
+  if (compare)
+    return (
+      <>
+        {first}
+        {rest}
+      </>
+    )
+  return (
+    <>
+      {first}
+      <details className="step-more">
+        <summary>
+          更多参数
+          <ChevronDown />
+        </summary>
+        {rest}
+      </details>
+    </>
+  )
+}
+
+/**
+ * 对比与网格 of picture `id`: the other models a run makes it with too, and the form that makes a grid of pictures from
+ * its recipe, a value of a setting in each.
+ */
+function CompareSection({
+  store,
+  id,
+  recipe,
+  others,
+  setOthers,
+  sweeping,
+  sweep,
+  locked,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  others: ModelPick[]
+  setOthers(others: ModelPick[]): void
+  sweeping: readonly [boolean, (on: boolean) => void]
+  sweep(cells: Cell[], title: string): void
+  locked: boolean
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
+  // A run refused for a model picked in 对比 flashes 对比, whose menu marks the model.
+  const refused = useRefusedPick(store, id, others)
+  const roles = inputEdges(doc, id).map((e) => e.role)
+  // The form opened from the card's menu or the command is at the panel's foot, out of sight under the sections above it.
+  const grid = useRef<HTMLSpanElement>(null)
+  const swept = sweeping[0]
+  useEffect(() => {
+    if (swept) grid.current?.scrollIntoView({ block: 'start' })
+  }, [swept])
+  return (
+    <Section store={store} name="对比与网格" locked={locked}>
+      <Field label="对比">
+        <Chip
+          label={others.length ? `另用 ${others.length} 个模型` : '不对比'}
+          title="同时用其他模型生成"
+          warn={!!refused}
+          pulse={refused?.n}
+        >
+          {() => (
+            <CompareMenu
+              backend={backend}
+              envs={envs}
+              recipe={recipe}
+              roles={promptSource(doc, id) ? [...roles, PROMPT] : roles}
+              also={others}
+              refused={refused}
+              toggle={(pick) =>
+                setOthers(
+                  others.some((o) => o.model === pick.model && o.tier === pick.tier)
+                    ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
+                    : [...others, pick],
+                )
+              }
+            />
+          )}
+        </Chip>
+      </Field>
+      <span className="chip-wrap" ref={grid}>
+        <button
+          className="chip"
+          aria-expanded={sweeping[0]}
+          aria-description="按参数取值生成网格"
+          data-tip="按参数取值生成网格"
+          onClick={() => sweeping[1](!sweeping[0])}
+        >
+          <Value>参数网格</Value>
+        </button>
+      </span>
+      {/* A sweep of a picture a text feeds varies the prompt it runs with, which a cell it changes then holds as its own. */}
+      {sweeping[0] && (
+        <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
+      )}
+    </Section>
   )
 }
 
@@ -1117,7 +1172,19 @@ function MadeWith({
  * step and greys once nothing it sets differs. That ends `olderMade`, but the section stays until another result is
  * shown (the caller keys it by the result), so nothing moves up under the pointer that clicked it.
  */
-function OlderSettings({ store, id, p, recipe, mayEdit }: { store: Store; id: string; p: ImageParams; recipe: Recipe; mayEdit: boolean }) {
+export function OlderSettings({
+  store,
+  id,
+  p,
+  recipe,
+  mayEdit,
+}: {
+  store: Store
+  id: string
+  p: ImageParams
+  recipe: Recipe
+  mayEdit: boolean
+}) {
   const doc = useStore(store, (s) => s.doc)
   const [restored, setRestored] = useState(false)
   const result = p.results[p.current]

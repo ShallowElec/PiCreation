@@ -22,7 +22,7 @@ import { Again, Back, Eye, More, Off, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { BLOCKED } from '../ui/labels'
+import { BLOCKED, stateTip } from '../ui/labels'
 import { useStopped } from './CardControls'
 import { IconMenu, MenuAction } from './controls'
 import { frames, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
@@ -211,6 +211,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
   const change = (next: Step[] | null) => next && void act.setSteps(store, id, next)
   const base = currentResult(p)
   const making = run?.state === 'running' && run.kind === 'generate' && !run.step
+  const unmade = run?.state === 'failed' && run.kind === 'generate' && !run.interrupted
   return (
     <div className="states">
       <div ref={row} className={`states-cards${drag ? ' dragging' : ''}`} role="list" aria-label="编辑步骤">
@@ -218,7 +219,13 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
           name="原图"
           still={base && stillOf(base)}
           chosen={chosen === null}
-          badge={making ? { text: `${Math.round(run.progress * 100)}%` } : null}
+          badge={
+            making
+              ? { text: `${Math.round(run.progress * 100)}%` }
+              : unmade
+                ? { text: '失败', tone: 'danger', tip: stateTip('失败', run.message) }
+                : null
+          }
           onOpen={open && (() => open(null))}
         />
         {links.map((l, i) => {

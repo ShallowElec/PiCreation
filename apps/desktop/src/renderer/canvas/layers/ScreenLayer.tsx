@@ -1,7 +1,7 @@
 import { Activity, type RefObject } from 'react'
 import { FirstRun } from '../../firstRun/FirstRun'
 import { ZoomCluster } from '../../chrome/ViewMenu'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { toScreen, type Point, type Rect } from '../camera'
 import { CompareView, type Compared } from '../CompareView'
 import { Layers, Picture } from '../../icons'
@@ -94,6 +94,7 @@ export function ScreenLayer({
   starters: { pick(row: AddRow): void; add(at: Point): void; story(at: Point): void }
 }) {
   const folded = useStore(store, (s) => s.inspectorFolded)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const setting = useStore(store, (s) => s.preferences.minimap)
   const viewport = useView(view, (v) => v.viewport)
   const box = marquee ? spanned(marquee.start, marquee.now) : null
@@ -133,7 +134,7 @@ export function ScreenLayer({
                   {focused ? '平面' : '3D 视图'}
                 </button>
               )}
-              <EditRail store={store} page={page} kinds={kinds} />
+              {mayEdit && <EditRail store={store} page={page} kinds={kinds} />}
               <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} flush={() => page.writer.flush()} />
               {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}
             </div>

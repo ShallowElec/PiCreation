@@ -178,13 +178,14 @@ export function useEditMode(m: EditMode) {
     (asked: PictureAsked, focus = false) => {
       const { node } = asked
       const item = itemsRef.current.get(node)
-      if (!item || !canEdit(node) || !holds(store.state, 'edit')) return false
+      if (!item || !canEdit(node)) return false
       const { p } = item
       const who = personOf(store.state)
       const unavailable = availability(toolsOf(p, steps), store.state.backend)
       // A double-click looks at the picture as used. E takes up the tool left on it.
       const { step, tool } = opensOn(p, steps, who, store.state.runs.get(node), unavailable, focus ? { state: inUse(p) } : asked)
-      const c = tool && steps.get(tool)
+      // Who may only look at the project gets the page without its tools.
+      const c = tool && holds(store.state, 'edit') ? steps.get(tool) : undefined
       const hand = c ? handOf(p, steps, who, c, step) : null
       const back = editingRef.current?.back ?? view.open?.back ?? view.camera
       const focused = focus && depth

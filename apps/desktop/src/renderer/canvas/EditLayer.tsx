@@ -3,7 +3,7 @@
  * with a tool in hand, and on it the overlay that tool's one tool-bound field picks: the area to redraw (MaskTool.tsx),
  * the edges to drag out, the part to keep. The steps are those plugins contribute. editPage.ts has the page's rules.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
@@ -284,13 +284,15 @@ export interface StepChecks {
   checks: ReadonlyMap<string, StepCheck>
   /** Why the check itself failed. */
   problem?: string
+  /** Asks again what a check that failed, or a plugin that could not answer it, was asked. */
+  retry(): void
   /** The checks are of the steps as they are now: false until the first answer comes, and again while a change is checked. */
   checked: boolean
 }
 
-const UNCHECKED: StepChecks = { checks: new Map(), checked: false }
+const NONE: ReadonlyMap<string, StepCheck> = new Map()
 /** Nothing asked: one object, so setting it again draws nothing again. */
-const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: string; key: string | null } = { checks: UNCHECKED.checks, key: null }
+const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: string; key: string | null } = { checks: NONE, key: null }
 
 /** The checks of steps under way, by the plugins' contributions they are made with, then picture and `stepChecksKey`. */
 const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
@@ -328,6 +330,7 @@ export function checkStepsOnce(store: Store, id: string, key: string): Promise<S
  */
 export function useStepChecks(store: Store, id: string, p: ImageParams | null, kinds: StepKinds, tool?: HeldTool): StepChecks {
   const [state, setState] = useState(NOT_ASKED)
+  const [asked, ask] = useReducer((n: number) => n + 1, 0)
   const key = useStore(store, (s) => p && stepChecksKey(p, s.backend))
   useEffect(() => {
     if (key === null) {
@@ -336,8 +339,8 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
     }
     let current = true
     const timer = setTimeout(() => {
-      const asked = tool ? api.checkSteps(id, tool) : checkStepsOnce(store, id, key)
-      asked.then(
+      const answer = tool ? api.checkSteps(id, tool) : checkStepsOnce(store, id, key)
+      answer.then(
         (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])), key }),
         (error: unknown) => current && setState({ checks: new Map(), problem: inWords(error), key }),
       )
@@ -346,9 +349,14 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
       current = false
       clearTimeout(timer)
     }
-  }, [store, id, key, kinds, tool])
-  if (key === null || state.key === null) return UNCHECKED
-  return { checks: state.checks, ...(state.problem === undefined ? {} : { problem: state.problem }), checked: state.key === key }
+  }, [store, id, key, kinds, tool, asked])
+  if (key === null || state.key === null) return { checks: NONE, checked: false, retry: ask }
+  return {
+    checks: state.checks,
+    ...(state.problem === undefined ? {} : { problem: state.problem }),
+    checked: state.key === key,
+    retry: ask,
+  }
 }
 
 /**

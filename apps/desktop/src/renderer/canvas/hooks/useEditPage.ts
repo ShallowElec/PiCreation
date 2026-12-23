@@ -205,7 +205,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     const take = (kind: string) => {
       const { page, kinds, who } = latest.current
       const [e, c] = [editingRef.current, kinds.get(kind)]
-      if (!e || !page || !c) return
+      if (!e || !page || !c || !holds(store.state, 'edit')) return
       const { doc, hand, own, link, writer } = page
       if (hand?.kind === kind && !hand.fix && (!own || atOnce(c))) return
       const tried =
@@ -233,7 +233,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       mark: (marking) => change({ marking }),
       markWith(mode) {
         const { page, kinds } = latest.current
-        if (!page) return
+        if (!page || !holds(store.state, 'edit')) return
         if (!page.hand || toolIn(page.c)?.type !== 'mask') {
           const marks = toolsOf(page.doc, kinds).filter((c) => toolIn(c)?.type === 'mask')
           const c = marks.find((c) => kindName(c) === marked.current) ?? marks[0]
@@ -255,7 +255,11 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         if (made) {
           const { documentId } = store.state
           const outcome = await act.putStep(page.node, { by: who, after: page.step, step: made })
-          if (!outcome.ok || !(await store.received(documentId, outcome.rev))) return
+          if (!outcome.ok) return
+          if (!(await store.received(documentId, outcome.rev))) {
+            if (store.state.documentId === documentId) throw new Error('连接已断开，还没有开始')
+            return
+          }
         }
         const now = read()
         const link = now && stepChain(now).find((l) => l.step.id === step)

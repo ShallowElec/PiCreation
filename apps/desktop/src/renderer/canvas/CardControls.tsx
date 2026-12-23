@@ -1819,7 +1819,7 @@ export function RunGo({
 }
 
 /** What RunGo's button says of picture `id`, and what it goes by: its word, its estimate and what keeps it from running. */
-function useRunGo(
+export function useRunGo(
   store: Store,
   id: string,
   recipe: Recipe,
@@ -1843,7 +1843,7 @@ function useRunGo(
 }
 
 /** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
-function RunButton({
+export function RunButton({
   store,
   id,
   run,

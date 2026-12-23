@@ -1,95 +1,122 @@
 /**
- * The right side of the one-picture page.  It deliberately only knows about the page's selected state: taking a tool,
- * looking at a result and running it stay in useEditPage, so the panel and the keyboard drive the same actions.
+ * The right side of a picture's page: what the tool in hand will do, or the state looked at, with what it made, and at
+ * its foot the one bright button, named by what it does, with what that takes and costs. What keeps it from working
+ * stands in a line over it (EditReason.tsx).
  */
-import { choicesOf, failedStep, stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
-import { useSyncExternalStore } from 'react'
+import { stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { fieldBlocker } from '@picreation/plugin-api'
 import * as act from '../actions'
-import { SidePanel } from '../chrome/SidePanel'
-import { Again, Eye, Film, Off, Picture, Stop } from '../icons'
+import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
 import { holds, useStore, type Store } from '../store'
-import { useKeyOf } from '../registry'
-import { Stat } from '../ui/labels'
-import { BaseAction, BaseBody } from './BasePicture'
+import { blockedTip, BLOCKED, Stat } from '../ui/labels'
+import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
-import { maskIn } from './editPage'
+import type { Crop } from './CropTool'
+import { Bright, BusyAction, PagePanel, Progress, StoppedOr } from './EditFoot'
+import { frames, inputSize, mediaOf, taskBlocker, toolIn, type FrameLink, type StepKinds } from './EditLayer'
+import { maskIn, resets, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
-import { useEstimate, useRunStep } from './hooks/useCheck'
-import { StepSettings } from './StepForm'
-import { frames, inputSize, mediaOf, toolIn, toolWaits, type StepKinds } from './EditLayer'
-import { aboutSeconds, Estimate, runsFree, useServerRate, useStepsPrice } from './RecipeBar'
-import { blockerWords, isBusy } from './stepState'
+import { useStepReason } from './EditReason'
 import type { EditPage } from './hooks/useEditPage'
-import './editPanel.css'
+import { MissingStep } from './MissingNode'
+import { PictureResults } from './PictureResults'
+import { Estimate, useStepsPrice } from './RecipeBar'
+import { StepSettings, type Sides } from './StepForm'
+import { blockerWords, isBusy } from './stepState'
+
+type Settings = Step['settings']
 
 export function EditPanel({ store, page, kinds }: { store: Store; page: EditPage; kinds: StepKinds }) {
-  const folded = useStore(store, (s) => s.inspectorFolded)
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const { link, doc } = page
+  if (link) return <StepPanel store={store} page={page} link={link} kinds={kinds} />
+  return doc.recipe ? <OriginalPanel store={store} page={page} recipe={doc.recipe} /> : <ImportedPanel store={store} page={page} />
+}
+
+function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage; link: FrameLink; kinds: StepKinds }) {
+  const { c, run, hand, writer, checks } = page
+  const { step } = link
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const key = useKeyOf(store)
-  const patch = useSyncExternalStore(page.writer.subscribe, page.writer.patch)
+  const mayRun = useStore(store, (s) => holds(s, 'run')) && mayEdit
+  const backend = useStore(store, (s) => s.backend)
+  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
   const pending = Object.keys(patch).length > 0
-  const { link, c, run } = page
-  const step = link?.step
   const { links } = frames(page.p)
-  const check = step && page.checks.checks.get(step.id)
-  const settings = { ...(check?.settings ? stepSchema.shape.settings.parse(check.settings) : step?.settings), ...patch }
-  const ahead = step ? stepsToRun(links, { until: step.id, again: true }) : []
-  const checks = ahead.flatMap((l) => page.checks.checks.get(l.step.id) ?? [])
-  const price = useStepsPrice(store, checks)
-  const running = isBusy(run)
-  const failed = failedStep(links, run)
-  const wait = link && page.hand && toolWaits(page.p, link, kinds, page.checks.checks)
-  const blocked = checks.find((item) => item.blocker) ?? check
-  const blocker = page.checks.problem ?? (page.checks.checked && !pending ? blocked?.blocker : undefined)
-  const missing = Object.entries(c?.data.settings ?? {}).flatMap(([name, field]) => {
-    if (!('required' in field) || !field.required) return []
-    const value = settings[name]
-    return value === null || (typeof value === 'string' && !value.trim()) ? [field.required] : []
-  })[0]
-  const fixed =
-    link?.fresh && c && Object.entries(c.data.settings).some(([name, f]) => f.type === 'seed' && typeof settings[name] === 'number')
-  // A check for the previous words cannot reject words the user has only just typed.
-  const why = !step?.on
-    ? '步骤已停用'
-    : !c?.enabled
-      ? '步骤不可用'
-      : (missing ?? blocker ?? (fixed && !pending ? '固定种子会得到相同结果' : undefined))
-  const name = c?.data.name ?? (step ? '不可用的步骤' : '原图')
-  const instant = mayRun && page.instant && page.hand && !blocker
-  const action = running ? (
-    mayRun && (
-      <button className="edit-panel-action quiet" aria-label="停止" onClick={() => act.stopRun(store, page.node)}>
-        <Stop />
-        停止
-      </button>
-    )
-  ) : !step ? (
-    <BaseAction store={store} page={page} />
-  ) : instant ? (
-    <button className="edit-panel-action" data-edit-action onClick={() => page.do.putAway()}>
-      完成
-    </button>
-  ) : (
-    <button
-      className="edit-panel-action"
-      data-edit-action
-      disabled={!mayRun || !mayEdit || !!why}
-      data-tip={why}
-      aria-description={why}
-      onClick={() => void page.do.run().catch(act.failed)}
-    >
-      {c?.data.verb ?? c?.data.name ?? '运行'}
-    </button>
+  const check = checks.checks.get(step.id)
+  // A step saved by an older version of its plugin shows as the plugin brings it up to date.
+  const older = c && step.version !== c.data.version && check?.settings
+  const settings = { ...(older ? stepSchema.shape.settings.parse(older) : step.settings), ...patch }
+  const price = useStepsPrice(
+    store,
+    stepsToRun(links, { until: step.id, again: true }).flatMap((l) => checks.checks.get(l.step.id) ?? []),
   )
-  const toggle = () => {
-    const steps = stepsOf(page.doc).map((s) => (s.id === step?.id ? { ...s, on: !s.on } : s))
-    void act.setSteps(store, page.node, steps)
+
+  const why = c?.enabled ? offWhy(c) : undefined
+  /** The reason a press of the greyed button found, which the line says while it holds. */
+  const [asked, ask] = useState<string>()
+  const reason = useStepReason(store, page, step, settings, kinds, asked === why ? asked : undefined)
+
+  /** Why the button of a step of `c` would do nothing, or nothing new. */
+  function offWhy(c: StepDef): string | undefined {
+    if (!step.on) return blockedTip('off', '启用后才能运行')
+    const required = fieldBlocker(c.data, settings)
+    if (required) return blockedTip('unset', required)
+    const needed = c.data.needs.map((task) => taskBlocker(task, backend)).find((word) => word !== undefined)
+    if (needed !== undefined) return needed
+    if (checks.problem !== undefined) return `无法检查这一步：${checks.problem}`
+    // What was checked before the last change says nothing of what is set now.
+    if (pending || !checks.checked) return undefined
+    if (check?.blocker !== undefined) return blockerWords(check)?.tip
+    if (!link.fresh) return undefined
+    const seed = Object.entries(c.data.settings).find(([, f]) => f.type === 'seed')?.[0]
+    if (seed === undefined) return '设置没变，结果会一样'
+    return typeof settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
   }
+
+  // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
+  const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
+  const busy = !instant && isBusy(run)
+  const size = check?.output
+  const resized = size && link.in && (size.width !== link.in.width || size.height !== link.in.height)
+  const foot = (
+    <>
+      {reason}
+      {busy ? (
+        <Progress store={store} page={page} />
+      ) : (
+        mayRun && !instant && c?.enabled && price && <Estimate estimate={price} {...price} />
+      )}
+      {!busy && resized && (
+        <Stat label="尺寸" mono>
+          {size.width} × {size.height}
+        </Stat>
+      )}
+    </>
+  )
+  const action = busy ? (
+    mayRun && <BusyAction store={store} page={page} />
+  ) : !mayRun || !c?.enabled ? undefined : instant ? (
+    <Bright store={store} icon={<Check />} label="完成" keys="putToolAway" onPress={() => page.do.putAway()} />
+  ) : (
+    <StoppedOr store={store} id={page.node}>
+      <Bright
+        store={store}
+        icon={<Spark />}
+        label={c.data.verb ?? c.data.name}
+        off={why}
+        onOff={() => ask(why)}
+        onPress={() => void page.do.run().catch(act.failed)}
+      />
+    </StoppedOr>
+  )
+  const shown = reason || busy || action || (!busy && resized)
+
+  const change = (each: (s: Step) => Step[]) => void act.setSteps(store, page.node, stepsOf(page.doc).flatMap(each))
+  const back = c ? resets(c, settings) : {}
   const menu =
-    step && mayEdit && !running
+    mayEdit && !busy && (page.own || Object.keys(back).length > 0)
       ? (close: () => void) => (
           <>
             {page.own && (
@@ -98,183 +125,149 @@ export function EditPanel({ store, page, kinds }: { store: Store; page: EditPage
                 label={step.on ? '停用' : '启用'}
                 onPick={() => {
                   close()
-                  toggle()
+                  change((s) => [s.id === step.id ? { ...s, on: !s.on } : s])
                 }}
               />
             )}
-            {c && (
+            {Object.keys(back).length > 0 && (
               <MenuAction
                 icon={<Again />}
                 label="还原设置"
                 onPick={() => {
                   close()
-                  page.writer.set(c.data.defaults)
+                  writer.set(back)
                 }}
               />
             )}
           </>
         )
       : undefined
-  const status =
-    failed && failed.step === step?.id
-      ? failed.message
-      : wait || page.checks.problem || (!pending && (page.own || blocked?.cause) ? blockerWords(blocked)?.tip : undefined)
   return (
-    <SidePanel
-      label="编辑面板"
-      icon={c ? stepIcon(c) : mediaOf(page.doc) === 'video' ? <Film /> : <Picture />}
-      name={name}
+    <PagePanel
+      store={store}
+      page={page}
+      {...(c && { icon: stepIcon(c) })}
+      name={c?.data.name ?? BLOCKED.uninstalled}
       menu={menu}
-      fold={{ folded, keys: key('inspector'), set: (next) => store.set({ inspectorFolded: next }) }}
-      foot={
-        running ? (
-          <Progress store={store} page={page} />
-        ) : !step && page.doc.recipe ? (
-          <BaseEstimate store={store} id={page.node} model={page.doc.recipe.model} />
-        ) : (
-          !instant && price && <Estimate estimate={price} free={price.free} rate={price.rate} />
-        )
-      }
-      action={action}
+      {...(shown && { foot, action })}
     >
-      {status && (
-        <p className="edit-panel-status" role="status">
-          {status}
-        </p>
-      )}
       <PictureResults page={page} mayEdit={mayEdit} />
-      {step ? <StepBody store={store} page={page} step={step} settings={settings} check={check} /> : <BaseBody store={store} page={page} />}
-    </SidePanel>
-  )
-}
-
-function BaseEstimate({ store, id, model }: { store: Store; id: string; model: string }) {
-  const estimate = useEstimate(store, [id])
-  const free = useStore(store, (s) => runsFree(s.backend, [model]))
-  const rate = useServerRate(store, [model])
-  return <Estimate estimate={estimate} free={free} rate={rate} />
-}
-
-function Progress({ store, page }: { store: Store; page: EditPage }) {
-  const { run } = page
-  const step = useRunStep(store, page.node, run)
-  if (run?.state !== 'running') return <span>排队中</span>
-  const left = step?.etaSeconds ?? run.etaSeconds
-  const percent = Math.round(run.progress * 100)
-  return (
-    <span className="run-estimate">
-      <span className="edit-progress" style={{ width: percent + '%' }} />
-      {left !== undefined && (
-        <Stat label="还需" mono>
-          {aboutSeconds(left)}
-        </Stat>
+      {c?.enabled ? (
+        <fieldset className="edit-fields" disabled={!mayEdit}>
+          <StepBody store={store} page={page} c={c} settings={settings} check={check} mayEdit={mayEdit} />
+        </fieldset>
+      ) : (
+        <MissingStep
+          store={store}
+          plugin={step.kind.slice(0, step.kind.indexOf(':'))}
+          {...(mayEdit && { onRemove: () => change((s) => (s.id === step.id ? [] : [s])) })}
+        />
       )}
-      <Stat label="进度" mono>
-        {percent}%
-      </Stat>
-    </span>
+    </PagePanel>
   )
 }
 
-function PictureResults({ page, mayEdit }: { page: EditPage; mayEdit: boolean }) {
-  const { link, doc } = page
-  const results = link ? choicesOf(link) : doc.results
-  if (results.length < 2) return null
-  const selected = link ? results.findIndex((result) => result.asset === link.used?.asset) : doc.current
-  return (
-    <section className="edit-panel-results" aria-label="结果">
-      <h3>
-        结果 <small>{results.length}</small>
-      </h3>
-      <div
-        role="radiogroup"
-        aria-label="结果"
-        onKeyDown={(event) => {
-          const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-          if (!by) return
-          event.preventDefault()
-          event.stopPropagation()
-          const next = (selected + by + results.length) % results.length
-          const button = event.currentTarget.querySelectorAll('button')[next]
-          button?.focus()
-          button?.click()
-        }}
-      >
-        {results.map((result, index) => {
-          const still = stillOf(result)
-          return (
-            <button
-              key={index}
-              disabled={!mayEdit}
-              className={index === selected ? 'on' : undefined}
-              role="radio"
-              aria-checked={index === selected}
-              tabIndex={index === selected ? 0 : -1}
-              aria-label={`结果 ${index + 1}`}
-              onPointerEnter={() => page.do.peek(result.asset)}
-              onPointerLeave={() => page.do.peek(null)}
-              onClick={() => {
-                page.do.peek(null)
-                if (index === selected) return
-                if (link) void act.chooseVariant(page.node, link.step.id, result.asset)
-                else void act.setCurrent(page.node, index)
-              }}
-            >
-              {still && <img src={thumbUrl(still)} alt="" draggable={false} />}
-            </button>
-          )
-        })}
-      </div>
-    </section>
-  )
-}
+/** Whether the picture's run is of `step` alone, as a tool that works at once starts one with every change. */
+const ofStep = ({ run }: EditPage, step: Step): boolean =>
+  run?.kind === 'steps' && (run.state === 'queued' ? !run.paused : run.state === 'running' && (!run.step || run.step.id === step.id))
 
 function StepBody({
   store,
   page,
-  step,
+  c,
   settings,
   check,
+  mayEdit,
 }: {
   store: Store
   page: EditPage
-  step: Step
-  settings: Step['settings']
+  c: StepDef
+  settings: Settings
   check: StepCheck | undefined
+  mayEdit: boolean
 }) {
-  const kind = page.c
-  const input = inputSize(frames(page.p).links, page.checks.checks, step.id)
-  // The frame already on the page is enough for field controls while the preceding step is waiting.
-  const frame = page.link?.in
-  const fieldInput = input ?? (frame ? { width: frame.width, height: frame.height, duration: frame.duration } : null)
-  const tool = toolIn(kind)
-  const mask = maskIn(kind, settings)
-  const area =
-    !page.hand && tool ? (
-      <button className="edit-panel-mask" onClick={page.do.fix}>
-        {mask && <img src={assetUrl(mask)} alt="" />}
-        {{ mask: '修改选区', pad: '修改扩图范围', crop: '修改裁剪范围', trim: '修改修剪范围' }[tool.type]}
-      </button>
-    ) : undefined
+  const { link, hand, writer } = page
+  const tool = toolIn(c)
+  // The picture the tool is on already says enough for the fields while a step before is to run first.
+  const frame = link?.in
+  const input = link ? inputSize(frames(page.p).links, page.checks.checks, link.step.id) : null
+  const size = input ?? (frame ? { width: frame.width, height: frame.height, duration: frame.duration } : null)
+  const settled = stepSchema.shape.settings
+  // In hand, a tool has its own ways: over the picture for a mask, and for a frame here in the panel.
+  const area = tool && (!hand || (hand.fix && tool.type === 'mask')) && (
+    <Area page={page} c={c} tool={tool} settings={settings} mayEdit={mayEdit} />
+  )
   return (
     <>
-      {kind ? (
-        <StepSettings
-          store={store}
-          step={kind}
-          settings={settings}
-          input={fieldInput && { ...fieldInput, kind: mediaOf(page.doc) }}
-          check={check}
-          models={store.state.backend}
-          area={area}
-          onChange={(next) => page.writer.set(stepSchema.shape.settings.parse(next))}
-          onType={(next, composing) => (composing ? page.writer.hold() : page.writer.type(stepSchema.shape.settings.parse(next)))}
-          onLeave={() => page.writer.leave()}
-        />
-      ) : (
-        <p className="quiet">这个步骤来自未安装或已停用的插件。</p>
-      )}
+      <StepSettings
+        store={store}
+        step={c}
+        settings={settings}
+        input={size && { ...size, kind: mediaOf(page.doc) }}
+        check={check}
+        models={store.state.backend}
+        {...(area ? { area } : {})}
+        onChange={(next) => writer.set(settled.parse(next))}
+        onType={(next, composing) => (composing ? writer.hold() : writer.type(settled.parse(next)))}
+        onLeave={() => writer.leave()}
+      />
       {check?.note && <p className="quiet">{check.note}</p>}
     </>
+  )
+}
+
+/** The size a small picture of an area is drawn in, in px. */
+const STILL = { w: 120, h: 67 }
+
+/** The part a step has of its picture, small: the mask on it, the frame kept or the border added; and the way to change it. */
+function Area({
+  page: { link, hand, do: acts },
+  c,
+  tool,
+  settings,
+  mayEdit,
+}: {
+  page: EditPage
+  c: StepDef
+  tool: NonNullable<ReturnType<typeof toolIn>>
+  settings: Settings
+  mayEdit: boolean
+}) {
+  const mask = maskIn(c, settings)
+  const field = c.data.settings[tool.key]
+  const crop = tool.type === 'crop' ? (settings[tool.key] as Crop | null) : null
+  const pad = tool.type === 'pad' ? (settings[tool.key] as Sides) : { left: 0, top: 0, right: 0, bottom: 0 }
+  const frame = link?.in
+  const still = frame && stillOf(frame as Parameters<typeof stillOf>[0])
+  // A whole picture kept, or none marked, is no part to show.
+  const any = tool.type === 'mask' ? mask !== null : tool.type === 'crop' ? crop !== null : tool.type === 'pad'
+  const [w, h] = frame ? [frame.width + pad.left + pad.right, frame.height + pad.top + pad.bottom] : [1, 1]
+  const by = Math.min(STILL.w / w, STILL.h / h)
+  return (
+    <div className="field">
+      <span className="label">{tool.type === 'mask' ? '选区' : field && 'title' in field ? field.title : c.data.name}</span>
+      <span className="edit-area">
+        {any && still && (
+          <span className={`edit-area-still ${tool.type}`} style={{ width: w * by, height: h * by }}>
+            <img
+              src={thumbUrl(still)}
+              alt=""
+              draggable={false}
+              style={{ left: pad.left * by, top: pad.top * by, width: frame.width * by, height: frame.height * by }}
+            />
+            {mask !== null && <img className="edit-area-mask" src={assetUrl(mask)} alt="" draggable={false} />}
+            {crop && (
+              <i style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.w * 100}%`, height: `${crop.h * 100}%` }} />
+            )}
+          </span>
+        )}
+        {mayEdit && (
+          <button className="edit-action quiet" aria-pressed={hand?.fix === true} onClick={acts.fix}>
+            <Pencil />
+            {any || tool.type === 'trim' ? '修改' : '添加'}
+          </button>
+        )}
+      </span>
+    </div>
   )
 }

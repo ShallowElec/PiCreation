@@ -1,59 +1,139 @@
-.edit-panel-action {
+/* What stands in the side panel of a picture's page (EditPanel.tsx, BasePicture.tsx), apart from the panel itself. */
+
+.edit-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+/* The bright button, and the quiet ones beside it. */
+.edit-action,
+.edit-generate .card2d-run {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 7px;
   flex: none;
-  padding: 0 16px;
-  min-width: 76px;
-  min-height: 34px;
-  border-radius: 7px;
-  background: var(--sr-t1);
-  color: var(--sr-s0);
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
+  font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.edit-panel-action:disabled {
-  opacity: 0.45;
-}
-.edit-panel-action.quiet {
+.edit-action.quiet {
   background: var(--sr-s2);
   color: var(--sr-t1);
-}
-.edit-progress {
-  position: absolute;
-  top: -1px;
-  left: 0;
-  height: 2px;
-  background: var(--sr-t1);
+  font-weight: 400;
 }
 
-.edit-panel-action svg {
-  width: 14px;
-  height: 14px;
+.edit-action.quiet:is(button):hover,
+.edit-action.quiet[aria-pressed='true'] {
+  background: var(--sr-s4);
+}
+
+.edit-action[aria-disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.edit-action svg,
+.edit-generate .card2d-run svg {
+  width: 16px;
+  height: 16px;
+}
+
+.edit-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.side-bar > :is(.edit-action, .edit-actions > .edit-action, .edit-generate .card2d-run) {
+  height: 36px;
+}
+
+/* The line over the button has a row of the foot to itself. */
+.side-panel > footer:has(> .edit-reason) {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.edit-reason {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--sr-t2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.edit-reason.bad > span:first-child {
+  color: var(--sr-err);
+}
+
+.edit-reason .run-status {
+  flex-wrap: wrap;
+}
+
+.edit-reason .link {
+  color: var(--sr-t1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* How far the run is, along the foot's upper edge. */
+.edit-progress {
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  background: var(--sr-s4);
+}
+
+.edit-progress > i {
+  display: block;
+  height: 100%;
+  background: var(--sr-star);
+  transition: width 240ms linear;
+}
+
+.side-body .label {
+  color: var(--sr-t3);
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .side-body .step-words textarea,
-.edit-panel-base .prompt-field textarea {
+.side-body .prompt-field textarea {
   display: block;
   box-sizing: border-box;
   width: 100%;
   min-height: 118px;
   max-height: 40vh;
-  padding: 11px 12px;
+  padding: 9px 11px;
   border: none;
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--sr-s2);
   color: var(--sr-t1);
   outline: none;
   resize: none;
   font: inherit;
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 22px;
 }
 
 .side-body .step-words textarea:focus-visible,
-.edit-panel-base .prompt-field textarea:focus-visible {
+.side-body .prompt-field textarea:focus-visible {
   box-shadow: inset 0 0 0 1px var(--sr-field);
 }
 
@@ -81,8 +161,7 @@
   justify-content: space-between;
 }
 
-.side-body .choice,
-.step-turns {
+.side-body .choice {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
@@ -91,8 +170,7 @@
   background: var(--sr-s2);
 }
 
-.side-body .choice button,
-.step-turns .chip {
+.side-body .choice button {
   flex: 1;
   justify-content: center;
   min-height: 30px;
@@ -100,8 +178,21 @@
 }
 
 .side-body .choice button[aria-checked='true'] {
-  background: var(--sr-field);
+  background: var(--sr-s4);
   color: var(--sr-t1);
+}
+
+.step-turns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.step-turns .chip {
+  justify-content: center;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--sr-s2);
 }
 
 .step-turns svg,
@@ -111,17 +202,42 @@
   height: 15px;
 }
 
-.ratios .choice button {
-  flex-basis: 20%;
+/* Each ratio is a tile with its shape. */
+.side-body .ratios .choice {
   display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0;
+  background: none;
+}
+
+.side-body .ratios .choice button {
+  display: grid;
+  grid-template-rows: 1fr auto;
   place-items: center;
-  gap: 5px;
+  height: 58px;
+  padding: 7px 4px 6px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.side-body .ratios .choice button[aria-checked='true'] {
+  background: var(--sr-s4);
+  box-shadow: inset 0 0 0 1.5px var(--sr-star);
 }
 
 .ratios .choice i {
   display: block;
-  border: 1px solid currentColor;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
   border-radius: 2px;
+  opacity: 0.75;
+}
+
+.ratios .choice i.free {
+  width: 24px;
+  height: 18px;
+  border-style: dashed;
 }
 
 .step-more summary,
@@ -140,80 +256,101 @@
   margin-top: 16px;
 }
 
-.edit-panel-base {
+/* Results: four abreast; from five on they scroll, with a piece of the next in sight. */
+.edit-results {
   display: grid;
-  gap: 14px;
-}
-.edit-panel-base img {
-  width: 100%;
-  max-height: 180px;
-  object-fit: contain;
-  border-radius: 4px;
-  background: var(--sr-s1);
-}
-.edit-panel-model {
-  display: grid;
-  gap: 6px;
-  color: var(--sr-t2);
-  font-size: 12px;
-}
-.edit-panel-status {
-  margin: 0;
-  color: var(--sr-t2);
-  line-height: 1.5;
-}
-.edit-panel-results {
-  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
-.edit-panel-results h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-.edit-panel-results h3 small {
-  color: var(--sr-t2);
-  font-weight: 400;
-}
-.edit-panel-results > div {
+
+.edit-results > h3 {
   display: flex;
-  gap: 7px;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.edit-results > div {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.edit-results.scrolls > div {
+  display: flex;
   overflow: auto hidden;
-  padding: 4px;
+  scrollbar-width: none;
+  margin: -4px -8px -4px -4px;
+  padding: 4px 0 4px 4px;
 }
-.edit-panel-results button {
-  flex: none;
-  width: 68px;
-  height: 52px;
-  padding: 2px;
-  border-radius: 4px;
-  background: var(--sr-s1);
+
+.edit-results button {
+  position: relative;
+  height: 60px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--sr-s3);
 }
-.edit-panel-results button.on {
-  outline: 2px solid var(--sr-t1);
-  outline-offset: 1px;
+
+.edit-results.scrolls button {
+  flex: 0 0 71px;
 }
-.edit-panel-results img {
+
+.edit-results button.on {
+  outline: 2px solid var(--sr-star);
+  outline-offset: 1.5px;
+}
+
+.edit-results > [aria-disabled] button {
+  cursor: default;
+}
+
+.edit-results img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 2px;
 }
-.edit-panel-mask {
+
+.edit-results img.part {
+  position: absolute;
+  max-width: none;
+  object-fit: fill;
+}
+
+/* The part a step has of its picture, small, and the way to change it. */
+.edit-area {
   display: flex;
   align-items: center;
   gap: 12px;
-  justify-self: start;
-  padding: 6px 10px;
-  background: var(--sr-s2);
-  border-radius: 6px;
-  color: var(--sr-t1);
-  font-size: 13px;
 }
 
-.edit-panel-mask img {
-  width: 60px;
-  height: 42px;
-  object-fit: contain;
+.edit-area-still {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border-radius: 7px;
+}
+
+.edit-area-still.pad {
+  outline: 1.5px dashed var(--sr-t2);
+  outline-offset: -1.5px;
+}
+
+.edit-area-still img {
+  position: absolute;
+}
+
+.edit-area-still .edit-area-mask {
+  inset: 0;
+  width: 100%;
+  height: 100%;
   filter: url('#mask-look-small');
+}
+
+.edit-area-still > i {
+  position: absolute;
+  outline: 1.5px solid var(--sr-star);
+  box-shadow: 0 0 0 100vmax oklch(0.1 0.006 60 / 0.66);
 }

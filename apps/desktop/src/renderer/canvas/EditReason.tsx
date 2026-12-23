@@ -1,0 +1,192 @@
+/**
+ * The line over the bright button of a picture's page: what went wrong, or what is in the way, in words, and beside it
+ * the one thing to press that helps. A place the words name is a link of its own (SettingsText), and a run that failed
+ * is tried again with the bright button. Who may only look reads the words.
+ */
+import { useSyncExternalStore, type ReactNode } from 'react'
+import { AWAY_SUBMITTING } from '@picreation/kernel/shared/calls/machines'
+import { failedStep, sizeBlocker, stepsOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import * as act from '../actions'
+import { SettingsText } from '../chrome/settings/sections'
+import { placeAt, jump } from '../places/places'
+import { holds, useStore, type Store } from '../store'
+import { stateTip } from '../ui/labels'
+import { frames, staleBefore, taskBlocker, toolWaits, type StepKinds } from './EditLayer'
+import type { StepDef } from './editPage'
+import type { EditPage } from './hooks/useEditPage'
+import { statusOf, SwapModel } from './RecipeBar'
+import { Away, RunStatus, useAway } from './RunStatus'
+import { blockerWords, isBusy } from './stepState'
+
+export function Reason({ store, text, bad = false, children }: { store: Store; text: string; bad?: boolean; children?: ReactNode }) {
+  return (
+    <p className={`edit-reason${bad ? ' bad' : ''}`} role="status">
+      <span>
+        <SettingsText store={store} text={text} />
+      </span>
+      {children}
+    </p>
+  )
+}
+
+const Way = ({ label, go }: { label: string; go(): void }) => (
+  <button className="link" onClick={go}>
+    {label}
+  </button>
+)
+
+/** Why the picture's last run failed (`message`), with what the kernel can mend; and the machine it is on, while that is away. */
+export function useRunReason(store: Store, page: EditPage, message: string | undefined): ReactNode {
+  const { run, node } = page
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const running = run?.state === 'running' ? run : undefined
+  const away = useAway(store, running?.machine)
+  if (away)
+    return (
+      <div className="edit-reason">
+        <Away m={away} submitting={running?.phase === AWAY_SUBMITTING} />
+      </div>
+    )
+  if (run?.state !== 'failed' || message === undefined) return null
+  return (
+    <div className="edit-reason" role="status">
+      <RunStatus
+        store={store}
+        status={statusOf(run, 'fresh', null, message)}
+        run={run}
+        className="bar-status"
+        {...(mayRun ? { onFix: (i: number) => void act.applyFix(node, i) } : {})}
+      />
+    </div>
+  )
+}
+
+/** The words a field of `c` that must be set has while it is not; the button's tip says them, not a line. */
+const isRequired = (c: StepDef, blocker: string): boolean =>
+  Object.values(c.data.settings).some((f) => 'required' in f && f.required === blocker)
+
+/** What stands over the button of `step`, set to `settings`; null while nothing does. `asked` is why a press just now did nothing. */
+export function useStepReason(
+  store: Store,
+  page: EditPage,
+  step: Step,
+  settings: Step['settings'],
+  kinds: StepKinds,
+  asked: string | undefined,
+): ReactNode {
+  const { c, run, link, writer, node, p } = page
+  const { checks, problem, retry } = page.checks
+  const lost = useSyncExternalStore(writer.subscribe, writer.problem)
+  const backend = useStore(store, (s) => s.backend)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const { links } = frames(p)
+  const failed = failedStep(links, run)
+  // A run that stopped before it came to a step says so whatever is looked at.
+  const message =
+    run?.state !== 'failed' || run.kind !== 'steps' ? undefined : failed?.step === step.id || !run.step ? run.message : undefined
+  const ran = useRunReason(store, page, message)
+  const nameOf = (s: Step) => `「${kinds.get(s.kind)?.data.name ?? s.kind}」`
+  const way = (label: string, go: () => void) => mayEdit && <Way label={label} go={go} />
+
+  if (lost !== undefined)
+    return (
+      <Reason store={store} text={`没有保存：${lost}`} bad>
+        {way('重试', () => void writer.flush())}
+      </Reason>
+    )
+  if (isBusy(run)) return ran
+  // The panel's body says what becomes of a step whose plugin is gone or off.
+  if (!c?.enabled || !link) return null
+  if (!step.on)
+    return (
+      <Reason store={store} text="已停用：生成时跳过这一步">
+        {way('启用', () =>
+          act.setSteps(
+            store,
+            node,
+            stepsOf(page.doc).map((s) => (s.id === step.id ? { ...s, on: true } : s)),
+          ),
+        )}
+      </Reason>
+    )
+  if (problem !== undefined)
+    return (
+      <Reason store={store} text={`无法检查这一步：${problem}`} bad>
+        <Way label="重试" go={retry} />
+      </Reason>
+    )
+  const needed = c.data.needs.map((task) => taskBlocker(task, backend)).find((why) => why !== undefined)
+  if (needed !== undefined) return <Reason store={store} text={needed} />
+
+  const check = checks.get(step.id)
+  // A run makes what is out of date before it too, and one of those may be what cannot run.
+  const stale = staleBefore(links, link)
+  const held = check?.cause === 'waiting' ? links.slice(0, links.indexOf(link)) : stale
+  const before = held.find((l) => l.step.on && checks.get(l.step.id)?.blocker !== undefined && checks.get(l.step.id)?.cause !== 'waiting')
+  if (check?.blocker !== undefined && !(check.cause === 'waiting' && before) && !isRequired(c, check.blocker))
+    return (
+      <Reason store={store} text={blockerWords(check)?.tip ?? check.blocker} bad={check.cause === 'fault'}>
+        {mayEdit && <Mend store={store} page={page} c={c} check={check} settings={settings} />}
+      </Reason>
+    )
+  if (before) {
+    const stop = checks.get(before.step.id)
+    return (
+      <Reason store={store} text={stateTip(nameOf(before.step) + blockerWords(stop)?.word, stop?.blocker)}>
+        <Way label="查看" go={() => page.do.look(before.step.id)} />
+      </Reason>
+    )
+  }
+  const waits = page.hand && toolWaits(p, link, kinds, checks)
+  const last = stale.at(-1)
+  if (waits && last)
+    return (
+      <Reason store={store} text={waits}>
+        {mayRun && <Way label="更新前面的步骤" go={() => void act.runSteps(node, last.step.id)} />}
+      </Reason>
+    )
+  if (ran) return ran
+  if (failed && failed.step !== step.id) {
+    const other = links.find((l) => l.step.id === failed.step)
+    if (other && links.indexOf(other) < links.indexOf(link))
+      return (
+        <Reason store={store} text={stateTip(`${nameOf(other.step)}失败`, failed.message)} bad>
+          <Way label="查看" go={() => page.do.look(failed.step)} />
+        </Reason>
+      )
+  }
+  return asked === undefined ? null : <Reason store={store} text={asked} />
+}
+
+/** The one way on for a step whose `check` says it cannot run, by what holds it up. */
+function Mend({
+  store,
+  page,
+  c,
+  check,
+  settings,
+}: {
+  store: Store
+  page: EditPage
+  c: StepDef
+  check: StepCheck
+  settings: Step['settings']
+}) {
+  const own = Object.entries(c.data.settings).find(([, f]) => f.type === 'model')?.[0]
+  switch (check.cause) {
+    case 'fault':
+      return <Way label="重试" go={page.checks.retry} />
+    case 'missing':
+      if (own !== undefined && settings[own]) return <Way label="改用自动" go={() => page.writer.set({ [own]: '' })} />
+      if (page.doc.recipe) return <SwapModel store={store} ids={[page.node]} />
+      return <Way label="去引擎与平台" go={() => jump(store, placeAt('engine'))} />
+    case 'refused':
+      // It draws with the picture's model, which 原图 changes. A size past the app's own limit is no model's fault.
+      return own === undefined && page.doc.recipe && !(check.output && sizeBlocker(check.output)) ? (
+        <Way label="更换模型" go={() => page.do.look(null)} />
+      ) : null
+    default:
+      return null
+  }
+}

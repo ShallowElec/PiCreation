@@ -1,0 +1,343 @@
+import type { Contribution, RunState, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { act } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import type { StepKinds } from './EditLayer'
+import { EditPanel } from './EditPanel'
+import { useEditing } from './hooks/useEditMode'
+import { markedPart, tilePart } from './PictureResults'
+import { StateRow } from './StateRow'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+const asset = (n: string) => `${n.repeat(64)}.png`
+const KIND = 'test.steps:paint'
+const recipe = defaultRecipe(
+  { model: 'm', tier: 'high', width: 400, height: 300, count: 1 },
+  { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+  '灯塔',
+)
+const paint = (settings: Step['settings'] = {}, id = 's'): Step => ({ id, on: true, kind: KIND, version: 1, settings })
+
+interface Setup {
+  steps?: Step[]
+  /** What the plugin says of its step, over a step with words it needs. */
+  data?: object
+  outputs?: ImageParams['outputs']
+  checks?: StepCheck[] | Error
+  run?: RunState
+  scopes?: string[]
+  state?: string | null
+  hand?: boolean
+  made?: boolean
+  models?: object[]
+}
+
+const ran = (step: Step, name = 'b') => ({ asset: asset(name), width: 400, height: 300, made: { input: asset('a'), step: callOf(step) } })
+
+/** The panel of picture `p`, on its state `state`, beside its row of states; `state` null for the picture as made. */
+async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = {}, checks = [], ...more }: Setup = {}) {
+  const contribution = {
+    plugin: 'test.steps',
+    id: 'paint',
+    enabled: true,
+    data: {
+      name: '局部重绘',
+      verb: '重绘',
+      version: 1,
+      media: ['image'],
+      needs: [],
+      defaults: { text: '' },
+      settings: { text: { type: 'text', title: '提示词', required: '还没有提示词' } },
+      ...data,
+    },
+  } as unknown as Contribution<'editSteps'>
+  const kinds: StepKinds = new Map([[KIND, contribution]])
+  const results = [{ asset: asset('a'), width: 400, height: 300 }]
+  const node = {
+    id: 'p',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: 'p', recipe: more.made ? recipe : null, results, current: 0, size: 260, steps, outputs },
+  }
+  const store = new Store(
+    {
+      document: { nodes: { p: node }, edges: {} },
+      rev: 0,
+      runs: more.run ? [more.run] : [],
+      backend: {
+        models: more.models ?? [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: [] }],
+        backends: [
+          {
+            id: 'one',
+            name: '本机',
+            plugin: 'test',
+            ready: true,
+            offers: { loras: [], vaes: [], samplers: [], schedulers: [], controls: [] },
+          },
+        ],
+        runsOn: { m: 'one' },
+      },
+      models: { models: [] },
+      plugins: { plugins: [{ id: 'test', name: 'T', state: 'active', enabled: true }], problems: [] },
+      contributions: { entries: [contribution] },
+      preferences: { keys: {} },
+      principal: { scopes: more.scopes ?? ['view', 'edit', 'run'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const asked = vi.spyOn(api, 'checkSteps')
+  if (checks instanceof Error) asked.mockRejectedValue(checks)
+  else asked.mockResolvedValue(checks)
+  vi.useFakeTimers()
+  let state: ReturnType<typeof useEditing> | null = null
+  function Page() {
+    state = useEditing(store, kinds)
+    const { page } = state
+    return (
+      page && (
+        <div>
+          <EditPanel store={store} page={page} kinds={kinds} />
+          <StateRow store={store} id="p" chosen={page.at.card} open={page.do.look} />
+        </div>
+      )
+    )
+  }
+  const page = mount(<Page />)
+  const step = more.state === undefined ? 's' : more.state
+  act(() =>
+    state!.setEditing({
+      node: 'p',
+      step,
+      hand: more.hand ? { kind: KIND, id: 's', start: {}, fix: true } : null,
+      marking: false,
+      held: false,
+      peek: null,
+      focused: false,
+      back: { x: 0, y: 0, z: 1 },
+      had: new Map(),
+    }),
+  )
+  const later = () => page.settle(() => void vi.advanceTimersByTime(400))
+  await later()
+  const button = (name: string) =>
+    page.tagged('button').find((b) => b['data-edit-action'] !== undefined && String(b['data-tip']).startsWith(name))
+  return { page, store, later, button, at: () => state?.page }
+}
+
+const executed = () => vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+const check = (more: Partial<StepCheck> = {}): StepCheck => ({ id: 's', costs: [], ...more })
+const failed = (more: object = {}): RunState => ({ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', ...more })
+
+it('says that a change did not get into the project and why, and sends it again', async () => {
+  const execute = vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
+  const { page, at, later } = await open({ checks: [check()] })
+  await page.settle(() => at()?.writer.set({ text: '银色' }))
+  expect(page.text()).toContain('没有保存：磁盘已满')
+  execute.mockResolvedValue({ ok: true, rev: 0, result: null })
+  await page.click('重试')
+  await later()
+  expect(page.text()).not.toContain('没有保存')
+})
+
+it.each([
+  ['a step that is off', { steps: [{ ...paint({ text: '金色' }), on: false }] }, '已停用', '启用'],
+  ['a check that failed', { checks: new Error('磁盘已满') }, '无法检查这一步：磁盘已满', '重试'],
+  ['a plugin that cannot answer', { checks: [check({ blocker: '插件没有响应', cause: 'fault' as const })] }, '插件没有响应', '重试'],
+  ['an engine that is not there', { data: { needs: ['inpaint'] } }, '没有能局部重绘的模型', '引擎与平台'],
+  [
+    'a model of its own that is gone',
+    {
+      steps: [paint({ text: '金色', model: 'gone' })],
+      data: { settings: { text: { type: 'text', title: '提示词' }, model: { type: 'model', title: '模型', task: 'inpaint' } } },
+      checks: [check({ blocker: '没有能运行「gone」的引擎或平台', cause: 'missing' as const })],
+    },
+    '没有能运行「gone」的引擎或平台',
+    '改用自动',
+  ],
+  [
+    'a model of the picture that is gone',
+    { made: true, checks: [check({ blocker: '没有能运行「m」的引擎或平台', cause: 'missing' as const })] },
+    '没有能运行「m」的引擎或平台',
+    '换成默认模型',
+  ],
+  [
+    'a model of the picture that cannot do it',
+    { made: true, checks: [check({ blocker: '当前模型不能放大', cause: 'refused' as const })] },
+    '不支持：当前模型不能放大',
+    '更换模型',
+  ],
+  [
+    'a step before it that cannot run',
+    {
+      steps: [paint({ text: '一' }, 'first'), paint({ text: '二' })],
+      checks: [
+        { id: 'first', costs: [], blocker: '插件没有响应', cause: 'fault' as const },
+        check({ blocker: '先解决「局部重绘」的问题', cause: 'waiting' as const }),
+      ],
+    },
+    '「局部重绘」异常：插件没有响应',
+    '查看',
+  ],
+  ['a run that failed on it', { checks: [check()], run: failed({ fixes: [{ label: '降低质量' }] }) }, '显存不足', '降低质量'],
+  [
+    'making the picture that failed',
+    { state: null, made: true, run: failed({ kind: 'generate', fixes: [{ label: '降低质量' }] }) },
+    '显存不足',
+    '降低质量',
+  ],
+] satisfies [string, Setup, string, string][])('says why over the button, with one thing to press, for %s', async (_, setup, why, way) => {
+  const { page } = await open(setup)
+  expect(page.text()).toContain(why)
+  expect(page.said()).toContain(way)
+})
+
+it.each([
+  ['the words it needs are missing', { steps: [paint({ text: '' })] }, '待设置：还没有提示词'],
+  ['nothing has changed since it ran', { outputs: { s: ran(paint({ text: '金色' })) } }, '设置没变，结果会一样'],
+  [
+    'its seed is fixed and nothing has changed',
+    {
+      steps: [paint({ text: '金色', seed: 7 })],
+      data: { settings: { text: { type: 'text', title: '提示词' }, seed: { type: 'seed' } } },
+      outputs: { s: ran(paint({ text: '金色', seed: 7 })) },
+    },
+    '种子已固定，结果会一样',
+  ],
+] satisfies [string, Setup, string][])(
+  'greys the button while %s, says so on hover and, pressed, in the line over it',
+  async (_, setup, why) => {
+    const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+    const { page, button } = await open({ checks: [check()], ...setup })
+    expect(button(why)).toHaveProperty('aria-disabled')
+    const said = page.text()
+    expect(said).not.toContain(why)
+    await page.click('重绘')
+    expect(page.text()).toContain(why)
+    expect(run).not.toHaveBeenCalled()
+  },
+)
+
+it('leaves who may only look the picture’s states, results and words, without a button, a menu or a field to change', async () => {
+  const step = paint({ text: '金色' })
+  const [now, before] = [ran(step), ran(step, 'c')]
+  const execute = executed()
+  const { page } = await open({ scopes: ['view'], outputs: { s: { ...now, variants: [now, before] } }, checks: [check()] })
+  expect(page.valueOf('提示词')).toBe('金色')
+  expect(page.tagged('fieldset')[0]).toHaveProperty('disabled')
+  await page.click('结果 2')
+  expect(execute).not.toHaveBeenCalled()
+  expect(page.said().filter((name) => ['重绘', '更多'].includes(name))).toEqual([])
+})
+
+it('names no run button for who may edit but not run', async () => {
+  const { page } = await open({ scopes: ['view', 'edit'], checks: [check()] })
+  expect(page.said()).not.toContain('重绘')
+  expect(page.tagged('fieldset')[0]).not.toHaveProperty('disabled')
+})
+
+it('keeps 完成 as the button of a tool that works at once while its own change runs', async () => {
+  const run: RunState = { node: 'p', state: 'running', kind: 'steps', progress: 0.4, step: { id: 's', index: 0, count: 1 } }
+  const { page, store } = await open({ hand: true, checks: [check()] })
+  expect(page.said()).toContain('完成')
+  await page.settle(() => store.set({ runs: new Map([['p', run]]) }))
+  expect(page.said()).toContain('完成')
+  expect(page.said()).not.toContain('停止')
+})
+
+it('puts the settings back but not the words, and offers it only while one differs', async () => {
+  const data = {
+    defaults: { text: '', strength: 1 },
+    settings: { text: { type: 'text', title: '提示词' }, strength: { type: 'number', title: '重绘幅度', min: 0, max: 1 } },
+  }
+  const { at } = await open({ steps: [paint({ text: '金色', strength: 0.4 })], data, checks: [check()] })
+  const { resets } = await import('./editPage')
+  expect(resets(at()!.c!, { text: '金色', strength: 0.4 })).toEqual({ strength: 1 })
+  expect(resets(at()!.c!, { text: '金色', strength: 1 })).toEqual({})
+})
+
+it('choosing an older result restores that step’s variant, even when the original has only one result', async () => {
+  const execute = executed()
+  const step = paint({ text: '金色' })
+  const [now, before] = [ran(step), ran(step, 'c')]
+  const { page } = await open({ outputs: { s: { ...now, variants: [now, before] } }, checks: [check()] })
+  await page.click('结果 2')
+  expect(execute).toHaveBeenCalledWith({ command: 'image.chooseVariant', args: { id: 'p', step: 's', asset: before.asset } })
+})
+
+it('shows the checked estimate in the page footer before the step runs', async () => {
+  const { page } = await open({ checks: [check({ seconds: 8, runs: [{ model: 'M', backend: '本机' }] })] })
+  expect(page.text()).toContain('预计用时约 8 秒')
+  expect(page.text()).toContain('预计花费免费')
+})
+
+it('shows queued work and offers one stop action', async () => {
+  const { page } = await open({ checks: [check()], run: { node: 'p', state: 'queued', kind: 'steps' } })
+  expect(page.text()).toContain('排队中')
+  expect(page.said().filter((name) => name === '取消排队')).toHaveLength(1)
+})
+
+it('lets a run held after a restart go on, or leave the queue', async () => {
+  const go = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
+  const { page } = await open({ checks: [check()], run: { node: 'p', state: 'queued', kind: 'steps', paused: true } })
+  expect(page.said()).toContain('取消')
+  await page.click('继续')
+  expect(go).toHaveBeenCalledWith(['p'])
+})
+
+it('shows a running step’s percent and remaining time, with one stop action', async () => {
+  const run: RunState = {
+    node: 'p',
+    state: 'running',
+    kind: 'steps',
+    progress: 0.37,
+    etaSeconds: 12,
+    step: { id: 's', index: 0, count: 1 },
+  }
+  const { page } = await open({ checks: [check()], run })
+  expect(page.text()).toContain('还需约 12 秒')
+  expect(page.text()).toContain('进度37%')
+  expect(page.said().filter((name) => name === '停止')).toHaveLength(1)
+})
+
+it('does not put a generation failure on an edit step', async () => {
+  const { page } = await open({ checks: [check()], run: failed({ kind: 'generate', message: '生成失败' }) })
+  expect(page.text()).not.toContain('生成失败')
+})
+
+const mask = (x0: number, y0: number, x1: number, y1: number) =>
+  Uint8Array.from({ length: 64 * 64 * 4 }, (_, i) => {
+    const [x, y] = [(i >> 2) % 64, i >> 8]
+    return x >= x0 && x < x1 && y >= y0 && y < y1 ? 255 : 0
+  })
+
+it('finds the marked part of a mask, and none in an empty one', () => {
+  expect(markedPart(mask(16, 32, 32, 48))).toEqual({ x: 0.25, y: 0.5, w: 0.25, h: 0.25 })
+  expect(markedPart(mask(0, 0, 0, 0))).toBeNull()
+})
+
+it.each([
+  ['in the middle', { x: 0.4, y: 0.4, w: 0.2, h: 0.2 }],
+  ['in a corner', { x: 0, y: 0.9, w: 0.1, h: 0.1 }],
+  ['over nearly all of it', { x: 0, y: 0.05, w: 1, h: 0.9 }],
+])('a result marked %s shows that part in the tile’s shape, within the picture', (_, part) => {
+  const size = { width: 1600, height: 900 }
+  const { x, y, w, h } = tilePart(part, size)
+  expect((w * size.width) / (h * size.height)).toBeCloseTo(74 / 60)
+  expect(Math.min(x, y, 1 - x - w, 1 - y - h)).toBeGreaterThanOrEqual(-1e-9)
+  // As much of the part as fits: all of it, unless the tile's shape is not the picture's.
+  expect(Math.max(0, x - part.x)).toBeLessThanOrEqual(Math.max(0, part.w - w) / 2 + 1e-9)
+})
