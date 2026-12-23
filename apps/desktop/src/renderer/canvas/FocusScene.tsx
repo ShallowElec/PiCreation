@@ -362,9 +362,31 @@ export const FocusScene = memo(function FocusScene({
   // It takes the place of what is `drawn` once its file is decoded, with its shape and its tab: before that, the file
   // drawn would be cropped to the new shape. To `useDecodedSrc` they are all one picture, `id`.
   const [drawn, setDrawn] = useState({ state: asked, shown: next })
-  const file = next && stillOf(next)
-  const url = file && assetUrl(file)
-  const ready = useDecodedSrc(id, url) === url || !url
+  const addressOf = (made: typeof next) => {
+    const file = made && stillOf(made)
+    return file && assetUrl(file)
+  }
+  const url = addressOf(next)
+  const decoded = useDecodedSrc(id, url) === url || !url
+  // The picture as it is now is kept decoded `under` a state chosen, so that letting go of the state, as closing does,
+  // shows it at once. Only a head start: a file that does not decode shows as it would anyway.
+  const under = asked && p ? addressOf(shownResult(p)) : undefined
+  const [kept, setKept] = useState<{ url: string; image: HTMLImageElement } | null>(null)
+  useEffect(() => {
+    if (!under) return
+    let wanted = true
+    const image = new Image()
+    image.src = under
+    const keep = () => {
+      if (wanted) setKept({ url: under, image })
+    }
+    image.decode().then(keep, () => undefined)
+    return () => {
+      wanted = false
+      setKept(null)
+    }
+  }, [under])
+  const ready = decoded || url === kept?.url
   if (ready && (drawn.state !== asked || drawn.shown?.asset !== next?.asset)) setDrawn({ state: asked, shown: next })
   if (!p) return null
   const u = rect.w / 420

@@ -36,8 +36,8 @@ export interface McpOptions {
   version: string
   registry: Pick<ToolRegistry, 'get' | 'list' | 'schema'>
   dispatcher: Pick<Dispatcher, 'call' | 'taskTurn'>
-  /** The page an external agent's calls are for, which questions go to: the one focused last; none with no page there. */
-  client(): string | undefined
+  /** The page the calls of `account`'s agent are for, which questions go to: the one they focused last, if any is open. */
+  client(account: string): string | undefined
   /** What `actor` has spent in the open project, its runs under way included, which its allowance is weighed against. */
   spent(actor: Actor): Cost[]
   /** The file of one of the open project's assets, which `picreation://asset/<id>` reads; null for anything else. */
@@ -161,7 +161,7 @@ export function mcpHandler(options: McpOptions): Mcp {
           return { content: [{ type: 'text', text: error.message }], isError: true }
         }
       }
-      const client = options.client()
+      const client = options.client(accountOf(principal))
       const capabilities = (ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY]
       const elicit = principal.limits?.elicit === true && takesForms(capabilities as ClientCapabilities | undefined)
       return held.start(principal, params.name, elicit, { signal: ctx.mcpReq.signal, report }, async (caller) => {

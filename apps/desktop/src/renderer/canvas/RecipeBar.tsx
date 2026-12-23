@@ -7,6 +7,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useState } from 'react'
 import type { BackendInfo, BackendModel, Contribution, EnvInfo, RunState } from '@picreation/kernel/shared/api'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
@@ -1087,9 +1088,9 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
  */
 export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pick<Recipe, 'count' | 'output'>): string {
   // A failure of the edit steps is retried on its own (Failed); this button makes the picture again. A run the app was
-  // closed on did not fail, so making it again is no retry.
+  // closed on did not fail, so making it again is no retry, and nor is it of a task on Google Colab (`onColab`).
   if (run?.state === 'failed' && run.interrupted) return '重新生成'
-  if (run?.state === 'failed' && run.kind === 'generate') return '重试'
+  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return `再生成 ${recipe.count} ${recipe.output === 'video' ? '段' : '张'}`

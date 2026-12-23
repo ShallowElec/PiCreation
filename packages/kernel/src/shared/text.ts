@@ -66,6 +66,16 @@ export const replacesOwn = (text: string, mode: TextMode | undefined): boolean =
   mode === undefined || (mode === 'replace' && !text.includes(OWN_PROMPT))
 
 /**
+ * Whether `prompt` has the words of text `text` already, whatever separates them there, as one written from the joined
+ * prompt a picture shows does. A text with no words yet is in none.
+ */
+export function repeats(prompt: string, text: string): boolean {
+  const words = (s: string) => s.replace(/[\s,，、;；]+/gu, ' ').trim()
+  const parts = text.split(OWN_PROMPT).map(words).filter(Boolean)
+  return parts.length > 0 && parts.every((part) => words(prompt).includes(part))
+}
+
+/**
  * A text card's words in world px, as canvas2d.css draws them (`.card2d-words`): 14 px type on 20 px lines, and 12 px
  * of card padding round 6 px above and below and 8 px either side of the words, which leaves them 280 px, whether they
  * show as plain text or as the field the card is written in. The card is as wide as a new picture.

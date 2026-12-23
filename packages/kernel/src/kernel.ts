@@ -8,7 +8,7 @@
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
@@ -234,10 +234,10 @@ interface CommonOptions {
    */
   project?: string
   /**
-   * Hears how many runs, queued or running, and agent turns are under way whenever either number changes, so a server
-   * keeps the kernel up while they are.
+   * Hears how many runs, agent turns and film jobs are under way whenever one of the numbers changes, so a server keeps
+   * the kernel up while they are.
    */
-  busyChanged?(busy: { runs: number; turns: number }): void
+  busyChanged?(busy: Busy): void
   /** With `project`, hears the ids of its share links once it is open and whenever they change, as a server routes them. */
   sharesChanged?(ids: string[]): void
   /** The name of the server whose gateway started the kernel, which its pages show (`Session.server`). */
@@ -277,6 +277,9 @@ interface CommonOptions {
    */
   mcpLaunch?: () => McpLaunch
 }
+
+/** What goes on in a kernel with no one acting: its runs, queued or running, its agent turns and its film jobs. */
+export type Busy = Record<'runs' | 'turns' | 'films', number>
 
 export type KernelOptions = CommonOptions &
   (
@@ -395,13 +398,15 @@ export interface Kernel extends Api {
   skillFile(path: string): Promise<Uint8Array | null>
   /** Adds a line of the kernel's own to the app's log, where the user reads what went wrong. */
   log(level: LogLevel, message: string): void
+  /** Resolves once the log's file has every line so far. */
+  logged(): Promise<void>
   /**
    * Answers a call of the admin channel (`ADMIN_CALLS`), by name, with its arguments as they arrived. Not a page call:
    * `serve` takes it only from this machine with the admin secret.
    */
   admin(name: string, args: unknown): Promise<unknown>
-  /** Stops the plugins and waits for the last save. */
-  close(): Promise<void>
+  /** Stops the plugins and waits for the last save, telling `next` each part before it waits for it. */
+  close(next?: (part: string) => void): Promise<void>
 }
 
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
@@ -467,6 +472,7 @@ function peopleOf(people: string | undefined): (account: string) => Vault | null
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { dataDir, version, base = '/' } = options
+  const temp = join(dataDir, 'temp')
   const clientOf = options.worker ? undefined : options.clientOf
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
@@ -1107,7 +1113,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     accountNeeded: options.principalHeader ?? false,
   })
   const views = new Views({
-    present: (client) => clients.present(client),
+    present: (client, account) => clients.present(client, undefined, account),
     emit: (command) => emit('view', command),
     selected: (client, selection) => clients.select(client, selection),
   })
@@ -1203,7 +1209,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     registry: tools,
     dispatcher,
-    client: () => views.active()?.client,
+    client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     skills,
@@ -1236,7 +1242,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     thumbnailAt,
   })
-  registerStoryTools(tools, { newId: randomUUID, now: Date.now })
+  registerStoryTools(tools, { newId: randomUUID, now: Date.now, views })
   registerRunTools(tools, {
     spend,
     plans,
@@ -1287,6 +1293,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
       opened = await start()
+      if (closing) opened.films.follow(closing.films.job)
     } catch (error) {
       await unlock?.()
       throw error
@@ -1346,6 +1353,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     base,
     dataDir,
+    temp,
     emit,
     prefs,
     persons,
@@ -1430,6 +1438,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
+  const colab = colabRoutes(parts, !gateway && !options.worker)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
@@ -1437,7 +1446,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
-    ...colabRoutes(parts, !gateway && !options.worker),
+    ...colab.handlers,
     ...filmRoutes(parts, processes),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
@@ -1580,6 +1589,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       async () => ({
         runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
         turns: (await agent.state(OWNER)).running.length,
+        film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
       options.mcpLaunch,
@@ -1653,43 +1663,53 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     mcp: (request, principal) => mcp.fetch(request, principal),
     skillFile: (path) => skills.file(path),
     log: (level, message) => logs.add('kernel', level, message),
+    logged: () => logs.close(),
     admin: (name, args) => admin.dispatch(name, args, {}),
-    async close() {
+    async close(next = () => undefined) {
+      const part = <T>(name: string, work: T): T => {
+        next(name)
+        return work
+      }
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
       jobs?.close()
       idle?.close()
       serverNews?.stop()
       serverAdmin?.stop()
       clearInterval(sweeping)
-      await collaboration.close().catch((error) => logs.add('kernel', 'warn', String(error)))
-      await remote.close()
-      await lanShare.close()
+      await part('the collaboration', collaboration.close()).catch((error) => logs.add('kernel', 'warn', String(error)))
+      await part('remote access', remote.close())
+      await part('the share links', lanShare.close())
       clearInterval(checking)
       catalog.close()
       gpuMonitor.close()
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
-      await mcp.close()
-      // Before the plugins, whose importers read the recipe of the file being read: without them it would go without one.
+      await part('the agents', mcp.close())
       materialsNews.stop()
-      await materials.close()
-      await indexer.close()
+      // Before the plugins stop, whose importers tell the recipe of the file being read: it is not entered without one, but
+      // read again at the next start.
+      const materialsClosed = materials.close().then(() => indexer.close())
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
       const disconnected = Promise.all([machines.close(), tunnels.closeAll()]).then(() => ssh.home.close())
       const stopped = plugins.stop()
       const closing = session?.close(true)
-      await stopped
-      await disconnected
-      await queue.close()
-      await updates.close()
-      await library.close()
-      await closing
-      await locked?.unlock()
-      await envs.close()
-      await requests.close()
-      await logs.close()
+      // These first: the rest can take longer than the 40 s the whole stop has (`stopping.ts`), as the scan of a slow drive
+      // does, or fail, which ends it, as saving the queue does on a full disk. A lock left behind keeps other computers out.
+      await part('the project', closing)
+      await part('the project’s lock', locked?.unlock())
+      // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
+      await part('Google Colab', colab.close())
+      await part('the plugins and their programs', stopped)
+      await part('the machines', disconnected)
+      await part('the downloads', queue.close())
+      await part('the check for updates', updates.close())
+      await part('the model library', library.close())
+      await part('the library of materials', materialsClosed)
+      await part('the Python environments', envs.close())
+      await part('the plugins’ calls', requests.close())
+      await part('the log', logs.close())
     },
   }
 
@@ -1729,20 +1749,29 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { busyChanged } = options
   if (busyChanged) {
     // Heard before the project opens, as the runs it picks up again count too.
-    const busy = { runs: 0, turns: 0 }
-    const tell = (runs: number, turns: number) => {
-      if (runs === busy.runs && turns === busy.turns) return
-      Object.assign(busy, { runs, turns })
-      busyChanged({ runs, turns })
+    let busy: Busy = { runs: 0, turns: 0, films: 0 }
+    const tell = (change: Partial<Busy>) => {
+      const now = { ...busy, ...change }
+      if (now.runs === busy.runs && now.turns === busy.turns && now.films === busy.films) return
+      busy = now
+      busyChanged(now)
     }
     // Only the runs that go on with no one acting: one held from before a restart waits for its person to let it go,
     // and would keep an idle kernel running, and its place among the server's, for ever.
     const going = (r: { state: string; paused?: true }) => r.state === 'running' || (r.state === 'queued' && !r.paused)
-    kernel.on('runs', (runs) => tell(runs.filter(going).length, busy.turns))
-    kernel.on('agent', (agent) => tell(busy.runs, agent.running.length))
+    kernel.on('runs', (runs) => tell({ runs: runs.filter(going).length }))
+    kernel.on('agent', (agent) => tell({ turns: agent.running.length }))
+    kernel.on('filmJob', (job) => tell({ films: job.state === 'running' ? 1 : 0 }))
   }
 
   await mkdir(dataDir, { recursive: true })
+  await mkdir(temp, { recursive: true, mode: 0o700 })
+  // What a kernel that was killed left there, and nothing else: the person may have had a folder of that name. An FFmpeg it
+  // left running may still hold a file, on Windows from being deleted, which is no reason not to start.
+  for (const name of (await readdir(temp)).filter((name) => name.startsWith('picreation-')))
+    await rm(join(temp, name), { recursive: true, force: true }).catch((error: unknown) =>
+      logs.add('kernel', 'warn', `could not remove ${join(temp, name)}: ${String(error)}`),
+    )
   await principals.load()
   await prefs.load()
   await shares.load()

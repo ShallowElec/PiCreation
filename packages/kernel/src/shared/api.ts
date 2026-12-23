@@ -45,6 +45,7 @@ import type { IdleState, ServerView } from './calls/worker'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
+import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
 import type { MaterialsState } from './materials'
@@ -250,8 +251,10 @@ export type RunState =
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
-   * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
-   * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
+   * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
+   * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
+   * such as on a picture with nothing to edit.
+   * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
    * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
    * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
    */
@@ -260,8 +263,9 @@ export type RunState =
       state: 'failed'
       kind: RunKind
       message: string
-      fixes?: { label: string; machine?: string }[]
+      fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
+      lane?: RunLane
       interrupted?: true
     }
 
@@ -616,9 +620,9 @@ export interface ProjectSummary {
   layout: IslandItem[]
   /** A still the project selected for its home cover, when it has one. */
   cover?: string
-  /** Shots in the open episode's valid storyboard. */
+  /** Shots in its storyboards, those of all its episodes together. */
   shots?: number
-  /** Duration in seconds of the open episode's active cut, when it has playable pictures. */
+  /** Seconds its episodes run, each by its first cut, when there are pictures to play. */
   duration?: number
   /** How many episodes the project has, omitted for a standalone episode. */
   episodes?: number
@@ -723,6 +727,8 @@ export interface Session {
   llmSpent: Cost[]
   /** What the project has spent, as on `spent`. */
   spent: Cost[]
+  /** As on `filmJob`; null when there was none since the project opened, nor one that its opening interrupted. */
+  filmJob: FilmJob | null
   settings: Settings
   preferences: Preferences
   app: AppInfo
@@ -950,6 +956,8 @@ export const EVENTS = {
   clients: project<Presence[]>('view'),
   /** How far an export to a folder is. */
   export: project<ExportProgress>('own'),
+  /** What the project does with FFmpeg for its film, as it starts, by the percent, and as it ends. */
+  filmJob: project<FilmJob>('view'),
   /** The open project's shares, after one was made, revoked, viewed or liked. */
   shares: project<ShareInfo[]>('own'),
   /** New log lines, a few times a second at most. */
@@ -961,6 +969,11 @@ export const EVENTS = {
   downloads: machine<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
   machines: machine<MachinesState>('admin'),
+  /**
+   * Google Colab was added or removed, or a task there took, gives back or gave back its GPU. A page that shows it asks
+   * again (`colabStatus`), as that answers only the owner's own pages on this computer.
+   */
+  colab: machine<null>('admin'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
   machineInstall: machine<MachineInstallStep>('admin'),
   /** Each step of opening a machine to several people or updating its server, as it begins, ends or fails. */

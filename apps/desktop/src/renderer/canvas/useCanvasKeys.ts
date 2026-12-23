@@ -223,8 +223,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
   }
   return {
     handlers: {
-      undo: () => void act.undo(),
-      redo: () => void act.redo(),
+      undo: () => void act.undo(store),
+      redo: () => void act.redo(store),
       // The digit's place on the keyboard: that is what the binding matched.
       layer: (e) => focus?.group(Number(e.code.at(-1)) - 1),
       layerDown: () => focus?.step(1, INPUTS),

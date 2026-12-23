@@ -1,262 +1,373 @@
 /**
- * Installs PiCreation's HTTP MCP connection and its shipped creative skills into a user's existing coding-agent
- * configuration. The caller supplies only the OS-provided home folder and app-owned skills folder; no page-controlled
- * path, URL, or command is accepted here.
+ * Installs PiCreation into a coding agent the person has: its skills into the agent's folder of them, then its MCP
+ * connection into the agent's own configuration. All of it or nothing: a step that fails takes back the ones before.
+ * What is the person's is never lost: a skill they changed is kept, and the connection is merged into what the
+ * configuration holds as it is written, since the agent saves it too. A skill saved by hand goes the same way, alone.
+ * The caller gives the folders; no path, address or command comes from the page.
  */
-import { cp, lstat, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import type { AgentClient, AgentInstallResult } from '../shared/shell'
+import { isUtf8 } from 'node:buffer'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, renameSync } from 'node:fs'
+import { access, constants, lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { AGENT_SKILLS, type AgentClient, type AgentInstallResult } from '../shared/shell'
+import { claudeConfig, codexConfig, Conflict, type Connection, type Edited } from './agentConfig'
 
-const SERVER = 'picreation'
-const SKILLS = ['picreation', 'picreation-scene-draft', 'picreation-shot-list', 'picreation-continuity'] as const
+/** The file in an installed skill that says what the others were as the app put them, which tells whether they changed since. */
+const MARK = '.picreation'
 
-interface Target {
-  config: string
-  configDir: string
-  skillParent: string
-  skills: string
+/** What is in a skill's folder without the person having changed the skill: the mark, and Finder's notes on a folder it showed. */
+const UNCOUNTED: ReadonlySet<string> = new Set([MARK, '.DS_Store'])
+
+/** Where in `folder` the app makes what it then moves to its place, by a name that tells what an install cut off left there. */
+const temporaryIn = (folder: string) => join(folder, `.picreation-${randomUUID()}`)
+const TEMPORARY = /^\.picreation-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+/** How often a configuration that keeps changing is read again before the install gives up. */
+const TRIES = 5
+
+/** How often the app looks whether an agent has let go of its lock, and how long it waits in between: 2 s at most. */
+const LOCK_TRIES = 100
+const LOCK_PAUSE_MS = 20
+
+/**
+ * How long after writing a configuration the app looks at it again. An agent that had read it before saves over it what it
+ * read: Claude Code takes less than 10 ms from one to the other, and Codex less than 1.
+ */
+const SAVING_MS = 50
+
+/** What the system answers when it does not let the app use a path, or a file is where a folder should be, or the reverse. */
+const DENIED: ReadonlySet<string | undefined> = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOTDIR', 'EEXIST', 'EISDIR'])
+
+/** One thing an install did: `undo` takes it back when a later one fails, `done` tidies up once all are in place. */
+interface Step {
+  undo?: () => Promise<unknown>
+  done?: () => Promise<unknown>
 }
 
-export interface AgentInstallRequest {
+/** PiCreation's connection as the kernel made it, with a token of its own, for one configuration. */
+interface MadeConnection extends Connection {
+  /** Revokes the token, when an install that could not be finished leaves it unused. */
+  undo(): Promise<unknown>
+  /**
+   * Revokes, once the configuration holds the token, those made for it before and `replaced`, the one it held, unless it
+   * is still in the configuration that one was made for.
+   */
+  done(replaced?: string): Promise<unknown>
+}
+
+/** What an install will write, for the person to agree to. */
+interface AgentPlan {
+  /** The configuration, every link to it followed. */
+  config: string
+  /** Whether it is there: when it is not, the agent may not be on this computer, or keep its things elsewhere. */
+  found: boolean
+  /** The folder the skills go to. */
+  skills: string
+  /** How many go there. */
+  count: number
+}
+
+export interface AgentInstallation {
   client: AgentClient
-  /** The token was just made behind the desktop's native confirmation; it is never sent to a process or logged. */
-  token: string
-  /** Always derived by the desktop from its current loopback listener. */
-  endpoint: string
-  /** The OS-reported user home directory. */
+  /** The person's home folder, as the system gives it. */
   home: string
-  /** The app-bundled skills root, never a page-provided location. */
+  /** The app's environment, for the folders the agents themselves take from it. */
+  env: Readonly<Record<string, string | undefined>>
+  /** The folder of the skills the app ships. */
   skillSource: string
-  /** A native confirmation after preflight and before any file changes. */
-  confirm(plan: AgentInstallPlan): Promise<boolean>
+  /** Asks the person, once nothing seen so far stops the install and before anything is written. */
+  confirm(plan: AgentPlan): Promise<boolean>
+  /** Makes the connection to write into configuration `config`: the last step before that file. */
+  connect(config: string): Promise<MadeConnection>
 }
 
-export interface AgentInstallPlan {
-  client: AgentClient
-  config: string
-  skills: string
-  skillNames: readonly string[]
-}
+/** Notes what failed where that is no reason to leave the rest, nor to give up what is done. */
+const failed = (error: unknown) => console.error('[agent install] went on without:', error)
 
-type Conflict = Exclude<AgentInstallResult, { state: 'installed' }>
-
-const targetFor = (client: AgentClient, home: string): Target => {
-  switch (client) {
-    case 'codex': {
-      const configDir = join(home, '.codex')
-      return { config: join(configDir, 'config.toml'), configDir, skillParent: configDir, skills: join(configDir, 'skills') }
-    }
-    case 'claude-code': {
-      const skillParent = join(home, '.claude')
-      return { config: join(home, '.claude.json'), configDir: home, skillParent, skills: join(skillParent, 'skills') }
-    }
-  }
-}
-
-const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT'
-
-async function text(path: string): Promise<string | null> {
+/**
+ * Runs `work`; when it fails, takes back the steps it noted, the last first, and tidies up after them when it does not.
+ * A conflict it met is how it ended.
+ */
+async function allOrNothing(work: (steps: Step[]) => Promise<AgentInstallResult>): Promise<AgentInstallResult> {
+  const steps: Step[] = []
+  let result: AgentInstallResult
   try {
-    const state = await lstat(path)
-    if (state.isSymbolicLink() || !state.isFile()) throw new Error('配置文件不是普通文件')
-    return await readFile(path, 'utf8')
+    result = await work(steps)
   } catch (error) {
-    if (absent(error)) return null
+    for (const { undo } of steps.reverse()) await undo?.().catch(failed)
+    if (error instanceof Conflict) return { state: 'conflict', kind: error.kind, path: error.path }
     throw error
   }
+  for (const { done } of steps) await done?.().catch(failed)
+  return result
 }
 
-/** Makes one app-owned target directory, refusing a symlink in the user configuration path. */
-async function directory(path: string): Promise<void> {
-  let missing = false
-  try {
-    const state = await lstat(path)
-    if (!(state.isSymbolicLink() || !state.isDirectory())) return
-  } catch (error) {
-    if (!absent(error)) throw error
-    missing = true
+const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code
+
+/** Turns a failed read of what is not there into undefined. */
+function absent(error: unknown): undefined {
+  if (codeOf(error) !== 'ENOENT') throw error
+}
+
+/** Does `work` on `path`, a conflict there when the system does not let the app. */
+const permitted = <T>(path: string, work: () => Promise<T>): Promise<T> =>
+  work().catch((error: unknown) => {
+    throw DENIED.has(codeOf(error)) ? new Conflict('denied', path) : error
+  })
+
+/** Where an agent keeps its things. */
+interface Places {
+  config: string
+  skills: string
+  /** The folder it makes while it reads its configuration and saves it, if it does, and waits for while another has it. */
+  lock?: string
+}
+
+/** Where `client` keeps its things: in the folder its own variable names, else in the home folder. */
+function placesOf(client: AgentClient, home: string, env: AgentInstallation['env']): Places {
+  switch (client) {
+    case 'codex': {
+      const folder = env['CODEX_HOME'] ? resolve(env['CODEX_HOME']) : join(home, '.codex')
+      return { config: join(folder, 'config.toml'), skills: join(folder, 'skills') }
+    }
+    case 'claude-code': {
+      const named = env['CLAUDE_CONFIG_DIR'] ? resolve(env['CLAUDE_CONFIG_DIR']) : undefined
+      const folder = named ?? join(home, '.claude')
+      // Where an early version kept it: while it is there, Claude Code reads and writes no other.
+      const early = join(folder, '.config.json')
+      const config = existsSync(early) ? early : join(named ?? home, '.claude.json')
+      return { config, skills: join(folder, 'skills'), lock: `${config}.lock` }
+    }
   }
-  if (missing) await mkdir(path, { recursive: true, mode: 0o700 })
-  const made = await lstat(path)
-  if (made.isSymbolicLink() || !made.isDirectory()) throw new Error('配置目录不是普通目录')
 }
 
-async function existingSkills(root: string): Promise<string | undefined> {
-  for (const name of SKILLS) {
+/** Where `path` really is, every link on the way followed; one not there yet is where it would be made. */
+async function real(path: string): Promise<string> {
+  const missing = (error: unknown) => (codeOf(error) === 'ELOOP' ? undefined : absent(error))
+  const found = await realpath(path).catch(missing)
+  if (found !== undefined) return found
+  const above = dirname(path)
+  // Nothing is above a drive that is not connected, which Windows names like any other.
+  if (above === path || (await lstat(path).catch(missing))) throw new Conflict('link', path)
+  return join(await real(above), basename(path))
+}
+
+/** Makes `folder` and those above it that are missing; taken back, only those still empty go. */
+async function makeFolder(folder: string, steps: Step[]): Promise<void> {
+  const first = await mkdir(folder, { recursive: true, mode: 0o700 })
+  if (first === undefined) return
+  steps.push({
+    undo: async () => {
+      for (let at = folder; at.length >= first.length; at = dirname(at)) await rmdir(at)
+    },
+  })
+}
+
+const remove = (path: string) => rm(path, { recursive: true, force: true })
+
+/** Removes what installs that were cut off left in `folder`: skills on their way, or a configuration with its token. */
+async function clearLeftovers(folder: string): Promise<void> {
+  const names = (await readdir(folder).catch(absent)) ?? []
+  for (const name of names) if (TEMPORARY.test(name)) await remove(join(folder, name))
+}
+
+const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex')
+
+/** The files of skill `folder`, by their paths in it. */
+async function filesOf(folder: string): Promise<string[]> {
+  const entries = await readdir(folder, { recursive: true, withFileTypes: true })
+  return entries
+    .filter((entry) => !entry.isDirectory() && !UNCOUNTED.has(entry.name))
+    .map((entry) => {
+      const path = relative(folder, join(entry.parentPath, entry.name))
+      // No skill the app ships holds a link, so one is the person's: it goes by a name that no file has.
+      return entry.isFile() ? path : `${path}/`
+    })
+    .sort()
+}
+
+/** The first half of a skill's mark: a hash of the names of its `files`. */
+const namesOf = (files: readonly string[]) => sha256(JSON.stringify(files))
+
+/** The whole mark of skill `folder`, a hash of what each of its `files` holds after that of their names. */
+async function markOf(folder: string, files: readonly string[]): Promise<string> {
+  const hashes: string[] = []
+  for (const file of files) hashes.push(sha256(await readFile(join(folder, file))))
+  return `${namesOf(files)} ${sha256(JSON.stringify(hashes))}`
+}
+
+/**
+ * Whether skill `folder` is as the app put it, by the mark it carries, or as the app ships it, by `shipped`. Its files are
+ * read only once their names agree: a folder with others in it may hold anything, of any size.
+ */
+async function isAsPut(folder: string, shipped: string): Promise<boolean> {
+  const marks = [shipped, await readFile(join(folder, MARK), 'utf8').catch(absent)]
+  const files = await filesOf(folder)
+  return marks.some((mark) => mark?.startsWith(namesOf(files))) && marks.includes(await markOf(folder, files))
+}
+
+/**
+ * Puts the app's skill `source` at `folder`, made beside it and moved there so that it is never found in part, in place of
+ * one that is as the app put it. False for one the person changed, which stays.
+ */
+async function putSkill(source: string, folder: string, steps: Step[]): Promise<boolean> {
+  // Among the skills: what their folder is in may be another drive, or not the person's to write. What an install cut off
+  // leaves there no agent takes for one, as Codex looks in no hidden folder and Claude Code no deeper than the first.
+  const beside = temporaryIn(dirname(folder))
+  const fresh = join(beside, 'new')
+  const replaced = join(beside, 'old')
+  await permitted(dirname(folder), () => mkdir(beside))
+  // Undone after all below, and only once empty: a skill that could not be put back is still in it.
+  steps.push({ undo: () => remove(fresh).then(() => rmdir(beside)), done: () => remove(beside) })
+  const files = await filesOf(source)
+  for (const file of files) {
+    await mkdir(dirname(join(fresh, file)), { recursive: true })
+    // Not copied, which would make it read-only where the app is in a folder that is.
+    await writeFile(join(fresh, file), await readFile(join(source, file)))
+  }
+  const shipped = await markOf(fresh, files)
+  await writeFile(join(fresh, MARK), shipped)
+  if (existsSync(folder)) {
+    // It may be the person's: macOS and Windows take PiCreation, the folder of their projects, for the skill's name.
+    if (!existsSync(join(folder, 'SKILL.md'))) throw new Conflict('occupied', folder)
+    // Looked at last, right before it is moved, so that no change the person made until now is missed.
+    if (!(await isAsPut(folder, shipped))) return false
+    await rename(folder, replaced)
+    steps.push({ undo: () => rename(replaced, folder) })
+  }
+  await rename(fresh, folder)
+  steps.push({ undo: () => remove(folder) })
+  return true
+}
+
+/**
+ * Puts the app's skills `names`, from `source`, in `folder`, one that is a link where it leads; answers those the person
+ * changed, which stay.
+ */
+async function putSkills(source: string, names: readonly string[], folder: string, steps: Step[]): Promise<string[]> {
+  await permitted(folder, () => makeFolder(folder, steps))
+  const skills: { name: string; path: string }[] = []
+  for (const name of names) skills.push({ name, path: await permitted(folder, () => real(join(folder, name))) })
+  // All of it before the first is made: from then on, what is there is this install's own.
+  for (const at of new Set(skills.map(({ path }) => dirname(path)))) await clearLeftovers(at).catch(failed)
+  const kept: string[] = []
+  for (const { name, path } of skills) if (!(await permitted(path, () => putSkill(join(source, name), path, steps)))) kept.push(name)
+  return kept
+}
+
+/** Puts the app's skill `name`, from `source`, in `folder`, which the person picked, for an agent they set up by hand. */
+export async function saveSkill(source: string, name: string, folder: string): Promise<AgentInstallResult> {
+  // The page names it, and another name could lead out of both folders.
+  if (!AGENT_SKILLS.some((skill) => skill === name)) throw new Error('expected a skill the app ships')
+  return allOrNothing(async (steps) => ({ state: 'installed', kept: await putSkills(source, [name], folder, steps) }))
+}
+
+/** Configuration `file` as it is, empty when there is none yet. */
+async function read(file: string): Promise<Buffer> {
+  const bytes = await readFile(file).catch(absent)
+  if (!bytes) return Buffer.alloc(0)
+  // It is edited as text, and bytes that are none would come back as others.
+  if (!isUtf8(bytes)) throw new Conflict('unreadable', file)
+  // The rename that writes it would get past a file made read-only.
+  await access(file, constants.W_OK)
+  return bytes
+}
+
+/** Makes `lock`, once whoever has it lets go of it; false when it stays, as a program that was cut off leaves it, or may not be made. */
+async function take(lock: string): Promise<boolean> {
+  for (let tries = 0; tries < LOCK_TRIES; tries++) {
+    const error: unknown = await mkdir(lock).catch((reason: unknown) => reason)
+    if (error === undefined) return true
+    if (codeOf(error) !== 'EEXIST') return false
+    await delay(LOCK_PAUSE_MS)
+  }
+  return false
+}
+
+/** Does `work` holding `lock`, if the agent has one and the app gets it: without, the agent may save in between. */
+async function holding<T>(lock: string | undefined, work: () => Promise<T>): Promise<T> {
+  const held = lock !== undefined && (await take(lock))
+  try {
+    return await work()
+  } finally {
+    if (held) await rmdir(lock).catch(failed)
+  }
+}
+
+/**
+ * Writes configuration `file`, which `link` leads to, as `edit` makes it of what it holds, and answers that; undefined, with
+ * the file left alone, when it was saved meanwhile.
+ */
+async function writeOnce(link: string, file: string, edit: (current: string) => Edited): Promise<Edited | undefined> {
+  // The person agreed to this file: a link put in its place since would be lost, and its own file not agreed to.
+  if ((await real(link)) !== file) throw new Conflict('busy', file)
+  const current = await read(file)
+  const edited = edit(current.toString())
+  const temporary = temporaryIn(dirname(file))
+  let placed = false
+  try {
+    // For the person alone to read, as the agents write it: it holds a token.
+    await writeFile(temporary, edited.text, { mode: 0o600, flush: true })
+    // Synchronous, so that only a save in the instant between the two could be missed.
+    if (!current.equals(existsSync(file) ? readFileSync(file) : Buffer.alloc(0))) return undefined
+    renameSync(temporary, file)
+    placed = true
+    return edited
+  } finally {
+    if (!placed) await rm(temporary, { force: true }).catch(failed)
+  }
+}
+
+/** Whether configuration `file` still holds `token` once an agent that was about to save it has. */
+async function stays(file: string, token: string): Promise<boolean> {
+  await delay(SAVING_MS)
+  // It was written: that it cannot be looked at again is no reason to take it back.
+  const text = await readFile(file, 'utf8').catch(failed)
+  return typeof text !== 'string' || text.includes(token)
+}
+
+/** Writes configuration `file` as `edit` makes it, `token` in it, until that stays; answers the token it replaced. */
+async function writeConfig(
+  { config, lock }: Places,
+  file: string,
+  edit: (current: string) => Edited,
+  token: string,
+): Promise<string | undefined> {
+  for (let tries = 0; tries < TRIES; tries++) {
+    const edited = await holding(lock, () => writeOnce(config, file, edit))
+    if (edited && (await stays(file, token))) return edited.replaced
+  }
+  throw new Conflict('busy', file)
+}
+
+/** Installs PiCreation into `client`, or renews what an install before put there. */
+export async function installAgent(installation: AgentInstallation): Promise<AgentInstallResult> {
+  const { client, home, env, skillSource } = installation
+  const edit = client === 'codex' ? codexConfig : claudeConfig
+  return allOrNothing(async (steps) => {
+    const places = placesOf(client, home, env)
+    const config = await permitted(places.config, () => real(places.config))
+    const skills = await permitted(places.skills, () => real(places.skills))
+    // What stops the install is better said now than after the person agreed to it.
+    edit(config, (await permitted(config, () => read(config))).toString(), { url: '', token: '' })
+    const plan = { config, found: existsSync(config), skills, count: AGENT_SKILLS.length }
+    if (!(await installation.confirm(plan))) return { state: 'cancelled' }
+
+    await clearLeftovers(dirname(config)).catch(failed)
+    const kept = await putSkills(skillSource, AGENT_SKILLS, skills, steps)
+    const { undo, done, ...connection } = await installation.connect(config)
+    steps.push({ undo })
+    const connected = (current: string) => edit(config, current, connection)
+    const replaced = await permitted(config, () => writeConfig(places, config, connected, connection.token))
+    // All is in place: a token before it that goes on working is no reason to take that back, but one to say so.
     try {
-      await lstat(join(root, name))
-      return name
+      await done(replaced)
     } catch (error) {
-      if (!absent(error)) throw error
+      failed(error)
+      return { state: 'installed', kept, unrevoked: true }
     }
-  }
-}
-
-const validToken = (token: string) => /^[A-Za-z0-9_-]{12,512}$/.test(token)
-
-function endpoint(url: string) {
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    throw new Error('MCP 地址无效')
-  }
-  if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/mcp' || !parsed.port) {
-    throw new Error('MCP 地址不是本机 PiCreation')
-  }
-}
-
-/** JSON string escaping is valid for TOML basic strings too, and keeps a token out of command arguments. */
-const tomlEntry = (url: string, token: string) =>
-  `[mcp_servers.${SERVER}]\nurl = ${JSON.stringify(url)}\nhttp_headers = { "Authorization" = ${JSON.stringify(`Bearer ${token}`)} }`
-
-/** A named Codex table cannot safely be merged when it already belongs to the user. */
-function codexConfig(current: string | null, url: string, token: string): string | Conflict {
-  if (current?.match(/^\s*\[mcp_servers\.picreation\]\s*$/m)) return { state: 'conflict', kind: 'mcp' }
-  const entry = tomlEntry(url, token)
-  return current?.trimEnd() ? `${current.trimEnd()}\n\n${entry}\n` : `${entry}\n`
-}
-
-interface JsonProperty {
-  key: string
-  start: number
-  end: number
-}
-
-const whitespace = (source: string, at: number) => {
-  while (/\s/.test(source[at] ?? '')) at++
-  return at
-}
-
-function stringEnd(source: string, start: number): number {
-  for (let at = start + 1; at < source.length; at++) {
-    if (source[at] === '\\') at++
-    else if (source[at] === '"') return at + 1
-  }
-  throw new Error('JSON 字符串未结束')
-}
-
-function valueEnd(source: string, start: number): number {
-  const first = source[start]
-  if (first === '"') return stringEnd(source, start)
-  if (first !== '{' && first !== '[') {
-    let at = start
-    while (at < source.length && source[at] !== ',' && source[at] !== '}') at++
-    return at
-  }
-  const close = first === '{' ? '}' : ']'
-  const stack = [close]
-  for (let at = start + 1; at < source.length; at++) {
-    if (source[at] === '"') {
-      at = stringEnd(source, at) - 1
-      continue
-    }
-    if (source[at] === '{') stack.push('}')
-    if (source[at] === '[') stack.push(']')
-    if (source[at] === stack.at(-1)) {
-      stack.pop()
-      if (stack.length === 0) return at + 1
-    }
-  }
-  throw new Error('JSON 对象未结束')
-}
-
-/** Lists root keys and their JSON value spans without reformatting the user's file. */
-function rootProperties(source: string): JsonProperty[] {
-  let at = whitespace(source, 0)
-  if (source[at++] !== '{') throw new Error('Claude Code 配置不是对象')
-  const properties: JsonProperty[] = []
-  for (;;) {
-    at = whitespace(source, at)
-    if (source[at] === '}') return properties
-    if (source[at] !== '"') throw new Error('Claude Code 配置无效')
-    const keyEnd = stringEnd(source, at)
-    const key = JSON.parse(source.slice(at, keyEnd)) as unknown
-    if (typeof key !== 'string') throw new Error('Claude Code 配置无效')
-    at = whitespace(source, keyEnd)
-    if (source[at++] !== ':') throw new Error('Claude Code 配置无效')
-    const start = whitespace(source, at)
-    const end = valueEnd(source, start)
-    properties.push({ key, start, end })
-    at = whitespace(source, end)
-    if (source[at] === '}') return properties
-    if (source[at++] !== ',') throw new Error('Claude Code 配置无效')
-  }
-}
-
-const indentAt = (source: string, at: number, fallback: string) => {
-  const line = source.lastIndexOf('\n', at - 1) + 1
-  const indent = /^\s*/.exec(source.slice(line))?.[0] ?? ''
-  return indent.includes('\n') ? fallback : indent || fallback
-}
-
-/** Inserts a root property or an entry in an existing object, preserving all existing bytes. */
-function insertJson(source: string, objectStart: number, objectEnd: number, key: string, value: string): string {
-  const body = source.slice(objectStart + 1, objectEnd - 1)
-  const multiline = body.includes('\n')
-  if (!body.trim())
-    return `${source.slice(0, objectStart + 1)}${multiline ? `\n  ` : ''}${JSON.stringify(key)}: ${value}${multiline ? '\n' : ''}${source.slice(objectEnd - 1)}`
-  const indent = multiline ? indentAt(source, objectStart, '  ') : ''
-  const addition = multiline
-    ? `,\n${indent}${JSON.stringify(key)}: ${value}\n${indent.slice(0, Math.max(0, indent.length - 2))}`
-    : `, ${JSON.stringify(key)}: ${value}`
-  return `${source.slice(0, objectEnd - 1)}${addition}${source.slice(objectEnd - 1)}`
-}
-
-function claudeConfig(current: string | null, url: string, token: string): string | Conflict {
-  const server = JSON.stringify({ type: 'http', url, headers: { Authorization: `Bearer ${token}` } })
-  if (current === null || !current.trim()) return `{\n  "mcpServers": {\n    "${SERVER}": ${server}\n  }\n}\n`
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(current)
-  } catch {
-    return { state: 'conflict', kind: 'config' }
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { state: 'conflict', kind: 'config' }
-  const root = rootProperties(current)
-  const mcp = root.find((property) => property.key === 'mcpServers')
-  if (!mcp) {
-    const end = current.lastIndexOf('}') + 1
-    return insertJson(current, current.indexOf('{'), end, 'mcpServers', `{ "${SERVER}": ${server} }`)
-  }
-  const existing = (parsed as { mcpServers?: unknown }).mcpServers
-  if (!existing || typeof existing !== 'object' || Array.isArray(existing)) return { state: 'conflict', kind: 'config' }
-  if (SERVER in existing) return { state: 'conflict', kind: 'mcp' }
-  return insertJson(current, mcp.start, mcp.end, SERVER, server)
-}
-
-async function atomic(path: string, contents: string): Promise<void> {
-  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
-  await writeFile(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-  await rename(temporary, path)
-}
-
-/** Preflights first, so a user-owned entry or skill leaves every existing file untouched. */
-export async function installAgent(request: AgentInstallRequest): Promise<AgentInstallResult> {
-  if (!validToken(request.token)) throw new Error('访问令牌无效')
-  endpoint(request.endpoint)
-  const target = targetFor(request.client, request.home)
-  await directory(target.configDir)
-  await directory(target.skillParent)
-  await directory(target.skills)
-  const current = await text(target.config)
-  const config =
-    request.client === 'codex'
-      ? codexConfig(current, request.endpoint, request.token)
-      : claudeConfig(current, request.endpoint, request.token)
-  if (typeof config !== 'string') return config
-  const skill = await existingSkills(target.skills)
-  if (skill) return { state: 'conflict', kind: 'skill', name: skill }
-  for (const name of SKILLS) {
-    const source = join(request.skillSource, name)
-    const sourceState = await lstat(source)
-    if (!sourceState.isDirectory() || sourceState.isSymbolicLink()) throw new Error('PiCreation 技能文件不完整')
-  }
-  const plan: AgentInstallPlan = { client: request.client, config: target.config, skills: target.skills, skillNames: SKILLS }
-  if (!(await request.confirm(plan))) return { state: 'cancelled' }
-  await atomic(target.config, config)
-  for (const name of SKILLS)
-    await cp(join(request.skillSource, name), join(target.skills, name), { recursive: true, force: false, errorOnExist: true })
-  return { state: 'installed' }
+    return { state: 'installed', kept }
+  })
 }

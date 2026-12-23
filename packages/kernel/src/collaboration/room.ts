@@ -3,14 +3,14 @@ import type { Session } from '../session'
 import type { PeerRoom, PeerSignal, PeerUpdate } from '../shared/calls/collaboration'
 import { PeerChannel } from './channel'
 import { type CollaborationClient, verifyCode } from './client'
-import { PeerSync } from './sync'
+import { PeerSync, type Owner } from './sync'
 
 interface Participants {
   state: PeerRoom
   service: string
   caller?: string
   self: string
-  owner?: { current: () => Session; project: string }
+  owner?: Owner
   member?: () => Session
   peer?: string
   vault: Vault
@@ -117,7 +117,7 @@ export class Room {
     }
     const lease = owner
       ? {
-          project: owner.project,
+          ...owner,
           current: () => {
             this.#live()
             return owner.current()

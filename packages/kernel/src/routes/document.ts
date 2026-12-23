@@ -63,6 +63,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         runs: s.runs.states(),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
+        filmJob: s.films.job,
         settings: parts.settings(account),
         preferences: parts.preferences(account),
         plugins: hears('plugins') ? personal('plugins', plugins.info(), hearer) : { plugins: [], problems: [], allowsUnlisted: false },
@@ -120,16 +121,10 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       const kept = withKeptSources(request, s.bus.document, (model) => parts.keptSource(model, account))
       if (!(kept instanceof Promise)) {
         const outcome = s.execute(kept, ctx.principal)
-        if (outcome.ok && ['story.save', 'film.save', 'film.switch'].includes(request.command)) {
+        if (outcome.ok && request.command === 'film.save') {
           // A writer may immediately close the project when this returns.
           await s.project.saved()
-          if (s.saved.state === 'failed')
-            return {
-              ok: false,
-              code: 'failed',
-              message: request.command === 'story.save' ? '剧本保存失败，请重试' : '影片保存失败，请重试',
-              rev: outcome.rev,
-            }
+          if (s.saved.state === 'failed') return { ok: false, code: 'failed', message: '保存失败，请重试', rev: outcome.rev }
         }
         return outcome
       }

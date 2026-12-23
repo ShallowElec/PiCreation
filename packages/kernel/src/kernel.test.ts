@@ -16,7 +16,6 @@ import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
-import type { MaterialDetail } from './shared/materials'
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
@@ -42,6 +41,20 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
     await kernel.saveNetSettings({ proxy: 'http://127.0.0.1:7890', bandwidth: 1000, parallel: 2 })
     await kernel.saveNetSettings({ proxy: '', bandwidth: 1000, parallel: 2 })
     expect(proxyChanged.mock.calls).toEqual([[''], ['http://127.0.0.1:7890'], ['']])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('starts without the large temporary files that a killed kernel left, and keeps what else is in their folder', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const temp = join(dir, 'data', 'temp')
+  await mkdir(join(temp, 'picreation-media-left'), { recursive: true })
+  await mkdir(join(temp, 'film-Berlin'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    expect(await readdir(temp)).toEqual(['film-Berlin'])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -84,7 +97,7 @@ it('leaves the notice of a project that would not open for the page, after the s
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
-    expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, downloads: [] })
+    expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, film: null, downloads: [] })
     expect((await kernel.session()).notice).toContain('无法打开上次的项目「gone」')
   } finally {
     await kernel.close()
@@ -537,7 +550,7 @@ it('tells a server how many runs are under way each time the number changes', { 
     const ended = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.length === 0 && resolve()))
     await kernel.cancel(id)
     await ended
-    expect(busyChanged.mock.calls).toEqual([[{ runs: 1, turns: 0 }], [{ runs: 0, turns: 0 }]])
+    expect(busyChanged.mock.calls).toEqual([[{ runs: 1, turns: 0, films: 0 }], [{ runs: 0, turns: 0, films: 0 }]])
   } finally {
     await kernel.close()
     vi.unstubAllEnvs()
@@ -742,34 +755,33 @@ it('has what 素材库 keeps of a project lead to where it was moved, at the nex
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const open = () => createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   let kernel = await open()
-  /** The projects as those kept materials name them. */
-  const named = async (...ids: string[]) =>
-    ((await kernel.dispatch('readMaterials', [ids])) as MaterialDetail[]).map((material) => material.sources[0]?.project?.key)
+  const kept: string[] = []
+  /** The folders of the projects that those lead to. */
+  const leads = async () => {
+    const projects = await kernel.listProjects()
+    const keys = (await kernel.readMaterials(kept)).map((material) => material.sources[0]?.project?.key)
+    return keys.map((key) => projects.find((project) => project.key === key)?.dir)
+  }
   try {
-    const kept: string[] = []
     for (const name of ['海', '灯塔']) {
       await kernel.newProject()
-      const { dir: at } = (await kernel.session()).project
-      const { key } = (await kernel.listProjects()).find((project) => project.dir === at)!
+      const { key } = (await kernel.listProjects()).find((project) => project.open)!
       const path = join(dir, `${name}.png`)
       await writeFile(path, `\x89PNG${name}`, 'latin1')
-      const [added] = (await kernel.dispatch('addMaterials', [[{ path, how: 'result', project: { key, name, node: 'a' } }]])) as {
-        id: string
-      }[]
-      kept.push(added!.id)
+      const [added] = await kernel.addMaterials([{ path, how: 'result', project: { key, name, node: 'a' } }])
+      kept.push((added as { id: string }).id)
     }
-    const [sea, tower] = (await Promise.all(kept.map((id) => named(id)))).map(([key]) => key)
-    const dirOf = async (key: string | undefined) => (await kernel.listProjects()).find((project) => project.key === key)!.dir
-    const [first, second] = [await dirOf(sea), await dirOf(tower)]
+    const [first, second] = (await leads()) as [string, string]
+    const bigger = join(dir, 'bigger')
     await kernel.newProject()
-    await kernel.relocateProjects([first], join(dir, 'bigger'))
-    expect(await Promise.all((await named(...kept)).map(dirOf))).toEqual([join(dir, 'bigger', basename(first)), second])
+    await kernel.relocateProjects([first], bigger)
+    expect(await leads()).toEqual([join(bigger, basename(first)), second])
     const stopped = vi.spyOn(Shares.prototype, 'move').mockRejectedValueOnce(new Error('stopped'))
-    await expect(kernel.relocateProjects([second], join(dir, 'bigger'))).rejects.toThrow('stopped')
+    await expect(kernel.relocateProjects([second], bigger)).rejects.toThrow('stopped')
     stopped.mockRestore()
     await kernel.close()
     kernel = await open()
-    expect(await Promise.all((await named(...kept)).map(dirOf))).toEqual([first, second].map((at) => join(dir, 'bigger', basename(at))))
+    expect(await leads()).toEqual([first, second].map((at) => join(bigger, basename(at))))
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

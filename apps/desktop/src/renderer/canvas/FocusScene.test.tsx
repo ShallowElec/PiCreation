@@ -1,7 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -194,7 +194,10 @@ it('a card chosen in a focus view gives way to the picture as a run asks for the
   expect({ chosen, now: shown().choice }).toEqual({ chosen: { group: 1, card: 0 }, now: null })
 })
 
-/** Picture `p` of `doc` drawn in its focus view, on a page whose session also has `session`, its cards doing `actions`; and the view. */
+/**
+ * Picture `p` of `doc` drawn in its focus view, on a page whose session also has `session`, its cards doing `actions`; the
+ * view; and `change`, which shows the document with the picture changed.
+ */
 function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {} as CardActions) {
   const store = new Store(
     {
@@ -211,7 +214,7 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
   )
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
-  function Scene() {
+  function Scene({ doc }: { doc: ProjectDocument }) {
     const focus = useFocusView({ store, view, doc, id: 'p', rect, inspector: true, open: true, editing: null })
     if (!focus) throw new Error('no focus view')
     const none = () => undefined
@@ -229,7 +232,13 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
       />
     )
   }
-  return { ...mount(<Scene />), view }
+  const page = mount(<Scene doc={doc} />)
+  const change = (edit: (p: ImageParams) => void) => {
+    const next = structuredClone(doc)
+    edit(next.nodes.p!.params as ImageParams)
+    return page.settle(() => page.show(<Scene doc={next} />))
+  }
+  return { ...page, view, change }
 }
 
 it.each([
@@ -364,6 +373,52 @@ it('原图 chosen in a focus view shows large only once its file is decoded, the
   const loading = large(page)
   await page.settle(decoded)
   expect({ loading, loaded: large(page).file }).toEqual({ loading: before, loaded: asset(0) })
+})
+
+it.each<[string, (page: ReturnType<typeof scene>) => Promise<unknown>]>([
+  ['a click on the picture', (page) => page.fire('click', '当前：灯塔')],
+  ['the view closing', (page) => page.settle(() => page.view.closeDepth(600))],
+])('原图 let go of in a focus view by %s gives way at once to the picture as it is now, decoded all along', async (_, letGo) => {
+  const page = reshaped()
+  const now = large(page)
+  await page.settle(() => page.view.setOpen({ node: 'p', depth: 1 }))
+  await page.fire('click', '原图')
+  vi.spyOn(Image.prototype, 'decode').mockReturnValueOnce(new Promise<void>(() => undefined))
+  await letGo(page)
+  expect(large(page)).toEqual(now)
+})
+
+/** Keeps `file` from being decoded until what it returns is called; every other file still is as soon as it is asked for. */
+function holdBack(file: string) {
+  let decoded: () => void = () => undefined
+  const decoding = new Promise<void>((done) => (decoded = done))
+  const decode = vi.spyOn(Image.prototype as HTMLImageElement, 'decode').mockImplementation(function (this: HTMLImageElement) {
+    return this.src.includes(file) ? decoding : Promise.resolve()
+  })
+  onTestFinished(() => decode.mockRestore())
+  return decoded
+}
+
+it('原图 let go of in a focus view before the picture as it is now is decoded stays large until it is', async () => {
+  const page = reshaped()
+  const now = large(page)
+  const decoded = holdBack(asset(2))
+  await page.fire('click', '原图')
+  await page.fire('click', '当前：灯塔')
+  const loading = large(page).file
+  await page.settle(decoded)
+  expect({ loading, loaded: large(page) }).toEqual({ loading: asset(0), loaded: now })
+})
+
+it('a step let go of in a focus view gives way at once to the picture changed meanwhile, its file before decoded last', async () => {
+  const page = reshaped()
+  const decoded = holdBack(asset(2))
+  await page.fire('click', 'test.edit:crop')
+  await page.change((p) => (p.outputs.upscale!.asset = asset(4)))
+  await page.settle(decoded)
+  vi.spyOn(Image.prototype, 'decode').mockReturnValueOnce(new Promise<void>(() => undefined))
+  await page.fire('click', '当前：灯塔')
+  expect(large(page).file).toBe(asset(4))
 })
 
 /** The name of the card chosen on `page`, the picture's own while none is. */

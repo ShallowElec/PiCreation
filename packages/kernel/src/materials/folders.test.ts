@@ -272,13 +272,13 @@ it.runIf(process.platform === 'linux')('says how many names in a folder cannot b
 
 it('has files wait when none can be hashed, tells why, and goes on when a page opens the library', async () => {
   const reason = '无法启动读取文件的进程'
-  const hash = vi.fn(sha256Of).mockRejectedValue(new KernelError('unavailable', reason))
+  const hash = vi.fn((path: string) => sha256Of(path)).mockRejectedValue(new KernelError('unavailable', reason))
   await materials.close()
   materials = await openLibrary(join(dir, 'library'), { hash })
   for (const path of ['海.png', '灯塔.png']) await put(path)
   await materials.folders.link(root)
   await vi.waitFor(() => expect(materials.state()).toMatchObject({ left: 2, failed: 0, held: [{ reason, count: 2 }] }))
-  hash.mockImplementation(sha256Of)
+  hash.mockImplementation((path) => sha256Of(path))
   await settle()
   expect(names()).toEqual(['灯塔', '海'])
 })

@@ -5,8 +5,8 @@
 import type { ClientView, ViewCommand } from './shared/view'
 
 export interface ViewsOptions {
-  /** Whether the page `client` is connected. */
-  present(client: string): boolean
+  /** Whether the page `client` is connected; with `account`, as one of that person's. */
+  present(client: string, account?: string): boolean
   /** Hands a command to the pages; only the one it names acts on it. */
   emit(command: ViewCommand): void
   /** Hears what the page `client` has selected, with each view it reports, so others see it among who is there. */
@@ -53,12 +53,14 @@ export class Views {
   }
 
   /**
-   * The view of the page focused last, for a caller that came from no page, such as an external agent; with no page
-   * ever focused, of the page that reported last.
+   * The view of the page the person `account` focused last, for a caller that came from no page, such as their external
+   * agent; with none of theirs ever focused, of the one that reported last. On a server others have pages open too,
+   * which say nothing of what this person is at.
    */
-  active(): PageView | undefined {
+  active(account: string): PageView | undefined {
     let best: [string, Kept] | undefined
     for (const entry of this.#kept) {
+      if (!this.#options.present(entry[0], account)) continue
       const [kept, top] = [entry[1], best?.[1]]
       if (!top || kept.focusedAt > top.focusedAt || (kept.focusedAt === top.focusedAt && kept.reportedAt > top.reportedAt)) best = entry
     }

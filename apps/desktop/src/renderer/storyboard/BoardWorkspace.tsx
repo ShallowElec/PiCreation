@@ -4,7 +4,7 @@
  * canvas-linked thumbnails. Never requires shot numbers or optional fields.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { Film } from '@picreation/kernel/shared/film'
+import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
@@ -80,7 +80,7 @@ export function BoardWorkspace({
 }: {
   doc: ProjectDocument
   plan: StoryDraft
-  film: Film
+  film: OpenFilm
   choices: readonly { id: string; name: string }[]
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean

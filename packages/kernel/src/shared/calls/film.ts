@@ -1,7 +1,6 @@
 import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
-import type { FilmExport } from '../film'
-import type { FilmPreflight } from '../filmExport'
+import type { FilmJob, FilmPreflight } from '../filmExport'
 import { cutSchema, type FilmSource } from '../timeline'
 
 const job = z.string().min(1).max(128)
@@ -17,7 +16,9 @@ const output = saved.extend({
 
 export const filmCalls = {
   checkFilm: call('own', output).returns<FilmPreflight>(),
-  exportFilm: call('own', output, job).returns<FilmExport>(),
+  /** Answers as the export starts; how it goes on is on `filmJob`, and its record is in the film once it is done. */
+  exportFilm: call('own', output).returns<FilmJob>(),
+  /** Stops the film job of this id, for the person who started it, and answers once it has ended. */
   cancelFilm: call('own', job).returns(),
   transcribeFilmSound: call(
     'own',

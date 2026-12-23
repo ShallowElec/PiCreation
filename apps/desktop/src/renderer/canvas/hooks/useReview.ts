@@ -99,7 +99,7 @@ export function useReview(
         // A line carries what its picture shows, so the result becomes the one shown.
         if (pictures(item.node)?.current !== item.result) void act.setCurrent(item.node, item.result)
         change(leave)
-        verbs.current?.(item.node).reference()
+        verbs.current?.(item.node).reference(null)
       },
     },
   }

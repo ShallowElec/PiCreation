@@ -94,6 +94,9 @@ function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rec
   return { room: cardRoom(view.viewport, CARD_ROOM, floor, sheet && cover ? cover.y - INSPECTOR_GAP : null), cover, sheet }
 }
 
+/** Whether camera `a` stands at `b`, where a glide lands but for rounding. */
+const standsAt = (a: Camera, b: Camera): boolean => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.z - b.z) < 1e-6
+
 /**
  * Where the edited picture fits on screen: centred, with the room the step's settings take on the right kept on the left
  * too, so the picture never moves when a step is chosen and stays the middle of the window.
@@ -166,6 +169,8 @@ interface EditMode {
   card: string | null
   /** Where the new picture being written will be, while one is. */
   ghost: Rect | null
+  /** That picture, for handlers that run before React renders again. */
+  draftRef: DraftState['draftRef']
   /** No press is going on. */
   still: boolean
   setSelection(ids: ReadonlySet<string>): void
@@ -189,6 +194,7 @@ export function useEditMode(m: EditMode) {
     frame: soloFrame,
     card,
     ghost,
+    draftRef,
     still,
     setSelection,
     startDraft,
@@ -414,7 +420,8 @@ export function useEditMode(m: EditMode) {
         size,
         items.map((i) => i.rect),
       )
-      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, [{ from: id, role }], recipe)
+      const middle = { x: at.x + size.w / 2, y: at.y + size.h / 2 }
+      startDraft(middle, [{ from: id, role }], recipe, output === 'video' ? { moves: id } : undefined)
       return true
     },
     [byId, items, store, startDraft],
@@ -468,7 +475,10 @@ export function useEditMode(m: EditMode) {
   // Only once per selection, and again once the card takes another shape, as a 9:16 picked for it makes it taller: later
   // pans are the user's, but a card that grew past the window's edge did so at their pick; and again once the inspector
   // is unfolded over it, which is the person's pick too. With motion reduced the camera cuts there (`glide`).
-  const cardChecked = useRef<string | null>(null)
+  // A card already brought is not brought again as the canvas opens anew (`View.brought`), which it does where the person
+  // left it, unless the window was made smaller meanwhile, where the inspector may stand over it. That card, or one
+  // selected for the shot another page was at, is in sight from the first frame, not flown to.
+  const opening = useRef(true)
   // The draft's rect is a new object on every render: keyed on it, each render would cancel the frame the card is
   // measured in, and a canvas rendering every frame would never bring the card into sight. Its size is what is kept,
   // as last seen on the canvas: the editor and a focus view frame the picture themselves, whatever shape it takes there.
@@ -482,8 +492,8 @@ export function useEditMode(m: EditMode) {
   if (one !== null && writeText === one) newText.current = one
   else if (one !== newText.current) newText.current = null
   const shaped = drafting ? ghost : solo ? byId.get(solo)?.rect : card ? restOf(card) : undefined
-  // Where the camera was before it came to the draft, and where it took it: Escape on the draft goes back there, as
-  // leaving a focus view does, unless the person has zoomed since, which makes the view theirs.
+  // Where the camera was before it came to the draft, and where that took it: leaving the draft goes back there, as
+  // leaving a focus view does, unless the person has moved it since, which makes the view theirs.
   const draftMove = useRef<{ back: Camera; to: Camera } | null>(null)
   if (!drafting) draftMove.current = null
   const seenShape = useRef('')
@@ -491,8 +501,14 @@ export function useEditMode(m: EditMode) {
   const shape = seenShape.current
   useLayoutEffect(() => {
     const key = drafting ? `draft ${shape}` : one ? `${one} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
-    if (key === null) cardChecked.current = null
-    if (cardChecked.current === key) return
+    const canvas = rootRef.current
+    // Until the canvas has been drawn, the view still has the size it was left at (`useCameraBinding`).
+    const smaller = canvas !== null && (canvas.clientWidth < view.viewport.w || canvas.clientHeight < view.viewport.h)
+    if (key === null || (opening.current && smaller)) view.brought = null
+    if (view.brought === key) {
+      opening.current = false
+      return
+    }
     // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
     if (!still) return
     // Measured a frame later, once the inspector the selection opens has laid out, and once a glide of the camera, as
@@ -512,7 +528,9 @@ export function useEditMode(m: EditMode) {
       const drawn = framed && el ? [el, ...el.querySelectorAll('.frame-name')] : [...(el?.querySelectorAll(CARD_PARTS) ?? [])]
       const parts = drawn.map((e) => e.getBoundingClientRect())
       if (!root || !parts.length) return
-      cardChecked.current = key
+      view.brought = key
+      const opens = opening.current
+      opening.current = false
       const at = root.getBoundingClientRect()
       const left = Math.min(...parts.map((r) => r.left))
       const top = Math.min(...parts.map((r) => r.top))
@@ -534,16 +552,26 @@ export function useEditMode(m: EditMode) {
           ? writable(shown, cam, room, cover, INSPECTOR_GAP, writing ? 1 : 0)
           : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
       if (next.x === cam.x && next.y === cam.y && next.z === cam.z) return
-      if (drafting) draftMove.current = { back: draftMove.current?.back ?? cam, to: next }
-      view.glide(next, 240)
+      if (drafting) {
+        // A draft grown past the window's edge is come to again: the camera still goes back to where it was before the
+        // first time, or to where the person has moved it since.
+        const came = draftMove.current
+        draftMove.current = { back: came && standsAt(cam, came.to) ? came.back : cam, to: next }
+      }
+      if (opens) view.setCamera(next)
+      else view.glide(next, 240)
     }
     frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
   }, [one, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store])
-  /** Where Escape on the draft takes the camera back to; null when the draft did not move it, or the person zoomed since. */
-  const beforeDraft = (): Camera | null => {
-    const moved = draftMove.current
-    return moved && Math.abs(view.heading.z - moved.to.z) < 1e-6 ? moved.back : null
+  /**
+   * Leaves the draft with `leave`, and takes the camera back to where it came to the draft from, if it stands there still
+   * and no other draft was begun while the kernel kept that one.
+   */
+  const backFromDraft = async (leave: () => unknown): Promise<void> => {
+    const came = draftMove.current
+    await leave()
+    if (came && !draftRef.current && standsAt(view.heading, came.to)) view.glide(came.back, 240)
   }
 
   // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts, control
@@ -594,6 +622,6 @@ export function useEditMode(m: EditMode) {
     drawFrom,
     imageToVideo,
     sameAs,
-    beforeDraft,
+    backFromDraft,
   }
 }

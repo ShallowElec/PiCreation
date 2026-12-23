@@ -31,9 +31,9 @@
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes;
- * with `--project`, also `{ type: 'busy', runs, turns }` whenever the runs or agent turns under way change in number,
- * and `{ type: 'shares', ids }` with the project's share links once it is open and whenever they change. It
- * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
+ * with `--project`, also `{ type: 'busy', runs, turns, films }` whenever the runs, agent turns or film jobs under way
+ * change in number, and `{ type: 'shares', ids }` with the project's share links once it is open and whenever they
+ * change. It shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
  * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
  * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
  */
@@ -51,12 +51,13 @@ import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from '
 import { serveCommand } from './gateway/serve'
 import { updateCommand } from './gateway/update'
 import { basePath, serve, type Server } from './http'
-import { createKernel, type Kernel } from './kernel'
+import { createKernel, type Busy, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
 import { lockDataFolder } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
+import { stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
@@ -69,8 +70,8 @@ export type KernelReport =
   | { type: 'proxy'; proxy: string }
   /** Asks the keychain to encrypt text (`data`), answered in base64, or to decrypt base64 (`data`), answered as text. */
   | { type: 'keychain'; id: number; op: 'encrypt' | 'decrypt'; data: string }
-  /** How many runs, queued or running, and agent turns are under way, which a server keeps the kernel up for. */
-  | { type: 'busy'; runs: number; turns: number }
+  /** What is under way, which a server keeps the kernel up for. */
+  | ({ type: 'busy' } & Busy)
   /** The ids of the project's share links, which a server's gateway routes `/s/<id>` by. */
   | { type: 'shares'; ids: string[] }
   /** Asks a server's gateway (`GatewayLink`), which answers with the same `id`. */
@@ -352,7 +353,7 @@ try {
       ? {}
       : {
           project: resolve(values.project),
-          busyChanged: (busy: { runs: number; turns: number }) => void report({ type: 'busy', ...busy }),
+          busyChanged: (busy: Busy) => void report({ type: 'busy', ...busy }),
           sharesChanged: (ids: string[]) => void report({ type: 'shares', ids }),
         }),
     ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
@@ -415,20 +416,28 @@ console.log(
 await report({ type: 'ready', port: server.port })
 
 let stopping = false
-async function stop(): Promise<void> {
+function stop(): void {
   if (stopping) return
   stopping = true
-  await unpublish()
-  await server.close()
-  await kernel.close()
-  // Only now may another kernel or worker use the data folder.
-  await unlock()
-  process.exit(0)
+  void stopAndExit(
+    async (next) => {
+      next('the files that say where it runs')
+      await unpublish()
+      next('its connections')
+      await server.close()
+      await kernel.close(next)
+      // Only now may another kernel or worker use the data folder.
+      next('the data folder’s lock')
+      await unlock()
+    },
+    (message) => kernel.log('warn', message),
+    () => kernel.logged(),
+  )
 }
-process.on('SIGINT', () => void stop())
-process.on('SIGTERM', () => void stop())
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)
 process.on('message', (message: ShellMessage) => {
-  if (message.type === 'shutdown') void stop()
+  if (message.type === 'shutdown') stop()
 })
 // A shell that died cannot tell the kernel to stop; it stops all the same, after its last save.
-process.on('disconnect', () => void stop())
+process.on('disconnect', stop)
