@@ -61,6 +61,7 @@ import {
 } from './shared/models'
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
+import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { notApproved, pageElsewhere } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
@@ -275,7 +276,7 @@ export interface PluginCredentials {
 /** Why no model takes a task (`#choose`), as the check of one answers it: `starting` when one may take it in a moment. */
 const refusal = (why: Error): CheckResult & { starting?: true } => ({
   ok: false,
-  reason: why.message,
+  reason: worded(why).message,
   ...(why instanceof Starting ? { starting: true } : {}),
 })
 
