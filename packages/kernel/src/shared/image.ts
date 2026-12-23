@@ -151,11 +151,13 @@ export const recipeSchema = z.object({
   strength: z.number().min(0).max(1),
   /**
    * How a layout input steers the picture: which control adapter ('' for the backend's first), which kind of control
-   * image it is, how strongly, and over which share of the steps.
+   * image it follows, how strongly, and over which share of the steps. `from` is what the input is: a `picture`, such as
+   * a photo, whose depth is read first (`readsDepth`), or the `map` already, as in a recipe that does not say.
    */
   control: z.object({
     adapter: z.string(),
     kind: z.string(),
+    from: z.enum(['picture', 'map']).optional(),
     strength: z.number().min(0).max(10),
     start: z.number().min(0).max(1),
     end: z.number().min(0).max(1),
@@ -181,6 +183,12 @@ export const recipeSchema = z.object({
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
+/** Whether a run of `recipe` follows the depth read from its layout input, rather than that input as it is. */
+export const readsDepth = ({ control }: Pick<Recipe, 'control'>): boolean => control.kind === 'depth' && control.from === 'picture'
+
+/** `recipe` once a line is drawn into its free layout port: what comes there is a picture, not a map. */
+export const withLayout = (recipe: Recipe): Recipe => ({ ...recipe, control: { ...recipe.control, from: 'picture' } })
+
 /** The recipe's fields by the names the inspector shows, so that a recipe that does not fit says where in those words. */
 export const RECIPE_TITLES = {
   output: '类型',
@@ -204,7 +212,7 @@ export const RECIPE_TITLES = {
   strength: '重绘幅度',
   control: {
     title: 'ControlNet',
-    fields: { adapter: '模型', kind: '控制类型', strength: '构图权重', start: '介入时机', end: '终止时机' },
+    fields: { adapter: '模型', kind: '控制类型', from: '输入图片', strength: '构图权重', start: '介入时机', end: '终止时机' },
   },
   refs: '缺少的模型',
   plugins: '插件参数',
@@ -566,12 +574,17 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
 /**
  * What a picture is made from, to compare with what it was made from another time: its recipe as it runs (`runRecipe`)
  * and its inputs. How many a run makes is no part of any one result, as asking for more next time leaves this one as
- * it was made, and the inputs count in no order.
+ * it was made, and the inputs count in no order. Nor is what a layout input is (`Recipe.control`) where that changes
+ * nothing, as for a line drawn and taken away again.
  */
-export const madeFrom = (recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) => ({
-  recipe: { ...recipe, count: 0 },
-  inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
-})
+export function madeFrom(recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) {
+  const { from: _from, ...control } = recipe.control
+  const read = readsDepth(recipe) && inputs.some((i) => i.role === 'control')
+  return {
+    recipe: { ...recipe, count: 0, control: read ? recipe.control : control },
+    inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
+  }
+}
 
 /**
  * How picture `node`'s result shown was made, when it is older than its newest one and was made from other settings or

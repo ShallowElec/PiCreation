@@ -98,6 +98,31 @@ export const MODELS: Model[] = [
       },
     ],
   },
+  {
+    id: 'depth-anything-v2-small-onnx',
+    name: 'Depth Anything V2 Small',
+    task: 'depth',
+    note: '生成深度图',
+    repo: 'onnx-community/depth-anything-v2-small-ONNX',
+    revision: 'c3b67641fd837b2368757101311e5d21e511441e',
+    // The larger sizes of this model may not be used commercially.
+    licence: 'Apache-2.0',
+    files: [
+      {
+        part: 'model',
+        path: 'onnx/model.onnx',
+        name: 'depth-anything-v2-small.onnx',
+        size: 127382,
+        sha256: '345f249eda90f33e0548890f2fe1e89662c1dbb5a8b7c10a50492558f65e85a3',
+      },
+      {
+        path: 'onnx/model.onnx_data',
+        name: 'model.onnx_data',
+        size: 98798080,
+        sha256: 'c4fba31e921953367d8c5348b92296b2bf41f9cef9745ffaca01e2b1653e6d08',
+      },
+    ],
+  },
 ]
 
 export const RULES: ClassifierRule[] = MODELS.map((m) => ({ kind: 'other', architecture: m.id, folder: m.files.map((f) => f.name) }))

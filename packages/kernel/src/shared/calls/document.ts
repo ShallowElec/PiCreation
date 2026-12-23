@@ -96,4 +96,10 @@ export const documentCalls = {
    * is no mask.
    */
   selectObject: call('edit', z.string(), z.array(objectPoint).max(64)).returns<string | null>(),
+  /**
+   * The depth map of the project's picture `asset`, gray, the nearest white, as the id of an asset: what a layout input
+   * that is a photo is followed by. An engine reads it the first time it is asked for; refused, with what is lacking,
+   * while none can.
+   */
+  depthMap: call('edit', z.string()).returns<string>(),
 } satisfies CallTable

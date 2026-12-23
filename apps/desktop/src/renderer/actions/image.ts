@@ -13,6 +13,7 @@ import {
   inputEdges,
   inputIssue,
   nameFromPrompt,
+  OUT,
   PROMPT,
   promptSource,
   readImage,
@@ -129,11 +130,12 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   }
   const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
   if (!id) return null
-  for (const input of draft.inputs) {
-    // A kept join is the picture's from the start, which a line drawn now would put its own in place of.
-    if (input.role === PROMPT && draft.textMode !== undefined)
-      await send('edge.connect', { from: { node: input.from, port: TEXT_OUT }, to: { node: id, port: PROMPT } })
-    else await connect(store, input.from, id, input.role)
+  for (const { from, role } of draft.inputs) {
+    // A kept join, and what the draft says its layout is, are the picture's from the start; a line drawn now would put
+    // its own in place of them.
+    if (role === 'control' || (role === PROMPT && draft.textMode !== undefined))
+      await send('edge.connect', { from: { node: from, port: role === PROMPT ? TEXT_OUT : OUT }, to: { node: id, port: role } })
+    else await connect(store, from, id, role)
   }
   if (draft.feeds) await connect(store, id, draft.feeds.node, draft.feeds.role)
   if (start) await started([id])

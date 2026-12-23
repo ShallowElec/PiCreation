@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "name": "ONNX Runtime",
-  "description": "在本机选择对象、抠图和擦除，不需要显卡。",
+  "description": "在本机选择对象、抠图、擦除和生成深度图，不需要显卡。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/backend-onnx",
   "engines": {

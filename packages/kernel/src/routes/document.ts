@@ -173,6 +173,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }),
         namedAccount(ctx.principal),
       ),
+    depthMap: (asset, ctx) => current().depthMap(asset, namedAccount(ctx.principal)),
   }
 }
 

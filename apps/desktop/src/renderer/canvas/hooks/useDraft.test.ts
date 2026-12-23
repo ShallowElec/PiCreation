@@ -543,14 +543,14 @@ const inputBackend = (
     imageInputs?: { mode?: 'references' | 'source'; maxImages?: number; required?: ('init' | 'first' | 'last')[] }
   }[],
 ) => {
-  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [{ id: 'd', name: 'Depth', kinds: ['depth'] }] }
   return {
     models: models.map((model) => ({
       ...model,
       name: model.id,
       backend: 'b',
       tiers: [''],
-      capabilities: ['text-to-image', 'image-to-image', 'references'],
+      capabilities: ['text-to-image', 'image-to-image', 'references', 'control'],
     })),
     backends: [{ id: 'b', name: 'b', ready: true, offers }],
     runsOn: {},
@@ -598,6 +598,32 @@ it.each<
     ran: 0,
     kept: true,
   })
+})
+
+const mapped: act.Draft['inputs'] = [{ from: 'p', role: 'control' }]
+it.each<[string, act.Draft['inputs'], string | undefined, 'picture' | undefined]>([
+  ['a wire drawn to a draft as its layout brings a photo', [], 'p', 'picture'],
+  ['a copy of a picture that follows a map follows it as one', mapped, undefined, undefined],
+  ['a wire drawn in place of the map a copy follows brings a map', mapped, 'q', undefined],
+])('%s, and the picture it becomes has it so', async (_, inputs, wired, from) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const params: ImageParams = { name: '', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const photo = (id: string) => ({ id, type: IMAGE, position: { x: 900, y: 0 }, params })
+  const store = storeOf({ p: photo('p'), q: photo('q') })
+  const backend = inputBackend([{ id: 'm' }])
+  store.set({ backend })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 1 }, backend, '雾')
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, inputs, recipe))
+  if (wired) await page.settle(() => seen.drafting.feedDraft(wired, 'control'))
+  await react(() => seen.drafting.finishDraft(false))
+  const sent = execute.mock.calls.map(([r]) => [r.command, (r.args as { params?: ImageParams }).params?.recipe?.control.from])
+  expect(sent).toEqual([
+    ['node.create', from],
+    ['edge.connect', undefined],
+  ])
 })
 
 it('a draft start checks the image inputs of every compared model before it clears the draft', async () => {

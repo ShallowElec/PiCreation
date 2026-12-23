@@ -13,6 +13,7 @@ import {
   runnableModels,
   runRecipe,
   takes,
+  withLayout,
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
@@ -220,8 +221,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (blocker) return toast(blocker)
       // A port that takes one line has the new one in its place, as a picture's does, and a text's joins as drawn now.
       const inputs = [...d.inputs.filter((i) => role === 'reference' || i.role !== role), { from, role }]
+      const recipe = role === 'control' && !d.inputs.some((i) => i.role === role) ? withLayout(d.recipe) : d.recipe
       const { textMode: _kept, ...rest } = d
-      setDraft({ ...(role === PROMPT ? rest : d), inputs })
+      setDraft({ ...(role === PROMPT ? rest : d), inputs, recipe })
     },
     [store, setDraft],
   )

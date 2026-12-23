@@ -21,6 +21,7 @@ const VERBS: Record<KnownCapability, string> = {
   'remove-background': '抠图',
   segment: '选出物体',
   erase: '擦除',
+  depth: '生成深度图',
   'instruct-edit': '指令编辑',
   'video-interpolate': '给视频补帧',
   'video-upscale': '放大视频',

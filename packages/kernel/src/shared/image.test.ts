@@ -133,6 +133,28 @@ describe('freshness', () => {
       'a',
       'fresh',
     ],
+    [
+      'a picture whose layout line was drawn and taken away again',
+      doc([picture('a', { recipe: { ...recipe, control: { ...recipe.control, from: 'picture' } }, made: recipe })]),
+      'a',
+      'fresh',
+    ],
+    [
+      'a picture that followed its layout as a map and now reads its depth first',
+      doc(
+        [
+          picture('src'),
+          picture('a', {
+            recipe: { ...recipe, control: { ...recipe.control, from: 'picture' } },
+            made: recipe,
+            inputs: [{ role: 'control', node: 'src', asset: assetId('src', 0) }],
+          }),
+        ],
+        [['src', 'a', 'control']],
+      ),
+      'a',
+      'stale-recipe',
+    ],
   ])('%s is %s', (_, d, id, expected) => {
     expect(freshness(d, id)).toBe(expected)
   })

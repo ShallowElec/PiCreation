@@ -1,5 +1,5 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, storedTextMode, type Role } from '@picreation/kernel/shared/image'
+import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, storedTextMode, withLayout, type Role } from '@picreation/kernel/shared/image'
 import { readText, TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
@@ -155,9 +155,10 @@ export function useAdding(a: Adding) {
     const placed = (id: string | null, at: Point, size: { w: number; h: number }) =>
       id && !seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView()) ? act.bringIntoSight(store, [id]) : undefined
     if (action.do === 'picture') {
-      const recipe = action.model
+      const fresh = action.model
         ? fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, store.state.backend)
         : undefined
+      const recipe = fresh && action.role === 'control' ? withLayout(fresh) : fresh
       // Rows reached from an output name their exact input. Never turn a chosen image role into a video's first frame.
       const inputs = from.from === 'output' && action.role ? [{ from: from.node, role: action.role }] : []
       startDraft(world, inputs, recipe, from.from === 'input' ? { node: from.node, role: from.role } : undefined)

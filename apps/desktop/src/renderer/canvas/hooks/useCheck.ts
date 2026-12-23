@@ -1,6 +1,19 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
+import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo, RunState } from '@picreation/kernel/shared/api'
-import { currentResult, fitChange, inputEdges, placeOf, readImage, remakesSame, stepChain, sumCosts } from '@picreation/kernel/shared/image'
+import {
+  currentInputs,
+  currentResult,
+  fitChange,
+  inputEdges,
+  placeOf,
+  readImage,
+  readsDepth,
+  remakesSame,
+  stepChain,
+  sumCosts,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
@@ -31,6 +44,21 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
   })
 }
 
+/**
+ * What the check of picture `id` reads besides where a layout input is a photo (`readsDepth`): which photo, as its depth
+ * map may be there already, and the engines that can read one now, as one just installed.
+ */
+const depthKey = (doc: ProjectDocument, info: BackendInfo, id: string, recipe: Recipe): unknown[] =>
+  readsDepth(recipe)
+    ? [
+        currentInputs(doc, id).find((i) => i.role === 'control')?.asset ?? null,
+        placesKey(
+          info,
+          info.models.filter((m) => m.capabilities.includes('depth')).map((m) => m.id),
+        ),
+      ]
+    : []
+
 /** How long a check waits after the last change, so typing or dragging a slider asks once. */
 const CHECK_AFTER_MS = 400
 
@@ -49,6 +77,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         others,
         inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
+        depthKey(doc, backend, id, recipe),
       ])
     : ''
   const [result, setResult] = useState<ModelCheck[] | null>(null)
@@ -100,6 +129,7 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
       recipe,
       inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
       placesKey(backend, [recipe.model]),
+      depthKey(doc, backend, id, recipe),
     ]),
     stepsKeys,
   ])

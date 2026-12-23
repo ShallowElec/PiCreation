@@ -23,6 +23,7 @@ import {
   sumCosts,
   type ImageParams,
   type Offering,
+  type Recipe,
 } from './shared/image'
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
@@ -2271,6 +2272,129 @@ describe('Session', () => {
     const id = create(params())
     await session.flush()
     expect((await Project.open(dir, 'p', '0.1.0')).document.nodes[id]?.type).toBe(IMAGE)
+  })
+})
+
+describe('a layout input that is a photo', () => {
+  /** `backends` with an engine that reads depth: the files it read, and the layout each run was sent. */
+  function reading() {
+    const read: string[] = []
+    const sent: (string | undefined)[] = []
+    const using: SessionBackends = {
+      ...backends,
+      task: async (call, out) => {
+        read.push(...(call.media ?? []))
+        const file = join(out, 'depth.png')
+        await sharp({ create: { width: 20, height: 15, channels: 3, background: '#888' } })
+          .png()
+          .toFile(file)
+        return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 20, height: 15 }] }
+      },
+      checkTask: async () => ({ ok: true }),
+      runner: (assetPath) => ({
+        generate: (job, hooks) => {
+          sent.push(job.inputs.find((i) => i.role === 'control')?.asset)
+          return backends.runner(assetPath).generate(job, hooks)
+        },
+      }),
+    }
+    return { using, read, sent }
+  }
+
+  /** A picture whose layout input is a photo, by the asset of that, which its recipe takes for what `control` says. */
+  async function laidOut({ session, create }: Awaited<ReturnType<typeof open>>, control: Partial<Recipe['control']> = { from: 'picture' }) {
+    const asset = await photo(session)
+    const source = create({ ...params(), results: [{ asset, width: 40, height: 30 }] })
+    const id = create(params({ count: 1, control: { ...params().recipe!.control, ...control } }))
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: id, port: 'control' } } },
+      undefined,
+    )
+    return { asset, source, id }
+  }
+
+  it('is followed by its depth, read once for every run there is, after a restart too, while the result names the photo', async () => {
+    const { using, read, sent } = reading()
+    const first = await open(APP_NODE_TYPES, using)
+    const { asset, id } = await laidOut(first)
+    first.session.generate([id])
+    await first.idle()
+    await first.session.flush()
+    const { session, idle } = await open(APP_NODE_TYPES, using)
+    session.generate([id])
+    await idle()
+    const map = await session.depthMap(asset, undefined)
+    expect(await sharp(session.project.assetPath(map)!).metadata()).toMatchObject({ width: 40, height: 30, channels: 1 })
+    expect({ read, sent, fresh: freshness(session.bus.document, id) }).toEqual({
+      read: [session.project.assetPath(asset)],
+      sent: [map, map],
+      fresh: 'fresh',
+    })
+  })
+
+  it.each<[string, Partial<Recipe['control']>]>([
+    ['in a recipe from before, which does not say what it is', {}],
+    ['said to be a map', { from: 'map' }],
+    ['for another kind of control', { from: 'picture', kind: 'color' }],
+  ])('is sent as it is %s', async (_, control) => {
+    const { using, read, sent } = reading()
+    const opened = await open(APP_NODE_TYPES, using)
+    const { asset, id } = await laidOut(opened, control)
+    opened.session.generate([id])
+    await opened.idle()
+    expect({ read, sent }).toEqual({ read: [], sent: [asset] })
+  })
+
+  it('keeps its picture from running, and says why, while no engine can read its depth, unless that was read before', async () => {
+    const reason = '没有能生成深度图的模型：在「引擎与平台」中安装引擎'
+    const { using } = reading()
+    let able = false
+    const opened = await open(APP_NODE_TYPES, {
+      ...using,
+      checkTask: async () => (able ? { ok: true } : { ok: false, reason }),
+      task: (...asked) => (able ? using.task(...asked) : Promise.reject(new Error(reason))),
+    })
+    const { session, idle, runs } = opened
+    const { asset, id } = await laidOut(opened)
+    const refused = await session.check(id, undefined)
+    session.generate([id])
+    await idle()
+    expect([refused, runs()]).toEqual([{ ok: false, reason }, [{ node: id, state: 'failed', kind: 'generate', message: reason }]])
+    able = true
+    await session.depthMap(asset, undefined)
+    able = false
+    expect(await session.check(id, undefined)).toMatchObject({ ok: true })
+  })
+
+  it('has a run say that its depth is being read, and end at once when it is stopped meanwhile', async () => {
+    const opened = await open(APP_NODE_TYPES, { ...reading().using, task: () => new Promise(() => undefined) })
+    const { id } = await laidOut(opened)
+    opened.session.generate([id])
+    await vi.waitFor(() => expect(opened.reported.flat()).toContainEqual(expect.objectContaining({ phase: '生成深度图' })))
+    opened.session.runs.cancel(id)
+    await opened.idle()
+    expect(opened.runs()).toEqual([])
+  })
+
+  it('has its depth read once for two who ask together, and again when the file of the map is gone', async () => {
+    const { using, read } = reading()
+    const { session } = await open(APP_NODE_TYPES, using)
+    const asset = await photo(session)
+    const [map, same] = await Promise.all([session.depthMap(asset, undefined), session.depthMap(asset, undefined)])
+    expect([same, read.length]).toEqual([map, 1])
+    await rm(session.project.assetPath(map)!)
+    expect([await session.depthMap(asset, undefined), read.length]).toEqual([map, 2])
+  })
+
+  it('has the file of its depth map count as used for as long as the photo is', async () => {
+    const opened = await open(APP_NODE_TYPES, reading().using)
+    const { session } = opened
+    const { asset, source } = await laidOut(opened)
+    const map = await session.depthMap(asset, undefined)
+    const unused = async () => (await session.unusedFiles([])).map((f) => f.name).sort()
+    const before = await unused()
+    session.execute({ command: 'node.delete', args: { ids: [source] } }, undefined)
+    expect([before, await unused()]).toEqual([[], [asset, map].sort()])
   })
 })
 

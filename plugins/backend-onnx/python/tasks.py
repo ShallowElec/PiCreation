@@ -251,4 +251,20 @@ def erase(run, p):
     return write(picture, p["output"])
 
 
-TASKS = {"segment": segment, "remove-background": remove_background, "erase": erase}
+# Depth Anything V2 takes a picture in its own shape: this many pixels on its shorter side, both sides whole numbers of its
+# patches, and no more than this many on the longer one, as its memory grows with the square of their number.
+DEPTH_SIDE, DEPTH_MOST, PATCH = 518, 1554, 14
+
+
+def depth(run, p):
+    """How near each part of the picture is, the nearest white, by Depth Anything V2."""
+    picture = read(p["media"][0])
+    scale = min(DEPTH_SIDE / min(picture.size), DEPTH_MOST / max(picture.size))
+    size = tuple(max(1, round(side * scale / PATCH)) * PATCH for side in picture.size)
+    (near,) = run("model", {"pixel_values": seen(picture, size, Image.Resampling.BICUBIC)})
+    near = numpy.asarray(Image.fromarray(near[0]).resize(picture.size, Image.Resampling.BICUBIC))
+    span = near.max() - near.min()
+    return write(((near - near.min()) / max(span, 1e-6) * 255).round().astype(numpy.uint8), p["output"])
+
+
+TASKS = {"segment": segment, "remove-background": remove_background, "erase": erase, "depth": depth}

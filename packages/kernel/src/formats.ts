@@ -227,13 +227,27 @@ function to4(file: Json): { file: Json; lost: string[] } {
   return { file: { ...pictures, version: 4, document: without }, lost: lost() }
 }
 
-/** Format 5 can keep the open episode's script, the canvas and their media. */
+/**
+ * Format 5 can keep the open episode's script, the canvas and their media. A layout input is a control map there, so one
+ * that is a picture would be followed as it is.
+ */
 function to5(file: Json): { file: Json; lost: string[] } {
-  const document = file['document']
-  if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: [] }
-  const { [FILM]: film, ...nodes } = document['nodes']
-  if (!isObject(film) || film['type'] !== FILM) return { file: { ...file, version: 5 }, lost: [] }
-  return { file: { ...file, version: 5, document: { ...document, nodes } }, lost: ['影片剪辑、设定、素材库、历史版本和其他剧集'] }
+  const { lose, lost } = tally()
+  const maps = mapParams(file, (params) =>
+    mapRecipes(params, (recipe) => {
+      if (!isObject(recipe['control'])) return recipe
+      const { from, ...control } = recipe['control']
+      if (from === 'picture') lose('组参数的构图输入图片')
+      return { ...recipe, control }
+    }),
+  )
+  const document = maps['document'] as Json
+  const { [FILM]: film, ...nodes } = document['nodes'] as Json
+  if (!isObject(film) || film['type'] !== FILM) return { file: { ...maps, version: 5 }, lost: lost() }
+  return {
+    file: { ...maps, version: 5, document: { ...document, nodes } },
+    lost: ['影片剪辑、设定、素材库、历史版本和其他剧集', ...lost()],
+  }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */

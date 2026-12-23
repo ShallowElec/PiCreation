@@ -122,6 +122,8 @@ export interface TaskCall {
   height: number
   duration?: number
   seed?: number | null
+  /** Only on an engine, as a platform may charge for it and nobody was asked. */
+  free?: true
   /** The account it runs for, as a job's (`Job.account`), and its name, which a server's worker is told with it. */
   account?: string
   accountName?: string
@@ -1788,7 +1790,8 @@ export class Backends {
    * The model a task runs on: the one the user chose; else the recipe's, when it can do the task; else the first that
    * can on a ready local backend, in the order `PREFERS` gives the task, then on a ready cloud one. A string says why
    * there is none: what a backend able to do it lacks, that backends are still starting, or that none offers it, which
-   * it says too of a platform that lacks its key where an engine here could be set up for it (`#installable`).
+   * it says too of a platform that lacks its key where an engine here could be set up for it (`#installable`). A `free`
+   * call passes the platforms over.
    */
   #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
     const call = this.#currentCall(asked)
@@ -1832,14 +1835,16 @@ export class Backends {
     for (const [backend, id] of tries) {
       const model = able(backend, id)
       if (backend === undefined || !model) continue
+      const cloud = this.#catalogs.get(backend)?.cloud
+      if (cloud && call.free) continue
       const ready = this.#usable(backend, call.account)
       if (typeof ready !== 'string') return { ready, model }
-      if (this.#catalogs.get(backend)?.cloud && this.#installable(call.task)) continue
+      if (cloud && this.#installable(call.task)) continue
       blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
     }
     if (blocked) return blocked
     if (this.starting()) return '引擎启动中，稍后重试'
-    return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
+    return `没有能${verb}的模型：在「引擎与平台」中安装引擎${call.free ? '' : '或启用平台'}`
   }
 
   /** Whether an engine of this machine offers to download a model for `task`, or has it (`engineForTask`, as the page asks). */

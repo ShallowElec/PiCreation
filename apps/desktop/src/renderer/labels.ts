@@ -91,6 +91,7 @@ const CAPABILITY_NAMES = {
   'remove-background': '抠图',
   segment: '选出物体',
   erase: '擦除',
+  depth: '深度图',
   'video-interpolate': '补帧',
   'video-upscale': '视频放大',
   'video-to-audio': '配音',

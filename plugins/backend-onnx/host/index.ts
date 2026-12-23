@@ -1,9 +1,9 @@
 /**
  * Small models that do one task on a picture, run by ONNX Runtime on the processor, so a computer without a graphics
  * card can do it too: SAM 2.1 selects an object, BiRefNet cuts out the subject, LaMa fills in where something was
- * erased. The Python environment is the manifest's `onnx` one, which the kernel builds from python/uv.lock; the models
- * come from the app's model library, which offers.ts downloads them into. The server (python/server.py) starts with the
- * first task and stops when it has had none for a while.
+ * erased, Depth Anything V2 tells how near each part is. The Python environment is the manifest's `onnx` one, which the
+ * kernel builds from python/uv.lock; the models come from the app's model library, which offers.ts downloads them into.
+ * The server (python/server.py) starts with the first task and stops when it has had none for a while.
  */
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -104,7 +104,7 @@ class OnnxBackend implements Backend {
       ready: !problem,
       ...(problem ? { problem } : {}),
       ...(noModels ? { noModels: true as const } : {}),
-      note: '用处理器选择对象、抠图和擦除，不需要显卡。',
+      note: '用处理器选择对象、抠图、擦除和生成深度图，不需要显卡。',
       models: this.#found.map(({ model, path }) => ({
         id: path,
         file: path,

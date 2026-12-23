@@ -29,6 +29,7 @@ import {
   sockets,
   storedTextMode,
   textModeOf,
+  withLayout,
   type ImageParams,
   type Offering,
   type Recipe,
@@ -184,7 +185,7 @@ const recipeFields = {
 }
 
 const ROLES =
-  'reference: a picture to take style or content from; init: the picture to redraw; control: the layout to follow; first, last: the frames a video starts and ends on.'
+  'reference: a picture to take style or content from; init: the picture to redraw; control: a picture whose layout to follow, by the depth read from it; first, last: the frames a video starts and ends on.'
 const lineRoles = z.enum(roles).describe(ROLES)
 
 const createInput = z.object({
@@ -473,7 +474,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const recipe = carrying(recipes[i]!, kept.get(recipes[i]!.model))
         const params: ImageParams = {
           name: name ?? nameFromPrompt(prompt),
-          recipe,
+          recipe: inputs?.some((input) => input.role === 'control') ? withLayout(recipe) : recipe,
           results: [],
           current: 0,
           size: NODE_SIZE,
@@ -690,6 +691,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           else if (role === PROMPT) {
             const args = { from: link.from, to: link.to, mode: join ?? NEW_TEXT_MODE, ...replace }
             write(ctx, 'edge.connectText', args, [link.from, link.to], seen)
+          } else if (role === 'control') {
+            write(ctx, 'edge.connectLayout', { from: link.from, to: link.to, ...replace }, [link.from, link.to], seen)
           } else {
             const ends = { from: { node: link.from, port: OUT }, to: { node: link.to, port: role } }
             write(ctx, 'edge.connect', { ...ends, ...replace }, [link.from, link.to], seen)

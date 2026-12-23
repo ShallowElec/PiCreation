@@ -692,6 +692,57 @@ it('an input shows what its line carries, its source as the edit steps leave it'
   expect(page.tagged('img').at(-1)?.src).toBe(`thumbs/256/${cut}`)
 })
 
+/**
+ * The inspector of a picture whose layout input is a photo, on a machine whose engine that reads depth has its model
+ * `there` or offers it to download.
+ */
+function photoLayout(there: boolean) {
+  const recipe = made()
+  const info = {
+    models: [
+      { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image', 'control'], backend: 'a' },
+      ...(there ? [{ id: 'd', name: 'Depth', tiers: [], capabilities: ['depth'], backend: 'b' }] : []),
+    ],
+    backends: [
+      { id: 'a', name: '本机', ready: true, offers: { ...offers, controls: [{ id: 'c', name: 'Depth', kinds: ['depth'] }] } },
+      {
+        id: 'b',
+        name: 'ONNX Runtime',
+        plugin: 'p',
+        ready: there,
+        offers,
+        library: { items: [{ id: 'd', kind: 'model', name: 'Depth', size: 99e6, state: 'available', capabilities: ['depth'] }] },
+      },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'control' } } }
+  const target = picture('a', { ...recipe, control: { ...recipe.control, from: 'picture' } })
+  const store = storeWith([picture('src'), target], [], info, edges)
+  store.set({ principal: { scopes: ['view', 'edit', 'run', 'admin'] } as never, components: [] })
+  return { page: mount(inspector(store, { kind: 'picture', id: 'a' })), recipe }
+}
+
+it('a layout input that is a photo shows the depth map runs follow, until it is said to be one itself', async () => {
+  const [asset, map] = ['a', 'd'].map((c) => `${c.repeat(64)}.png`)
+  const read = vi.spyOn(api, 'depthMap').mockResolvedValue(map!)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page, recipe } = photoLayout(true)
+  await page.settle()
+  expect(read.mock.calls).toEqual([[asset]])
+  expect(page.tagged('img').at(-1)?.src).toBe(`thumbs/256/${map}`)
+  await page.click('深度图')
+  expect(execute.mock.calls.map(([call]) => call.args)).toEqual([{ id: 'a', recipe: { control: recipe.control } }])
+})
+
+it('a layout input that is a photo offers what reading its depth needs while no engine here can', async () => {
+  vi.spyOn(api, 'depthMap').mockRejectedValue(new Error('没有能生成深度图的模型'))
+  const { page } = photoLayout(false)
+  await page.settle()
+  expect(page.text()).toContain('生成深度图首次使用需下载 99 MB下载')
+  expect(page.text()).not.toContain('没有能生成深度图的模型')
+})
+
 it('shows the selected model’s real input name and hides an unsent redraw strength', async () => {
   const info = {
     models: [

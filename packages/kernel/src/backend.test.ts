@@ -1781,6 +1781,12 @@ describe('Backends', () => {
         '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
       ],
       ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '引擎启动中，稍后重试'],
+      [
+        'it is to cost nothing and only a platform offers it',
+        { active: [r], local: [], cloud: [cut('b')] },
+        { free: true as const },
+        '没有能抠图的模型：在「引擎与平台」中安装引擎',
+      ],
     ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
       const check = vi.fn()
       expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })

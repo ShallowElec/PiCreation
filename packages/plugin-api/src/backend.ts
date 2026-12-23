@@ -27,7 +27,8 @@ export type MediaKind = 'image' | 'video' | 'audio'
  * no points it does only that and answers with an empty mask: the app asks so before the first click, of a backend of the
  * person's own machine that names no price, and a backend may refuse; `erase` takes a second file, a mask of the
  * picture's size, white on what goes and black on the rest, and answers with the picture at the same size, what goes made
- * up from what is round it: the app puts back only that, so the rest need not come back exact;
+ * up from what is round it: the app puts back only that, so the rest need not come back exact; `depth` answers with a
+ * picture of the same size in grays, each pixel the lighter the nearer it is, as a depth `control` takes it;
  * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
  * video sound that fits it; `text-to-speech` speaks the prompt.
  */
@@ -47,6 +48,7 @@ export type KnownCapability =
   | 'remove-background'
   | 'segment'
   | 'erase'
+  | 'depth'
   | 'instruct-edit'
   | 'video-interpolate'
   | 'video-upscale'

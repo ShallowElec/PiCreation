@@ -699,6 +699,15 @@ describe('edit tools', () => {
     ])
   })
 
+  it('has a layout it gives a picture, as it makes that or by a line after, taken for a photo', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('create_pictures', { pictures: [{ prompt: '海浪', inputs: [{ from: 'p1', role: 'control' }] }, { prompt: '雪' }] })
+    await call('connect', { links: [{ from: 'p1', to: 'p3', role: 'control' }] })
+    expect(Object.values(doc().edges).map((e) => e.to.port)).toEqual(['control', 'control'])
+    expect(pictureIds().map((id) => picture(id)?.recipe?.control.from)).toEqual([undefined, 'picture', 'picture'])
+  })
+
   it('rewires a line to a new role and takes a line away', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })

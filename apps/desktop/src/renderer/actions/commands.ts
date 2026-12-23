@@ -209,7 +209,8 @@ export const createdId = (outcome: Outcome | Declined): string | null => {
 
 /**
  * Connects picture or text `from` to picture `to` at `role`, or says why it cannot. A socket that takes one line and has
- * one gets the new line in its place, in the same undo step. A text's words go after the picture's own prompt.
+ * one gets the new line in its place, in the same undo step. A text's words go after the picture's own prompt, and a
+ * layout is taken for a picture whose depth is read first.
  */
 export async function connect(store: Store, from: string, to: string, role: Socket): Promise<void> {
   const { doc, backend } = store.state
@@ -220,6 +221,7 @@ export async function connect(store: Store, from: string, to: string, role: Sock
   }
   const replace = replacedLine(doc, to, role)?.id
   if (role === PROMPT) await sendSeen(store, 'edge.connectText', { from, to, mode: NEW_TEXT_MODE, ...(replace && { replace }) })
+  else if (role === 'control') await sendSeen(store, 'edge.connectLayout', { from, to, ...(replace && { replace }) })
   else await sendSeen(store, 'edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 

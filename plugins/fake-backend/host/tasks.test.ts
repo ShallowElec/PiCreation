@@ -28,6 +28,7 @@ describe('runTask', () => {
     ['segment', { points: [{ x: 4, y: 4, include: true }] }, [255, 255, 255, 255], [0, 0, 0, 255]],
     ['segment', { points: [] }, [0, 0, 0, 255], [0, 0, 0, 255]],
     ['erase', {}, [128, 128, 128, 255], [100, 100, 100, 255]],
+    ['depth', {}, [159, 159, 159, 255], [32, 32, 32, 255]],
     ['instruct-edit', {}, [147, 118, 89, 255], [147, 118, 89, 255]],
   ])('answers %s the same way every time', async (task, params: Record<string, JobState>, middle, corner) => {
     const rgba = await answer(task, params, 8)

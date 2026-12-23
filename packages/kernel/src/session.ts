@@ -31,6 +31,7 @@ import {
   projectCost,
   promptSource,
   readImage,
+  readsDepth,
   runBlocker,
   runRecipe,
   sendable,
@@ -52,8 +53,9 @@ import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepC
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
+import { DepthMaps } from './depthMaps'
 import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './editSteps'
-import { FilmJobs } from './film/jobs'
+import { FilmJobs, untilStopped } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
@@ -118,6 +120,9 @@ function upstreamFirst(doc: ProjectDocument, nodes: string[]): string[] {
   nodes.forEach(visit)
   return order
 }
+
+/** The picture whose depth `job` follows (`readsDepth`), when it has one. */
+const depthInput = (job: Job): Input | undefined => (readsDepth(job.recipe) ? job.inputs.find((i) => i.role === 'control') : undefined)
 
 /** `job` for `account`, whose keys it signs in with, when one is named. */
 const forAccount = (job: Job, account: string | undefined): Job => (account === undefined ? job : { ...job, account })
@@ -185,6 +190,7 @@ export class Session {
   readonly ledger: Ledger
   /** What the project does with FFmpeg for its film. */
   readonly films = new FilmJobs()
+  readonly #depth: DepthMaps
   /** The look at a picture under way (`#lookAt`). */
   #looking: AbortController | undefined
   #closed = false
@@ -245,6 +251,7 @@ export class Session {
     accountNeeded = false,
   ) {
     this.project = project
+    this.#depth = new DepthMaps(project)
     this.ledger = ledger
     this.#accountNeeded = accountNeeded
     this.#backends = backends
@@ -562,12 +569,18 @@ export class Session {
 
   /**
    * Whether `node` would run for `account` as it is now, or with `recipe` instead of its own, by the backend's own
-   * check, with their keys.
+   * check, with their keys, and by whether an engine can read the depth of its layout input when that is still to do.
    */
-  check(node: string, account: string | undefined, recipe?: Recipe): Promise<CheckResult> {
-    const job = this.job(node, account)
-    if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
-    return this.#backends.check(forAccount(recipe ? { ...job, recipe } : job, account), (asset) => this.project.assetPath(asset))
+  async check(node: string, account: string | undefined, recipe?: Recipe): Promise<CheckResult> {
+    const own = this.job(node, account)
+    if (typeof own === 'string') return { ok: false, reason: own }
+    const job = forAccount(recipe ? { ...own, recipe } : own, account)
+    const checked = await this.#backends.check(job, (asset) => this.project.assetPath(asset))
+    const photo = depthInput(job)
+    if (!checked.ok || !photo || (await this.#depth.known(photo.asset))) return checked
+    const { width, height } = job.recipe
+    const depth = await this.#backends.checkTask({ ...this.#depthCall(), width, height, ...(account === undefined ? {} : { account }) })
+    return depth.ok ? checked : depth
   }
 
   /**
@@ -625,7 +638,8 @@ export class Session {
       job = forAccount({ node, recipe: made.recipe, inputs: made.inputs }, account)
     }
     const blocker = result === undefined ? runBlocker(doc, node, this.#backends.offering(account)) : null
-    const sent = await this.#backends.pipeline(job, (asset) => this.project.assetPath(asset))
+    const asked = await this.#withDepth(job, (photo) => this.#depth.known(photo))
+    const sent = await this.#backends.pipeline(asked, (asset) => this.project.assetPath(asset))
     return { ...sent, ...(blocker ? { blocker } : {}), inputs: job.inputs, steps: p?.steps.filter((s) => s.on) ?? [] }
   }
 
@@ -723,6 +737,41 @@ export class Session {
   }
 
   /**
+   * The depth map of the project's picture `asset`, gray, the nearest white, as an asset of its own: what a layout input
+   * that is a photo is followed by. An engine reads it the first time it is asked for, and it is kept (`DepthMaps`). It
+   * runs for `account`, the one who asked.
+   */
+  async depthMap(asset: string, account: Account | undefined): Promise<string> {
+    const path = this.project.assetPath(asset)
+    if (!path || !isPictureAsset(asset)) throw new KernelError('not-found', `no picture ${asset}`)
+    return this.#depth.of(asset, async (signal) => {
+      const { width, height } = await pictureSize(path)
+      const by = account === undefined ? {} : { account: account.id, accountName: account.name }
+      const dir = await mkdtemp(join(tmpdir(), 'picreation-depth-'))
+      try {
+        const made = await this.#backends.task({ ...this.#depthCall(), media: [path], width, height, ...by }, dir, signal)
+        const map = made.outputs.find((o) => o.kind === 'image')
+        if (!map) throw new Error('引擎没有返回深度图')
+        return await this.project.putAsset(await grayMask(map.file, width, height))
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
+    })
+  }
+
+  /** The call that reads a picture's depth: no picture's recipe, and free, as nobody is asked what it may cost. */
+  #depthCall(): Pick<TaskCall, 'task' | 'recipe' | 'free'> {
+    return { task: 'depth', recipe: this.#backends.newRecipe(), free: true }
+  }
+
+  /** `job` as it is sent: following the depth of its layout input, where it reads that, by the map `map` finds of it. */
+  async #withDepth(job: Job, map: (photo: string) => Promise<string | undefined>): Promise<Job> {
+    const photo = depthInput(job)
+    const asset = photo && (await map(photo.asset))
+    return asset ? { ...job, inputs: job.inputs.map((i) => (i === photo ? { ...i, asset } : i)) } : job
+  }
+
+  /**
    * What the run under way for `node` has put down in the ledger so far, per currency: the part of its estimate that is
    * spent already.
    */
@@ -738,11 +787,13 @@ export class Session {
   /**
    * The files of the project's assets/ that nothing uses: not the document, not `shared` (what the project's shares
    * hold), and not the runs kept on disk, whose results may be in no document yet when a run picks up after a restart.
+   * The depth map of a picture in use is in use.
    */
   async unusedFiles(shared: unknown): Promise<AssetFile[]> {
     const files = await this.project.assetFiles()
     // Read after the files, so a file stored while they were listed is seen with what uses it.
     const used = referencedAssets([this.bus.document, shared, this.#kept.list()])
+    for (const map of await this.#depth.mapsOf(used)) used.add(map)
     return unusedFiles(files, used, Date.now())
   }
 
@@ -820,7 +871,7 @@ export class Session {
     this.#keeping = keepRuns
     this.#unsubscribe()
     for (const run of this.runs.states()) this.runs.cancel(run.node)
-    await Promise.all([this.runs.settled(), this.films.close()])
+    await Promise.all([this.runs.settled(), this.films.close(), this.#depth.close()])
     await Promise.all([keepRuns ? undefined : this.#kept.forget(() => false), this.flush()])
   }
 
@@ -914,13 +965,23 @@ export class Session {
         kept = { ...kept, job: { ...kept.job, inputs: [...sent] } }
         this.#keep(kept)
       }
+      const account = originAccount(kept.origin)
+      // Before the run counts as sent, so the app closing meanwhile leaves the whole of it for the next start. What it
+      // keeps names the photo, as its results do, which the picture's lines are compared with.
+      const job = await this.#withDepth(forRun(kept), async (photo) => {
+        const known = await this.#depth.known(photo)
+        if (known) return known
+        progress({ fraction: 0, phase: '生成深度图' })
+        const map = await untilStopped(() => this.depthMap(photo, account), signal)
+        progress({ fraction: 0 })
+        return map
+      })
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
       let since = performance.now()
       kept = { ...kept, sent: true }
       this.#keep(kept)
-      const account = originAccount(kept.origin)
-      await this.#runner.generate(forRun(kept), {
+      await this.#runner.generate(job, {
         signal,
         progress,
         preview,

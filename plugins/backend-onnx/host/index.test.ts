@@ -51,7 +51,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const [sam, birefnet, lama] = MODELS.map((m) => ({
+const [sam, birefnet, lama, depth] = MODELS.map((m) => ({
   architecture: m.id,
   path: `/models/${m.id}`,
   card: { name: m.name, licence: m.licence },
@@ -177,13 +177,14 @@ it.each([
 })
 
 it('offers each model for its one task, at the lowest quality level', async () => {
-  const { b } = await backend(installed(), [sam!, birefnet!, lama!])
+  const { b } = await backend(installed(), [sam!, birefnet!, lama!, depth!])
   expect(b.catalog()).toMatchObject({
     ready: true,
     models: [
       { name: 'SAM 2.1 Small', tiers: ['turbo'], capabilities: ['segment'] },
       { name: 'BiRefNet Lite', tiers: ['turbo'], capabilities: ['remove-background'] },
       { name: 'LaMa', tiers: ['turbo'], capabilities: ['erase'] },
+      { name: 'Depth Anything V2 Small', tiers: ['turbo'], capabilities: ['depth'] },
     ],
   })
 })

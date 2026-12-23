@@ -5,7 +5,7 @@ import { readFrame } from './shared/frame'
 import { STORY, storySchema } from './shared/story'
 import { emptyFilm, filmSchema, openEpisode } from './shared/film'
 import { FILM } from './shared/nodeTypes'
-import { PROMPT, readImage, storedTextMode } from './shared/image'
+import { OUT, PROMPT, readImage, storedTextMode, type Recipe, type Role } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 
 /**
@@ -231,12 +231,49 @@ const connectText = defineCommand({
   },
 })
 
+/** The port a layout input arrives at. */
+const LAYOUT: Role = 'control'
+
+/** Has picture `id` take its layout input for what `from` says it is (`Recipe.control`); with none, for a map. */
+function layoutIs(tx: Transaction, id: string, from: Recipe['control']['from']): void {
+  const node = tx.node(id)
+  const recipe = readImage(node)?.recipe
+  if (!recipe) throw new CommandError('only a picture made from a recipe takes a layout')
+  const { from: _was, ...control } = recipe.control
+  tx.put('nodes', { ...node, params: { ...node.params, recipe: { ...recipe, control: from ? { ...control, from } : control } } })
+}
+
+/**
+ * Connects picture `from` to picture `to` as its layout, taken for a picture whose depth is read first, as one step: the
+ * line and what it is taken for, which the picture's recipe keeps, come and go together. With `replace`, the line already
+ * there goes in the same step, and the new one is taken for what that one was.
+ */
+const connectLayout = defineCommand({
+  id: 'edge.connectLayout',
+  title: '连线',
+  effect: 'edit',
+  args: z.strictObject({ from: z.string(), to: z.string(), replace: z.string().optional() }),
+  run(tx, { from, to, replace }) {
+    tx.node(from)
+    if (from === to) throw new CommandError('a node cannot connect to itself')
+    if (replace === undefined) layoutIs(tx, to, 'picture')
+    else removeAt(tx, replace, { node: to, port: LAYOUT })
+    if (Object.values(tx.document.edges).some((e) => e.from.node === from && e.to.node === to && e.to.port === LAYOUT))
+      throw new CommandError('this picture is its layout already')
+    const id = tx.newId()
+    tx.add('edges', { id, from: { node: from, port: OUT }, to: { node: to, port: LAYOUT } })
+    return { id }
+  },
+})
+
 /**
  * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted
  * picture has a `key` that the connections use to name it, since its id is only made here. A connection may also come
  * from or go to a node already there, by its id, so pictures made beside another can take its inputs in the same step,
- * and a text made for a picture can feed its prompt, joining it by the connection's `mode`. With `replace`, the line
- * already arriving where a connection goes leaves in the same step, as `edge.connect` replaces one.
+ * and a text made for a picture can feed its prompt, joining it by the connection's `mode`. A pasted picture's recipe
+ * says what its layout is; one that becomes the layout of a picture already there is taken for what a line drawn there
+ * is (`edge.connectLayout`). With `replace`, the line already arriving where a connection goes leaves in the same step,
+ * as `edge.connect` replaces one.
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -268,6 +305,7 @@ const paste = defineCommand({
       if (edge.replace !== undefined) removeAt(tx, edge.replace, { node: to, port: edge.port })
       if (edge.mode !== undefined && edge.port !== PROMPT) throw new CommandError('only a line into a prompt port joins a prompt')
       if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
+      if (edge.port === LAYOUT && edge.replace === undefined && !ids.has(edge.to)) layoutIs(tx, to, 'picture')
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
     return { ids: [...ids.values()] }
@@ -278,7 +316,8 @@ const paste = defineCommand({
  * Moves the end of a line to another picture or role, as one step, so undo puts it back rather than taking it away.
  * With `replace`, the line already there goes in the same step, as `edge.connect` replaces one. A text's line moved to
  * another picture joins it the way it joined the first: by the mode that one stores, or by none, as a line drawn before
- * lines chose.
+ * lines chose. A layout's is taken there for what it was taken for before, and a line that becomes a layout for what a
+ * new one is (`edge.connectLayout`).
  */
 const rewire = defineCommand({
   id: 'edge.rewire',
@@ -297,6 +336,8 @@ const rewire = defineCommand({
     if (replace !== undefined) removeAt(tx, replace, to)
     if (edge.to.port === PROMPT && to.port === PROMPT && edge.to.node !== to.node)
       joinBy(tx, to.node, storedTextMode(tx.node(edge.to.node)))
+    if (to.port === LAYOUT && replace === undefined)
+      layoutIs(tx, to.node, edge.to.port === LAYOUT ? readImage(tx.node(edge.to.node))?.recipe?.control.from : 'picture')
     tx.put('edges', { ...edge, to })
   },
 })
@@ -389,6 +430,7 @@ export const appCommands = (fieldType: StepFieldType) => [
   removeResults,
   paste,
   connectText,
+  connectLayout,
   rewire,
   like,
   arrange,
