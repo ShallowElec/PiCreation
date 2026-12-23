@@ -169,6 +169,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     openCosts: () => [],
     generate: (nodes, origin) => started.push({ nodes, origin }),
     runSteps: unused,
+    continueRuns: unused,
   }
   const asked: AskRequest[] = []
   const asks = new Ask({ present: () => false, emit: () => undefined })

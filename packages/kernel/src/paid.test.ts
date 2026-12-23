@@ -1509,6 +1509,43 @@ async function killed() {
 }
 
 const orderedOne = () => soon(async () => expect(platform.orders).toBe(1))
+
+it.each([
+  ['its other pictures and its edit step', 3, 3, { kind: 'generate', partial: { made: 1, of: 3 } }],
+  ['its edit step', 1, 1, { kind: 'steps' }],
+])(
+  'the picture on order as the app was killed is fetched, and %s wait for the person, weighed at the price shown',
+  async (_, count, left, rest) => {
+    const id = await add('picture', count)
+    const steps = [{ ...edit((await card(id)).recipe!.model), on: true }]
+    expect(await kernel.execute({ command: 'node.setParams', args: { id, params: { steps } } })).toMatchObject({ ok: true })
+    await kernel.run([id], { shown: { [id]: shownOf(await kernel.checkSteps(id, { anew: true })) } })
+    await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'running', phase: '生成中' }]))
+    await killed()
+    platform.says = 'completed'
+    const cost = { amount: expect.closeTo(0.6 * left), currency: 'USD' }
+    const waits = async () => {
+      const { runs, spent } = await kernel.session()
+      expect({ runs, spent }).toMatchObject({
+        runs: [{ node: id, state: 'queued', paused: true, ...rest, cost }],
+        spent: [{ amount: 0.6 }],
+      })
+      expect([(await card(id)).results.length, platform.orders]).toEqual([1, 1])
+    }
+    await soon(waits)
+    const budget = async (amount: number) =>
+      kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount, currency: 'USD' } })
+    // Nobody is at a page to say yes to more than the budget has left.
+    await budget(0.6 * left + 0.5)
+    await expect(kernel.continueRuns([id])).rejects.toThrow('未继续：需要确认花费')
+    await waits()
+    await budget(0.6 * left + 0.6)
+    await kernel.continueRuns([id])
+    await soon(async () => expect((await kernel.session()).runs).toEqual([]))
+    expect([Object.keys((await card(id)).outputs), platform.orders]).toEqual([['s'], left + 1])
+  },
+  60_000,
+)
 /** An edit by model M, which asks US$0.04 for one picture of 1024 × 1024. */
 const edit = (model: string, id = 's', count = 1) => ({
   id,

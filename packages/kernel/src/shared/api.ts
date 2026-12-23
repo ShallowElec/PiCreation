@@ -288,11 +288,11 @@ export interface PartlyMade {
 }
 
 /**
- * How many pictures running a card again makes that asks for `count`, after `run`: what that did not come to, while the
- * card asks for as many as it did.
+ * How many pictures running a card again, or letting its held run go on, makes that asks for `count`, after `run`: what
+ * that did not come to, while the card asks for as many as it did.
  */
 export const leftOf = (run: RunState | undefined, count: number): number =>
-  run?.state === 'failed' && run.partial?.of === count ? count - run.partial.made : count
+  run && run.state !== 'running' && run.partial?.of === count ? count - run.partial.made : count
 
 /**
  * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
@@ -307,10 +307,20 @@ export type RunState =
    * the place it waits its turn at, a remote machine or a cloud platform (`runs.ts`), with how many of its runs go at
    * once; absent for the kernel's machine, which runs one: a run waits only for those of its own lane. `held` says it
    * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
-   * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped and
-   * starts only once the person lets it go (`continueRuns`): it has no place in its lane and holds up no run.
+   * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped, or is the
+   * rest of a run that was under way then, which had made `partial`. It starts only once the person lets it go
+   * (`continueRuns`): it has no place in its lane and holds up no run.
    */
-  | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true; paused?: true }
+  | {
+      node: string
+      state: 'queued'
+      kind: RunKind
+      cost?: Cost
+      lane?: RunLane
+      held?: true
+      paused?: true
+      partial?: PartlyMade
+    }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
    * counting from 0, of the `count` the run goes through, with `base` when the run made the picture before them, which is

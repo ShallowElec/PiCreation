@@ -88,7 +88,19 @@ import type { NodeTypes } from './nodeTypes'
 import { PaidRequests, requestKey, unsure, type About, type Followed, type Paying } from './paid'
 import { folderThere, type Project } from './project'
 import type { Account } from './shared/calls/worker'
-import { LOCAL_LANE, laneAt, originAccount, PluginGone, RunFailure, RunQueue, Unwatched, type Lane, type Run, type RunOrigin } from './runs'
+import {
+  LOCAL_LANE,
+  laneAt,
+  originAccount,
+  PluginGone,
+  RunFailure,
+  RunQueue,
+  Unwatched,
+  type Held,
+  type Lane,
+  type Run,
+  type RunOrigin,
+} from './runs'
 import { saidOf } from './said'
 import { accountOf, actorOf, isPerson, OWNER } from './auth'
 import { readiness } from './shared/readiness'
@@ -155,6 +167,15 @@ const forAccount = (job: Job, account: string | undefined): Job => (account === 
 
 /** `kept`'s job as it runs: for the account that started it, which is kept once with the run, as its origin's. */
 const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.account)
+
+/** What is left of `kept` once its card has what it made: a run of its other pictures and its edit steps, not started. */
+const restOf = ({ job, index, origin, named }: KeptRun): KeptRun => ({
+  job: { ...job, skip: index },
+  results: [],
+  index,
+  ...(origin ? { origin } : {}),
+  ...(named ? { named } : {}),
+})
 
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job before it runs, whether a model
@@ -282,6 +303,11 @@ export class Session {
       shown?: ShownPlaces | undefined
     }
   >()
+  /**
+   * Of each node's run that is held (`resume`): its work, whether it was priced once every backend had said what it asks,
+   * and what the budget gate weighed it at as the person let it go.
+   */
+  readonly #held = new Map<string, { run: Run; priced?: boolean; weighed?: Cost[] }>()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   readonly #unsubscribe: () => void
@@ -404,7 +430,8 @@ export class Session {
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
         if (!this.#resuming) this.#kept.forget((node) => live.has(node)).catch(events.error)
         this.#kept.fail(this.runs.failures()).catch(events.error)
-        for (const spent of [this.#charged, this.#bought]) for (const node of spent.keys()) if (!live.has(node)) spent.delete(node)
+        for (const of of [this.#charged, this.#bought, this.#held])
+          for (const node of of.keys()) if (!live.has(node)) of.delete(node)
         report(runs)
       }),
     })
@@ -790,11 +817,11 @@ export class Session {
    * model of its own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong.
    * Checked as a run for `account` would be, its steps going where the person was `shown` they go (`runSteps`). What a step
    * paid for or ordered before costs nothing more (`#ordered`); a run under way that only waits for a job costs what the
-   * job does.
+   * job does. A `held` one costs what is left of it, which is refused while the place it runs at has yet to say its price.
    */
   async estimate(
     node: string,
-    kind: RunKind,
+    kind: RunKind | 'held',
     account: string | undefined,
     recipe?: Recipe,
     until?: string,
@@ -804,19 +831,27 @@ export class Session {
       const costs = await this.#stepsCost(node, account, (links) => staleUpTo(links, until), shown)
       return unpaid(costs, this.#bought.get(node) ?? this.#ordered(node, until, account)).filter((c) => c.amount > 0)
     }
-    const going = this.runs.has(node)
+    const going = !recipe && this.runs.has(node)
     const kept = going && this.#kept.list().find((k) => k.job.node === node)
     // Every generation is kept from when it is queued but one that waits for a job (`#goOn`).
-    if (!recipe && going && !kept)
+    if (going && !kept)
       return this.#paid.all().flatMap((r) => (r.node === node && r.status === 'sent' && r.cost && !r.charged ? [r.cost] : []))
-    const job = this.job(node, account)
+    if (kind === 'held' && kept && this.#backends.starting()) {
+      const place = this.#backends.platforms.platformOf(kept.job.recipe.model, account)
+      if (place === undefined) throw new KernelError('unavailable', '引擎正在启动：稍后再继续')
+    }
+    // It holds to what the person was shown as they started it.
+    const to = kind === 'held' && kept ? kept.named?.shown : shown
+    if (kept && !kept.sent && kept.index >= kept.job.recipe.count) return this.estimate(node, 'steps', account, undefined, until, to)
+    // One under way is sent as it was queued, whatever its card says now.
+    const job = kept ? kept.job : this.job(node, account)
     if (typeof job === 'string') return []
-    const { skip = 0 } = recipe ? {} : kept ? kept.job : job
+    const { skip = 0 } = recipe ? {} : job
     const cost = await estimate(forAccount({ ...job, recipe: recipe ?? job.recipe, skip }, account), this.#pricing)
     const made = cost ? [cost] : []
     // A picture about to be added has no steps of its own.
     if (recipe) return made
-    return sumCosts([...made, ...(await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on), shown, true))])
+    return sumCosts([...made, ...(await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on), to, true))])
   }
 
   /**
@@ -1085,7 +1120,7 @@ export class Session {
    * The people other than `account` who can still fetch what a run of `kind` would make of one of `nodes`, as they paid
    * for it already, by name: run now, it is paid for a second time.
    */
-  othersJobs(nodes: string[], kind: RunKind, account = OWNER): string[] {
+  othersJobs(nodes: string[], kind: RunKind | 'held', account = OWNER): string[] {
     const jobs = this.#paid.all().filter((r) => {
       const { node, of } = r
       if (node === undefined || !nodes.includes(node) || of?.kind !== (kind === 'steps' ? 'step' : 'generate')) return false
@@ -1246,6 +1281,7 @@ export class Session {
     }
     // Which of them can be asked about now is what changed.
     if (this.#paid.all().length) this.#paid.told()
+    this.#priceHeld()
   }
 
   /**
@@ -1459,6 +1495,7 @@ export class Session {
    * its run keeps the pictures it made, which were charged as they came, and shows as interrupted, for the person to run
    * again, unless it had made them all. A run that had not started is held (`RunState.paused`) until the person lets it
    * go (`continueRuns`): the app may have been closed to stop it, and on a platform it would spend as the project opens.
+   * So is the rest of one that has a request to fetch, once that has come (`#generate`).
    */
   resume(): void {
     // Read first: each change to the runs below keeps the failures the queue has, which are none yet.
@@ -1519,6 +1556,11 @@ export class Session {
           })
         continue
       }
+      if (!kept.sent) {
+        // Its card shows what it made before the person decides about the others.
+        this.#hold(kept.results.length && this.finishGeneration(kept) ? restOf(kept) : kept)
+        continue
+      }
       // What it made before the restart was charged as it was stored.
       this.#charged.set(
         kept.job.node,
@@ -1527,18 +1569,63 @@ export class Session {
       const run = this.#generate(kept)
       const { node, recipe, inputs } = kept.job
       // It runs the recipe it was queued with, whose model may not be its picture's now.
-      const lane = this.#generationLane(node, recipe.model, kept.origin)
-      this.runs.add(node, run, lane, kept.origin, madeFrom(recipe, inputs), !kept.sent)
+      this.runs.add(node, run, this.#generationLane(node, recipe.model, kept.origin), kept.origin, madeFrom(recipe, inputs))
       this.#price(kept, run)
     }
   }
 
   /**
-   * Lets the held runs of `nodes` go (`resume`), those `account` started: on a server, a held run of someone else's would
-   * spend their money, so it stays held for them.
+   * Holds `kept`, a run that makes pictures or only runs the edit steps of those made, until the person lets it go; with
+   * `after`, the run under way it is the rest of, once that has ended. One with nothing left to do is let go of.
    */
-  continueRuns(nodes: readonly string[], account: string | undefined): void {
-    this.runs.unpause(nodes.filter((node) => !this.#accountNeeded || this.runs.origin(node)?.account === account))
+  #hold(kept: KeptRun, after?: Run): void {
+    const { job, index, origin } = kept
+    const { node, recipe, inputs } = job
+    const making = index < recipe.count
+    const chain = this.#staleChain(node)
+    if (!making && (typeof chain === 'string' || !chain.steps.length)) {
+      this.#kept.forget((n) => n !== node).catch(this.#keepError)
+      return
+    }
+    if (!this.#kept.list().includes(kept)) this.#keep(kept)
+    this.#charged.set(
+      node,
+      kept.results.flatMap((r) => r.made?.cost ?? []),
+    )
+    const run = this.#generate(kept)
+    const held: Held = { kind: making ? 'generate' : 'steps', ...(making && index ? { partial: { made: index, of: recipe.count } } : {}) }
+    if (after) this.runs.leave(after, run, held)
+    else this.runs.add(node, run, this.#generationLane(node, recipe.model, origin), origin, madeFrom(recipe, inputs), held)
+    this.#held.set(node, { run })
+    const spent = spentOn(kept.results)
+    if (spent) this.runs.spent(run, spent)
+    this.#priceHeld()
+  }
+
+  /** Puts about what is left of each held run costs beside it, again as the backends start, which say their prices then. */
+  #priceHeld(): void {
+    const priced = !this.#backends.starting()
+    for (const [node, held] of this.#held) {
+      if (held.priced) continue
+      held.priced = priced
+      this.estimate(node, 'held', this.runs.origin(node)?.account).then(
+        ([cost]) => cost && this.runs.estimated(held.run, cost),
+        () => undefined,
+      )
+    }
+  }
+
+  /**
+   * Lets the held runs of `nodes` go (`resume`), each `weighed` as the budget gate did, those `account` started: on a
+   * server, a held run of someone else's would spend their money, so it stays held for them.
+   */
+  continueRuns(nodes: readonly string[], account: string | undefined, weighed?: Map<string, Cost[]>): void {
+    const own = nodes.filter((node) => !this.#accountNeeded || this.runs.origin(node)?.account === account)
+    for (const node of own) {
+      const held = this.#held.get(node)
+      if (held) held.weighed ??= weighed?.get(node) ?? []
+    }
+    this.runs.unpause(own)
   }
 
   /**
@@ -1672,10 +1759,12 @@ export class Session {
    * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
    * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
    * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
-   * restart keeps its job. What the places of its edit steps ask comes as `quoted`.
+   * restart keeps its job. One picked up with a request to fetch, which a restart cut off, makes nothing after that but
+   * steps that are free, and leaves the rest held (`#hold`). What the places of its edit steps ask comes as `quoted`.
    */
   #generate(start: KeptRun, weighed: Cost[] = [], fresh = false, quoted?: Promise<RunPlaces>): Run {
     let kept = start
+    const fetches = !!start.sent
     const known = quoted?.then((named) => {
       // One cancelled meanwhile is kept no more.
       const still = this.#kept.list().includes(kept)
@@ -1710,8 +1799,9 @@ export class Session {
       let call: Followed | undefined
       /** How many of its results came after it was called off. */
       let unseen = 0
+      const all = forRun(kept)
       try {
-        await this.#runner.generate(forRun(kept), {
+        await this.#runner.generate(fetches ? { ...all, recipe: { ...all.recipe, count: first + 1 } } : all, {
           signal,
           progress,
           preview,
@@ -1778,20 +1868,17 @@ export class Session {
       }
       if (!this.finishGeneration(kept, kept.results.length - unseen) || signal.aborted) return
       await known
-      const chain = this.#staleChain(kept.job.node)
+      const { node, recipe } = kept.job
+      const chain = fetches && kept.index < recipe.count ? null : this.#staleChain(node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
-      if (typeof chain === 'string' || !chain.steps.length) return
-      const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
-      // The picture it made was the run's first pass, which its progress through the steps counts.
-      const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
-      await this.#runChain(
-        kept.job.node,
-        kept.origin,
-        chain,
-        { weighed: unpaid(weighed, paid), named: kept.named ?? NOWHERE },
-        signal,
-        counted,
-      )
+      if (chain && typeof chain !== 'string' && chain.steps.length) {
+        const paid = kept.results.flatMap((r) => r.made?.cost ?? [])
+        // The picture it made was the run's first pass, which its progress through the steps counts.
+        const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
+        const how = { weighed: unpaid(this.#held.get(node)?.weighed ?? weighed, paid), named: kept.named ?? NOWHERE }
+        await this.#runChain(node, kept.origin, chain, fetches ? { weighed: [], named: NOWHERE, free: true } : how, signal, counted)
+      }
+      if (fetches && !signal.aborted) this.#hold(restOf(kept), run)
     }
     return run
   }

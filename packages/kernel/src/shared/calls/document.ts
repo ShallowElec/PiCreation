@@ -79,7 +79,8 @@ export const documentCalls = {
   cancel: call('run', nodeId).returns(),
   /**
    * Lets the runs of these pictures go that were held after a restart (`RunState.paused`), those the caller started; on
-   * a server, someone else's stays held, as it spends their money.
+   * a server, someone else's stays held, as it spends their money. It asks past the budget as `run` does, weighing each
+   * at what is left of it.
    */
   continueRuns: call('run', nodeIds).returns(),
   /** Goes on waiting for the job of one of the caller's open requests (`OpenRequest.reconnects`), at no cost. */

@@ -94,6 +94,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       queued.push(`steps:${node}`)
       weighed.set(node, cost)
     },
+    continueRuns: () => undefined,
   }
   return { session, queued, entries, weighed, kinds, edit, open }
 }

@@ -46,7 +46,8 @@ export interface Spender {
 }
 
 export interface SpendRequest extends Spender {
-  kind: RunKind
+  /** `held` lets the held runs of `nodes` go on (`RunState.paused`), each weighed as it does at what is left of it. */
+  kind: RunKind | 'held'
   nodes: string[]
   /**
    * Pictures about to be added, weighed with `nodes` as one, so a set the person declines is never added. Approved,
@@ -124,12 +125,19 @@ export interface Spending {
   /** The request a generation of `node` for `account` would wait for in place of ordering another, at no cost. */
   lostJob(node: string, account: string | undefined): string | undefined
   /** Who else has paid for what a run of `kind` would make of `nodes` and can still fetch it, by name. */
-  othersJobs(nodes: string[], kind: RunKind, account: string | undefined): string[]
+  othersJobs(nodes: string[], kind: RunKind | 'held', account: string | undefined): string[]
   /**
    * What a run of `node` for `account` would cost, with `recipe` in place of its own when given, its steps going where
-   * the person was `shown` they go.
+   * the person was `shown` they go; what is left of its `held` run, refused while its price is not known yet.
    */
-  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string, shown?: ShownPlaces): Promise<Cost[]>
+  estimate(
+    node: string,
+    kind: RunKind | 'held',
+    account: string | undefined,
+    recipe?: Recipe,
+    until?: string,
+    shown?: ShownPlaces,
+  ): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
   /**
@@ -157,6 +165,8 @@ export interface Spending {
    * is where the person was told they go; a run of `node` that gives way to that ends for this one.
    */
   runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string, free?: boolean, shown?: ShownPlaces): void
+  /** Lets those of the held runs of `nodes` go that `account` started; `weighed` is what the gate weighed each at. */
+  continueRuns(nodes: string[], account: string | undefined, weighed: Map<string, Cost[]>): void
 }
 
 export interface SpendOptions {
@@ -177,7 +187,7 @@ export interface SpendOptions {
 /** How long a grant for planned pictures lasts: they are added and started right after the approval. */
 const GRANT_MS = 60_000
 
-const VERB: Record<RunKind, string> = { generate: '生成', steps: '运行' }
+const VERB: Record<SpendRequest['kind'], string> = { generate: '生成', steps: '运行', held: '继续' }
 const verbOf = (request: SpendRequest | OutsideSpend) => (request.kind === 'spend' ? request.title : VERB[request.kind])
 
 /** Why a run did not start, by how its question ended. */
@@ -315,6 +325,7 @@ export class SpendGate {
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
+      else if (request.kind === 'held') session.continueRuns([...each.keys()], request.account, each)
       else if (request.kind === 'steps')
         for (const [node, cost] of each) session.runSteps(node, origin, cost, request.until, request.free, shownOf(request, node))
       else {
@@ -374,7 +385,8 @@ export class SpendGate {
     const { nodes, kind, planned = [] } = request
     // A picture already queued or running is not queued again, so it adds nothing; it counts once, as under way.
     const going = goingStates(session, request).map((r) => r.node)
-    const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
+    const held = session.runs.states().filter((r) => isHeldOf(request, r))
+    const fresh = kind === 'held' ? held.map((r) => r.node) : [...new Set(nodes)].filter((node) => !going.includes(node))
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
     const waiting = new Set([...asked, ...waitsOf(session, request)])
@@ -582,10 +594,17 @@ const whose = (request: Spender): string => request.account ?? OWNER
 const shownOf = (request: SpendRequest, node: string): ShownPlaces | undefined =>
   request.shown?.[node] ?? (isPerson(request.actor) ? {} : undefined)
 
-/** The runs queued or running, each as the kind it is now, but for those that give way to `request` once it starts. */
+/** Whether `run` is a held one that `request` lets go on. */
+const isHeldOf = (request: SpendRequest | OutsideSpend, run: RunState) =>
+  request.kind === 'held' && run.state === 'queued' && !!run.paused && request.nodes.includes(run.node)
+
+/**
+ * The runs queued or running, each as the kind it is now, but for those that give way to `request` once it starts and
+ * the held ones it lets go on.
+ */
 const goingStates = (session: Spending, request: SpendRequest | OutsideSpend) =>
   session.runs.states().filter((r) => {
-    if (r.state === 'failed') return false
+    if (r.state === 'failed' || isHeldOf(request, r)) return false
     const shown = request.kind === 'steps' && request.nodes.includes(r.node) ? shownOf(request, r.node) : undefined
     return r.state === 'queued' || !shown || !givesWay(r.waits, shown)
   })

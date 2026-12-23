@@ -1431,7 +1431,7 @@ describe('Session', () => {
   })
 
   /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */
-  async function heldAfterRestart(accountNeeded = false, origin?: { actor: 'user:b'; account: 'b' }) {
+  async function heldAfterRestart(accountNeeded = false, origin?: { actor: 'user:b'; account: 'b' }, using = backends) {
     const opened = await open()
     const id = opened.create(params({ model: 'cloud', count: 1 }))
     await opened.session.close(true)
@@ -1445,7 +1445,7 @@ describe('Session', () => {
     const sent: string[] = []
     const runner = backends.runner(() => null)
     const counting: SessionBackends = {
-      ...backends,
+      ...using,
       runner: () => ({ ...runner, generate: (job, hooks) => (sent.push(job.node), runner.generate(job, hooks)) }),
     }
     const next = await open(APP_NODE_TYPES, counting, accountNeeded)
@@ -1467,6 +1467,62 @@ describe('Session', () => {
       sent: [id],
       made: 1,
     })
+  })
+
+  const step = (kind: string) => [{ id: 's', on: true, kind, version: 1, settings: {} }]
+  it.each<[string, number, Step[], object[], number]>([
+    ['its other pictures wait', 3, [], [{ kind: 'generate', partial: { made: 1, of: 3 } }], 0],
+    ['its edit step, which an engine draws, waits', 1, step('test.steps:draw'), [{ kind: 'steps' }], 0],
+    ['its edit step, which calls no engine, runs', 1, step(FREE), [], 1],
+  ])('fetches what an engine of this computer was making as the app was killed, and then %s', async (_, count, steps, held, edited) => {
+    // The engine is there again by the time the person lets the rest go.
+    const engine: SessionBackends = {
+      ...backends,
+      steps: {
+        ...stepsOf(),
+        check: async (job) =>
+          job.steps.map((s) => ({ id: s.id, costs: [], ...(s.kind === FREE ? {} : { runs: [{ model: 'Qwen', backend: 'MOSS' }] }) })),
+      },
+    }
+    const opened = await open(APP_NODE_TYPES, engine)
+    const id = opened.create({ ...params({ count }), steps })
+    await opened.session.close(true)
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    const job = { node: id, recipe: params({ count }).recipe!, inputs: [] }
+    await kept.set({ job, results: [], index: 0, sent: true, state: { prompt: 'p1' } })
+    const { session, idle, runs } = await open(APP_NODE_TYPES, engine)
+    const made = () => readImage(session.bus.document.nodes[id])!.results.length
+    session.resume()
+    await vi.waitUntil(() => runs().every((r) => r.state === 'queued') && made() === 1)
+    expect(runs()).toMatchObject(held.map((h) => ({ node: id, state: 'queued', paused: true, ...h })))
+    expect([made(), edits.length]).toEqual([1, edited])
+    session.continueRuns([id], undefined)
+    await idle()
+    expect([made(), edits.length]).toEqual([count, steps.length])
+  })
+
+  it('weighs a held run only once the platform it goes to is there, which its price shows with then', async () => {
+    let starts = true
+    const using: SessionBackends = {
+      ...backends,
+      starting: () => starts,
+      priced: () => !starts,
+      platforms: { ...backends.platforms, platformOf: () => (starts ? undefined : null) },
+    }
+    const { session, runs, id, sent } = await heldAfterRestart(false, undefined, using)
+    const spend = new SpendGate({
+      session: () => session,
+      budget: () => yuan(0.2),
+      ask: async () => ({ action: 'decline' }),
+      warn: () => {},
+    })
+    const go = () => spend.run({ actor: 'user', kind: 'held', nodes: [id] })
+    await expect(go()).rejects.toThrow('引擎正在启动：稍后再继续')
+    starts = false
+    session.pluginsChanged()
+    await vi.waitUntil(() => runs().some((r) => r.state === 'queued' && r.cost?.amount === 0.25))
+    await expect(go()).rejects.toThrow('未继续：没有同意这笔花费')
+    expect(sent).toEqual([])
   })
 
   it('on a server, lets a held run go only for the person who started it, as it spends their money', async () => {

@@ -225,6 +225,16 @@ interface Job {
    * would spend their time and money on a run they may have closed the app to stop.
    */
   paused?: true
+  /** What the run it is the rest of had made (`Held`). */
+  partial?: PartlyMade
+  /** What it leaves for the person to let go, which is held in its place once it has ended (`leave`). */
+  rest?: Job
+}
+
+/** A run that is held (`Job.paused`): what it does once it is let go, and for the rest of a run, what that had made. */
+export interface Held {
+  kind: RunKind
+  partial?: PartlyMade
 }
 
 /**
@@ -328,6 +338,7 @@ export class RunQueue {
           state: 'queued',
           kind: job.kind,
           ...(job.cost ? { cost: job.cost.cost } : {}),
+          ...(job.partial ? { partial: job.partial } : {}),
           ...shownLane(job),
           paused: true,
         })
@@ -460,9 +471,9 @@ export class RunQueue {
   /**
    * Queues a generation made elsewhere, such as one picked up after a restart, in `lane`, unless the node already has a
    * run; `from` is what it is made from (`RunHooks.madeFrom`). The caller names the lane, as the run may be of a recipe
-   * its node no longer has. A `paused` one is held until `unpause` lets it go.
+   * its node no longer has. One given as `held` waits until `unpause` lets it go.
    */
-  add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown, paused = false): void {
+  add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown, held?: Held): void {
     if (this.has(node)) return
     this.#failed.delete(node)
     const made = from === undefined ? {} : { from }
@@ -476,10 +487,18 @@ export class RunQueue {
       reads: [],
       ...(origin ? { origin } : {}),
       ...made,
-      ...(paused ? { paused: true as const } : {}),
+      ...(held ? { ...held, paused: true as const } : {}),
     })
     this.#changed()
     this.#pump()
+  }
+
+  /** Has `run`, which is under way, leave `rest` to be `held` in its place once it has ended, unless it is cancelled. */
+  leave(run: Run, rest: Run, held: Held): void {
+    const job = this.#jobOf(run)
+    if (!job) return
+    const { cost: _, ...same } = job
+    job.rest = { ...same, ...held, run: rest, paused: true }
   }
 
   /** While `held`, no run that waits starts: the session is closing, or goes on after all once it is not. */
@@ -602,7 +621,7 @@ export class RunQueue {
   }
 
   #jobOf(run: Run): Job | undefined {
-    return this.#running.find((r) => r.job.run === run)?.job ?? this.#waiting.find((j) => j.run === run)
+    return [...this.#running.flatMap(({ job }) => [job, ...(job.rest ? [job.rest] : [])]), ...this.#waiting].find((j) => j.run === run)
   }
 
   /** Whether `node` has a run queued or under way. */
@@ -712,6 +731,7 @@ export class RunQueue {
       })
       .finally(() => {
         this.#running.splice(this.#running.indexOf(running), 1)
+        if (job.rest && !running.abort.signal.aborted) this.#waiting.push(job.rest)
         this.#changed()
         this.#pump()
       })

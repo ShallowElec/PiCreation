@@ -212,6 +212,14 @@ it('a card whose run was held after a restart says 已暂停 and has no place in
   expect({ paused: page.text().includes('已暂停'), place: page.text().includes('第 1 位') }).toEqual({ paused: true, place: false })
 })
 
+it('a card with the rest of a run held after a restart says on 继续 what that costs', async () => {
+  const rest = { ...paused, partial: { made: 1, of: 3 }, cost: { amount: 1.2, currency: 'USD' } }
+  const page = mount(soloCard(storeWith(picture(), [rest])))
+  await page.settle()
+  const go = page.tagged('button').find((b) => b.class === 'card2d-run')
+  expect([page.text().includes('继续US$1.20'), go?.['data-tip']]).toEqual([true, '继续，预计US$1.20'])
+})
+
 it('a card shows a change to its own node from the store, without the canvas drawing it again', async () => {
   const store = storeWith()
   const page = mount(card(store))

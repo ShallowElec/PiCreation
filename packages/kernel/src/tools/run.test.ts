@@ -298,7 +298,7 @@ describe('wait_for_run', () => {
 
   it('returns at once on a run held after a restart, and says the person continues or cancels it', async () => {
     const { nodes, call } = await setup(['local'])
-    session.runs.add(nodes[0] as string, () => new Promise(() => undefined), LOCAL_LANE, undefined, undefined, true)
+    session.runs.add(nodes[0] as string, () => new Promise(() => undefined), LOCAL_LANE, undefined, undefined, { kind: 'generate' })
     const started = await call('generate', { items: ['p1'] })
     expect(started.text).toMatch(/^r1 for p1: paused after a restart: the person continues or cancels it in the queue\.$/m)
     const result = await call('wait_for_run', { runs: ['r1'], timeout_s: 1 })

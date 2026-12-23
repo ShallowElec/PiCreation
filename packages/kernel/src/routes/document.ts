@@ -149,7 +149,9 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     checkRequest: (id, ctx) => current().checkRequest(accountOf(ctx.principal), id),
     dismissRequest: (id, ctx) => current().dismissRequest(accountOf(ctx.principal), id),
     saveRequests: () => current().saveRequests(),
-    continueRuns: (nodes, ctx) => current().continueRuns(nodes, accountOf(ctx.principal)),
+    continueRuns: async (nodes, ctx) => {
+      await spend.run({ ...originOf(ctx.principal), kind: 'held', nodes, client: ctx.client })
+    },
     runSteps: async (node, until, options, ctx) => {
       await spend.run({
         ...originOf(ctx.principal),

@@ -130,6 +130,12 @@ it.each([
   expect(/×\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
 })
 
+it('a queue row of the rest of a run held after a restart says how many pictures that makes, and about what they cost', async () => {
+  const page = queued(3, { ...HELD, node: 'n1', partial: { made: 1, of: 3 }, cost: { amount: 1.2, currency: 'USD' } })
+  await page.click('已暂停 1')
+  expect([/×\d+/.exec(page.text())?.[0], page.text().includes('约 US$1.20')]).toEqual(['×2', true])
+})
+
 it('a queue row of a run making 4 pictures that an edit step comes after says ×4 while it makes them', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [] }])
