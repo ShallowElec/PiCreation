@@ -2,7 +2,7 @@
  * The page's copy of the session. The kernel owns the document; this mirror only applies the changes the kernel
  * broadcasts, so the page never shows an edit the kernel did not make.
  */
-import type { Broadcast, ProjectDocument } from '@picreation/core'
+import type { Broadcast, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Cost, Json } from '@picreation/plugin-api'
 import { useSyncExternalStore } from 'react'
 import type {
@@ -466,7 +466,7 @@ export class Store {
   cuts = 0
   /**
    * The revision of the newest change this copy was told of that is no one else's: the person's, or the app's own, as it
-   * stores what a run made or names a model anew.
+   * names a model anew or stores what a run made that no one else started.
    */
   ownRev: number | null = null
 
@@ -566,9 +566,12 @@ export class Store {
     const { broadcast, history } = update
     // Paused, the page hears of another project if of any.
     if (this.#state.paused || broadcast.rev <= this.#state.rev) return
-    if (['system', actorOf(this.#state.principal)].includes(broadcast.actor)) this.ownRev = broadcast.rev
+    const doc = applyBroadcast(this.#state.doc, broadcast)
+    const isApps =
+      broadcast.actor === 'system' && broadcast.changes.every(({ id }) => otherStarter(this.#state, doc.nodes[id]) === undefined)
+    if (isApps || broadcast.actor === actorOf(this.#state.principal)) this.ownRev = broadcast.rev
     this.set({
-      doc: applyBroadcast(this.#state.doc, broadcast),
+      doc,
       rev: broadcast.rev,
       history,
       ...(this.#state.agent?.running.length && broadcast.actor === builtinAgent(this.#state.principal.account)
@@ -938,12 +941,15 @@ export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean =>
 export const lostJob = (state: Pick<State, 'openRequests'>, id: string, kind: RunKind = 'generate'): OpenRequest | undefined =>
   state.openRequests.findLast((r) => r.node === id && r.kind === kind && r.reconnects)
 
-/** Who sent the job at a platform that `run` ended on, when that is someone else: only they can fetch what it made. */
-export function orderedBy(state: Pick<State, 'doc' | 'principal' | 'server'>, run: RunState | undefined): string | undefined {
-  if (state.server === undefined || run?.state !== 'failed' || run.request === undefined) return undefined
-  const by = readImage(state.doc.nodes[run.node])?.startedBy
-  return by?.account === state.principal.account ? undefined : by?.name
+/** Who started the last run of picture `node`, when that is someone else, whom only a server has. */
+function otherStarter({ principal, server }: Pick<State, 'principal' | 'server'>, node: NodeRecord | undefined): string | undefined {
+  const by = server && readImage(node)?.startedBy
+  return by?.account === principal.account ? undefined : by?.name
 }
+
+/** Who sent the job at a platform that `run` ended on, when that is someone else: only they can fetch what it made. */
+export const orderedBy = (state: Pick<State, 'doc' | 'principal' | 'server'>, run: RunState | undefined): string | undefined =>
+  run?.state === 'failed' && run.request !== undefined ? otherStarter(state, state.doc.nodes[run.node]) : undefined
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'

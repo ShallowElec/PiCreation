@@ -132,6 +132,33 @@ it.each<[string, (store: Store) => unknown, string[][], string[][]]>([
   expect([run.mock.calls.map(([ids]) => ids), vi.mocked(toast).mock.calls]).toEqual([ran, says])
 })
 
+it.each<[string, string, string[][], string[][]]>([
+  ['is left as it is where someone else had that made anew', 'bob', [], [['参数刚有变化，未生成']]],
+  ['is made with what the person had made of it anew', 'ann', [['a']], []],
+])('on a server, the picture waiting on a start that another picture feeds %s', async (_, account, ran, says) => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  vi.mocked(toast).mockClear()
+  const recipe = { ...defaultRecipe(start, backend(false), '雾中灯塔'), model: 'sketch' }
+  const shown = (hash: string) => ({
+    results: [{ asset: `${hash.repeat(64)}.png`, width: 64, height: 64 }],
+    startedBy: { account, name: account },
+  })
+  const { store, page } = waiting(recipe)
+  const b = { ...store.state.doc.nodes['a']!, id: 'b' }
+  const [before, after] = ['a', 'b'].map((hash) => ({ ...b, params: { ...b.params, ...shown(hash) } }))
+  const edges = { e: { id: 'e', from: { node: 'b', port: 'out' }, to: { node: 'a', port: 'init' } } }
+  await page.settle(() => {
+    store.set({ server: {} as never, principal: { ...store.state.principal, kind: 'person', id: 'ann', account: 'ann' } })
+    store.set({ doc: { nodes: { ...store.state.doc.nodes, b: before! }, edges } })
+  })
+  const changes = [{ table: 'nodes' as const, id: 'b', after: after! }]
+  await page.settle(() => store.update({ broadcast: { rev: 1, actor: 'system', command: 'node.setParams', changes }, history: {} }))
+  const redraws = { ...sketch, capabilities: ['text-to-image', 'image-to-image'] }
+  await page.settle(() => store.set({ backend: backend(true, [redraws]) }))
+  expect([run.mock.calls.map(([ids]) => ids), vi.mocked(toast).mock.calls]).toEqual([ran, says])
+})
+
 it.each<[string, string, object, string[][], string[][]]>([
   ['is made as the person left it', 'sketch', {}, [['a']], []],
   ['is left as it is where someone else changed it', 'sketch', { count: 4 }, [], [['参数刚有变化，未生成']]],
