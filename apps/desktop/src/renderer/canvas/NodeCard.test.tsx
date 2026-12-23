@@ -973,7 +973,7 @@ it('a card whose run the app was closed on says 已中断 rather than 失败, an
   })
 })
 
-it('详情 of a failed run selects its card and opens the inspector at 状态', async () => {
+it('详情 of a failed run whose engine said nothing selects its card and opens the inspector at 状态', async () => {
   actions.select.mockClear()
   const store = storeWith(picture(), failedAs('generate'))
   store.set({ inspectorFolded: true, foldedSections: ['状态', '模型'] })

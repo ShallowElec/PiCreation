@@ -36,6 +36,7 @@ import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
+import { Said } from '../said'
 import { holds, quietSample, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, Stat, Status } from '../ui/labels'
@@ -847,6 +848,7 @@ function QueueRow({
           </icon.IconButton>
         </span>
       )}
+      {r.state === 'failed' && r.said && <Said text={r.said} />}
       {r.state === 'running' && !waiting(r) ? <Meter value={r.progress} progress /> : <span className="run-room" aria-hidden="true" />}
     </div>
   )

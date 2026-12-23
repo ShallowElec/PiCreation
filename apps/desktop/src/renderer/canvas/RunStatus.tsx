@@ -1,7 +1,8 @@
 /**
  * A picture's status line as its card, its recipe bar and its detail cards all show it, so the three cannot drift
  * apart: the status, a run's progress as a bar with the time left and what it costs beside it, the GPU's memory while a
- * local run nears full, a run on a remote machine while the connection to it is lost, and a failed run's fixes as chips.
+ * local run nears full, a run on a remote machine while the connection to it is lost, and a failed run's fixes as chips,
+ * with what its engine said.
  */
 import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
@@ -11,6 +12,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import { jump } from '../places/places'
+import { Said } from '../said'
 import type { Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -93,6 +95,7 @@ export function RunStatus({
             {fix.label}
           </button>
         ))}
+      {run?.state === 'failed' && run.said && <Said text={run.said} />}
     </div>
   )
 }

@@ -47,12 +47,23 @@ it.each([
   ['cannot list /data/模型', 'cannot list 模型'],
   ['加载/模型', '加载/模型'],
   ['cannot list /home/ann/x.tar.gz', 'cannot list x.tar.gz'],
+  ['header: C:\\Users\\Li Wei\\AI Models\\sd xl.safetensors', 'header: sd xl.safetensors'],
+  ["No such file: 'C:\\\\Users\\\\Li Wei\\\\a.png' and D:\\b\\c.png", "No such file: 'a.png' and c.png"],
+  ['File "E:/ComfyUI/nodes.py", line 3, in load', 'File "nodes.py", line 3, in load'],
+  ['cannot open \\\\nas\\models\\x.gguf', 'cannot open x.gguf'],
+  ["cannot list 'C:\\Users\\Mei Lin'", "cannot list '<folder>'"],
+  ["cannot list 'C:\\\\Users\\\\Mei Lin\\\\models'", "cannot list 'models'"],
+  ["for '/mnt/models/flux dev/my model.safetensors' at", "for 'my model.safetensors' at"],
+  ['running "/opt/py/bin/python -m pip" failed', 'running "python -m pip" failed'],
+  ['device cuda:0, step 3:7, C:', 'device cuda:0, step 3:7, C:'],
 ])('tells %j in an engine’s words as %j', (said, cut) => {
-  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三', '/home/josé'])).toBe(cut)
+  expect(withoutPaths(said, ['/home/ann', '/home/ann/.picreation', '/home/张三', '/home/josé', 'C:\\Users\\Mei Lin'])).toBe(cut)
 })
 
 it.each([
   ['dots', '/d/x' + '.'.repeat(200_000) + 'a', [], 'x' + '.'.repeat(200_000) + 'a'],
+  ['Windows folders', 'C:' + '\\a b'.repeat(200_000), [], 'a b'],
+  ['quoted words', `'/a${' b'.repeat(200_000)}`, [], `'/a${' b'.repeat(200_000)}`],
   ['slashes after a known folder', '/home/ann' + '/'.repeat(200_000) + 'x', ['/home/ann'], 'x'],
 ])('tells a path with a run of 200 000 %s without stalling', (_, said, folders, cut) => {
   expect(withoutPaths(said, folders)).toBe(cut)

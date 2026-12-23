@@ -192,9 +192,10 @@ describe('gpuRunner', () => {
         job,
         hooks(() => undefined),
       )
-    const failure = await failing(new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [LOW])).catch((e: unknown) => e)
+    const failure = await failing(new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [LOW], 'CUDA oom')).catch((e: unknown) => e)
     expect(failure).toBeInstanceOf(RunFailure)
     expect(labels((failure as RunFailure).fixes)).toContain(LOW.label)
+    expect((failure as RunFailure).said).toBe('CUDA oom')
     const other = new Error('网络断开')
     await expect(failing(other)).rejects.toBe(other)
   })

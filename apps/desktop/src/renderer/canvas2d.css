@@ -1131,6 +1131,15 @@ body,
   color: var(--sr-t1);
 }
 
+/* Under the chips, over the whole band; on media too short for it, what is over the media scrolls. */
+.card2d-error .said-box {
+  order: 4;
+}
+
+.card2d-over:has(.said-box) {
+  overflow-y: auto;
+}
+
 /* The count of results, at the end of the chips, where the band covers its corner of the media. */
 .card2d-error .card2d-count {
   position: static;

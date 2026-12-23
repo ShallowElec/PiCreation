@@ -66,6 +66,7 @@ import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, originAccount, RunFailure, RunQueue, type Lane, type Run, type RunOrigin } from './runs'
+import { saidOf } from './said'
 import { accountOf, actorOf, isPerson, OWNER } from './auth'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
@@ -1218,7 +1219,13 @@ export class Session {
       if (!failed) throw error
       const message = error instanceof Error ? error.message : String(error)
       const failure = error instanceof RunFailure ? error : undefined
-      throw new RunFailure(message, failure?.fixes ?? [], { id: failed.id, input: read, call: callOf(failed) }, failure?.code)
+      throw new RunFailure(
+        message,
+        failure?.fixes ?? [],
+        { id: failed.id, input: read, call: callOf(failed) },
+        failure?.code,
+        saidOf(error),
+      )
     }
   }
 

@@ -12,6 +12,7 @@ import { link, mkdir, open, readdir, readFile, rm, truncate } from 'node:fs/prom
 import { join } from 'node:path'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import type { FileStore } from './fileStore'
+import { saidOf } from './said'
 import type { Principal } from './shared/auth'
 import { KernelError } from './shared/rpc'
 import {
@@ -396,9 +397,16 @@ export class WorkerJobs {
       const status = signal.aborted ? 'cancelled' : 'failed'
       const held = this.#used(job, gpuSeconds(), status)
       if (status === 'cancelled') return this.#record(job, { type: status, gpuSeconds: held })
-      const reason = error instanceof Error ? error.message : String(error)
+      const told = (text: string) => this.#deps.told?.(text) ?? text
       const code = failureCode(error)
-      return this.#record(job, { type: status, reason: this.#deps.told?.(reason) ?? reason, ...(code ? { code } : {}), gpuSeconds: held })
+      const said = saidOf(error)
+      return this.#record(job, {
+        type: status,
+        reason: told(error instanceof Error ? error.message : String(error)),
+        ...(code ? { code } : {}),
+        ...(said === undefined ? {} : { said: told(said) }),
+        gpuSeconds: held,
+      })
     }
     await this.#record(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds(), 'done') })
   }

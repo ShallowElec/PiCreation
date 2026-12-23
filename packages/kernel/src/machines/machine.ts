@@ -304,7 +304,13 @@ const jobEvent = z.discriminatedUnion('type', [
     cost: z.object({ amount: z.number(), currency: z.string() }).optional(),
     gpuSeconds: z.number().nonnegative(),
   }),
-  z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string(), code: failureCode.optional() }),
+  z.object({
+    seq: count,
+    type: z.enum(['failed', 'interrupted']),
+    reason: z.string(),
+    code: failureCode.optional(),
+    said: z.string().optional(),
+  }),
   z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
 ])
 /**
@@ -2018,8 +2024,8 @@ export class Machine {
             } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
             else if (event.type === 'failed' || event.type === 'interrupted')
-              throw event.type === 'failed' && event.code
-                ? new RunFailure(event.reason, [], undefined, event.code)
+              throw event.type === 'failed' && (event.code || event.said)
+                ? new RunFailure(event.reason, [], undefined, event.code, event.said)
                 : new Error(event.reason)
             // A job cancelled as the machine was taken away ends its run with the reason for that.
             else if (event.type === 'cancelled') throw new Error(this.#gone ?? '远程机器上的任务被取消了')

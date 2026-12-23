@@ -279,7 +279,8 @@ export type RunState =
    * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
    * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
    * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
-   * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
+   * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry. `said`
+   * is what the engine itself said (plugin-api's `RunError.said`), which pages keep behind 「详情」.
    */
   | {
       node: string
@@ -287,6 +288,7 @@ export type RunState =
       kind: RunKind
       message: string
       code?: RunFailureCode
+      said?: string
       fixes?: { label: string; machine?: string }[]
       step?: FailedStep
       interrupted?: true

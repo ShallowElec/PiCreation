@@ -22,6 +22,14 @@ const ASCII_NAMED = String.raw`(?:[^${ENDS}:/\x7F-\uFFFF]|${INNER_COLON})`
  * taken for its name. A last part in another script, as in `/data/模型`, is left outside it (`withoutPaths`).
  */
 const PATH = String.raw`${PATH_START}(?:file://)?~?/(?!/)(?:${NAMED}*/)*${ASCII_NAMED}*`
+/**
+ * The folders of a Windows path, up to its last part: a drive's or a share's, `C:\\…` in Python's quotes too. A `:` or a
+ * quote ends them, so a folder's name may hold spaces, as `C:\Users\Li Wei\` does; only before a `/` it may not, which
+ * stands between words as well.
+ */
+const WINDOWS_FOLDERS = String.raw`(?:(?<![A-Za-z0-9])(?:file:/{2,3})?[A-Za-z]:|(?<![^\s"'(=：])\\{2,4}[^\\/:*?"'<>|\s]+)[\\/]+(?:[^\\/:*?"'<>|\r\n]+\\+|[^\\/:*?"'<>|\s]+/+)*`
+/** A path with a space in it, which only its quotes mark as one: its folders, then its last part. No ` /` or ` -`, as in a command. */
+const QUOTED = String.raw`(["'])(?=[^"'\n]*\s)~?/(?:[^"'\s/]|/| (?![-/]))*/((?:[^"'\s/]| (?![-/]))+)\1`
 /** Text in another script than ASCII, short of punctuation: a name, such as the last part of a path that ends before it. */
 const OTHER_SCRIPT = new RegExp(String.raw`^[^\x00-\x7F${WIDE_PUNCTUATION}]$`)
 
@@ -44,9 +52,9 @@ const A_FOLDER = '<folder>'
  * `A_FOLDER`: an engine's words about a file, as in a failure, would tell the worker's clients where the owner keeps
  * things and who they are. A path of one part, as in `加载模型/VAE`, tells nothing and stays. A `.`, `!` or `?` that
  * ends a path ends the sentence, not the name. Its limits:
- * - a space inside a path shows the part after the space;
+ * - a space inside a path that is not quoted shows the part after the space, but in a Windows path only one in its last part;
  * - a folder that is not one of `folders` shows its last part when named itself;
- * - `~user/…`, `file://host/…` and Windows paths are not cut.
+ * - `~user/…` and `file://host/…` are not cut.
  */
 export function withoutPaths(text: string, folders: readonly string[]): string {
   return pathCutter(folders)(text)
@@ -57,14 +65,25 @@ export function pathCutter(folders: readonly string[]): (text: string) => string
   const known = [...new Set(folders.map((folder) => trimEnd(folder, '/')).filter((folder) => folder !== ''))]
     // A folder inside another goes first.
     .sort((a, b) => b.length - a.length)
-  const itself = known.map(
-    (folder) =>
-      new RegExp(`${PATH_START}(?:file://)?${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g'),
-  )
+  const itself = known.map((folder) => {
+    const named = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // Its separators may be doubled, as in Python's quotes, and what follows a `\` is inside it.
+    if (/^(?:[A-Za-z]:|\\)/.test(folder))
+      return new RegExp(`(?<![A-Za-z0-9])${named.replace(/(?:\\\\)+/g, '[\\\\/]+')}(?![\\\\/]*[^\\s"'\\\\/:,;.)])[\\\\/]*`, 'gi')
+    return new RegExp(`${PATH_START}(?:file://)?${named}(?:/+${AFTER_SLASH}|${AFTER_FOLDER})`, 'g')
+  })
   const paths = new RegExp(PATH, 'g')
+  const windows = new RegExp(WINDOWS_FOLDERS, 'g')
+  const quoted = new RegExp(QUOTED, 'g')
   return (text) => {
     // Each folder itself, first and as written, as its name may be in a script that ends a path's last part.
-    const named = itself.reduce((cut, folder) => cut.replace(folder, A_FOLDER), text)
+    const named = itself
+      .reduce((cut, folder) => cut.replace(folder, A_FOLDER), text)
+      // What is left is its last part, or nothing where the text names the folder itself.
+      .replace(windows, (run: string, at: number, all: string) =>
+        /^(?:$|[\s"',;)])/.test(all.slice(at + run.length, at + run.length + 1)) ? A_FOLDER : '',
+      )
+      .replace(quoted, '$1$2$1')
     return named.replace(paths, (run: string, at: number) => {
       const path = trimEnd(run, '.!?')
       const after = run.slice(path.length)

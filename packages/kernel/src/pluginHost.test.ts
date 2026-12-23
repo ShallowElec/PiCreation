@@ -236,7 +236,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     /**
      * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
      * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was, or `oom`, then it fails
-     * out of memory with a fix and something that is none, or `offline`, then it fails as a fetch does whose connection
+     * out of memory with a fix and something that is none, or `said`, then with what its engine said, or `offline`, then it fails as a fetch does whose connection
      * broke off in a way the system gives no code for. Its key check fails as a fetch does that nothing answers.
      */
     const BACKEND = `const offline = (under) => new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: under }) })
@@ -255,6 +255,8 @@ export function activate(context) {
           code: 'out_of_memory',
           fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }, { label: 7 }],
         }))
+      : request.prompt === 'said'
+      ? Promise.reject(Object.assign(new Error('缺少节点「A」'), { said: 'no A in /opt/engine/a.py for ' + job.credentials.key }))
       : new Promise((resolve) => {
       job.submitted({ id: 'j1' })
       job.progress({ fraction: 0.5 })
@@ -310,6 +312,14 @@ export function activate(context) {
         code: 'out_of_memory',
         fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }],
       })
+    })
+
+    it('logs what the engine said as it came but for the call’s key, and rejects with it without the computer’s paths', async () => {
+      const lines: string[] = []
+      const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
+      const failed = await host.invoke('backend:b', 'generate', [{ prompt: 'said' }, { key: 'sk-secret' }]).catch((error: unknown) => error)
+      expect(failed).toMatchObject({ message: '缺少节点「A」', code: 'engine_error', said: 'no A in a.py for ••••' })
+      expect(lines).toContainEqual('test.c warn 「火山方舟」的原文：no A in /opt/engine/a.py for ••••')
     })
 
     it.each([
@@ -546,16 +556,16 @@ export function activate(context) {
       ])
   })
 
-  it('answers a failed api request with its error, which the plugin judges, and notes it as the kernel’s, not the plugin’s', async () => {
+  it('answers a failed api request with its error and what the engine it ran on said, which the plugin judges, and notes it as the kernel’s, not the plugin’s', async () => {
     const lines: string[][] = []
     const source = `export async function activate(context) {
-  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log('answered: ' + error.code + ' ' + error.message))
+  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log(['answered:', error.code, error.message, error.said].join(' ')))
 }`
     await start(
       source,
       events({
         api: async () => {
-          throw new PluginApiError('invalid', 'bad path')
+          throw Object.assign(new PluginApiError('invalid', 'bad path'), { said: 'EACCES' })
         },
         log: (from, level, line) => lines.push([from, level, line]),
       }),
@@ -564,7 +574,7 @@ export function activate(context) {
       .poll(() => lines.filter(([from, , line]) => from === 'test.c' || line?.includes('failed')), { timeout: 10_000 })
       .toEqual([
         ['kernel', 'info', 'test.c: models.register failed: bad path'],
-        ['test.c', 'info', 'answered: invalid bad path'],
+        ['test.c', 'info', 'answered: invalid bad path EACCES'],
       ])
   })
 

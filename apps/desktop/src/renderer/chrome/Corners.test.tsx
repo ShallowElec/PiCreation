@@ -382,6 +382,14 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
   expect(page.text()).not.toMatch(/重试|移除/)
 })
 
+it('a failed run’s queue row opens what the engine said in place behind 详情', async () => {
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', said: 'CUDA out of memory' })
+  await page.click('队列：1 项失败')
+  const before = page.text().includes('CUDA out of memory')
+  await page.click('详情')
+  expect({ before, after: page.text().includes('CUDA out of memory') }).toEqual({ before: false, after: true })
+})
+
 const here: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 }
 it.each<[string, RunState, boolean, string]>([
   ['on this computer’s GPU', here, false, '这台电脑的显卡'],

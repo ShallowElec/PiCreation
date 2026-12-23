@@ -2097,8 +2097,9 @@ export function LikeButton({ store, id, liked }: { store: Store; id: string; lik
 }
 
 /**
- * A failed run: why, in a sentence that names the edit step it stopped on, then 重试 where given, 详情, which opens the
- * inspector at the run's 状态, and what the kernel offers to fix it, for a page that may run; a failure of the edit
+ * A failed run: why, in a sentence that names the edit step it stopped on, then 重试 where given, 详情, which opens what
+ * the engine said in place (RunStatus), or where it said nothing, the inspector at the run's 状态, which has the whole
+ * sentence, and what the kernel offers to fix it, for a page that may run; a failure of the edit
  * steps also offers 编辑, which opens the editor on that step. A step that still cannot run as it is is not offered
  * 重试, which would stop on it at once.
  */
@@ -2150,7 +2151,7 @@ export function Failed({
           重试
         </button>
       )}
-      {!shown && (
+      {!shown && !run.said && (
         <button className="chip" onClick={details}>
           详情
         </button>

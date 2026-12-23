@@ -13,6 +13,7 @@ import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
 import { RUN_FAILURE_CODES, type BackendSummary, type RunFailureCode, type RunKind, type RunLane, type RunState } from './shared/api'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
+import { saidOf } from './said'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
@@ -51,19 +52,22 @@ export const failureCode = z.enum(RUN_FAILURE_CODES).catch('engine_error')
 
 /**
  * A run's failure with what the kernel can do about it (gpu/fixes.ts), and for a run of edit steps, the step it stopped
- * on; the queue offers the fixes with the message, and names the step.
+ * on; the queue offers the fixes with the message, and names the step. `said` is what the engine said, as a page may show
+ * it (`shownSaid`).
  */
 export class RunFailure extends Error {
   override name = 'RunFailure'
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
   readonly code: RunFailureCode | undefined
+  readonly said: string | undefined
 
-  constructor(message: string, fixes: Fix[], step?: FailedStep, code?: string) {
+  constructor(message: string, fixes: Fix[], step?: FailedStep, code?: string, said?: string) {
     super(message)
     this.fixes = fixes
     this.step = step
     this.code = code === undefined ? undefined : failureCode.parse(code)
+    this.said = said
   }
 }
 
@@ -157,6 +161,7 @@ export interface FailedRun {
   kind: RunKind
   message: string
   code?: RunFailureCode
+  said?: string
   step?: FailedStep
   from?: unknown
   interrupted?: true
@@ -250,13 +255,14 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, code, fixes, step, interrupted }] of this.#holding())
+    for (const [node, { kind, message, code, said, fixes, step, interrupted }] of this.#holding())
       states.push({
         node,
         state: 'failed',
         kind,
         message,
         ...(code ? { code } : {}),
+        ...(said ? { said } : {}),
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
         ...(interrupted ? { interrupted } : {}),
@@ -357,11 +363,12 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, code, step, from, interrupted }]) => ({
+    return [...this.#failed].map(([node, { kind, message, code, said, step, from, interrupted }]) => ({
       node,
       kind,
       message,
       ...(code ? { code } : {}),
+      ...(said ? { said } : {}),
       ...(step ? { step } : {}),
       ...(from === undefined ? {} : { from }),
       ...(interrupted ? { interrupted } : {}),
@@ -523,6 +530,7 @@ export class RunQueue {
     running.ended = job
       .run(running.abort.signal, progress, preview)
       .catch((error: unknown) => {
+        const said = saidOf(error)
         if (!running.abort.signal.aborted)
           this.#failed.set(job.node, {
             // A generation that made its picture and stopped on an edit step failed as a run of steps, retried on its own.
@@ -531,6 +539,7 @@ export class RunQueue {
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
             ...(error instanceof RunFailure && error.code ? { code: error.code } : {}),
+            ...(said === undefined ? {} : { said }),
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
           })

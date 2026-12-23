@@ -6,6 +6,7 @@ import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { pluginEnvironment } from './processes'
+import { saidBy, saidOf, shownSaid } from './said'
 import { STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
 
@@ -80,18 +81,21 @@ export class NoTarget extends Error {
 
 /**
  * A plugin's call failed with a `code` that says why (plugin-api's RunError), and the fixes it offers that have the
- * contract's form; whether they name settings of `plugin`'s own is for whoever shows them to check.
+ * contract's form; whether they name settings of `plugin`'s own is for whoever shows them to check. `said` is what its
+ * engine said, as a page may show it (`shownSaid`).
  */
 export class PluginError extends Error {
   override name = 'PluginError'
   readonly plugin: string
   readonly code: string
   readonly fixes: PluginFix[]
+  readonly said: string | undefined
 
-  constructor(message: string, plugin: string, code: string, fixes: unknown) {
+  constructor(message: string, plugin: string, code: string, fixes: unknown, said?: string) {
     super(message)
     this.plugin = plugin
     this.code = code
+    this.said = said
     // The plugin's process says what it likes; only the fixes of the form the contract gives are kept.
     this.fixes = (Array.isArray(fixes) ? fixes : []).filter(
       (f): f is PluginFix =>
@@ -140,6 +144,8 @@ interface Pending {
   account?: string
   /** Aborts once the call is answered, cancelled or out of time. */
   over: AbortSignal
+  /** The backend called, by the name people know it by; none for another target. */
+  engine?: string
 }
 
 /**
@@ -255,6 +261,7 @@ export class PluginHost {
     { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, account, cloud }: InvokeOptions = {},
   ): Promise<unknown> {
     const call = nextCall++
+    const engine = this.#plugin.backends.find((b) => target === `backend:${b.id}`)?.name
     return new Promise((resolve, reject) => {
       if (signal?.aborted) {
         reject(signal.reason as Error)
@@ -304,6 +311,7 @@ export class PluginHost {
         ...(spend ? { spend } : {}),
         ...(account === undefined ? {} : { account }),
         over: over.signal,
+        ...(engine === undefined ? {} : { engine }),
       })
       this.#send({ type: 'invoke', call, target, method, args })
     })
@@ -370,17 +378,23 @@ export class PluginHost {
       case 'result': {
         const pending = this.#pending.get(message.call)
         if (message.ok) pending?.resolve(message.value)
-        else
-          pending?.reject(
-            message.missing
-              ? new NoTarget(message.error)
-              : typeof message.code === 'string'
-                ? new PluginError(message.error, id, message.code, message.fixes)
-                : new Error(message.error),
-          )
+        else pending?.reject(message.missing ? new NoTarget(message.error) : this.#failure(message, pending.engine))
         break
       }
     }
+  }
+
+  /**
+   * The error a failed call of the plugin's ends in. What `engine`, the backend called, said goes to the log as it came:
+   * a page gets less of it, and the plugin's sentence stands for it there.
+   */
+  #failure({ error, code, fixes, said }: Extract<HostMessage, { type: 'result'; ok: false }>, engine: string | undefined): Error {
+    const { id, dataDir } = this.#plugin
+    const words = saidBy(said)
+    if (words !== undefined && engine !== undefined) this.#events.log(id, 'warn', `「${engine}」的原文：${words}`)
+    if (typeof code !== 'string' && words === undefined) return new Error(error)
+    const shown = words === undefined ? undefined : shownSaid(words, [dataDir])
+    return new PluginError(error, id, typeof code === 'string' ? code : 'engine_error', fixes, shown)
   }
 
   /**
@@ -405,7 +419,15 @@ export class PluginHost {
         const message = error instanceof Error ? error.message : String(error)
         if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${message}`)
         this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${message}`)
-        answer({ type: 'reply', request, ok: false, error: message, ...(error instanceof PluginApiError ? { code: error.code } : {}) })
+        const said = saidOf(error)
+        answer({
+          type: 'reply',
+          request,
+          ok: false,
+          error: message,
+          ...(error instanceof PluginApiError ? { code: error.code } : {}),
+          ...(said === undefined ? {} : { said }),
+        })
       },
     )
   }

@@ -52,6 +52,7 @@ const failedSchema = z.object({
   kind: z.enum(['generate', 'steps']),
   message: z.string(),
   code: failureCode.optional(),
+  said: z.string().optional(),
   step: failedStepSchema.optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),

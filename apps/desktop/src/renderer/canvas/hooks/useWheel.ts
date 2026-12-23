@@ -63,7 +63,8 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
       if (map && map.scrollHeight > map.clientHeight && !e.ctrlKey && !e.metaKey) return
       // So do the words of the text selected when they run past its card. Any other card's leave the wheel to the
       // canvas, so moving round the canvas never stops at a card the pointer happens to cross.
-      const words = e.target instanceof Element ? e.target.closest('.card2d.text.selected .card2d-words > *, .prompt-full-preview') : null
+      const words =
+        e.target instanceof Element ? e.target.closest('.card2d.text.selected .card2d-words > *, .prompt-full-preview, .said-text') : null
       if (words && words.scrollHeight > words.clientHeight && !e.ctrlKey && !e.metaKey) return
       // Comparing zooms the compared pictures, and reviewing covers the canvas: either way the canvas behind stays where it was.
       if (e.target instanceof Element && e.target.closest('.compare, .review')) {
