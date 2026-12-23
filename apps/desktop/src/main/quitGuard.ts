@@ -152,7 +152,10 @@ type ColabDeps = Pick<QuitDeps, 'colab' | 'ask' | 'confirm' | 'release' | 'faile
 
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
-/** Whether the app may quit now, having asked about changes that are not saved, an export under way and what would go on billing, and done what was chosen. */
+/**
+ * Whether the app may quit now, having asked about changes that are not saved, an export under way and what would go on
+ * billing, and done what was chosen. A kernel that cannot say, as one being started again, is asked about nothing.
+ */
 export async function mayQuit(d: QuitDeps): Promise<boolean> {
   const unsaved = await d.unsaved().catch(cannotSay<string | null>(d, 'whether the project is saved', null))
   if (unsaved !== null && !(await d.confirm(unsavedDialog(`项目：${unsaved}`, '退出')))) return false

@@ -37,11 +37,13 @@ import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { opensExternally } from '../shared/external'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
+import { endKernel } from './kernelEnd'
 import { mayLeave, savePage, unsavedDialog, type LeaveDeps } from './leaveGuard'
-import { LocalKernel } from './localKernel'
+import { LocalKernel, openFirst, rejoin } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
+import { openOutside } from './outside'
 import { boundQuit } from './quitBound'
 import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
@@ -62,6 +64,8 @@ if (home) app.setPath('userData', join(home, 'user-data'))
 
 const theWindow = new AppWindow<BrowserWindow>()
 let kernel: ChildProcess | null = null
+/** The kernels that got as far as to listen. */
+const listened = new WeakSet<ChildProcess>()
 /** The kernel stopped on purpose, while the window shows a server, whose exit is no failure. */
 let stopping: ChildProcess | null = null
 /** Whether the app got as far as its first window, after which one can be opened again. */
@@ -284,24 +288,33 @@ async function startKernel(token: string, asked: number, over?: number): Promise
   kernel = child
   return new Promise((resolve, reject) => {
     child.on('message', (report: KernelReport) => {
-      if (report.type === 'ready') resolve(report.port)
-      else if (report.type === 'failed') reject(report.held ? new FolderInUse(report.message, report.held) : new Error(report.message))
+      if (report.type === 'ready') {
+        listened.add(child)
+        resolve(report.port)
+      } else if (report.type === 'failed') reject(report.held ? new FolderInUse(report.message, report.held) : new Error(report.message))
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
+    })
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      console.error('[kernel]', error)
+      // One that never began gives no `exit`; one that a message did not reach is followed by it.
+      if (child.pid !== undefined) return
+      if (kernel === child) kernel = null
+      reject(new Error(`后台服务无法启动（${error.code}）`))
     })
     child.once('exit', (code, signal) => {
       if (kernel === child) kernel = null
       const problem = `后台服务已退出（${code ?? signal}）`
       reject(new Error(problem))
-      // Without the kernel the window can do nothing; say so rather than leave it looking alive.
-      if (!quitting && child !== stopping && theWindow.window) {
-        showFailure('PiCreation 意外停止', `${problem}，上次保存之后输入的内容可能丢失。请重新打开应用。`)
-        app.quit()
-      }
+      if (listened.has(child) && !quitting && child !== stopping)
+        localKernel.ended(problem).catch((error: unknown) => console.error('[kernel] could not start the kernel again:', error))
     })
   })
 }
+
+/** Has kernel `child` make its last save and exit; resolves once it did. */
+const end = (child: ChildProcess) => endKernel(child, listened.has(child), (message) => console.error(`[kernel] ${message}`))
 
 /** Stops the kernel after its last save, as quitting does; resolves once it exited. */
 function stopKernel(): Promise<void> {
@@ -310,9 +323,7 @@ function stopKernel(): Promise<void> {
   stopping = child
   // A model site's window downloads through the kernel, which would no longer answer it.
   sites.close()
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-  if (child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)
-  return exited
+  return end(child)
 }
 
 /** Hides the windows while the kernel stops, as its last save can take a while and they would still send it edits. */
@@ -325,6 +336,8 @@ function hideWindows(): void {
  * stays black.
  */
 function cannotStart(error: unknown): void {
+  // Quitting ended the kernel, or the person was told why there is none already (`gaveUp`).
+  if (quitting) return
   showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
   app.quit()
 }
@@ -350,11 +363,37 @@ const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${t
 
 const localKernel = new LocalKernel({
   start: async () => {
-    // Where it listened before: the address anything outside the app was given this launch.
-    port = await startKernel(token, local.listening)
+    // Where it listened before: the address the window and anything outside the app was given this launch.
+    const before = local.listening
+    port = await startKernel(token, before)
     local = { ...local, listening: port }
+    // Quitting, the window is hidden and goes with this kernel.
+    if (quitting) return
+    await rejoin(port !== before, {
+      window: theWindow,
+      current: servers.list.current,
+      open: (server) => servers.open(server),
+      show: showWindow,
+    })
   },
   stop: stopKernel,
+  gaveUp: async (why) => {
+    const options: Electron.MessageBoxOptions = {
+      type: 'error',
+      title: 'PiCreation 意外停止',
+      message: '后台服务多次意外停止，可以重新打开。',
+      detail: `原因：${why}\n上次保存之后输入的内容可能丢失。\n日志在 ${logFolder()}`,
+      buttons: ['重新打开', '查看日志', '退出'],
+      defaultId: 0,
+      cancelId: 2,
+    }
+    let chosen: number
+    while ((chosen = await choice(options)) === 1) await openLogs()
+    if (chosen === 0) return
+    quitting = true
+    app.quit()
+  },
+  quitting: () => quitting,
   // A server reached over SSH is reached through this kernel's tunnel.
   onServer: () => theWindow.shown.page === 'server' && !servers.list.current?.ssh,
   // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
@@ -602,8 +641,33 @@ async function openWindow(to: ServerEntry | null, last?: () => Promise<unknown>)
     void localKernel.settle().catch((error: unknown) => console.error('[kernel] could not stop the kernel:', error))
     // A tunnel that closes for good, as for a changed host key, leaves a page that no longer answers: 本机 says why.
     const shown = at ?? to
-    servers.watch(shown, (error) => void mayLeave(beforeLeaving, '继续').then((go) => (go ? fallBack(shown, error) : undefined)))
+    servers.watch(shown, (error) => {
+      mayLeave(beforeLeaving, '继续')
+        .then((go) => (go ? fallBack(shown, error) : undefined))
+        .catch((failure: unknown) => console.error('[window] could not go back to 本机:', failure))
+    })
   }
+}
+
+/** How long a kernel whose connections broke has to be heard to end. */
+const EXIT_MS = 1000
+
+/** Opens the app's first window as `openWindow` does, also over a kernel that ends meanwhile (`openFirst`). */
+const openFirstWindow = (to: ServerEntry | null) =>
+  openFirst(
+    () => openWindow(to),
+    () =>
+      new Promise((resolve) => {
+        if (!kernel) return resolve()
+        kernel.once('exit', () => resolve())
+        setTimeout(resolve, EXIT_MS)
+      }),
+    localKernel,
+  )
+
+/** Moves the window as `openWindow` does, for what does not wait for it: a move that fails is logged. */
+function showWindow(to: ServerEntry | null): void {
+  openWindow(to).catch((error: unknown) => console.error('[window] could not move the window:', error))
 }
 
 /** A window for `to`, or for this machine's kernel with null, where `before` was. */
@@ -688,7 +752,7 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   // A link the page opens, such as NVIDIA's driver page or the page of an engine this machine runs, goes to the user's
   // browser; the app never opens a web window.
   opened.webContents.setWindowOpenHandler(({ url }) => {
-    if (opensExternally(url, !to)) void shell.openExternal(url)
+    if (opensExternally(url, !to)) openOutside(url, opened)
     return { action: 'deny' }
   })
   opened.webContents.on('will-navigate', (event) => {
@@ -718,8 +782,9 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
   } catch (error) {
     // A page the window moved on from while it loaded is no matter.
     if (!theWindow.is(opened)) return
-    if (!to) throw error
-    return fallBack(to, error)
+    if (to) return fallBack(to, error)
+    theWindow.notLoaded(opened)
+    throw error
   } finally {
     // Shown even when the page fails, so the app is never left running with no window.
     if (!opened.isDestroyed()) opened.show()
@@ -731,7 +796,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
+  if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) showWindow(servers.list.current ?? null)
 })
 
 /** Asks natively, on no window. */
@@ -750,7 +815,7 @@ app.on('second-instance', () => {
   const { window } = theWindow
   if (window?.isMinimized()) window.restore()
   if (window) window.focus()
-  else if (started && !quitting) void openWindow(servers.list.current ?? null)
+  else if (started && !quitting) showWindow(servers.list.current ?? null)
   else if (!quitting) void sayStarting()
 })
 
@@ -832,7 +897,7 @@ const quitQuestion = new QuitQuestion({
   quit: () => app.quit(),
   hasWindow: () => BrowserWindow.getAllWindows().length > 0,
   openWindow: () => {
-    if (started) void openWindow(servers.list.current ?? null)
+    if (started) showWindow(servers.list.current ?? null)
   },
   log: (message) => console.error(`[quit] ${message}`),
 })
@@ -849,14 +914,12 @@ app.on('before-quit', (event) => {
   // From now on a new start is not to come to this app's window, which is gone.
   app.releaseSingleInstanceLock()
   hideWindows()
-  kernel.once('exit', () => {
+  void end(kernel).then(() => {
     app.quit()
     // A page hidden right after a click may never say that it may close: Chromium waits a second for it, but without end
     // while a debugger is attached, such as Playwright's.
     setTimeout(() => BrowserWindow.getAllWindows().forEach((open) => open.destroy()), 1000)
   })
-  // A kernel that already lost its channel is on its way out by itself.
-  if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
 })
 
 /**
@@ -917,7 +980,11 @@ if (proxying) {
       servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
         open: (server, local) => rpc('sshTunnel', server, local),
         close: async (alias) => void (await rpc('sshTunnelClose', alias)),
-        check: async (alias) => void (await rpc('sshTunnelCheck', alias)),
+        check: async (alias) => {
+          // One being started again opens the tunnel again first (`rejoin`).
+          await localKernel.run()
+          await rpc('sshTunnelCheck', alias)
+        },
       })
       await servers.list.load()
       started = true
@@ -926,9 +993,9 @@ if (proxying) {
       if (current && (await asksToMove(beforeMove))) {
         // As before any move there: asked over 本机, where 取消 stays and the page shows the GPU.
         await servers.choose(null)
-        await openWindow(null)
+        await openFirstWindow(null)
         await choose(current.id)
-      } else await openWindow(current ?? null)
+      } else await openFirstWindow(current ?? null)
     })
     .catch(cannotStart)
 }

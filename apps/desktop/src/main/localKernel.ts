@@ -4,12 +4,14 @@
  * or an external agent paired to it, a device reaching it over remote access, a remote machine or a GPU of Google Colab
  * that would go on billing with no kernel to turn it off (what quitting asks about, `quitGuard.ts`), or work under way
  * that stopping would cut short: a run, an agent turn, a film job or a download. It starts again before the window comes
- * back to 本机.
+ * back to 本机. A kernel that ends by itself is started again under a window that stays, as often as `Restarts` allows.
  */
 import type { Work } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { Restarts } from '@picreation/kernel/shared/restarts'
+import type { Shown } from './senders'
 
 /** What could rely on the kernel besides the window: who reaches it, and the work under way on it. */
 export interface Reliance extends Work {
@@ -38,11 +40,60 @@ function reliedOn({ tokens, remote, machines, colab, unsaved, runs, turns, film,
   return paired || remote || machines.some(staysBilling) || gpus || working
 }
 
+/** What `rejoin` moves: the window, and the servers it can show. */
+interface Joined<Server extends { url: string; ssh?: unknown }> {
+  window: { window: unknown; shown: Shown; blank: boolean }
+  /** The server the window is on, if any. */
+  current: Server | undefined
+  /** Opens the tunnel to a server again and answers where it is reached now. */
+  open(server: Server): Promise<{ url: string }>
+  /** Loads the page of a server, or this machine's with null, in a new window. */
+  show(server: Server | null): void
+}
+
+/**
+ * Joins the window to the kernel started again, on another port than before if it `moved`. A page of this machine's
+ * finds it by itself on the same port, unless it was still loading as the kernel ended, and a server's page its server
+ * once the tunnel there is back on its own.
+ */
+export async function rejoin<Server extends { url: string; ssh?: unknown }>(
+  moved: boolean,
+  { window, current, open, show }: Joined<Server>,
+): Promise<void> {
+  if (!window.window) return
+  const { page, origin } = window.shown
+  if (page === 'local') {
+    if (moved || window.blank) show(null)
+  } else if (current?.ssh && current.url === origin) {
+    const at = await open(current).catch(() => null)
+    if (at?.url !== origin) show(current)
+  }
+}
+
+/**
+ * Opens the app's first window with `open`, and once more when its page does not load, as the kernel may have ended
+ * meanwhile: then it is started again (`ended`). Its connections break a moment before its exit is heard, which `gone`
+ * waits for.
+ */
+export async function openFirst(open: () => Promise<void>, gone: () => Promise<void>, kernel: LocalKernel): Promise<void> {
+  try {
+    await open()
+  } catch {
+    await gone()
+    await kernel.run()
+    await open()
+  }
+}
+
 export interface KernelDeps {
   /** Starts the kernel; resolves once it listens. */
   start(): Promise<void>
   /** Stops the kernel after its last save; resolves once it exited. */
   stop(): Promise<void>
+  /** Says that the kernel ended too often, last for `why`, and waits until the person has it started again or quits. */
+  gaveUp(why: string): Promise<void>
+  /** Whether the app is quitting, which starts no kernel. */
+  quitting(): boolean
   /** Whether the window shows a server now that it reaches without the kernel. */
   onServer(): boolean
   reliance(): Promise<Reliance>
@@ -53,6 +104,7 @@ export interface KernelDeps {
 export class LocalKernel {
   readonly #d: KernelDeps
   #running = true
+  #restarts = new Restarts()
   #steps: Promise<void> = Promise.resolve()
 
   /** For the kernel started with the app. */
@@ -67,10 +119,36 @@ export class LocalKernel {
   /** Starts the kernel unless it runs: the window is about to show it. */
   run(): Promise<void> {
     return this.#step(async () => {
-      if (this.#running) return
-      await this.#d.start()
-      this.#running = true
+      if (!this.#running) await this.#start()
     })
+  }
+
+  /** Starts the kernel again, which ended by itself for `why`: the window waits for it, and so may what relies on it. */
+  ended(why: string): Promise<void> {
+    return this.#step(async () => {
+      // Stopped meanwhile, it was no longer needed.
+      if (!this.#running) return
+      this.#running = false
+      await this.#start(why)
+    })
+  }
+
+  /** Starts the kernel, after it ended for `why` if given, until it runs or the app quits, which fails. */
+  async #start(why = ''): Promise<void> {
+    while (!this.#running) {
+      if (why && !this.#d.quitting() && !this.#restarts.again(Date.now())) {
+        await this.#d.gaveUp(why)
+        this.#restarts = new Restarts()
+      }
+      if (this.#d.quitting()) throw new Error(why || 'the app is quitting')
+      if (why) this.#d.log(`starting the kernel again: ${why}`)
+      try {
+        await this.#d.start()
+        this.#running = true
+      } catch (error) {
+        why = error instanceof Error ? error.message : String(error)
+      }
+    }
   }
 
   /** Stops the kernel whatever relies on it: the app is about to restart into an update. */

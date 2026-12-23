@@ -53,8 +53,21 @@ export interface BillingDeps {
 export interface Session {
   startedAt: number
   runSeconds: number
-  /** The standing seconds charged so far. */
+  /** The standing seconds charged so far, those still owed included. */
   charged: number
+}
+
+/** Standing time that could not be charged, as with the disk full: at the rate of then, to the project of then. */
+export interface Owed {
+  project?: string | undefined
+  cost: Cost
+}
+
+/** `owed` and `more`, which is one charge with what its project owes already. */
+function owing(owed: readonly Owed[], more: Owed): readonly Owed[] {
+  const same = owed.find((o) => o.project === more.project && o.cost.currency === more.cost.currency)
+  if (!same) return [...owed, more]
+  return owed.map((o) => (o === same ? { ...o, cost: { ...o.cost, amount: o.cost.amount + more.cost.amount } } : o))
 }
 
 export class MachineBilling {
@@ -65,12 +78,15 @@ export class MachineBilling {
   #busySince: number | null = null
   /** The project that last ran something on the machine, which its standing time is charged to. */
   #project: string | undefined
+  /** Charged with the next, whatever session is open by then. */
+  #owed: readonly Owed[]
   /** The charge under way, which the next one waits for, so no standing second is charged twice. */
   #charging: Promise<void> = Promise.resolve()
 
-  constructor(deps: BillingDeps, project?: string, session?: Session) {
+  constructor(deps: BillingDeps, project?: string, session?: Session, owed: readonly Owed[] = []) {
     this.#d = deps
     this.#project = project
+    this.#owed = owed
     if (session) this.#session = { startedAt: session.startedAt, runSeconds: session.runSeconds, charged: session.charged }
   }
 
@@ -81,6 +97,11 @@ export class MachineBilling {
 
   get project(): string | undefined {
     return this.#project
+  }
+
+  /** What could not be charged, less what is being charged now, which a kernel that ends meanwhile loses rather than charge twice. */
+  get owed(): readonly Owed[] {
+    return this.#owed
   }
 
   /** Begins a session, unless one lasts: a connection that came back inside its grace window keeps its session. */
@@ -139,29 +160,33 @@ export class MachineBilling {
 
   /** Charges the standing time not yet charged; what cannot be charged now is tried again next time. */
   settle(): Promise<void> {
-    return this.#session ? this.#settle(this.#session, this.#d.upTo()) : this.#charging
+    return this.#settle(this.#session, this.#d.upTo())
   }
 
-  /** Charges the standing time of `session` not yet charged, up to `at`, once the charge before is done. */
-  #settle(session: Session, at: number): Promise<void> {
+  /** Charges the standing time of `session` not yet charged, up to `at`, and what is owed, once the charge before is done. */
+  #settle(session: Session | null, at: number): Promise<void> {
+    const { name, rate } = this.#d.machine()
+    let due = this.#owed
+    this.#owed = []
+    const fresh = session && rate ? this.#standing(session, at) - session.charged : 0
+    if (session && rate && fresh > 0) {
+      session.charged += fresh
+      due = owing(due, { project: this.#project, cost: costOf(rate, fresh) })
+    }
     this.#charging = this.#charging.then(async () => {
-      const { name, rate } = this.#d.machine()
-      if (!rate) return
-      const seconds = this.#standing(session, at) - session.charged
-      if (seconds <= 0) return
-      const cost = [costOf(rate, seconds)]
-      try {
-        // Spent already, so there is nothing to weigh: the person was asked before connecting, at the idle time's worth.
-        await this.#d.charge(this.#project, {
-          kind: 'spend',
-          title: `${name} 空闲和准备`,
-          estimate: async () => [],
-          spend: async () => cost,
-        })
-        session.charged += seconds
-      } catch (error) {
-        this.#d.log(`could not charge the standing time of ${name}: ${error instanceof Error ? error.message : String(error)}`)
-      }
+      for (const one of due)
+        try {
+          // Spent already, so there is nothing to weigh: the person was asked before connecting, at the idle time's worth.
+          await this.#d.charge(one.project, {
+            kind: 'spend',
+            title: `${name} 空闲和准备`,
+            estimate: async () => [],
+            spend: async () => [one.cost],
+          })
+        } catch (error) {
+          this.#owed = owing(this.#owed, one)
+          this.#d.log(`could not charge the standing time of ${name}: ${error instanceof Error ? error.message : String(error)}`)
+        }
     })
     return this.#charging
   }

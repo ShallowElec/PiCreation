@@ -59,7 +59,7 @@ async function quit(
   }: {
     load?: ServerLoad | Error
     confirmed?: boolean
-    unsaved?: string | null
+    unsaved?: string | null | Error
     exporting?: string | null | Error
     gpu?: QuitAnswer
     held?: ColabHeld
@@ -75,7 +75,10 @@ async function quit(
   const freed: string[] = []
   const failed: string[] = []
   const quits = await may({
-    unsaved: async () => unsaved,
+    unsaved: async () => {
+      if (unsaved instanceof Error) throw unsaved
+      return unsaved
+    },
     exporting: async () => {
       if (exporting instanceof Error) throw exporting
       return exporting
@@ -147,6 +150,11 @@ it.each([
   })
   const said = '项目：磁盘空间不足，腾出空间后重试'
   expect({ quits, confirms, asked: asked.length }).toEqual({ quits: confirmed, confirms: [said], asked: others })
+})
+
+it('asks nothing about the project of a kernel that is being started again, which cannot say', async () => {
+  const gone = new Error('connect ECONNREFUSED 127.0.0.1:47620')
+  expect(await quit(gone, 'cancel', undefined, { unsaved: gone, exporting: gone })).toMatchObject({ quits: true, confirms: [], asked: [] })
 })
 
 it('asks once about every machine that would go on billing, naming them', async () => {
