@@ -1,6 +1,8 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { Versions, compareCuts } from './Versions'
 import type { Episode } from '@picreation/kernel/shared/film'
 import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
@@ -82,6 +84,7 @@ const seen = (cut: StoredCut) => followCut({ nodes: {}, edges: {} }, episode, cu
 
 const render = (over: Partial<ComponentProps<typeof Versions>> = {}) => {
   const props = {
+    store: new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' }),
     episode,
     seen,
     frame: 12,
@@ -159,6 +162,14 @@ it('swaps A and B when switching cuts and keeps an unsaved name with its origina
   expect(page.valueOf('版本名称')).toBe('初剪未提交名称')
 })
 
+it('leaves the language someone else gave a version since as it is when only its name was changed', async () => {
+  const { props, page } = render()
+  await page.type('版本名称', '定剪')
+  page.show(<Versions {...props} episode={{ ...episode, cuts: [storedCut({ ...base, language: '国语' }), episode.cuts[1]!] }} />)
+  await page.click('保存名称')
+  expect(vi.mocked(props.onChange).mock.lastCall![0].cuts[0]).toMatchObject({ name: '定剪', language: '国语' })
+})
+
 it('uses the former A as B after switching to a third version and disables B without another version', async () => {
   const third = storedCut({ ...base, id: 'cut-c', name: '定剪' })
   const three = { ...episode, cuts: [...episode.cuts, third] }
@@ -199,7 +210,7 @@ it('adds timecoded reviews to the active version and keeps other versions filter
   expect(page.text()).not.toContain('另一版')
   await page.type('审阅意见', '海浪压住台词')
   await page.type('指派', '声音')
-  await page.click('请求修改')
+  await page.click('在 00:00:00:12 请求修改')
   expect(props.onChange).toHaveBeenCalledWith(
     expect.objectContaining({
       reviews: expect.arrayContaining([
@@ -207,6 +218,19 @@ it('adds timecoded reviews to the active version and keeps other versions filter
       ]),
     }),
   )
+})
+
+it.each<[string, string[], number]>([
+  ['stays where its words were begun, wherever the playhead goes', [], 0.5],
+  ['goes to the playhead on 改到', ['改到 00:00:02:00'], 2],
+])('a comment %s', async (_, presses, time) => {
+  const { props, page } = render()
+  await page.type('审阅意见', '海浪')
+  page.show(<Versions {...props} frame={48} />)
+  await page.type('审阅意见', '海浪压住台词')
+  for (const button of presses) await page.click(button)
+  await page.click(page.said().find((name) => name.endsWith('请求修改'))!)
+  expect(vi.mocked(props.onChange).mock.lastCall![0].reviews.at(-1)).toMatchObject({ text: '海浪压住台词', time })
 })
 
 it('shows every review in the version and frame rate that created it, then delegates another cut to the editor', async () => {

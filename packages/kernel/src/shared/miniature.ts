@@ -1,48 +1,27 @@
 /**
- * What stands for a project outside it: its miniature, as its island in the library shows it, and what its card on the
- * project page says of its film. The kernel makes them from a saved project.json and the page from the open project's
- * live document, so the open project shows exactly what its pages do.
+ * What a project's card on the project page says of it: how much its canvas holds, and its film. The kernel makes it from
+ * a saved project.json and the page from the open project's live document, so the open project shows exactly what its
+ * pages do.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import { LAYOUT_LIMIT, type ProjectSummary } from './api'
+import type { ProjectSummary } from './api'
 import { activeCut, filmId, readFilm, type Episode } from './film'
 import { followCut } from './followCut'
-import { IMAGE, isPictureAsset, isVideo, nodeRect, NOTHING_OFFERED, readImage, shownResult, stillOf } from './image'
+import { IMAGE, isPictureAsset, isVideo, NOTHING_OFFERED, readImage, shownResult, stillOf } from './image'
 import { shotShows } from './shots'
 import { pictureLength, type FilmSource } from './timeline'
-
-const NOWHERE = { x: 0, y: 0, w: 0, h: 0 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isPicture = (n: unknown): n is NodeRecord => isObject(n) && n['type'] === IMAGE
 
-/**
- * How many pictures `nodes` hold and how many of them are videos, the box around them, and the largest of them, the
- * newest first among equals.
- */
-export function miniatureOf(nodes: readonly unknown[]): Pick<ProjectSummary, 'pictures' | 'videos' | 'bounds' | 'layout'> {
+/** How many pictures `nodes` hold, and how many of them are videos. */
+export function picturesIn(nodes: readonly unknown[]): Pick<ProjectSummary, 'pictures' | 'videos'> {
   const images = nodes.filter(isPicture)
-  // Nodes keep the order they were added in, so a later one is a newer one.
-  const boxes = images.flatMap((node, order) => {
-    const p = readImage(node)
-    if (!p) return []
-    const shown = shownResult(p)
-    return [{ ...nodeRect(node, p), thumb: (shown && stillOf(shown)) ?? null, order }]
-  })
-  const x = Math.min(...boxes.map((b) => b.x))
-  const y = Math.min(...boxes.map((b) => b.y))
-  const bounds = boxes.length
-    ? { x, y, w: Math.max(...boxes.map((b) => b.x + b.w)) - x, h: Math.max(...boxes.map((b) => b.y + b.h)) - y }
-    : NOWHERE
-  const layout = boxes
-    .sort((a, b) => b.w * b.h - a.w * a.h || b.order - a.order)
-    .slice(0, LAYOUT_LIMIT)
-    .map(({ x, y, w, h, thumb }) => ({ x, y, w, h, thumb }))
   const videos = images.filter((node) => {
     const p = readImage(node)
     return p !== null && isVideo(p)
   }).length
-  return { pictures: images.length, videos, bounds, layout }
+  return { pictures: images.length, videos }
 }
 
 /** How much of a script stands in for a picture, in characters: about what the largest cover has room for. */

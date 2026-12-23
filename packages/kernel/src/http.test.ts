@@ -495,7 +495,7 @@ describe('the HTTP layer', () => {
     )
     const { body } = await call('listProjects')
     const listed = (body as ProjectSummary[]).find((p) => p.dir === other)
-    expect(listed?.layout[0]?.thumb).toBe(id)
+    expect(listed?.cover).toBe(id)
     const thumb = (key: string, asset: string) => fetch(`${base}/library/${key}/thumbs/256/${asset}`, { headers: auth })
     const served = await thumb(listed!.key, id)
     expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/webp'])

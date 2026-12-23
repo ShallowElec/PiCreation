@@ -4,6 +4,7 @@ import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { goTo } from '../pages'
 import { Store } from '../store'
 import { newShot, useStory, type StoryDraft } from './draft'
 
@@ -92,6 +93,22 @@ it('waits for edits typed during a save before leaving, even when navigation flu
   expect(writes.mock.calls.map(([request]) => request.baseRev)).toEqual([0, 1])
   expect(read().plan.script).toBe('潮声渐远。')
   expect(read().status).toBe('saved')
+})
+
+it.each([
+  ['leaves the page once what was typed is saved, what was typed meanwhile too', true, 'edit', '潮声渐远。'],
+  ['stays on the page while what was typed cannot be saved', false, 'script', undefined],
+])('%s', async (_, online, workspace, stored) => {
+  const { store, broadcast, read } = open()
+  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(planOf(args)))
+  store.set({ workspace: 'script', online })
+  await act(async () => {
+    read().change({ ...read().plan, script: '潮声' })
+    const going = goTo(store, { workspace: 'edit' })
+    read().change((plan) => ({ ...plan, script: '潮声渐远。' }))
+    await going
+  })
+  expect([store.state.workspace, store.state.doc.nodes[STORY]?.params['script']]).toEqual([workspace, stored])
 })
 
 it('keeps the local draft on conflict until the author explicitly loads the project copy', async () => {

@@ -19,7 +19,7 @@ export interface SharingOptions {
   kernels: Kernels
   /** Names the people who may open `project` to its kernel's client of the worker (`GatewayWorker.nameAccounts`). */
   workerAccounts(project: ProjectEntry): Promise<void>
-  /** Tells the person `account` of a project newly shared with them, which otherwise only turns up in their 所有项目. */
+  /** Tells the person `account` of a project newly shared with them, which otherwise only turns up on their project page. */
   shared(account: string, project: ProjectShared): void
   log(line: string): void
 }
