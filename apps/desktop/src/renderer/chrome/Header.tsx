@@ -23,7 +23,7 @@ import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { isTyping } from '../keys'
 import { matchKey } from '../keymap'
-import { covered } from '../modal'
+import { held } from '../modal'
 import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { useKeymap, useKeyOf, useWhenContext } from '../registry'
@@ -52,9 +52,20 @@ const PAGES: readonly [Workspace, string][] = [
 export function Header({ store }: { store: Store }) {
   const editor = useFilm(store)
   const page = useStore(store, (s) => s.workspace)
+  /** The page last pressed, which waits for this one to be saved. */
+  const [going, setGoing] = useState<Workspace>()
+  const turnTo = async (id: Workspace) => {
+    setGoing(id)
+    try {
+      await goTo(store, { workspace: id })
+    } finally {
+      setGoing((now) => (now === id ? undefined : now))
+    }
+  }
   return (
     <>
       <header className="frame-header">
+        <h1 className="sr-only">{PAGES.find(([id]) => id === page)?.[1]}</h1>
         <ProjectSide store={store} editor={editor} />
         <nav className="header-pages" aria-label="视图">
           {PAGES.map(([id, label]) => (
@@ -62,7 +73,8 @@ export function Header({ store }: { store: Store }) {
               key={id}
               type="button"
               aria-current={page === id ? 'page' : undefined}
-              onClick={() => page !== id && void goTo(store, { workspace: id })}
+              aria-busy={going === id || undefined}
+              onClick={() => page !== id && void turnTo(id)}
             >
               {label}
             </button>
@@ -296,7 +308,7 @@ function History({ store }: { store: Store }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const { place, exportDialog } = store.state
-      if (e.defaultPrevented || place.place !== 'canvas' || exportDialog || covered() || isTyping(e.target)) return
+      if (e.defaultPrevented || place.place !== 'canvas' || exportDialog || held() || isTyping(e.target)) return
       const binding = matchKey(e, context, keymap)
       if (binding?.plugin !== APP) return
       if (binding.command === 'undo') void step(act.undo)

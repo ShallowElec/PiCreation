@@ -48,6 +48,17 @@ button:disabled {
   opacity: 0.4;
 }
 
+/* Only read out: what the eye sees from the rest of the page. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The app's links look the same whether they are buttons or anchors: an anchor's underline would set it apart. Where a
    part underlines its links, it does so on hover. */
 a.link {

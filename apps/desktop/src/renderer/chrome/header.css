@@ -40,6 +40,17 @@
   color: var(--sr-t1);
 }
 
+/* Pressed while this page is still being saved: it is lit as the one to come, and breathes once that takes a while. */
+.header-pages [aria-busy] {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+  animation: mark-breathe 1.8s ease-in-out 0.3s infinite;
+}
+
+:root[data-motion='off'] .header-pages [aria-busy] {
+  animation: none;
+}
+
 /* ---- the project: with too little room its longer words shorten, the reason a save failed first, its name last ---- */
 
 .header-left {

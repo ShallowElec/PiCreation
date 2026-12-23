@@ -12,14 +12,6 @@
   user-select: text;
 }
 
-.story-workspace .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
-
 .story-workspace .mono {
   font-variant-numeric: tabular-nums;
 }
@@ -636,7 +628,7 @@
   flex-wrap: wrap;
 }
 
-.board-heading h1 {
+.board-heading h2 {
   margin: 0;
   font-size: clamp(20px, 1.5vw, 25px);
   font-weight: 600;

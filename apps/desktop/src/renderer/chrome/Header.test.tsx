@@ -8,6 +8,7 @@ import * as act from '../actions'
 import * as commands from '../actions/commands'
 import { mount } from '../fakeDom'
 import { gateway } from '../gateway'
+import { holdModal } from '../modal'
 import { Store, type Workspace } from '../store'
 import { register } from '../unsaved'
 import { DeliveryHost } from './ExportCard'
@@ -124,6 +125,30 @@ it.each(['canvas', 'script', 'board', 'edit'] as const)('names the pages the sam
   expect(shown.tagged('button').filter((b) => b['aria-current'] === 'page')).toHaveLength(1)
 })
 
+it.each([
+  ['canvas', '画布'],
+  ['script', '剧本'],
+  ['board', '分镜'],
+  ['edit', '剪辑'],
+] as const)('%s has its name as its first heading', (at, name) => {
+  expect(mount(<Header store={page({ at })} />).headings()).toEqual([name])
+})
+
+it('shows the page pressed as the one to come until this one is saved', async () => {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const release = register({ name: '剧本', save: () => promise })
+  const shown = mount(<Header store={page({ at: 'script' })} />)
+  const look = () => ['aria-current', 'aria-busy'].map((state) => shown.said().filter((_, i) => shown.tagged('button')[i]?.[state]))
+  await shown.click('剪辑')
+  const during = look()
+  await shown.settle(() => resolve(true))
+  release()
+  expect([during, look()]).toEqual([
+    [['剧本'], ['剪辑']],
+    [['剪辑'], []],
+  ])
+})
+
 it('goes to the page pressed', async () => {
   const store = page()
   const shown = mount(<Header store={store} />)
@@ -200,7 +225,8 @@ it('shares the owner’s project on a server in place, adding people only to loo
   await shown.click('海边灯塔')
   await shown.click('共享给成员')
   await shown.click('共享给 小刚')
-  expect([store.state.place, shown.headings()[0], share.mock.calls]).toEqual([{ place: 'canvas' }, '共享「海边灯塔」', [['', 'c', 'view']]])
+  // Under the page's own.
+  expect([store.state.place, shown.headings()[1], share.mock.calls]).toEqual([{ place: 'canvas' }, '共享「海边灯塔」', [['', 'c', 'view']]])
 })
 
 it('names the server and the person’s part on it beside the project, in a window on a server', () => {
@@ -261,6 +287,17 @@ it.each([
   await shown.settle()
   release()
   expect(steps).toEqual(['saved', 'undone'])
+})
+
+it('leaves its keys to a menu or a drawer open over the page', async () => {
+  const undo = vi.spyOn(act, 'undo').mockResolvedValue(undefined)
+  const shown = mount(<Header store={page({ at: 'board', history: { undo: '修改镜头' } })} />)
+  const close = holdModal('menu', { covers: false })
+  await shown.settle(() => press('z'))
+  const under = undo.mock.calls.length
+  close()
+  await shown.settle(() => press('z'))
+  expect([under, undo.mock.calls.length]).toEqual([0, 1])
 })
 
 it('undoes nothing while what is being written cannot be saved', async () => {

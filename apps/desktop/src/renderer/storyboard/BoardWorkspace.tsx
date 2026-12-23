@@ -250,16 +250,14 @@ export function BoardWorkspace({
       ? canMergeShots(shot, next, Boolean(linked(shot.id)), Boolean(linked(next.id)))
       : { ok: false as const, reason: '没有下一镜可合并' }
     return (
-      <div className="shot-menu-wrap">
+      // What is picked in the menu says what is selected then, not the row it stands in.
+      <div className="shot-menu-wrap" onClick={(event) => event.stopPropagation()}>
         <button
           type="button"
           className="icon-button small"
           aria-label={`镜头 ${num} 更多操作`}
           aria-expanded={isMenuOpen}
-          onClick={(event) => {
-            event.stopPropagation()
-            setMenuShotId(isMenuOpen ? null : shot.id)
-          }}
+          onClick={() => setMenuShotId(isMenuOpen ? null : shot.id)}
         >
           <icon.More />
         </button>
@@ -844,7 +842,7 @@ export function BoardWorkspace({
         <section className="board-shell">
           <header className="board-top">
             <div className="board-heading">
-              <h1>{plan.title.trim() ? `${plan.title.trim()} · 分镜` : '分镜'}</h1>
+              <h2>{plan.title.trim() ? `${plan.title.trim()} · 分镜` : '分镜'}</h2>
               <div className="board-summary">
                 <Chip>{plan.shots.length} 镜</Chip>
                 {knownSeconds > 0 && (

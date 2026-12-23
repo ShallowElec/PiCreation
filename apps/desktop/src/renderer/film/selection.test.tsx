@@ -168,6 +168,15 @@ it.each<[string, string[], string[][]]>([
   expect(selected).toEqual(seen)
 })
 
+it('a shot deleted from its menu leaves another that is selected as it is', async () => {
+  const store = filmStore()
+  store.set({ workspace: 'board', focusShot: 's1' })
+  const shown = mount(<Page store={store} />)
+  await shown.click('镜头 3 更多操作')
+  await shown.click('删除镜头')
+  expect([shown.text().includes('删除镜头 3？'), pages.board.selected(shown, store)]).toEqual([true, ['s1']])
+})
+
 it('× closes the details of a shot on 分镜, which stays selected, and the head opens them again', async () => {
   const store = filmStore()
   store.set({ workspace: 'board', focusShot: 's2' })
