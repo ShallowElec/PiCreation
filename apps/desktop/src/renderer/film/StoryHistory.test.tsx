@@ -71,6 +71,21 @@ it('saves a named script snapshot including its shots', async () => {
   expect(next.episodes[0]?.history).toEqual([expect.objectContaining({ name: '录音版', story })])
 })
 
+it.each([
+  ['stays held where it is as somebody set it', '4s', { duration: '4s', held: true }],
+  ['is the agent’s where that changed it', '6s', { duration: '6s' }],
+])('the length of a shot an agent sent back %s', async (_, duration, length) => {
+  const live = { ...story.shots[0]!, duration: '4s', held: true as const }
+  const proposed = { ...suggestion, shots: [{ ...suggestion.shots[0]!, id: 'live', duration }] }
+  const { onChange, page } = render({
+    story: { ...story, shots: [live] },
+    film: replaceEpisode(empty, { ...empty.episodes[0]!, suggestions: [proposed] }),
+  })
+  await page.click('追加 1 镜')
+  const [accepted] = onChange.mock.calls[0]![0].episodes[0]!.story.shots.slice(-1)
+  expect({ duration: accepted?.duration, ...(accepted?.held && { held: true }) }).toEqual(length)
+})
+
 it('opens a saved script beside the current draft before restoring it through confirmation', async () => {
   const saved = { ...story, script: '旧稿里的父亲录音。', shots: [] }
   const versioned = film()

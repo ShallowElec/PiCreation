@@ -257,10 +257,13 @@ describe('story MCP tools', () => {
     expect(JSON.parse(text).shots).toEqual([expect.objectContaining({ length_s: 4.5 })])
   })
 
-  it('refuses a proposal that would have a shot stay as long as the agent says', async () => {
-    const [shot] = proposal().shots
-    expect((await call('suggest_storyboard', { ...proposal(), shots: [{ ...shot, duration: '4s', held: true }] })).isError).toBe(true)
-    expect((await call('suggest_storyboard', { ...proposal(), shots: [{ ...shot, duration: '4s' }] })).isError).toBeUndefined()
+  it('takes the shots it has read back as they are, holding none to a length the agent says', async () => {
+    saveStory({ ...live, shots: [{ ...live.shots[0]!, duration: '4s', held: true }] })
+    const { text } = await call('read_story', { episodeId: 'episode-1', scene: live.title, anchor: range }, 'read')
+    const { shots } = JSON.parse(text)
+    expect(shots).toEqual([expect.objectContaining({ duration: '4s', held: true, length_s: 4 })])
+    expect((await call('suggest_storyboard', { ...proposal(), shots })).isError).toBeUndefined()
+    expect(first().suggestions?.[0]?.shots).toEqual([{ ...live.shots[0], imageIds: [], duration: '4s' }])
   })
 
   it('offers the story tools only through MCP, with an explicit episode, scene and source range for source text', () => {

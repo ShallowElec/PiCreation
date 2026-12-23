@@ -30,14 +30,21 @@ export const storySchema = z.strictObject({
   shots: z.array(shotSchema).refine(distinct, '镜头 ID 重复'),
 })
 
-/** Shots as an agent proposes them. Its lengths are guesses, which nobody holds a shot to. */
+/**
+ * Shots as an agent proposes them. Its lengths are guesses, which nobody holds a shot to; what `read_story` says of the
+ * shots it has read beside what they hold may come back with them.
+ */
 export const proposedShots = z
   .array(
-    shotSchema.omit({ held: true }).extend({
-      duration: z
-        .string()
-        .describe('What the shot lasts at least, such as 4s: its lines may make it longer. Empty when they alone decide.'),
-    }),
+    shotSchema
+      .extend({
+        duration: z
+          .string()
+          .describe('What the shot lasts at least, such as 4s: its lines may make it longer. Empty when they alone decide.'),
+        held: z.literal(true).optional().describe('As read; ignored. A shot whose duration is left as it is stays held.'),
+        length_s: z.number().optional().describe('As read; ignored.'),
+      })
+      .transform(({ held: _held, length_s: _length, ...shot }): StoryShot => shot),
   )
   .refine(distinct, '镜头 ID 重复')
 
