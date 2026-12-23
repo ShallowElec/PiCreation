@@ -8,7 +8,8 @@ import { z } from 'zod'
 import { isFilmType, type FilmType } from './nodeTypes'
 import { storySchema, type StoryDraft } from './story'
 import { suggestionSchema, type StorySuggestion } from './storySuggestions'
-import { cutRecordSchema, emptyCut, settled, sourceSchema, type Cut, type CutRecord } from './timeline'
+import { cutRecordSchema, emptyCut, laidOut, settled, sourceSchema, tied } from './timeline'
+import type { Cut, CutRecord, DrawnSound, PlayedClip, SoundClip } from './timeline'
 
 const id = z.string().min(1).max(256)
 const title = z.string().trim().min(1).max(128)
@@ -241,8 +242,8 @@ function cutOf(id: string, cut: Omit<CutRecord, 'created'>): Cut {
 }
 
 /**
- * What a write made of a cut, with every start that nobody moved since written as in the last of `versions` (`Restate`). A
- * start goes by the clip under it, so an edit of the picture can write it anew though it reads the same frame.
+ * What a write made of a cut, with every start that nobody moved since written as in the last of `versions` (`Restate`). An
+ * edit of the picture writes anew what stands on it, and one of a sound the captions there.
  */
 export const restateStarts: Restate<NodeRecord> = ([before, after], versions) => {
   const starts = versions.map(startsOf)
@@ -251,11 +252,11 @@ export const restateStarts: Restate<NodeRecord> = ([before, after], versions) =>
     const same = new Set<unknown>(itemsOf(other))
     const anew = <T extends CutRecord['sounds' | 'captions'][number]>(item: T): T => {
       if (same.has(item)) return item
-      let start: CutPlace = item.start
+      let start: SoundClip['start'] = item.start
       for (const [i, version] of starts.entries()) {
         if (equal(start, starts.at(-1)!.get(item.id)?.place)) break
         const [was, now] = [starts[i - 1]?.get(item.id), version.get(item.id)]
-        if (was && now && was.frame === now.frame && equal(start, was.place)) start = now.place
+        if (was && now && equal(start, was.place) && stayed(was, now)) start = now.place
       }
       return start === item.start ? item : { ...item, start }
     }
@@ -266,14 +267,47 @@ export const restateStarts: Restate<NodeRecord> = ([before, after], versions) =>
 }
 
 const itemsOf = ({ params }: NodeRecord) => [...(params as CutRecord).sounds, ...(params as CutRecord).captions]
-const placed = new WeakMap<NodeRecord, ReadonlyMap<string, { place: CutPlace; frame: number }>>()
 
-/** Every start in the record of a cut, as it is written and as the frame it reads. */
+/** A start as it is written, the frame of the cut it reads, and the clip or the sound it stands on. */
+interface Standing {
+  place: SoundClip['start']
+  frame: number
+  on: PlayedClip | DrawnSound | undefined
+  clips: ReadonlyMap<string, PlayedClip>
+}
+
+/** Whether nobody moved what stood at `was` and stands at `now`: it reads the same frame, or is still on the same picture. */
+function stayed(was: Standing, now: Standing): boolean {
+  const [from, to] = [tied(was.place)?.[0], tied(now.place)?.[0]]
+  // Someone has linked the sound, let go of it or linked it to another clip. A clip that is split takes it to a new one.
+  if (from !== to && (!from || !to || (was.clips.has(to) && now.clips.has(from)))) return false
+  if (was.frame === now.frame) return true
+  const [a, b] = [was.on, now.on]
+  // While its clip stays as it was, another place on it is another picture.
+  if (!a || a.id !== b?.id || (a.inFrame === b.inFrame && a.frames === b.frames && a.speed === b.speed)) return false
+  // In-points are whole frames of the file, and places whole frames of the cut.
+  const off = Math.abs(pictureAt(b, now.frame) - pictureAt(a, was.frame))
+  return off < 1 || off <= b.speed / 2
+}
+
+/** The frame of its file that `item` shows or plays at a frame of the cut. A still has none, and counts back from its end. */
+const pictureAt = (item: PlayedClip | DrawnSound, frame: number) =>
+  item.source && item.source.kind !== 'image'
+    ? item.inFrame + (frame - item.start) * item.speed
+    : (frame - item.start - item.frames) * item.speed
+
+const placed = new WeakMap<NodeRecord, ReadonlyMap<string, Standing>>()
+
+/** Every start in the record of a cut that says where something is played or left out. */
 function startsOf(node: NodeRecord) {
   const known = placed.get(node)
   if (known) return known
-  const clips = new Map(planClipRanges(node.params as CutRecord).map((clip) => [clip.id, clip.start]))
-  const starts = new Map(itemsOf(node).map(({ id, start }) => [id, { place: start, frame: frameAt(start, clips) }]))
+  const { clips, sounds, captions } = laidOut(node.params as CutRecord)
+  const standing = ({ item: { start: place }, start: frame }: { item: { start: SoundClip['start'] }; start: number }): Standing => {
+    const id = typeof place === 'number' ? '' : place[0]
+    return { place, frame, on: clips.get(id) ?? sounds.get(id)?.drawn, clips }
+  }
+  const starts = new Map([...sounds, ...captions].map(([id, laid]) => [id, standing(laid)]))
   placed.set(node, starts)
   return starts
 }

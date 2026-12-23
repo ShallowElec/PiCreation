@@ -238,7 +238,7 @@ export const detached = (cut: Pick<Cut, 'sounds'>) =>
  * Every item of `cut` by its id, with where it begins. The one place where starts, files and in-points are worked out. A sound
  * or a caption of which nothing is left is not among them: the picture it belongs to has been cut away, and brings it back.
  */
-export function laidOut(cut: Cut) {
+export function laidOut(cut: Pick<Cut, 'fps' | 'clips' | 'sounds' | 'captions'>) {
   const clips = new Map<string, PlayedClip>()
   const sounds = new Map<string, Laid<SoundClip, PlayedSound, DrawnSound>>()
   const captions = new Map<string, Laid<Caption, PlayedCaption>>()

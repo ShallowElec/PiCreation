@@ -388,38 +388,87 @@ describe('taking back an edit of a film others work in', () => {
     ['a caption one moved', { type: 'moveCaption', caption: 't1', start: 60 }],
     ['a sound one added', { type: 'addSound', sound: { ...sound, start: 60 } }],
   ]
-  const [split, trim]: EditAction[] = [
+  const [split, trim, trimStart]: EditAction[] = [
     { type: 'split', clip: 'c2', at: 6, nextId: 'c4' },
     { type: 'rippleTrim', clip: 'c1', frames: 40 },
+    { type: 'trimStart', clip: 'c2', frames: 41 },
   ]
   const theirs: [string, EditAction[]][] = [
     ['split the clip under it', [split!]],
     ['put another clip under it', [{ type: 'moveClip', clip: 'c3', to: 1 }]],
     ['rolled the cut past it', [{ type: 'roll', left: 'c1', frames: 24 }]],
     ['trimmed the clip before it and split its own', [trim!, split!]],
+    ['trimmed the beginning of its clip', [trimStart!]],
+    [
+      'slowed its clip down and trimmed the beginning of that',
+      [
+        { type: 'setSpeed', clip: 'c2', speed: 0.7 },
+        { type: 'trimStart', clip: 'c2', frames: 60 },
+      ],
+    ],
   ]
-  it.each(mine.flatMap(([what, own]) => theirs.map(([how, since]) => [what, how, own, since] as const)))(
-    'takes back %s after someone has %s, and leaves only their edit',
-    async (_what, _how, own, since) => {
-      const [{ edit, film, undo, redo }, alone] = [setup(), setup()]
-      const start = inCut(() => ({ clips: ['c1', 'c2', 'c3'].map((id) => ({ ...clip(id), frames: 48 })), captions: [caption] }))
-      for (const page of [edit, alone.edit]) {
-        page('c', start)
-        page('a', named)
-      }
-      const before = film()
-      edit('a', act(own))
-      for (const action of since) for (const page of [edit, alone.edit]) page('b', act(action))
-      const both = film()
-      expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 0 } })
-      expect(film()).toEqual(alone.film())
-      redo('a')
-      expect(film()).toEqual(both)
-      await undo('a')
-      for (let i = 0; i < since.length; i++) await undo('b')
-      expect(film()).toEqual(before)
-    },
-  )
+  const video = { ...source, asset: `${'b'.repeat(64)}.mp4`, kind: 'video' as const }
+  const files = [
+    ['a still', source],
+    ['a video', video],
+  ] as const
+  it.each(
+    files.flatMap(([on, file]) => mine.flatMap(([what, own]) => theirs.map(([how, since]) => [what, on, how, file, own, since] as const))),
+  )('takes back %s on %s after someone has %s, and leaves only their edit', async (_what, _on, _how, file, own, since) => {
+    const [{ edit, film, undo, redo }, alone] = [setup(), setup()]
+    const clips = ['c1', 'c2', 'c3'].map((id) => ({ ...clip(id), source: file, frames: 48 }))
+    const start = inCut(() => ({ clips, captions: [caption] }))
+    for (const page of [edit, alone.edit]) {
+      page('c', start)
+      page('a', named)
+    }
+    const before = film()
+    edit('a', act(own))
+    for (const action of since) for (const page of [edit, alone.edit]) page('b', act(action))
+    const both = film()
+    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 0 } })
+    expect(film()).toEqual(alone.film())
+    redo('a')
+    expect(film()).toEqual(both)
+    await undo('a')
+    for (let i = 0; i < since.length; i++) await undo('b')
+    expect(film()).toEqual(before)
+  })
+
+  it.each<[string, EditAction[], Partial<Cut['captions'][number]>]>([
+    ['moved by a frame on a clip', [{ type: 'moveCaption', caption: 't2', start: 61 }], { start: ['c2', 13] }],
+    [
+      'moved on a clip trimmed since',
+      [
+        { type: 'trimStart', clip: 'c2', frames: 40 },
+        { type: 'moveCaption', caption: 't2', start: 60 },
+      ],
+      { start: ['c2', 12] },
+    ],
+  ])('keeps a caption one added that someone has %s', async (_, since, left) => {
+    const { edit, film, undo } = setup()
+    edit(
+      'c',
+      inCut(() => ({ clips: ['c1', 'c2'].map((id) => ({ ...clip(id), source: video, frames: 48, speed: 0.5 })) })),
+    )
+    edit('a', act({ type: 'addCaption', caption: { ...caption, id: 't2', start: 60 } }))
+    for (const action of since) edit('b', act(action))
+    expect(await undo('a')).not.toMatchObject({ ok: true, result: { kept: 0 } })
+    expect(film().episodes[0]!.cuts[0]!.captions).toMatchObject([left])
+  })
+
+  it('keeps the clip someone has linked a sound to since one moved it', async () => {
+    const { edit, film, undo } = setup()
+    edit(
+      'c',
+      inCut(() => ({ clips: ['c1', 'c2'].map(clip), sounds: [sound] })),
+    )
+    edit('a', act({ type: 'moveSound', sound: 'w1', start: 30 }))
+    edit('b', act({ type: 'linkSound', sound: 'w1', clip: 'c2' }))
+    const linked = film().episodes[0]!.cuts[0]!.sounds
+    expect(await undo('a')).toMatchObject({ ok: true, result: { kept: 1 } })
+    expect(film().episodes[0]!.cuts[0]!.sounds).toEqual(linked)
+  })
 
   it('takes back the captions of an agent’s turn after the person has moved a clip under them', async () => {
     const { edit, film, undo } = setup()
