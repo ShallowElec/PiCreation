@@ -210,7 +210,7 @@ export function useEditMode(m: EditMode) {
     () => ({
       run: (id) => void act.run(store, [id]),
       cancel: (id) => act.stopRun(store, id),
-      fix: (id, index) => void act.applyFix(id, index),
+      fix: (id, index) => void act.applyFix(store, id, index),
     }),
     [store],
   )

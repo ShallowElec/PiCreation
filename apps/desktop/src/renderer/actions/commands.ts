@@ -629,10 +629,13 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   return outcome.ok
 }
 
-/** Saves what is still being typed, which is the newest step. Whether all of it is one: to `travel` past the rest is no undo of it. */
-async function allSaved(travel: '撤销' | '重做'): Promise<boolean> {
+/**
+ * Saves what is still being typed, which is the newest step, before `then` goes by what the project holds. Whether all of
+ * it is saved: with some of it left, `then` is not to happen, which a toast says.
+ */
+export async function allSaved(then: '撤销' | '重做' | '生成'): Promise<boolean> {
   const [left] = await saveAll()
-  if (left) toast(`${left}，未${travel}`)
+  if (left) toast(`${left}，未${then}`)
   return !left
 }
 

@@ -2,12 +2,14 @@ import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { pictureFootprint } from '@picreation/kernel/shared/layout'
 import { TEXT } from '@picreation/kernel/shared/text'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { createPicture, createSweep, createVariant, pictureEdit, runWithModels, type Draft } from './image'
+import { storyOf } from '../storyboard/fakeStory'
+import { register } from '../unsaved'
+import { applyFix, createPicture, createSweep, createVariant, pictureEdit, run, runWithModels, type Draft } from './image'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -343,4 +345,80 @@ it('a sweep’s cells keep the axes their names were built from, for the names t
   await createSweep(sweepStore(recipe), 'p', cells, '网格', () => false)
   const { nodes } = execute.mock.calls.at(-1)?.[0].args as { nodes: { params: { gridAxes?: unknown } }[] }
   expect(nodes.slice(1).map((n) => n.params.gridAxes)).toEqual([gridAxes, gridAxes])
+})
+
+/** A store with picture `p`, which is made with the words of its shot, 灯塔亮着, while an edit of the film waits to be saved. */
+function waiting(save: (store: Store) => boolean) {
+  const params = { name: '镜头 1', shotId: 's1', recipe: { ...lighthouse, prompt: '' }, results: [], current: 0, size: 256 }
+  const nodes = { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params }, ...storyOf('s1', '灯塔亮着') }
+  const session = { document: { nodes, edges: {} }, rev: 1, runs: [], backend }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const did: string[] = []
+  let waits = true
+  onTestFinished(
+    register({
+      left: () => (waits ? '剧本与分镜：未连接' : undefined),
+      save: async () => {
+        waits = !save(store)
+        did.push('save')
+        return !waits
+      },
+    }),
+  )
+  vi.mocked(toast).mockClear()
+  vi.spyOn(api, 'run').mockImplementation(async () => {
+    did.push('run')
+    return {}
+  })
+  vi.spyOn(api, 'applyFix').mockImplementation(async () => void did.push('run'))
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['v', 'w'] }, rev: 1 })
+  return { store, did }
+}
+const grid = (store: Store) => {
+  const cell = (col: number, model: string) => ({ row: 0, col, name: model, recipe: { ...lighthouse, model, prompt: '灯塔亮着' } })
+  return createSweep(store, 'p', [cell(0, 'a'), cell(1, 'b')], '模型', () => true)
+}
+const MAKERS: [string, (store: Store) => Promise<unknown>][] = [
+  ['生成', (store) => run(store, ['p'])],
+  ['a fix of a failed run', (store) => applyFix(store, 'p', 0)],
+  ['a variant', (store) => createVariant(store, 'p')],
+  ['each picture compared with other models', (store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }])],
+  ['a grid', grid],
+  [
+    'a new video of it',
+    (store) =>
+      createPicture(store, { at: { x: 0, y: 0 }, recipe: { ...lighthouse, prompt: '', output: 'video' }, inputs: [], moves: 'p' }, true),
+  ],
+]
+
+it.each(MAKERS)('%s of a shot’s card starts once what was typed in the film is saved', async (_, make) => {
+  const { store, did } = waiting(() => true)
+  await make(store)
+  await vi.waitFor(() => expect(did.slice(0, 2)).toEqual(['save', 'run']))
+})
+
+it.each(MAKERS)('%s of a shot’s card does not start, and says why, while what was typed in the film cannot be saved', async (_, make) => {
+  const { store, did } = waiting(() => false)
+  await make(store)
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('剧本与分镜：未连接，未生成'))
+  expect(did).toEqual(['save'])
+})
+
+it('a card with a prompt of its own starts though something typed in the film cannot be saved', async () => {
+  const { store, did } = waiting(() => false)
+  const p = store.state.doc.nodes['p']!
+  const own = { ...p, params: { ...p.params, recipe: lighthouse } }
+  store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, p: own } } })
+  await run(store, ['p'])
+  expect(did).toEqual(['run'])
+})
+
+it('makes no grid of the words its shot had before what was typed was saved', async () => {
+  const { store, did } = waiting((store) => {
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...storyOf('s1', '灯塔灭了') } } })
+    return true
+  })
+  expect(await grid(store)).toBeNull()
+  expect(did).toEqual(['save'])
+  expect(toast).toHaveBeenCalledWith('提示词已更新，请重新生成网格')
 })

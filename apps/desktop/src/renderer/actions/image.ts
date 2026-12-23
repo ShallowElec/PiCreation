@@ -45,7 +45,7 @@ import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { createdId, failed, send, setRecipe, setRecipes } from './commands'
+import { allSaved, createdId, failed, send, setRecipe, setRecipes } from './commands'
 
 export { NODE_SIZE }
 
@@ -234,7 +234,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   const use = draft.moves !== undefined && takesOver(doc, recipe.output, inputs, draft.moves)
   const id = await addPicture(position, params, lines, use)
   // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
-  if (id && start) void started([id])
+  if (id && start) void worded(params).then((ready) => (ready ? started([id]) : null))
   return id
 }
 
@@ -265,6 +265,7 @@ export const allRects = (store: Store) => cardRects(store.state.doc)
  * inputs, a text's words joining its prompt as they join the original's.
  */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
+  if (!(await worded(readImage(store.state.doc.nodes[id])))) return null
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return null
@@ -294,6 +295,13 @@ export interface ModelPick {
 }
 
 /**
+ * Whether what cards `made` are made with is saved. One without a prompt of its own is made with the words of its shot,
+ * so the film's edits are saved first, and nothing starts, which a toast says, while some of them cannot be.
+ */
+const worded = async (...made: readonly (ImageParams | null)[]): Promise<boolean> =>
+  !made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim()) || allSaved('生成')
+
+/**
  * Starts the given pictures, with `options` as the kernel's `run` takes them; null, said in a toast, when the kernel
  * did not take them.
  */
@@ -305,8 +313,9 @@ const started = (ids: string[], options?: Parameters<typeof api.run>[1]): Promis
 
 /** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
 export async function run(store: Store, ids: string[]): Promise<void> {
-  const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (runnable.length) await started(runnable)
+  const read = (id: string) => readImage(store.state.doc.nodes[id])
+  const runnable = ids.filter((id) => read(id)?.recipe)
+  if (runnable.length && (await worded(...runnable.map(read)))) await started(runnable)
 }
 
 /**
@@ -378,8 +387,8 @@ export function stopRun(store: Store, id: string): void {
 }
 
 /** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */
-export async function applyFix(id: string, index: number): Promise<void> {
-  await api.applyFix(id, index).catch(failed)
+export async function applyFix(store: Store, id: string, index: number): Promise<void> {
+  if (await worded(readImage(store.state.doc.nodes[id]))) await api.applyFix(id, index).catch(failed)
 }
 
 /**
@@ -391,6 +400,7 @@ export async function applyFix(id: string, index: number): Promise<void> {
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
   await store.caughtUp()
+  if (!(await worded(readImage(store.state.doc.nodes[id])))) return []
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return []
@@ -448,7 +458,8 @@ const SWEEP_GAP = 40
  * until its model or value is changed in place. Of the others, only those whose recipe `runs` here start, as the
  * canvas tells (`recipeStop`): the kernel would fail the rest, and each keeps its card's way to what it lacks instead.
  * The budget weighs those that start before any cell is added, so a sweep declined adds nothing. Returns the frame and
- * its box, or null when nothing was made.
+ * its box, or null when nothing was made, as when saving what was typed in the storyboard changed the words the cells
+ * were made of.
  */
 export async function createSweep(
   store: Store,
@@ -458,6 +469,12 @@ export async function createSweep(
   runs: (recipe: Recipe) => boolean,
 ): Promise<{ frame: string; box: Rect } | null> {
   await store.caughtUp()
+  const says = () => {
+    const recipe = readImage(store.state.doc.nodes[id])?.recipe
+    return recipe && runRecipe(store.state.doc, id, recipe).prompt
+  }
+  const said = says()
+  if (!(await worded(readImage(store.state.doc.nodes[id])))) return null
   const { doc } = store.state
   const node = doc.nodes[id]
   const p = readImage(node)
@@ -467,7 +484,11 @@ export async function createSweep(
   // changed holds the words as its own.
   const text = promptSource(doc, id)
   const own = p.recipe.prompt
-  const words = runRecipe(doc, id, p.recipe).prompt
+  const words = says()
+  if (words !== said) {
+    toast('提示词已更新，请重新生成网格')
+    return null
+  }
   const keeps = (c: Cell) => c.recipe.prompt === words
   // One cell size for the grid, as tall as the tallest picture, so its rows and columns line up whatever the shapes.
   const heightOf = (r: Recipe) => (p.size * r.height) / r.width
