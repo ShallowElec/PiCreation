@@ -624,7 +624,7 @@ export class Backends {
   /**
    * `credentials` are what a plugin's backends sign in with for an account. A call that names no account, as a worker's
    * or a run kept from before accounts were named, is `unnamed`'s: the owner's on a single-user kernel, where everything
-   * is theirs; undefined on a server's, where it then has no one's keys and no one's choices. `logWarning` puts a
+   * is theirs; null on a server's, where it then has no one's keys and no one's choices. `logWarning` puts a
    * line about a plugin in the app's log, under that plugin. A worker gives `naming`, the id its clients know a choice
    * of no file by when its own id holds a path, such as a workflow's `workflow:/home/…/a.json`: their recipes and the
    * lists they show would carry the machine's paths otherwise.
@@ -635,13 +635,13 @@ export class Backends {
     requests: Pick<RequestFolders, 'root' | 'folder'>,
     health?: Pick<ProviderHealth, 'record'>,
     updates: (backend: string) => UpdatePolicy = () => 'notify',
-    unnamed: string | undefined = OWNER,
+    unnamed: string | null = OWNER,
     logWarning: (plugin: string, message: string) => void = () => undefined,
     naming?: (backend: string, id: string) => string,
   ) {
     this.#naming = naming
     this.#logWarning = logWarning
-    this.#unnamed = unnamed
+    this.#unnamed = unnamed ?? undefined
     this.#updates = updates
     this.#credentials = credentials
     this.#changed = changed

@@ -617,7 +617,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
     // On a server a call that names no one is no one's, and signs in with no one's keys.
-    options.principalHeader ? undefined : OWNER,
+    options.principalHeader ? null : OWNER,
     (plugin, message) => logs.add(plugin, 'warn', message),
     naming,
   )

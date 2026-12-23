@@ -2351,8 +2351,8 @@ describe('each person’s keys and choices', () => {
     expect(sent).toEqual(['sk-b', 'sk-a'])
   })
 
-  it('runs a picture for no one in particular with no key, refused as a missing key is', async () => {
-    const { backends, sent } = server({ a: 'sk-a' }, [M])
+  it('runs a picture for no one in particular with no key, not even the kernel’s own, refused as a missing key is', async () => {
+    const { backends, sent } = server({ a: 'sk-a', [OWNER]: 'sk-own' }, [M])
     await expect(backends.runner(files).generate(job([]), hooks())).rejects.toThrow('先在「引擎与平台」中填写「云端」的API 密钥')
     expect(sent).toEqual([])
   })
@@ -2386,7 +2386,7 @@ describe('each person’s keys and choices', () => {
       () => ({ fields: [], values: {} }),
       () => undefined,
       requests,
-      undefined,
+      null,
       () => 'notify',
       undefined,
     )
