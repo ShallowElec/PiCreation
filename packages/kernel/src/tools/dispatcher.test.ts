@@ -15,6 +15,7 @@ import { Project } from '../project'
 import { LOCAL_LANE, type RunOrigin } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
 import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
 import { write } from './edit'
@@ -315,6 +316,24 @@ describe('Dispatcher', () => {
     expect(await call('sneak', { item: 'p1' })).toMatchObject({ isError: true })
     expect(errors).toEqual([expect.stringContaining('no approval to grant node.delete')])
     expect(session.bus.document.nodes[a]).toBeDefined()
+  })
+
+  it('tells the model what the system said of a failure as well as the words for it', async () => {
+    const { call, registry } = await setup()
+    registry.register({
+      name: 'repair',
+      title: '修复',
+      description: 'A repair whose plugin does not start.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      run: () =>
+        Promise.reject(new KernelError('unavailable', '新版本没有启动：插件启动失败', { detail: "Cannot find package 'left-pad'" })),
+    })
+    expect(await call('repair', {})).toEqual({
+      isError: true,
+      text: "新版本没有启动：插件启动失败: Cannot find package 'left-pad'",
+    })
   })
 
   it('starts runs through the gate as the caller in its turn, not as the person', async () => {

@@ -11,7 +11,7 @@ import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
 import { pluginApi, type PluginApiServices } from '../pluginApi'
-import { PluginHost, type HostEvents } from '../pluginHost'
+import { PluginError, PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import { SpendGate } from '../spend'
@@ -407,6 +407,17 @@ describe('PluginTools', () => {
     expect(await set.call('paint_cut_out', { items: ['p1'] })).toEqual({
       isError: true,
       text: expect.stringContaining('The plugin that provides paint_cut_out stopped during the call'),
+    })
+  })
+
+  it('tells the model what a tool’s code failed with as well as the words for it', async () => {
+    const { call } = await setup({
+      tools: [declared('cut_out', 'edit')],
+      invoke: () => Promise.reject(new PluginError('操作未完成，请重试', 'test.paint', 'engine_error', [], 'items.map is not a function')),
+    })
+    expect(await call('paint_cut_out', { items: ['p1'] })).toEqual({
+      isError: true,
+      text: 'paint_cut_out failed: 操作未完成，请重试: items.map is not a function',
     })
   })
 

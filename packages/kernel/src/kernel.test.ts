@@ -493,7 +493,11 @@ it('logs what a plugin says, and says on the card what its run failed with, with
           vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
         onCatalog: () => () => {},
         check: async () => ({ ok: true }),
-        generate: async () => { throw new Error(${JSON.stringify(`cannot open ${dir}/a.png, token=abc`)}) },
+        generate: async (request) => {
+          if (request.prompt === 'lost')
+            return { outputs: [{ kind: 'image', file: request.dir + '/lost.png', mime: 'image/png', width: 64, height: 64 }], seed: 1 }
+          throw new Error(${JSON.stringify(`cannot open ${dir}/a.png, token=abc`)})
+        },
       })
     }`,
   )
@@ -505,15 +509,28 @@ it('logs what a plugin says, and says on the card what its run failed with, with
   })
   try {
     const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
-    const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
-    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
-    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
-    if (!outcome.ok) throw new Error(outcome.message)
-    await kernel.run([(outcome.result as { id: string }).id])
-    const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.state === 'failed'))
-    expect(runs).toMatchObject([{ message: '操作未完成，请重试', detail: 'cannot open a.png, token=••••' }])
+    for (const [name, prompt] of [
+      ['灯塔', 'a lighthouse'],
+      ['海雾', 'lost'],
+    ] as const) {
+      const recipe = { ...newPictureRecipe(defaultSettings([]), backend, prompt), count: 1 }
+      const params = { name, recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+      const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+      if (!outcome.ok) throw new Error(outcome.message)
+      await kernel.run([(outcome.result as { id: string }).id])
+    }
+    const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.filter((r) => r.state === 'failed').length === 2)
+    const gone = '找不到要用的文件或文件夹，它可能已被移走或删除'
+    expect(runs).toMatchObject([
+      { message: '操作未完成，请重试', detail: 'cannot open a.png, token=••••' },
+      { message: gone, detail: expect.stringContaining('ENOENT') },
+    ])
     const lines = (await kernel.logs()).entries.map((e) => e.message)
-    const failed = [expect.stringContaining('（cannot open a.png, token=••••'), '「灯塔」生成失败：操作未完成，请重试']
+    const failed = [
+      expect.stringContaining('（cannot open a.png, token=••••'),
+      '「灯塔」生成失败：操作未完成，请重试',
+      expect.stringMatching(`「海雾」生成失败：${gone}（ENOENT.*lost.png`),
+    ]
     expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', ...failed]))
   } finally {
     await kernel.close()
