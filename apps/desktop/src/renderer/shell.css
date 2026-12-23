@@ -2572,12 +2572,15 @@ input.number {
 }
 
 /* A failure's own words, under its sentence: selectable, and broken anywhere, as a path has no spaces. */
-.toast-detail {
+.toast-detail,
+.failure-details code {
+  display: block;
   flex-basis: 100%;
   margin-top: 6px;
   color: var(--sr-t3);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+  white-space: pre-line;
   user-select: text;
 }
 
@@ -6423,6 +6426,15 @@ input.frame-name {
 
 .first-use .icon-button {
   margin-left: auto;
+}
+
+/* 详情 stands with the buttons, and what it opens under all of them. */
+.first-use .failure-details {
+  display: contents;
+}
+
+.first-use .failure-details code {
+  order: 1;
 }
 
 .step-body .link {

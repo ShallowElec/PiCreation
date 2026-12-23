@@ -14,8 +14,8 @@ import type { ComponentId } from '@picreation/plugin-api'
 import { extract } from './extract'
 import type { Gpu } from './gpu/probe'
 import { driverProblem } from './gpu/torch'
+import { installFailure, UvError } from './installFailure'
 import type { Net, Progress } from './net/service'
-import { withoutPaths } from './withoutPaths'
 
 export interface Machine {
   platform: NodeJS.Platform
@@ -240,7 +240,7 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
       const args = ['python', 'install', '3.12', '--install-dir', dir, '--no-bin', ...(m.platform === 'win32' ? ['--no-registry'] : [])]
       // uv checks each Python download against the hash it ships with, so a mirror of the builds is safe to hand it. A
       // mirror may lack the build this uv asks for, which only asking tells, so the sources are tried in turn.
-      let failure = ''
+      let failure = new Error('没有可用的下载源')
       for (const { source, env } of await net.envsToTry('python-build-standalone')) {
         // A removal waits for the install, which need not go on to the next source.
         job.signal.throwIfAborted()
@@ -250,14 +250,11 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
           console.log(`[components] python: uv installed Python 3.12 from ${source.name}`)
           return
         }
-        // uv ends with what went wrong, after the lines that led to it; its paths are cut as an engine's are.
-        const why = said
-          .split('\n')
-          .findLast((line) => line.trim() !== '')
-          ?.trim()
-        failure = `uv 无法从「${source.name}」安装 Python 3.12${why ? `：${withoutPaths(why, [dir])}` : ''}`
+        const lines = said.split('\n').flatMap((line) => line.trim() || [])
+        const { problem, details } = installFailure(new UvError('python install', lines, null), '安装 Python 3.12 时出错：重试')
+        failure = new Error(problem, { cause: `「${source.name}」\n${details}` })
       }
-      throw new Error(failure)
+      throw failure
     },
   }
 }

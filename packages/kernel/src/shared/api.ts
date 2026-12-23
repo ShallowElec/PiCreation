@@ -514,6 +514,8 @@ export interface ComponentInfo {
   progress?: { fraction: number; bytesPerSecond?: number; etaSeconds?: number }
   /** Why the last download failed, why it is `unavailable`, or, while `missing`, why the last look for it failed. */
   problem?: string
+  /** What uv or the system said of a failed download, which `problem` puts into a sentence. */
+  details?: string
 }
 
 /** A Python environment a plugin declares (`pythonEnvs`), which the kernel builds from the plugin's lock. */
@@ -534,6 +536,8 @@ export interface EnvInfo {
   progress?: { fraction: number; phase: string }
   /** Why the last install failed. */
   problem?: string
+  /** What uv or the system said of it, where `problem` puts that into a sentence. */
+  details?: string
   /** A previous ready environment is kept, so rollback can go back to it. */
   previous: boolean
 }

@@ -1,10 +1,10 @@
 /**
  * The kit's small labels: what a thing is (Chip), how many (CountBadge), how it stands (StatusDot, Status), a value
- * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on it yet says (Empty), and a control
- * that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with
- * 「·」, and never restyle them locally.
+ * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on
+ * it yet says (Empty), the words a failure came in (FailureDetails), and a control that cannot be used here and why
+ * (Unavailable). Pages show information with these instead of joining words with 「·」, and never restyle them locally.
  */
-import { createContext, useContext, type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Download, Engine, Eye, Key, Machine, Monitor, Off, People, Settings, Unlink } from '../icons'
 
 /** The meaning a label's colour carries. `accent` is the star's own light: what is chosen or the app's own. */
@@ -259,5 +259,18 @@ export function Unavailable({
         <span className="unavailable-word">{BLOCKED[state]}</span>
       </span>
     </button>
+  )
+}
+
+/** 详情 beside a failure's sentence, which opens the words it came in, uv's or the system's, to read or copy. */
+export function FailureDetails({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <span className="failure-details">
+      <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
+        详情
+      </button>
+      {open && <code>{text}</code>}
+    </span>
   )
 }

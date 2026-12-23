@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react'
 import type { EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { Again, Close, Download, IconButton, Trash, Undo } from '../../icons'
-import { BLOCKED, Chip, Status, type Tone } from '../../ui/labels'
+import { BLOCKED, Chip, FailureDetails, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 
 /** How an environment stands, as its dot's colour, here and on its engine's card. */
@@ -46,6 +46,7 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string | undefined }) {
         </span>
         {env.note && <small>{env.note}</small>}
         {state === 'failed' && env.problem && <small className="bad">{env.problem}</small>}
+        {state === 'failed' && env.details && <FailureDetails text={env.details} />}
         {state === 'installing' && (
           <Meter
             value={env.progress?.fraction ?? 0}

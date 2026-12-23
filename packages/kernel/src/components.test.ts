@@ -398,18 +398,25 @@ describe('Components', () => {
       expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'installed' })
     })
 
-    it('fails, naming the source tried last and the last thing uv said, its paths cut, when no source serves', async () => {
+    it('fails in a sentence, with the source tried last and what uv said behind it, its paths cut, when no source serves', async () => {
       const said = [
         'error: Failed to install cpython-3.12.16-linux-x86_64-gnu',
         `  Caused by: failed to rename \`${join(root, 'python/.temp/cpython-3.12.16')}\``,
+        '  Caused by: No space left on device (os error 28)',
         '',
       ].join('\n')
       const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, ORIGIN] } })
       const components = new Components(root, net, () => {}, appOnly, uvMachine([], said))
-      const problem = 'uv 无法从「官方」安装 Python 3.12：Caused by: failed to rename `cpython-3.12.16`'
+      const problem = '磁盘空间不足，腾出空间后重试'
+      const details = [
+        '「官方」',
+        'error: Failed to install cpython-3.12.16-linux-x86_64-gnu',
+        'Caused by: failed to rename `cpython-3.12.16`',
+        'Caused by: No space left on device (os error 28)',
+      ].join('\n')
       await expect(components.install('python')).rejects.toMatchObject({ code: 'unavailable', message: `「Python」没有装好：${problem}` })
       expect(installs()).toEqual([NJU.env, ORIGIN.env])
-      expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'failed', problem })
+      expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'failed', problem, details })
     })
   })
 

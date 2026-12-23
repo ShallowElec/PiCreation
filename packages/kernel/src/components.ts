@@ -16,6 +16,7 @@ import { APP } from './shared/nodeTypes'
 import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
+import { installFailure } from './installFailure'
 import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
 
 /** A component as the index declares it: by the app or a plugin turned on, with what settings list it by. */
@@ -54,6 +55,8 @@ interface Status {
   latest?: { version: string; size: number }
   job?: { done: Promise<void>; abort: AbortController; fraction: number; bytesPerSecond?: number; etaSeconds?: number }
   problem?: string
+  /** What uv or the system said of it. */
+  details?: string
   /** Why the last look for it failed. */
   unlooked?: string
   /** Why it cannot be used on this machine at all, e.g. the NVIDIA driver is missing or too old. */
@@ -188,7 +191,7 @@ export class Components {
         : {}),
       ...(s.latest && !s.ours ? { size: s.latest.size } : {}),
       ...(s.ours && s.disk !== undefined ? { disk: s.disk } : {}),
-      ...(s.problem ? { problem: s.problem } : {}),
+      ...(s.problem ? { problem: s.problem, ...(s.details ? { details: s.details } : {}) } : {}),
     }
     if (s.job) {
       const { fraction, bytesPerSecond, etaSeconds } = s.job
@@ -317,7 +320,7 @@ export class Components {
     // `install` names the runtime for the page that installs it; whoever needs it here names what failed in its own
     // words, so its failure is passed on bare, not as 「…」没有装好 inside the caller's own.
     await this.install(id).catch((error: unknown) => {
-      throw new Error(s.problem ?? messageOf(error))
+      throw new Error(s.problem ?? messageOf(error), { cause: s.details })
     })
     if (!s.ours) throw new Error(s.problem ?? `${id} 没有装好`)
     return s.ours
@@ -350,12 +353,13 @@ export class Components {
       .install({ signal: abort.signal, progress, need: (other) => this.need(other) })
       .then(async () => {
         delete s.problem
+        delete s.details
         s.ours = await runtime.ours()
         await this.#measure(e)
       })
       .catch((error: unknown) => {
-        s.problem = messageOf(error)
-        console.warn(`[components] ${id} did not install: ${s.problem}`)
+        Object.assign(s, installFailure(error, '安装时出错：重试'))
+        console.warn(`[components] ${id} did not install: ${s.details ?? s.problem}`)
         if (abort.signal.aborted) return
         const name = this.#plugins.declared().find((d) => d.id === id)?.data.name ?? id
         throw new KernelError('unavailable', `「${name}」没有装好：${s.problem}`)
@@ -366,6 +370,7 @@ export class Components {
       })
     s.job = job
     delete s.problem
+    delete s.details
     this.#emit()
     return job.done
   }

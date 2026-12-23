@@ -12,6 +12,7 @@ import { api } from '../bridge'
 import { amount, bytes } from '../chrome/settings/primitives'
 import { Close, IconButton } from '../icons'
 import { holds, useStore, type State, type Store } from '../store'
+import { FailureDetails } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
 /** What this machine lacks for `tasks` (`taskSetup`), on a page that may fetch it: a server's member may not. */
@@ -121,6 +122,7 @@ export function FirstUse({
           <button className="pill primary" onClick={start}>
             {problem === undefined ? verb : '重试'}
           </button>
+          {setup.details !== undefined && <FailureDetails text={setup.details} />}
           {elsewhere && (
             <button className="link" onClick={elsewhere.onUse}>
               用 {elsewhere.name}

@@ -113,6 +113,17 @@ it('a download that stopped says why, and 重试 fetches only what is not there'
   })
 })
 
+it('an environment that did not install says why in a sentence, and what uv said once 详情 is pressed', async () => {
+  const { page, stand } = card()
+  await stand({ state: 'failed', problem: '无法连接下载源：检查网络或代理后重试', details: 'dns error' }, { state: 'installed' })
+  const before = page.text()
+  await page.click('详情')
+  expect([before, page.text()]).toEqual([
+    '选择对象无法连接下载源：检查网络或代理后重试重试详情',
+    '选择对象无法连接下载源：检查网络或代理后重试重试详情dns error',
+  ])
+})
+
 it('a press the kernel refuses says why, until a later one is taken', async () => {
   const { page, stand, install } = card()
   install.mockRejectedValue(new Error('磁盘空间不足'))
