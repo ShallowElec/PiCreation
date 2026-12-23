@@ -55,6 +55,9 @@ function listed(nodes: Nodes, ids: readonly string[]): string {
 const sameProject = (a: State['project'], b: State['project']) =>
   a.dir || b.dir ? a.dir === b.dir : a.owner === b.owner && a.name === b.name
 
+/** Under which name a window keeps what waits: it stays the person's who made it, as another may sign in here next. */
+const keptUnder = (state: State) => projectKey(`unsaved:${personOf(state)}`, state)
+
 /** What a person sets on a card: the params that are others now, and what stood in their place as they began. */
 export interface CardChange {
   id: string
@@ -62,9 +65,8 @@ export interface CardChange {
   was?: Record<string, unknown> | undefined
 }
 
-/** What waits as a page keeps it for the next one: whose it is, and by which kernel those on their way were sent. */
+/** What waits as a page keeps it for the next one, and by which kernel those on their way were sent. */
 interface Kept {
-  by: string
   documentId: string
   edits: (Pick<Edit, 'due' | 'since' | 'flight' | 'refused' | 'goes'> & { writes: [string, Write][] })[]
 }
@@ -186,21 +188,27 @@ class Writer {
 
   /** Goes on with what the page's copy of the project holds by now. */
   private readonly sync = () => {
-    if (this.composing) this.show()
+    if (this.composing && personOf(this.store.state) === personOf(this.seen)) this.show()
     else this.takeIn()
     if (this.edits.length > 0) void this.save()
   }
 
   private takeIn() {
     const [before, now] = [this.seen, this.store.state]
+    const signedIn = personOf(now) !== personOf(before)
+    if (signedIn && this.edits.length) {
+      this.keep()
+      this.edits.length = 0
+      letGo()
+    }
     this.seen = now
-    const anew = now.documentId !== before.documentId
+    const anew = now.documentId !== before.documentId || signedIn
     if (anew && !sameProject(now.project, before.project) && this.edits.length) {
       this.edits.length = 0
       toast('项目已切换，未保存的改动已丢弃')
     }
     if (anew) {
-      // What was wrong was with the kernel before.
+      // What was wrong was with the kernel before, or with what someone else did here.
       delete this.trouble
       for (const { flight } of this.edits) if (flight) flight.over = true
     }
@@ -209,6 +217,7 @@ class Writer {
       this.lay()
       this.publish()
     } else if (now.opened !== before.opened || now.online !== before.online) this.publish()
+    if (signedIn) this.resume()
   }
 
   private lay() {
@@ -414,15 +423,15 @@ class Writer {
   private readonly keep = () => {
     if (!this.edits.length) return
     const edits = this.edits.map(({ writes, met: _met, clashes: _clashes, ...edit }) => ({ ...edit, writes: [...writes] }))
-    const kept: Kept = { by: personOf(this.seen), documentId: this.seen.documentId, edits }
-    sessionStorage.setItem(projectKey('unsaved', this.seen), JSON.stringify(kept))
+    const kept: Kept = { documentId: this.seen.documentId, edits }
+    sessionStorage.setItem(keptUnder(this.seen), JSON.stringify(kept))
   }
 
-  /** Goes on with what the page before this one kept. */
+  /** Goes on with what was kept of the person signed in, by the page before this one or as another signed in here. */
   resume() {
-    const key = projectKey('unsaved', this.seen)
+    const key = keptUnder(this.seen)
     const kept = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Kept | null
-    if (kept?.by !== personOf(this.seen)) return
+    if (!kept) return
     sessionStorage.removeItem(key)
     for (const { writes, ...edit } of kept.edits) {
       if (edit.flight && kept.documentId !== this.seen.documentId) edit.flight.over = true
@@ -512,7 +521,7 @@ class Writer {
         for (const edit of this.edits) edit.due = due
         if (answer.code !== 'stale') this.trouble = answer.code === 'lost' ? 'offline' : 'failed'
       }
-    } else if (answer.code !== 'declined' && [...edit.writes.keys()].every((id) => cardOf(id))) {
+    } else if (answer.code !== 'declined' && this.edits.includes(edit) && [...edit.writes.keys()].every((id) => cardOf(id))) {
       // It would answer the same again: the card shows what the project has, and its words can still be copied.
       this.edits.splice(this.edits.indexOf(edit), 1)
       letGo()

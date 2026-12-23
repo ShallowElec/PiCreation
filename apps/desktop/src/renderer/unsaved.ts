@@ -39,7 +39,7 @@ export function changed(): void {
 }
 
 let lost = 0
-/** Says that an edit was let go of unsaved, as the project refused it: what waits for it to be saved is not to go ahead. */
+/** Says that an edit here waits no more and is not saved, as one the project refused: what waits for it is not to go ahead. */
 export const letGo = (): void => void lost++
 /** How many were let go of so far. */
 export const lostSoFar = (): number => lost

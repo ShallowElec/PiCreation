@@ -1,6 +1,7 @@
 import { defineCommand, type NodeRecord } from '@picreation/core'
 import { defaultRecipe, IMAGE, nameFromPrompt, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
+import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { anyArgs, openProject } from '../fakeProject'
@@ -88,6 +89,19 @@ function open() {
     kept: () => read(page.nodes()['p']!.params as ImageParams),
   }
 }
+/** What this window keeps for the page that loads next. */
+function keepsSession() {
+  const session = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => session.get(key) ?? null,
+    setItem: (key: string, value: string) => void session.set(key, value),
+    removeItem: (key: string) => void session.delete(key),
+  })
+  return session
+}
+/** Has `id` signed in on the page from now on, which takes the project anew. */
+const signIn = ({ store, nodes }: ReturnType<typeof open>, id: string) =>
+  act(() => store.set({ principal: { ...store.state.principal, id }, doc: { ...store.state.doc, nodes: nodes() }, online: true }))
 const told = () => vi.mocked(toast).mock.calls.map(([text]) => text)
 
 it.each<[string, string, (page: ReturnType<typeof open>) => unknown, (page: ReturnType<typeof open>) => unknown, string]>([
@@ -203,12 +217,7 @@ it('hands over the words not saved yet of a card someone else deletes', async ()
 
 it('goes on with what waits after 重新打开 loads the page anew', async () => {
   const page = open()
-  const session = new Map<string, string>()
-  vi.stubGlobal('sessionStorage', {
-    getItem: (key: string) => session.get(key) ?? null,
-    setItem: (key: string, value: string) => void session.set(key, value),
-    removeItem: (key: string) => void session.delete(key),
-  })
+  const session = keepsSession()
   page.disconnect()
   page.write('灯塔灭了')
   reopen()
@@ -223,4 +232,31 @@ it('goes on with what waits after 重新打开 loads the page anew', async () =>
     ['image.setRecipe', { id: 'p', recipe: { prompt: '灯塔灭了' }, name: '灯塔灭了' }],
   ])
   expect(session.size).toBe(0)
+})
+
+it('keeps what waits for who made it while someone else is signed in, who neither sees nor saves it', async () => {
+  const page = open()
+  const session = keepsSession()
+  page.disconnect()
+  page.write('灯塔灭了')
+  signIn(page, 'you')
+  setRecipe(page.store, 'p', { count: 2 })
+  await page.pass()
+  expect([page.shown(), page.kept().prompt, page.saves.mock.calls.length]).toEqual([{ ...page.kept(), count: 2 }, PROMPT, 1])
+  signIn(page, 'me')
+  await page.pass()
+  expect([page.kept(), session.size]).toEqual([{ name: '灯塔灭了', prompt: '灯塔灭了', count: 2 }, 0])
+})
+
+it('drops nothing of who is signed in when the project refuses what someone else sent before', async () => {
+  const page = open()
+  keepsSession()
+  page.troubles.push('refused')
+  const release = page.hold()
+  page.write('灯塔灭了')
+  await page.pass()
+  signIn(page, 'you')
+  setRecipe(page.store, 'p', { count: 2 })
+  await release()
+  expect([page.kept().count, told()]).toEqual([2, []])
 })
