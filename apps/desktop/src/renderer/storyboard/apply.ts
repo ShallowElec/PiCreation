@@ -1,7 +1,7 @@
 /** Turns an approved text shot list into ordinary, unrun canvas cards. */
-import type { ProjectDocument } from '@picreation/core'
-import { FRAME, frameAround } from '@picreation/kernel/shared/frame'
-import { IMAGE, OUT, cardRects, kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import { FRAME, frameAround, membersOf, readFrame } from '@picreation/kernel/shared/frame'
+import { IMAGE, OUT, cardRects, kindOf, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
@@ -23,6 +23,24 @@ export function referenceChoices(doc: ProjectDocument): { id: string; name: stri
     const result = picture && shownResult(picture)
     return result && kindOf(result) === 'image' ? [{ id: node.id, name: picture.name }] : []
   })
+}
+
+/**
+ * What of the canvas shows the boards that pictures `ids` stand in: the innermost frame round each, whose name, script
+ * and notes show with it, or the picture itself where no frame holds it.
+ */
+export function boardsOf(doc: ProjectDocument, ids: readonly string[]): string[] {
+  const rectOf = (node: NodeRecord) => {
+    const picture = readImage(node)
+    return picture && nodeRect(node, picture)
+  }
+  const frames = Object.values(doc.nodes)
+    .flatMap((node) => {
+      const f = readFrame(node)
+      return f ? [{ id: node.id, area: f.w * f.h, holds: new Set(membersOf(doc, node.id, rectOf)) }] : []
+    })
+    .sort((a, b) => a.area - b.area)
+  return [...new Set(ids.map((id) => frames.find(({ holds }) => holds.has(id))?.id ?? id))]
 }
 
 /** What the note beside a shot's card says; `seconds` is how long the shot is, as its page has it. */

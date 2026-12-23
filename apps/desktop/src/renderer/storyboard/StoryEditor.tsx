@@ -27,7 +27,7 @@ import * as icon from '../icons'
 import { holds, useStore, type Store, type Workspace } from '../store'
 import { toast } from '../toast'
 import { Chip, Status } from '../ui/labels'
-import { referenceChoices } from './apply'
+import { boardsOf, referenceChoices } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
 import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, agentSelectionRequest, readShots } from './plan'
@@ -272,7 +272,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setPendingConfirm(null)
     void leave(() => {
       store.set({ workspace: 'canvas', storyAt: null, focusShot: null, selected: new Set(ids) })
-      void act.bringIntoSight(store, ids).catch(act.failed)
+      void act.bringIntoSight(store, boardsOf(store.state.doc, ids)).catch(act.failed)
     })
   }
 

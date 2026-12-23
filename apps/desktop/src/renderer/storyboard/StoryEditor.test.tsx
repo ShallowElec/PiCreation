@@ -532,7 +532,20 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
     ],
   }
   draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'node-1' : undefined))
-  const store = storyStore({ document: { nodes: { 'node-1': pictureNode('node-1', '镜头 1', linkedFile, 's1') }, edges: {} } })
+  // The first shot stands in its board, inside a frame round more; the second one's card was dragged out of both.
+  const frame = (id: string, w: number) => ({
+    id,
+    type: 'frame',
+    position: { x: -50, y: -50 },
+    params: { name: id, w, h: w, collapsed: false },
+  })
+  const nodes = {
+    ...{ all: frame('all', 2000), board: frame('board', 700) },
+    'node-1': pictureNode('node-1', '镜头 1', linkedFile, 's1'),
+    'node-2': { ...pictureNode('node-2', '镜头 2', linkedFile), position: { x: 5000, y: 0 } },
+  }
+  // At a revision past those of the saves before, which the camera waits for.
+  const store = storyStore({ rev: 99, document: { nodes, edges: {} } })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
@@ -552,6 +565,7 @@ it('shows real linked canvas thumbnails with error fallback and turns primary CT
   await shown.click('定位到画布')
   expect(draftHarness.flush).toHaveBeenCalledOnce()
   expect(store.state).toMatchObject({ workspace: 'canvas', selected: new Set(['node-1', 'node-2']), focusShot: null })
+  expect(store.state.bringIntoSight?.ids).toEqual(['board', 'node-2'])
 })
 
 it('blocks leaving when flush fails, offers retry, and requires confirmation before reload on conflict', async () => {
