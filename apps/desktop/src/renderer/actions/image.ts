@@ -115,6 +115,8 @@ export interface Draft {
    * keeps it (`ImageParams.textMode`): null for a line drawn before lines chose. Without it, as a line drawn now.
    */
   textMode?: TextMode | null
+  /** It began with the words written on the empty canvas (`State.start`), which go once it is made, whatever its own are by then. */
+  fromStart?: boolean
 }
 
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */
@@ -149,12 +151,14 @@ async function addPicture(position: { x: number; y: number }, params: ImageParam
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }
 
+/** Where the top-left corner of the picture made of a draft goes. */
+const cornerOf = ({ at, recipe }: Draft) => ({ x: at.x - NODE_SIZE / 2, y: at.y - (NODE_SIZE * recipe.height) / recipe.width / 2 })
+
 /** Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when `start`. */
 export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
-  const { recipe, at, inputs, moves, feeds } = draft
+  const { recipe, inputs, moves, feeds } = draft
   const { doc, backend } = store.state
-  const h = (NODE_SIZE * recipe.height) / recipe.width
-  const position = { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }
+  const position = cornerOf(draft)
   const params: ImageParams = {
     name: nameFromPrompt(recipe.prompt),
     recipe,
@@ -185,6 +189,20 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   const id = await addPicture(position, params, lines)
   if (id && start) await started([id])
   return id
+}
+
+/**
+ * Goes on with the new picture the page before this one asked for (`State.askedDraft`), as the answer went with that
+ * page: one the kernel made is on the canvas, where the draft was, and waits on the draft's start in its place; one it
+ * did not make is a draft again.
+ */
+export function hearDraft(store: Store): void {
+  const { askedDraft: asked, keptDraft, awaitingStart, doc } = store.state
+  if (!asked) return
+  const { x, y } = cornerOf(asked)
+  const made = Object.values(doc.nodes).find((node) => readImage(node) && node.position.x === x && node.position.y === y)
+  if (!made) store.set({ askedDraft: null, keptDraft: keptDraft ?? asked })
+  else store.set({ askedDraft: null, ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: made.id } }) })
 }
 
 /** Where the cards on the canvas are, so new ones can be placed clear of them (`cardRects`). */

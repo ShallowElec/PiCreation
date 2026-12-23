@@ -224,6 +224,7 @@ it.each<[string, (store: Store) => void]>([
   ['people are let into it', () => vi.mocked(useHosting).mockReturnValue(true)],
   ['its empty canvas holds words', (store) => store.set({ start: { recipe: { prompt: '海边的灯塔' } as Recipe } })],
   ['a new picture is still being written in it', (store) => store.set({ keptDraft: { recipe: { prompt: '海边的灯塔' } } as act.Draft })],
+  ['the kernel has yet to make a picture in it', (store) => store.set({ askedDraft: { recipe: { prompt: '海边的灯塔' } } as act.Draft })],
 ])('lists the open project though it is empty, and makes another, while %s', async (_, holding) => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined })])

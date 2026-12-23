@@ -445,12 +445,33 @@ const writing = () => {
   const store = storeOf({})
   store.set({ backend: inputBackend([{ id: 'm' }]), keptDraft: written, awaitingStart: asked })
   let answer: (error: Error) => void = () => undefined
-  vi.spyOn(api, 'execute').mockReturnValueOnce(new Promise((_, reject) => (answer = reject)))
+  const execute = vi.spyOn(api, 'execute').mockReturnValueOnce(new Promise((_, reject) => (answer = reject)))
+  execute.mockClear()
   vi.spyOn(console, 'error').mockImplementationOnce(() => undefined)
   const seen = {} as Seen
   const see = (now: Seen) => Object.assign(seen, now)
   const page = mountDrafting(store, see)
-  return { store, seen, see, page, refuse: (error: Error) => page.settle(() => answer(error)) }
+  /** The picture the kernel makes when it does. */
+  const made = () => {
+    const { position, params } = execute.mock.calls[0]![0].args as Pick<NodeRecord, 'position' | 'params'>
+    return { id: 'a', type: IMAGE, position, params }
+  }
+  return { store, seen, see, page, made, refuse: (error: Error) => page.settle(() => answer(error)) }
+}
+
+/** A window, by how a page loads in it with the project of `store`, which it keeps the drafts of over its pages. */
+const windowed = () => {
+  const kept = new Map<string, string>()
+  return (store: Store) => {
+    store.set({ project: { dir: '/a' }, principal: { id: 'me' } } as Partial<State>)
+    keepStart(store, {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    })
+    act.hearDraft(store)
+    return store
+  }
 }
 
 it.each<[string, Error, boolean]>([
@@ -478,24 +499,49 @@ it.each([
   expect([seen.drafting.draft, store.state.awaitingStart]).toEqual([written, asked])
 })
 
+it.each<[string, string, boolean]>([
+  ['gives its place to that one while nothing is in it', '', false],
+  ['stays once words are typed in it', '雪', false],
+  ['stays, under a picture opened over it too, once words are in it', '', true],
+])('a new picture begun before the kernel refuses the one before it %s', async (_, typed, under) => {
+  const { store, seen, page, refuse } = writing()
+  await page.settle(() => void seen.drafting.finishDraft(false))
+  await page.settle(() => seen.drafting.startDraft({ x: 900, y: 0 }, [], under ? act.newRecipe(store, '雪夜') : undefined))
+  const begun = seen.drafting.draft
+  // Its field sends what is typed only as it is left.
+  Object.assign(document, { querySelector: () => ({ value: typed }) })
+  if (under) await page.settle(() => store.set({ edited: { node: 'a', step: null } }))
+  await refuse(PAUSED)
+  await page.settle(() => store.set({ edited: null }))
+  expect(seen.drafting.draft).toEqual(typed || under ? begun : written)
+})
+
+it.each([
+  ['goes on on the page that loads', false],
+  ['is not written again where the kernel made it, and its picture waits on the start', true],
+])('a new picture the page is loaded anew under before the kernel answers for it %s', async (_, makes) => {
+  const load = windowed()
+  const { store, seen, see, page, made } = writing()
+  load(store)
+  await page.settle(() => void seen.drafting.finishDraft(false))
+
+  const next = load(storeOf(makes ? { a: made() } : {}))
+  mountDrafting(next, see)
+  expect([seen.drafting.draft, next.state.awaitingStart]).toEqual([
+    makes ? null : written,
+    { ...asked, ask: 0, ...(makes && { picture: 'a' }) },
+  ])
+})
+
 it('a new picture being written as its project is deleted on another device goes on once this window opens the project again', async () => {
-  const kept = new Map<string, string>()
-  const storage = {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => void kept.set(key, value),
-    removeItem: (key: string) => void kept.delete(key),
-  }
-  const opened = { project: { dir: '/a' }, principal: { id: 'me' } } as Partial<State>
+  const load = windowed()
   const { store, seen, see, page, refuse } = writing()
-  store.set(opened)
-  keepStart(store, storage)
+  load(store)
   page.show(null)
   await page.settle()
   await refuse(new KernelError('not-found', '项目已删除'))
 
-  const next = storeOf({})
-  next.set(opened)
-  keepStart(next, storage)
+  const next = load(storeOf({}))
   mountDrafting(next, see)
   expect([seen.drafting.draft, next.state.awaitingStart]).toEqual([written, { ...asked, ask: 0 }])
 })
@@ -623,12 +669,13 @@ it('a draft run with no words of its own and an empty text says to write a promp
 })
 
 const made: Outcome = { ok: true, rev: 1, result: { id: 'a' } }
-it.each<[string, Outcome, Partial<Recipe>, string | undefined]>([
-  ['goes once a picture is made of it', made, {}, undefined],
-  ['stays when the kernel refuses the picture', { ok: false, code: 'failed', message: '画布已满', rev: 1 }, {}, '雾中灯塔'],
-  ['stays when a picture is made of other words', made, { prompt: '另一句' }, '雾中灯塔'],
-  ['stays when a picture is made without it, its model taking no words', made, { model: 'w' }, '雾中灯塔'],
-])('what was written on the empty canvas %s', async (_, outcome, changed, left) => {
+it.each<[string, Outcome, string, Partial<Recipe>, string | undefined]>([
+  ['goes once a picture is made of it', made, '雾中灯塔', {}, undefined],
+  ['goes once a picture is made of it, written otherwise by then', made, '雾中灯塔', { prompt: '雪夜里的灯塔' }, undefined],
+  ['stays when the kernel refuses the picture', { ok: false, code: 'failed', message: '画布已满', rev: 1 }, '雾中灯塔', {}, '雾中灯塔'],
+  ['stays when a picture is made of other words', made, '另一句', {}, '雾中灯塔'],
+  ['stays when a picture is made without it, its model taking no words', made, '雾中灯塔', { model: 'w' }, '雾中灯塔'],
+])('what was written on the empty canvas %s', async (_, outcome, words, changed, left) => {
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
   const execute = vi.spyOn(api, 'execute').mockResolvedValue(outcome)
   vi.spyOn(api, 'run').mockResolvedValue({})
@@ -637,10 +684,12 @@ it.each<[string, Outcome, Partial<Recipe>, string | undefined]>([
   store.set({ backend: wordsAndNone(), start: { recipe } })
   let seen = {} as Seen
   const page = mountDrafting(store, (s) => (seen = s))
-  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], recipe))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], { ...recipe, prompt: words }))
   await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, ...changed } })))
   await react(() => seen.drafting.finishDraft(true))
   expect([execute.mock.calls[0]?.[0].command, store.state.start.recipe?.prompt]).toEqual(['node.create', left])
+  // Answered for, it is no page's to go on with: its picture may be gone by then.
+  expect(store.state.askedDraft).toBeNull()
 })
 
 it('a new picture being written is kept in this project, not run, before another opens from the canvas', async () => {

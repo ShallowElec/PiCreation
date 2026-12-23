@@ -48,6 +48,7 @@ export {
   createVariant,
   draftTextMode,
   fallbackModel,
+  hearDraft,
   modelRecipe,
   newRecipe,
   NODE_SIZE,

@@ -160,13 +160,14 @@ it.each<[string, [dir: string, account: string], AwaitedStart | null]>([
 
 it('a page someone else signs in to has nothing of how the first person started the project', async () => {
   const { store } = page('ann')
-  store.set({ start: written('海边的灯塔'), awaitingStart: awaited, keptDraft: unmade })
+  store.set({ start: written('海边的灯塔'), awaitingStart: awaited, keptDraft: unmade, askedDraft: unmade })
   const principal = { account: 'bob', scopes: ['view', 'edit'] }
   const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { dir: '/a' }, principal } as unknown as Session
   vi.spyOn(api, 'session').mockResolvedValueOnce(session)
   vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
   await store.reload()
-  expect([store.state.start, store.state.awaitingStart, store.state.keptDraft]).toEqual([{}, null, null])
+  const { start, awaitingStart, keptDraft, askedDraft } = store.state
+  expect([start, awaitingStart, keptDraft, askedDraft]).toEqual([{}, null, null, null])
 })
 
 /** The page in one tab of a browser, loaded as often as `openOnce` is called. */

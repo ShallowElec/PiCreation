@@ -287,6 +287,11 @@ export interface State {
    */
   keptDraft: Draft | null
   /**
+   * The new picture the kernel was asked for last, until it answers, which this window keeps as it does `keptDraft`: a
+   * page that loads meanwhile never hears the answer (`hearDraft`).
+   */
+  askedDraft: Draft | null
+  /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
    */
@@ -491,6 +496,7 @@ export class Store {
       needsAsked: null,
       awaitingStart: null,
       keptDraft: null,
+      askedDraft: null,
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -603,7 +609,9 @@ export class Store {
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
-        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {}, awaitingStart: null, keptDraft: null } : {}),
+        ...(changedPerson
+          ? { background: { ...DEFAULT_BACKGROUND }, start: {}, awaitingStart: null, keptDraft: null, askedDraft: null }
+          : {}),
         machines: null,
       })
       if (changedPerson)
@@ -673,38 +681,43 @@ const startKey = (dir: string) => `picreation.start.${dir}`
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
- * (`State.awaitingStart`), and a new picture that is not made yet (`State.keptDraft`). The page loads anew with each
- * project it opens, and all of it is there again when the person comes back to this one, as from the sample. A project
- * without words is cleared away then, and a new one may get its folder.
+ * (`State.awaitingStart`), and a new picture that is not made yet (`State.keptDraft`, else `State.askedDraft`). The page
+ * loads anew with each project it opens, and all of it is there again when the person comes back to this one, as from
+ * the sample. A project without words is cleared away then, and a new one may get its folder.
  */
 export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): void {
   const key = startKey(store.state.project.dir)
   /** Whose it is: on a server someone else may sign in here next. */
   const person = () => store.state.principal.account ?? store.state.principal.id
-  const { by, recipe, picked, offer, awaited, draft } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & {
+  const { by, recipe, picked, offer, awaited, draft, asked } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & {
     by?: string
     awaited?: AwaitedStart
     draft?: Draft
+    /** The kernel had yet to answer for `draft`. */
+    asked?: true
   }
   if (by === person()) {
     // One an older version of the app wrote may not fit this one.
     const read = recipeSchema.safeParse(recipe)
     const drafted = recipeSchema.safeParse(draft?.recipe)
-    const keptDraft = draft && drafted.success ? { ...draft, recipe: drafted.data } : null
-    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, keptDraft })
+    const left = draft && drafted.success ? { ...draft, recipe: drafted.data } : null
+    store.set({
+      start: { ...(read.success && { recipe: read.data, picked }), offer },
+      ...(asked ? { askedDraft: left } : { keptDraft: left }),
+    })
     // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
     // picture, or the next one written would wait on it instead.
-    if (awaited && (awaited.picture || keptDraft))
+    if (awaited && (awaited.picture || left))
       store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
   }
-  let { start, awaitingStart, keptDraft } = store.state
+  let { start, awaitingStart, keptDraft, askedDraft } = store.state
   store.subscribe(() => {
     const now = store.state
-    if (now.start === start && now.awaitingStart === awaitingStart && now.keptDraft === keptDraft) return
-    ;({ start, awaitingStart, keptDraft } = now)
+    if (now.start === start && now.awaitingStart === awaitingStart && now.keptDraft === keptDraft && now.askedDraft === askedDraft) return
+    ;({ start, awaitingStart, keptDraft, askedDraft } = now)
     const kept = {
       ...(startWritten(now) && start),
-      ...(keptDraft && { draft: keptDraft }),
+      ...(keptDraft ? { draft: keptDraft } : askedDraft && { draft: askedDraft, asked: true }),
       ...(awaitingStart && { awaited: awaitingStart }),
     }
     if (Object.keys(kept).length) storage.setItem(key, JSON.stringify({ ...kept, by: person() }))
@@ -726,8 +739,8 @@ export function dropStart(dir: string): () => void {
 }
 
 /** Whether something is written for the project that only this page knows of: words on its empty canvas, or a new picture. */
-export const startWritten = (state: Pick<State, 'start' | 'keptDraft'>): boolean =>
-  !!state.start.recipe?.prompt.trim() || state.keptDraft !== null
+export const startWritten = (state: Pick<State, 'start' | 'keptDraft' | 'askedDraft'>): boolean =>
+  !!state.start.recipe?.prompt.trim() || state.keptDraft !== null || state.askedDraft !== null
 
 /**
  * Whether what the sample board's pictures lack waits to be told: on the page that opened it, until a card of it is
