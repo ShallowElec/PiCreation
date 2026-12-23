@@ -200,6 +200,7 @@ describe('the models sd-server runs', () => {
     ['on a card of 8 GB, following up to four pictures', [card(8)], 4],
     ['on a card of 6 GB, following up to three', [card(6)], 3],
     ['on a Mac with 16 GB', [card(16, MAC)], 4],
+    ['on a card whose driver says 4 GB or more, up to 6', [card(4, { mostBytes: 6 * 2 ** 30 })], 3],
   ])('edits with FLUX.2 klein 4B %s', (_, devices, maxImages) => {
     const library = LIBRARY.map(([m]) => m)
     const model = choicesFrom(library, ALL, devices).models.find((m) => m.id === KLEIN.path)

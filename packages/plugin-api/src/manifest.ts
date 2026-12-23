@@ -14,8 +14,8 @@ import { explainIssues } from './issues'
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
  * unread, an exporter's recipe as text other tools read, the failure of a run too little GPU memory was free for,
  * models of several files offered as one download, a model file's header, the grid of a model's sizes, why a model
- * cannot run on the machine, an engine that wants its pictures upright and opaque, the task `camera-angle`, and which
- * way a program failed to start. 0.7.3 adds whether an importer keeps what it reads.
+ * cannot run on the machine, an engine that wants its pictures upright and opaque, the task `camera-angle`, which way a
+ * program failed to start, and the most memory a card may have whose driver does not say. 0.7.3 adds whether an importer keeps what it reads.
  */
 export const API_VERSION = '0.7.3'
 

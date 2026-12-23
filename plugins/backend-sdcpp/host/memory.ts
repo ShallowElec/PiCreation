@@ -40,6 +40,9 @@ const FOUR_PICTURES = 6.5 * GIB
 
 export const gib = (bytes: number) => `${(bytes / GIB).toFixed(1)} GB`
 
+/** `devices` as large as they may be, where a driver does not say how large: a model is not taken away on a guess. */
+export const atMost = (devices: GpuDevice[]) => devices.map((d) => ({ ...d, totalBytes: d.mostBytes ?? d.totalBytes }))
+
 /** The size of the largest of `devices`. */
 const largest = (devices: GpuDevice[]) => Math.max(0, ...devices.map((d) => d.totalBytes))
 

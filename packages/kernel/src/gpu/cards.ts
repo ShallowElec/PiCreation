@@ -7,6 +7,7 @@ import type { Machine } from '../runtimes'
 export interface Card {
   name: string
   totalBytes: number
+  mostBytes?: number
   usedBytes?: number
   /** The file that says what is in use of it, where its driver keeps one. */
   used?: string
@@ -55,11 +56,13 @@ async function onLinux(m: Machine): Promise<Card[]> {
     if (slot === INSIDE_INTEL) return null
     // i915 does not say how much memory a card has. The largest window the card can open on it, a bit for each size from
     // 1 MiB up, is as large, or the next power of two: one of 8 GiB is a card's of 6 or 8, and one of 16 a card's of 12
-    // or 16. The smaller counts, as a model too large for a card fails only after gigabytes of download.
+    // or 16. The smaller counts, as a model too large for a card fails only after gigabytes of download, and the larger
+    // goes with it, as it takes no model away from a card that may run it.
     const capacity = new RegExp(`:drm/${slot}/vram0 (\\d+)$`, 'm').exec(said)?.[1]
     const window = 2 ** (20 + Math.floor(Math.log2(parseInt(files.resource2_resize!, 16))))
-    const totalBytes = capacity ? Number(capacity) : window < 8 * 2 ** 30 ? window : 0.75 * window
-    return { name: await named(m, 'Intel', slot), totalBytes }
+    const name = await named(m, 'Intel', slot)
+    if (capacity) return { name, totalBytes: Number(capacity) }
+    return window < 8 * 2 ** 30 ? { name, totalBytes: window } : { name, totalBytes: 0.75 * window, mostBytes: window }
   })
   return (await Promise.all(cards)).filter((card) => card !== null)
 }

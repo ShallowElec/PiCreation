@@ -183,7 +183,9 @@ describe('Gpu.devices', () => {
       machine({ sh: INTEL_FILES, [database('0000:0c:00.0')]: 'ID_MODEL_FROM_DATABASE=Battlemage G21 [Arc B580]\n' }),
       [
         // Their driver tells no size but by a power of two, 16, 8 and 4 GiB, and nothing here knows their names.
-        ...[12, 6, 4].map((gib, index) => ({ index, name: 'Intel', vendor: 'other' as const, totalBytes: gib * GIB })),
+        { index: 0, name: 'Intel', vendor: 'other', totalBytes: 12 * GIB, mostBytes: 16 * GIB },
+        { index: 1, name: 'Intel', vendor: 'other', totalBytes: 6 * GIB, mostBytes: 8 * GIB },
+        { index: 2, name: 'Intel', vendor: 'other', totalBytes: 4 * GIB },
         { index: 3, name: 'Intel Arc B580', vendor: 'other', totalBytes: 12809404416 },
       ],
     ],

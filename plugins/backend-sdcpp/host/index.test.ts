@@ -426,6 +426,12 @@ describe('runs', () => {
     await expect(drawn()).rejects.toThrow('缺少 Lightning LoRA')
   })
 
+  it('starts Qwen-Image-Edit-2511 on a card that may be large enough, where the driver does not say how large it is', async () => {
+    const { backend, work } = await setUp('vulkan', qwen(), {}, [{ ...card(), vendor: 'other', totalBytes: 6 * GIB, mostBytes: 8 * GIB }])
+    await backend.generate(request({ model: join(MODELS, 'qwen.gguf') }), job())
+    expect(await argsOf(work)).toContain('--lora-model-dir')
+  })
+
   it('refuses a picture larger than FLUX.2 klein 4B draws, saying how large it may be', async () => {
     const { backend } = await setUp('cpu', KLEIN_PARTS, {}, [card()])
     await expect(backend.check!(request({ model: KLEIN.path, width: 1536, height: 1536 }), {})).resolves.toEqual({

@@ -26,7 +26,7 @@ import type {
 } from '@picreation/plugin-api'
 import { CardFull, SdClient, type Job } from './client.ts'
 import { cardsOf, COMPONENTS, Engines, LibrariesMissing, supervise, type Engine, type Server } from './engine.ts'
-import { GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
+import { atMost, GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
 import { choicesFrom, lacks, wantsHeader, type Found, type Lora, type Model } from './models.ts'
 import { withOffers } from './offers.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Extras, type Submission } from './request.ts'
@@ -362,7 +362,9 @@ class SdcppBackend implements Backend {
   /** What the card has for `model` now, when it is one kept within what is free; throws when that is too little to start. */
   async #room(model: Model | undefined): Promise<Room | undefined> {
     if (!model?.least) return undefined
-    const room = roomOn(await this.#cards(), model.bytes)
+    const cards = await this.#cards()
+    const sure = roomOn(cards, model.bytes)
+    const room = sure && sure.free < model.least.free ? roomOn(atMost(cards), model.bytes) : sure
     if (room && room.free < model.least.free)
       throw Object.assign(new Error(tooLittle(model.least.free, room.free)), { code: 'memory_taken' })
     return room

@@ -12,7 +12,7 @@
  */
 import { basename } from 'node:path'
 import type { Capability, GpuDevice, Limits, ModelChoice, ModelEntry, ModelHeader, ModelKind } from '@picreation/plugin-api'
-import { GIB, gib, picturesOn, tooSmall, type Least } from './memory.ts'
+import { atMost, GIB, gib, picturesOn, tooSmall, type Least } from './memory.ts'
 
 type Tensors = ModelHeader['tensors'] | undefined
 
@@ -494,7 +494,7 @@ export function choicesFrom(entries: ModelEntry[], headers: ReadonlyMap<string, 
       }
     }
     const { capabilities, imageInputs, takes, limits, steps, shift, least } = family
-    const needs = least && tooSmall(devices, least)
+    const needs = least && devices && tooSmall(atMost(devices), least)
     const unfit = unsupported ? `stable-diffusion.cpp 不能运行 ${unsupported}` : needs && `该模型${needs}`
     const lacking = !unfit && missing.length > 0
     const taken = unfit ? undefined : family.taken?.(m, header)
