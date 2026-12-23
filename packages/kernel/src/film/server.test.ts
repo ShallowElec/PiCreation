@@ -421,6 +421,9 @@ describe('the programs it runs', () => {
 
   it('give way to the server’s other work', async () => {
     // These tests may give way themselves.
-    expect(await logged('echo "at $(nice)" >&2')).toContain(`FFmpeg: at ${Math.max(10, getPriority())}`)
+    const least = Math.max(10, getPriority())
+    // The kernel lowers it right after the start, which the script's first line can come before.
+    const script = `i=0; while [ "$(nice)" -lt ${least} ] && [ $i -lt 1000 ]; do i=$((i + 1)); done; echo "at $(nice)" >&2`
+    expect(await logged(script)).toContain(`FFmpeg: at ${least}`)
   })
 })

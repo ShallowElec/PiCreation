@@ -29,17 +29,33 @@ const { autoUpdater } = electronUpdater as unknown as {
 }
 const pinFile = () => join(paths.userData, 'update-pin.json')
 
-function setup() {
+/** The updates of an app whose person lets it end while `may` says so; `did` is what was done to it, in order. */
+function setup(may = () => true) {
+  const did: string[] = []
   const kernel = {
     previous: vi.fn(async () => ({ version: '0.1.0', format: 3, at: 0 })),
-    downgrade: vi.fn(async () => [{ name: '海边', lost: [] }]),
+    downgrade: vi.fn(async () => {
+      did.push('take the projects down')
+      return [{ name: '海边', lost: [] }]
+    }),
   }
+  const end = {
+    ask: async () => (did.push('ask'), may()),
+    stop: async () => {
+      await Promise.resolve()
+      did.push('stop the kernel')
+    },
+    reopen: () => void did.push('reopen'),
+  }
+  vi.mocked(autoUpdater.quitAndInstall).mockImplementation(() => void did.push('install'))
   return {
+    did,
     kernel,
     updates: new Updates(
       () => {},
       kernel,
       () => null,
+      end,
     ),
   }
 }
@@ -73,13 +89,39 @@ it('leaves the projects and the pin as they were when the older release fails to
 })
 
 it('takes the projects down and pins the app before restarting into the older version', async () => {
-  const { kernel, updates } = setup()
+  const { did, kernel, updates } = setup()
   await updates.rollback()
   autoUpdater.emit('update-downloaded', { version: '0.1.0' })
   await updates.install()
   expect(kernel.downgrade).toHaveBeenCalledWith(3, false)
   expect(JSON.parse(await readFile(pinFile(), 'utf8'))).toEqual({ version: '0.1.0' })
-  expect(autoUpdater.quitAndInstall).toHaveBeenCalled()
+  expect(did).toEqual(['ask', 'take the projects down', 'stop the kernel', 'install'])
+})
+
+it('starts the installer only once the kernel is gone', async () => {
+  const { did, updates } = setup()
+  autoUpdater.emit('update-downloaded', { version: '0.3.0' })
+  await updates.install()
+  expect(did).toEqual(['ask', 'stop the kernel', 'install'])
+})
+
+it('goes on running with the update waiting when the person stays', async () => {
+  const { did, kernel, updates } = setup(() => false)
+  await updates.rollback()
+  autoUpdater.emit('update-downloaded', { version: '0.1.0' })
+  await updates.install()
+  expect(did).toEqual(['ask'])
+  expect(kernel.downgrade).not.toHaveBeenCalled()
+  expect(updates.state).toEqual({ state: 'ready', version: '0.1.0', rollback: true })
+})
+
+it('comes back, saying why, when the installer cannot start', async () => {
+  const { did, updates } = setup()
+  autoUpdater.emit('update-downloaded', { version: '0.3.0' })
+  vi.mocked(autoUpdater.quitAndInstall).mockImplementation(() => void autoUpdater.emit('error', new Error('EACCES')))
+  await updates.install()
+  expect(did).toEqual(['ask', 'stop the kernel', 'reopen'])
+  expect(updates.state).toEqual({ state: 'error', message: 'EACCES' })
 })
 
 it.each([
