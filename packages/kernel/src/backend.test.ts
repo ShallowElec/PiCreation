@@ -33,6 +33,7 @@ import {
   type Call,
   type Job,
   type PluginCredentials,
+  type CallCheck,
   type RunProgress,
   type TaskCall,
 } from './backend'
@@ -1852,6 +1853,37 @@ describe('Backends', () => {
         expect(generate).not.toHaveBeenCalled()
         // As the budget gate checks a call of a run, so that nobody is asked to pay for what is then refused.
         expect(await backends.checkTask(call({ named }))).toEqual({ ok: false, reason: `${PRICE}。${why}` })
+      })
+
+      it.each<[string, { chosen?: true; named?: true }, CallCheck]>([
+        [
+          'it waits for one the person chose for the picture’s model',
+          { chosen: true },
+          { ok: true, waits: { why: '正在等待租的机器启动' } },
+        ],
+        ['it waits for one the run’s check named', { named: true }, { ok: true, waits: { why: '正在等待租的机器启动' } }],
+        ['it goes on without one nobody sent it to', {}, { ok: true, runs: { model: 'C', backend: '云端' } }],
+      ])('with the engine of a rented machine starting again, %s', async (_, sent, checked) => {
+        const backends = new Backends(
+          () => ({ fields: [], values: {} }),
+          () => undefined,
+          requests,
+        )
+        backends.attach(
+          [
+            { id: 'rented', name: '租的机器', plugin: 'r', version: '1.0.0', billed: true },
+            { id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' },
+          ],
+          { check: async () => ({ ok: true }) } as unknown as BackendCalls,
+        )
+        backends.catalog('cloud', offers([cut('c')], { cloud: true }))
+        backends.catalog('rented', offers([r, cut('x')]))
+        backends.remember({ get: () => ({}), save: async () => undefined })
+        if (sent.chosen) await backends.runOn('r', 'rented', OWNER)
+        const place = backends.named(call().recipe, OWNER)['remove-background']!
+        backends.catalog('rented', offers([], { ready: false, busy: '正在启动引擎' }))
+        const named = sent.named && { 'remove-background': { ...place, backend: 'rented', name: '租的机器', model: 'x' } }
+        expect(await backends.checkTask(call({ account: OWNER, ...(named ? { named } : {}) }))).toMatchObject(checked)
       })
 
       it('the task goes to the cloud one its check named, though another engine is starting again', async () => {

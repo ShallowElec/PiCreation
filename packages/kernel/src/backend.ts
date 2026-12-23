@@ -1154,12 +1154,16 @@ export class Backends {
   }
 
   /**
-   * An engine that has not said which models it runs, by name, so one of them may do a task for free; undefined once all
-   * have. A platform costs, and a machine billed by the time takes no task by itself, so neither is one to wait for.
+   * An engine that has not said which models it runs, by name, so one of them may do the task of `call` for free;
+   * undefined once all have. A platform costs, so it is none to wait for; nor is a machine billed by the time, which
+   * takes a task only where the person chose it for the picture's model or the check of the run `call` is of named it.
    */
-  #untold(): string | undefined {
+  #untold({ task, recipe, account, named }: TaskCall): string | undefined {
     if (!this.#plugins) return '插件'
-    return this.#declared.find((d) => !d.billed && !this.#catalogs.get(d.id)?.cloud && !this.#told(d.id))?.name
+    const { choices } = this.#person(account)
+    const model = this.#now('model', recipe.model)
+    const sent = [Object.hasOwn(choices, model) ? choices[model] : undefined, named?.[task]?.backend]
+    return this.#declared.find((d) => (!d.billed || sent.includes(d.id)) && !this.#catalogs.get(d.id)?.cloud && !this.#told(d.id))?.name
   }
 
   /**
@@ -2028,7 +2032,7 @@ export class Backends {
       : [...there, own, ...where(false), ...where(true)]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
     let blocked: string | undefined
-    let waitsFor = now ? undefined : this.#untold()
+    let waitsFor = now ? undefined : this.#untold(call)
     for (const [backend, id] of tries) {
       const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
       if (id === undefined && catalog?.cloud && waitsFor !== undefined) break
