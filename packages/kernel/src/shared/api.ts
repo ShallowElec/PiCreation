@@ -234,7 +234,10 @@ export interface OpenRequest {
   at: number
   status: 'unknown' | 'lost' | 'cancelling' | 'stopped' | 'completed' | 'made' | 'expired' | 'failed'
   cost?: Cost
-  /** Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it. */
+  /**
+   * Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it, or
+   * `checkRequest` one that was called off.
+   */
   unfetched?: true
   /** The platform took it and does not know it any more, so whether it was done, and what it cost, cannot be learnt. */
   missing?: true

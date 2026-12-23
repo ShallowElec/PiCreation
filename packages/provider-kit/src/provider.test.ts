@@ -283,6 +283,17 @@ describe('a provider definition', () => {
     expect(fake.waits.reduce((a, b) => a + b, 0) / 1000).toBe(32)
   })
 
+  it.each<[string, Routes[string], string]>([
+    ['cannot be reached for ten minutes', { status: 500 }, '无法连接平台'],
+    ['is refused in words of its own', { status: 451 }, '下载结果失败'],
+    ['is none', { bytes: new Uint8Array() }, '结果文件无效'],
+  ])('says that a job is done and paid for, and can be fetched again, when its file %s', async (_, file, message) => {
+    const heard: string[] = []
+    const failure = expect(runOn(await withResult({ [RESULT]: done, [FILE]: file }), video, { heard })).rejects
+    await failure.toMatchObject({ code: 'unfetched', message: expect.stringContaining(message) as unknown })
+    expect(heard).toEqual(['sending', 'submitted'])
+  })
+
   /** The provider, whose pictures come with the answer to their request, by address `url`. */
   const byAddress = {
     ...definition,
@@ -345,19 +356,22 @@ describe('a provider definition', () => {
     expect(fake.waits).toEqual(request === video ? [2000] : [])
   })
 
-  it.each<[string, Routes[string]]>([
-    ['cannot be fetched', { status: 503 }],
-    ['is not there yet', { status: 404 }],
-  ])('ends a run called off while it waits for a file that %s', async (_, reply) => {
+  it.each<[string, Routes[string], string, string | undefined]>([
+    ['called off while it waits for a file that cannot be fetched, as paid for', { status: 503 }, 'Error', 'unfetched'],
+    ['called off while it waits for a file that is not there yet, as paid for', { status: 404 }, 'Error', 'unfetched'],
+    ['no longer watched while it waits for a file, as that', { status: 404 }, 'Unwatched', undefined],
+  ])('ends a run %s', async (_, reply, name, code) => {
     const abort = new AbortController()
+    const reason = Object.assign(new Error('cancelled'), { name })
     fake = await fakeProvider({ ...finished, [FILE]: reply })
     // The wait after the job's own first is the one between two tries for its file.
     const wait: FakeProvider['wait'] = (ms, signal) => {
-      if (fake.waits.length) abort.abort(new Error('cancelled'))
+      if (fake.waits.length) abort.abort(reason)
       return fake.wait(ms, signal)
     }
     const backend = createProvider(definition, {}, { ...fake, wait })
-    await expect(runOn(backend, video, { signal: abort.signal })).rejects.toThrow('cancelled')
+    const failure: unknown = await runOn(backend, video, { signal: abort.signal }).catch((error: unknown) => error)
+    expect({ code: (failure as { code?: string }).code, itself: failure === reason }).toEqual({ code, itself: code === undefined })
     expect(fake.waits).toHaveLength(2)
   })
 

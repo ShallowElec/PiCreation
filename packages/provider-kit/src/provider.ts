@@ -32,20 +32,7 @@ import {
   type ProviderOperation,
   type ProviderPoll,
 } from './definition.ts'
-import {
-  ANSWER_MS,
-  answered,
-  build,
-  CallFailed,
-  known,
-  MESSAGES,
-  NotAllowed,
-  redact,
-  said,
-  send,
-  type Paid,
-  type Transport,
-} from './http.ts'
+import { ANSWER_MS, answered, build, CallFailed, known, MESSAGES, redact, said, send, type Paid, type Transport } from './http.ts'
 import { extension, pictureSize, sniff } from './media.ts'
 import { decodePng, encodePng } from './png.ts'
 import { first, select, type Lazy } from './template.ts'
@@ -198,9 +185,9 @@ const defaultWait = (ms: number, signal: CancelSignal) =>
 
 /**
  * How long a run called off still goes on at the platform: to let a request half sent end, cancel the job, and learn
- * whether that stopped it. As long as the app waits for a cancelled cloud run.
+ * whether that stopped it. The app waits 15 s for a cancelled cloud run, and is to hear by then what became of it.
  */
-const CANCEL_MS = 15_000
+const CANCEL_MS = 14_000
 /** The waits between two looks at a job being cancelled, in seconds: a platform takes a moment to stop one. */
 const CONFIRM_EVERY = [1, 2, 4]
 
@@ -217,6 +204,9 @@ const MISSING_MS = 30_000
 
 /** The file a platform answered with is not to be had at its address: such an address holds for a while only. */
 class FileGone extends Error {}
+
+/** Whether the app only stops watching a job (`JobContext.signal`), which it picks up again later, rather than calling it off. */
+const unwatched = (signal: CancelSignal): boolean => (signal.reason as Error | undefined)?.name === 'Unwatched'
 
 /** Aborts CANCEL_MS after `signal` does. */
 function graceAfter(signal: CancelSignal): AbortSignal {
@@ -461,6 +451,16 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   const ending = (code: 'expired' | 'missing' | 'unfetched', cause: unknown) =>
     Object.assign(new CallFailed(MESSAGES[code], { cause }), { code, ...(cause instanceof FileGone && { said: cause.message }) })
 
+  /**
+   * What a run ends on whose job was done, and is paid for, but whose files could not be had, for `error`: the app keeps
+   * what finds them again. One that says that the disk is full stays as it is, which the app knows by its code.
+   */
+  function unfetched(error: unknown, signal: CancelSignal): unknown {
+    if (gone(error) || error === signal.reason) return ending('unfetched', error)
+    const full = ['ENOSPC', 'EDQUOT'].includes((error as NodeJS.ErrnoException).code ?? '')
+    return full ? error : Object.assign(error as Error, { code: 'unfetched' })
+  }
+
   /** Follows a submitted job until it ends and answers what holds its outputs; cancels it at the platform when called off. */
   async function follow(f: Following): Promise<Json> {
     const { poll, job } = f
@@ -479,8 +479,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         interval = Math.min(poll.max, interval * 1.5)
       }
     } catch (error) {
-      // The app resumes a job it only stops watching (`JobContext.signal`), so that one runs on.
-      if (job.signal.aborted && (job.signal.reason as Error | undefined)?.name !== 'Unwatched') return callOff(f)
+      if (job.signal.aborted && !unwatched(job.signal)) return callOff(f)
       // It took the job, so what became of that, and what it cost, is only not known any more.
       if (unknownJob(error)) throw ending('missing', error)
       if (error instanceof Error && error.message === MESSAGES.refused) job.ended?.()
@@ -555,8 +554,14 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     return new Uint8Array(bytes)
   }
 
-  /** Saves the files an answer holds into the request's folder. */
-  async function saved(op: ProviderOperation, answer: Json, r: GenerateRequest, job: JobContext, signal: CancelSignal): Promise<Output[]> {
+  /** Saves the files an answer holds into the request's folder; `invalid`, it held one that is none. */
+  async function saved(
+    op: ProviderOperation,
+    answer: Json,
+    r: GenerateRequest,
+    job: JobContext,
+    signal: CancelSignal,
+  ): Promise<{ outputs: Output[]; invalid: boolean }> {
     const spec = op.outputs
     const outputs: Output[] = []
     let invalid = false
@@ -604,13 +609,12 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       } else if (mime.startsWith('audio/')) outputs.push({ kind: 'audio', file, mime, duration: r.duration ?? 0 })
       else outputs.push({ kind: 'image', file, mime, ...size })
     }
-    if (outputs.length) return outputs
-    // What has a job or an address can be fetched again; what came with the answer to its request cannot.
-    if (!invalid || !(op.job || linked(spec, answer))) job.ended?.()
-    if (invalid) throw new Error('平台返回的结果文件无效，请重试')
-    const refused = spec.refusal?.some(({ path, values }) => select(answer, path).some((v) => !values || among(values, v)))
-    throw new Error(refused ? MESSAGES.refused : '平台没有返回结果')
+    return { outputs, invalid }
   }
+
+  /** Whether `answer`, which holds no file, says that the platform would not make one. */
+  const refused = ({ outputs }: ProviderOperation, answer: Json) =>
+    outputs.refusal?.some(({ path, values }) => select(answer, path).some((v) => !values || among(values, v)))
 
   async function run(r: GenerateRequest, job: JobContext, state?: JobState): Promise<Made> {
     const resumed = state === undefined ? undefined : kept(state)
@@ -665,7 +669,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     }
     job.progress({ phase: '下载结果' })
     let again = false
-    const outputs = await persist(
+    const { outputs, invalid } = await persist(
       job,
       async () => {
         if (again && following) answer = await resultAgain(following, grace)
@@ -675,10 +679,15 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       // Nothing at the platform says again where a file is that came with no job, so it is tried for as long as may be.
       following ? job.signal : grace,
     ).catch((error: unknown) => {
-      // Paid for, and the app has what finds it again: a refused file may be gone, or only kept from here, as by a proxy.
-      if (error instanceof NotAllowed) throw Object.assign(error, { code: 'unfetched' })
-      throw gone(error) ? ending('unfetched', error) : error
+      throw unwatched(job.signal) ? error : unfetched(error, job.signal)
     })
+    if (!outputs.length) {
+      const nothing = new Error(invalid ? '平台返回的结果文件无效，请重试' : refused(op, answer) ? MESSAGES.refused : '平台没有返回结果')
+      // What has a job or an address can be fetched again; what came with the answer to its request cannot.
+      if (invalid && (op.job || linked(op.outputs, answer))) throw unfetched(nothing, job.signal)
+      job.ended?.()
+      throw nothing
+    }
     const where = { response: answer, job: found }
     const seed = op.seed ? Number(first(where, op.seed)) : NaN
     // The actual cost where the answer says it, else the estimate: some providers send it only now and then. The app knows

@@ -306,7 +306,7 @@ describe('a project bundle', () => {
   })
 
   it('tells a server which project it exports, until that is done', async () => {
-    const idle = { runs: 0, turns: 0, films: 0, exports: [] }
+    const idle = { runs: 0, turns: 0, films: 0, exports: [], unsaved: false }
     await exported()
     expect(busyChanged.mock.calls).toEqual([[{ ...idle, exports: [await openDir()] }], [idle]])
   })

@@ -8,8 +8,8 @@ import { readFile } from 'node:fs/promises'
 import type { Cost, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import { unreachable } from '@picreation/provider-kit'
 import { Starting } from './backend'
-import { isFull, reasonOf } from './diskFloor'
-import { CLOUD_GRACE_MS, PluginError } from './pluginHost'
+import { reasonOf } from './diskFloor'
+import { CLOUD_GRACE_MS, paidFor, PluginError } from './pluginHost'
 import { jobRunsOn, PluginGone, RunFailure, Unwatched } from './runs'
 import { saidOf } from './said'
 import { KernelError } from './shared/rpc'
@@ -324,12 +324,6 @@ export class PaidRequests {
         over()
         // Not over, but no longer watched: it goes on once the project is opened again.
         if (!record || this.#held || signal.reason instanceof Unwatched) return shown
-        // Its plugin writes nothing before the platform has made it, and says itself when it cannot have what that made.
-        if (error instanceof PluginError && (isFull(error) || error.code === 'unfetched') && !calledOff()) {
-          this.#charge(record)
-          now({ charged: true })
-          return unstored(error)
-        }
         if (error instanceof PluginError && error.code === 'expired') {
           // Its run says so on the card, and one the person had called off says nothing any more.
           if (calledOff() || record.late) this.expire(record)
@@ -339,9 +333,15 @@ export class PaidRequests {
           }
           return new RunFailure(shown instanceof Error ? shown.message : String(shown), { code: error.code, said: error.said })
         }
+        const made = paidFor(error)
+        if (made) this.#charge(record)
         if (calledOff()) {
-          now({ status: 'stopped' })
+          now({ status: 'stopped', ...(made ? { charged: true } : {}) })
           return shown
+        }
+        if (made) {
+          now({ charged: true })
+          return unstored(error)
         }
         if (error instanceof PluginError && error.code === 'missing') {
           // Kept with its job, which the platform can be asked about once more.
@@ -363,7 +363,7 @@ export class PaidRequests {
     const message = error instanceof Error ? error.message : String(error)
     const why = gone
       ? stopped(to)
-      : unreachable(message)
+      : unreachable(message) && !record.charged
         ? `与「${to.platform}」的连接中断，任务可能已经完成并计费`
         : shown instanceof Error
           ? shown.message

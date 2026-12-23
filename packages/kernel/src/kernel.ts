@@ -61,7 +61,7 @@ import { openSession } from './openSession'
 import { GatewayPersons, PrefsPersons } from './person'
 import { personalViews, type Personal } from './personal'
 import type { GatewayLink, WorkerLink } from './gatewayLink'
-import type { KernelParts } from './parts'
+import type { KernelParts, Leaving } from './parts'
 import { givenArgs, ownFolder, shownError, shownResult } from './ownFolder'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
@@ -291,9 +291,9 @@ interface CommonOptions {
 
 /**
  * What goes on in a kernel with no one acting: how many runs, queued or running, agent turns and film jobs, and the
- * folder of the project each export reads.
+ * folder of the project each export reads. `unsaved`, the last changes could not be written, which is tried again.
  */
-export type Busy = Record<'runs' | 'turns' | 'films', number> & { exports: string[] }
+export type Busy = Record<'runs' | 'turns' | 'films', number> & { exports: string[]; unsaved: boolean }
 
 export type KernelOptions = CommonOptions &
   (
@@ -1327,7 +1327,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /**
    * Asks the person at page `client` whether the last changes of the project that is open are given up, where its file
    * cannot be written: that may never be possible again, as with its folder deleted. Answers the session they are given
-   * up of. After any other answer, 重试 among them, `openProject` tries once more to write them.
+   * up of. After any other answer, 重试 among them, it tries once more to write them, and refuses when that fails.
    */
   async function givesUp(client: string | undefined, account: string): Promise<Session | null> {
     const leaving = session
@@ -1343,7 +1343,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       account,
       ...(client === undefined ? {} : { client }),
     })
-    return answer.action === 'accept' ? leaving : null
+    if (answer.action === 'accept') return leaving
+    await refuseUnsaved(leaving)
+    return null
+  }
+
+  /** Refuses to close `leaving` while its file lacks its last changes. */
+  async function refuseUnsaved(leaving: Session | null): Promise<void> {
+    const unsaved = await leaving?.unsaved()
+    if (unsaved !== undefined) throw new KernelError('unavailable', `更改还没有保存：${unsaved}`)
   }
 
   /**
@@ -1379,11 +1387,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   /**
-   * Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. `now`, the one
-   * open before closes without waiting for a platform's answer. That one stays open while its file cannot be written,
-   * unless the person gave up what it lacks (`givenUp`).
+   * Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. The one open
+   * before stays open while its file cannot be written, unless the person gave up what it lacks (`leaving`).
    */
-  async function openProject(dir: string, name: string, account: string, now = false, givenUp: Session | null = null): Promise<void> {
+  async function openProject(dir: string, name: string, account: string, leaving?: Leaving): Promise<void> {
     const at = resolve(dir)
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
@@ -1400,9 +1407,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     try {
       const start = await openSession(parts, dir, name)
       const closing = session
-      const unsaved = closing === givenUp ? undefined : await closing?.unsaved()
-      if (unsaved !== undefined) throw new KernelError('unavailable', `更改还没有保存：${unsaved}`)
-      await closing?.close(false, now)
+      if (closing !== leaving?.givenUp) await refuseUnsaved(closing)
+      await closing?.close(false, leaving?.now)
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
       opened = await start()
@@ -1418,6 +1424,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (unlock) locked = { dir: at, unlock }
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
+    opened.chargeAgain()
     opened.pluginsChanged()
     opened.fillRefs(backends.info(OWNER), library.list())
     void carried.ensure()
@@ -1478,11 +1485,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     workspace,
     projects,
     current,
-    async openProject(dir, name, { principal, client }) {
-      if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
+    async leave({ principal, client }) {
+      // On a server the open one stays, as each has a page of its own.
+      if (gateway) return { givenUp: null, now: false }
       const account = accountOf(principal)
-      const givenUp = await givesUp(client, account)
-      await openProject(dir, name, account, await leaves(client, account), givenUp)
+      return { givenUp: await givesUp(client, account), now: await leaves(client, account) }
+    },
+    async openProject(dir, name, by, leaving) {
+      const { principal, client } = by
+      if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
+      await openProject(dir, name, accountOf(principal), leaving ?? (await parts.leave(by)))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
       return null
     },
@@ -1897,10 +1909,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { busyChanged } = options
   if (busyChanged) {
     // Heard before the project opens, as the runs it picks up again count too.
-    let busy: Busy = { runs: 0, turns: 0, films: 0, exports: [] }
+    let busy: Busy = { runs: 0, turns: 0, films: 0, exports: [], unsaved: false }
     const tell = (change: Partial<Busy>) => {
       const now = { ...busy, ...change }
-      if (now.runs === busy.runs && now.turns === busy.turns && now.films === busy.films && now.exports === busy.exports) return
+      if ((Object.keys(now) as (keyof Busy)[]).every((key) => now[key] === busy[key])) return
       busy = now
       busyChanged(now)
     }
@@ -1911,6 +1923,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     kernel.on('agent', (agent) => tell({ turns: agent.running.length }))
     kernel.on('filmJob', (job) => tell({ films: filmUnderWay(job) ? 1 : 0 }))
     projects.onExports((exports) => tell({ exports }))
+    kernel.on('save', ({ state }) => {
+      if (state !== 'saving') tell({ unsaved: state === 'failed' })
+    })
   }
 
   await mkdir(dataDir, { recursive: true })

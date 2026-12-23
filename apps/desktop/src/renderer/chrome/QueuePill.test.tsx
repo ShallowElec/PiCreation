@@ -402,6 +402,13 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
     ['查询平台', '移出列表'],
   ],
   [
+    'cancelled, whose result was made and paid for by then',
+    { checkable: true, unfetched: true, page: PAGE },
+    '待确认 1',
+    '任务已完成并计费，结果还没有保存到项目',
+    ['查询平台', '移出列表'],
+  ],
+  [
     'cancelled, of which only the platform’s own page tells',
     { page: PAGE },
     '待确认 1',

@@ -627,6 +627,16 @@ export class Session {
     }
   }
 
+  /**
+   * Puts what the platforms have made in the ledger once more: the list of requests may say that it was paid for where
+   * the ledger does not, as the app ended while only the project's disk was full. Once the project is the one open, as
+   * the pages are told of what is spent.
+   */
+  chargeAgain(): void {
+    for (const { id, origin, title, node, cost, charged } of this.#paid.all())
+      if (charged && cost) this.#charge(origin, title, node, [cost], true, id)
+  }
+
   /** A step's `settings`, each model a model field names by an id it had before named by its id now (`current`); `settings` itself when none is. */
   #renamedSettings(kind: string, settings: StepCallRecord['settings'], current: CurrentIds): StepCallRecord['settings'] {
     const fields = this.#backends.steps.contribution(kind)?.settings ?? {}
@@ -953,7 +963,7 @@ export class Session {
           ...(to?.page ? { page: to.page } : {}),
           ...(cost ? { cost } : {}),
           ...(to && state !== undefined && !this.#backends.platforms.holds(to) ? { away: true as const } : {}),
-          ...(r.charged && status === 'lost' ? { unfetched: true as const } : {}),
+          ...(r.charged && (status === 'lost' || status === 'stopped') ? { unfetched: true as const } : {}),
           ...(own && this.#reconnects(r) ? { reconnects: true as const } : {}),
           ...(this.#outdated(r) ? { outdated: true as const } : {}),
           ...(status === 'unknown' && state !== undefined ? { missing: true as const } : {}),

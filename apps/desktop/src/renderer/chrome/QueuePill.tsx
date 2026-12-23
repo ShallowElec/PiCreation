@@ -186,12 +186,12 @@ function requestText(
   picture: string | undefined,
 ): { state: string; tone: Tone; text: string } {
   const at = platform ? `「${platform}」` : '平台'
+  if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
   switch (status) {
     case 'unknown':
       if (missing) return { state: '找不到任务', tone: 'warn', text: `${at}已找不到这个任务，可能已经计费` }
       return { state: '状态未知', tone: 'warn', text: `不确定${at}是否收到了这次请求，可能会计费` }
     case 'lost':
-      if (unfetched) return { state: '结果未保存', tone: 'warn', text: '任务已完成并计费，结果还没有保存到项目' }
       return { state: '连接中断', tone: 'warn', text: `与${at}的连接中断，任务可能已经完成并计费` }
     case 'cancelling':
       return { state: '正在取消', tone: 'warn', text: `正在等待${at}确认取消` }

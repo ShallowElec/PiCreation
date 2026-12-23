@@ -52,13 +52,13 @@ const platform = {
 const FRESH = { ...platform }
 
 /**
- * The plugin of that platform. Its waits take a thousandth of their time, but for those of 15 s, which bound an answer:
+ * The plugin of that platform. Its waits take a thousandth of their time, but for those of 14 s, which bound an answer:
  * no look at a job (`max`) waits that long. It sends for model S without a word, as a plugin made before `sending` was,
  * model U has no price, and model Q answers with the picture itself, or its address, with no job to ask about.
  */
 const plugin = (url: string) => `
 const { setTimeout } = globalThis
-globalThis.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 1000 && ms <= 30000 && ms !== 15000 ? ms / 1000 : ms, ...args)
+globalThis.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 1000 && ms <= 30000 && ms !== 14000 ? ms / 1000 : ms, ...args)
 const make = (operation) => ({ operation })
 const price = [{ amount: 0.6 }]
 const silent = (cloud) => ({ ...cloud, generate: (r, job) => cloud.generate(r, r.model === 's' ? { ...job, sending: undefined } : job) })
@@ -590,13 +590,41 @@ it('a picture that came with the answer to its request and cannot be stored is p
   await back()
 }, 60_000)
 
-it('a picture that came as an address its platform refuses, with no job, is fetched later at no other cost', async () => {
-  platform.file = 403
-  const id = await add('picture', 1, 'Q')
-  await kernel.run([id])
-  const { id: request, unfetched } = await lost(id)
-  expect({ unfetched, spent: (await kernel.session()).spent }).toEqual({ unfetched: true, spent: [{ amount: 0.6, currency: 'USD' }] })
-  platform.file = 200
+it.each([
+  ['its platform refuses', 403, '平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表'],
+  ['cannot be reached', 500, '无法连接平台：检查网络或代理后重试'],
+])(
+  'a picture that came as an address that %s, with no job, is fetched later at no other cost',
+  async (_, file, why) => {
+    platform.file = file
+    const id = await add('picture', 1, 'Q')
+    await kernel.run([id])
+    const { id: request, unfetched } = await lost(id)
+    expect({ unfetched, said: (await failure())?.message, spent: (await kernel.session()).spent }).toEqual({
+      unfetched: true,
+      said: `任务已完成并计费，但结果没有保存：${why}`,
+      spent: [{ amount: 0.6, currency: 'USD' }],
+    })
+    platform.file = 200
+    await kernel.reconnect(request)
+    await arrived('picture', id)
+  },
+  60_000,
+)
+
+it('what a picture cost is in the ledger again after the app quit while the disk of its project alone was full', async () => {
+  const id = await ordered('picture')
+  const back = await noRoom()
+  const ledger = join((await kernel.session()).project.dir, 'agent')
+  await writeFile(ledger, '')
+  platform.says = 'completed'
+  const { id: request } = await lost(id)
+  await kernel.close()
+  await back()
+  await rm(ledger)
+  await start()
+  await ready()
+  expect((await kernel.session()).spent).toEqual([{ amount: 0.6, currency: 'USD' }])
   await kernel.reconnect(request)
   await arrived('picture', id)
 }, 60_000)
@@ -995,6 +1023,21 @@ describe('a run the person cancels', () => {
     platform.says = 'completed'
     await kernel.checkRequest((await open())[0]!.id)
     await soon(async () => expect(await left(id)).toEqual({ results: 0, open: [['expired', false]], spent: [0.6] }))
+  }, 60_000)
+
+  it('whose file is not to be had by then is paid for, and fetched as the platform is asked again', async () => {
+    const id = await ordered('picture')
+    const { promise, resolve } = Promise.withResolvers<void>()
+    Object.assign(platform, { file: 403, held: promise, says: 'completed' })
+    await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '下载结果' }))
+    await kernel.cancel(id)
+    resolve()
+    await soon(async () => expect(await left(id)).toEqual({ results: 0, open: [['stopped', true]], spent: [0.6] }))
+    const [request] = await open()
+    expect(request).toMatchObject({ unfetched: true })
+    platform.file = 200
+    await kernel.checkRequest(request!.id)
+    await soon(async () => expect(await left(id)).toEqual({ results: 1, open: [['completed', false]], spent: [0.6] }))
   }, 60_000)
 
   it('whose job the platform finished all the same gets its result when the person asks the platform, not shown in place of another', async () => {

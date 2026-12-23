@@ -124,6 +124,8 @@ type ColabLeft = Pick<ColabStatus, 'held' | 'pending' | 'unread'>
 export interface QuitDeps {
   /** Why the project's last changes are not on disk; null when they are. */
   unsaved(): Promise<string | null>
+  /** Whether the kernel has answered since it was started: one that never did holds nothing anyone typed. */
+  answered(): boolean
   /** The name of the cut being exported; null while none is. */
   exporting(): Promise<string | null>
   /** The machines, none while remote machines are off. */
@@ -154,11 +156,15 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
 
 /**
  * Whether the app may quit now, having asked about changes that are not saved, an export under way and what would go on
- * billing, and done what was chosen. A kernel that cannot say, as one being started again, is asked about nothing.
+ * billing, and done what was chosen. A kernel that cannot say, as one being started again, is asked about nothing, but
+ * one that answered before and does not in time now, as while its disk hangs, may have changes that are not saved.
  */
 export async function mayQuit(d: QuitDeps): Promise<boolean> {
-  const unsaved = await d.unsaved().catch(cannotSay<string | null>(d, 'whether the project is saved', null))
-  if (unsaved !== null && !(await d.confirm(unsavedDialog(`项目：${unsaved}`, '退出')))) return false
+  const unsaved = await d.unsaved().then(
+    (why) => why && `项目：${why}`,
+    (error: unknown) => cannotSay(d, 'whether the project is saved', isLate(error) && d.answered() ? undefined : null)(error),
+  )
+  if (unsaved !== null && !(await d.confirm(unsavedDialog(unsaved, '退出')))) return false
   const cut = await d.exporting().catch(cannotSay<string | null>(d, 'the export', null))
   if (cut !== null && !(await d.confirm(exportDialog(cut)))) return false
   const staying = (await d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', []))).filter(staysBilling)
@@ -198,6 +204,9 @@ const cannotSay =
     d.log(`could not read ${what}: ${reason(error)}`)
     return nothing
   }
+
+/** Whether `error` says that no answer came in time (`AbortSignal.timeout`). */
+const isLate = (error: unknown): boolean => error instanceof Error && error.name === 'TimeoutError'
 
 const colabLeft = (d: ColabDeps) => d.colab().catch(cannotSay<ColabLeft>(d, 'Google Colab’s GPUs', { held: [], pending: [] }))
 

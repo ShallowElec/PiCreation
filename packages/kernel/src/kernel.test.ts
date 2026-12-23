@@ -15,6 +15,7 @@ import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
 import { LOCK } from './lock'
+import { Project } from './project'
 import { Projects } from './projects'
 import { Session } from './session'
 import { Shares } from './shares'
@@ -190,6 +191,26 @@ describe('opening another project while the changes to the open one cannot be sa
       at: project.dir,
     })
     expect(await opening('accept')).toMatchObject({ said: '', at: other })
+  })
+
+  it.each([
+    ['the changes cannot be saved', write, { code: 'unavailable', message: '更改还没有保存：磁盘空间不足，腾出空间后重试' }],
+    ['there are none to save', async () => undefined, { code: 'ENOSPC' }],
+  ])('leaves no folder of a new project on a full disk when %s', async (_, change, error) => {
+    const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    const save = vi.spyOn(Project.prototype, 'save').mockRejectedValue(full)
+    await change()
+    await expect(kernel.newProject()).rejects.toMatchObject(error)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+    save.mockRestore()
+  })
+
+  it('leaves no copy of a project that is imported while they cannot be saved', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    await blocked()
+    await write()
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow(CHECK)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
   })
 
   it('saves them and opens it as the person has it tried again once there is room', async () => {
@@ -1043,7 +1064,7 @@ it('tells a server how many runs are under way each time the number changes', { 
     const ended = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.length === 0 && resolve()))
     await kernel.cancel(id)
     await ended
-    const idle = { runs: 0, turns: 0, films: 0, exports: [] }
+    const idle = { runs: 0, turns: 0, films: 0, exports: [], unsaved: false }
     expect(busyChanged.mock.calls).toEqual([[{ ...idle, runs: 1 }], [idle]])
   } finally {
     await kernel.close()
@@ -1214,6 +1235,26 @@ it('on a server, places a member’s models as they last chose at another of the
     push({ type: 'person', account: 'm', person: { runsOn: { m: 'b' } } })
     await told
     expect(await runsOn()).toEqual({ m: 'b' })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('tells a server that the last changes could not be saved, until they are', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const busyChanged = vi.fn()
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', busyChanged })
+  try {
+    const save = vi.spyOn(Project.prototype, 'save').mockRejectedValue(new Error('no'))
+    const write = (text: string) =>
+      kernel.execute({ command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '片段', text } } })
+    await write('森林')
+    await vi.waitFor(() => expect(busyChanged).toHaveBeenLastCalledWith(expect.objectContaining({ unsaved: true })))
+    save.mockRestore()
+    await write('海边')
+    await vi.waitFor(() => expect(busyChanged).toHaveBeenLastCalledWith(expect.objectContaining({ unsaved: false })))
+    expect(busyChanged).toHaveBeenCalledTimes(2)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
