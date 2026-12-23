@@ -500,6 +500,8 @@ function EngineCard({
   const builds = engineBuilds(b)
   const installing = builds.find((i) => i.state === 'downloading')
   const failed = builds.find((i) => i.state === 'failed')
+  // One that did not start, so the app uses another.
+  const refused = builds.find((i) => i.state !== 'failed' && i.problem !== undefined)
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
   // The plugin found that no build of its engine runs on this machine, such as one without an NVIDIA GPU.
   const unsupported = b.library?.unsupported
@@ -560,6 +562,7 @@ function EngineCard({
           <SettingsText store={store} text={failed?.problem ?? why} />
         </p>
       )}
+      {refused?.problem && <p className="engine-problem bad">{refused.problem}</p>}
       {(envs.length > 0 || components.length > 0) && (
         <span className="engine-chips">
           {envs.map((e) => (

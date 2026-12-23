@@ -145,7 +145,8 @@ export interface Engine {
  * The engine builds as library items: one per build this machine has, the recommended one marked. What is installed is
  * read from disk and what downloads from the queue, and a build is installed once its archive is there, whether it was
  * asked for here or came with a model, so all of it carries on through a restart. The recommended build is used as soon
- * as it is installed, unless the person chose the one in use by hand; both are kept in `engine/engine.json`.
+ * as it is installed, unless the person chose the one in use by hand, and gives way to that one again when it does not
+ * start; all three are kept in `engine/engine.json`.
  */
 export class Engines implements Library {
   readonly #root: string
@@ -157,6 +158,10 @@ export class Engines implements Library {
   #active: string | undefined
   /** The build the person asked for by hand last. */
   #chosen: string | undefined
+  /** The build in use before the one now, until that has started once. */
+  #before: string | undefined
+  /** The build that did not start and gave way to the one before it, and that in words. */
+  #refused: { variant: Variant; problem: string } | undefined
   #recommended: Variant | null = null
   /** Settles once the GPUs answered, or did not. */
   #asked: Promise<void> = Promise.resolve()
@@ -176,6 +181,7 @@ export class Engines implements Library {
     const saved = await this.#saved()
     this.#active = saved.active
     this.#chosen = saved.chosen
+    this.#before = saved.before
     await rm(join(this.#root, '.staging'), { recursive: true, force: true })
     await this.#read()
     this.#hooks.downloads.onProgress((download) => {
@@ -194,10 +200,10 @@ export class Engines implements Library {
   }
 
   /**
-   * The build in use and the one chosen by hand as `engine.json` names them. A missing file names none; so does one that
-   * cannot be read or is not what `#keep` writes, such as one cut short, which is logged, and the user picks a build again.
+   * The build in use, the one before it and the one chosen by hand as `engine.json` names them. A missing file names
+   * none; so does one that cannot be read or is not what `#keep` writes, such as one cut short, which is logged, and the user picks a build again.
    */
-  async #saved(): Promise<{ active?: string; chosen?: string }> {
+  async #saved(): Promise<{ active?: string; chosen?: string; before?: string }> {
     const file = join(this.#root, 'engine.json')
     const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') this.#hooks.log(`${file} could not be read, so no engine is in use: ${error.message}`, 'warn')
@@ -211,10 +217,14 @@ export class Engines implements Library {
       this.#hooks.log(`${file} is not JSON, so no engine is in use: ${(error as Error).message}`, 'warn')
       return {}
     }
-    const { active, chosen } = (saved ?? {}) as { active?: unknown; chosen?: unknown }
+    const { active, chosen, before } = (saved ?? {}) as { active?: unknown; chosen?: unknown; before?: unknown }
     if (active !== undefined && typeof active !== 'string')
       this.#hooks.log(`${file} names no engine folder, so no engine is in use`, 'warn')
-    return { ...(typeof active === 'string' ? { active } : {}), ...(typeof chosen === 'string' ? { chosen } : {}) }
+    return {
+      ...(typeof active === 'string' ? { active } : {}),
+      ...(typeof chosen === 'string' ? { chosen } : {}),
+      ...(typeof before === 'string' ? { before } : {}),
+    }
   }
 
   /**
@@ -229,10 +239,14 @@ export class Engines implements Library {
     return { ...this.#request(variant, asset), has }
   }
 
-  /** Whether the build in use is the one the person chose by hand. */
+  /**
+   * Whether the build in use is the one the person chose by hand. Where no choice was noted, as before this was kept, only
+   * the CPU's may have come by itself on a machine that is to have another.
+   */
   #byHand(): boolean {
     const variant = this.engine()?.variant
-    return variant !== undefined && variant === this.#chosen
+    if (variant === undefined) return false
+    return this.#chosen === undefined ? variant !== 'cpu' && variant !== this.#recommended : variant === this.#chosen
   }
 
   /** Whether models run on the processor, and stay there, though the machine has a graphics card another build runs on. */
@@ -276,6 +290,7 @@ export class Engines implements Library {
       tip: VARIANTS[variant].tip + (update ? `；可更新至 ${this.#release.tag}` : ''),
       ...(asset && (!installed || update) ? { size: asset.size } : {}),
       ...status,
+      ...(installed && this.#refused?.variant === variant ? { problem: this.#refused.problem } : {}),
       ...(installed && installed.dir === this.#active ? { active: true } : {}),
       ...(variant === this.#recommended ? { recommended: true } : {}),
     }
@@ -304,10 +319,41 @@ export class Engines implements Library {
     }
   }
 
-  async #use(dir: string | undefined, waits = false): Promise<void> {
+  async #use(dir: string | undefined, waits = false, before?: string): Promise<void> {
     this.#active = dir
+    this.#before = before
+    this.#refused = undefined
     await this.#keep()
     await this.#hooks.engineChanged(waits)
+  }
+
+  /** The engine in `dir` runs on this machine, so the build before it is not needed again. */
+  async started(dir: string): Promise<void> {
+    if (this.#before === undefined || this.engine()?.dir !== dir) return
+    this.#before = undefined
+    await this.#note()
+  }
+
+  /**
+   * The engine in `dir` did not start: where it was put into use as it was installed, the build before it is in use
+   * again, which is said in words. None when it has started before, or another was chosen since.
+   */
+  async back(dir: string): Promise<string | undefined> {
+    const engine = this.engine()
+    const before = this.#installed.find((e) => e.dir === this.#before)
+    if (!before || engine?.dir !== dir) return undefined
+    const problem = `${VARIANTS[engine.variant].name} 版引擎无法启动，已改回 ${VARIANTS[before.variant].name} 版`
+    this.#active = before.dir
+    this.#before = undefined
+    this.#refused = { variant: engine.variant, problem }
+    await this.#note()
+    this.#changed()
+    return problem
+  }
+
+  /** `#keep` for what no press waits for: where it cannot be written, it holds until the app closes. */
+  #note(): Promise<void> {
+    return this.#keep().catch((error: Error) => this.#hooks.log(`could not note the build in use: ${error.message}`, 'warn'))
   }
 
   async #keep(): Promise<void> {
@@ -316,7 +362,7 @@ export class Engines implements Library {
     // so two choices made at once do not write into one file.
     const file = join(this.#root, 'engine.json')
     const next = `${file}.${randomBytes(4).toString('hex')}`
-    await writeFile(next, JSON.stringify({ active: this.#active, chosen: this.#chosen }))
+    await writeFile(next, JSON.stringify({ active: this.#active, chosen: this.#chosen, before: this.#before }))
     await rename(next, file)
   }
 
@@ -340,7 +386,7 @@ export class Engines implements Library {
     // An update is no choice of another build.
     if (!this.#installed.some((e) => e.variant === variant)) {
       this.#chosen = variant
-      this.#keep().catch((error: Error) => this.#hooks.log(`could not note the build chosen: ${error.message}`, 'warn'))
+      void this.#note()
     }
     // A download that fails says so in the queue.
     void this.#hooks.downloads
@@ -388,7 +434,9 @@ export class Engines implements Library {
     const older = this.#installed.filter((e) => e.variant === variant && e.dir !== dir)
     await this.#read()
     const suits = variant === this.#recommended && !this.#byHand()
-    if (!this.engine() || suits || older.some((e) => e.dir === this.#active)) await this.#use(dir, true)
+    const updates = older.some((e) => e.dir === this.#active)
+    // The older one is deleted, so there is no going back to it.
+    if (!this.engine() || suits || updates) await this.#use(dir, true, updates ? undefined : this.engine() ? this.#active : undefined)
     for (const e of older) await rm(join(this.#root, e.dir), { recursive: true, force: true })
     await this.#read()
   }
@@ -401,6 +449,7 @@ export class Engines implements Library {
 
   async remove(id: string): Promise<void> {
     this.#failed.delete(id)
+    if (id === `engine:${this.#refused?.variant}`) this.#refused = undefined
     const dirs = this.#installed.filter((e) => `engine:${e.variant}` === id).map((e) => e.dir)
     if (this.#active && dirs.includes(this.#active)) await this.#use(this.#installed.find((e) => !dirs.includes(e.dir))?.dir)
     for (const dir of dirs) await rm(join(this.#root, dir), { recursive: true, force: true })

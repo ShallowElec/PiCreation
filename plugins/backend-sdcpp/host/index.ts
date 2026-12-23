@@ -230,7 +230,7 @@ class SdcppBackend implements Backend {
       }
       this.#say(undefined, '正在启动引擎')
       try {
-        await this.#launch()
+        await this.#begin()
         if (stale()) return
         this.#version = this.#engines.engine()?.tag
         this.#say(undefined)
@@ -238,6 +238,22 @@ class SdcppBackend implements Backend {
         if (!stale()) this.#failed('引擎无法启动', error)
       }
     })
+  }
+
+  /** Starts the engine in use with no model; a build put into use as it was installed gives way when it does not start. */
+  async #begin(): Promise<void> {
+    try {
+      await this.#launch()
+      await this.#engines.started(this.#running!.dir)
+    } catch (error) {
+      const running = this.#running
+      // One stopped on request meanwhile, as when the app closes, has not failed.
+      const failed = running && ['backoff', 'exited'].includes(running.program.state())
+      const problem = failed ? await this.#engines.back(running.dir) : undefined
+      if (!problem) throw error
+      this.#context.log(`${problem}：${error instanceof Error ? error.message : String(error)}`, 'error')
+      await this.#launch()
+    }
   }
 
   /** The server of the engine in use for `model`, or for none yet: the one that runs, or a new one in its place. */

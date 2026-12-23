@@ -155,21 +155,25 @@ it.each<[string, Parameters<typeof setUp>[1]]>([
   expect(changed()).toBe(1)
 })
 
-describe('a machine with an AMD card and the CPU build in use', () => {
+describe('a machine with an engine from before the app noted what the person chose', () => {
   const radeon: GpuDevice = { index: 0, name: 'Radeon RX 7900', vendor: 'other', totalBytes: 24e9 }
 
-  /** Its engine library, over a release of both builds; `again` reads the same folder anew, as the app does at a start. */
-  async function machine() {
+  /**
+   * The engine library of a machine with `device` and `build` in use, over a release of all builds; `again` reads the same
+   * folder anew, as the app does at a start.
+   */
+  async function machine(build: Variant = 'cpu', device = radeon) {
     const root = await mkdtemp(join(tmpdir(), 'sdcpp-'))
     dirs.push(root)
-    await mkdir(join(root, 'engine', 'v1-cpu'), { recursive: true })
-    await copyFile(FAKE_SERVER, join(root, 'engine', 'v1-cpu', 'sd-server'))
-    await writeFile(join(root, 'engine', 'engine.json'), '{"active":"v1-cpu"}')
+    await mkdir(join(root, 'engine', `v1-${build}`), { recursive: true })
+    await copyFile(FAKE_SERVER, join(root, 'engine', `v1-${build}`, 'sd-server'))
+    await writeFile(join(root, 'engine', 'engine.json'), JSON.stringify({ active: `v1-${build}` }))
     const sha256 = createHash('sha256')
       .update(await readFile(FAKE_SERVER))
       .digest('hex')
     const asset = (name: string) => ({ name, size: 1, sha256 })
-    const release = { tag: 'v1', builds: { 'test-x64': { vulkan: asset('sd-vulkan'), cpu: asset('sd-cpu') } } }
+    const builds = { cuda12: asset('sd-cuda12'), vulkan: asset('sd-vulkan'), cpu: asset('sd-cpu') }
+    const release = { tag: 'v1', builds: { 'test-x64': builds } }
     const queue = fakeQueue(root, { 'sd-vulkan': FAKE_SERVER })
     const waited: boolean[] = []
     const again = async () => {
@@ -178,7 +182,7 @@ describe('a machine with an AMD card and the CPU build in use', () => {
         {
           downloads: queue,
           archive: { extract: (file, into) => copyFile(file, join(into, 'sd-server')) },
-          devices: async () => [radeon],
+          devices: async () => [device],
           engineChanged: async (waits) => void waited.push(waits),
           log: () => {},
         },
@@ -200,6 +204,26 @@ describe('a machine with an AMD card and the CPU build in use', () => {
     await vi.waitFor(() => expect(engines.engine()?.variant).toBe('vulkan'))
     expect(engines.needed()!.has!()).toBe(true)
     expect(waited).toEqual([true])
+  })
+
+  it('keeps the build before the one that came with a model, over a restart too, until the new one has started', async () => {
+    const { queue, again } = await machine()
+    const first = await again()
+    await queue.enqueue(first.needed()!)
+    await vi.waitFor(() => expect(first.engine()?.variant).toBe('vulkan'))
+    const { dir } = first.engine()!
+    const [next, other] = [await again(), await again()]
+    expect([await next.back(dir), next.engine()?.variant]).toEqual(['Vulkan 版引擎无法启动，已改回 CPU 版', 'cpu'])
+    await other.started(dir)
+    expect([await other.back(dir), other.engine()?.variant]).toEqual([undefined, 'vulkan'])
+  })
+
+  it.each<[string, Variant, boolean]>([
+    ['is not replaced where it is one for a card, as the person picked it over the recommended one', 'vulkan', true],
+    ['is replaced where it is the CPU’s, which may have come by itself', 'cpu', false],
+  ])('the build in use beside an NVIDIA card %s', async (_, build, kept) => {
+    const engines = await (await machine(build, nvidia('580.97'))).again()
+    expect([engines.needed()!.name.includes('CUDA 12'), engines.needed()!.has!()]).toEqual([true, kept])
   })
 
   it('keeps the CPU build the person chose by hand, after a restart too, and says so', async () => {

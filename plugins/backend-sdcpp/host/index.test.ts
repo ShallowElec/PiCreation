@@ -3,7 +3,7 @@ import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, r
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { gguf, localGpu, localProcesses, modelOffers, readHeader, safetensors, type LocalGpu } from '@picreation/kernel/testing'
 import type {
   Backend,
@@ -124,8 +124,11 @@ interface Setup {
   told: BackendCatalog[]
 }
 
-/** The backend with the fake sd-server installed as build `build` and in use, `library` as the model library, and `devices`. */
-async function setUp(build: string, library: ModelEntry[], fake: object = {}, devices: GpuDevice[] = []): Promise<Setup> {
+/**
+ * The backend once its engine has started or failed to: the fake sd-server installed as build `build` and in use, for the
+ * first time after build `before` when given, with `library` as the model library, and `devices`.
+ */
+async function setUp(build: string, library: ModelEntry[], fake: object = {}, devices: GpuDevice[] = [], before?: string): Promise<Setup> {
   root = await mkdtemp(join(tmpdir(), 'sdcpp-backend-'))
   for (const b of new Set(['cpu', 'vulkan', build])) {
     const dir = join(root, 'engine', `${TAG}-${b}`)
@@ -133,7 +136,10 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}, de
     await copyFile(FAKE_SERVER, join(dir, 'sd-server'))
     await chmod(join(dir, 'sd-server'), 0o755)
   }
-  await writeFile(join(root, 'engine', 'engine.json'), JSON.stringify({ active: `${TAG}-${build}` }))
+  await writeFile(
+    join(root, 'engine', 'engine.json'),
+    JSON.stringify({ active: `${TAG}-${build}`, ...(before ? { before: `${TAG}-${before}` } : {}) }),
+  )
   const work = join(root, 'work')
   await mkdir(work)
   await writeFile(join(work, 'fake.json'), JSON.stringify(fake))
@@ -179,7 +185,7 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}, de
   const told = [backend.catalog()]
   backend.onCatalog(() => told.push(backend.catalog()))
   await new Promise<void>((resolve) => {
-    const check = () => backend.catalog().engine && resolve()
+    const check = () => backend.catalog().busy ?? resolve()
     backend.onCatalog(check)
     check()
   })
@@ -236,6 +242,26 @@ it('offers no model whose file has become something else, and one whose file can
   const away = entry(join(MODELS, 'away', 'sdxl.safetensors'), { architecture: 'sdxl' })
   const { backend } = await setUp('cpu', [SDXL, page, away])
   expect(backend.catalog().models.map((m) => m.id)).toEqual([SDXL.path, away.path])
+})
+
+it('goes back to the build before one just installed that does not start, and says so until it is used again', async () => {
+  const { backend, programs } = await setUp('vulkan', [SDXL], { vulkan: 'crashes' }, [], 'cpu')
+  const vulkan = () => backend.library!.state().items.find((i) => i.id === 'engine:vulkan')
+  expect(backend.catalog()).toMatchObject({ ready: true, engine: { version: TAG } })
+  expect([...programs.values()]).toEqual([join(root, 'engine', `${TAG}-cpu`, 'sd-server')])
+  expect([vulkan()?.active, vulkan()?.problem]).toEqual([undefined, 'Vulkan 版引擎无法启动，已改回 CPU 版'])
+  // Chosen by hand it stays in use, and the backend says why it does not run.
+  await backend.library!.use!('engine:vulkan')
+  expect([vulkan()?.active, vulkan()?.problem]).toEqual([true, undefined])
+  expect(backend.catalog().problem).toMatch(/^引擎无法启动：/)
+})
+
+it('keeps a build just installed in use when the app closes as it starts for the first time', async () => {
+  const starting = setUp('vulkan', [], { vulkan: 'stalls' }, [], 'cpu')
+  await vi.waitFor(() => access(join(root, 'work', 'args.json')))
+  await close!()
+  await starting
+  expect(JSON.parse(await readFile(join(root, 'engine', 'engine.json'), 'utf8'))).toMatchObject({ active: `${TAG}-vulkan` })
 })
 
 it('leaves one sd-server running, of the build chosen last, when the build is changed twice in a row', async () => {

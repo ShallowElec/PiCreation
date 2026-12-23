@@ -3,11 +3,12 @@
 // only with a key from --api-key-file, as Authorization: Bearer or X-Api-Key. In its working folder it writes the
 // address it listens on to listening.json, the arguments it was started with to args.json, and each request to the
 // native API to requests.jsonl; fake.json there, when a test writes one, gives the video formats its capabilities
-// list, `cancelMs` how long a job cancelled keeps generating, as a real one does until its next step, and `error` the
-// message every job fails with. A job is done at the first look, a picture as a PNG of the size asked, a video as the
+// list, `cancelMs` how long a job cancelled keeps generating, as a real one does until its next step, `error` the
+// message every job fails with, and by build, such as `vulkan`, whether it `crashes` as it starts or `stalls`. A job is done at the first look, a picture as a PNG of the size asked, a video as the
 // format asked; a job whose prompt is `wait` samples until it is cancelled.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { dirname } from 'node:path'
 
 const args = process.argv.slice(2)
 const value = (flag) => args[args.indexOf(flag) + 1]
@@ -17,6 +18,9 @@ const keys = readFileSync(value('--api-key-file'), 'utf8')
   .filter(Boolean)
 writeFileSync('args.json', JSON.stringify(args))
 const fake = existsSync('fake.json') ? JSON.parse(readFileSync('fake.json', 'utf8')) : {}
+const start = fake[/-(\w+)$/.exec(dirname(process.argv[1]))?.[1]]
+if (start === 'crashes') process.exit(1)
+if (start === 'stalls') await new Promise(() => setInterval(() => {}, 1000))
 
 /** A PNG's signature and IHDR, which is all the plugin reads of one. */
 function png(width, height) {
