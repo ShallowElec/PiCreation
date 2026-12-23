@@ -24,7 +24,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   const { id, method, params } = JSON.parse(line)
   if (method === 'hello') send({ id, result: { torch: '2', diffusers: '0', device: 'fake' } })
   if (method === 'generate') {
-    if (params.prompt === 'crash') process.exit(1)
+    if (params.prompt === 'crash') {
+      console.error('Fatal Python error: Segmentation fault')
+      process.exit(1)
+    }
     if (params.prompt === 'oom') {
       note('oom ' + params.vram)
       return send({ id, error: { code: 'out_of_memory', message: 'CUDA out of memory', data: { placed: 'model' } } })
@@ -201,7 +204,11 @@ describe('the diffusers backend', () => {
 
   it('starts the server again after it crashed', async () => {
     const b = await backend(installed())
-    await expect(b.generate(request('crash'), job())).rejects.toThrow('已退出')
+    await expect(b.generate(request('crash'), job())).rejects.toMatchObject({
+      message: 'Diffusers 本地引擎意外退出，请重试',
+      code: 'exited',
+      said: expect.stringMatching(/^diffusers 已退出（代码 1）\nFatal Python error/) as unknown,
+    })
     await b.generate(request('a fox'), job())
     expect(await noted()).toEqual(['start env-a', 'start env-a'])
   })
@@ -210,7 +217,21 @@ describe('the diffusers backend', () => {
     const why = '未安装运行环境：在「引擎与平台」中安装「Diffusers 运行环境」'
     const b = await backend({ python: new Error(why), change: () => {} })
     expect(b.catalog()).toMatchObject({ ready: false, problem: why })
-    await expect(b.generate(request('a fox'), job())).rejects.toThrow(why)
+    // In those words alone: a server that never ran has not exited.
+    const failed = await b.generate(request('a fox'), job()).catch((error: unknown) => error)
+    expect((failed as Error).message).toBe(why)
+  })
+
+  it('says that the server cannot start, keeping why Python ended, and tries again at the next run', async () => {
+    const line = 'ImportError: libGL.so.1: cannot open shared object file: No such file or directory'
+    await writeFile(pythonIn('env-a'), `#!/usr/bin/env node\nconsole.error(${JSON.stringify(line)}), process.exit(1)`)
+    const b = await backend(installed())
+    await expect(b.generate(request('a fox'), job())).rejects.toMatchObject({
+      message: 'Diffusers 本地引擎无法启动，请在「引擎与平台」中检查',
+      said: `diffusers 已退出（代码 1）\n${line}`,
+    })
+    await writeFile(pythonIn('env-a'), FAKE_PYTHON)
+    await expect(b.generate(request('a fox'), job())).resolves.toMatchObject({ seed: 9 })
   })
 
   it('is not ready on a system other than Linux and Windows, though the environment is installed', async () => {
@@ -241,7 +262,7 @@ describe('the diffusers backend', () => {
 
   it.each([
     ['makes the picture', 'a fox', 'made'],
-    ['the server crashes', 'crash', '已退出'],
+    ['the server crashes', 'crash', '意外退出'],
     ['the run is cancelled', 'wait', 'called off'],
   ])('has its turn on the GPU only while the run is under way, when %s', async (_, prompt, outcome) => {
     const b = await backend(installed())
