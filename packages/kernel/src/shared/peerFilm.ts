@@ -1,4 +1,5 @@
 import { equal } from '@picreation/core'
+import { changedLock } from './editCut'
 import { cutSchema, type Cut, type FilmSource } from './timeline'
 
 const sourceKey = (source: FilmSource) => JSON.stringify(source)
@@ -14,19 +15,10 @@ export function peerCut(value: string, id: string, media: readonly FilmSource[],
   const cut = cutSchema.parse(raw)
   if (cut.id !== id) throw new Error('剪辑标识不匹配')
   const allowed = new Set(media.map(sourceKey))
-  for (const source of [...cut.clips.flatMap((clip) => (clip.source ? [clip.source] : [])), ...cut.sounds.map((sound) => sound.source)])
-    if (!allowed.has(sourceKey(source))) throw new Error('剪辑引用了未共享素材')
+  for (const { source } of [...cut.clips, ...cut.sounds])
+    if (source && !allowed.has(sourceKey(source))) throw new Error('剪辑引用了未共享素材')
   if (!equal(cut.locked, previous.locked)) throw new Error('不能修改锁定轨')
-  if (previous.locked.includes('picture') && !equal(cut.clips, previous.clips)) throw new Error('画面轨已锁定')
-  if (previous.locked.includes('captions') && !equal(cut.captions, previous.captions)) throw new Error('字幕轨已锁定')
-  for (const track of ['dialogue', 'ambience', 'effects', 'music'] as const)
-    if (
-      previous.locked.includes(track) &&
-      !equal(
-        cut.sounds.filter((sound) => sound.track === track),
-        previous.sounds.filter((sound) => sound.track === track),
-      )
-    )
-      throw new Error('声音轨已锁定')
+  const locked = changedLock(previous, cut)
+  if (locked) throw new Error(locked === 'picture' ? '画面轨已锁定' : locked === 'captions' ? '字幕轨已锁定' : '声音轨已锁定')
   return cut
 }

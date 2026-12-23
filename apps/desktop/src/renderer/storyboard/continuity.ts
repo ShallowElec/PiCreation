@@ -1,4 +1,5 @@
 import type { StoryShot } from './draft'
+import { namesOf } from './plan'
 
 export interface ContinuityItem {
   label: '方向' | '视线' | '动作'
@@ -6,14 +7,9 @@ export interface ContinuityItem {
   after: string
 }
 
-const splitPeople = (value: string) =>
-  value
-    .split(/[、，,／/\s]+/u)
-    .map((name) => name.trim())
-    .filter(Boolean)
 const sharedPeople = (before: StoryShot, after: StoryShot) => {
-  const people = new Set(splitPeople(before.people))
-  return people.size > 0 && splitPeople(after.people).some((person) => people.has(person))
+  const people = new Set(namesOf(before.people))
+  return namesOf(after.people).some((person) => people.has(person))
 }
 const direction = (action: string) => /(?:向|往|朝)\s*(左|右)(?:侧|方|边)?(?:移动|走|跑|转|靠|去|来|退)/u.exec(action)?.[1]
 const gaze = (action: string) => /(?:看向|望向|凝视|注视)\s*(左|右)(?:侧|方|边)?/u.exec(action)?.[1]

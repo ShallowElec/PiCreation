@@ -68,7 +68,9 @@ const llmCall = (amount: number): LedgerEntry => ({
 })
 /** What a PNG starts with, its signature and its header chunk, which is as much of one as is looked at here. */
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...new Uint8Array(17)]
-const picture = () => Uint8Array.of(...PNG, Math.random() * 255, Math.random() * 255)
+let pictures = 0
+/** A different file each time: the session counts two equal ones as one result. */
+const picture = () => Uint8Array.of(...PNG, ++pictures, pictures >> 8)
 
 /** Edit step kinds: one that costs ¥0.5 a run, as on a cloud model, one that cannot run, and one that is free. */
 const PAID = 'test.steps:upscale'
@@ -123,7 +125,7 @@ const backends: SessionBackends = {
       if (width * height > 4e6) throw new Error('显存不足')
       for (let i = hooks.from?.index ?? 0; i < count; i++) {
         const file = join(dir, `made-${i}.png`)
-        await writeFile(file, Uint8Array.of(...PNG, i, Math.random() * 255))
+        await writeFile(file, picture())
         await hooks.made(i, {
           outputs: [{ kind: 'image', file, mime: 'image/png', width, height }],
           seed: (seed ?? 0) + i,

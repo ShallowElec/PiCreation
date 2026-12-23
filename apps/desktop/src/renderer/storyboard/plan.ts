@@ -15,35 +15,67 @@ export const emptyShot = (number: string): Shot => ({
   source: '',
 })
 
-const normalize = (value: string): string => value.trim().replace(/\\\\\|/g, '|')
+const normalize = (value: string): string =>
+  value
+    .replace(/\\\\\|/g, '|')
+    .replace(/\s*<br\s*\/?>\s*/gi, '\n')
+    .trim()
 
-const labels: Record<string, keyof Omit<Shot, 'number'>> = {
-  source: 'source',
-  原文: 'source',
-  来源: 'source',
-  action: 'action',
-  画面: 'action',
-  size: 'size',
-  景别: 'size',
-  camera: 'camera',
-  运镜: 'camera',
-  动作: 'action',
-  people: 'people',
-  人物: 'people',
-  scene: 'scene',
-  场景: 'scene',
-  sound: 'sound',
-  声音: 'sound',
-  音效: 'sound',
-  duration: 'duration',
-  时长: 'duration',
-  references: 'references',
-  reference: 'references',
-  参考图: 'references',
-  参考: 'references',
+const words = (list: string): string[] => list.split(' ')
+/**
+ * What storyboards call their columns, spelled as `keyOf` leaves it. Of two columns for one field, such as 场次 and 场景,
+ * the one named first here is taken.
+ */
+const names = {
+  number: words('镜号 镜头号 镜头序号 镜次 序号 镜头 分镜 shotnumber shotno shot# # shot'),
+  source: words('原文 来源 source'),
+  action: words('画面 画面内容 画面描述 镜头内容 镜头描述 内容 描述 动作 action description shotdescription visual visuals subject'),
+  size: words('景别 镜头景别 size shotsize framing shottype'),
+  camera: words('运镜 镜头运动 机位运动 摄影机 拍摄技巧 技巧 摄法 movement cameramovement move cameramove camera'),
+  people: words('人物 角色 出场人物 出场角色 演员 people characters character cast talent actors'),
+  scene: words('场景 场景地点 地点 场地 location setting scene 场次 场号'),
+  对白: words('台词 对白 对话 文案 口播 dialogue dialog'),
+  旁白: words('旁白 解说 解说词 narration voiceover vo'),
+  画外音: words('画外音'),
+  sound: words('声音 声音内容 音效 音响 音响效果 音乐 配乐 背景音乐 bgm sound audio soundeffects sfx music'),
+  duration: words('时长 秒数 长度 时间 duration length seconds time'),
+  references: words('参考图 参考 references reference'),
+}
+/** The fields of what is said, each called as the speaker of a line that names nobody. */
+const voices = ['对白', '旁白', '画外音'] as const
+const spokenNames = voices.flatMap((voice) => names[voice])
+const knownNames = new Set(Object.values(names).flat())
+const contentNames = new Set([names.number, names.source, names.action, names.sound, spokenNames].flat())
+
+const notes = /[（(【[].*?[）)】\]]/gsu
+/** 时长（秒）, Shot Size and shot_size without what each table writes its own way. */
+const keyOf = (heading: string): string =>
+  heading
+    .toLowerCase()
+    .replace(notes, '')
+    .replace(/[^\p{L}\p{N}#]/gu, '')
+
+/** Which of the names a heading such as 时长（秒） or 台词 / 旁白 goes by. */
+function nameOf(heading: string): string | undefined {
+  const [first, ...others] = heading
+    .split(/[/／]/u)
+    .map(keyOf)
+    .filter((name) => knownNames.has(name))
+  // 台词 / 声音 holds both, so a cell without a speaker may well be the rain.
+  return first && spokenNames.includes(first) ? (others.find((name) => names.sound.includes(name)) ?? first) : first
 }
 
-const numberLabels = new Set(['shot', '镜号', '镜头', '分镜'])
+/** 林晚：船要开了。 */
+const spokenLine = /^([^：:]{1,24})\s*[:：]\s*(.+)$/u
+/** Whether a cell says anything: 无 and a dash stand for nothing. */
+const says = (cell: string): boolean => cell !== '' && !/^(?:无|none|n\/a|[-–—/]+)$/iu.test(cell)
+
+/** The people a shot names, with notes such as 墨灵（便服）. Tables also write 糖糖 阿朗 and 海燕+糖糖, but 林 晚 is one. */
+export const namesOf = (people: string): string[] =>
+  people
+    .split(/(?:[、，,；;／/+＋&\n]|(?<=\p{Script=Han}{2})\s+(?=\p{Script=Han}{2}))(?![^（(]*[）)])/u)
+    .map((name) => name.trim())
+    .filter(says)
 
 function pipeCells(line: string): string[] {
   const edge = line.trim().replace(/^\|/, '').replace(/\|$/, '')
@@ -66,60 +98,103 @@ function pipeCells(line: string): string[] {
 }
 
 const isDivider = (line: string): boolean => /^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*\|?\s*$/.test(line)
-const keyOf = (value: string): string => value.trim().toLowerCase()
 
 interface TableRow {
   line: number
   cells: string[]
-  markdown: boolean
 }
+
+/** What a table says of each shot under one heading, whichever way the table runs. */
+interface Column {
+  heading: string
+  name: string | undefined
+  cells: string[]
+}
+
+interface ShotTable {
+  shots: Shot[]
+  /** Headings of what the table says and a shot has no place for. */
+  leftOut: string[]
+}
+
+/** 5, 5 秒, 0:05, 1 分 30 秒 and 3-6秒, but not 夜 or 第二天. */
+const isLength = (cell: string): boolean => /^(?:[\d\s.:：~～–—至到ms'"′″-]|约|左右|分钟?|秒钟?|min|sec)+$/iu.test(cell) && /\d/.test(cell)
+
+/** 时间 heads the length of each shot in one table and the time of day in another. */
+function columnOf(heading: string, cells: string[]): Column {
+  const name = nameOf(heading)
+  const other = (name === '时间' || name === 'time') && !cells.filter(says).every(isLength)
+  return { heading, name: other ? undefined : name, cells }
+}
+const columnsFor = (columns: readonly Column[], field: keyof typeof names): Column[] =>
+  names[field].flatMap((name) => columns.filter((column) => column.name === name))
 
 function checkColumns(row: TableRow, expected: number): void {
   if (row.cells.length !== expected) throw new Error(`第 ${row.line} 行有 ${row.cells.length} 列，应为 ${expected} 列`)
 }
 
-function horizontalTable(rows: readonly TableRow[]): Shot[] | undefined {
-  const start = rows.findIndex((row) => row.markdown && numberLabels.has(keyOf(row.cells[0] ?? '')))
-  const header = rows[start]
-  if (!header) return undefined
-  const numbers = header.cells.slice(1)
-  if (numbers.some((number) => labels[keyOf(number)])) return undefined
-  if (!numbers.length || numbers.some((number) => !number)) throw new Error('分镜表缺少镜号')
-  const shots = numbers.map(emptyShot)
-  for (const row of rows.slice(start + 1)) {
-    if (!row.markdown) continue
-    const field = labels[keyOf(row.cells[0] ?? '')]
-    if (!field) continue
-    checkColumns(row, header.cells.length)
-    shots.forEach((shot, index) => {
-      shot[field] = row.cells[index + 1] ?? ''
-    })
-  }
-  return shots
+const isNumber = (heading: string): boolean => names.number.includes(nameOf(heading) ?? '')
+/** The row a table begins with. A title such as 分镜 may stand alone above it. */
+const isHeader = ({ cells: [first = '', ...others] }: TableRow): boolean => {
+  const known = [first, ...others].flatMap((cell) => nameOf(cell) ?? [])
+  return (isNumber(first) && others.some(Boolean)) || (known.length > 1 && known.some((name) => contentNames.has(name)))
 }
 
-function verticalTable(rows: readonly TableRow[]): Shot[] | undefined {
-  const start = rows.findIndex(
-    ({ cells }) =>
-      cells.some((cell) => numberLabels.has(keyOf(cell))) ||
-      (cells.length > 1 &&
-        cells.every((cell) => labels[keyOf(cell)]) &&
-        cells.some((cell) => ['action', 'source', 'sound'].includes(labels[keyOf(cell)] ?? ''))),
+/** The shots stand side by side, their numbers in the first row. */
+function columnsAcross(header: TableRow, rows: readonly TableRow[]): Column[] {
+  const numbers = header.cells.slice(1)
+  if (!numbers.length || numbers.includes('')) throw new Error('分镜表缺少镜号')
+  return [header, ...rows].map((row) => {
+    const column = columnOf(
+      row.cells[0] || `第 ${row.line} 行`,
+      numbers.map((_, shot) => row.cells[shot + 1] ?? ''),
+    )
+    if (column.name) checkColumns(row, header.cells.length)
+    return column
+  })
+}
+
+function columnsDown(header: TableRow, rows: readonly TableRow[]): Column[] {
+  for (const row of rows) checkColumns(row, header.cells.length)
+  const columns = header.cells.map((heading, at) =>
+    columnOf(
+      heading || `第 ${at + 1} 列`,
+      rows.map((row) => row.cells[at]!),
+    ),
   )
-  const header = rows[start]
-  if (!header) return undefined
-  const fields = header.cells.map((cell) => (numberLabels.has(keyOf(cell)) ? 'number' : labels[keyOf(cell)]))
-  const data = rows.slice(start + 1).filter((row) => row.cells.some(Boolean))
-  if (!data.length) throw new Error('分镜表只有表头，请添加镜头')
-  return data.map((row) => {
-    checkColumns(row, fields.length)
+  const unnumbered = columnsFor(columns, 'number')[0]?.cells.indexOf('') ?? -1
+  if (unnumbered !== -1) throw new Error(`第 ${rows[unnumbered]!.line} 行缺少镜号`)
+  return columns
+}
+
+function shotsOf(columns: readonly Column[]): ShotTable {
+  const single = (['number', 'source', 'size', 'camera', 'people', 'scene', 'duration', 'references'] as const).flatMap((field) =>
+    columnsFor(columns, field)
+      .slice(0, 1)
+      .map((column) => ({ field, column })),
+  )
+  const seen = columnsFor(columns, 'action')
+  const spoken = voices.flatMap((voice) => columnsFor(columns, voice).map((column) => ({ voice, column })))
+  const heard = columnsFor(columns, 'sound')
+  const shots = columns[0]!.cells.map((_, at) => {
+    const cells = (from: Column[]) => from.map((column) => column.cells[at]!).filter(says)
     const shot = emptyShot('')
-    fields.forEach((field, index) => {
-      if (field) shot[field] = row.cells[index] ?? ''
-    })
-    if (fields.includes('number') && !shot.number) throw new Error(`第 ${row.line} 行缺少镜号`)
+    for (const { field, column } of single) shot[field] = column.cells[at]!
+    shot.action = cells(seen).join('\n')
+    const [person, ...others] = namesOf(shot.people)
+    const speaker = (!others.length && person?.replace(notes, '').trim()) || '对白'
+    const lines = spoken.flatMap(({ voice, column }) =>
+      column.cells[at]!.split('\n')
+        .map((line) => line.trim())
+        .filter(says)
+        .map((line) => (spokenLine.test(line) ? line : `${voice === '对白' ? speaker : voice}：${line}`)),
+    )
+    shot.sound = [...lines, ...cells(heard)].join('\n')
     return shot
   })
+  const used = new Set([...[...single, ...spoken].map(({ column }) => column), ...seen, ...heard])
+  const leftOut = columns.filter((column) => !used.has(column) && column.cells.some(says)).map(({ heading }) => heading)
+  return { shots, leftOut }
 }
 
 function manualShots(text: string): Shot[] {
@@ -142,7 +217,7 @@ function manualShots(text: string): Shot[] {
       people = cast[2]?.trim() ?? ''
       continue
     }
-    const speaker = /^([^：:]{1,24})\s*[:：]\s*(.+)$/.exec(line)
+    const speaker = spokenLine.exec(line)
     const speakerName = speaker?.[1]?.trim() ?? ''
     const offscreen = /^(画外音|旁白|os|vo)$|[（(]\s*(录音|画外音|旁白|电话音|语音|广播|os|vo)\s*[）)]$/i.test(speakerName)
     const number = String(shots.length + 1)
@@ -160,20 +235,36 @@ function manualShots(text: string): Shot[] {
   return shots
 }
 
+/** A spreadsheet copies a cell of several lines in quotes, with the quotes inside it doubled. */
+const joinQuoted = (text: string): string =>
+  text.replace(/(?<=^|\t)"((?:[^"\n\t]|"")*\n(?:[^"\t]|"")*)"(?=\t|$)/gm, (_, cell: string) =>
+    cell.replaceAll('""', '"').replaceAll('\n', '<br>'),
+  )
+
 /** Reads an editable external-Agent table or turns source lines into a conservative first pass. */
-export function readShots(text: string): Shot[] {
+export function readShots(text: string): ShotTable {
   // Count lines before removing Markdown separators, titles and blank lines.
   const rows: TableRow[] = []
-  for (const [index, line] of text.split(/\r\n?|\n/).entries()) {
+  for (const [index, line] of joinQuoted(text.replace(/\r\n?/g, '\n')).split('\n').entries()) {
     const markdown = /^\s*\|/.test(line)
     if (!markdown && !line.includes('\t')) continue
     const cells = markdown ? pipeCells(line) : line.split('\t').map(normalize)
-    if (!isDivider(cells.join('|'))) rows.push({ line: index + 1, cells, markdown })
+    if (cells.some(Boolean) && !isDivider(cells.join('|'))) rows.push({ line: index + 1, cells })
   }
-  const shots = horizontalTable(rows) ?? verticalTable(rows)
-  if (!shots) return manualShots(text)
+  const header = rows.find(isHeader) ?? rows.find(({ cells }) => cells.some(isNumber))
+  if (!header) return { shots: manualShots(text), leftOut: [] }
+  const heading = header.cells[0]!
+  const across = isNumber(heading) && !header.cells.slice(1).some(nameOf)
+  // An Agent gives a long sequence in several tables, one below the other.
+  const starts = rows.flatMap((row, index) => (row === header || (heading && row.cells[0] === heading) ? [index] : []))
+  const read = starts.flatMap((start, index) => {
+    const body = rows.slice(start + 1, starts[index + 1])
+    return body.length ? shotsOf((across ? columnsAcross : columnsDown)(rows[start]!, body)) : []
+  })
+  if (!read.length) throw new Error('分镜表只有表头，请添加镜头')
+  const shots = read.flatMap((table) => table.shots)
   if (!shots.some(hasContent)) throw new Error('分镜表缺少画面、原文或声音')
-  return shots
+  return { shots, leftOut: [...new Set(read.flatMap((table) => table.leftOut))] }
 }
 
 /** The request can be copied into an external coding Agent without authorizing any project change. */
