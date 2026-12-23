@@ -7,7 +7,7 @@
  * to drag out, the part to keep.
  */
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { stepKind, type MediaKind } from '@picreation/plugin-api'
+import { stepKind, type Cost, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import {
   currentResult,
@@ -22,6 +22,7 @@ import {
   sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
+import type { Offer } from '@picreation/kernel/shared/places'
 import {
   chain,
   failedStep,
@@ -53,11 +54,12 @@ import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { phaseOf, SwapModel } from './RecipeBar'
-import { Instead } from './RunStatus'
+import { OfferButton } from './RunStatus'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
   blockerWords,
   failingCause,
+  insteadUpTo,
   isBusy,
   noteStepChecks,
   queuedSteps,
@@ -563,6 +565,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       link={link}
       input={inputSize(links, checks, step)}
       runTo={runTo(links, checks, step, run)}
+      instead={insteadUpTo(links, checks, step, run)}
       running={runningStep(links, run) === step ? run : undefined}
       queued={queuedSteps(links, run, same).has(step)}
       unmade={unmadeOf(p, link, kinds, checks)}
@@ -772,13 +775,14 @@ function runnableSteps(
  * Whether 运行到这一步 on step `step` is offered, and why it cannot run (`blocked`): it promises that step's result, so a
  * step up to it that cannot run yet blocks it, though a run would get as far as the steps before that one. The step's
  * own reason comes first, as its card says it, naming the step before it that it waits on. Undefined while the step is
- * current or off, or while run `run` is under way.
+ * current or off, or while run `run` is under way. `costs` is what the steps before it and it cost, where some run too.
  */
 function runTo(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: string, run: RunState | undefined) {
   const link = links.find((l) => l.step.id === step)
   if (!link || link.fresh || !link.step.on || isBusy(run)) return undefined
-  const blocked = blockerWords(checks.get(step)) ?? blockedBy(staleUpTo(links, step), checks)
-  return blocked === undefined ? {} : { blocked }
+  const due = staleUpTo(links, step)
+  const blocked = blockerWords(checks.get(step)) ?? blockedBy(due, checks)
+  return blocked ? { blocked } : { costs: due.length > 1 ? sumCosts(due.flatMap((l) => checks.get(l.step.id)?.costs ?? [])) : [] }
 }
 
 /**
@@ -793,6 +797,10 @@ function runBefore(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: 
   const costs = sumCosts(staleUpTo(links, last.step.id).flatMap((l) => checks.get(l.step.id)?.costs ?? []))
   return { step: last.step.id, busy: isBusy(run), costs, blocked: runTo(links, checks, last.step.id, run)?.blocked }
 }
+
+/** What the tip of a button that runs several steps says: why they cannot run, or else what they cost, if anything. */
+const runTipOf = (run: { blocked?: { tip: string } | undefined; costs?: Cost[] } | undefined): string | undefined =>
+  run?.blocked?.tip ?? (run?.costs?.length ? `预计花费 ${run.costs.map(money).join(' + ')}` : undefined)
 
 /**
  * Runs picture `id`'s steps up to step `step`, as Enter in the edit view asks, which is what that step's 运行到这一步
@@ -951,7 +959,9 @@ function Timeline({
   const runnable = runnableSteps(stale, checks)
   const runLabel = `运行 ${runnable.count} 个步骤`
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
-  const runTip = runnable.stop ? `${runLabel}；「${kinds.get(runnable.stop.kind)?.data.name ?? MISSING}」${runnable.stop.tip}` : runLabel
+  const stops = runnable.stop && `「${kinds.get(runnable.stop.kind)?.data.name ?? MISSING}」${runnable.stop.tip}`
+  const costs = sumCosts(stale.slice(0, runnable.count).flatMap((l) => checks.get(l.step.id)?.costs ?? []))
+  const runTip = [runLabel, stops, runTipOf({ costs })].filter(Boolean).join('；')
   const chosen = links.find((l) => l.step.id === step)
   const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
@@ -1082,6 +1092,7 @@ function Timeline({
           link={chosen}
           input={inputSize(links, checks, chosen.step.id)}
           runTo={runTo(links, checks, chosen.step.id, run)}
+          instead={insteadUpTo(links, checks, chosen.step.id, run)}
           running={running === chosen.step.id ? run : undefined}
           queued={queued.has(chosen.step.id)}
           unmade={unmadeOf(p, chosen, kinds, checks)}
@@ -1305,6 +1316,7 @@ function StepPanel({
   link,
   input,
   runTo,
+  instead,
   running,
   queued,
   unmade,
@@ -1325,8 +1337,10 @@ function StepPanel({
   link: Link
   /** The size of the picture the step reads (`inputSize`). */
   input: StepInputSize | null
-  /** Why 运行到这一步 cannot run, when it is offered (`runTo`). */
-  runTo: { blocked?: { word: string; tip: string } } | undefined
+  /** Why 运行到这一步 cannot run, when it is offered, or what it costs with the steps before it (`runTo`). */
+  runTo: { blocked?: { word: string; tip: string }; costs?: Cost[] } | undefined
+  /** What the steps up to it may do at once, for money, instead of waiting for an engine (`insteadUpTo`). */
+  instead: Offer | undefined
   /** The picture's run, while it is on this step. */
   running: RunState | undefined
   /** The picture's run comes to this step after the one it is on (`queuedSteps`). */
@@ -1371,7 +1385,8 @@ function StepPanel({
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
   const waits = running?.state === 'running' ? running.waits : due ? check?.waits : undefined
-  const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
+  const beforeTip = runTipOf(before)
+  const toTip = runTipOf(runTo)
   const variants = link.output?.variants ?? []
   // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
   const shownVariant = variants.findIndex((v) => v.asset === link.output?.asset)
@@ -1465,7 +1480,7 @@ function StepPanel({
               </Stat>
             )}
             {/* In the same place before the run and while it waits, never where a run button or its stop is: it costs. */}
-            {waits && <Instead store={store} id={id} wait={waits} until={step.id} />}
+            {instead && <OfferButton store={store} id={id} offer={instead} until={step.id} />}
           </div>
         )}
         {check?.note && <p className="quiet">{check.note}</p>}
@@ -1513,7 +1528,7 @@ function StepPanel({
             className={`chip${runTo.blocked ? ' unavailable' : ''}`}
             aria-label="运行到这一步"
             aria-disabled={runTo.blocked === undefined ? undefined : 'true'}
-            {...(runTo.blocked === undefined ? {} : { 'data-tip': runTo.blocked.tip, 'aria-description': runTo.blocked.tip })}
+            {...(toTip === undefined ? {} : { 'data-tip': toTip, 'aria-description': toTip })}
             onClick={() => void runUpTo(store, id, step.id, runTo.blocked !== undefined, sending.current).catch(act.failed)}
           >
             运行到这一步

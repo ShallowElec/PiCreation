@@ -724,7 +724,9 @@ function QueueRow({
             <icon.IconButton
               label={!bad ? '重新生成' : r.retry ? offerWords(r.retry) : '重试'}
               small
-              onClick={() => void (r.retry ? act.runSteps(store, r.node, undefined, r.retry) : act.run(store, [r.node]))}
+              onClick={() =>
+                void (r.kind === 'steps' ? act.runSteps(store, r.node, r.retry && r.step?.id, r.retry) : act.run(store, [r.node]))
+              }
             >
               <icon.Again />
             </icon.IconButton>

@@ -1,6 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -474,15 +475,19 @@ it('a clip in its focus view plays on as one of its edit steps is chosen, and st
   expect({ withStep, withOlder: pause.mock.calls.length }).toEqual({ withStep: 0, withOlder: 1 })
 })
 
-/** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed on a blocker its check still has. */
-async function failedOnCrop(actions?: CardActions) {
+/** Picture `p` in its focus view, whose run of its edit step `s1`, 裁剪, failed, by default on a blocker its check still has. */
+async function failedOnCrop(
+  actions?: CardActions,
+  offers: object = {},
+  checks: StepCheck[] = [{ id: 's1', costs: [], blocker: '显存不足', cause: 'refused' }],
+) {
   vi.useFakeTimers()
   const call = { kind: 'test.edit:crop', version: 1, settings: {} }
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], blocker: '显存不足', cause: 'refused' }])
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
   const page = scene(
     docOf(1, 0, ['s1']),
     {
-      runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's1', input: asset(0), call } }],
+      runs: [{ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', step: { id: 's1', input: asset(0), call }, ...offers }],
       contributions: { entries: [{ kind: 'editSteps', plugin: 'test.edit', id: 'crop', enabled: true, data: { name: '裁剪' } }] },
       backend: { models: [], backends: [], runsOn: {} },
     } as unknown as Partial<Session>,
@@ -504,6 +509,18 @@ it('a picture in its focus view whose edit step still cannot run offers 编辑 o
   const retry = page.said().includes('重试')
   await page.click('编辑')
   expect({ retry, edited: edit.mock.calls }).toEqual({ retry: false, edited: [['p', 's1']] })
+})
+
+it.each([
+  ['its retry costs more than was shown', 'retry', ['改用 fal · US$0.04']],
+  ['the engine it waited for did not start', 'instead', ['重试', '改用 fal · US$0.04']],
+])('a picture in its focus view whose step stopped as %s offers the paid place for that step alone', async (_, field, buttons) => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const offer = { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: {} }
+  const page = await failedOnCrop(undefined, { [field]: offer }, [{ id: 's1', costs: [] }])
+  expect(page.said().filter((b) => b === '重试' || b.startsWith('改用'))).toEqual(buttons)
+  await page.click('改用 fal · US$0.04')
+  expect(runSteps.mock.calls.map(([id, until]) => [id, until])).toEqual([['p', 's1']])
 })
 
 it('a step card chosen in a focus view stays chosen as its failure’s 编辑 is clicked over the picture', async () => {

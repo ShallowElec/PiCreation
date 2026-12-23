@@ -943,25 +943,33 @@ const fal: NamedPlace = {
 /** An instruction edit on fal, for the person to press. */
 const onFal: Offer = { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: { 'instruct-edit': fal } }
 
-it('a failed card whose steps would go on elsewhere says so and for how much on the button that does it', async () => {
+it.each<[string, { retry: Offer } | { instead: Offer }, boolean]>([
+  ['in place of 重试, which would stop on its price again', { retry: onFal }, false],
+  ['beside 重试, which waits again for the engine that did not start', { instead: onFal }, true],
+])('a failed card offers the paid place of the step it stopped on, for that step alone, %s', async (_, offers, plain) => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
-  const page = mount(card(storeWith(picture(), [{ ...failedAs('steps')[0]!, retry: onFal } as RunState])))
+  const failed = { ...failedAs('steps')[0]!, step: { id: 's1', input: 'a', call: callOf(step('s1')) }, ...offers } as RunState
+  const page = mount(card(storeWith(picture({ steps: [step('s1'), step('s2')] }), [failed])))
   await page.settle()
   await page.click('改用 fal · US$0.04')
   expect({ steps: runSteps.mock.calls, plain: page.said().includes('重试') }).toEqual({
-    steps: [['n1', null, { shown: onFal.places }]],
-    plain: false,
+    steps: [['n1', 's1', { shown: onFal.places }]],
+    plain,
   })
 })
 
 it.each<[string, Scope[], unknown[][]]>([
-  ['offers the paid place with its price, which runs the steps there', ['view', 'edit', 'run'], [['n1', 's1', { shown: onFal.places }]]],
+  [
+    'offers the paid place with its price, which runs that step there and none after it',
+    ['view', 'edit', 'run'],
+    [['n1', 's1', { shown: onFal.places }]],
+  ],
   ['offers nothing to press on a page that may not run', ['view', 'edit'], []],
 ])('a card whose step waits for an engine says which, and %s', async (_, scopes, ran) => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
   const waits = { why: '正在等待 stable-diffusion.cpp 启动', instead: onFal }
-  const run: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0, step: { index: 0, count: 1 }, waits }
-  const page = mount(card(storeWith(picture({ steps: [step('s1')] }), [run], scopes)))
+  const run: RunState = { node: 'n1', state: 'running', kind: 'steps', progress: 0, step: { index: 0, count: 2 }, waits }
+  const page = mount(card(storeWith(picture({ steps: [step('s1'), step('s2')] }), [run], scopes)))
   await page.settle()
   if (page.said().includes('改用 fal · US$0.04')) await page.click('改用 fal · US$0.04')
   expect({ why: page.text().includes(waits.why), percent: page.text().includes('0%'), ran: runSteps.mock.calls }).toEqual({

@@ -936,6 +936,42 @@ it.each([
   expect(runSteps.mock.calls).toEqual([['p', 'a', { shown }]])
 })
 
+const usd = (amount: number) => ({ amount, currency: 'USD' })
+/** `WAITS` for step `id`, its paid place asking `cost`, or a price not known. */
+const waits = (id: string, cost?: ReturnType<typeof usd>): StepCheck => {
+  const { cost: _cost, ...instead } = WAITS.waits!.instead!
+  return { ...WAITS, id, waits: { why: WAITS.waits!.why, instead: { ...instead, ...(cost && { cost }) } } }
+}
+
+it.each<[string, StepCheck[], string | undefined]>([
+  ['the sum of the steps out of date up to it that go there too', [waits('a', usd(0.04)), waits('b', usd(0.04))], '改用 fal · US$0.12'],
+  ['the sum with a step before it that costs where it is', [{ ...FREE, costs: [usd(0.02)] }], '改用 fal · US$0.06'],
+  ['its own beside a step before it that is free', [FREE], '改用 fal · US$0.04'],
+  ['that it is not known, where that of a step before it is not', [waits('a')], '改用 fal · 价格未知'],
+  ['nothing, where a step before it cannot run', [{ ...FREE, blocker: '还没有填写指令' }], undefined],
+  ['nothing, where a step before it waits and can go nowhere else', [{ ...FREE, waits: { why: '正在等待插件启动' } }], undefined],
+  ['nothing, where a step before it costs money of another currency', [{ ...FREE, costs: [{ amount: 1, currency: 'CNY' }] }], undefined],
+])('the button of the paid place on a step that waits says what its press costs: %s', async (_, before, offered) => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const page = await timeline([...before, waits('c', usd(0.04))], [], 'c')
+  expect(page.said().find((b) => b.startsWith('改用'))).toBe(offered)
+  if (offered) await page.click(offered)
+  expect(runSteps.mock.calls.map(([id, until]) => [id, until])).toEqual(offered ? [['p', 'c']] : [])
+})
+
+it('the buttons that run several steps say in their tip what those cost together', async () => {
+  const page = await timeline(
+    [
+      { ...FREE, costs: [usd(0.04)] },
+      { ...FREE, id: 'b', costs: [usd(0.04)] },
+    ],
+    [],
+    'b',
+  )
+  const tip = (name: string) => page.tagged('button').find((b) => b['aria-label']?.startsWith(name))?.['data-tip']
+  expect([tip('运行到这一步'), tip('运行 2 个步骤')]).toEqual(['预计花费 US$0.08', '运行 2 个步骤；预计花费 US$0.08'])
+})
+
 it('运行到这一步 is greyed, saying what to set, while a step up to it cannot run, though one before it can', async () => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const page = await timeline(

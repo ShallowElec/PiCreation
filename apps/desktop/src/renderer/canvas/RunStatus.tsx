@@ -7,7 +7,7 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, stepChain } from '@picreation/kernel/shared/image'
-import { offerWords, type EngineWait } from '@picreation/kernel/shared/places'
+import { offerWords, type Offer } from '@picreation/kernel/shared/places'
 import * as act from '../actions'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
@@ -17,29 +17,35 @@ import { holds, useStore, type Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { LATE, startsInText, type StatusLine } from './RecipeBar'
-import { lastStep } from './stepState'
+import { runningStep } from './stepState'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
 
 /**
- * What the steps of picture `id` may do at once, for money, while they wait for an engine to start (`wait`): the place
- * and its price, which runs them there up to step `until`, or as far as the run that waits goes. Nothing where no other
- * place can, or on a page that may not run.
+ * The button of `offer`, the place it goes and its price, which runs the steps of picture `id` there up to step `until`,
+ * which that is the price of. Nothing on a page that may not run.
  */
-export function Instead({ store, id, wait, until }: { store: Store; id: string; wait: EngineWait; until?: string }) {
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
-  const { instead } = wait
-  if (!instead || !mayRun) return null
-  const go = () => {
-    const p = readImage(store.state.doc.nodes[id])
-    void act.runSteps(store, id, until ?? (p ? lastStep(stepChain(p), store.state.runs.get(id)) : undefined), instead)
-  }
+export function OfferButton({ store, id, offer, until }: { store: Store; id: string; offer: Offer; until: string }) {
+  if (!useStore(store, (s) => holds(s, 'run'))) return null
   return (
-    <button className="chip" onClick={go}>
-      {offerWords(instead)}
+    <button className="chip" onClick={() => void act.runSteps(store, id, until, offer)}>
+      {offerWords(offer)}
     </button>
   )
+}
+
+/**
+ * What picture `id`'s run `run` may do at once, for money, while the step it is on waits for an engine to start, or once
+ * it gave up on it: that step elsewhere, and none after it. Nothing where no other place can.
+ */
+export function Instead({ store, id, run }: { store: Store; id: string; run: RunState | undefined }) {
+  const offer = run?.state === 'running' ? run.waits?.instead : run?.state === 'failed' ? run.instead : undefined
+  if (!offer) return null
+  // The step a run is on changes only as the run does, which draws this again.
+  const p = readImage(store.state.doc.nodes[id])
+  const step = run?.state === 'failed' ? run.step?.id : p ? runningStep(stepChain(p), run) : undefined
+  return step === undefined ? null : <OfferButton store={store} id={id} offer={offer} until={step} />
 }
 
 /** What a running picture says of the GPU's memory, or null: only a local run reports it, and only near full is it news. */
@@ -50,7 +56,8 @@ export function vramLine(run: RunState | undefined): string | null {
 }
 
 /**
- * `status` in the class `className` gives it where it shows, with what `run` adds to it. The fixes show only with
+ * `status` in the class `className` gives it where it shows, with what `run` adds to it, such as where it may go
+ * instead of waiting for an engine (`Instead`). The fixes show only with
  * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none; a fix on a
  * remote machine, such as raising its cap, is the person's to make on its card, which it takes the page to, and one with
  * an address theirs to make in the browser, which it opens there. A settings path the status names is a link to that
@@ -125,6 +132,7 @@ export function RunStatus({
             {fix.label}
           </button>
         ))}
+      {run && <Instead store={store} id={run.node} run={run} />}
     </div>
   )
 }

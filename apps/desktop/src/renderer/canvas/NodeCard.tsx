@@ -364,7 +364,7 @@ export function RunOverlay({
       {badge === 'words' && run?.state === 'running' && run.waits && (
         // On the picture's card, whose click chooses it.
         <span className="card2d-instead" onClick={(e) => e.stopPropagation()}>
-          <Instead store={store} id={id} wait={run.waits} />
+          <Instead store={store} id={id} run={run} />
         </span>
       )}
       {(run?.state === 'running' || run?.state === 'queued') && (
@@ -656,7 +656,7 @@ function PictureCardView(props: CardProps) {
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
-        ? () => void act.runSteps(store, id, undefined, run.retry)
+        ? () => void act.runSteps(store, id, run.retry && run.step?.id, run.retry)
         : p.recipe && !ran
           ? go
           : undefined

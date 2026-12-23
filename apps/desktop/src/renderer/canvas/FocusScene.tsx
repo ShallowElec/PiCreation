@@ -42,6 +42,7 @@ import { useStepChecks, type StepKinds } from './EditLayer'
 import { Clip, useDecodedSrc } from './ImageNode'
 import { RunOverlay } from './NodeCard'
 import { othersOf } from './RecipeBar'
+import { Instead } from './RunStatus'
 import {
   cardKey,
   chooseGroup,
@@ -289,10 +290,11 @@ function FocusFailed({
         <span className="focus-reason-text">{why}</span>
       </span>
       {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (
-        <button className="chip" onClick={() => void act.runSteps(store, id, undefined, run.retry)}>
+        <button className="chip" onClick={() => void act.runSteps(store, id, run.retry && run.step?.id, run.retry)}>
           {run.retry ? offerWords(run.retry) : '重试'}
         </button>
       )}
+      <Instead store={store} id={id} run={run} />
       {failure?.stuck && mayEdit && (
         <button className="chip" onClick={() => actions.edit(id, failure.step)}>
           编辑

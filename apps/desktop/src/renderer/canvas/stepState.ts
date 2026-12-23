@@ -3,9 +3,9 @@
  * panel, the inspector's list, the focus view's step cards, and a run's progress on the card and in the inspector.
  */
 import type { BackendInfo, Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
-import { currentResult, type ImageParams } from '@picreation/kernel/shared/image'
-import type { ShownPlaces } from '@picreation/kernel/shared/places'
-import { staleSteps, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
+import { currentResult, sumCosts, type ImageParams } from '@picreation/kernel/shared/image'
+import { placesShown, type Offer, type ShownPlaces } from '@picreation/kernel/shared/places'
+import { staleSteps, staleUpTo, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import { BLOCKED, stateTip } from '../ui/labels'
 
 /** The badge of a step that a run is on (`running`) or comes to later (`queued`), which the focus view draws as a dot. */
@@ -97,9 +97,41 @@ export function queuedSteps(links: Link[], run: RunState | undefined, same: bool
   )
 }
 
-/** The last step picture's run `run` goes to, by id, which a run that takes its place goes to as well. */
-export const lastStep = (links: Link[], run: RunState | undefined): string | undefined =>
-  [...queuedSteps(links, run, false)].at(-1) ?? runningStep(links, run)
+/**
+ * What the steps up to step `step` may do at once, for money, while it waits for an engine to start: for the one run
+ * `run` is on, what that offers; else what its check says, with what the steps out of date before it, which run first,
+ * cost by theirs. Its price is not known once one of theirs is not. Undefined where one of them could not go on, or
+ * where they cost money of two currencies, for which there is no one price.
+ */
+export function insteadUpTo(
+  links: Link[],
+  checks: ReadonlyMap<string, StepCheck>,
+  step: string,
+  run: RunState | undefined,
+): Offer | undefined {
+  if (run?.state === 'running' && run.waits && runningStep(links, run) === step) return run.waits.instead
+  if (isBusy(run) && !waiting(run)) return undefined
+  const due = staleUpTo(links, step).map((l) => checks.get(l.step.id))
+  if (staleUpTo(links, step).at(-1)?.step.id !== step || !due.at(-1)?.waits) return undefined
+  const offers: Offer[] = []
+  for (const check of due) {
+    if (!check || check.blocker !== undefined || (check.waits && !check.waits.instead)) return undefined
+    const places = placesShown(check.shown ?? {})
+    if (check.waits?.instead) offers.push(check.waits.instead)
+    else if (check.costs.length) offers.push(...check.costs.map((cost) => ({ cost, places })))
+    else if (Object.values(places).some((p) => p.paid)) offers.push({ places })
+  }
+  const [cost, other] = sumCosts(offers.flatMap((o) => (o.cost ? [o.cost] : [])))
+  if (other) return undefined
+  return {
+    to: [...new Set(offers.flatMap((o) => (o.to === undefined ? [] : [o.to])))].join('、'),
+    ...(cost && offers.every((o) => o.cost) ? { cost } : {}),
+    places: Object.assign({}, ...offers.map((o) => o.places)) as Offer['places'],
+  }
+}
+
+/** Whether run `run` waits for an engine to start (`RunState.waits`). */
+const waiting = (run: RunState | undefined): boolean => run?.state === 'running' && run.waits !== undefined
 
 /** What a run of edit steps is on, as its progress says it in place of the engine's phase, and about how long it has left. */
 export interface RunStep {

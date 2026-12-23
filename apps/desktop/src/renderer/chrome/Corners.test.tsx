@@ -282,13 +282,16 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
   expect(page.text()).not.toMatch(/重试|移除/)
 })
 
-it('a queue row whose failed steps would cost more offers that price, and runs the steps alone for it', async () => {
+it.each([
+  ['重试', {}, ['n1']],
+  ['重试 · US$0.04', { retry: { cost: { amount: 0.04, currency: 'USD' }, places: {} } }, ['n1', 's1', { shown: {} }]],
+])('%s in the queue row of steps that failed runs the steps alone, at a price only the one it is of', async (name, offers, ran) => {
   const [run, runSteps] = [vi.spyOn(api, 'run').mockResolvedValue({}), vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)]
-  const retry = { cost: { amount: 0.04, currency: 'USD' }, places: {} }
-  const page = queued(1, { node: 'n1', state: 'failed', kind: 'steps', message: '「fal」已涨价', retry })
+  const step = { id: 's1', input: 'a', call: { kind: 'test.edit:crop', version: 1, settings: {} } }
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'steps', message: '「fal」已涨价', step, ...offers })
   await page.click('队列：1 项失败')
-  await page.click('重试 · US$0.04')
-  expect([run.mock.calls, runSteps.mock.calls]).toEqual([[], [['n1', null, { shown: {} }]]])
+  await page.click(name)
+  expect([run.mock.calls, runSteps.mock.calls]).toEqual([[], [ran]])
 })
 
 it('a failed task on Google Colab offers 移除 in its queue row but no 重试, which would run the card’s own recipe', async () => {
