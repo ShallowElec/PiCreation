@@ -119,8 +119,9 @@ it('has the server do a task with the files of its model by part, and answers wi
 })
 
 it.each([
-  ['a model that does not load', 'model', '无法加载模型：decoder.onnx: bad file'],
+  ['a model that does not load', 'model', '无法加载「SAM 2.1 Small」：在「模型库」中删除后重新下载'],
   ['too little memory', 'memory', '内存不足：关闭其他程序后重试'],
+  ['what has no words of its own', 'error', '处理图片时出错：重试，仍出错时在「引擎与平台」中查看 ONNX Runtime 的日志'],
   ['the server’s end', 'exit', 'ONNX Runtime 已退出'],
 ])('says in words what stopped a task, such as %s, and does the next', async (_, say, words) => {
   const { b } = await backend(installed())

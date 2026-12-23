@@ -35,6 +35,8 @@ jobs:
       - run: pnpm typecheck
       - uses: ./.github/actions/ffmpeg
         timeout-minutes: 5
+      # The ONNX Runtime plugin's Python tests do its picture work, which takes these two.
+      - run: python3 -m pip install --break-system-packages --only-binary=numpy,pillow 'numpy>=2.3' 'pillow>=12'
       - run: pnpm test:unit
       - run: pnpm knip
       - name: Duplicated code (report only)

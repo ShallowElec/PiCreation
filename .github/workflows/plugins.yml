@@ -47,6 +47,9 @@ jobs:
           echo "Plugins to check: ${plugins:-none}" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.changed.outputs.plugins != ''
         run: pnpm install --frozen-lockfile
+      # The ONNX Runtime plugin's Python tests do its picture work, which takes these two.
+      - if: steps.changed.outputs.plugins != ''
+        run: python3 -m pip install --break-system-packages --only-binary=numpy,pillow 'numpy>=2.3' 'pillow>=12'
       # The names are checked by changed.mjs to be lower case letters, digits and -, so splitting them is safe.
       - if: steps.changed.outputs.plugins != ''
         env:

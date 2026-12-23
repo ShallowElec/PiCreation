@@ -15,14 +15,16 @@ STAND_INS = {
 def disable_telemetry_events(): pass
 def set_default_logger_severity(level): pass
 """,
-    # `size` prints, as libraries do; `wait` runs until it is cancelled; `fail` lacks a file.
+    # `size` prints, as libraries do; `wait` runs until it is cancelled; `load` has a bad file; `work` lacks memory.
     "tasks.py": """
 import threading
 
 class Cancelled(Exception): pass
 
-class Failure(Exception):
-    code = "model"
+class BadModel(Exception): pass
+
+def short_of_memory(error):
+    return isinstance(error, MemoryError)
 
 class Run:
     def __init__(self, files):
@@ -39,10 +41,13 @@ def wait(run, p):
     run.called_off.wait()
     raise Cancelled()
 
-def fail(run, p):
-    raise Failure("decoder.onnx: bad file")
+def load(run, p):
+    raise BadModel("decoder.onnx")
 
-TASKS = {"size": size, "wait": wait, "fail": fail}
+def work(run, p):
+    raise MemoryError("Unable to allocate 91.6 MiB for an array")
+
+TASKS = {"size": size, "wait": wait, "load": load, "work": work}
 """,
 }
 
@@ -70,11 +75,9 @@ class Lines(unittest.TestCase):
 
     def test_answers_each_request_by_its_id_and_goes_on_after_a_failure(self):
         size = {"model": {}, "size": [640, 480]}
-        answers = self.ask(("fail", {"model": {}}), ("size", {"model": {}}), ("size", size), ("polish", {}))
-        self.assertEqual(answers[0], {"error": {"code": "model", "message": "decoder.onnx: bad file"}})
-        self.assertEqual(answers[1]["error"]["code"], "error")
-        self.assertEqual(answers[2], {"result": {"width": 640, "height": 480}})
-        self.assertEqual(answers[3]["error"]["code"], "method")
+        answers = self.ask(("load", {"model": {}}), ("work", {"model": {}}), ("size", {"model": {}}), ("size", size), ("polish", {}))
+        self.assertEqual([answers[place]["error"]["code"] for place in (0, 1, 2, 4)], ["model", "memory", "error", "method"])
+        self.assertEqual(answers[3], {"result": {"width": 640, "height": 480}})
 
     def test_cancel_ends_the_task_that_runs_and_one_that_waits_for_its_turn(self):
         wait = ("wait", {"model": {}})

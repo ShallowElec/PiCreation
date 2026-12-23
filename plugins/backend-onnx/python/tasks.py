@@ -22,16 +22,17 @@ BILINEAR = Image.Resampling.BILINEAR
 THREADS = max(2, min(8, (os.cpu_count() or 4) // 2))
 
 
-class Failure(Exception):
-    """What went wrong by a code the plugin has words for: `model`, a file that does not load; `memory`, too little."""
-
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
+class BadModel(Exception):
+    """A file of the model does not load."""
 
 
 class Cancelled(Exception):
     pass
+
+
+def short_of_memory(error):
+    """Whether `error` is of an allocation that failed, which ONNX Runtime passes on as text."""
+    return isinstance(error, MemoryError) or any(text in str(error) for text in ("bad_alloc", "bad allocation", "Unable to allocate"))
 
 
 class Loaded:
@@ -66,18 +67,17 @@ class Run:
         """What `part` of the model makes of `inputs`, by name: all its outputs in order, or those named."""
         try:
             session = self.session(part)
-            if self.cancelled:
-                raise Cancelled()
+            self.go_on()
             return session.run(outputs, inputs, self.options)
-        except (Cancelled, Failure):
-            raise
-        except Exception as error:
+        except Exception:
             if self.cancelled:
                 raise Cancelled() from None
-            # ONNX Runtime passes on what the allocation failed with as text.
-            if isinstance(error, MemoryError) or "bad_alloc" in str(error) or "bad allocation" in str(error):
-                raise Failure("memory", str(error)) from None
             raise
+
+    def go_on(self):
+        """Ends the work on the picture where the task was called off: nothing else hears that while a model does not run."""
+        if self.cancelled:
+            raise Cancelled()
 
     def session(self, part):
         if Loaded.files != self.files:
@@ -89,7 +89,9 @@ class Run:
             try:
                 Loaded.sessions[part] = onnxruntime.InferenceSession(path, options(), providers=["CPUExecutionProvider"])
             except Exception as error:
-                raise Failure("model", f"{os.path.basename(path)}: {error}") from None
+                if short_of_memory(error):
+                    raise
+                raise BadModel(os.path.basename(path)) from error
         return Loaded.sessions[part]
 
 
@@ -176,12 +178,13 @@ def blur(plane, radius):
 MATTE_SIDE = 1024
 
 
-def own_colours(picture, alpha):
+def cut_out(run, picture, matte):
     """
-    The subject's own colours where the matte is partly transparent, as in hair: the picture there mixes them with the
-    background's, which would show as a fringe on a new background. Approximate fast foreground colour estimation (Forte
-    and Pitié, 2021), as BiRefNet's authors use it: a wide pass, then a narrow one from its estimates. Both colours are
-    estimated at the size of the matte at most, which has no more detail: over a whole photo that takes many times as long.
+    `picture` with `matte`, bytes, as its alpha, and nothing of it where that is 0. Where the matte is partly transparent,
+    as in hair, the picture mixes the subject's colours with the background's, which would show as a fringe on a new
+    background, so there it gets the subject's own. Approximate fast foreground colour estimation (Forte and Pitié,
+    2021), as BiRefNet's authors use it: a wide pass, then a narrow one from its estimates. Both colours are estimated at
+    the size of the matte at most, which has no more detail: over a whole photo that takes many times as long.
     """
 
     def parted(plane, alpha, near, back):
@@ -190,17 +193,26 @@ def own_colours(picture, alpha):
     def scaled(plane, size):
         return numpy.asarray(Image.fromarray(plane).resize(size, BILINEAR))
 
+    made = numpy.dstack([numpy.asarray(picture), matte])
+    made[matte == 0] = 0
+    mixed = (matte > 0) & (matte < 255)
+    if not mixed.any():
+        return made
     size = tuple(max(1, round(side * min(1, MATTE_SIDE / max(picture.size)))) for side in picture.size)
-    small = scaled(alpha, size)
+    alpha = matte[mixed] / numpy.float32(255)
+    small = scaled(matte / numpy.float32(255), size)
     shares = [(radius, blur(small, radius)) for radius in (90, 6)]
-    for band in picture.split():
-        plane = numpy.asarray(band, numpy.float32) / 255
-        little = front = back = scaled(plane, size)
+    for channel, band in enumerate(picture.split()):
+        run.go_on()
+        plane = numpy.asarray(band)
+        little = front = back = scaled(plane / numpy.float32(255), size)
         for radius, share in shares:
             near = blur(front * small, radius) / (share + 1e-5)
             back = blur(back * (1 - small), radius) / (1 - share + 1e-5)
             front = parted(little, small, near, back)
-        yield parted(plane, alpha, scaled(near, picture.size), scaled(back, picture.size))
+        near, back = (scaled(part, picture.size)[mixed] for part in (near, back))
+        made[mixed, channel] = (parted(plane[mixed] / numpy.float32(255), alpha, near, back) * 255).round()
+    return made
 
 
 def remove_background(run, p):
@@ -209,8 +221,8 @@ def remove_background(run, p):
     (scores,) = run("model", {"input_image": seen(picture, (MATTE_SIDE, MATTE_SIDE))})
     # A sigmoid that no score overflows.
     matte = Image.fromarray((1 + numpy.tanh(scores[0, 0] / 2)) / 2).resize(picture.size, BILINEAR)
-    alpha = numpy.clip(numpy.asarray(matte), 0, 1)
-    return write((numpy.dstack([*own_colours(picture, alpha), alpha]) * 255).round().astype(numpy.uint8), p["output"])
+    matte = (numpy.clip(numpy.asarray(matte), 0, 1) * 255).round().astype(numpy.uint8)
+    return write(cut_out(run, picture, matte), p["output"])
 
 
 # LaMa sees squares of this many pixels.

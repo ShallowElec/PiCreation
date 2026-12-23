@@ -137,29 +137,29 @@ class OnnxBackend implements Backend {
     const parts = Object.fromEntries(model.files.flatMap((f) => (f.part ? [[f.part, join(path, f.name)]] : [])))
     const file = join(r.dir, PICTURE)
     const size = await this.#ask<{ width: number; height: number }>(
-      model.task,
+      model,
       { ...r.params, media: r.media, model: parts, output: file },
       job.signal,
     )
     return { outputs: [{ kind: 'image', file, mime: 'image/png', ...size }] }
   }
 
-  /** Has the server do a task, and stops it once it has had none for `IDLE_MS`. */
-  async #ask<T>(task: string, params: Record<string, unknown>, signal: CancelSignal): Promise<T> {
+  /** Has the server do `model`'s task, and stops it once it has had none for `IDLE_MS`. */
+  async #ask<T>(model: Model, params: Record<string, unknown>, signal: CancelSignal): Promise<T> {
     clearTimeout(this.#idle)
     this.#asked++
     try {
       const server = await this.#running()
       if (signal.aborted) throw signal.reason
       const lines = server.jsonLines()
-      const asked = lines.request<T>(task, params)
+      const asked = lines.request<T>(model.task, params)
       const cancel = () => void lines.request('cancel', { id: asked.id }).catch(() => undefined)
       signal.addEventListener('abort', cancel, { once: true })
       try {
         return await asked
       } catch (error) {
         if (signal.aborted) throw signal.reason
-        throw inWords(error)
+        throw inWords(error, model.name)
       } finally {
         signal.removeEventListener('abort', cancel)
       }
@@ -192,11 +192,12 @@ class OnnxBackend implements Backend {
   }
 }
 
-/** The server's error in words for the user; one it has no code for, and its end, say what happened already. */
-function inWords(error: unknown): unknown {
-  const { code, message } = error as Error & { code?: unknown }
-  if (code === 'model') return new Error(`无法加载模型：${message}`)
+/** The server's error with model `name` in words for the user, as its own go to the log; its end says what happened already. */
+function inWords(error: unknown, name: string): unknown {
+  const { code } = error as { code?: unknown }
+  if (code === 'model') return new Error(`无法加载「${name}」：在「模型库」中删除后重新下载`)
   // Not `out_of_memory`, whose fixes free the graphics card's.
   if (code === 'memory') return new Error('内存不足：关闭其他程序后重试')
+  if (code === 'error') return new Error('处理图片时出错：重试，仍出错时在「引擎与平台」中查看 ONNX Runtime 的日志')
   return error
 }

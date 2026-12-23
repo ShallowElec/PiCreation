@@ -65,11 +65,11 @@ def answered(run, task, params):
         return {"result": {"width": width, "height": height}}
     except tasks.Cancelled:
         return {"error": {"code": "cancelled", "message": "cancelled"}}
-    except tasks.Failure as error:
-        return {"error": {"code": error.code, "message": str(error)}}
     except Exception as error:  # noqa: BLE001 - whatever failed, the caller is waiting for this request's answer
+        # For the log: the person is told in words of the plugin's own.
         traceback.print_exc()
-        return {"error": {"code": "error", "message": f"{type(error).__name__}: {error}"}}
+        code = "memory" if tasks.short_of_memory(error) else "model" if isinstance(error, tasks.BadModel) else "error"
+        return {"error": {"code": code, "message": f"{type(error).__name__}: {error}"}}
 
 
 def work():
