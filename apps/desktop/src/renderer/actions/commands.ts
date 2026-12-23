@@ -21,7 +21,7 @@ import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
-import type { Step, Tool } from '@picreation/kernel/shared/steps'
+import type { Step, StepResult, Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
@@ -435,8 +435,9 @@ export const putStep = (id: string, args: Tool & { by: string; set?: string }, v
 export const setStep = (id: string, step: string, version: number, settings: Step['settings'], visit?: string) =>
   send('image.setStep', { id, step, version, settings }, undefined, undefined, undefined, visit)
 
-/** Chooses result `asset` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
-export const chooseVariant = (id: string, step: string, asset: string) => send('image.chooseVariant', { id, step, asset })
+/** Chooses `result` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
+export const chooseVariant = (id: string, step: string, { asset, made: { at } }: StepResult) =>
+  send('image.chooseVariant', { id, step, asset, ...(at === undefined ? {} : { at }) })
 
 /**
  * Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. A line already in a socket that

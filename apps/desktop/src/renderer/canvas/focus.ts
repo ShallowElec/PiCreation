@@ -17,7 +17,7 @@ import {
   type Result,
   type Role,
 } from '@picreation/kernel/shared/image'
-import { choicesOf, type StepResult } from '@picreation/kernel/shared/steps'
+import { choicesOf, isSame, type StepResult } from '@picreation/kernel/shared/steps'
 import { textBox } from '@picreation/kernel/shared/text'
 import { MAX_ZOOM, MIN_ZOOM, PERSPECTIVE, stateBox, type Camera, type Point, type Rect, type Viewport } from './camera'
 import { editArea } from './editPage'
@@ -77,7 +77,7 @@ export function focusCards(
   const link = links.find((l) => l.step.id === look)
   const ofStep = link
     ? choicesOf(link).flatMap((result, i, all): ResultCard[] =>
-        result.asset === link.used?.asset
+        isSame(result, link.used)
           ? []
           : [{ kind: 'result', step: link.step.id, result, nth: all.length - i, aspect: aspectOf(result, own) }],
       )
@@ -106,8 +106,8 @@ export function cardKey(card: FocusCard): string {
       return `input ${card.edge}`
     case 'result':
       // Its file, not its place, which another result takes once one before it is deleted; and whose it is, since a step
-      // that changed nothing made the file it was given.
-      return `result ${card.step ?? ''} ${card.result.asset}`
+      // that changed nothing made the file it was given, and two of its runs the same one.
+      return `result ${card.step ?? ''} ${card.result.asset} ${card.result.made?.at ?? ''}`
     case 'plugin':
       return `plugin ${card.entry.plugin} ${card.entry.id}`
   }

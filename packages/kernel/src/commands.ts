@@ -193,19 +193,20 @@ const setStep = (kindOf: StepKindOf) =>
 
 /**
  * Chooses the result `asset` of an edit step, of those made from the picture it reads now, for the picture, the steps
- * after it and every line leaving it to go by, and gives the step back the words, mask and settings that made it.
+ * after it and every line leaving it to go by, and gives the step back the words, mask and settings that made it. Of
+ * two that are the same file, `at` says of which run (`StepResult.made`).
  */
 const chooseVariant = defineCommand({
   id: 'image.chooseVariant',
   title: '选择结果',
   effect: 'edit',
-  args: z.strictObject({ id: z.string(), step: z.string(), asset: z.string() }),
-  run(tx, { id, step, asset }) {
+  args: z.strictObject({ id: z.string(), step: z.string(), asset: z.string(), at: z.int().optional() }),
+  run(tx, { id, step, asset, at }) {
     const node = tx.node(id)
     const p = readImage(node)
     if (!p) throw new CommandError('this node is not a picture')
     const link = stepChain(p).find((l) => l.step.id === step)
-    const chosen = link && choicesOf(link).find((r) => r.asset === asset)
+    const chosen = link && choicesOf(link).find((r) => r.asset === asset && (at === undefined || r.made.at === at))
     if (!chosen) throw new CommandError(`this step made no ${asset} from the picture it reads`)
     const variants = link.output?.variants
     const outputs = { ...p.outputs, [step]: { ...chosen, ...(variants ? { variants } : {}) } }

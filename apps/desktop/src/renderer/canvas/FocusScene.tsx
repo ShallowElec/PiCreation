@@ -131,7 +131,7 @@ export function useFocusView({
 
 /** Puts older result `card` of picture `id` in use. */
 const putInUse = (id: string, card: ResultCard) =>
-  void (card.step === null ? act.setCurrent(id, card.nth - 1) : act.chooseVariant(id, card.step, card.result.asset))
+  void (card.step === null ? act.setCurrent(id, card.nth - 1) : act.chooseVariant(id, card.step, card.result))
 
 /**
  * What the keys and the wheel do in 3D view `focus`: choose the `i`th card around the picture, or put it down when it is

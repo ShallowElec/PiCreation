@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { appCommands, type StepKindOf } from './commands'
 import { filmId, type FilmEdit } from './shared/film'
 import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams } from './shared/image'
-import { stepsToRun, withResults, type Step, type StepResult } from './shared/steps'
+import { resultsOf, stepsToRun, withResults, type Step, type StepResult } from './shared/steps'
 import { emptyCut } from './shared/timeline'
 
 const asset = (n: number) => `${String(n).repeat(64)}.png`
@@ -56,6 +56,38 @@ describe('image.chooseVariant', () => {
     expect(now()).toEqual([asset(2), '猫', 0])
     bus.undo({ actor: 'user' })
     expect(now()).toEqual([asset(3), '狗', 0])
+  })
+
+  /** Stores what a run made, as the session does. */
+  const runs = (bus: CommandBus, ...made: [StepResult]) => {
+    const outputs = { s: withResults(readImage(bus.document.nodes['p'])!.outputs['s'], made) }
+    bus.execute({ command: 'node.setParams', args: { id: 'p', params: { outputs } }, actor: 'system' })
+  }
+
+  it('undone once the step ran again, shows the result it had with its own settings, not the new file under them', () => {
+    const bus = edited()
+    choose(bus, 2)
+    const [cat] = resultsOf(readImage(bus.document.nodes['p'])!.outputs['s']).filter((r) => r.asset === asset(2))
+    runs(bus, { ...cat!, asset: asset(5), made: { ...cat!.made, at: 9 } })
+    bus.undo({ actor: 'user' })
+    const [link] = stepChain(readImage(bus.document.nodes['p'])!)
+    expect([link?.used?.asset, link?.used?.made.step.settings, link?.fresh]).toEqual([asset(3), { prompt: '狗' }, true])
+  })
+
+  it('tells two runs that made the same file apart by when each did', () => {
+    const bus = edited()
+    const [dog] = resultsOf(readImage(bus.document.nodes['p'])!.outputs['s'])
+    // A step turned down to nothing twice makes the file it was given both times.
+    runs(bus, { ...dog!, made: { ...dog!.made, step: { ...dog!.made.step, settings: { prompt: '鸟' } }, at: 9 } })
+    const words = (at: number) => {
+      bus.execute({ command: 'image.chooseVariant', args: { id: 'p', step: 's', asset: asset(3), at }, actor: 'user' })
+      const [link] = stepChain(readImage(bus.document.nodes['p'])!)
+      return [link?.step.settings['prompt'], link?.used?.made.at]
+    }
+    expect([words(9), words(3)]).toEqual([
+      ['鸟', 9],
+      ['狗', 3],
+    ])
   })
 
   it('leaves every run of a step counting once toward the project’s cost, whichever result is chosen', () => {

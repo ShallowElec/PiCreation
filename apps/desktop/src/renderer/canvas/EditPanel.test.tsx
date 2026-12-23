@@ -499,6 +499,20 @@ it('choosing an older result restores that step’s variant, even when the origi
   expect(execute).toHaveBeenCalledWith({ command: 'image.chooseVariant', args: { id: 'p', step: 's', asset: before.asset } })
 })
 
+it('of two results that are the same file, lights the one in use and chooses the other by when it was made', async () => {
+  const execute = executed()
+  const made = (text: string, at: number) => {
+    const result = ran(paint({ text }))
+    return { ...result, made: { ...result.made, at } }
+  }
+  const [now, before] = [made('金色', 2), made('银色', 1)]
+  const { page } = await open({ outputs: { s: { ...now, variants: [now, before] } }, checks: [check()] })
+  const lit = page.tagged('button').filter((b) => String(b['aria-checked']) === 'true')
+  expect(lit.map((b) => b['aria-label'])).toEqual(['结果 1'])
+  await page.click('结果 2')
+  expect(execute).toHaveBeenCalledWith({ command: 'image.chooseVariant', args: { id: 'p', step: 's', asset: before.asset, at: 1 } })
+})
+
 it('shows the checked estimate in the page footer before the step runs', async () => {
   const { page } = await open({ checks: [check({ seconds: 8, runs: [{ model: 'M', backend: '本机' }] })] })
   expect(page.text()).toContain('预计用时约 8 秒')

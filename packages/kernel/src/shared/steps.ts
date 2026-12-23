@@ -99,6 +99,9 @@ export function resultsOf(output: Output | undefined): StepResult[] {
   }))
 }
 
+/** Whether results `a` and `b` of one step are the same one: two runs may have made the same file, with other settings. */
+export const isSame = (a: StepResult, b: StepResult | undefined): boolean => a.asset === b?.asset && a.made.at === b.made.at
+
 /** The first result of each run whose results `output` has, newest first: its `made` says what that run cost. */
 export const runsOf = (output: Output | undefined): StepResult[] =>
   resultsOf(output).filter((r, i, all) => all.findIndex((other) => other.made.at === r.made.at) === i)
@@ -215,10 +218,13 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /**
  * The result of a step in use, of those made from `input`: the one chosen, when the step's present `call` made it, else
  * the newest that call made, else the one chosen, else the newest. So changed settings leave the picture as it is until
- * they run, and a picture put back before the step brings back what was made from it.
+ * they run, and a picture put back before the step brings back what was made from it. The output only names the one
+ * chosen: an undo of the choice, once the step ran again, leaves the new file there beside the old one's size and call.
  */
 function usedOf(output: Output | undefined, input: string, call: StepCallRecord): StepResult | undefined {
-  const from = (output ? [output, ...resultsOf(output)] : []).filter((r) => r.made.input === input)
+  const made = resultsOf(output)
+  const chosen = made.find((r) => isSame(r, output)) ?? made.find((r) => r.asset === output?.asset)
+  const from = [...(chosen ? [chosen] : []), ...made].filter((r) => r.made.input === input)
   return from.find((r) => same(r.made.step, call)) ?? from[0]
 }
 

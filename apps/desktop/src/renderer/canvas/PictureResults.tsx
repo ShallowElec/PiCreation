@@ -5,7 +5,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
-import { choicesOf, type Size } from '@picreation/kernel/shared/steps'
+import { choicesOf, isSame, type Size } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { CountBadge } from '../ui/labels'
 import { maskIn } from './editPage'
@@ -88,18 +88,21 @@ function Tile({ still, size, mask, large }: { still: string; size: Size; mask: s
 }
 
 export function PictureResults({ page, mayEdit }: { page: EditPage; mayEdit: boolean }) {
-  const { link, doc, c } = page
+  const { node, link, doc, c } = page
   // A picture lists its own as they came.
   const results = link
-    ? choicesOf(link).map((r) => ({ r, on: r.asset === link.used?.asset, mask: maskIn(c, r.made.step.settings), at: 0 }))
-    : doc.results.map((r, at) => ({ r, on: at === doc.current, mask: null, at })).reverse()
+    ? choicesOf(link).map((r) => ({
+        r,
+        on: isSame(r, link.used),
+        mask: maskIn(c, r.made.step.settings),
+        use: () => act.chooseVariant(node, link.step.id, r),
+      }))
+    : doc.results.map((r, at) => ({ r, on: at === doc.current, mask: null, use: () => act.setCurrent(node, at) })).reverse()
   if (results.length < 2) return null
   const choose = (i: number) => {
     const next = results[i]
     page.do.peek(null)
-    if (!mayEdit || !next || next.on) return
-    if (link) void act.chooseVariant(page.node, link.step.id, next.r.asset)
-    else void act.setCurrent(page.node, next.at)
+    if (mayEdit && next && !next.on) void next.use()
   }
   const chosen = Math.max(
     0,
