@@ -36,6 +36,10 @@ const unanswered = (_: string, { signal }: RequestInit = {}) =>
   new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason as Error)))
 
 describe('the ComfyUI client', () => {
+  afterEach(() => {
+    Socket.latest = undefined
+  })
+
   it('keeps what a server that fails said beside its own sentence', async () => {
     vi.stubGlobal(
       'fetch',
@@ -97,7 +101,6 @@ describe('the ComfyUI client', () => {
     ['/view', (comfy, follow) => comfy.download({ filename: 'a.png', subfolder: '', type: 'output' }, join(tmpdir(), 'a.png'), follow)],
   ])('ends at once when it is cancelled while %s is unanswered', async (silent, work) => {
     vi.stubGlobal('WebSocket', Socket)
-    Socket.latest = undefined
     const asked: string[] = []
     vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
       const { pathname } = new URL(url)
