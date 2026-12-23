@@ -104,6 +104,11 @@ export function keepDrafts(store: Store): () => void {
   return register({
     isOfWindow: true,
     left,
+    words: () => {
+      const { askedDraft, keptDraft, start } = store.state
+      const prompts = [writing?.draft(), askedDraft, keptDraft, start].flatMap((draft) => draft?.recipe?.prompt.trim() || [])
+      return [...new Set(prompts)].map((prompt) => `新图片的提示词\n${prompt}`)
+    },
     save: async () => {
       if (writing?.draft()) await writing.leave()
       for (let d = next(); d && !writing?.draft(); d = next()) {

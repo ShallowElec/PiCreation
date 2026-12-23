@@ -9,6 +9,8 @@ interface Unsaved {
   save(): Promise<boolean>
   /** Keeps it for the page that loads next, which goes on with it once the same project is open (`reopen`). */
   keep?(): void
+  /** The words of it, each text under the place it is in, for the person to take along where they cannot be saved. */
+  words?(): readonly string[]
   /** Whether a save did not get it into the project, so that it waits for the connection, another try or the person. */
   hasFailed?(): boolean
   /**
@@ -48,6 +50,10 @@ export const useFailedSave = (): string | undefined =>
       .find((entry) => entry.hasFailed?.())
       ?.left(),
   )
+
+/** All words that are not saved, as plain text. */
+export const useUnsavedWords = (): string =>
+  useSyncExternalStore(subscribe, () => [...kept].flatMap((entry) => entry.words?.() ?? []).join('\n\n'))
 
 /** How long the page saves, in ms, before it says what is left: the desktop app waits a second longer for it to answer. */
 const LONGEST = 4000

@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef } from 'react'
 import { holdModal } from '../modal'
 import { useLeaveQuestion } from '../unsaved'
+import { CopyWords } from './CopyWords'
 
 /**
  * The question before another project opens, or the page is loaded anew, while edits of this one are not saved: to give
- * them up, or to stay, which Escape does too. The page says what can be done about them (`SaveProblem`).
+ * them up, or to stay, which Escape does too. The page says what can be done about them (`SaveProblem`). Their words can
+ * be copied, as staying saves nothing where someone deleted the project.
  */
 export function LeaveQuestion() {
   const question = useLeaveQuestion()
@@ -35,6 +37,7 @@ export function LeaveQuestion() {
         <button type="button" className="btn" onClick={() => answer(true)}>
           放弃并{then}
         </button>
+        <CopyWords className="btn" />
         <button type="button" className="btn" autoFocus onClick={() => answer(false)}>
           取消
         </button>

@@ -2,7 +2,8 @@ import { ASK_OWNER, SIGNED_OUT } from '@picreation/kernel/shared/gateway'
 import type { ReactNode } from 'react'
 import type { SignedOutFor } from '../bridge'
 import { signOut } from '../shell'
-import { reopen } from '../unsaved'
+import { reopen, useUnsavedWords } from '../unsaved'
+import { CopyWords } from './CopyWords'
 
 /**
  * The page's link to its kernel when it is not whole, at the top of the page: lost while the page tries again, with
@@ -31,13 +32,23 @@ export function ConnectionNotice({ online, paused, reconnect }: { online: boolea
   return null
 }
 
-/** What stands in for the whole page once it cannot go on: the sentence saying why, and the one way on. */
-const PageGone = ({ reason, children }: { reason: string; children: ReactNode }) => (
-  <main className="page-gone" role="alert">
-    <p>{reason}</p>
-    {children}
-  </main>
-)
+/**
+ * What stands in for the whole page once it cannot go on: the sentence saying why, and the one way on. The words typed
+ * that are not saved can be taken along.
+ */
+function PageGone({ reason, children }: { reason: string; children: ReactNode }) {
+  const isUnsaved = useUnsavedWords() !== ''
+  return (
+    <main className="page-gone" role="alert">
+      <p>
+        {reason}
+        {isUnsaved && '，有修改没有保存'}
+      </p>
+      {children}
+      <CopyWords className="pill" />
+    </main>
+  )
+}
 
 /**
  * The page once its project went from under it (`closed`), such as trashed by its owner on a server, and the way back

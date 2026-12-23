@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { register } from '../unsaved'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './ConnectionNotice'
 
 vi.hoisted(() => {
@@ -47,6 +48,18 @@ it.each([
   const page = mount(notice)
   expect(page.text()).toContain(reason)
   expect(page.links()).toEqual([way])
+})
+
+it('hands over what was typed and is not saved, once the project is gone', async () => {
+  const writeText = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('navigator', { ...navigator, platform: 'Linux', clipboard: { writeText } })
+  const words = ['镜头 1 的画面\n灯灭着', '「海边」的提示词\n雾']
+  const forget = register({ left: () => '剧本：未连接', save: () => Promise.resolve(false), words: () => words })
+  const page = mount(<ProjectClosed reason="阿明 删除了这个项目" />)
+  forget()
+  expect(page.text()).toContain('阿明 删除了这个项目，有修改没有保存')
+  await page.click('复制文字')
+  expect(writeText).toHaveBeenCalledWith('镜头 1 的画面\n灯灭着\n\n「海边」的提示词\n雾')
 })
 
 it.each([

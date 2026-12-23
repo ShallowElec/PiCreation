@@ -120,7 +120,7 @@ class Writer {
       setTimeout(() => this.composition === composition && this.composed())
     })
     const hasFailed = () => !['saved', 'saving'].includes(this.snapshot().status)
-    register({ left: this.left, save: this.flush, keep: this.keep, hasFailed })
+    register({ left: this.left, save: this.flush, keep: this.keep, words: this.words, hasFailed })
   }
 
   subscribe = (notify: () => void) => {
@@ -397,6 +397,13 @@ class Writer {
     const feeds = Object.values(this.seen.doc.edges).flatMap(({ from, to }) => (ids.includes(to.node) ? [from.node] : []))
     const read = new Set([...ids, ...feeds])
     return this.why(this.edits.flatMap(({ writes }) => [...writes.keys()].filter((id) => read.has(cardOf(id) ?? ''))))
+  }
+
+  private readonly words = (): string[] => {
+    const { nodes } = this.snapshot()
+    const bases = new Map<string, Held>()
+    for (const [id, { base }] of this.edits.flatMap(({ writes }) => [...writes])) if (!bases.has(id)) bases.set(id, base)
+    return [...bases].flatMap(([id, base]) => writtenIn(nodes, id, base, this.now(id)))
   }
 
   private readonly keep = () => {
