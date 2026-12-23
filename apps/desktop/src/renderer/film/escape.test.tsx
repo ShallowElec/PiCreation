@@ -63,10 +63,10 @@ function filmPage(workspace: 'script' | 'board' | 'edit') {
   store.set({ workspace, focusShot: 's1' })
   const page = mount(workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} />)
   /** Presses `key` with the focus in what has class `at`, a field with words when `inWords`, heard as in a browser until something stops it. */
-  const press = async (key: string, at: string, inWords = false) => {
+  const press = async (key: string, at: string, inWords = false, target: object = document.body) => {
     let stopped = false
     const stop = () => void (stopped = true)
-    const event = { key, target: document.body, stopPropagation: stop, stopImmediatePropagation: stop, preventDefault: () => undefined }
+    const event = { key, target, stopPropagation: stop, stopImmediatePropagation: stop, preventDefault: () => undefined }
     const hear = (capture: boolean) =>
       page.settle(() => onWindow.filter((l) => l.type === 'keydown' && l.capture === capture).forEach((l) => stopped || l.listener(event)))
     await hear(true)
@@ -181,4 +181,27 @@ it('the keys of 剪辑 go to a menu open over it', async () => {
   close()
   await press('ArrowRight', 'film-monitor-wrap')
   expect([under, playhead()]).toEqual([0, 1])
+})
+
+it('Space plays in 剪辑 with the focus on the button whose panel Escape closed', async () => {
+  const { page, press, open } = filmPage('edit')
+  await press('Escape', 'side-panel')
+  const focused = page.focused()
+  await press(' ', focused!, false, new HTMLButtonElement())
+  expect([focused, open(), page.said().includes('暂停')]).toEqual(['检视器', [], true])
+})
+
+it.each([
+  ['镜头详情', '镜头详情'],
+  ['详情', '详情'],
+  // It was open as the page came. The one in the list can be far out of the window.
+  [undefined, '镜头详情'],
+])('on 分镜 the details opened by %s give the focus back to %s', async (opener, focused) => {
+  const { store, page, press } = filmPage('board')
+  if (opener) {
+    await page.settle(() => openPanel(store, 'right', false))
+    await page.click(opener)
+  }
+  await press('Escape', 'side-panel')
+  expect(page.focused()).toBe(focused)
 })

@@ -18,8 +18,18 @@ interface Props extends Omit<ComponentProps<'button'>, 'type' | 'ref' | 'onClick
 /** The buttons of the panels open now. */
 const openers: { side: Side; button: HTMLButtonElement | null }[] = []
 
-/** Puts the keyboard on the button that opened the panel at `side`, which a key is about to close. */
-export const focusOpener = (side: Side): void => openers.findLast((opener) => opener.side === side)?.button?.focus({ preventScroll: true })
+/** The one of them, and of those since closed, that was pressed last. */
+let pressed: HTMLButtonElement | null = null
+
+/**
+ * Puts the keyboard on the button that opened the panel at `side`, which a key is about to close. When none was pressed,
+ * on the first, which is in the page's head: another can be in a list, far out of the window.
+ */
+export function focusOpener(side: Side): void {
+  const open = openers.filter((opener) => opener.side === side)
+  const { button } = open.find((opener) => opener.button === pressed) ?? open[0] ?? {}
+  button?.focus({ preventScroll: true })
+}
 
 export function PanelButton({ side, open, set, className, ...button }: Props) {
   const ref = useRef<HTMLButtonElement>(null)
@@ -36,7 +46,10 @@ export function PanelButton({ side, open, set, className, ...button }: Props) {
       type="button"
       className={`${className} panel-button`}
       aria-expanded={open}
-      onClick={() => set(!open)}
+      onClick={() => {
+        pressed = ref.current
+        set(!open)
+      }}
       onKeyDown={open ? closesOnEscape(() => set(false)) : undefined}
     />
   )

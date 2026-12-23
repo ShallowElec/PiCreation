@@ -391,8 +391,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       if (e.ctrlKey || e.metaKey) {
         if (key === 's' && e.shiftKey) saveAs()
         else return
-      } else if (key === ' ' && !(e.target instanceof HTMLButtonElement)) play()
-      else if (key === 'j') {
+      } else if (key === ' ') {
+        // On a button too, which Enter presses: the focus is often on the one whose panel Escape just closed.
+        play()
+      } else if (key === 'j') {
         setPlaying(false)
         setReverse(true)
       } else if (key === 'k') pause()
