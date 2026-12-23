@@ -14,7 +14,7 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { money, readImage, stepChain, stillOf, sumCosts, type ImageParams } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { costSchema } from '../shared/steps'
-import type { SpendGate } from '../spend'
+import { NOTHING, type SpendGate } from '../spend'
 import type { Plans } from './dispatcher'
 import { handle } from './handles'
 import { downscale } from './picture'
@@ -204,7 +204,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       if (gone !== undefined)
         throw new KernelError('not-found', `${handles.of('p', gone)} is no longer on the canvas. Find it again with find_items.`)
       const estimate = await options.spend.estimate({ actor: ctx.actor, kind: what, nodes })
-      return { text: [`Estimate: ${costText(estimate)}.`, ...(await startRuns(ctx, nodes, what))].join('\n') }
+      return { text: [`Estimate: ${costText(estimate.cost, estimate.unpriced)}.`, ...(await startRuns(ctx, nodes, what))].join('\n') }
     },
   })
 
@@ -299,10 +299,11 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         steps.map((s) =>
           s.effect === 'run' && s.items?.length
             ? options.spend.estimate({ actor, kind: s.what, nodes: s.items })
-            : Promise.resolve<Cost[]>([]),
+            : Promise.resolve(NOTHING),
         ),
       )
-      const priced = sumCosts(costs.flat())
+      const priced = sumCosts(costs.flatMap((c) => c.cost))
+      const unknown = [...new Set(costs.flatMap((c) => c.unpriced.map((call) => call.platform)))].join('、')
       const total = sumCosts([...priced, ...(estimate ? [estimate] : [])])
       const turnCap = options.turnCap()
       // The cap is in the budget's currency, which what the turn spends is weighed against; with no budget, in that of
@@ -315,7 +316,11 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       const destructive = [...new Set(steps.flatMap((s) => (s.effect === 'destructive' ? (s.items ?? []) : [])))]
       const label = labelOf(actor)
       const rows = [
-        ...steps.flatMap((s, i) => (costs[i]?.length ? [{ label: s.text, cost: sumCosts(costs[i]) }] : [])),
+        ...steps.flatMap((s, i) => {
+          const { cost, unpriced } = costs[i] ?? NOTHING
+          if (!cost.length && !unpriced.length) return []
+          return [{ label: s.text, cost: sumCosts(cost), ...(unpriced.length ? { unpriced: true } : {}) }]
+        }),
         ...(estimate ? [{ label: `${label}估计的其余花费`, cost: [estimate] }] : []),
       ]
       const answer = await options.ask(
@@ -325,12 +330,16 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
           details: [
             {
               type: 'steps',
-              steps: steps.map((s, i) => ({ text: s.text, effect: s.effect, ...(costs[i]?.length ? { cost: sumCosts(costs[i]) } : {}) })),
+              steps: steps.map((s, i) => {
+                const { cost } = costs[i] ?? NOTHING
+                return { text: s.text, effect: s.effect, ...(cost.length ? { cost: sumCosts(cost) } : {}) }
+              }),
             },
             ...(rows.length ? [{ type: 'costs' as const, rows, total }] : []),
             ...(uncovered.length
               ? [{ type: 'text' as const, text: `${uncovered.map(money).join(' + ')} 不在上限的币种里，开始这些运行时还会再问。` }]
               : []),
+            ...(unknown ? [{ type: 'text' as const, text: `${unknown} 的价格未知，开始这些运行时可能还会再问。` }] : []),
             ...(destructive.length ? [{ type: 'text' as const, text: `同意后不再询问就会删除：${namesOf(session, destructive)}` }] : []),
           ],
           fields: { cap: { type: 'number', title: `这一轮最多花费（${currency}）`, min: 0, default: cap } },

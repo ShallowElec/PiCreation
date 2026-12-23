@@ -1710,7 +1710,7 @@ describe('Backends', () => {
         { active: [r, cut('a')], local: [], cloud: [cut('c')] },
         { model: 'cloud:cloud:c' },
         { model: 'C', backend: '云端' },
-        {},
+        { unpriced: { task: 'remove-background', on: 'cloud', model: 'cloud:cloud:c', platform: '云端' } },
       ],
       [
         'the recipe’s model',
@@ -1845,7 +1845,33 @@ describe('Backends', () => {
       ['any other task, by itself', 'starting', OWNER, { task: 'instruct-edit' }],
     ] as const)('a platform still does %s, whatever an engine here could do', async (_, how, unnamed, asked) => {
       const { backends } = besidePlatform(asked.task, how, unnamed)
-      expect(await backends.checkTask(call({ ...asked, account: 'a' }))).toEqual({ ok: true, runs: { model: 'C', backend: '云端' } })
+      expect(await backends.checkTask(call({ ...asked, account: 'a' }))).toEqual({
+        ok: true,
+        runs: { model: 'C', backend: '云端' },
+        unpriced: { task: asked.task, on: 'cloud', model: 'cloud:cloud:c', platform: '云端' },
+      })
+    })
+
+    it.each([
+      ['a platform that tells no cost', 'cloud', undefined, ['image-to-image', 'inpaint', 'instruct-edit', 'remove-background']],
+      ['no platform that tells one', 'cloud', { amount: 0.1, currency: 'USD' }, []],
+      ['no engine, which charges nothing', 'local', undefined, []],
+    ] as const)('each check of a call names %s, for whoever pays', async (_, on, cost, named) => {
+      const model: ModelChoice = {
+        ...cut('m'),
+        capabilities: ['text-to-image', 'image-to-image', 'inpaint', 'instruct-edit', 'remove-background'],
+      }
+      const backends = tasks({ active: [], [on]: [model] }, { check: async () => ({ ok: true, ...(cost ? { cost } : {}) }) })
+      const id = on === 'cloud' ? 'cloud:cloud:m' : 'm'
+      const size = { width: 64, height: 64 }
+      const checks = await Promise.all([
+        backends.checkRedraw({ ...recipe, model: id }, OWNER, size, null),
+        backends.checkRedraw({ ...recipe, model: id }, OWNER, size, { x: 0, y: 0, width: 32, height: 32 }),
+        backends.checkInstruct(recipe, OWNER, id, size, null),
+        backends.checkTask(call({ model: id })),
+      ])
+      expect(checks.map((c) => c.ok)).toEqual([true, true, true, true])
+      expect(checks.flatMap((c) => c.unpriced ?? [])).toEqual(named.map((task) => ({ task, on, model: id, platform: '云端' })))
     })
 
     it('the model and engine a check names can be asked for, though two offer the model and none was chosen for it', async () => {

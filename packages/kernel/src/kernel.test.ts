@@ -12,9 +12,10 @@ import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
+import { agent, modern } from './mcp/testing'
 import { Session } from './session'
 import { Shares } from './shares'
-import type { Channel, Session as SessionInfo } from './shared/api'
+import type { Channel, Session as SessionInfo, TaskPlace } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
@@ -128,35 +129,36 @@ it.each([
   }
 })
 
-it('has no main backend: a backend named moss that has not reported holds back no other, and a run goes where its model is', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  /** A plugin of backend `id`, which registers it with `register` as the body of its activate. */
-  const plugin = async (id: string, register: string) => {
-    const manifest = {
-      schemaVersion: 2,
-      id: `test.${id}`,
-      version: '0.1.0',
-      name: id,
-      engines: { '@picreation/plugin-api': `^${API_VERSION}` },
-      host: 'host.mjs',
-      contributes: { backends: [{ id, name: id }] },
-    }
-    await mkdir(join(dir, 'plugins', id), { recursive: true })
-    await writeFile(join(dir, 'plugins', id, 'manifest.json'), JSON.stringify(manifest))
-    await writeFile(join(dir, 'plugins', id, 'host.mjs'), `export function activate(context) { ${register} }`)
+/** Puts a plugin of backend `id` in `dir`'s plugins, which registers it with `register` as the body of its activate. */
+async function writePlugin(dir: string, id: string, register: string) {
+  const manifest = {
+    schemaVersion: 2,
+    id: `test.${id}`,
+    version: '0.1.0',
+    name: id,
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id, name: id }] },
   }
-  await plugin('moss', '')
-  await plugin(
-    'cloud',
-    `context.backends.register({
+  await mkdir(join(dir, 'plugins', id), { recursive: true })
+  await writeFile(join(dir, 'plugins', id, 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'plugins', id, 'host.mjs'), `export function activate(context) { ${register} }`)
+}
+
+/** Registers a platform `cloud` with a model `c`, whose check answers `checked` and whose pictures never come. */
+const cloud = (checked: string) => `context.backends.register({
       id: 'cloud',
       catalog: () => ({ ready: true, cloud: true, models: [{ id: 'c', name: 'C', tiers: ['high'] }], capabilities: ['text-to-image'],
         vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
       onCatalog: () => () => {},
-      check: async () => ({ ok: true, cost: { amount: 0.04, currency: 'USD' } }),
+      check: async () => (${checked}),
       generate: async () => { throw new Error('不出图') },
-    })`,
-  )
+    })`
+
+it('has no main backend: a backend named moss that has not reported holds back no other, and a run goes where its model is', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await writePlugin(dir, 'moss', '')
+  await writePlugin(dir, 'cloud', cloud(`{ ok: true, cost: { amount: 0.04, currency: 'USD' } }`))
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
@@ -172,6 +174,41 @@ it('has no main backend: a backend named moss that has not reported holds back n
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
     expect(await kernel.check((outcome.result as { id: string }).id)).toEqual({ ok: true, cost: { amount: 0.04, currency: 'USD' } })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('an agent uses a platform at a price nobody knows only where the person said yes to that model for that task', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await writePlugin(dir, 'cloud', cloud('{ ok: true }'))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  const tool = async (name: string, args: object) => {
+    const mcp = { fetch: (request: Request, principal: never) => kernel.mcp(request, principal) } as never
+    const { body } = await modern(mcp, agent(['view', 'edit', 'run']), 'tools/call', { name, arguments: args })
+    return (body.result?.['content'] as { text: string }[])[0]!.text
+  }
+  try {
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0)
+    const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const [items] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
+    const yes = { on: 'cloud', model: 'cloud:cloud:c' }
+    const answers = []
+    const said: Record<string, TaskPlace>[] = [{}, { generate: { ...yes, model: 'cloud:cloud:d' } }, { segment: yes }, { generate: yes }]
+    for (const taskModels of said) {
+      await kernel.savePreferences({ taskModels })
+      answers.push(await tool('generate', { items: [items] }))
+    }
+    const refused = expect.stringContaining('需要确认花费，打开 PiCreation 后重试')
+    expect(answers).toEqual([refused, refused, refused, expect.stringContaining('Estimate: an unknown price on cloud.')])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

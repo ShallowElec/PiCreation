@@ -1132,6 +1132,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const spend = new SpendGate({
     session: current,
     budget: (account) => preferences(account).budget,
+    agreed: (account, { task, on, model }) => {
+      const yes = preferences(account).taskModels[task]
+      return yes?.on === on && yes.model === model
+    },
     accountNeeded: options.principalHeader ?? false,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     warn: (message) => logs.add('kernel', 'warn', message),

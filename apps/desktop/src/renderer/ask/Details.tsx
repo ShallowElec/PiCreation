@@ -15,7 +15,8 @@ const EFFECT: Record<'read' | 'edit' | 'run' | 'destructive', { label: string; i
   destructive: { label: '删除或覆盖', icon: icon.Trash },
 }
 
-const costs = (cost: readonly Cost[]): string => (cost.length ? cost.map(money).join(' + ') : '免费')
+const costs = (cost: readonly Cost[], unpriced = false): string =>
+  [...cost.map(money), ...(unpriced ? ['价格未知'] : [])].join(' + ') || '免费'
 
 /** What a question shows besides its message, all as plain text: whoever asks writes it, and it is never markup. */
 export function Details({ details }: { details: readonly AskDetail[] }) {
@@ -69,14 +70,19 @@ function Detail({ detail }: { detail: AskDetail }) {
             {detail.rows.map((row, i) => (
               <tr key={i}>
                 <th scope="row">{row.label}</th>
-                <td>{costs(row.cost)}</td>
+                <td>{costs(row.cost, row.unpriced)}</td>
               </tr>
             ))}
           </tbody>
           <tfoot>
             <tr>
               <th scope="row">合计</th>
-              <td>{costs(detail.total)}</td>
+              <td>
+                {costs(
+                  detail.total,
+                  detail.rows.some((row) => row.unpriced),
+                )}
+              </td>
             </tr>
           </tfoot>
         </table>

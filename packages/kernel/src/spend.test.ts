@@ -8,7 +8,8 @@ import { COLAB_LANE } from './shared/calls/colab'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from './shared/image'
 import type { LedgerEntry } from './ledger'
 import { OWNER } from './auth'
-import { SpendGate, type Allowance, type OutsideSpend, type SpendRequest, type Spending } from './spend'
+import type { Unpriced } from './shared/steps'
+import { NOTHING, SpendGate, type Allowance, type Estimate, type OutsideSpend, type SpendRequest, type Spending } from './spend'
 
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
 const recipe = (count: number): Recipe =>
@@ -55,7 +56,9 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
   const origins = new Map<string, RunOrigin>()
   const costs: Record<string, Cost[]> = { 'generate:a': [yuan(1)], 'generate:b': [yuan(1)], 'steps:a': [yuan(0.3)] }
   const entries: LedgerEntry[] = []
-  const weighed = new Map<string, Cost[]>()
+  const weighed = new Map<string, Estimate>()
+  /** Calls at a price nobody knows, by `<kind>:<node>` as the costs are, or `planned` for those of a planned picture. */
+  const unpriced: Record<string, Unpriced[]> = {}
   const kinds = new Map<string, RunKind>()
   const session: Spending = {
     bus: {
@@ -83,22 +86,25 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
     },
     job: (node) => ({ node, recipe: recipe(1), inputs: [] }),
     estimate: async (node: string, kind: RunKind, _account: string | undefined, planned?: Recipe) =>
-      planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? []),
+      planned
+        ? { cost: [yuan(planned.count)], unpriced: unpriced['planned'] ?? [] }
+        : { cost: costs[`${kind}:${node}`] ?? [], unpriced: unpriced[`${kind}:${node}`] ?? [] },
     charged: (node) => charged[node] ?? [],
-    runSteps: (node, _origin, cost) => {
+    runSteps: (node, _origin, at) => {
       queued.push(`steps:${node}`)
-      weighed.set(node, cost)
+      weighed.set(node, at)
     },
   }
-  return { session, queued, entries, weighed, kinds, edit }
+  return { session, queued, entries, weighed, unpriced, kinds, edit }
 }
 
 /** A gate over `session` with `budget` (in yuan) whose questions get `answer`, and the questions it asked. */
-function gate(session: Spending, budget: number | null, answer: AskAnswer['action'] = 'accept') {
+function gate(session: Spending, budget: number | null, answer: AskAnswer['action'] = 'accept', agreed: Unpriced[] = []) {
   const asked: AskRequest[] = []
   const spend = new SpendGate({
     session: () => session,
     budget: () => (budget === null ? null : yuan(budget)),
+    agreed: (_account, call) => agreed.includes(call),
     warn: (message) => expect.fail(message),
     ask: async (request) => {
       asked.push(request)
@@ -144,7 +150,7 @@ describe('SpendGate', () => {
       [yuan(1), yuan(2)],
     ],
   ])('estimates %s', async (_, request, going, expected) => {
-    expect(await gate(project(going).session, 10).spend.estimate(request)).toEqual(expected)
+    expect(await gate(project(going).session, 10).spend.estimate(request)).toEqual({ cost: expected, unpriced: [] })
   })
 
   it.each([
@@ -216,7 +222,53 @@ describe('SpendGate', () => {
     const { session, weighed } = project()
     const { spend } = gate(session, budget)
     await spend.run({ ...request, kind: 'steps' }, allowance(10))
-    expect(Object.fromEntries(weighed)).toEqual({ a, b: [] })
+    expect(Object.fromEntries(weighed)).toEqual({ a: { cost: a, unpriced: [] }, b: NOTHING })
+  })
+
+  /** A cut-out on a platform that tells no price. */
+  const FAL: Unpriced = { task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }
+
+  it.each([
+    ['an agent, whatever it was allowed', agent(['b']), [], [], [FAL], '会用到 fal，价格未知。'],
+    ['an agent, beside what is priced', agent(['a']), [], [yuan(0.3)], [FAL], '预计花费 ¥0.30。另外 fal 的价格未知。'],
+    ['no one, once the person said yes to that model there', agent(['b']), [FAL], [], [FAL], undefined],
+    ['no one, at a page, whose button says so', user(['b']), [], [], [], undefined],
+  ])('a run on a platform at a price nobody knows is asked about for %s', async (_, request, agreed, cost, unpriced, message) => {
+    const { session, weighed, unpriced: calls } = project()
+    const [node] = request.nodes as [string]
+    calls[`steps:${node}`] = [FAL]
+    const { spend, asked } = gate(session, null, 'accept', agreed)
+    await spend.run({ ...request, kind: 'steps' }, allowance(10))
+    const row = { label: '这次运行', cost, unpriced: true }
+    const question = { title: `Agent想运行「图${node}」`, message, details: [{ type: 'costs', rows: [row], total: cost }] }
+    expect({ asked: asked.map(({ title, message, details }) => ({ title, message, details })), at: weighed.get(node) }).toEqual({
+      asked: message === undefined ? [] : [question],
+      at: { cost, unpriced },
+    })
+  })
+
+  it('refuses an agent a platform at a price nobody knows while nobody is there to ask', async () => {
+    const { session, queued, unpriced } = project()
+    unpriced['generate:a'] = [FAL]
+    const { spend } = gate(session, null, 'unavailable')
+    await expect(spend.run(agent(['a']), allowance(10))).rejects.toMatchObject({
+      code: 'refused',
+      message: '未生成：需要确认花费，打开 PiCreation 后重试',
+    })
+    expect(queued).toEqual([])
+  })
+
+  it('a yes to planned pictures at a price nobody knows starts them once added, and no others', async () => {
+    const { session, queued, unpriced } = project()
+    unpriced['planned'] = unpriced['generate:a'] = [FAL]
+    unpriced['generate:b'] = [{ ...FAL, model: 'other' }]
+    const { spend, asked } = gate(session, null)
+    const plan = { ...agent([]), planned: [{ on: 'a', recipe: recipe(1) }] }
+    const [first, second] = [await spend.run(plan), await spend.run(plan)]
+    await spend.run({ ...agent(['a']), ...first })
+    const granted = asked.length
+    await spend.run({ ...agent(['b']), ...second })
+    expect({ granted, asked: asked.length, queued }).toEqual({ granted: 2, asked: 3, queued: ['a', 'b'] })
   })
 
   it('starts a free run of edit steps past the budget without asking, handing it on as free', async () => {

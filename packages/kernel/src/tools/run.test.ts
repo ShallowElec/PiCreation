@@ -32,7 +32,7 @@ let hold: Promise<void>
 
 /**
  * A backend that makes `count` small PNGs per run once `hold` settles. Models `cloud` and `penny` have a price: a check
- * says ¥0.25 and ¥0.003 a picture; model `local` is free.
+ * says ¥0.25 and ¥0.003 a picture; model `local` is free, and `open` a platform's at a price nobody knows.
  */
 const backends: SessionBackends = {
   runner: () => ({
@@ -52,7 +52,8 @@ const backends: SessionBackends = {
     },
   }),
   check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
-  priced: (job) => job.recipe.model !== 'local',
+  priced: (job) => !['local', 'open'].includes(job.recipe.model),
+  unpriced: (job) => (job.recipe.model === 'open' ? { task: 'generate', on: 'fal', model: 'open', platform: 'fal' } : undefined),
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
@@ -202,6 +203,16 @@ describe('generate', () => {
     expect(result.text).toMatch(/r1 for p1: running.*\nr2 for p2: queued/)
     expect(asked).toHaveLength(1)
     expect(queued()).toEqual(nodes)
+  })
+
+  it('tells the agent, and the person asked for its plan, that the price of a platform is not known', async () => {
+    const { asked, call, plan } = await setup(['open'], { answers: ['accept', 'accept'] })
+    await plan(['p1'])
+    expect((await call('generate', { items: ['p1'] })).text).toContain('Estimate: an unknown price on fal.')
+    expect(asked[0]?.details?.slice(1)).toEqual([
+      { type: 'costs', rows: [{ label: '生成灯塔', cost: [], unpriced: true }], total: [] },
+      { type: 'text', text: 'fal 的价格未知，开始这些运行时可能还会再问。' },
+    ])
   })
 
   it.each([

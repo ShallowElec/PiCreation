@@ -38,8 +38,17 @@ import { maskBox, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
-import { costSchema, invalidSettings, sizeBlocker, type Lack, type ModelOnBackend, type StepCause, type StepCheck } from './shared/steps'
-import { unpaid, type SpendGate } from './spend'
+import {
+  costSchema,
+  invalidSettings,
+  sizeBlocker,
+  type Lack,
+  type ModelOnBackend,
+  type StepCause,
+  type StepCheck,
+  type Unpriced,
+} from './shared/steps'
+import { NOTHING, unpaid, type Estimate, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
 export interface ContributedStep {
@@ -83,7 +92,7 @@ export interface StepHooks {
    * What the budget gate weighed the run at, which its engine calls use up as they are made; none when it was not
    * weighed, as a run of the person's with no budget is not.
    */
-  weighed?: Cost[]
+  weighed?: Estimate
   progress(progress: RunProgress): void
   /**
    * Keeps what `step` made from the asset `input`, before its files are deleted, and answers what the next step reads.
@@ -219,7 +228,7 @@ interface RunScope {
   /** The step's name, for the person. */
   name: string
   /** What is left of what the run was weighed at, shared by its steps: what its engine calls cost past it is weighed again. */
-  room: { left: Cost[] }
+  room: Estimate
   origin: RunOrigin
 }
 
@@ -276,7 +285,8 @@ export class EditSteps implements StepRuns {
   async run(job: StepJob & { input: StepInput }, hooks: StepHooks): Promise<void> {
     const steps = job.steps.filter((s) => s.on)
     let input = job.input
-    const room = { left: hooks.weighed ?? [] }
+    const { cost, unpriced } = hooks.weighed ?? NOTHING
+    const room: Estimate = { cost, unpriced: [...unpriced] }
     for (const [i, step] of steps.entries()) {
       const path = this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
@@ -425,22 +435,30 @@ export class EditSteps implements StepRuns {
    * Makes engine call `call` of a run by `work`, through the budget gate as the run's starter's. The call is checked as
    * it is made, not as its plan said, since the plugin is not trusted to keep to the plan; what it costs is taken out of
    * what the run was weighed at, and only what is past that is weighed on its own: past the budget or what the starter
-   * may spend, the person is asked, and a no fails the run with why. It is checked only when the gate weighs it, as the
-   * person with no budget is held to nothing. What it cost the run records, as for any of its calls.
+   * may spend, the person is asked, and a no fails the run with why. So is one at a price nobody knows that the run was
+   * not weighed with. It is checked only when the gate weighs it, as the person with no budget is held to nothing. What
+   * it cost the run records, as for any of its calls.
    */
   async #paid<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
     let done: { value: T } | undefined
+    let unknown: Unpriced[] = []
     await this.#d.spend.run({
       ...scope.origin,
       kind: 'spend',
       title: `${scope.name}调用估算之外的模型`,
       signal: scope.signal,
       estimate: async () => {
-        const cost = callCost(call, await this.#price(call, scope.recipe, scope.origin.account, runFiles(scope), scope.input.kind))
-        const past = unpaid(cost, scope.room.left)
-        scope.room.left = unpaid(scope.room.left, cost)
+        const { room } = scope
+        const checked = await this.#price(call, scope.recipe, scope.origin.account, runFiles(scope), scope.input.kind)
+        const cost = callCost(call, checked)
+        const past = unpaid(cost, room.cost)
+        room.cost = unpaid(room.cost, cost)
+        const weighed = room.unpriced.findIndex((u) => u.on === checked.unpriced?.on && u.model === checked.unpriced.model)
+        if (weighed >= 0) room.unpriced.splice(weighed, 1)
+        else if (checked.unpriced) unknown = [checked.unpriced]
         return past
       },
+      unpriced: () => unknown,
       spend: async () => {
         done = { value: await work() }
         return []
@@ -515,6 +533,7 @@ export class EditSteps implements StepRuns {
       const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind)))
       const refused = results.find((r) => !r.ok)
       const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
+      const unpriced = results.flatMap((r) => r.unpriced ?? [])
       const timed = plan.calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
       const runs = results
         .flatMap((r) => (r.runs ? [r.runs] : []))
@@ -524,6 +543,7 @@ export class EditSteps implements StepRuns {
         check: {
           ...base,
           costs,
+          ...(unpriced.length ? { unpriced } : {}),
           ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
           ...(refused
             ? {
@@ -566,7 +586,7 @@ export class EditSteps implements StepRuns {
     account: string | undefined,
     files: { paths: string[]; dir?: string },
     kind: StepMedia['kind'],
-  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string; lacks?: Lack }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; note?: string; lacks?: Lack }> {
     if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
       // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
       let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null

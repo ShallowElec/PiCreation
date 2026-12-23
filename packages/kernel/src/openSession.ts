@@ -86,6 +86,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       starting: () => backends.starting(),
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (job) => backends.priced(job),
+      unpriced: (job) => backends.unpriced(job),
       blocked: (recipe, account) => backends.blocked(recipe, account),
       offering: (account) => backends.info(account),
       laneOf: (model, account) => laneAt(placed(model, account)?.backend),

@@ -27,6 +27,7 @@ const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
   priced: () => false,
+  unpriced: () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,

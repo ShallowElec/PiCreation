@@ -37,6 +37,7 @@ import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
+import type { Unpriced } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
@@ -84,7 +85,9 @@ export const excerpt = (text: string, max = 60) => {
   const chars = [...text.replace(/[\s\p{Cc}‪-‮⁦-⁩]+/gu, ' ').trim()]
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
 }
-export const costText = (costs: Cost[]) => (costs.length ? costs.map(money).join(' + ') : 'nothing')
+/** What something costs; `unpriced`, on platforms at prices nobody knows, which the model must not take for free. */
+export const costText = (costs: Cost[], unpriced: readonly Unpriced[] = []) =>
+  [...costs.map(money), ...new Set(unpriced.map((call) => `an unknown price on ${excerpt(call.platform)}`))].join(' + ') || 'nothing'
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** The characters `lines` take, joined one to a line. */
 const size = (lines: string[]) => lines.reduce((n, line) => n + line.length + 1, 0)

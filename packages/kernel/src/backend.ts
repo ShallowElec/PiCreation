@@ -61,7 +61,7 @@ import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import { costsNothing, engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS } from './shared/standing'
-import type { Box, Lack, ModelOnBackend, Size } from './shared/steps'
+import type { Box, Lack, ModelOnBackend, Size, Unpriced } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
 import type { ProviderHealth } from './providerHealth'
@@ -1437,7 +1437,7 @@ export class Backends {
     size: Size,
     mask: Bitmap | Box | null,
     masked = mask !== null,
-  ): Promise<CheckResult & { runs?: ModelOnBackend }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced }> {
     const ready = this.#ready(recipe, account)
     const { backend, catalog } = ready
     const model = this.#now('model', recipe.model)
@@ -1476,7 +1476,23 @@ export class Backends {
     // Its passes run one after another, so it takes as long as all of them.
     const timed = results.flatMap(({ result, n }) => (result.seconds === undefined ? [] : [result.seconds * n]))
     const seconds = timed.length ? timed.reduce((a, b) => a + b, 0) : undefined
-    return { ok: true, ...(cost ? { cost } : {}), ...(seconds === undefined ? {} : { seconds }), runs }
+    const all: CheckResult = { ok: true, ...(cost ? { cost } : {}), ...(seconds === undefined ? {} : { seconds }) }
+    return { ...all, runs, ...this.#unpriced(masked ? 'inpaint' : 'image-to-image', backend, model, all) }
+  }
+
+  /**
+   * Engine task `task` on `model` at `backend`, as `checked`, for a platform that tells no cost: one charges without it
+   * too, so it is no free call. None for any other.
+   */
+  #unpriced(task: string, backend: string, model: string, checked: CheckResult): { unpriced?: Unpriced } {
+    if (!checked.ok || checked.cost || !this.#catalogs.get(backend)?.cloud) return {}
+    return { unpriced: { task, on: backend, model, platform: this.#runs(backend, model).backend } }
+  }
+
+  /** Making the pictures of `job`, estimated at no cost, when that is a platform's call at a price nobody knows. */
+  unpriced(job: Job): Unpriced | undefined {
+    const place = this.#placeOf(job.recipe.model, job.account)
+    return place === undefined ? undefined : this.#unpriced('generate', place, this.#now('model', job.recipe.model), { ok: true }).unpriced
   }
 
   /** Who runs a call: the model and its backend, by the names the user reads. */
@@ -1492,7 +1508,7 @@ export class Backends {
    */
   async checkTask(
     call: TaskCall,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; here?: Required<Pick<TaskCall, 'model' | 'on'>>; lacks?: Lack }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; here?: Required<Pick<TaskCall, 'model' | 'on'>>; lacks?: Lack }> {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') {
       const setUp = !call.model && !this.starting() && (SMALL_TOOLS.has(call.task) || this.#installable(call.task))
@@ -1501,9 +1517,11 @@ export class Backends {
     const { ready, model } = chosen
     const request = taskRequest(this.#currentCall(call), ready.catalog, model, join(this.#requests.root, 'check'))
     const here = !ready.catalog.cloud && this.#declared.some((d) => d.id === ready.backend && ownMachine(d))
+    const checked = await ready.calls.check(ready.backend, request, ready.credentials)
     return {
-      ...(await ready.calls.check(ready.backend, request, ready.credentials)),
+      ...checked,
       runs: this.#runs(ready.backend, model.name),
+      ...this.#unpriced(call.task, ready.backend, model.id, checked),
       ...(here ? { here: { model: model.id, on: ready.backend } } : {}),
     }
   }
@@ -1607,7 +1625,7 @@ export class Backends {
     model: string | undefined,
     size: Size,
     mask: Bitmap | Box | null,
-  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; unpriced?: Unpriced; note?: string }> {
     const call: TaskCall = {
       task: 'instruct-edit',
       recipe,
@@ -1626,7 +1644,9 @@ export class Backends {
     if (typeof plan === 'string') return { ok: false, reason: plan }
     const task = this.#currentCall({ ...call, model: on.id, references: ['reference.png'], ...plan.pass.size })
     const result = await this.#checkPlan(chosen.ready, taskRequest(task, chosen.ready.catalog, on, ''))
-    return { ...result, runs: this.#runs(chosen.ready.backend, on.name), ...(plan.note ? { note: plan.note } : {}) }
+    const { backend } = chosen.ready
+    const runs = this.#runs(backend, on.name)
+    return { ...result, runs, ...this.#unpriced(call.task, backend, on.id, result), ...(plan.note ? { note: plan.note } : {}) }
   }
 
   /**

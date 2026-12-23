@@ -59,7 +59,7 @@ function stepsText(
           ? [`cannot run: ${check.blocker}`]
           : [
               ...(check?.output ? [`makes ${check.output.width}×${check.output.height}`] : []),
-              ...(check?.costs.length ? [`costs ${costText(check.costs)}`] : []),
+              ...(check?.costs.length || check?.unpriced ? [`costs ${costText(check.costs, check.unpriced)}`] : []),
               ...(check?.runs === undefined ? [] : [`run by ${check.runs.map((r) => `${r.model} on ${r.backend}`).join(', ')}`]),
             ]),
       ].join(' · ')

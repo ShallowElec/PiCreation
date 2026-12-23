@@ -28,7 +28,7 @@ import {
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
-import { callOf, type Step } from './shared/steps'
+import { callOf, type Step, type Unpriced } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
@@ -40,7 +40,7 @@ import { Project } from './project'
 import { Session } from './session'
 import { Ask } from './ask'
 import type { AskRequest } from './shared/ask'
-import { SpendGate, type SpendOptions } from './spend'
+import { NOTHING, SpendGate, type Estimate, type Spend, type SpendOptions } from './spend'
 import { OWNER } from './auth'
 import { bindCalls } from './routes'
 import { runtimesRoutes } from './routes/runtimes'
@@ -52,7 +52,7 @@ import { laneAt, LOCAL_LANE } from './runs'
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
 /** What the last run of edit steps was weighed at, as it was handed it. */
-let weighed: Cost[] | undefined
+let weighed: Estimate | undefined
 const yuan = (amount: number) => ({ amount, currency: 'CNY' })
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 /** A call to a language model an agent made in turn `t`. */
@@ -83,6 +83,9 @@ const makeOne: MakeStep = async (step, input) => {
     spent: step.kind === PAID ? [yuan(0.5)] : [],
   }
 }
+
+/** A platform's model whose price nobody knows. */
+const OPEN = { on: 'fal', model: 'open', platform: 'fal' }
 
 /** Edit steps as EditSteps checks and runs them: each costs what its kind does, and makes what `make` makes. */
 function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
@@ -131,6 +134,7 @@ const backends: SessionBackends = {
   }),
   check: async () => ({ ok: true, cost: yuan(0.25) }),
   priced: (job) => job.recipe.model === 'cloud',
+  unpriced: (job) => (job.recipe.model === 'open' ? { ...OPEN, task: 'generate' } : undefined),
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
@@ -959,10 +963,14 @@ describe('Session', () => {
     ['the check of a priced model times the pictures it makes', { model: 'cloud' }, undefined, [yuan(0.5)]],
     ['a picture about to be added with its own recipe', {}, { model: 'cloud', count: 3 }, [yuan(0.75)]],
     ['nothing for a picture that cannot run', { model: 'cloud', prompt: ' ' }, undefined, []],
-  ])('estimates for the budget %s', async (_, own, planned, expected) => {
+    ['a platform whose price nobody knows by its name', { model: 'open' }, undefined, [], [{ ...OPEN, task: 'generate' }]],
+  ])('estimates for the budget %s', async (_, own, planned, expected, unpriced: Unpriced[] = []) => {
     const { session, create } = await open()
     const id = create(params(own))
-    expect(await session.estimate(id, 'generate', undefined, planned && { ...params().recipe!, ...planned })).toEqual(expected)
+    expect(await session.estimate(id, 'generate', undefined, planned && { ...params().recipe!, ...planned })).toEqual({
+      cost: expected,
+      unpriced,
+    })
   })
 
   describe('through the spend gate', () => {
@@ -1771,7 +1779,7 @@ describe('Session', () => {
 
     it('runs the steps out of date only up to the step named, leaving those after it out of date', async () => {
       const { session, id, idle, image } = await edited([step('a'), step('b'), step('c')])
-      session.runSteps(id, undefined, [], 'b')
+      session.runSteps(id, undefined, NOTHING, 'b')
       await idle()
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b'])
     })
@@ -1791,7 +1799,7 @@ describe('Session', () => {
       ['runs no step that calls an engine, though it costs nothing', FREE, onEngine, []],
     ])('a free run of edit steps, as an instant one is, %s', async (_, kind, using, made) => {
       const { session, id, idle, image } = await edited([step('a', kind)], {}, using)
-      session.runSteps(id, undefined, [], 'a', true)
+      session.runSteps(id, undefined, NOTHING, 'a', true)
       await idle()
       expect({ made: Object.keys(image()?.outputs ?? {}), failed: session.runs.states(), spent: session.ledger.total() }).toEqual({
         made,
@@ -1901,14 +1909,14 @@ describe('Session', () => {
     it('estimates the steps out of date for the budget by what checkSteps says they cost, up to the first that cannot run', async () => {
       const steps = [step('a', PAID), step('b', PAID), step('c', BLOCKED), step('d', PAID)]
       const { session, id } = await edited(steps, { model: 'cloud' })
-      expect(await session.estimate(id, 'steps', undefined)).toEqual([yuan(1)])
+      expect(await session.estimate(id, 'steps', undefined)).toEqual({ cost: [yuan(1)], unpriced: [] })
     })
 
     it('leaves the steps whose outputs are current out of the estimate', async () => {
       const { session, id, run } = await edited([step('a', PAID), step('b', PAID)], { model: 'cloud' })
       await run()
       session.execute({ command: 'image.setSteps', args: { id, steps: [step('a', PAID), step('b', PAID, { brightness: 1 })] } }, undefined)
-      expect(await session.estimate(id, 'steps', undefined)).toEqual([yuan(0.5)])
+      expect(await session.estimate(id, 'steps', undefined)).toEqual({ cost: [yuan(0.5)], unpriced: [] })
     })
 
     it.each([
@@ -1916,7 +1924,7 @@ describe('Session', () => {
       ['a model with no price, as a step may draw on a priced model of its own', 'moss-image-sft'],
     ])('estimates the steps for the budget as checkSteps costs them, for a picture on %s', async (_, model) => {
       const { session, id } = await edited([step('u', PAID)], { model })
-      expect(await session.estimate(id, 'steps', undefined)).toEqual([yuan(0.5)])
+      expect(await session.estimate(id, 'steps', undefined)).toEqual({ cost: [yuan(0.5)], unpriced: [] })
     })
 
     it.each([
@@ -1952,7 +1960,7 @@ describe('Session', () => {
       })
       await spend.run({ actor: 'user', kind: 'steps', nodes: [id] })
       await idle()
-      expect(weighed).toEqual([yuan(0.5)])
+      expect(weighed).toEqual({ cost: [yuan(0.5)], unpriced: [] })
     })
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
@@ -2096,14 +2104,21 @@ describe('Session', () => {
         expect([ask.mock.calls.length, image()?.results.length, edits]).toEqual([1, 1, []])
       })
 
-      it('hands the steps what the budget gate approved for the run less what the picture cost, so the person is asked once', async () => {
-        const { session, id, idle, image } = await edited([step('u', PAID)], { model: 'cloud' })
+      it.each([
+        ['what the picture cost', 'cloud', 0.55],
+        ['the picture’s own call at a price nobody knows', 'open', 0.5],
+      ])('hands the steps what the budget gate approved for the run less %s, so the person is asked once', async (_, model, left) => {
+        const { session, id, idle, image } = await edited([step('u', PAID)], { model })
         const ask = vi.fn(async () => ({ action: 'accept', values: {} }) as const)
-        const spend = new SpendGate({ session: () => session, budget: () => yuan(0.5), ask, warn: (m) => expect.fail(m) })
+        const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: (m) => expect.fail(m) })
         await spend.run({ actor: 'user', kind: 'generate', nodes: [id] })
         await idle()
-        // Weighed at ¥0.25 for the picture and ¥0.5 for the step; the picture cost ¥0.2.
-        expect([ask.mock.calls.length, weighed, image()?.outputs['u']?.made.step.kind]).toEqual([1, [yuan(0.55)], PAID])
+        // Weighed at ¥0.25 for the picture of `cloud` and ¥0.5 for the step; the picture cost ¥0.2.
+        expect([ask.mock.calls.length, weighed, image()?.outputs['u']?.made.step.kind]).toEqual([
+          1,
+          { cost: [yuan(left)], unpriced: [] },
+          PAID,
+        ])
       })
 
       it('weighs it as its steps still to run once the picture is stored, so another run within the budget is not asked about', async () => {
@@ -2250,6 +2265,19 @@ describe('Session', () => {
     ).toBe(selects ? 'mask' : 'refused')
     expect([ask.mock.calls.length, segment.mock.calls.length]).toEqual([1, selects])
     expect(spend.spent(OWNER)).toEqual(spent)
+  })
+
+  it('a selection an agent has a platform make at a price nobody knows waits for the person’s yes', async () => {
+    const task = vi.fn<SessionBackends['task']>()
+    const checkTask = async () => ({ ok: true, unpriced: { ...OPEN, task: 'segment' } })
+    const { session } = await open(APP_NODE_TYPES, { ...backends, task, checkTask })
+    const ask = vi.fn(async () => ({ action: 'decline' as const }))
+    const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: (m) => expect.fail(m) })
+    const pay = (s: Spend) => spend.run({ ...s, actor: 'external:a' })
+    const point = { x: 0.5, y: 0.5, include: true }
+    const selected = session.selectObject(await photo(session), [point], pay, undefined, { on: 'fal', model: 'open' })
+    await expect(selected).rejects.toMatchObject({ code: 'refused' })
+    expect([ask.mock.calls.length, task.mock.calls.length]).toEqual([1, 0])
   })
 
   /** The model that selects here, and its engine. */

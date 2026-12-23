@@ -16,7 +16,7 @@ import type { RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
-import { SpendGate, type Spending } from './spend'
+import { NOTHING, SpendGate, type Spending } from './spend'
 import type { StepCause } from './shared/steps'
 
 const PLUGIN = 'acme.steps'
@@ -107,7 +107,7 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
       add: async (entry) => void entries.push(entry),
     },
     job: () => 'nothing runs',
-    estimate: async () => [],
+    estimate: async () => NOTHING,
     charged: () => [],
     generate: () => {},
     runSteps: () => {},
@@ -611,7 +611,13 @@ describe('EditSteps.run', () => {
       { task, checkTask },
       gate,
     )
-    const hooks = { signal: new AbortController().signal, progress: () => {}, store, origin: { actor }, weighed: [...weighed] }
+    const hooks = {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store,
+      origin: { actor },
+      weighed: { cost: [...weighed], unpriced: [] },
+    }
     expect(
       await steps.run(job([step('s')]), hooks).then(
         () => 'done',
@@ -622,6 +628,27 @@ describe('EditSteps.run', () => {
     expect([asked.length, task.mock.calls.length]).toEqual([asks, made])
     // What the run spent is what the session records, the calls past what it was weighed at with the rest.
     expect(store.mock.calls[0]?.[3]).toEqual(outcome === 'done' ? [usd(0.3 * calls)] : undefined)
+  })
+
+  it('asks about a call at a price nobody knows only past those an agent’s run was weighed with', async () => {
+    const unpriced = { task: 'remove-background', on: 'fal', model: 'cloud', platform: 'fal' }
+    const { gate, asked } = budgeted(null, 'decline')
+    const task = vi.fn(async (): Promise<Made> => ({ outputs: [] }))
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const { run } = args[1] as StepRunScope
+          for (let i = 0; i < 2; i++) await steps.engine(PLUGIN, run, 'remove-background', { model: 'cloud' })
+          return doubles(args)
+        },
+      },
+      { task, checkTask: async () => ({ ok: true, unpriced }) },
+      gate,
+    )
+    const hooks = { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: { actor: 'agent:a' as const } }
+    const weighed = { cost: [], unpriced: [unpriced] }
+    await expect(steps.run(job([step('s')]), { ...hooks, weighed })).rejects.toThrow(refused)
+    expect([asked.map((a) => a.message), task.mock.calls.length]).toEqual([['会用到 fal，价格未知。'], 1])
   })
 
   it.each([

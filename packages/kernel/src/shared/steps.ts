@@ -8,7 +8,7 @@
  */
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { RunState } from './api'
+import type { RunState, TaskPlace } from './api'
 
 const picture = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
 /** What a step reads or makes: a picture or a video. */
@@ -76,6 +76,14 @@ export interface ModelOnBackend {
   backend: string
 }
 
+/** A call on a platform at a price nobody knows. */
+export interface Unpriced extends TaskPlace {
+  /** Its engine task, or `generate` for making a picture. */
+  task: string
+  /** The platform's name. */
+  platform: string
+}
+
 /** Why a step cannot run, by kind, when it is not a setting it lacks (`StepCheck.cause`). */
 export type StepCause = 'refused' | 'fault' | 'missing' | Lack | 'waiting'
 
@@ -104,6 +112,8 @@ export interface StepCheck {
   output?: { width: number; height: number; duration?: number }
   /** What its engine calls would cost, by currency. */
   costs: Cost[]
+  /** Those of them at a price nobody knows, which `costs` leaves out. */
+  unpriced?: Unpriced[]
   /** About how long its engine calls would take, in seconds, one after another; left out when no check tells. */
   seconds?: number
   /** Who runs its engine calls: each model and the backend it runs on, once. */

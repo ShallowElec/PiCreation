@@ -15,7 +15,7 @@ import { PluginError, PluginHost, type HostEvents } from './pluginHost'
 import { STRUCK_REASON } from './shared/api'
 import type { AskAnswer } from './shared/ask'
 import { DEFAULT_NET } from './shared/prefs'
-import { SpendGate, type Spending } from './spend'
+import { NOTHING, SpendGate, type Spending } from './spend'
 
 let dir: string
 let host: PluginHost | undefined
@@ -440,7 +440,7 @@ export function activate(context) {
         add: async (entry) => void entries.push(entry),
       },
       job: () => 'nothing runs',
-      estimate: async () => [],
+      estimate: async () => NOTHING,
       charged: () => [],
       generate: () => {},
       runSteps: () => {},

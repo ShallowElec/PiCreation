@@ -547,6 +547,7 @@ it.each([
           starting: () => c.backends.starting(),
           check: (j, assetPath) => c.backends.check(j, assetPath),
           priced: (j) => c.backends.priced(j),
+          unpriced: (j) => c.backends.unpriced(j),
           blocked: (recipe, account) => c.backends.blocked(recipe, account),
           offering: (account) => c.backends.info(account),
           laneOf: () => LOCAL_LANE,
