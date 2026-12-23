@@ -93,6 +93,13 @@ export function useStepReason(
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const { links } = frames(p)
+  const earlier = links.slice(
+    0,
+    Math.max(
+      0,
+      links.findIndex((l) => l.step.id === step.id),
+    ),
+  )
   // A run makes what is out of date before it too, and one of those may be what cannot run.
   const stale = link ? staleBefore(links, link) : []
   const waited = useStore(store, (s) => lostStep(s, node, stale))
@@ -148,7 +155,7 @@ export function useStepReason(
   if (needed !== undefined) return <Reason store={store} text={needed} />
 
   const check = checks.get(step.id)
-  const held = check?.cause === 'waiting' ? links.slice(0, links.indexOf(link)) : stale
+  const held = check?.cause === 'waiting' ? earlier : stale
   const before = held.find((l) => l.step.on && checks.get(l.step.id)?.blocker !== undefined && checks.get(l.step.id)?.cause !== 'waiting')
   // What the step lacks itself, and an engine that is starting, are no trouble: the button's own line says them.
   const stopped = check?.cause !== undefined && check.cause !== 'starting' && !(check.cause === 'waiting' && before)
@@ -194,8 +201,8 @@ export function useStepReason(
       </>
     )
   if (failed && failed.step !== step.id) {
-    const other = links.find((l) => l.step.id === failed.step)
-    if (other && links.indexOf(other) < links.indexOf(link))
+    const other = earlier.find((l) => l.step.id === failed.step)
+    if (other)
       return (
         <>
           <Reason store={store} text={stateTip(`${nameOf(other.step)}失败`, failed.message)} bad>

@@ -737,6 +737,13 @@ it.each<[string, string, number[]]>([
   expect([wait.mock.calls.length, run.mock.calls.length]).toEqual(calls)
 })
 
+it('says that a step before it failed over the button that waits for its lost job', async () => {
+  const run = failed({ step: STOPPED, message: '连接中断' })
+  const { page } = await open({ steps: LATER, state: 't', requests: [lost()], run, checks: [check(), check({ id: 't' })] })
+  expect(page.text()).toContain('「局部重绘」失败：连接中断')
+  expect(page.said()).toEqual(expect.arrayContaining(['查看', '重新连接']))
+})
+
 it('says why a lost job cannot be waited for while its platform’s plugin is off', async () => {
   const { button } = await open({ checks: [check()], requests: [lost({ away: true })] })
   expect(button()).toMatchObject({ 'aria-disabled': true, 'data-tip': '已停用：「云平台」插件没有在运行' })
