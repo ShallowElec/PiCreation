@@ -12,7 +12,6 @@ import type { Effect, Outcome } from '@picreation/core'
 import { z } from 'zod'
 import { INVOKE_TIMEOUT_MS, NoTarget, type InvokeOptions } from '../pluginHost'
 import type { Contribution } from '../shared/api'
-import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { markedIds } from './handles'
 import type { JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
@@ -200,7 +199,7 @@ export class PluginTools {
           'unavailable',
           `The plugin that provides ${name} stopped during the call, and its tools are gone until it runs again. What it changed before it stopped stays; look at the canvas again before going on.`,
         )
-      return { text: `${name} failed: ${messageOf(error)}`, isError: true }
+      throw error
     } finally {
       this.#calls.delete(call)
     }

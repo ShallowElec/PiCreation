@@ -417,7 +417,7 @@ describe('PluginTools', () => {
     })
     expect(await call('paint_cut_out', { items: ['p1'] })).toEqual({
       isError: true,
-      text: 'paint_cut_out failed: 操作未完成，请重试: items.map is not a function',
+      text: 'paint_cut_out failed: items.map is not a function',
     })
   })
 

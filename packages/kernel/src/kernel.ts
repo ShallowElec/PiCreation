@@ -1221,6 +1221,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     plans,
     spend,
     ask: (request, signal, via) => asks.ask(request, signal, via),
+    served: options.principalHeader !== undefined,
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })
