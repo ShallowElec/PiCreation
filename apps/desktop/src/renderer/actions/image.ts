@@ -167,7 +167,7 @@ async function addPicture(
   const outcome = await send('canvas.paste', {
     nodes: [{ key: NEW, type: IMAGE, position, params }],
     edges: lines,
-    ...(use && { use: [{ key: NEW, seconds: params.recipe!.duration }] }),
+    ...(use && { use: [NEW] }),
   })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }

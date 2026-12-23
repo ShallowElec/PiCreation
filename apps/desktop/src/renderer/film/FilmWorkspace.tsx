@@ -192,7 +192,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const assemble = () => {
     try {
-      update(fromBoard(episode, story, doc))
+      update(fromBoard(episode, story, doc, store.state.backend))
     } catch (error) {
       message(error)
     }

@@ -5,8 +5,8 @@ import { APP_NODE_TYPES } from './appManifest'
 import { appCommands } from './commands'
 import { NodeTypes } from './nodeTypes'
 import { emptyEpisode, filmEdit, filmId, readFilm, replaceEpisode, type Episode } from './shared/film'
-import { defaultRecipe, IMAGE, OUT, readImage, runRecipe, type Recipe, type Result } from './shared/image'
-import { shotLength } from './shared/shotLength'
+import { defaultRecipe, IMAGE, OUT, readImage, runRecipe, type Offering, type Recipe, type Result } from './shared/image'
+import { shotLength, withLength } from './shared/shotLength'
 import { cardOfShot, shotShows, shotVersions, takesOver } from './shared/shots'
 import type { StoryShot } from './shared/story'
 
@@ -306,10 +306,10 @@ describe('a video made of what a shot shows', () => {
     const params = { ...card('镜头 1').params, recipe: { ...recipe, output: 'video', duration: 5 } }
     const edges = [{ from: 'picture', to: 'new', port: 'first', fromPort: OUT }]
     const nodes = [{ key: 'new', type: IMAGE, position: { x: 0, y: 0 }, params }]
-    return run('canvas.paste', { nodes, edges, use: [{ key: 'new', seconds: 5 }] })
+    return run('canvas.paste', { nodes, edges, use: ['new'] })
   }
 
-  it('is what the shot shows once it is there, and one undo takes it back with the length', () => {
+  it('is what the shot shows once it is there, and one undo takes it back', () => {
     const film = setup([picture])
     const before = film.bus.document
     expect(make(film)).toMatchObject({ ok: true })
@@ -321,15 +321,48 @@ describe('a video made of what a shot shows', () => {
     expect(film.bus.document).toEqual(before)
   })
 
-  it.each<[string, Partial<StoryShot>, { seconds: number; held: boolean }]>([
-    ['its own length, whatever is said in the shot later', {}, { seconds: 5, held: true }],
-    ['its own length in place of one an agent proposed', { duration: '8s' }, { seconds: 5, held: true }],
-    ['the length somebody gave the shot, which it covers', { duration: '3s', held: true }, { seconds: 3, held: true }],
-    ['its own length where it is shorter than the one given', { duration: '8s', held: true }, { seconds: 5, held: true }],
-  ])('leaves the shot %s', (_, given, length) => {
-    const film = setup([picture], { shots: [shot('s1', given)] })
-    make(film)
-    expect(shotLength(film.episode().story.shots[0]!)).toMatchObject(length)
+  describe('is as long as the shot', () => {
+    const offering = (takes?: 'prompt'[]): Offering => ({
+      ...{ capabilities: [], loras: [], vaes: [], samplers: [], schedulers: [], controls: [] },
+      models: [{ id: 'moss', name: 'MOSS', tiers: ['high'], ...(takes && { takes }) }],
+    })
+    const lengthOf = (film: ReturnType<typeof setup>, takes?: 'prompt'[]) =>
+      shotLength(film.bus.document, film.episode().story.shots[0]!, offering(takes))
+    const makes = (film: ReturnType<typeof setup>, id: string, digit: string, duration: number) =>
+      film.run('node.setParams', { id, params: { results: [{ ...result(file(digit, 'mp4')), duration }] } }, 'worker')
+
+    it('as it is set until it is there, then as it came out, and as another one is used', () => {
+      const film = setup([picture, card('other')], {
+        shots: [shot('s1', { duration: '4s', sound: '林晚：船要开了，我们得走了，快一点，再晚就来不及了。' })],
+      })
+      const seen = [lengthOf(film)]
+      make(film)
+      seen.push(lengthOf(film))
+      film.run('image.setRecipe', { id: 'unused', recipe: { duration: 8 } })
+      seen.push(lengthOf(film))
+      makes(film, 'unused', '2', 8.04)
+      seen.push(lengthOf(film))
+      makes(film, 'other', '3', 10)
+      seen.push(lengthOf(film))
+      film.run('shot.use', { shot: 's1', card: 'other', asset: file('3', 'mp4') })
+      seen.push(lengthOf(film))
+      expect(seen.map(({ seconds, held }) => [seconds, held])).toEqual([6.5, 5, 8, 8.04, 8.04, 10].map((seconds) => [seconds, false]))
+    })
+
+    it('only once it is there, of a model that lets nobody say how long', () => {
+      const film = setup([picture])
+      make(film)
+      expect(lengthOf(film, ['prompt']).seconds).toBe(3)
+      makes(film, 'unused', '2', 5)
+      expect(lengthOf(film, ['prompt']).seconds).toBe(5)
+    })
+
+    it.each(['3s', '12s'])('unless somebody typed %s', (text) => {
+      const film = setup([picture], { shots: [withLength(shot('s1'), text)] })
+      make(film)
+      makes(film, 'unused', '2', 5)
+      expect(lengthOf(film)).toMatchObject({ seconds: Number.parseInt(text), held: true })
+    })
   })
 
   it.each<[string, { from?: string; cards?: NodeRecord[]; edges?: EdgeRecord[]; named?: string }, boolean]>([

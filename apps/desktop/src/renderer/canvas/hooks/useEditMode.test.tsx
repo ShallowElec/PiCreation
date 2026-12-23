@@ -987,8 +987,8 @@ it.each<[string, (m: Making) => unknown, { name: string; shotId?: string }]>([
 })
 
 it.each<[string, (m: Making) => unknown, unknown]>([
-  ['what 图生视频 makes of the picture it shows', drafted((m) => m.edit.imageToVideo('p')), [{ key: 'new', seconds: 3 }]],
-  ['what 图生视频 makes of that through its panel', drafted(picked('last', 'video')), [{ key: 'new', seconds: 3 }]],
+  ['what 图生视频 makes of the picture it shows', drafted((m) => m.edit.imageToVideo('p')), ['new']],
+  ['what 图生视频 makes of that through its panel', drafted(picked('last', 'video')), ['new']],
   ['nothing 图生视频 makes of another picture of it', drafted(startingOn('q')), []],
   ['nothing 变体 makes', (m) => m.edit.variant('p'), []],
 ])('from then on a shot shows %s', async (_, make, use) => {

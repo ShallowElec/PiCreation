@@ -54,7 +54,7 @@ export function shotRecipe(doc: ProjectDocument, shot: string | undefined, recip
   if (!place) return recipe
   const shaped = shapedRecipe(recipe, place.episode.cuts[0]!, offering)
   if (recipe.output !== 'video') return shaped
-  const { seconds } = shotLength(place.shot)
+  const { seconds } = shotLength(doc, place.shot, offering)
   const lengths = offering.models.find(({ id }) => id === recipe.model)?.limits?.durations?.toSorted((a, b) => a - b)
   const duration = lengths?.find((length) => length >= seconds) ?? lengths?.at(-1) ?? Math.min(LONGEST, Math.ceil(seconds))
   return { ...shaped, duration }

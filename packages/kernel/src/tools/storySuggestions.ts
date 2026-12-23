@@ -4,7 +4,7 @@ import { lstat } from 'node:fs/promises'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { activeEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type Episode, type Film, type FilmEdit } from '../shared/film'
-import { kindOf, readImage, shownResult } from '../shared/image'
+import { kindOf, readImage, shownResult, type Offering } from '../shared/image'
 import { shotLength } from '../shared/shotLength'
 import { proposedShots, type StoryDraft } from '../shared/story'
 import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestions'
@@ -26,6 +26,8 @@ export interface StoryToolsOptions {
   now(): number
   /** Which episode is open is a person's own view, so the page they are at tells it. */
   views: Pick<Views, 'active'>
+  /** The models a person can make a video with, as the length of one that a shot waits for is what its model makes. */
+  catalog(account: string): Offering
 }
 
 interface LocatedStory {
@@ -232,6 +234,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         const shots = scopedShots(story, range)
         const references = await scopedReferences(ctx, shots)
         const allowed = new Set(references.map((reference) => reference.id))
+        const offering = options.catalog(ctx.account ?? OWNER)
         const settings = await pinnedSettings(ctx, located, shots)
         if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
         return scenePage(
@@ -244,7 +247,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
             source,
             shots: shots.map((shot) => ({
               ...shot,
-              length_s: shotLength(shot).seconds,
+              length_s: shotLength(ctx.session.bus.document, shot, offering).seconds,
               imageIds: shot.imageIds.filter((id) => allowed.has(id)),
             })),
             references: references.map((reference) => reference.id),

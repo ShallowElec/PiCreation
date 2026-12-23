@@ -866,7 +866,7 @@ describe('edit tools', () => {
     expect(picture(pictureIds().at(-1)!)).toMatchObject({ shotId: 's3', recipe: { prompt: '船靠岸' } })
   })
 
-  it('has a shot show the video create_pictures makes of its picture, as long as the shot, however often it is asked', async () => {
+  it('has a shot show the video create_pictures makes of its picture, however often it is asked, and no length typed for it', async () => {
     const { call } = await storyboarded('s3', false, '船靠岸')
     const params = { results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }] }
     session.bus.execute({ command: 'node.setParams', args: { id: 'a', params }, actor: 'system' })
@@ -876,7 +876,8 @@ describe('edit tools', () => {
       expect(text).toContain(`Added ${item} "镜头 3" for shot 3, whose words it follows, which shows it from now on (clip, 1344×768, 3 s, `)
       const [episode] = readFilm(doc().nodes).film.episodes
       expect(episode!.shots).toEqual([{ id: 's3', references: [], card: pictureIds().at(-1) }])
-      expect(episode!.story.shots[1]).toMatchObject({ duration: '3s', held: true })
+      expect(episode!.story.shots[1]).toMatchObject({ duration: '' })
+      expect(episode!.story.shots[1]).not.toHaveProperty('held')
     }
   })
 

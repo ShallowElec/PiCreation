@@ -48,6 +48,7 @@ let views: Views
 let registry: ToolRegistry
 let dispatcher: Dispatcher
 
+const nothing = { models: [], capabilities: [], loras: [], vaes: [], samplers: [], schedulers: [], controls: [] }
 const script = 'The lantern is lit.\nA gust puts it out.\nMina listens.'
 const start = script.indexOf('A gust')
 const source = 'A gust puts it out.'
@@ -109,7 +110,7 @@ beforeEach(async () => {
   views = new Views({ present: (client, account = client) => client === account, emit: unused })
   open({ cuts: {} })
   registry = new ToolRegistry()
-  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views })
+  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => nothing })
   dispatcher = new Dispatcher({
     registry,
     session: () => session,

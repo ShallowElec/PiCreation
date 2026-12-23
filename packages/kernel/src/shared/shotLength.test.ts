@@ -7,6 +7,10 @@ const shot = (fields: Partial<StoryShot> = {}): StoryShot => ({
   ...fields,
 })
 
+const nothing = { models: [], capabilities: [], loras: [], vaes: [], samplers: [], schedulers: [], controls: [] }
+/** How long a shot without a card is. */
+const lengthOf = (given: StoryShot, voices?: (number | undefined)[]) => shotLength({ nodes: {}, edges: {} }, given, nothing, voices)
+
 describe('a length somebody typed', () => {
   it.each([
     ['5', 5],
@@ -26,11 +30,11 @@ describe('a length somebody typed', () => {
     ['1-2 分钟', 60],
   ])('%s is %d seconds, however long its lines are', (text, seconds) => {
     const held = withLength(shot({ sound: '林晚：船要开了，我们得走了，快一点，再晚就来不及了。' }), text)
-    expect(shotLength(held)).toMatchObject({ seconds, held: true })
+    expect(lengthOf(held)).toMatchObject({ seconds, held: true })
   })
 
   it.each(['夜', '0', '6-3 秒', '3-6-9', ''])('%j is none, so the shot stays as long as its words', (text) => {
-    expect(shotLength(withLength(shot(), text))).toEqual({ seconds: 3, held: false, said: 0 })
+    expect(lengthOf(withLength(shot(), text))).toEqual({ seconds: 3, held: false, said: 0 })
   })
 })
 
@@ -52,13 +56,13 @@ describe('a length nobody set', () => {
     ['its voice, once that is shorter than the guess', { sound: '林晚：船要开了，我们得走了，快一点。' }, [2.4], 3],
     ['the voice of one line and the guess for the other', { sound: '林晚：走吧。\n父亲：再等一等。' }, [undefined, 3.1], 5],
   ])('is %s', (_, fields, voices, seconds) => {
-    expect(shotLength(shot(fields), voices)).toMatchObject({ seconds, held: false })
+    expect(lengthOf(shot(fields), voices)).toMatchObject({ seconds, held: false })
   })
 })
 
 it('a held length stays when its voice is longer, and tells when that ends', () => {
   const held = withLength(shot({ sound: '林晚：走吧。\n父亲：好。' }), '4s')
-  expect(shotLength(held, [3, 2.5])).toEqual({ seconds: 4, held: true, said: 5.8 })
+  expect(lengthOf(held, [3, 2.5])).toEqual({ seconds: 4, held: true, said: 5.8 })
 })
 
 it('a length cleared leaves the shot as if nobody had set one', () => {

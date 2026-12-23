@@ -585,11 +585,11 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       })
       const nodes = made.map(({ params }, i) => ({ key: `new-${i}`, type: IMAGE, position: positions[i]!, params }))
       const edges = [...lines.values()]
-      const use = made.flatMap(({ inUse, params }, i) => (inUse ? [{ key: `new-${i}`, seconds: params.recipe!.duration }] : []))
+      const use = made.flatMap(({ inUse }, i) => (inUse ? [`new-${i}`] : []))
       // The pictures that feed the new ones are read too, as the lines were chosen on what they showed, and so are the
       // originals of variants.
       const sources = [...new Set([...edges.map((e) => e.from), ...wanted.flatMap((p) => p.variantOf ?? [])])]
-      // A shot taken over is changed as the storyboard has it now, whoever wrote there since: only its card and its length.
+      // A shot taken over is changed as the storyboard has it now, whoever wrote there since: only its card.
       const { ids } = write(ctx, 'canvas.paste', { nodes, edges, use }, sources, { lines: [] }) as { ids: string[] }
       ctx.handles.saw(ids, ctx.session.bus.rev)
       const shots = shotNames(doc)

@@ -5,7 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
+import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
 import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
@@ -41,6 +41,7 @@ export function BoardWorkspace({
   importOpen,
   importedText,
   linked,
+  lengthOf,
   onChangeLayout,
   onToggleHideStills,
   onToggleHideNotes,
@@ -82,6 +83,7 @@ export function BoardWorkspace({
   importOpen: boolean
   importedText: string
   linked(shotId: string): string | undefined
+  lengthOf(shot: StoryShot): ShotLength
   onChangeLayout(layout: BoardLayout): void
   onToggleHideStills(): void
   onToggleHideNotes(): void
@@ -123,7 +125,7 @@ export function BoardWorkspace({
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
   const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
-  const total = lengthText(plan.shots.reduce((sum, shot) => sum + shotLength(shot).seconds, 0))
+  const total = lengthText(plan.shots.reduce((sum, shot) => sum + lengthOf(shot).seconds, 0))
 
   const filtered = plan.shots.filter((shot) => {
     if (filter === 'missing') return shotRefStatus(shot, validChoiceIds, film).needsAttention
@@ -446,7 +448,7 @@ export function BoardWorkspace({
             {renderShotNotes(shot)}
           </div>
           <div className="board-row-end">
-            <span className="sec-quiet mono">{lengthText(shotLength(shot).seconds)}</span>
+            <span className="sec-quiet mono">{lengthText(lengthOf(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -474,7 +476,7 @@ export function BoardWorkspace({
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
-            <span className="sec-quiet mono">{lengthText(shotLength(shot).seconds)}</span>
+            <span className="sec-quiet mono">{lengthText(lengthOf(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -523,7 +525,7 @@ export function BoardWorkspace({
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
-            <span className="sec-quiet mono">{lengthText(shotLength(shot).seconds)}</span>
+            <span className="sec-quiet mono">{lengthText(lengthOf(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -633,7 +635,7 @@ export function BoardWorkspace({
               <span>时长</span>
               <input
                 aria-label="时长"
-                placeholder={lengthText(shotLength(detailShot).seconds)}
+                placeholder={lengthText(lengthOf(detailShot).seconds)}
                 readOnly={!mayEdit}
                 value={detailShot.held ? detailShot.duration : ''}
                 onChange={(event) => onSetLength(detailShot.id, event.target.value)}
@@ -1089,7 +1091,7 @@ export function BoardWorkspace({
                   <div className="ruler-dock-body">
                     <div className="ruler-bar-track">
                       {plan.shots.map((shot, index) => {
-                        const { seconds } = shotLength(shot)
+                        const { seconds } = lengthOf(shot)
                         const nudge = (by: number) => onSetLength(shot.id, lengthText(Math.max(0.5, seconds + by)))
                         return (
                           <div

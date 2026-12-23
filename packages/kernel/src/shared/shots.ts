@@ -11,8 +11,10 @@ import {
   readImage,
   setInMotion,
   shownResult,
+  takes,
   wordedRecipe,
   type ImageParams,
+  type Offering,
   type Recipe,
   type Result,
 } from './image'
@@ -115,6 +117,17 @@ export function shotShows(doc: ProjectDocument, shot: string): Shown | undefined
     shows(cards.find(({ source }) => source?.kind === 'video')) ??
     shows(cards.find(({ source }) => source))
   )
+}
+
+/**
+ * The seconds of the video that shows shot `shot`: of its file, or, until the card that is to show it has one, of what
+ * that is set to make, where its model lets one say how long. None while the shot shows a still.
+ */
+export function videoSeconds(doc: ProjectDocument, shot: string, offering: Offering): number | undefined {
+  const named = shotAt(doc.nodes, shot)?.card
+  const waiting = cardsOf(doc.nodes, shot).find(({ id, source }) => id === named && !source)?.p.recipe
+  if (waiting?.output === 'video' && takes(offering, waiting).duration) return waiting.duration
+  return shotShows(doc, shot)?.source.duration
 }
 
 /** The card of shot `shot` to go to on the canvas: the one that shows it, else the first that has yet to be made. */

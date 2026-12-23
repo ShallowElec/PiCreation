@@ -256,7 +256,7 @@ const paste = defineCommand({
         mode: z.enum(TEXT_MODES).optional(),
       }),
     ),
-    use: z.array(z.strictObject({ key: z.string(), seconds: z.number().positive() })).optional(),
+    use: z.array(z.string()).optional(),
   }),
   run(tx, { nodes, edges, use = [] }) {
     const ids = new Map<string, string>()
@@ -275,7 +275,7 @@ const paste = defineCommand({
       if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
-    for (const { key, seconds } of use) takeOver(tx, ids.get(key) ?? key, seconds)
+    for (const key of use) takeOver(tx, ids.get(key) ?? key)
     return { ids: [...ids.values()] }
   },
 })

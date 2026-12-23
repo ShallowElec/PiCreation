@@ -1,13 +1,13 @@
 import type { ProjectDocument } from '@picreation/core'
 import { activeCut, type Episode } from '@picreation/kernel/shared/film'
+import type { Offering } from '@picreation/kernel/shared/image'
 import { shotLength } from '@picreation/kernel/shared/shotLength'
 import { shotShows } from '@picreation/kernel/shared/shots'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import { cutSchema, type Cut, type FilmSource, type FilmClip } from '@picreation/kernel/shared/timeline'
 import { randomId } from '../bridge'
 
-export function makePicture(fps: number, source?: FilmSource, shot?: StoryShot): FilmClip {
-  const seconds = shot ? shotLength(shot).seconds : (source?.duration ?? 3)
+export function makePicture(fps: number, source?: FilmSource, shot?: StoryShot, seconds = source?.duration ?? 3): FilmClip {
   const available = source?.duration ? Math.floor(source.duration * fps) : Infinity
   const frames = Math.max(1, Math.min(Math.round(seconds * fps), available))
   return {
@@ -26,11 +26,13 @@ export function makePicture(fps: number, source?: FilmSource, shot?: StoryShot):
 }
 
 /** Append only new shots. Timeline choices, trims and intentional exclusions are retained on every import. */
-export function fromBoard(episode: Episode, story: StoryDraft, doc: ProjectDocument): Cut {
+export function fromBoard(episode: Episode, story: StoryDraft, doc: ProjectDocument, offering: Offering): Cut {
   const cut = activeCut(episode)
   if (cut.locked.includes('picture')) throw new Error('画面轨已锁定')
   const used = new Set(cut.clips.map((c) => c.shotId))
-  const more = story.shots.filter((s) => !used.has(s.id)).map((s) => makePicture(cut.fps, shotShows(doc, s.id)?.source, s))
+  const more = story.shots
+    .filter((s) => !used.has(s.id))
+    .map((s) => makePicture(cut.fps, shotShows(doc, s.id)?.source, s, shotLength(doc, s, offering).seconds))
   if (!more.length) throw new Error(story.shots.length ? '镜头已在时间线中' : '请先添加分镜')
   return { ...cut, clips: [...cut.clips, ...more] }
 }

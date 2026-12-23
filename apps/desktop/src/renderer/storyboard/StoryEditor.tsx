@@ -7,7 +7,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
-import { withLength } from '@picreation/kernel/shared/shotLength'
+import { shotLength, withLength } from '@picreation/kernel/shared/shotLength'
 import { shotShows, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
@@ -170,6 +170,7 @@ const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
 export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
   const project = useStore(store, (s) => s.project)
   const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const onServer = useStore(store, (s) => Boolean(s.server))
@@ -254,6 +255,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setLocalError('')
     void leave(() => store.set({ home: true, library: false, workspace: 'canvas', storyAt: null, focusShot: shotId }))
   }
+
+  const lengthOf = (shot: StoryShot) => shotLength(doc, shot, backend)
 
   const locateOnCanvas = (nodeId: string) => {
     setPendingConfirm(null)
@@ -751,6 +754,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             importOpen={importOpen}
             importedText={importedText}
             linked={linked}
+            lengthOf={lengthOf}
             onChangeTitle={(title) => mayEdit && !busy && change((prev) => ({ ...prev, title }))}
             onChangeScript={(script) => mayEdit && !busy && change((prev) => ({ ...prev, script }))}
             onToggleFocus={() => setScriptFocus((v) => !v)}
@@ -797,6 +801,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             importOpen={importOpen}
             importedText={importedText}
             linked={linked}
+            lengthOf={lengthOf}
             onChangeLayout={setBoardLayout}
             onToggleHideStills={() => setHideStills((v) => !v)}
             onToggleHideNotes={() => setHideNotes((v) => !v)}

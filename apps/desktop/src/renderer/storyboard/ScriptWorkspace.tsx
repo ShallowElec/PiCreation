@@ -5,7 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
+import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
@@ -40,6 +40,7 @@ export function ScriptWorkspace({
   importOpen,
   importedText,
   linked,
+  lengthOf,
   onChangeTitle,
   onChangeScript,
   onToggleFocus,
@@ -80,6 +81,7 @@ export function ScriptWorkspace({
   importOpen: boolean
   importedText: string
   linked(shotId: string): string | undefined
+  lengthOf(shot: StoryShot): ShotLength
   onChangeTitle(title: string): void
   onChangeScript(script: string): void
   onToggleFocus(): void
@@ -485,7 +487,7 @@ export function ScriptWorkspace({
                         ) : refStatus.needsAttention ? (
                           <span className="story-shot-state warn">{refStatus.label}</span>
                         ) : (
-                          <span className="story-shot-state">{lengthText(shotLength(shot).seconds)}</span>
+                          <span className="story-shot-state">{lengthText(lengthOf(shot).seconds)}</span>
                         )}
                       </div>
                       <p>{shot.action.trim() || shot.sound.trim() || '空白镜头'}</p>

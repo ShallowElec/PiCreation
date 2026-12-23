@@ -6,7 +6,6 @@ import { CommandError, defineCommand, type Transaction } from '@picreation/core'
 import { z } from 'zod'
 import { filmEdit, filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit } from './shared/film'
 import { readImage } from './shared/image'
-import { lengthText, shotLength, withLength } from './shared/shotLength'
 import { shotAt, type ShotPlace } from './shared/shotPlaces'
 import { keptWords, shotVersions } from './shared/shots'
 
@@ -47,16 +46,10 @@ const shownBy = (shots: Episode['shots'], shot: string, card: string): Episode['
     ? shots.map((record) => (record.id === shot ? { ...record, card } : record))
     : [...shots, { id: shot, references: [], card }]
 
-/**
- * Has the shot of `card`, a video of `seconds`, shown by it from now on. The shot lasts that long whatever is said in it
- * later, as the video is paid for by its length; one that somebody gave a length the video covers keeps that.
- */
-export function takeOver(tx: Transaction, card: string, seconds: number): void {
+/** Has the shot of `card` shown by it from now on. */
+export function takeOver(tx: Transaction, card: string): void {
   const { episode, shot } = shotIn(tx, readImage(tx.node(card))?.shotId ?? '')
-  const set = shotLength(shot)
-  const lasting = set.held && set.seconds <= seconds ? shot : withLength(shot, lengthText(seconds))
-  const shots = episode.story.shots.map((each) => (each.id === shot.id ? lasting : each))
-  editEpisode(tx, episode, { shots: shownBy(episode.shots, shot.id, card), story: { ...episode.story, shots } })
+  editEpisode(tx, episode, { shots: shownBy(episode.shots, shot.id, card) })
 }
 
 /** Uses a version of a shot: its card shows that result, and the shot shows that card. */
