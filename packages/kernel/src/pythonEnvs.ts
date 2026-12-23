@@ -619,8 +619,7 @@ export class PythonEnvs {
       throw failure
     } catch (error) {
       if (job.stop.signal.aborted) throw error
-      const { problem, details } = this.#failure(env, error)
-      throw new Error(problem, { cause: details })
+      throw new Error(this.#failure(env, error).problem, { cause: error })
     } finally {
       delete env.job
     }
