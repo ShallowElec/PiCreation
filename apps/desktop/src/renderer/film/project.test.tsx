@@ -12,9 +12,10 @@ import {
   type FilmEdit,
 } from '@picreation/kernel/shared/film'
 import { storedCut } from '@picreation/kernel/shared/followCut'
+import { withNextJoined } from '@picreation/kernel/shared/shotEdits'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { act } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Stays } from '../actions/commands'
 import { projects } from '../actions/projects'
 import { api } from '../bridge'
@@ -341,6 +342,48 @@ it('asks about a shot too while a question about the script it is stored with is
     ['钟停了。', '风起了，船来了。'],
     '风起了，船来了。',
   ])
+})
+
+describe('two shots made one without a connection', () => {
+  const shotsIn = (film: Film) => storyIn(film).shots.map(({ id, action }) => [id, action])
+  async function joined() {
+    const page = open()
+    page.others(pictured('s2', '雾散了'))
+    page.disconnect()
+    const card = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: { name: '镜头 2', shotId: 's2' } }
+    const { doc } = page.store.state
+    act(() => page.store.set({ doc: { ...doc, nodes: { ...doc.nodes, a: card } } }))
+    await act(async () => void (await page.read().changeEpisode((doc, episode) => withNextJoined(doc, episode, 's1'))))
+    return page
+  }
+  const one = [['s1', '灯亮着\n雾散了']]
+  const goes = { shot: 's2', to: 's1' }
+
+  it('are one on the screen at once, with their cards, and are saved as one step beside what others wrote', async () => {
+    const page = await joined()
+    const { film, doc, error } = page.read()
+    expect([shotsIn(film), doc.nodes['a']?.params['shotId'], error]).toEqual([one, 's1', '未连接，改动已保留'])
+    page.others(written('钟响了。'))
+    page.connect()
+    await page.pass()
+    expect(page.saves.mock.calls.map(([{ args }]) => (args as FilmEdit).joined)).toEqual([[goes]])
+    expect([shotsIn(page.stored()), storyIn(page.stored()).script, page.read().status]).toEqual([one, '钟响了。', 'saved'])
+  })
+
+  it('wait as a whole for whoever made them so where others wrote in one of them, and are two again with the others’', async () => {
+    const page = await joined()
+    page.others(pictured('s2', '起雾了'))
+    const two = shotsIn(page.stored())
+    page.connect()
+    await page.pass(400)
+    expect([page.saves.mock.calls.length, page.read().asked.map(({ clash }) => clash.path)]).toEqual([0, [['shots', 's2']]])
+    act(() => page.read().answer('theirs', page.read().asked))
+    await page.pass(400)
+    expect([shotsIn(page.read().film), shotsIn(page.stored()), page.read().status]).toEqual([two, two, 'saved'])
+    act(() => vi.mocked(toast).mock.lastCall![2]!.run())
+    await page.pass(400)
+    expect([shotsIn(page.stored()), (page.saves.mock.lastCall![0].args as FilmEdit).joined]).toEqual([one, [goes]])
+  })
 })
 
 it('leaves the question about a cut open as one about the script is answered', async () => {

@@ -4,26 +4,19 @@
  */
 import { CommandError, defineCommand, type CommandBus, type ProjectDocument, type Transaction } from '@picreation/core'
 import { z } from 'zod'
-import { changedLock, lockText, withFrames, withJoined } from './shared/editCut'
-import { filmEdit, filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit } from './shared/film'
-import { clipsInCut, cutWithout, followCut, framesOf, moveShot, storedCut, unedited } from './shared/followCut'
-import { NOTHING_OFFERED, readImage } from './shared/image'
-import { canMergeShots, mergeShots } from './shared/joinShots'
-import { lengthText, withLength } from './shared/shotLength'
+import { filmEdit, filmName, filmPlace, readFilm, replaceEpisode, type Episode, type FilmEdit, type JoinedShot } from './shared/film'
+import { cutWithout } from './shared/followCut'
+import { readImage } from './shared/image'
+import { cutsWithout, withNextJoined, withShotLength, withShotMoved } from './shared/shotEdits'
 import { shotAt, shotPlaces, type ShotPlace } from './shared/shotPlaces'
-import { allCardsOf, cardsOf, keptWords, shotShows, shotVersions } from './shared/shots'
+import { allCardsOf, joinedCards, keptWords, shotVersions } from './shared/shots'
 import { storySchema, type StoryShot } from './shared/story'
-import type { Cut, StoredCut } from './shared/timeline'
-
-/** The latest time a card of `document` came to its shot. The next one's is later, though the clock may have been set back. */
-export const latestSince = (document: ProjectDocument): number =>
-  Object.values(document.nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
 
 /**
  * Stores and removes the records of a film an edit changed (`shared/film.ts` `filmEdit`). The cards of a shot that leaves
  * the storyboards with it keep its last words, as the document has them and not as whoever took it out last read them.
  */
-export function storeFilm(tx: Transaction, { put, remove }: FilmEdit): void {
+export function storeFilm(tx: Transaction, { put, remove, joined = [] }: FilmEdit): void {
   const before = tx.document
   const { nodes } = before
   const { unreadable } = readFilm(nodes)
@@ -33,14 +26,15 @@ export function storeFilm(tx: Transaction, { put, remove }: FilmEdit): void {
     tx.put('nodes', { ...(nodes[id] ?? { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 } }), params })
   }
   for (const id of remove) tx.remove('nodes', id)
+  for (const card of joinedCards(tx.document.nodes, joined, Date.now())) tx.put('nodes', card)
   for (const card of keptWords(tx.document, () => before)) tx.put('nodes', card)
 }
 
 /** Stores what `change` makes of `episode`. */
-function editEpisode(tx: Transaction, episode: Episode, change: Partial<Episode>): void {
+function editEpisode(tx: Transaction, episode: Episode, change: Partial<Episode>, joined?: JoinedShot[]): void {
   const { nodes } = tx.document
   const { film } = readFilm(nodes)
-  storeFilm(tx, filmEdit(film, replaceEpisode(film, { ...episode, ...change }), nodes, Date.now()))
+  storeFilm(tx, { ...filmEdit(film, replaceEpisode(film, { ...episode, ...change }), nodes, Date.now()), ...(joined && { joined }) })
 }
 
 /** The shot `id`, or a refusal when no storyboard has it. */
@@ -79,26 +73,6 @@ const useVersion = defineCommand({
   },
 })
 
-/** `stored`, a cut of `episode`, after `change`: refused, with the cut's name, when that touches a track somebody has locked. */
-function changedCut(doc: ProjectDocument, episode: Episode, stored: StoredCut, change: (cut: Cut) => Cut): StoredCut {
-  const cut = followCut(doc, episode, stored, NOTHING_OFFERED)
-  const next = change(cut)
-  if (next === cut) return stored
-  const locked = changedLock(cut, next)
-  if (locked) throw new CommandError(`剪辑「${cut.name}」的${lockText(locked)}`)
-  return storedCut(next)
-}
-
-/** The cuts of `episode` after `change`, which takes its shots `gone` out. One nobody has edited is without them by itself. */
-const cutsWithout = (doc: ProjectDocument, episode: Episode, gone: ReadonlySet<string>, change: (cut: Cut) => Cut): StoredCut[] =>
-  episode.cuts.map((stored) => {
-    if (unedited(stored)) return stored
-    return changedCut(doc, episode, stored, (cut) => {
-      const { board, ...next } = change(cut)
-      return { ...next, ...(board && { board: board.filter(({ id }) => !gone.has(id)) }) }
-    })
-  })
-
 /** Puts shot `shot` after the shot `after`, or first. */
 const moveInOrder = defineCommand({
   id: 'shot.move',
@@ -106,19 +80,8 @@ const moveInOrder = defineCommand({
   effect: 'edit',
   args: z.strictObject({ shot: z.string(), after: z.string().nullable() }),
   run(tx, { shot: id, after }) {
-    const { episode, shot } = shotIn(tx, id)
-    const { story } = episode
-    const others = story.shots.filter((other) => other.id !== id)
-    const before = others.findIndex((other) => other.id === after)
-    if (after !== null && before < 0) throw new CommandError('找不到这个镜头')
-    const shots = others.toSpliced(before + 1, 0, shot)
-    const [was, order] = [story.shots, shots].map((list) => list.map((other) => other.id)) as [string[], string[]]
-    const [first, ...more] = episode.cuts as [StoredCut, ...StoredCut[]]
-    const cut = followCut(tx.document, episode, first, NOTHING_OFFERED)
-    const moved = unedited(first) ? cut : moveShot(cut, id, was, order)
-    // Of a cut with a locked track the order is settled, whatever becomes of the storyboard's.
-    const moves = moved !== cut && !changedLock(cut, moved)
-    editEpisode(tx, episode, { story: { ...story, shots }, cuts: [moves ? storedCut(moved) : first, ...more] })
+    const { episode } = shotIn(tx, id)
+    editEpisode(tx, episode, withShotMoved(tx.document, episode, id, after))
   },
 })
 
@@ -130,17 +93,7 @@ const setLength = defineCommand({
   args: z.strictObject({ shot: z.string(), seconds: z.number().min(0.01).nullable() }),
   run(tx, { shot: id, seconds }) {
     const { episode } = shotIn(tx, id)
-    const { story } = episode
-    const [clip, ...more] = clipsInCut(tx.document, id) ?? []
-    if (more.length) throw new CommandError(`这个镜头在剪辑中有 ${more.length + 1} 个片段，请在剪辑中调整时长`)
-    const text = seconds === null ? '' : lengthText(seconds)
-    editEpisode(tx, episode, { story: { ...story, shots: story.shots.map((shot) => (shot.id === id ? withLength(shot, text) : shot)) } })
-    if (!clip) return
-    const { episode: saved, shot } = shotIn(tx, id)
-    const [first, ...others] = saved.cuts as [StoredCut, ...StoredCut[]]
-    const frames = framesOf(tx.document, shot, NOTHING_OFFERED, first.fps)
-    const cut = changedCut(tx.document, saved, first, (cut) => withFrames(cut, clip.id, frames))
-    editEpisode(tx, saved, { cuts: [cut, ...others] })
+    editEpisode(tx, episode, withShotLength(tx.document, episode, id, seconds))
   },
 })
 
@@ -188,42 +141,15 @@ const replaceShots = defineCommand({
   },
 })
 
-/**
- * Joins the shot after `shot` to it, with its cards, their lines, what it is bound to and what is heard over it. The film goes
- * on showing what `shot` showed, and has no clip of the other any more, unless that is the only one of the two it has.
- */
+/** Joins the shot after `shot` to it, with its cards, their lines, what it is bound to and what is heard over it. */
 const joinNext = defineCommand({
   id: 'shot.join',
   title: '合并镜头',
   effect: 'edit',
   args: z.strictObject({ shot: z.string() }),
   run(tx, { shot }) {
-    const { episode, shot: first, card: named } = shotIn(tx, shot)
-    const { story } = episode
-    const next = story.shots[story.shots.indexOf(first) + 1]
-    if (!next) throw new CommandError('没有下一镜可合并')
-    const check = canMergeShots(first, next)
-    if (!check.ok) throw new CommandError(check.reason)
-    const doc = tx.document
-    const { card: nextNamed } = shotIn(tx, next.id)
-    const shows = (id: string, card: string | undefined) =>
-      cardsOf(doc.nodes, id).some((one) => one.id === card) ? card : shotShows(doc, id)?.card
-    const cuts = cutsWithout(doc, episode, new Set([next.id]), (cut) => withJoined(cut, first.id, next.id))
-    const seen = cardsOf(doc.nodes, next.id).map(({ id }) => id)
-    const cards = allCardsOf(doc.nodes, new Set([next.id])).toSorted((a, b) => seen.indexOf(a.id) - seen.indexOf(b.id))
-    let since = latestSince(doc)
-    for (const node of cards) {
-      since = Math.max(since + 1, Date.now())
-      tx.put('nodes', { ...node, params: { ...node.params, shotId: first.id, shotSince: since } })
-    }
-    // The card that shows the first shot, or is to, is named: by themselves both would be shown by a video of the other's.
-    const card = cards.length ? (shows(first.id, named) ?? shows(next.id, nextNamed)) : named
-    const bound = [first, next].flatMap(({ id }) => episode.shots.find((record) => record.id === id)?.references ?? [])
-    const references = bound.filter(({ entityId }, i) => bound.findIndex((other) => other.entityId === entityId) === i)
-    const records = episode.shots.filter(({ id }) => id !== first.id && id !== next.id)
-    if (references.length || card !== undefined) records.push({ id: first.id, references, ...(card !== undefined && { card }) })
-    const shots = story.shots.flatMap((one) => (one === next ? [] : one === first ? mergeShots(first, next) : one))
-    editEpisode(tx, episode, { story: { ...story, shots }, shots: records, cuts })
+    const { episode, joined } = withNextJoined(tx.document, shotIn(tx, shot).episode, shot)
+    editEpisode(tx, episode, {}, joined)
   },
 })
 

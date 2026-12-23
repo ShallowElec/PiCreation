@@ -1,10 +1,11 @@
 /** A film's cut beside its storyboard and the cards of its shots, on the real bus with the app's commands. */
 import { describe, expect, it } from 'vitest'
 import { card, file, recipe, setting, setup, shot, starts } from './fakeFilm'
-import { reviewFrame, reviewPlace } from './shared/film'
+import { filmEdit, readFilm, replaceEpisode, reviewFrame, reviewPlace } from './shared/film'
 import { boardOf, cutWithout, followAgain, shotRuns, storedCut, takenOut, takeShots } from './shared/followCut'
 import { NOTHING_OFFERED } from './shared/image'
 import { editCut, type EditAction } from './shared/editCut'
+import { withNextJoined } from './shared/shotEdits'
 import { shotVersions } from './shared/shots'
 import type { StoryShot } from './shared/story'
 import { cutRecordSchema, playedCut, shortBy, type Cut, type FilmSource, type StoredCut } from './shared/timeline'
@@ -449,6 +450,24 @@ describe('a shot joined to the one before it', () => {
     expect(film.bus.document.edges).toEqual(before.edges)
     film.undo()
     expect(film.bus.document).toEqual(before)
+  })
+
+  it('has the cards that came to it since a page made it so without a connection, and none of a shot that stayed', () => {
+    const came = ({ params, ...node }: ReturnType<typeof card>, shotSince: number) => ({ ...node, params: { ...params, shotSince } })
+    const film = setup([came(card('one', [file('1')]), 1), came(card('two', [file('2')], 's2'), 2)], {
+      shots: [shot('s1'), shot('s2'), shot('s3')],
+    })
+    const { nodes } = film.bus.document
+    const saved = [{ shot: 's3', to: 's2' }, ...withNextJoined(film.bus.document, film.episode(), 's1').joined]
+    const { film: before } = readFilm(nodes)
+    const after = replaceEpisode(before, { ...film.episode(), story: { ...film.episode().story, shots: [shot('s1')] } })
+    const edit = filmEdit(before, after, nodes, 1)
+    film.run('film.save', { put: [], remove: [], joined: saved })
+    expect(film.bus.document.nodes).toEqual(nodes)
+    makes(film, 'late', file('3', 'mp4'), 3, 'b', 's3')
+    const late = Object.keys(film.bus.document.nodes).find((id) => !nodes[id])
+    expect(film.run('film.save', { ...edit, joined: saved })).toMatchObject({ ok: true })
+    expect(shotVersions(film.bus.document, 's1').map((version) => version.card)).toEqual(['one', 'two', late])
   })
 
   /** Shots of 3 s, the second a video with its own sound taken apart, a voice, its caption and a sound that stands on it. */

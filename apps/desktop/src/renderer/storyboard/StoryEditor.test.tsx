@@ -4,7 +4,7 @@ import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type 
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
-import { useEffect, useState, type ReactNode } from 'react'
+import { act, useEffect, useState, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { api } from '../bridge'
@@ -497,7 +497,8 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
       { ...makeShot({ action: '灯塔近景', duration: '3s' }), id: 's2' },
     ],
   }
-  const store = storyStore({ document: { nodes: { 'ref-1': pictureNode('ref-1', '阿遥定妆', refAsset) }, edges: {} } })
+  const { nodes } = savedStoryDocument('', '', { story: draftHarness.initial })
+  const store = storyStore({ document: { nodes: { ...nodes, 'ref-1': pictureNode('ref-1', '阿遥定妆', refAsset) }, edges: {} } })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
@@ -515,9 +516,9 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(shown.said()).toContain('收起')
 
   // Reorder shots via 后移镜头 on first card.
-  const execute = takeCommands()
+  takeSaves(store)
   await shown.click('后移镜头')
-  expect(execute).toHaveBeenLastCalledWith({ command: 'shot.move', args: { shot: 's1', after: 's2' } })
+  expect(savedEpisode(store).story.shots.map(({ id }) => id)).toEqual(['s2', 's1'])
 
   // Close the first shot's details, which the board opens with, open them again, and delete with inline confirmation.
   await shown.click('详情')
@@ -526,13 +527,14 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(shown.tagged('aside')).toEqual([expect.objectContaining({ 'aria-label': '镜头详情' })])
   await shown.click('删除镜头')
   expect(shown.text()).toContain('删除镜头 1？')
+  const execute = takeCommands()
   await shown.click('删除')
   expect(execute).toHaveBeenLastCalledWith({ command: 'shot.delete', args: { shots: ['s1'] } })
 })
 
 describe('beside a cut somebody has edited', () => {
   /** A board of two shots, opened at one, whose cut has the first in one clip of 2 s and the second in two. */
-  const edited = (focusShot = 's1', { voice = false } = {}) => {
+  const edited = (focusShot = 's1', { voice = false, locked = false } = {}) => {
     const shots = ['s1', 's2'].map((id) => ({ ...makeShot({ duration: '5s' }), id }))
     draftHarness.initial = { title: '', script: '', shots }
     const clips = [
@@ -543,7 +545,7 @@ describe('beside a cut somebody has edited', () => {
     const source = { asset: `${'c'.repeat(64)}.wav`, kind: 'audio' as const, name: '船要开了', duration: 1 }
     const sound = { id: 'voice', start: 60, frames: 24, track: 'dialogue' as const, source, inFrame: 0, volume: 1, fadeIn: 0, fadeOut: 0 }
     const heard = { sounds: [sound], captions: [{ id: 'said', start: 60, frames: 24, text: '船要开了', soundId: 'voice' }] }
-    const cuts = [storedCut({ ...emptyCut('cut-1'), clips, ...(voice && heard) })]
+    const cuts = [storedCut({ ...emptyCut('cut-1'), clips, ...(voice && heard), ...(locked && { locked: ['picture'] }) })]
     const { nodes } = savedStoryDocument('', '', { story: { title: '', script: '', shots }, cuts })
     const cards: Record<string, NodeRecord> = { one: pictureNode('one', '镜头 1', asset('a'), 's1') }
     if (voice) {
@@ -553,25 +555,55 @@ describe('beside a cut somebody has edited', () => {
     }
     const store = storyStore({ document: { nodes: { ...nodes, ...cards }, edges: {} } })
     store.set({ workspace: 'board', focusShot })
-    return { execute: takeCommands(), shown: mount(<StoryEditor store={store} mode="board" />) }
+    return { store, execute: takeSaves(store), shown: mount(<StoryEditor store={store} mode="board" />) }
   }
   const length = (shown: ReturnType<typeof mount>) => shown.tagged('input').find((input) => input['aria-label'] === '时长')
 
+  /** Leaves the field, and waits as long as the page does for more words before it saves. */
+  const leave = async (shown: ReturnType<typeof mount>) => {
+    vi.useFakeTimers()
+    await shown.fire('focusout', '时长')
+    await act(async () => void (await vi.advanceTimersByTimeAsync(400)))
+    vi.useRealTimers()
+  }
+
   it('shows how long a shot runs there, and trims its clip once another length is entered', async () => {
-    const { execute, shown } = edited()
+    const { store, execute, shown } = edited()
+    const saved = () => {
+      const { story, cuts } = savedEpisode(store)
+      return [story.shots[0]!.duration, story.shots[0]!.held, cuts[0]!.clips[0]!.frames, shown.valueOf('时长')]
+    }
     expect(shown.valueOf('时长')).toBe('2s')
-    await shown.type('时长', '0:03')
+    await shown.type('时长', '0:04')
     expect(execute).not.toHaveBeenCalled()
-    await shown.fire('focusout', '时长')
-    expect(execute).toHaveBeenLastCalledWith({ command: 'shot.setLength', args: { shot: 's1', seconds: 3 } })
+    await leave(shown)
+    expect(saved()).toEqual(['4s', true, 96, '4s'])
     await shown.type('时长', '')
-    await shown.fire('focusout', '时长')
-    expect(execute).toHaveBeenLastCalledWith({ command: 'shot.setLength', args: { shot: 's1', seconds: null } })
+    await leave(shown)
+    expect(saved()).toEqual(['', undefined, 72, '3s'])
     await shown.type('时长', '很短')
     await shown.fire('focusout', '时长')
-    expect([execute.mock.calls.length, shown.valueOf('时长')]).toEqual([2, '2s'])
+    expect([execute.mock.calls.length, shown.valueOf('时长')]).toEqual([2, '3s'])
     expect(shown.text()).toContain('无法识别时长「很短」')
     expect(draftHarness.latest).toBe(draftHarness.initial)
+  })
+
+  it('keeps a length entered without a connection, and saves it with the clip once there is one', async () => {
+    const { store, execute, shown } = edited()
+    act(() => store.set({ online: false }))
+    await shown.type('时长', '4')
+    await shown.fire('focusout', '时长')
+    expect([shown.valueOf('时长'), execute.mock.calls.length]).toEqual(['4s', 0])
+    await act(async () => store.set({ online: true }))
+    expect(savedEpisode(store)).toMatchObject({ story: { shots: [{ duration: '4s' }, {}] }, cuts: [{ clips: [{ frames: 96 }, {}, {}] }] })
+  })
+
+  it('says why it takes no length where the clip is on a locked track', async () => {
+    const { execute, shown } = edited('s1', { locked: true })
+    await shown.type('时长', '4')
+    await shown.fire('focusout', '时长')
+    expect(shown.text()).toContain('的画面轨已锁定')
+    expect([shown.valueOf('时长'), execute.mock.calls.length]).toEqual(['2s', 0])
   })
 
   it('sets no length for a shot with several clips there', () => {
@@ -593,12 +625,14 @@ describe('beside a cut somebody has edited', () => {
   })
 
   it('asks before it joins two shots that are both in the cut, naming the clips that go, and not what stays to be heard', async () => {
-    const { execute, shown } = edited('s1', { voice: true })
+    const { store, execute, shown } = edited('s1', { voice: true })
     await shown.click('合并下一镜')
     expect(execute).not.toHaveBeenCalled()
     expect(shown.text()).toContain('合并镜头 1 和 2，同时删除 2 个剪辑片段？')
     await shown.click('合并')
-    expect(execute).toHaveBeenCalledExactlyOnceWith({ command: 'shot.join', args: { shot: 's1' } })
+    expect(execute.mock.calls.map(([{ args }]) => (args as FilmEdit).joined)).toEqual([[{ shot: 's2', to: 's1' }]])
+    const { story, cuts } = savedEpisode(store)
+    expect([story.shots, cuts[0]!.clips, cuts[0]!.captions].map((list) => list.map(({ id }) => id))).toEqual([['s1'], ['a'], ['said']])
   })
 })
 
@@ -1049,6 +1083,7 @@ it('lists the versions of a shot, and uses the one clicked once what the page ch
   draftHarness.flush = vi.fn(async () => false)
   await shown.click('版本 2')
   expect(execute).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('保存失败，未选用')
   draftHarness.flush = vi.fn(async () => true)
   await shown.click('版本 2')
   expect(execute).toHaveBeenCalledWith({ command: 'shot.use', args: { shot: 's1', card: 'two', asset: asset('b') } })

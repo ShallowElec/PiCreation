@@ -12,6 +12,7 @@ import {
   restateStarts,
   shownRecord,
   type FilmEdit,
+  type JoinedShot,
 } from '@picreation/kernel/shared/film'
 
 /** What a record holds; undefined where there is no such record. */
@@ -69,6 +70,8 @@ interface Flight {
 export interface Edit {
   /** By the record's id. */
   writes: Map<string, Write>
+  /** The shots it makes one with another. */
+  joined?: JoinedShot[]
   /** When it is to be saved, in ms as `Date.now` tells them. */
   due: number
   /** When the typing it is of began, if it is of any. */
@@ -178,8 +181,14 @@ function carry(id: string, write: Write, on: 'base' | 'sent' | 'guess' | 'certai
   return { ...place(id, base, shown, now, answer, doubt), doubt, isUnclear }
 }
 
-/** One's own deletion of what others changed, which the person is asked about as a whole. */
-const isDeletion = ({ clash }: Asked): boolean => clash.path.length === 0 && clash.mine === undefined
+/**
+ * Whether the person is asked about something `edit` stands or falls with: a record it deletes and others changed, or
+ * either of two shots it makes one.
+ */
+const isWhole = ({ joined = [] }: Edit, { clash: { path, mine } }: Asked): boolean =>
+  path.length === 0
+    ? mine === undefined
+    : path.length === 2 && path[0] === 'shots' && joined.some(({ shot, to }) => path[1] === shot || path[1] === to)
 
 /**
  * Has an edit that asks something take in a later one that changes what it asks about, with those that one was made
@@ -188,7 +197,7 @@ const isDeletion = ({ clash }: Asked): boolean => clash.path.length === 0 && cla
 function gather(edits: Edit[]): boolean {
   for (const [first, edit] of edits.entries()) {
     const { flight, clashes = [], writes } = edit
-    if (flight || clashes.some(isDeletion)) continue
+    if (flight || clashes.some((asked) => isWhole(edit, asked))) continue
     const last = edits.findLastIndex(({ met }, i) => i > first && clashes.some(({ id }) => met?.has(id)))
     const [later, records] = [[] as Edit[], new Set<string>()]
     for (const one of edits.slice(first + 1, last + 1).reverse()) {
@@ -207,6 +216,7 @@ function gather(edits: Edit[]): boolean {
           had.mine = place(id, write.base, write.mine, had.mine).shown
         } else writes.set(id, write)
       }
+      if (one.joined) edit.joined = [...(edit.joined ?? []), ...one.joined]
       edit.due = Math.max(edit.due, one.due)
       edits.splice(edits.indexOf(one), 1)
     }
@@ -291,11 +301,13 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
       steps.set(id, { from, to: next.held })
       shown.set(id, placed.shown)
     }
+    // Two shots become one as a whole: with half of that saved, words would be there twice, or cards without their shot.
+    if (edit.joined && (clashes.length || met.size)) waits = true
     Object.assign(edit, { clashes, met })
     delete edit.flight
     delete edit.goes
     if (!waits) {
-      edit.goes = { put: [], remove: [] }
+      edit.goes = { put: [], remove: [], ...(edit.joined && { joined: edit.joined }) }
       for (const [id, { from, to }] of steps) {
         saved.set(id, to)
         // An edit can leave a record as it is shown and yet have it stored, as another cut does the first one.
@@ -395,7 +407,7 @@ export function settle(edits: Edit[], nodes: Nodes, rev: number, asked: readonly
   const isIn = (all: readonly Asked[], clash: Asked) => all.some((one) => isSame(one, clash) && equal(one.clash.base, clash.clash.base))
   const others = edits.flatMap(({ clashes }) => clashes ?? []).filter((clash) => !isIn(asked, clash))
   const isThere = (a: Asked, b: Asked) => a.id === b.id && equal(a.clash.path, b.clash.path)
-  const left = edits.filter((edit) => whose === 'mine' || !edit.clashes?.some((clash) => isDeletion(clash) && isIn(asked, clash)))
+  const left = edits.filter((edit) => whose === 'mine' || !edit.clashes?.some((clash) => isWhole(edit, clash) && isIn(asked, clash)))
   edits.splice(0, edits.length, ...left)
   return lay(edits, nodes, rev, (clash) => {
     if (isIn(asked, clash)) return whose

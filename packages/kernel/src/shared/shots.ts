@@ -4,6 +4,7 @@
  * kernel and the agent tell the same, and a result that arrives is in the film by itself.
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import type { JoinedShot } from './film'
 import {
   inputEdges,
   kindOf,
@@ -159,6 +160,30 @@ export function askedSeconds(doc: ProjectDocument, shot: string, offering: Offer
 /** Every card of `shots`, its voices and sounds among them. */
 export const allCardsOf = (nodes: Nodes, shots: ReadonlySet<string>): NodeRecord[] =>
   Object.values(nodes).filter(({ params: { shotId } }) => typeof shotId === 'string' && shots.has(shotId))
+
+/** The latest time a card came to its shot. The next one's is later, though the clock may have been set back. */
+export const latestSince = (nodes: Nodes): number =>
+  Object.values(nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
+
+/**
+ * The cards of the shots `joined` as those of the shots they are one with by now, after what these have and in the order
+ * they had. Where somebody else's edit had such a shot stay, it keeps its cards.
+ */
+export function joinedCards(nodes: Nodes, joined: readonly JoinedShot[], now: number): NodeRecord[] {
+  if (!joined.length) return []
+  const moved: Record<string, NodeRecord> = {}
+  let since = latestSince(nodes)
+  for (const { shot, to } of joined) {
+    if (shotAt(nodes, shot)) continue
+    const all = { ...nodes, ...moved }
+    const order = cardsOf(all, shot).map(({ id }) => id)
+    for (const node of allCardsOf(all, new Set([shot])).toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) {
+      since = Math.max(since + 1, now)
+      moved[node.id] = { ...node, params: { ...node.params, shotId: to, shotSince: since } }
+    }
+  }
+  return Object.values(moved)
+}
 
 /** The card of shot `shot` to go to on the canvas: the one that shows it, else the first that has yet to be made. */
 export const cardOfShot = (doc: ProjectDocument, shot: string): string | undefined =>

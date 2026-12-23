@@ -122,10 +122,9 @@ function useSilent(cut: Cut, mayAsk: boolean): string[] {
 }
 
 function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor }) {
-  const { film } = editor
+  const { film, doc } = editor
   const episode = activeEpisode(film)
   const { story } = episode
-  const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const seen = useCallback((cut: StoredCut) => followCut(doc, episode, cut, backend), [doc, episode, backend])
   const stored = activeCut(episode)

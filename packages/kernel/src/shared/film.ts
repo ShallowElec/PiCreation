@@ -456,10 +456,17 @@ export function replaceEpisode<F extends Film>(film: F, episode: Episode): F {
   return { ...film, episodes: film.episodes.map((e) => (e.id === episode.id ? episode : e)) }
 }
 
+/** A shot an edit makes one with the shot `to`, whose cards on the canvas it has from then on. */
+export interface JoinedShot {
+  shot: string
+  to: string
+}
+
 /** What `film.save` takes: the records to store and the ids of those to remove. */
 export interface FilmEdit {
   put: { id: string; params: Params }[]
   remove: string[]
+  joined?: JoinedShot[]
 }
 
 /** What each record of `film` holds, by the record's id, but for when an episode, a cut or an entity was made. */

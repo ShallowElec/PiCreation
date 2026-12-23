@@ -3,13 +3,14 @@
  * Saves only to the project through `useStory(store)` and creates ordinary unrun canvas cards only when the user
  * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
  */
-import type { ProjectDocument } from '@picreation/core'
+import { CommandError, type ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { withJoined } from '@picreation/kernel/shared/editCut'
 import { cutWithout, shotRuns, takenOut } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
+import { withNextJoined, withShotLength, withShotMoved } from '@picreation/kernel/shared/shotEdits'
 import { readSeconds, shotLength, withLength } from '@picreation/kernel/shared/shotLength'
 import { allCardsOf, shotShows, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
@@ -19,7 +20,7 @@ import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
-import { useFilm } from '../film/project'
+import { useFilm, type FilmEditor } from '../film/project'
 import { PanelButton } from '../chrome/PanelButton'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotSettings'
@@ -172,15 +173,15 @@ const hasShotData = (shot: StoryShot): boolean =>
   )
 
 export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
-  const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const onServer = useStore(store, (s) => Boolean(s.server))
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
   const visible = useStore(store, (s) => s.place.place === 'canvas')
   const { film, plan, change, closed, flush, apply, linked } = useStory(store)
   const mayEdit = useStore(store, (s) => holds(s, 'edit')) && !closed
-  // The episode's versions, takes and drafts, which are records of their own.
+  // The episode's versions, drafts and cuts, which are records of their own, and the project with what is not saved yet.
   const records = useFilm(store)
+  const { doc } = records
   const side = usePanel(store, 'right')
 
   const [scriptFocus, setScriptFocus] = useState(false)
@@ -446,7 +447,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       return
     }
     const commit = async () => {
-      if (!(await editShots('shot.replace', { episode: episode.id, shots: parsed.map((shot) => newShot(shot)) }))) return
+      if (!(await editShots('shot.replace', { episode: episode.id, shots: parsed.map((shot) => newShot(shot)) }, '未替换'))) return
       if (sourceKind === 'import') {
         setImportOpen(false)
         setImportedText('')
@@ -493,13 +494,29 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     change({ ...plan, shots: plan.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) })
   }
 
-  /**
-   * Has a command change a shot with its cards and its clips, once the page's own words are saved, so that undo takes both
-   * back in order. False when it was refused, or the page has not heard of it.
-   */
-  const editShots = async (command: `shot.${string}`, args: object): Promise<boolean> => {
-    if (!mayEdit || busy || !(await flush())) return false
+  /** Edits the shots with the cuts and the cards they are in, as one step that is saved like any other; says why if it cannot. */
+  const editEpisode = (edit: Parameters<FilmEditor['changeEpisode']>[0]) => {
+    if (!mayEdit || busy) return
     setLocalError('')
+    try {
+      void records.changeEpisode(edit)
+    } catch (refusal) {
+      if (!(refusal instanceof CommandError)) throw refusal
+      setLocalError(refusal.message)
+    }
+  }
+
+  /**
+   * Has a command change a shot with its cards, once the page's own words are saved, so that undo takes both back in order.
+   * False when it was refused, or the page has not heard of it. `unsaved` says what is not done while they cannot be saved.
+   */
+  const editShots = async (command: `shot.${string}`, args: object, unsaved: string): Promise<boolean> => {
+    if (!mayEdit || busy) return false
+    setLocalError('')
+    if (!(await flush())) {
+      setLocalError(`保存失败，${unsaved}`)
+      return false
+    }
     const { documentId } = store.state
     const outcome = await send(command, args)
     return outcome.ok && store.received(documentId, outcome.rev)
@@ -510,14 +527,14 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     if (!shot || !lengthOf(shot).inCut) return editShot(id, (shot) => withLength(shot, text))
     const seconds = text.trim() ? readSeconds(text) : null
     if (seconds === undefined) return setLocalError(`无法识别时长「${text.trim()}」`)
-    void editShots('shot.setLength', { shot: id, seconds })
+    editEpisode((doc, episode) => ({ episode: withShotLength(doc, episode, id, seconds) }))
   }
 
   const reorderShot = (from: number, to: number) => {
     const shot = plan.shots[from]
     const order = reorderShots(plan.shots, from, to).map(({ id }) => id)
     const at = shot ? order.indexOf(shot.id) : from
-    if (shot && at !== from) void editShots('shot.move', { shot: shot.id, after: order[at - 1] ?? null })
+    if (shot && at !== from) editEpisode((doc, episode) => ({ episode: withShotMoved(doc, episode, shot.id, order[at - 1] ?? null) }))
   }
 
   const splitBoardShot = (id: string, at: number) => {
@@ -550,7 +567,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError(checked.reason)
       return
     }
-    const run = () => void editShots('shot.join', { shot: id })
+    const run = () => editEpisode((doc, episode) => withNextJoined(doc, episode, id))
     const lost = alsoGone(0, (cut) => withJoined(cut, current.id, next.id))
     if (!lost) return run()
     const numbers = `${shotDisplayNumber(current, index)} 和 ${shotDisplayNumber(next, index + 1)}`
@@ -569,7 +586,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const removeShot = (shot: StoryShot, index: number) => {
     if (!mayEdit || busy) return
-    const doRemove = () => void editShots('shot.delete', { shots: [shot.id] })
+    const doRemove = () => void editShots('shot.delete', { shots: [shot.id] }, '未删除')
     const others = goesWith([shot])
     if (others || hasShotData(shot)) {
       setPendingConfirm({
@@ -583,7 +600,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     doRemove()
   }
 
-  const chooseVersion = (shot: string, { card, result }: Version) => editShots('shot.use', { shot, card, asset: result.asset })
+  const chooseVersion = (shot: string, { card, result }: Version) => editShots('shot.use', { shot, card, asset: result.asset }, '未选用')
 
   const locateShotInScript = (shot: string) => {
     setLocateShotId(shot)
