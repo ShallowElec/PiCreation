@@ -27,7 +27,7 @@ import {
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
-import { callOf, resultsOf, type Step } from './shared/steps'
+import { callOf, resultsOf, stepsToRun, type Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
@@ -90,7 +90,10 @@ const makeOne: MakeStep = async (step, input) => {
 /** Edit steps as EditSteps checks and runs them: each costs what its kind does, and makes what `make` makes. */
 function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
   return {
-    contribution: (kind) => (NAMES[kind] ? ({ name: NAMES[kind], settings: {} } as EditStepContribution) : null),
+    contribution: (kind) =>
+      NAMES[kind]
+        ? ({ name: NAMES[kind], needs: kind === FREE ? [] : ['upscale'], settings: {} } as unknown as EditStepContribution)
+        : null,
     settingsProblem: () => null,
     check: async (job: StepJob) => {
       return job.steps.map((s) => ({
@@ -1852,7 +1855,10 @@ describe('Session', () => {
       /** Steps whose 放大 names its model in a field, `cloud` running at a platform and every other on this machine. */
       const placed: SessionBackends = {
         ...backends,
-        steps: { ...stepsOf(), contribution: () => ({ name: '放大', settings: { model: field } }) as unknown as EditStepContribution },
+        steps: {
+          ...stepsOf(),
+          contribution: () => ({ name: '放大', needs: ['upscale'], settings: { model: field } }) as unknown as EditStepContribution,
+        },
         laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE),
       }
 
@@ -2122,6 +2128,59 @@ describe('Session', () => {
       expect([...(check.mock.lastCall![0].made ?? [])]).toEqual([
         ['a', { asset: image()?.outputs['a']?.asset, kind: 'image', width: 96, height: 64 }],
       ])
+    })
+
+    describe('that work at once', () => {
+      /** Picture `id` with free step a and paid step b, both run, and how it stands: a's results, and what is to run. */
+      async function toned(steps = [step('a'), step('b', PAID)]) {
+        const opened = await edited(steps)
+        const { session, id, idle, image } = opened
+        const tone = (brightness: number) => {
+          session.execute({ command: 'image.setStep', args: { id, step: 'a', version: 1, settings: { brightness } } }, undefined)
+          session.runSteps(id)
+        }
+        await opened.run()
+        const stands = () => {
+          const links = stepChain(image()!)
+          return { made: resultsOf(links[0]!.output).map((r) => r.asset), run: stepsToRun(links).map((l) => l.step.id) }
+        }
+        return { ...opened, tone, stands, done: idle }
+      }
+
+      it('leave the file of a result they let go unused, and take it back with an undo', async () => {
+        const { session, tone, stands, done } = await toned([step('a')])
+        const first = stands()
+        tone(1)
+        await done()
+        const unused = async () => (await session.unusedFiles([])).map((f) => f.name)
+        expect(await unused()).toEqual(first.made)
+        await session.project.trashFiles(first.made)
+        session.bus.undo({ actor: 'user' })
+        expect(stands()).toEqual(first)
+        expect(await unused()).not.toContain(first.made[0])
+      })
+
+      it('keep the newest result alone, and undo and redo find the others with nothing to run', async () => {
+        const { session, tone, stands, done } = await toned()
+        const first = stands()
+        tone(1)
+        await done()
+        const second = stands()
+        expect([first.made.length, second.made.length, second.run]).toEqual([1, 1, []])
+        session.bus.undo({ actor: 'user' })
+        expect(stands()).toEqual(first)
+        session.bus.redo({ actor: 'user' })
+        expect(stands()).toEqual(second)
+      })
+
+      it('keep the result of the settings they have when a change is undone while it runs', async () => {
+        const { session, tone, stands, done } = await toned()
+        const first = stands()
+        tone(1)
+        session.bus.undo({ actor: 'user' })
+        await done()
+        expect(stands()).toEqual(first)
+      })
     })
 
     it('leaves the steps whose outputs are current out of the estimate', async () => {
@@ -2623,7 +2682,10 @@ describe('Session.fillRefs', () => {
     const { session, create } = await open(APP_NODE_TYPES, {
       ...backends,
       starting: () => starting,
-      steps: { ...stepsOf(), contribution: () => ({ name: '抠图', settings: { model: field } }) as unknown as EditStepContribution },
+      steps: {
+        ...stepsOf(),
+        contribution: () => ({ name: '抠图', needs: ['upscale'], settings: { model: field } }) as unknown as EditStepContribution,
+      },
     })
     const here: Offering = {
       capabilities: ['text-to-image'],
@@ -2742,7 +2804,10 @@ describe('Session.renameModels', () => {
     ['leaves as it was a model no backend has', 'gone.safetensors', 'gone.safetensors'],
   ])('%s that an edit step and its output name, keeping the output current', async (_, model, renamed) => {
     const field = { type: 'model', title: '模型', task: 'upscale' }
-    const steps = { ...stepsOf(), contribution: () => ({ name: '放大', settings: { model: field } }) as unknown as EditStepContribution }
+    const steps = {
+      ...stepsOf(),
+      contribution: () => ({ name: '放大', needs: ['upscale'], settings: { model: field } }) as unknown as EditStepContribution,
+    }
     const { session, create } = await open(APP_NODE_TYPES, { ...renaming, steps })
     const { recipe, ...rest } = params()
     if (!recipe) throw new Error('no recipe')

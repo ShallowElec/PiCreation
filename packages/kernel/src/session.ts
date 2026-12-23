@@ -4,6 +4,7 @@
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -51,12 +52,16 @@ import { replacesOwn } from './shared/text'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
 import {
   callOf,
+  madeAsNow,
   mapCalls,
+  newestOnly,
   shown,
   stepsOf,
   stepsToRun,
   withResults,
+  worksAtOnce,
   type Link,
+  type Output,
   type Step,
   type StepCallRecord,
   type StepCheck,
@@ -224,6 +229,11 @@ export class Session {
   readonly #again = new Map<string, StepsRun>()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
+  /**
+   * The results the document let go of steps that work at once (`newestOnly`), by picture and step, for an undo or a redo
+   * back to the settings that made one to find it again: kept as long as that history is, until the project closes.
+   */
+  readonly #left = new Map<string, StepResult[]>()
   readonly #unsubscribe: () => void
   readonly #saveDocument: () => void
   #lastWrite = Promise.resolve()
@@ -360,6 +370,8 @@ export class Session {
       this.runs.recheck()
       // A node that is gone has nothing to run for.
       for (const change of broadcast.changes) if (change.table === 'nodes' && !change.after) this.runs.cancel(change.id)
+      if (broadcast.command === 'undo' || broadcast.command === 'redo')
+        for (const change of broadcast.changes) if (change.table === 'nodes') this.#bringBack(change.id)
       this.#saveDocument()
     })
   }
@@ -1157,7 +1169,9 @@ export class Session {
             const now = readImage(this.bus.document.nodes[node])
             if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
             if (this.#again.get(node)?.until === step.id) this.#again.delete(node)
-            this.#system(node, { outputs: { ...now.outputs, [step.id]: withResults(now.outputs[step.id], results) } })
+            this.#keepResults(node, now, step, withResults(now.outputs[step.id], results))
+            // The settings may have gone back to others while it ran.
+            this.#bringBack(node)
             const next = stepInput(results[0]) ?? input
             at++
             read = next.asset
@@ -1172,6 +1186,35 @@ export class Session {
       if (!failed) throw error
       const message = error instanceof Error ? error.message : String(error)
       throw new RunFailure(message, error instanceof RunFailure ? error.fixes : [], { id: failed.id, input: read, call: callOf(failed) })
+    }
+  }
+
+  /** Has `step` of picture `node`, which is `p` now, keep the results `output` has: of a step that works at once, the newest. */
+  #keepResults(node: string, p: ImageParams, step: Pick<Step, 'id' | 'kind'>, output: Output): void {
+    const c = this.#backends.steps.contribution(step.kind)
+    const next = c && worksAtOnce(c) ? newestOnly(output) : { output, left: [] }
+    const key = `${node} ${step.id}`
+    if (next.left.length) this.#left.set(key, [...next.left, ...(this.#left.get(key) ?? [])])
+    this.#system(node, { outputs: { ...p.outputs, [step.id]: next.output } })
+  }
+
+  /** Gives each step of picture `node` back the result its settings made, where the document let it go (`#left`). */
+  #bringBack(node: string): void {
+    for (const id of stepsOf(readImage(this.bus.document.nodes[node]) ?? { steps: [] }).map((s) => s.id)) {
+      const key = `${node} ${id}`
+      const left = this.#left.get(key)
+      // Read again for each: what one gets back is what the next reads.
+      const p = readImage(this.bus.document.nodes[node])
+      const link = p && stepChain(p).find((l) => l.step.id === id)
+      const result = left && link ? madeAsNow(link, left) : undefined
+      if (!p || !link || !result) continue
+      this.#left.set(
+        key,
+        left!.filter((r) => r !== result),
+      )
+      // Cleaned out as unused meanwhile, its file comes back from the trash; from an emptied one it cannot.
+      const file = this.project.assetPath(result.asset)
+      if (file && existsSync(file)) this.#keepResults(node, p, link.step, withResults(link.output, [result]))
     }
   }
 

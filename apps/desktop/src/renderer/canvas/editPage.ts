@@ -8,7 +8,7 @@
 import { equal } from '@picreation/core'
 import type { Contribution, RunState } from '@picreation/kernel/shared/api'
 import { stepChain, type ImageParams } from '@picreation/kernel/shared/image'
-import { failedStep, stepsOf, type Step } from '@picreation/kernel/shared/steps'
+import { failedStep, stepsOf, worksAtOnce, type Step } from '@picreation/kernel/shared/steps'
 import { STEP_GROUPS, stepKind } from '@picreation/plugin-api'
 import { randomId } from '../bridge'
 import type { Rect, Viewport } from './camera'
@@ -105,12 +105,8 @@ export function fitRail({ groups, rest }: Rail, height: number): { groups: StepD
   return { groups: shown.filter((g) => g.length), more: [...all.slice(shown.flat().length), ...rest] }
 }
 
-/**
- * Whether a change to a step of `c` runs by itself: it calls no engine and no model and leaves nothing to chance. Told
- * from the kind alone, so the panel's foot is known before anything is checked and never turns into another.
- */
-export const atOnce = ({ data }: StepDef): boolean =>
-  !data.needs.length && !Object.values(data.settings).some((f) => f.type === 'model' || f.type === 'seed')
+/** Whether a change to a step of `c` runs by itself (`worksAtOnce`). */
+export const atOnce = ({ data }: StepDef): boolean => worksAtOnce(data)
 
 /** Why a step of `c`, up to date with `settings`, would only make its result again; undefined when chance may make another. */
 export function sameResult({ data }: StepDef, settings: Settings): string | undefined {

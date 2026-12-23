@@ -5,6 +5,7 @@ import {
   chain,
   failedStep,
   isChanged,
+  newestOnly,
   outputSchema,
   resultsOf,
   runsOf,
@@ -89,6 +90,21 @@ describe('the results of a step', () => {
       [asset(6), 0, 9],
       [asset(1), 5, 1],
       [asset(2), 0, 2],
+    ])
+  })
+
+  it('come down to the newest run on each picture for a step that works at once, but for those that cost something', () => {
+    const paid = result(0, 1)
+    paid.made.cost = { amount: 0.2, currency: 'CNY' }
+    const output = withResults(withResults(withResults(withResults(undefined, [paid]), [result(9, 2)]), [result(0, 3)]), [
+      result(0, 4, 5, 7),
+      result(0, 5, 5, 7),
+    ])
+    const { output: kept, left } = newestOnly(output)
+    expect([kept.asset, resultsOf(kept).map((r) => r.asset), left.map((r) => r.asset)]).toEqual([
+      asset(4),
+      [4, 5, 2, 1].map(asset),
+      [asset(3)],
     ])
   })
 

@@ -6,7 +6,7 @@
  * a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas, and every line
  * leaving the picture, see the last step's result in use.
  */
-import type { Cost } from '@picreation/plugin-api'
+import type { Cost, EditStepContribution } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunState } from './api'
 
@@ -116,6 +116,31 @@ export function withResults(output: Output | undefined, made: readonly [StepResu
   const variants = all.filter((r, i) => all.findIndex((other) => twice(r, other)) === i)
   return { ...made[0], ...(variants.length > 1 ? { variants } : {}) }
 }
+
+/**
+ * Whether a change to a step of a contribution runs by itself: it calls no engine and no model and leaves nothing to
+ * chance. Told from the kind alone, so the page's foot is known before anything is checked and never turns into another.
+ */
+export const worksAtOnce = ({ needs, settings }: Pick<EditStepContribution, 'needs' | 'settings'>): boolean =>
+  !needs.length && !Object.values(settings).some((f) => f.type === 'model' || f.type === 'seed')
+
+/**
+ * `output` with the results of the newest run on each input alone, and those that go (`left`). A step that works at once
+ * makes a file with every move of a slider, and makes it again for nothing; one that cost something stays.
+ */
+export function newestOnly(output: Output): { output: Output; left: StepResult[] } {
+  const all = resultsOf(output)
+  const stays = (r: StepResult) => r.made.cost !== undefined || all.find((o) => o.made.input === r.made.input)?.made.at === r.made.at
+  const kept = all.filter(stays)
+  const { variants: _variants, ...chosen } = output
+  return { output: { ...chosen, ...(kept.length > 1 ? { variants: kept } : {}) }, left: all.filter((r) => !stays(r)) }
+}
+
+/** The one of `results` that step `link` as it is now made of what it reads now, while another stands for it. */
+export const madeAsNow = (link: Link, results: readonly StepResult[]): StepResult | undefined =>
+  link.used === undefined || isChanged(link)
+    ? results.find((r) => r.made.input === link.input && same(r.made.step, callOf(link.step)))
+    : undefined
 
 /** `output` with `change` applied to the call each of its results was made with; `output` itself when that changes none. */
 export function mapCalls(output: Output, change: (call: StepCallRecord) => StepCallRecord): Output {
