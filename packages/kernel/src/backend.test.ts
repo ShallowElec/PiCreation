@@ -2023,7 +2023,8 @@ describe('Backends', () => {
 
     describe('what a call costs, while the backend it goes to starts,', () => {
       const PLATFORM = 'cloud:cloud:c'
-      const picture = { recipe: { ...recipe, model: PLATFORM } }
+      const pictureOf = (model: string) => ({ recipe: { ...recipe, model } })
+      const picture = pictureOf(PLATFORM)
       const signal = new AbortController().signal
       afterEach(() => {
         vi.useRealTimers()
@@ -2046,14 +2047,21 @@ describe('Backends', () => {
       })
 
       it.each([
-        ['the platform the person chose, of several', { active: [r] }, { [PLATFORM]: 'cloud' }, '云端 启动中，请稍后再试'],
-        ['the only one still starting', { active: [r], local: [] }, {}, '云端 启动中，请稍后再试'],
-        ['none of several that nobody chose', { active: [r] }, {}, '引擎启动中，请稍后再试'],
-      ])('is refused after 30 s, naming %s', async (_, models, choices, message) => {
+        ['the platform its model names, of several', PLATFORM, { active: [r] }, {}, '云端 启动中，请稍后再试'],
+        ['the one the person chose, of several', 'z', { active: [r] }, { z: 'local' }, '本机 启动中，请稍后再试'],
+        [
+          'the only one still starting, which may not offer it',
+          'z',
+          { active: [r], local: [] },
+          {},
+          '没有能运行「z」的引擎或平台：云端 启动中，请稍后再试',
+        ],
+        ['none of several that nobody chose', 'z', { active: [r] }, {}, '没有能运行「z」的引擎或平台：引擎启动中，请稍后再试'],
+      ])('is refused after 30 s, naming %s', async (_, model, models, choices, message) => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
         const backends = tasks(models, {})
         backends.remember({ get: () => choices, save: async () => undefined })
-        const wait = backends.priceable(picture, signal)
+        const wait = backends.priceable(pictureOf(model), signal)
         const refused = expect(wait).rejects.toMatchObject({ code: 'unavailable', message })
         await vi.advanceTimersByTimeAsync(29_999)
         const before = await ended(wait)
@@ -2061,6 +2069,33 @@ describe('Backends', () => {
         await refused
         expect(before).toBe(false)
       })
+
+      it.each([
+        ['the one the person chose', 'r', { r: 'local' }, '找不到运行位置「local」：在「运行于」中换一个', '找不到模型「r」'],
+        [
+          'the platform its model names',
+          PLATFORM,
+          {},
+          '没有能运行「cloud:cloud:c」的引擎或平台',
+          '没有能运行「cloud:cloud:c」的引擎或平台：在「模型库」中查找',
+        ],
+      ])(
+        'is not waited for once %s is turned off, which a run says at once though another starts',
+        async (_, model, choices, why, taskWhy) => {
+          const backends = tasks({ active: [r] }, {})
+          backends.remember({ get: () => choices, save: async () => undefined })
+          backends.undeclare(model === PLATFORM ? 'cloud' : 'local')
+          const asked = call({ model })
+          const hooks = { signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
+          // Waiting for the one that starts would take 20 s and more, past the test's own time limit.
+          await Promise.all([backends.priceable(pictureOf(model), signal), backends.priceable(asked, signal)])
+          await expect(backends.runner(files).generate(job([], { model }), hooks)).rejects.toMatchObject({ message: why })
+          await expect(backends.task(asked, '', signal, () => {})).rejects.toMatchObject({ message: taskWhy })
+          const spec = { input: { data: new Uint8Array(4), width: 1, height: 1 }, mask: null, prompt: '', seed: null }
+          const edited = backends.instruct(recipe, OWNER_ACCOUNT, model, spec, {} as never, signal, () => {})
+          await expect(edited).rejects.toMatchObject({ message: taskWhy })
+        },
+      )
 
       it('is not waited for once every backend has said what it runs, though none offers the model', async () => {
         await expect(tasks({ active: [r], local: [], cloud: [] }, {}).priceable(picture, signal)).resolves.toBeUndefined()

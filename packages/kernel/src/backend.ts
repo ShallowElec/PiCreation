@@ -1104,6 +1104,28 @@ export class Backends {
   }
 
   /**
+   * The backend that runs `call`'s model: the one it names, else the one the model runs on for its account, else the
+   * platform the model's id names (`modelRef`). None while neither tells, as for the hash of a file any engine may have.
+   */
+  #ownerOf({ model, on, account }: Pick<TaskCall, 'model' | 'on' | 'account'>): string | undefined {
+    return model ? (on ?? this.#placeOf(model, account) ?? /^cloud:([^:]+):/.exec(model)?.[1]) : undefined
+  }
+
+  /**
+   * The backends still starting (`starting`) that `call` may go to: the one that runs its model (`#ownerOf`), else any. So
+   * one turned off is not waited for, nor is another that starts meanwhile named in place of saying so.
+   */
+  #awaited(call: Pick<TaskCall, 'model' | 'on' | 'account'>): DeclaredBackend[] {
+    const owner = this.#ownerOf(call)
+    return this.#untold().filter((d) => owner === undefined || d.id === owner)
+  }
+
+  /** Whether `call` may still find what runs it: a backend it may go to is starting, or the plugins are not found yet. */
+  #coming(call: Pick<TaskCall, 'model' | 'on' | 'account'>): boolean {
+    return !this.#plugins || this.#awaited(call).length > 0
+  }
+
+  /**
    * The backends whose models are listed: every one with a catalog, ready or not, in the order the plugins declare them,
    * so a model whose engine is not ready still shows, with what it needs, and none of them comes first by default.
    */
@@ -1598,7 +1620,7 @@ export class Backends {
       height: spec.input.height,
       ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
     }
-    await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
+    await this.#settled(signal, () => typeof this.#choose(call) !== 'string' || !this.#coming(call))
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') throw new Error(chosen)
     const on = chosen.model
@@ -1705,7 +1727,7 @@ export class Backends {
    * folder only another plugin or the kernel reaches, such as an edit step's; what it makes is moved into `dir`.
    */
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void): Promise<Made> {
-    await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
+    await this.#settled(signal, () => typeof this.#choose(call) !== 'string' || !this.#coming(call))
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') throw new Error(chosen)
     const { ready, model } = chosen
@@ -1984,12 +2006,10 @@ export class Backends {
     const { model } = recipe
     const place = this.#placeOf(model, account)
     if (place === undefined) {
-      if (this.#offering(model).length || this.starting()) throw new Error(this.#unplaced(recipe))
+      if (this.#offering(model).length || this.#coming({ model })) throw new Error(this.#unplaced(recipe))
       // Said as the picture's state, with no way to look for the model: a picture that lacks its model is changed to the
       // default model, or with none that can run, the way on is an engine or a platform.
-      throw new ModelMissing(
-        runnableModels(this.info(account)).length ? `没有能运行「${this.#nameOf(recipe)}」的引擎或平台` : '还没有能生成的模型',
-      )
+      throw new ModelMissing(runnableModels(this.info(account)).length ? this.#unoffered(recipe) : '还没有能生成的模型')
     }
     const now = this.#now('model', model)
     const lacks = () => !this.#catalogOf(place).models.some((m) => m.id === now)
@@ -2087,8 +2107,12 @@ export class Backends {
     const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
     if (offering.length > 1) return `「${this.#nameOf(recipe)}」可以在${names}运行：先在「运行于」中选择`
     if (offering.length === 1) return `「${this.#nameOf(recipe)}」只能在按时计费的${names}运行：先在「运行于」中选择`
-    if (this.starting()) return '引擎启动中'
-    return `没有能运行「${this.#nameOf(recipe)}」的引擎或平台：在「模型库」中查找`
+    if (this.#coming({ model: recipe.model })) return '引擎启动中'
+    return `${this.#unoffered(recipe)}：在「模型库」中查找`
+  }
+
+  #unoffered(recipe: Named): string {
+    return `没有能运行「${this.#nameOf(recipe)}」的引擎或平台`
   }
 
   /** `recipe`'s model as people read it (`modelTitle`): as a backend offering it, the library or the recipe names it. */
@@ -2121,7 +2145,11 @@ export class Backends {
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
   async #started(signal: AbortSignal, recipe: Named, account: string | undefined, handed = false): Promise<Ready> {
-    await this.#settled(signal, () => this.#placed(recipe.model, account))
+    const { model } = recipe
+    await this.#settled(
+      signal,
+      () => this.#placed(model, account) || !this.#coming({ model, ...(account === undefined ? {} : { account }) }),
+    )
     return this.#ready(recipe, account, handed)
   }
 
@@ -2134,17 +2162,22 @@ export class Backends {
   /**
    * Waits until what `asked` costs can be told: until the backend a job's model, or the one a task would go to, has said
    * what it runs. While that one starts there is no price to find, and none found would pass as free. Refuses, naming
-   * it, when that takes longer than PRICE_WAIT_MS. Nothing that offers the model is no reason to wait or refuse here:
-   * the run itself says so.
+   * it, when that takes longer than PRICE_WAIT_MS. Nothing that offers the model is no reason to wait or refuse here,
+   * nor is one that runs it and is not starting: the run itself says so.
    */
   async priceable(asked: TaskCall | Pick<Job, 'recipe' | 'account'>, signal: AbortSignal): Promise<void> {
-    const found = () => ('task' in asked ? typeof this.#choose(asked) !== 'string' : this.#placed(asked.recipe.model, asked.account))
-    await this.#settled(signal, found, PRICE_WAIT_MS)
-    if (found() || !this.starting()) return
-    const place = this.#placeOf(('task' in asked && asked.model) || asked.recipe.model, asked.account)
-    const untold = this.#untold()
-    const late = untold.find((d) => d.id === place) ?? (untold.length === 1 ? untold[0] : undefined)
-    throw new KernelError('unavailable', `${late ? `${late.name} ` : '引擎'}启动中，请稍后再试`)
+    const { recipe } = asked
+    const call = 'task' in asked ? asked : { ...asked, model: recipe.model }
+    const done = () =>
+      ('task' in asked ? typeof this.#choose(asked) !== 'string' : this.#placed(recipe.model, asked.account)) || !this.#coming(call)
+    await this.#settled(signal, done, PRICE_WAIT_MS)
+    if (done()) return
+    const awaited = this.#awaited(call)
+    const place = this.#ownerOf({ ...call, model: call.model || recipe.model })
+    const late = awaited.find((d) => d.id === place) ?? (awaited.length === 1 ? awaited[0] : undefined)
+    // With nothing to tell what runs the model, it may be something turned off as well as one of those starting.
+    const own = call.model && !place ? `${this.#unoffered({ model: call.model, refs: recipe.refs })}：` : ''
+    throw new KernelError('unavailable', `${own}${late ? `${late.name} ` : '引擎'}启动中，请稍后再试`)
   }
 
   /**
