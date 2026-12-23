@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
@@ -62,11 +62,16 @@ const runs = (kernel: Kernel, match: (runs: RunState[]) => boolean) =>
   new Promise<RunState[]>((resolve) => kernel.on('runs', (r) => match(r) && resolve(r)))
 
 /** The state the fake handed over for the job it was given, as the kernel keeps it. */
-async function keptJob(): Promise<string> {
-  // Beside it a next state may be on its way to disk, in a file that takes its name.
-  const file = (await readdir(join(dir, 'data', 'runs'))).find((name) => name.endsWith('.json')) ?? ''
-  const kept = JSON.parse(await readFile(join(dir, 'data', 'runs', file), 'utf8')) as { state?: { id: string } }[]
-  return kept[0]?.state?.id ?? ''
+function keptJob(): Promise<string> {
+  const folder = join(dir, 'data', 'runs')
+  // Told of before it is on disk, where a next state may be on its way in a file that takes the kept one's name.
+  return vi.waitFor(async () => {
+    const file = (await readdir(folder)).find((name) => name.endsWith('.json'))
+    const kept = file && (JSON.parse(await readFile(join(folder, file), 'utf8')) as { state?: { id: string } }[])
+    const id = kept && kept[0]?.state?.id
+    if (!id) throw new Error('no job is kept yet')
+    return id
+  })
 }
 
 describe('long jobs', () => {
