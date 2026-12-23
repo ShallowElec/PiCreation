@@ -212,11 +212,11 @@ describe('RunQueue', () => {
   it.each([
     [
       'ends for one that goes where it offers instead, which begins after it',
-      { s: { 'instruct-edit': place } },
+      { s: { places: { 'instruct-edit': place }, cost: [] } },
       'queued',
       ['waits', 'ended', 'a'],
     ],
-    ['goes on for any other press', { s: { 'instruct-edit': null, upscale: place } }, 'running', ['waits']],
+    ['goes on for any other press', { s: { places: { 'instruct-edit': null, upscale: place }, cost: [] } }, 'running', ['waits']],
   ])('a run that waits for an engine %s', async (_, shown, state, order) => {
     const began: string[] = []
     const waits = { why: '正在等待引擎启动', instead: { to: 'fal', places: { 'instruct-edit': place } } }

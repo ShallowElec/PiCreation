@@ -68,7 +68,7 @@ export interface SpendRequest extends Spender {
    */
   free?: true
   /**
-   * Where the page that asks said the edit steps of each of `nodes` go, by node (`StepCheck.shown`). What it does not say
+   * Where the page that asks said the edit steps of each of `nodes` go and what each costs, by node. What it does not say
    * of a run the person starts was not shown, so their steps go nowhere there that costs.
    */
   shown?: Record<string, ShownPlaces>

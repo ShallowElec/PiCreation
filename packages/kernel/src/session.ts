@@ -30,6 +30,7 @@ import {
   kindOf,
   madeFrom,
   madeNow,
+  pictureToCome,
   projectCost,
   promptOf,
   promptSource,
@@ -221,9 +222,13 @@ export interface SessionEvents {
 /** Where the edit steps go of a run that nobody was shown a price for: only where it costs nothing. */
 const NOWHERE: RunPlaces = { tasks: {}, shown: {} }
 
+/** Where each of `steps` goes in a run that goes to `places`, and what the person was told it costs there, for its check. */
+const agreed = (steps: Step[], { tasks, shown = {} }: RunPlaces): NonNullable<StepJob['named']> =>
+  Object.fromEntries(steps.map(({ id }) => [id, { places: { ...tasks, ...placesShown(shown[id]?.places) }, cost: shown[id]?.cost ?? [] }]))
+
 /** Where the step of `check`, made as a run of it starts, goes in a run that goes to `places`. */
 const placesOf = ({ id, shown }: StepCheck, places: RunPlaces): NamedPlaces =>
-  places.shown ? { ...places.tasks, ...placesShown(places.shown[id]) } : { ...placesShown(shown), ...places.tasks }
+  places.shown ? { ...places.tasks, ...placesShown(places.shown[id]?.places) } : { ...placesShown(shown), ...places.tasks }
 
 /**
  * Where `request`, of an edit step of a picture made with `recipe`, was sent, for a run that fetches what it made there
@@ -741,8 +746,9 @@ export class Session {
    * the run stops. For making it, only a priced model is checked, since a check can take seconds (an engine still
    * loading) and a free run cannot take the spend anywhere. Edit steps are always checked: a step may draw on a priced
    * model of its own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong.
-   * Checked as a run for `account` would be, its steps going where the person was `shown` they go (`runSteps`). What a step paid for or ordered before costs nothing more (`#ordered`); a run
-   * under way that only waits for a job costs what the job does.
+   * Checked as a run for `account` would be, its steps going where the person was `shown` they go (`runSteps`). What a step
+   * paid for or ordered before costs nothing more (`#ordered`); a run under way that only waits for a job costs what the
+   * job does.
    */
   async estimate(
     node: string,
@@ -768,7 +774,7 @@ export class Session {
     const made = cost ? [cost] : []
     // A picture about to be added has no steps of its own.
     if (recipe) return made
-    return sumCosts([...made, ...(await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on), shown))])
+    return sumCosts([...made, ...(await this.#stepsCost(node, account, (links) => links.filter((l) => l.step.on), shown, true))])
   }
 
   /**
@@ -788,21 +794,21 @@ export class Session {
 
   /**
    * What `checkSteps` says picture `node`'s steps that `which` picks would cost for `account`, up to the first that
-   * cannot run, or that stops as it costs more than was `shown`. The steps are checked from the picture they read now:
-   * before a picture is made again, the one it had.
+   * cannot run, or that stops as it costs more than was `shown`; with `anew`, after a run that makes the picture first.
    */
   async #stepsCost(
     node: string,
     account: string | undefined,
     which: (links: Link[]) => Link[],
     shown: ShownPlaces | undefined,
+    anew?: true,
   ): Promise<Cost[]> {
     const p = readImage(this.bus.document.nodes[node])
     const run = new Set(p ? which(stepChain(p)).map((l) => l.step.id) : [])
     // Most pictures have no steps, and a check of none still reads the picture.
     if (!run.size) return []
     const costs: Cost[] = []
-    for (const check of await this.checkSteps(node, account, shown).catch(() => [])) {
+    for (const check of await this.checkSteps(node, account, { shown, anew }).catch(() => [])) {
       if (!run.has(check.id)) continue
       if (check.blocker) break
       costs.push(...check.costs)
@@ -841,17 +847,22 @@ export class Session {
   /**
    * What each of picture `node`'s edit steps would do as they are now for `account`, in order, each from the output the
    * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them. With
-   * `shown`, as a run started by what a page showed would go (`runSteps`).
+   * `shown`, as a run started by what a page showed would go (`runSteps`); with `anew`, as they would after a run that
+   * makes the picture first (`pictureToCome`).
    */
-  async checkSteps(node: string, account: string | undefined, shown?: ShownPlaces): Promise<StepCheck[]> {
+  async checkSteps(
+    node: string,
+    account: string | undefined,
+    { shown, anew }: { shown?: ShownPlaces | undefined; anew?: true | undefined } = {},
+  ): Promise<StepCheck[]> {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return []
     const base = currentResult(p)
-    const job = this.#stepJob(node, p, base ? stepInput(base) : null, p.steps)
+    const job = this.#stepJob(node, p, (anew && pictureToCome(p)) ?? (base ? stepInput(base) : null), p.steps)
     return this.#backends.steps.check({
       ...job,
       ...(account === undefined ? {} : { account }),
-      ...(shown ? { named: Object.fromEntries(Object.entries(shown).map(([step, places]) => [step, placesShown(places)])) } : {}),
+      ...(shown ? { named: agreed(p.steps, { tasks: {}, shown }) } : {}),
     })
   }
 
@@ -1208,7 +1219,8 @@ export class Session {
       return undefined
     }
     const { recipe } = this.#stepJob(node, p, null, [])
-    this.#weighed.set(node, { cost: [], until: of.step, collects: true, shown: { [of.step]: sentTo(request, recipe) } })
+    const shown = { [of.step]: { places: sentTo(request, recipe), cost: [] } }
+    this.#weighed.set(node, { cost: [], until: of.step, collects: true, shown })
     try {
       this.runs.start([node], 'steps', origin, undefined, of.step)
     } finally {
@@ -1418,7 +1430,7 @@ export class Session {
       if (this.#kept.wasCut(id) && node !== undefined && of?.kind === 'step' && this.#asksStill(request)) {
         const { input, call } = of.from
         const step = { id: of.step, input, call }
-        this.runs.restore({ node, kind: 'steps', message: unsure(to), step, interrupted: true, request: id })
+        this.runs.restore({ node, kind: 'steps', message: unsure(to), step, until: of.step, interrupted: true, request: id })
       }
       // Its run was not kept, so it goes on as one whose plugin was gone, once that is there.
       if (status === 'sent' && !(node !== undefined && this.runs.has(node))) this.#paid.keep({ ...request, status: 'lost', gone: true })
@@ -1925,7 +1937,7 @@ export class Session {
    * What edit `steps` of picture `node`, `p`, read, first `input`, and draw with: its recipe as it runs, its prompt
    * joined with the words of a text that feeds it; an imported picture's, the recipe a new one would get.
    */
-  #stepJob(node: string, p: ImageParams, input: StepInput | null, steps: Step[]): StepJob {
+  #stepJob<I extends StepJob['input']>(node: string, p: ImageParams, input: I, steps: Step[]): StepJob & { input: I } {
     const recipe = p.recipe && runRecipe(this.bus.document, node, p.recipe)
     return { input, steps, description: recipe?.prompt ?? '', recipe: recipe ?? this.#backends.newRecipe() }
   }
@@ -2010,8 +2022,13 @@ export class Session {
       // run by its kind, and an estimate of making the pictures would count them again now that they are stored.
       progress({ fraction: 0, step: { index: 0, count: steps.length } })
       // Checked once, from the picture it starts on, the chain runs the steps before the first that cannot run and
-      // counts only those, as the edit view's 运行 N 个步骤 does; it then fails on that step, with its reason.
-      const checks = await this.#backends.steps.check(origin?.account === undefined ? job : { ...job, account: origin.account })
+      // counts only those, as the edit view's 运行 N 个步骤 does; it then fails on that step, with its reason. So does one
+      // that costs more than the person was shown, as of a larger picture or more of them than there were then.
+      const checks = await this.#backends.steps.check({
+        ...job,
+        ...(origin?.account === undefined ? {} : { account: origin.account }),
+        ...(named.shown && !free && !collects ? { named: agreed(steps, named) } : {}),
+      })
       const stop = checks.findIndex((c) => c.blocker !== undefined)
       const runnable = stop < 0 ? steps : steps.slice(0, stop)
       // A free run ends here, running nothing and failing nothing, once a step it would run calls an engine or costs
@@ -2065,8 +2082,8 @@ export class Session {
           },
         },
       )
-      const blocker = checks[stop]?.blocker
-      if (blocker !== undefined) throw new Error(blocker)
+      const { blocker, retry } = checks[stop] ?? {}
+      if (blocker !== undefined) throw new RunFailure(blocker, { retry })
     } catch (error) {
       const failed = steps[at]
       if (!failed) throw error

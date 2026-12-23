@@ -84,7 +84,7 @@ it('a run of a picture carries where the page last showed its edit steps go, of 
   const key = stepChecksKey(readImage(store.state.doc.nodes['p'])!, store.state)
   noteStepChecks(store.state.contributions.entries, 'p', key, [{ id: 's', costs: [], shown }])
   await run(store, ['p', 'q'])
-  expect(sent.mock.lastCall).toEqual([['p', 'q'], { shown: { p: { s: shown } } }])
+  expect(sent.mock.lastCall).toEqual([['p', 'q'], { shown: { p: { s: { places: shown, cost: [] } } } }])
 })
 
 const lighthouse = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')

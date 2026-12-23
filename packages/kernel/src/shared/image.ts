@@ -441,6 +441,24 @@ export const currentResult = (p: ImageParams): Result | undefined => p.results[p
 /** What a result or an edit step's output is: a picture unless it says otherwise. */
 export const kindOf = (r: Result | Output): MediaKind => ('kind' in r && r.kind) || 'image'
 
+/**
+ * What a run of picture `p` makes, as its recipe says, where the picture it has does not tell: it has none yet, or one
+ * made at another size or length. Its edit steps read that, so it is what they cost after the run. Undefined where the
+ * picture it has tells, and for sound, which has no edit steps.
+ */
+export function pictureToCome(
+  p: ImageParams,
+): { kind: Exclude<MediaKind, 'audio'>; width: number; height: number; duration?: number; fps?: number } | undefined {
+  const { recipe } = p
+  if (!recipe || recipe.output === 'audio') return undefined
+  const { output: kind, width, height, duration, fps } = recipe
+  const had = currentResult(p)
+  const asked = had?.made?.recipe ?? (had && { ...had, output: kindOf(had) })
+  const media = { kind, width, height, ...(kind === 'video' ? { duration, fps } : {}) }
+  const told = asked?.output === kind && Object.entries(media).every(([k, v]) => k === 'kind' || asked[k as 'width'] === v)
+  return told ? undefined : media
+}
+
 /** Whether picture `p` is a video: what it shows moves, or, with nothing made yet, its recipe makes one. */
 export function isVideo(p: ImageParams): boolean {
   const shown = shownResult(p)

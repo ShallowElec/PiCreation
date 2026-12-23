@@ -2371,7 +2371,9 @@ describe('Session', () => {
         { ...backends, named: () => own, quoted: async (at) => quotedAt(at, 0.04) },
       )
       const spend = new SpendGate({ session: () => session, budget: () => null, ask: () => expect.fail('asked'), warn: () => {} })
-      const shown = { [id]: { t: { ...placed('local'), inpaint: null }, other: placed('cloud') } }
+      const shown = {
+        [id]: { t: { places: { ...placed('local'), inpaint: null }, cost: [] }, other: { places: placed('cloud'), cost: [] } },
+      }
       await spend.run({ actor, kind, nodes: [id], ...(said ? { shown } : {}) })
       await idle()
       const nothing = { 'remove-background': free }
@@ -2388,7 +2390,7 @@ describe('Session', () => {
         steps: {
           ...stepsOf(),
           // Priced as it is asked: where it was shown, else nothing, as it waits.
-          check: async ({ steps, named: to }) => steps.map((s) => ({ id: s.id, costs: to?.['t']?.['upscale'] ? [yuan(0.5)] : [] })),
+          check: async ({ steps, named: to }) => steps.map((s) => ({ id: s.id, costs: to?.['t']?.places['upscale'] ? [yuan(0.5)] : [] })),
           run: ({ recipe: _recipe }, { named: to, signal, progress }) => {
             const place = to['t']?.['upscale']
             if (place) return Promise.resolve(void at.push(place.backend))
@@ -2408,9 +2410,11 @@ describe('Session', () => {
         return action === 'accept' ? { action, values: {} } : { action }
       }
       const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: () => {} })
-      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: { t: { upscale: null } } } })
+      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: { t: { places: { upscale: null }, cost: [] } } } })
       await vi.waitFor(() => expect(runs()).toMatchObject([{ state: 'running', waits: {} }]))
-      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: { t: placed('cloud') } } }).catch(() => undefined)
+      await spend
+        .run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: { t: { places: placed('cloud'), cost: [yuan(0.5)] } } } })
+        .catch(() => undefined)
       if (action === 'accept') await idle()
       expect({ during, at, left: runs().map((r) => r.state) }).toEqual({
         during: ['running'],

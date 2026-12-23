@@ -1851,8 +1851,8 @@ describe('Backends', () => {
         if (waits) backends.catalog('local', then)
         await failed
         expect(generate).not.toHaveBeenCalled()
-        // As the budget gate checks a call of a run, so that nobody is asked to pay for what is then refused.
-        expect(await backends.checkTask(call({ named }))).toEqual({ ok: false, reason: `${PRICE}。${why}` })
+        // As a run's own check hears it, so that nobody is asked to pay for what is then refused.
+        expect(await backends.checkTask(call({ named }))).toMatchObject({ dearer: { to: '云端', why }, cost: { amount: 0.04 } })
       })
 
       it.each<[string, { chosen?: true; named?: true }, CallCheck]>([
@@ -1905,8 +1905,11 @@ describe('Backends', () => {
       const both = (id: string, more: Partial<ModelChoice> = {}): ModelChoice => ({ ...cut(id), tiers: ['high', 'turbo'], ...more })
       const hourly = (amount: number) => ({ prices: [{ tier: 'high', per: 'hour' as const, amount, currency: 'USD' }] })
 
-      /** What becomes of the task of a run started at `then`, once all is as `now` says: the words it fails with and its button's. */
-      async function goes(then: Moment, now: Moment): Promise<[string, string | undefined]> {
+      /**
+       * What becomes of the task of a run started at `then`, once all is as `now` says: the words it fails with and its
+       * button's, and whether the run's own check lets it go on, at no more than it was started at.
+       */
+      async function goes(then: Moment, now: Moment): Promise<[string, string | undefined, boolean]> {
         const places = [
           { id: 'replicate', name: 'Replicate', plugin: 'r', version: '1.0.0' },
           { id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' },
@@ -1939,10 +1942,11 @@ describe('Backends', () => {
         asks = now.asks ?? asks
         show(now)
         const { signal } = new AbortController()
-        const failure = await backends
-          .task(call({ named, recipe: { ...card, ...now.card } }), '/nowhere', signal, () => {})
-          .catch((error: Error & { retry?: Offer }) => error)
-        return failure instanceof Error ? [failure.message, failure.retry && offerWords(failure.retry)] : ['made', undefined]
+        const asked = call({ named, recipe: { ...card, ...now.card } })
+        const { dearer, then: before, cost } = await backends.checkTask(asked)
+        const fits = !dearer && ((before ?? cost)?.amount ?? 0) <= (then.asks?.['m turbo'] ?? 0)
+        const failure = await backends.task(asked, '/nowhere', signal, () => {}).catch((error: Error & { retry?: Offer }) => error)
+        return failure instanceof Error ? [failure.message, failure.retry && offerWords(failure.retry), fits] : ['made', undefined, fits]
       }
 
       const M = { fal: [both('m')], asks: { 'm high': 0.211, 'm turbo': 0.006, 'pro high': 0.134, 'pro turbo': 0.134 } }
@@ -2011,7 +2015,7 @@ describe('Backends', () => {
           '重试 · US$0.006',
         ],
       ])('is refused where %s, with the place and the price first', async (_, then, now, words, button) => {
-        expect(await goes(then, now)).toEqual([words, button])
+        expect(await goes(then, now)).toEqual([words, button, false])
       })
 
       it.each<[string, Moment, Moment, string]>([
@@ -2038,7 +2042,7 @@ describe('Backends', () => {
           'local, m at turbo',
         ],
       ])('goes on where %s', async (_, then, now, ran) => {
-        expect(await goes(then, now)).toEqual([`ran on ${ran}`, undefined])
+        expect(await goes(then, now)).toEqual([`ran on ${ran}`, undefined, true])
       })
     })
 

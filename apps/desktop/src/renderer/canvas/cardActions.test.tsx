@@ -14,6 +14,7 @@ import { useAdding } from './hooks/useAdding'
 import { incoming } from './incoming'
 import { SelectionBar } from './SelectionBar'
 import { CardTools } from './SelectionToolbar'
+import { noteStepChecks } from './stepState'
 
 // The page in a browser: the page's modules read the window and location at import. React checks the window for a
 // focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -111,10 +112,11 @@ it.each([
   })
 })
 
-it('a picture whose run button waits for a job it lost can still be made anew from ⋯, at its price', async () => {
+it('a picture whose run button waits for a job it lost can still be made anew from ⋯, at the price of it and its steps', async () => {
   const calls: string[] = []
   vi.spyOn(api, 'run').mockImplementation(async ([id], how) => (calls.push(`run ${id}${how?.anew ? ' anew' : ''}`), {}))
-  const store = page(['view', 'edit', 'run'], true)
+  const store = stepped('灯塔', true)
+  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', costs: [{ amount: 0.04, currency: 'USD' }] }], true)
   const m = {
     id: 'm',
     backend: 'c',
@@ -133,7 +135,7 @@ it('a picture whose run button waits for a job it lost can still be made anew fr
   expect(anew()).toBeUndefined()
   store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'p', kind: 'generate', at: 1, status: 'lost', reconnects: true }] })
   await toolbar.settle()
-  expect(anew()).toMatch(/^重新生成 约 .*0\.60/)
+  expect(anew()).toMatch(/^重新生成 约 US\$0\.64/)
   await toolbar.click(anew()!)
   expect(calls).toEqual(['run p anew'])
 })

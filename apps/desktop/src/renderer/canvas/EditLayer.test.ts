@@ -957,8 +957,12 @@ it('a step whose engine is starting says so on its card and in its panel', async
 })
 
 it.each([
-  ['运行到这一步', 'waits, as the page showed, and goes nowhere that costs', { 'instruct-edit': null }],
-  ['改用 fal · US$0.04', 'goes there, for the price it says', { 'instruct-edit': fal }],
+  ['运行到这一步', 'waits, as the page showed, and goes nowhere that costs', { places: { 'instruct-edit': null }, cost: [] }],
+  [
+    '改用 fal · US$0.04',
+    'goes there, for the price it says',
+    { places: { 'instruct-edit': fal }, cost: [{ amount: 0.04, currency: 'USD' }] },
+  ],
 ])('a run started by %s on a step whose engine is starting %s', async (button, _, shown) => {
   const page = await timeline([WAITS], [], 'a')
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
@@ -1016,26 +1020,32 @@ const presses: [string, boolean, (store: Store) => Promise<unknown>][] = [
   ['重试 · US$0.04', true, (store) => act.retrySteps(store, { ...stopped, retry: onFal })],
   ['改用 fal · US$0.04', true, (store) => act.runSteps(store, 'p', 'a', { offer: offerOf(onFal, 'a') })],
 ]
-/** What the page showed of the step before the press, and what it costs by then: `before` for another setting of it. */
-const moments: [string, StepCheck | null, boolean, StepCheck, 'none' | 'offered' | 'shown'][] = [
-  ['only its own price where nothing was shown', null, false, atFal(1), 'offered'],
-  ['the price shown', atFal(1), false, atFal(1), 'shown'],
-  ['the price shown for the words as they were before the press', atFal(1), true, atFal(1), 'shown'],
-  ['no price once 数量 was raised just before the press', atFal(1), true, atFal(4), 'none'],
+/** The buttons that make the picture first, whose price is of the steps on the picture to come. */
+const makes = ['生成 or 全部更新', '重新生成']
+/**
+ * What the page showed of the step before the press, for how many pictures: on the picture it has, `before` a change of
+ * its settings, and on the one to come at another size, once that was checked. What it costs by the press is not asked
+ * again: the kernel holds the run to what is carried.
+ */
+const moments: [string, { shown: number | null; before?: true; toCome?: number }][] = [
+  ['only its own price where nothing was shown', { shown: null }],
+  ['the price shown', { shown: 1 }],
+  ['the price shown, though 数量 was raised just before the press', { shown: 1, before: true }],
+  ['the price its button said, with the picture to come larger', { shown: 1, toCome: 4 }],
 ]
 it.each(
   presses.flatMap(([button, offers, press]) =>
-    moments.map(([says, last, before, now, carries]) => ({
+    moments.map(([says, { shown, before, toCome }]) => ({
       button,
       says,
-      last,
+      shown,
       before,
-      now,
+      toCome,
       press,
-      places: carries === 'shown' || (carries === 'offered' && offers),
+      carries: offers ? 1 : ((makes.includes(button) ? toCome : undefined) ?? shown),
     })),
   ),
-)('$button carries $says', async ({ last, before, now, press, places }) => {
+)('$button carries $says', async ({ shown, before, toCome, press, carries }) => {
   const params = { ...picture('m'), results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }], steps: [xStep('a')], outputs: {} }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
   const session = {
@@ -1047,8 +1057,10 @@ it.each(
     ...backend(),
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  if (last) noteStepChecks(store.state.contributions.entries, 'p', before ? 'as it was' : stepChecksKey(params, store.state), [last])
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([now])
+  const { entries } = store.state.contributions
+  const key = before ? 'as it was' : stepChecksKey(params, store.state)
+  if (shown !== null) noteStepChecks(entries, 'p', key, [atFal(shown)])
+  if (toCome) noteStepChecks(entries, 'p', key, [atFal(toCome)], true)
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   await press(store)
@@ -1056,7 +1068,7 @@ it.each(
     ...run.mock.calls.map(([, options]) => options?.shown?.['p']),
     ...runSteps.mock.calls.map(([, , options]) => options?.shown),
   ]
-  expect(sent).toEqual([places ? { a: { 'instruct-edit': fal } } : undefined])
+  expect(sent).toEqual([carries === null ? undefined : { a: { places: { 'instruct-edit': fal }, cost: [usd(0.04 * carries)] } }])
 })
 
 it('the buttons that run several steps say in their tip what those cost together', async () => {

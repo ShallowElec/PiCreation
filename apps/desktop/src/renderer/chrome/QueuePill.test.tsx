@@ -256,7 +256,11 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
 it.each([
   ['重试', {}, ['n1']],
   ['重试', { until: 's2' }, ['n1', 's2']],
-  ['重试 · US$0.04', { until: 's2', retry: { cost: { amount: 0.04, currency: 'USD' }, places: {} } }, ['n1', 's1', { shown: { s1: {} } }]],
+  [
+    '重试 · US$0.04',
+    { until: 's2', retry: { cost: { amount: 0.04, currency: 'USD' }, places: {} } },
+    ['n1', 's1', { shown: { s1: { places: {}, cost: [{ amount: 0.04, currency: 'USD' }] } } }],
+  ],
 ])('%s in the queue row of steps that failed (%j) runs the steps alone, at a price only the one it is of', async (name, offers, ran) => {
   const [run, runSteps] = [vi.spyOn(api, 'run').mockResolvedValue({}), vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)]
   const step = { id: 's1', input: 'a', call: { kind: 'test.edit:crop', version: 1, settings: {} } }

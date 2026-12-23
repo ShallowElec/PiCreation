@@ -374,6 +374,25 @@ describe('EditSteps.check', () => {
     expect(checkTask.mock.calls.map(([call]) => call.task)).toEqual(['segment', 'remove-background'])
   })
 
+  const dollars = (amount: number): Cost => ({ amount, currency: 'USD' })
+  it.each<[string, { cost: Cost; then?: Cost }, Cost[], string | undefined]>([
+    ['comes to what was shown goes on', { cost: dollars(0.04) }, [dollars(0.08)], undefined],
+    ['comes to more than was shown is stopped', { cost: dollars(0.04) }, [dollars(0.04)], '重试约 US$0.08。运行前显示的是 US$0.04'],
+    ['costs money and was shown no price is stopped', { cost: dollars(0.04) }, [], '重试约 US$0.08。运行前未显示价格'],
+    [
+      'goes to a server that expects to charge more at the same rate goes on',
+      { cost: dollars(0.06), then: dollars(0.04) },
+      [dollars(0.08)],
+      undefined,
+    ],
+  ])('a run’s step of two pictures that %s by its own check', async (_, price, cost, blocker) => {
+    const calls = [{ task: 'remove-background', width: 1024, height: 768, count: 2 }]
+    const checkTask = async () => ({ ok: true, ...price })
+    const steps = editSteps({ 'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls }) }, { checkTask })
+    const [check] = await steps.check({ ...job([step('s')]), named: { s: { places: {}, cost } } })
+    expect([check?.blocker, check?.retry?.cost]).toEqual([blocker, blocker && dollars(0.08)])
+  })
+
   it('gives as its time the backends’ estimates of the plan’s engine calls, one after another, each variant counted', async () => {
     const calls = [{ task: 'inpaint', masked: true, width: 8, height: 6, count: 3 }]
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true, seconds: 20 }))

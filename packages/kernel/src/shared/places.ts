@@ -35,9 +35,17 @@ export const placeSchema = z.object({
 
 /** What a check says of one step's tasks, as `NamedPlaces` lists them: where each goes, or null for one that waits for an engine to start. */
 export type StepPlaces = Record<string, NamedPlace | null>
+/** What a page showed of one step: where its tasks go, and what the whole of it costs, by currency; nothing where no price is known. */
+export interface ShownStep {
+  places: StepPlaces
+  cost: Cost[]
+}
 /** What a page showed of a picture's steps, by step: another step may do the same task on a dearer model. */
-export type ShownPlaces = Record<string, StepPlaces>
-export const shownSchema = z.record(z.string(), z.record(z.string(), placeSchema.nullable())) satisfies z.ZodType<ShownPlaces>
+export type ShownPlaces = Record<string, ShownStep>
+export const shownSchema = z.record(
+  z.string(),
+  z.object({ places: z.record(z.string(), placeSchema.nullable()), cost: z.array(costSchema) }),
+) satisfies z.ZodType<ShownPlaces>
 /** The places of `shown`, without the tasks that wait. */
 export const placesShown = (shown: StepPlaces = {}): NamedPlaces =>
   Object.fromEntries(Object.entries(shown).flatMap(([task, place]) => (place ? [[task, place]] : [])))
@@ -82,4 +90,8 @@ export interface EngineWait {
 
 /** Whether a run that waits so ends for one that goes where `shown` says: the person pressed what it offers instead. */
 export const givesWay = (waits: EngineWait | undefined, shown: ShownPlaces): boolean =>
-  Object.keys(waits?.instead?.places ?? {}).some((task) => Object.values(shown).some((step) => step[task]))
+  Object.keys(waits?.instead?.places ?? {}).some((task) => Object.values(shown).some(({ places }) => places[task]))
+
+/** Why a run stops before what costs `costs`, by what changed (`why`): the place and price first, which a card has room for. */
+export const dearerWords = ({ to, why }: { to?: string; why: string }, costs: Cost[]): string =>
+  `重试${to === undefined ? '' : `将改用「${to}」，`}${costs.length ? `约 ${costs.map(money).join(' + ')}` : '按其价格计费'}。${why}`

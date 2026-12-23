@@ -7,13 +7,12 @@ import { SETTLED, type OpenRequest, type RunState } from '@picreation/kernel/sha
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { activeCut, activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { money, readImage } from '@picreation/kernel/shared/image'
-import { offerWords } from '@picreation/kernel/shared/places'
 import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
-import { againLabel, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
+import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting } from '../canvas/RecipeBar'
 import { OrderedBy } from '../canvas/RunStatus'
 import { useHover } from '../hover'
 import * as icon from '../icons'
@@ -224,6 +223,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
   // Its run, while its picture is as that was, says why it ended, and can be made anew.
   const run = useStore(store, (s) => (r.node === undefined ? undefined : s.runs.get(r.node)))
   const ended = run?.state === 'failed' && run.request === r.id ? run : undefined
+  const again = useFailure(store, r.node ?? '', ended)
   const [asked, setAsked] = useState<JobStatus | 'asking' | null>(null)
   const { state, tone, text } = requestText(r, name)
   const ask = async () => {
@@ -284,7 +284,7 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
               data-tip={ORDERS_AGAIN}
               onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended) : act.runAnew(store, ended.node))}
             >
-              重新生成
+              {againWords(ended, again?.costs, '重新生成')}
             </button>
           )}
           {r.status === 'completed' && name !== undefined && (
@@ -396,9 +396,9 @@ function QueueRow({
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={!(r.state === 'failed' && (bad || r.partial)) ? '重新生成' : r.retry ? offerWords(r.retry) : againLabel(r)}
+              label={againWords(r, failure?.costs, bad || r.partial ? undefined : '重新生成')}
               small
-              onClick={() => void (r.state === 'failed' && r.kind === 'steps' ? act.retrySteps(store, r) : act.run(store, [r.node]))}
+              onClick={() => void (r.kind === 'steps' ? act.retrySteps(store, r) : act.run(store, [r.node]))}
             >
               <icon.Again />
             </icon.IconButton>

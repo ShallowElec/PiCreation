@@ -42,7 +42,6 @@ import {
   inputIssue,
   isPictureAsset,
   levelOf,
-  money,
   resolvePlace,
   runnableModels,
   sumCosts,
@@ -65,7 +64,7 @@ import {
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
-import type { EngineWait, NamedPlace, NamedPlaces, Offer, StepPlaces } from './shared/places'
+import { dearerWords, type EngineWait, type NamedPlace, type NamedPlaces, type Offer, type StepPlaces } from './shared/places'
 import { notApproved, pageElsewhere, unfitWhy } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import { plainPicture } from './codec'
@@ -313,6 +312,10 @@ export interface CallCheck extends CheckResult {
   note?: string
   waits?: EngineWait
   shown?: StepPlaces
+  /** For a call of a run, what changed where it costs money the person did not agree to, and what takes it now, where `why` does not name that. */
+  dearer?: { why: string; to?: string }
+  /** For a call of a run on a server, `cost` by the estimate that was shown, which moves with each run while the server's price stays. */
+  then?: Cost
   /** It would not run now, but may in a moment, as what may take it is still starting. */
   starting?: true
 }
@@ -1711,12 +1714,18 @@ export class Backends {
     return this.#withPlace(call, chosen, await check(chosen))
   }
 
-  /** `checked` of `call` at `chosen`, with where it goes, or for one of a run, why that would stop instead (`#notAgreed`). */
+  /** `checked` of `call` at `chosen`, with where it goes, and for one of a run, how that stands to what the person was shown. */
   async #withPlace(call: TaskCall, chosen: Chosen, checked: CallCheck): Promise<CallCheck> {
     if (!checked.ok) return checked
-    if (!call.named) return { ...checked, shown: await this.#placeOfCall(call, chosen) }
-    const refused = await this.#notAgreed(call, chosen, () => checked)
-    return refused ? { ok: false, reason: refused.message } : checked
+    const answer: CallCheck = { ...checked, shown: await this.#placeOfCall(call, chosen) }
+    if (!call.named || !this.#paid(chosen)) return answer
+    if (!(await this.#asShown(call, chosen))) return { ...answer, dearer: this.#sinceShown(call, chosen) }
+    const was = this.#was(call)
+    if (!checked.cost || !was?.paid?.cost || !this.#rates(call, chosen)) return answer
+    const now = await this.#cost(call, chosen, was.card)
+    return now?.amount
+      ? { ...answer, then: { ...checked.cost, amount: (checked.cost.amount * was.paid.cost.amount) / now.amount } }
+      : answer
   }
 
   /** `chosen` for `call` with what it asks, as a check lists it among its step's places (`#taskKey`). */
@@ -2203,33 +2212,37 @@ export class Backends {
   }
 
   /**
-   * Whether `chosen` asks no more for `call`'s task than its run's check said, which is all the person agreed to. Both
-   * prices are for a picture of the size it had then, so only what the place asks tells them apart. Where either is not
-   * known, only the same place, model and quality do.
+   * What `chosen` asked by the hour as `call`'s run was started, and what it asks now, for the same model of a server: it
+   * prices a run at how long the model's last ones took, which moves with each. Undefined anywhere else.
+   */
+  #rates(call: TaskCall, chosen: Chosen): [Cost, Cost] | undefined {
+    const [was, now] = [this.#was(call)?.paid?.rate, rateOf(chosen.model)]
+    return was && now && this.#sameAsShown(call, chosen) ? [was, now] : undefined
+  }
+
+  /**
+   * Whether `chosen` asks no more for `call`'s task than its run's check said. Both prices are for a picture of the size
+   * it had then, so only what the place asks tells them apart; what the whole step comes to is held to its own
+   * (`EditSteps.check`). Where either is not known, only the same place, model and quality do.
    */
   async #asShown(call: TaskCall, chosen: Chosen): Promise<boolean> {
     const was = this.#was(call)
     if (!was?.paid) return false
     const same = this.#sameAsShown(call, chosen)
-    // A server prices a run at how long its model's last ones took, which moves with each, so there its rate is compared.
-    const [rate, asked] = [was.paid.rate, rateOf(chosen.model)]
-    const [before, now] = same && rate && asked ? [rate, asked] : [was.paid.cost, await this.#cost(call, chosen, was.card)]
+    const [before, now] = this.#rates(call, chosen) ?? [was.paid.cost, await this.#cost(call, chosen, was.card)]
     if (before && now && before.currency === now.currency) return now.amount <= before.amount
     return same && was.tier === tierOn(chosen.model, this.currentRecipe(call.recipe))
   }
 
   /**
    * Why a run does not go on to `chosen`, which costs money the person did not agree to (`#asShown`), and what trying
-   * again costs, as `check` tells: the place and price first, which a card has room for, then what changed. Null when it
-   * goes on, as for a check of theirs.
+   * again costs, as `check` tells. Null when it goes on, as for a check of theirs.
    */
-  async #notAgreed(call: TaskCall, chosen: Chosen, check: () => CheckResult | Promise<CheckResult>): Promise<RunFailure | null> {
+  async #notAgreed(call: TaskCall, chosen: Chosen, check: () => Promise<CheckResult>): Promise<RunFailure | null> {
     if (!call.named || !this.#paid(chosen) || (await this.#asShown(call, chosen))) return null
     const { cost } = await check()
-    const { to, why } = this.#sinceShown(call, chosen)
-    return new RunFailure(`重试${to === undefined ? '' : `将改用「${to}」，`}${cost ? `约 ${money(cost)}` : '按其价格计费'}。${why}`, {
-      retry: await this.#offer(call, chosen, cost, to),
-    })
+    const since = this.#sinceShown(call, chosen)
+    return new RunFailure(dearerWords(since, cost ? [cost] : []), { retry: await this.#offer(call, chosen, cost, since.to) })
   }
 
   /** What changed since the run `call` is of was started, by who changed it, and what takes the task now, where `why` does not name it. */

@@ -21,7 +21,6 @@ import {
   stepChain,
   stillOf,
 } from '@picreation/kernel/shared/image'
-import { offerWords } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { readText } from '@picreation/kernel/shared/text'
@@ -41,7 +40,7 @@ import { DiffChips } from './DiffChips'
 import { useStepChecks, type StepKinds } from './EditLayer'
 import { Clip, useDecodedSrc } from './ImageNode'
 import { RunOverlay } from './NodeCard'
-import { againLabel, othersOf, WaitAgain } from './RecipeBar'
+import { againWords, othersOf, WaitAgain } from './RecipeBar'
 import { Instead, OrderedBy } from './RunStatus'
 import {
   cardKey,
@@ -299,7 +298,7 @@ function FocusFailed({
           data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined}
           onClick={() => void act.retrySteps(store, run)}
         >
-          {run.retry ? offerWords(run.retry) : againLabel(run)}
+          {againWords(run, failure?.costs)}
         </button>
       )}
       <Instead store={store} id={id} run={run} />

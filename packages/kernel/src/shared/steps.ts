@@ -9,7 +9,7 @@
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunState } from './api'
-import type { EngineWait, StepPlaces } from './places'
+import type { EngineWait, Offer, StepPlaces } from './places'
 
 const picture = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
 /** What a step reads or makes: a picture or a video. */
@@ -110,6 +110,8 @@ export interface StepCheck {
   waits?: EngineWait
   /** Where its engine calls go and what they ask there, which a run the person starts carries (`runSteps`). */
   shown?: StepPlaces
+  /** For a run's own check: what trying again costs, where that is more than the person was shown, which is its `blocker`. */
+  retry?: Offer
   /** Its settings brought to the contribution's version, when they were saved at an older one: what the panel shows. */
   settings?: Record<string, unknown>
 }

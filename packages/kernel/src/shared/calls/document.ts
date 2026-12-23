@@ -93,9 +93,9 @@ export const documentCalls = {
    * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
    * that picture; `cancel` stops it. It asks past the budget as `run` does. With `free`, as an instant run of a step that
    * takes a moment sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an
-   * engine or costs anything. `shown` is where the page said each step goes and what it asks there (`StepCheck.shown`), by
-   * its id, which is all the person agreed to, nothing when left out: a step that would go elsewhere for more fails, saying
-   * what it costs there. With the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this
+   * engine or costs anything. `shown` is where the page said each step goes and what it costs there (`StepCheck`), by its
+   * id, which is all the person agreed to, nothing when left out: a step that would cost more by now, there or elsewhere,
+   * fails, saying what. With the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this
    * one once it may start.
    */
   runSteps: call(
@@ -122,9 +122,9 @@ export const documentCalls = {
   engineEdit: call('run', nodeId).returns<{ url: string }>(),
   /**
    * What each of a picture's edit steps would do as it is now: why it cannot run, the size it makes, what its engine
-   * calls would cost and who runs them.
+   * calls would cost and who runs them; with `anew`, as they would be after a run that makes the picture first.
    */
-  checkSteps: call('view', nodeId).returns<StepCheck[]>(),
+  checkSteps: call('view', nodeId, z.strictObject({ anew: z.literal(true).optional() }).optional()).returns<StepCheck[]>(),
   /**
    * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
    * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size.

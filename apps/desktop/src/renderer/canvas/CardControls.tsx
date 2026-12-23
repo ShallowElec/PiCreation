@@ -46,7 +46,6 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { offerWords } from '@picreation/kernel/shared/places'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
@@ -103,7 +102,7 @@ import {
   type PlaceBlocker,
 } from './ModelPicker'
 import {
-  againLabel,
+  againWords,
   awayTip,
   checked,
   declared,
@@ -2407,7 +2406,7 @@ export function Failed({
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined} onClick={retry}>
-          {run.retry ? offerWords(run.retry) : againLabel(run)}
+          {againWords(run, failure?.costs)}
         </button>
       )}
       {!shown && !run.said && (

@@ -17,6 +17,7 @@ import {
 } from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { offerWords } from '@picreation/kernel/shared/places'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
   canMake,
@@ -1098,7 +1099,14 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
 }
 
 /** The word for running again what failed as `run`; what its platform made and charged for already is no retry. */
-export const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
+const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
+
+/**
+ * What the button says that runs failed run `run` again: the price it stopped on, where it did, else its word, or
+ * `word`, with what the edit steps it goes through cost together (`Failure.costs`).
+ */
+export const againWords = (run: Extract<RunState, { state: 'failed' }>, costs: Cost[] = [], word = againLabel(run)): string =>
+  run.retry ? offerWords(run.retry) : [word, ...(costs.length ? [costs.map(money).join(' + ')] : [])].join(' · ')
 
 /** The word for having `lost`, a job its platform still has: waited for again, or fetched once it is done and paid for. */
 export const waitLabel = (lost: Pick<OpenRequest, 'unfetched'>): string => (lost.unfetched ? '取回结果' : '重新连接')
