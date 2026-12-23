@@ -11,7 +11,7 @@
  */
 import { posix } from 'node:path'
 import type { MachineServeStep, MachineServer, ServerOpened, ServerTls, SshTransportConfig } from '../shared/calls/machines'
-import { inWords, UNKNOWN } from '../shared/reason'
+import { messageOf, worded } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import {
   archOf,
@@ -165,7 +165,9 @@ export class MachineServing {
         return done
       } catch (error) {
         const failed = sshFailure(error)
-        this.#d.progress({ machine: id, step: name, state: 'failed', error: inWords(failed) ?? UNKNOWN })
+        const { message, detail } = worded(failed)
+        this.#d.progress({ machine: id, step: name, state: 'failed', error: message, ...(detail && { detail }) })
+        console.warn(`[machines] step ${name} of the server on machine ${id} failed: ${messageOf(failed)}`)
         throw failed
       }
     }

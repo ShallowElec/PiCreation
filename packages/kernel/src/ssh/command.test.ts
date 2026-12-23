@@ -38,6 +38,9 @@ it.each([
   [255, 'Timeout, server 192.168.10.52 not responding.\n', '连接超时'],
   [255, 'ssh: Could not resolve hostname box.example: Name or service not known\n', '找不到这个地址，请检查网络'],
   [1, 'tar: node: Cannot write: No space left on device\n', '磁盘空间不足，腾出空间后重试'],
+  [6, 'curl: (6) Could not resolve host: nodejs.org\n', '找不到这个地址，请检查网络'],
+  [2, 'tar: node: Cannot open: Permission denied\n', '没有读写这个文件或文件夹的权限'],
+  [255, 'root@192.168.10.52: Permission denied (publickey,password).\n', undefined],
   // Lines before the last are not why it failed.
   [1, 'curl: (7) Connection refused\nit exited before it was ready\n', undefined],
 ])('has words for a failure with exit code %i and "%s"', (code, stderr, words) => {

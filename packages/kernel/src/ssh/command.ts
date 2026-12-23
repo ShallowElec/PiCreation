@@ -48,11 +48,14 @@ export type SshFailure = 'temporary' | 'auth' | 'hostKey' | 'other'
 const CODES: [string, RegExp][] = [
   ['ECONNREFUSED', /Connection refused/i],
   ['ETIMEDOUT', /timed out|not responding/i],
-  ['ENOTFOUND', /Could not resolve hostname/i],
+  // ssh's own words, curl's, wget's and the C library's.
+  ['ENOTFOUND', /Could not resolve host|unable to resolve host|name resolution/i],
   ['EHOSTUNREACH', /No route to host|Network is unreachable/i],
   ['ECONNRESET', /Connection reset|Connection closed|closed by remote host|Broken pipe/i],
   ['ENOSPC', /No space left on device|Disk quota exceeded/i],
   ['EROFS', /Read-only file system/i],
+  // Of a file, not of a login, which lists in brackets what it takes.
+  ['EACCES', /Permission denied(?! \()/i],
 ]
 
 export class SshError extends Error {
