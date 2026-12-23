@@ -78,13 +78,13 @@ function useMarkedPart(mask: string | null): Part | null {
   return read?.mask === mask ? (read?.part ?? null) : null
 }
 
-/** Result `still` of `size` in its tile, of what `mask` marks alone. */
-function Tile({ still, size, mask }: { still: string; size: Size; mask: string | null }) {
+/** Result `still` of `size` in its tile, `large` where it has more of the panel to itself, of what `mask` marks alone. */
+function Tile({ still, size, mask, large }: { still: string; size: Size; mask: string | null; large: boolean }) {
   const part = useMarkedPart(mask)
-  if (!part) return <img src={thumbUrl(still)} alt="" draggable={false} />
+  if (!part) return <img src={thumbUrl(still, large ? 1024 : 256)} alt="" draggable={false} />
   const { x, y, w, h } = tilePart(part, size)
   const style: CSSProperties = { left: `${(-x / w) * 100}%`, top: `${(-y / h) * 100}%`, width: `${100 / w}%`, height: `${100 / h}%` }
-  return <img className="part" style={style} src={thumbUrl(still, w < 0.5 ? 1024 : 256)} alt="" draggable={false} />
+  return <img className="part" style={style} src={thumbUrl(still, large || w < 0.5 ? 1024 : 256)} alt="" draggable={false} />
 }
 
 export function PictureResults({ page, mayEdit }: { page: EditPage; mayEdit: boolean }) {
@@ -106,8 +106,9 @@ export function PictureResults({ page, mayEdit }: { page: EditPage; mayEdit: boo
     results.findIndex((r) => r.on),
   )
   const scrolls = results.length > ABREAST
+  const pair = results.length === 2
   return (
-    <section className={`edit-results${scrolls ? ' scrolls' : ''}`} aria-label="结果">
+    <section className={`edit-results${scrolls ? ' scrolls' : ''}${pair ? ' pair' : ''}`} aria-label="结果">
       <h3 className="label">
         结果
         {scrolls && <CountBadge count={results.length} />}
@@ -140,7 +141,7 @@ export function PictureResults({ page, mayEdit }: { page: EditPage; mayEdit: boo
               onPointerLeave={() => page.do.peek(null)}
               onClick={() => choose(i)}
             >
-              {still && <Tile still={still} size={r} mask={mask} />}
+              {still && <Tile still={still} size={r} mask={mask} large={pair} />}
             </button>
           )
         })}

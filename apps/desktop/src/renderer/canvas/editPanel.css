@@ -297,7 +297,7 @@
   margin-top: 16px;
 }
 
-/* Results: four abreast; from five on they scroll, with a piece of the next in sight. */
+/* Results: two share the width, more stand four abreast; from five on they scroll, with a piece of the next in sight. */
 .edit-results {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -336,6 +336,15 @@
 
 .edit-results.scrolls button {
   flex: 0 0 71px;
+}
+
+.edit-results.pair > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.edit-results.pair button {
+  height: auto;
+  aspect-ratio: 74 / 60;
 }
 
 .edit-results button.on {
