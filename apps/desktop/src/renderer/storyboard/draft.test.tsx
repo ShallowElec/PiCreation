@@ -69,18 +69,48 @@ it('autosaves a burst of edits to the project without making cards, preserving e
   expect(read().plan.script).toBe('另一个窗口修改')
 })
 
+it.each([
+  ['since this page read the script', 0],
+  ['while it is being saved', 1],
+])('takes a shot out though a card of it was written %s', async (_, refusals) => {
+  const { store, broadcast, read } = open()
+  const [first, second] = [newShot({ action: '风起' }), newShot({ action: '雨停' })]
+  act(() => void broadcast({ title: '', script: '', shots: [first, second] }))
+  /** A run of a card ends, which leaves the script alone. */
+  const ran = () => {
+    const card = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: { shotId: first.id } }
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, a: card } }, rev: store.state.rev + 1 })
+  }
+  let left = refusals
+  // As the kernel refuses a write to a card written after `baseRev`, which taking its shot out is.
+  const save = vi.spyOn(api, 'execute').mockImplementation(async ({ args, baseRev }) => {
+    if (left-- > 0) ran()
+    const { rev } = store.state
+    return baseRev === rev ? broadcast(planOf(args)) : { ok: false, code: 'stale', rev, message: 'stale' }
+  })
+  await act(async () => {
+    read().change({ ...read().plan, shots: [second] })
+    ran()
+    expect(await read().flush()).toBe(true)
+  })
+  expect(save).toHaveBeenCalledTimes(1 + refusals)
+  expect(store.state.doc.nodes[STORY]?.params['shots']).toEqual([second])
+  expect(read().plan.shots).toEqual([second])
+})
+
 it('adds only missing cards, keeps their board numbers and leaves a previous prompt untouched', async () => {
   const { store, broadcast, read } = open()
   const first = newShot({ action: '风起' })
   const second = newShot({ action: '雨停' })
-  const picture = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: { shotId: first.id } }
+  const waits = { name: '镜头 1', shotId: first.id, recipe: null, results: [], current: 0, size: 256 }
+  const picture = { id: 'a', type: 'image', position: { x: 0, y: 0 }, params: waits }
   act(() => {
     store.set({ doc: { nodes: { a: picture }, edges: {} } })
     broadcast({ title: '天气', script: '风起，雨停。', shots: [first, second] })
   })
   expect(read().linked(first.id)).toBe('a')
   const send = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2, result: { ids: ['frame', 'b'] } })
-  await expect(read().apply({ x: 0, y: 0 })).resolves.toEqual(['b'])
+  await expect(read().apply({ x: 0, y: 0 })).resolves.toEqual({ frame: 'frame', pictures: ['b'] })
   expect(send).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({
       documentId: 'opening',

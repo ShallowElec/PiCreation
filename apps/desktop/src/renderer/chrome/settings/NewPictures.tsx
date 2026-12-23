@@ -1,5 +1,5 @@
 import type { Settings } from '@picreation/kernel/shared/api'
-import { defaultRecipe, placeOf, placesOf } from '@picreation/kernel/shared/image'
+import { defaultRecipe, placeOf, placesOf, USUAL_SIZES } from '@picreation/kernel/shared/image'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -10,14 +10,6 @@ import { jump, placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { Chip } from '../../ui/labels'
 import { Group, Setting } from './primitives'
-
-const SIZES: [number, number][] = [
-  [1024, 1024],
-  [1024, 768],
-  [768, 1024],
-  [1344, 768],
-  [768, 1344],
-]
 
 export function NewPictures({ store }: { store: Store }) {
   const settings = useStore(store, (s) => s.settings)
@@ -122,7 +114,7 @@ export function NewPictures({ store }: { store: Store }) {
       <Setting store={store} id="size">
         <Choice
           value={`${settings.width}x${settings.height}`}
-          options={SIZES.map(([w, h]) => ({ value: `${w}x${h}`, label: `${w} × ${h}` }))}
+          options={USUAL_SIZES.map(({ width, height }) => ({ value: `${width}x${height}`, label: `${width} × ${height}` }))}
           onChange={(v) => {
             const [width, height] = v.split('x').map(Number)
             if (width && height) save({ width, height })

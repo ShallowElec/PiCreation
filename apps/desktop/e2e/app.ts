@@ -1,5 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -154,27 +156,40 @@ const WAYLAND = ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM
  */
 export const catalogIn = (home: string) => join(home, 'plugin-catalog', 'catalog.json')
 
-/**
- * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
- * It records no trace, so scripts outside a test can use it too; tests use `launch`.
- */
-export async function start(home = newHome(), env: Record<string, string> = {}) {
+async function appEnv(home: string) {
   const base = { ...process.env }
   if (process.platform === 'linux') {
     for (const name of WAYLAND) delete base[name]
     base['DISPLAY'] = await display()
   }
-  return electron.launch({
-    args: [appDir],
-    env: {
-      ...base,
-      PICREATION_HOME: home,
-      PICREATION_MOCK_STEP_MS: '0',
-      PICREATION_FAKE_BACKEND: '1',
-      PICREATION_PLUGIN_CATALOG: catalogIn(home),
-      ...env,
-    },
-  })
+  return {
+    ...base,
+    PICREATION_HOME: home,
+    PICREATION_MOCK_STEP_MS: '0',
+    PICREATION_FAKE_BACKEND: '1',
+    PICREATION_PLUGIN_CATALOG: catalogIn(home),
+  }
+}
+
+/**
+ * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
+ * It records no trace, so scripts outside a test can use it too; tests use `launch`.
+ */
+export async function start(home = newHome(), env: Record<string, string> = {}) {
+  return electron.launch({ args: [appDir], env: { ...(await appEnv(home)), ...env } })
+}
+
+/**
+ * Starts the app on `home` while another runs there, and resolves with what it exits with. Not through Playwright, which
+ * takes an app that ends at once for one that failed to launch; on Linux without the sandbox, as Playwright does.
+ */
+export async function startAgain(home: string): Promise<number | null> {
+  const binary = createRequire(import.meta.url)('electron') as string
+  const args = [...(process.platform === 'linux' ? ['--no-sandbox'] : []), appDir]
+  const again = spawn(binary, args, { env: await appEnv(home), stdio: 'inherit', detached: process.platform !== 'win32' })
+  track(again, () => 'an app started again')
+  const [code] = (await once(again, 'exit')) as [number | null]
+  return code
 }
 
 /** `start`, recording a trace that the test keeps if it fails. */

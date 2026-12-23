@@ -409,6 +409,23 @@ describe('film render', () => {
     expect(voice).toContain('pan=stereo|c0=c0|c1=c0')
   })
 
+  it('exports a video and its own sound up to where its last frame ends, though its file ends as that begins', async () => {
+    const source = { ...video(media('mp4', 'c')), duration: 81 / 16 }
+    const value = { ...cut(source, source, source), fps: 60, captions: [] }
+    value.clips = [{ ...value.clips[0]!, frames: 303 }]
+    const { source: _source, inFrame: _inFrame, ...own } = value.sounds[0]!
+    value.sounds = [{ ...own, start: ['a', 0, 'cut', 'own'], frames: 303, cutEnd: true }]
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const run: FilmRuntime['process']['run'] = (job) => {
+      const slow = (line: string) => line.replace('"duration":"10"', '"duration":"5"').replace('60/1', '16/1')
+      const own = job.args.at(-1) === source.asset
+      return runtime.process.run({ ...job, onLine: (stream, line) => job.onLine?.(stream, own ? slow(line) : line) })
+    }
+    const film = { cut: value, dir: join(folder, 'last'), format: 'mp4', captions: 'none' } as const
+    const made = await renderCut({ ...film, runtime: { ...runtime, process: { run } }, resolve: (asset) => asset })
+    expect(made.inspection.frames).toBe(303)
+  })
+
   const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string], file = media('mp4', 'd')) => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
     const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [file]: state })

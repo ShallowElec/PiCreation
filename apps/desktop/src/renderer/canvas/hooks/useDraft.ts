@@ -215,9 +215,9 @@ export interface DraftState {
   /**
    * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
    * fresh recipe unless given one, with what `of` says of the picture it was asked of, and selects nothing. Without words
-   * of its own, one whose model takes words takes those of the draft closed last, or of the one it takes the place of,
-   * else `suggested`; those of the draft closed last wait for such a draft. One with `textMode`, a picture made the same
-   * as another (做同款), has that one's words, none too, and its text joins them as it joins that picture's.
+   * of its own or of a shot, one whose model takes words takes those of the draft closed last, or of the one it takes the
+   * place of, else `suggested`; those of the draft closed last wait for such a draft. One with `textMode`, a picture made
+   * the same as another (做同款), has that one's words, none too, and its text joins them as it joins that picture's.
    */
   startDraft(
     at: Point,
@@ -444,11 +444,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // another model before it was picked are not its own, as nothing shows them: they go to the next draft whose model
       // takes words, as a closed draft's do, and not into the picture, which they would name and go out with.
       const prompted = text !== undefined || takes(store.state.backend, d.recipe).prompt
-      const words = text
-        ? composePrompt(d.recipe.prompt, act.latestText(store, text), act.draftTextMode(d))
-        : prompted
-          ? d.recipe.prompt
-          : ''
+      const own = act.draftPrompt(store.state.doc, d)
+      const words = text ? composePrompt(own, act.latestText(store, text), act.draftTextMode(d)) : prompted ? own : ''
       const hidden = !prompted && d.recipe.prompt.trim() ? d.recipe.prompt : ''
       if (start) {
         const inputs = d.inputs.map((input) => input.role)
@@ -601,8 +598,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (store.state.refusedPick?.id === DRAFT) store.set({ refusedPick: null })
       // Words go only to a draft that shows them: one whose model takes none would hide them, run with them and be named
       // after them, and they would not come back to the next draft. A text's words go after them. A copy of a picture
-      // keeps that picture's own words, none too, which its text's words join.
-      const shown = takes(store.state.backend, recipe).prompt
+      // keeps that picture's own words, none too, which its text's words join, and a video of a shot says the shot's.
+      const follows = !recipe.prompt.trim() && act.draftPrompt(store.state.doc, { at, recipe, inputs, ...of }) !== recipe.prompt
+      const shown = takes(store.state.backend, recipe).prompt && !follows
       const words = shown && !recipe.prompt && textMode === undefined ? kept.current || suggested : ''
       if (shown) kept.current = ''
       const own = words ? { ...recipe, prompt: words } : recipe

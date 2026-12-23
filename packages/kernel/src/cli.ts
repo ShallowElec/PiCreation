@@ -54,7 +54,7 @@ import { updateCommand } from './gateway/update'
 import { basePath, serve, type Server } from './http'
 import { createKernel, type Busy, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
-import { lockDataFolder } from './lock'
+import { Held, lockDataFolder, ProjectInUse } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
@@ -63,10 +63,17 @@ import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './work
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
 
+/**
+ * Who has the data folder a kernel was to use: process `pid`, on machine `host` when that is another than this one, for
+ * certain (`sure`) or for all that can be told. A type, not an interface, so it reads as JSON (`cli.test.ts`).
+ */
+export type FolderHeld = { pid: number; sure: boolean; host?: string }
+
 /** What the kernel tells the shell that started it. */
 export type KernelReport =
   | { type: 'ready'; port: number }
-  | { type: 'failed'; message: string }
+  /** With `held` when another kernel has the data folder, with `remedy` as `ProjectInUse` has it. */
+  | { type: 'failed'; message: string; held?: FolderHeld; remedy?: string }
   /** The proxy the user set, empty for none. */
   | { type: 'proxy'; proxy: string }
   /** Asks the keychain to encrypt text (`data`), answered in base64, or to decrypt base64 (`data`), answered as text. */
@@ -111,7 +118,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain]
+  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain] [--take-over <pid>]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel --worker --data <dir> [--no-halt] [--disk-floor <bytes>] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
@@ -208,6 +215,7 @@ const { values } = parseArgs({
     'no-halt': { type: 'boolean', default: false },
     'disk-floor': { type: 'string' },
     keychain: { type: 'boolean', default: false },
+    'take-over': { type: 'string' },
   },
 })
 /** Settles once the message is on its way, so the kernel can exit right after without losing it. */
@@ -245,6 +253,7 @@ if (
   !values.data ||
   (!worker && (!values.projects || values['no-halt'])) ||
   (values['disk-floor'] !== undefined && !(Number(values['disk-floor']) >= 0)) ||
+  (values['take-over'] !== undefined && (worker || !(Number(values['take-over']) > 0))) ||
   !values['tls-cert'] !== !values['tls-key'] ||
   (values['vault-key'] !== undefined && !values['principal-header']) ||
   (values.project !== undefined && !values['principal-header']) ||
@@ -311,11 +320,19 @@ const mcpUrl = (served: Server) => new URL('mcp', served.url).href
 // Taken before the kernel reads anything of the data folder, which a second kernel or worker would share.
 let unlock: () => Promise<void>
 try {
-  unlock = worker ? await lockWorker(dataDir) : await lockDataFolder(dataDir)
+  const over = values['take-over'] === undefined ? undefined : Number(values['take-over'])
+  unlock = worker ? await lockWorker(dataDir) : await lockDataFolder(dataDir, people ? 'machine' : 'home', { over })
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
-  console.error(message)
-  await report({ type: 'failed', message })
+  if (error instanceof Held) {
+    const { sure, holder } = error
+    const { pid, elsewhere, host } = holder
+    console.error(`${message}（pid ${pid}）${sure ? '' : `。确认没有别的 PiCreation 在运行后，加上 --take-over ${pid} 再启动`}`)
+    await report({ type: 'failed', message, held: { pid, sure, ...(elsewhere ? { host } : {}) } })
+  } else {
+    console.error(message)
+    await report({ type: 'failed', message })
+  }
   process.exit(1)
 }
 
@@ -409,7 +426,8 @@ try {
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)
-  await report({ type: 'failed', message })
+  const remedy = error instanceof ProjectInUse ? error.remedy : undefined
+  await report({ type: 'failed', message, ...(remedy ? { remedy } : {}) })
   process.exit(1)
 }
 

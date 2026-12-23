@@ -1,8 +1,7 @@
-import type { ProjectDocument } from '@picreation/core'
-import { IMAGE } from '@picreation/kernel/shared/image'
 import { activeEpisode, filmId, readFilm, replaceEpisode } from '@picreation/kernel/shared/film'
+import { cardOfShot } from '@picreation/kernel/shared/shots'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
-import { useCallback, useMemo } from 'react'
+import { useCallback } from 'react'
 import { randomId } from '../bridge'
 import type { Point } from '../canvas/camera'
 import { useFilm } from '../film/project'
@@ -14,15 +13,6 @@ export type { StoryDraft, StoryShot }
 
 export function newShot(fields: Partial<Shot> = {}): StoryShot {
   return { ...emptyShot(''), ...fields, id: randomId(), imageIds: [] }
-}
-
-function links(doc: ProjectDocument): Map<string, string> {
-  const map = new Map<string, string>()
-  for (const node of Object.values(doc.nodes)) {
-    const id = node.params['shotId']
-    if (node.type === IMAGE && typeof id === 'string' && !map.has(id)) map.set(id, node.id)
-  }
-  return map
 }
 
 /** The script and shots of the episode open on this page, and the film they are of, edited through the film's one writer. */
@@ -48,14 +38,12 @@ export function useStory(store: Store) {
     if (documentId !== store.state.documentId) throw new Error('项目已切换')
     const { doc } = store.state
     const { story } = readFilm(doc.nodes).film.episodes.find((e) => e.id === id) ?? { story: plan }
-    const existing = links(doc)
     const shots = story.shots.flatMap((shot, i) =>
-      existing.has(shot.id) ? [] : [{ ...shot, number: shot.number.trim() || String(i + 1) }],
+      cardOfShot(doc, shot.id) ? [] : [{ ...shot, number: shot.number.trim() || String(i + 1) }],
     )
     if (!shots.length && story.shots.length) throw new Error('镜头已在画布上')
     return applyShots(store, { ...story, script: shots.length === story.shots.length ? story.script : '', shots }, at)
   }
-  const byShot = useMemo(() => links(doc), [doc])
   return {
     film,
     plan,
@@ -64,6 +52,6 @@ export function useStory(store: Store) {
     change,
     flush,
     apply,
-    linked: (shot: string) => byShot.get(shot),
+    linked: (shot: string) => cardOfShot(doc, shot),
   }
 }

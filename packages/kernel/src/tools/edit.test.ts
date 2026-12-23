@@ -15,7 +15,7 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { emptyEpisode, filmEdit, filmPlace, readFilm } from '../shared/film'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '../shared/film'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
 import { CARD_CHROME, cardRect, CONTROL_ROW, pictureFootprint } from '../shared/layout'
@@ -730,16 +730,16 @@ describe('edit tools', () => {
   /**
    * The agent's tools on 第 1 集, whose storyboard has shot `s1`, with no number, and shot `s3`, numbered 3, and what
    * canvas_view shows of it: selected, so that it is p1, picture `a`, for shot `shotId`, with LoRA `ink` and with picture `b`
-   * as its reference. With `later`, there is 第 2 集 too.
+   * as its reference. With `later`, there is 第 2 集 too; with `action`, shot `s3` says that and `a` has no prompt of its own.
    */
-  async function storyboarded(shotId = 's3', later = false) {
+  async function storyboarded(shotId = 's3', later = false, action = '') {
     const blank = { action: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
     const story = {
       title: '',
       script: '',
       shots: [
         { ...blank, id: 's1', number: '' },
-        { ...blank, id: 's3', number: '3' },
+        { ...blank, id: 's3', number: '3', action },
       ],
     }
     const { film } = readFilm({})
@@ -747,7 +747,8 @@ describe('edit tools', () => {
     const records = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }) => {
       return [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }] as const
     })
-    const recipe = { ...defaultRecipe({ ...settings, height: 576 }, catalog, '灯塔'), loras: [{ id: 'ink', strength: 1 }], seed: 7 }
+    const of = defaultRecipe({ ...settings, height: 576 }, catalog, action ? '' : '灯塔')
+    const recipe = { ...of, loras: [{ id: 'ink', strength: 1 }], seed: 7 }
     const card = { results: [], current: 0, size: 256, steps: [], outputs: {} }
     const { call, views } = await setup('accept', false, {
       nodes: {
@@ -826,6 +827,83 @@ describe('edit tools', () => {
     expect(seen).toContain(`p1 「镜头 3」 · ${shot} · m1`)
     expect(made.text).toContain(`p3 "镜头 3" for ${shot} (m1`)
     expect(read.text).toContain(`p3 「镜头 3」 · ${shot} · at`)
+  })
+
+  it('tells that a picture follows its shot’s words, until edit_recipes changes them and again once it empties the prompt', async () => {
+    const { call, seen } = await storyboarded('s3', false, '船靠岸')
+    expect(seen).toContain("prompt (its shot's words): 船靠岸")
+    expect((await call('inspect_item', { item: 'p1' })).text).toContain("Its prompt follows its shot's words in the storyboard")
+    const changed = await call('edit_recipes', { items: ['p1'], prompt: { append: '，夜里' } })
+    expect([picture('a')?.recipe?.prompt, changed.text]).toEqual([
+      '船靠岸，夜里',
+      expect.stringContaining("no longer follows its shot's words"),
+    ])
+    expect((await call('inspect_item', { item: 'p1' })).text).toContain('Its prompt is its own')
+    const emptied = await call('edit_recipes', { items: ['p1'], prompt: { set: '' } })
+    expect([picture('a')?.recipe?.prompt, emptied.text]).toEqual(['', expect.stringContaining("It follows its shot's words")])
+  })
+
+  it.each<[string, object, string]>([
+    ['a variant of its picture given no prompt', { variantOf: 'p1' }, ''],
+    ['a variant given the words the shot says', { variantOf: 'p1', prompt: '船靠岸' }, ''],
+    ['a video that starts on its picture', { ...clip, inputs: [{ from: 'p1', role: 'first' }] }, ''],
+    ['but not a variant given other words', { variantOf: 'p1', prompt: '夜航' }, '夜航'],
+  ])('what create_pictures makes for a shot follows its words: %s', async (_, given, prompt) => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const { text } = await call('create_pictures', { pictures: [given] })
+    expect(picture(pictureIds().at(-1)!)).toMatchObject({ shotId: 's3', recipe: { prompt } })
+    expect(text.includes('for shot 3, whose words it follows')).toBe(prompt === '')
+  })
+
+  it('has a variant of a card whose shot was taken out say what that said, until the shot is back', async () => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const { film } = readFilm(doc().nodes)
+    const without = { ...film.episodes[0]!, story: { ...film.episodes[0]!.story, shots: [] } }
+    const save = (from: Film, to: Film) =>
+      session.bus.execute({ command: 'film.save', args: { ...filmEdit(from, to, doc().nodes, 1) }, actor: 'user' })
+    save(film, { ...film, episodes: [without] })
+    await call('inspect_item', { item: 'p1' })
+    await call('create_pictures', { pictures: [{ variantOf: 'p1' }, { variantOf: 'p1', prompt: '夜航' }] })
+    const prompts = () => pictureIds().flatMap((id) => (picture(id)?.from === 'a' ? [picture(id)?.recipe?.prompt] : []))
+    expect(prompts()).toEqual(['船靠岸', '夜航'])
+    save(readFilm(doc().nodes).film, film)
+    expect(prompts()).toEqual(['', '夜航'])
+  })
+
+  it('has a shot show the video create_pictures makes of its picture, however often it is asked, and no length typed for it', async () => {
+    const { call } = await storyboarded('s3', false, '船靠岸')
+    const params = { results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }] }
+    session.bus.execute({ command: 'node.setParams', args: { id: 'a', params }, actor: 'system' })
+    await call('inspect_item', { item: 'p1' })
+    for (const item of ['p3', 'p4']) {
+      const { text } = await call('create_pictures', { pictures: [{ ...clip, inputs: [{ from: 'p1', role: 'first' }] }] })
+      expect(text).toContain(`Added ${item} "镜头 3" for shot 3, whose words it follows, which shows it from now on (clip, 1344×768, 3 s, `)
+      const [episode] = readFilm(doc().nodes).film.episodes
+      expect(episode!.shots).toEqual([{ id: 's3', references: [], card: pictureIds().at(-1) }])
+      expect(episode!.story.shots[1]).toMatchObject({ duration: '' })
+      expect(episode!.story.shots[1]).not.toHaveProperty('held')
+    }
+  })
+
+  it.each([
+    ['in the shape of the film', {}, { width: 1344, height: 768 }],
+    ['at the size asked for', { width: 720, height: 1280 }, { width: 720, height: 1280 }],
+  ])('create_pictures makes a shot’s video %s', async (_, size, made) => {
+    const { call } = await storyboarded()
+    await call('create_pictures', { pictures: [{ ...clip, ...size, inputs: [{ from: 'p1', role: 'first' }] }] })
+    expect(picture(pictureIds().at(-1)!)?.recipe).toMatchObject(made)
+  })
+
+  it.each([
+    ['one of no shot', {}],
+    ['a variant of an imported picture', { variantOf: 'p2' }],
+  ])('create_pictures asks for the prompt of %s and adds nothing', async (_, given) => {
+    const { call } = await storyboarded()
+    expect(await call('create_pictures', { pictures: [{ prompt: '灯塔' }, given] })).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('picture 2 needs a prompt'),
+    })
+    expect(pictureIds()).toHaveLength(2)
   })
 
   it('names no shot for a picture whose shot was deleted', async () => {
