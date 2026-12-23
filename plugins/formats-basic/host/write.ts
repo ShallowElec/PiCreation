@@ -208,12 +208,15 @@ const ALPHA_FLAG = 0x10
 
 /**
  * The WebP with the recipe as an XMP chunk at its end, where the format puts metadata. A simple WebP becomes an
- * extended one, which needs a VP8X chunk first that gives the canvas size and says XMP follows.
+ * extended one, which needs a VP8X chunk first that gives the canvas size and says XMP follows. Bytes after its end stay.
  */
 export function webpXmp(webp: Buffer, m: ExportMeta): Buffer {
   if (webp.toString('latin1', 0, 4) !== 'RIFF' || webp.toString('latin1', 8, 12) !== 'WEBP') throw new Error('这不是 WebP 图片')
+  // What follows the end the file states, such as a picture appended to it, is none of its chunks.
+  const end = 8 + webp.readUInt32LE(4)
+  if (end > webp.length) throw new Error('WebP 文件已损坏')
   const chunks: { type: string; data: Buffer }[] = []
-  for (let at = 12; at + 8 <= webp.length;) {
+  for (let at = 12; at + 8 <= end;) {
     const size = webp.readUInt32LE(at + 4)
     chunks.push({ type: webp.toString('latin1', at, at + 4), data: webp.subarray(at + 8, at + 8 + size) })
     at += 8 + size + (size & 1)
@@ -238,5 +241,5 @@ export function webpXmp(webp: Buffer, m: ExportMeta): Buffer {
   head.write('RIFF', 0, 'latin1')
   head.writeUInt32LE(4 + body.length, 4)
   head.write('WEBP', 8, 'latin1')
-  return Buffer.concat([head, body])
+  return Buffer.concat([head, body, webp.subarray(end)])
 }

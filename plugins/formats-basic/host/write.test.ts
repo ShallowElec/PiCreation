@@ -146,6 +146,15 @@ describe('writing the recipe into a picture', () => {
     expect(twice.includes(Buffer.from('旧灯塔'))).toBe(false)
   })
 
+  it('leaves what follows the end of a WebP where it was, such as a picture somebody appended', async () => {
+    const appended = Buffer.from('ffd8ffe01000000000112233445566778899aabbccddeeff', 'hex')
+    const webp = await picture().webp().toBuffer()
+    const written = webpXmp(Buffer.concat([webp, appended]), meta())
+    expect(written.subarray(-appended.length)).toEqual(appended)
+    expect(await sharp(written).raw().toBuffer()).toEqual(await sharp(webp).raw().toBuffer())
+    expect(written.readUInt32LE(4)).toBe(written.length - appended.length - 8)
+  })
+
   it.each([
     ['JPEG', (xmp: string) => picture().jpeg().withXmp(xmp).toBuffer(), jpegXmp],
     ['WebP', (xmp: string) => picture().webp().withXmp(xmp).toBuffer(), webpXmp],

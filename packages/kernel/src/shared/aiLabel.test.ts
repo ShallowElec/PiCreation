@@ -55,6 +55,14 @@ describe('labelledPicture', () => {
     expect(xmp?.toString()).toContain(LABEL)
   })
 
+  it('leaves what follows the end of a WebP where it was, such as a picture somebody appended', async () => {
+    const appended = Buffer.from('ffd8ffe01000000000112233445566778899aabbccddeeff', 'hex')
+    const bytes = await picture().webp().toBuffer()
+    const labelled = Buffer.from(await labelledPicture(Buffer.concat([bytes, appended]), LABEL))
+    expect(labelled.subarray(-appended.length)).toEqual(appended)
+    expect(await sharp(labelled).raw().toBuffer()).toEqual(await sharp(bytes).raw().toBuffer())
+  })
+
   it.each<[string, () => Promise<Buffer>]>([
     ['a JPEG whose XMP is full', async () => withXmp(await picture().flatten().jpeg().toBuffer(), packet('x'.repeat(65_100)))],
     ['a PNG cut short', async () => (await picture().png().toBuffer()).subarray(0, 20)],

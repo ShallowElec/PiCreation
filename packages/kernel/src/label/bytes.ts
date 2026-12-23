@@ -16,9 +16,9 @@ export interface Carrier {
   /** It says there, or a picture in its XMP, that a model made it or part of it (`saysGenerated`). */
   generated?: boolean
   /**
-   * Where its media is, as its own tables say: the start of the first and of the last chunk of each track. Throws why when
-   * the file is not understood to its last byte: its parts do not fill it, a chunk lies outside its media, or it holds
-   * something not known here, which may name places in the file.
+   * Where its media is, as its own tables say: the start of the first and of the last chunk of each track; of a picture
+   * all but what a label changes. Throws why when the file is not understood to its last byte: its parts do not fill it, a
+   * chunk lies outside its media, or it holds something not known here, which may name places in the file.
    */
   media(): Span[]
   /** The file with `label` in it and everything else as it is; throws why when it cannot take one. */

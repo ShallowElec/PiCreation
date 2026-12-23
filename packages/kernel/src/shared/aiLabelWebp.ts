@@ -25,14 +25,16 @@ function extendedHeader(type: string, data: Uint8Array): Uint8Array {
 
 export function webp(bytes: Uint8Array, label: string): Uint8Array {
   const view = viewOf(bytes)
-  const chunks: { type: string; data: Uint8Array }[] = []
-  for (let at = 12; at < bytes.length;) {
-    const size = view.getUint32(at + 4, true)
-    const data = bytes.subarray(at + 8, at + 8 + size)
-    // Written anew at the length it has, a chunk that was cut off would pass for a whole one.
-    if (data.length < size) throw new Error('a damaged WebP')
-    chunks.push({ type: latin1.decode(bytes.subarray(at, at + 4)), data })
-    at += 8 + size + (size % 2)
+  // What follows the end the file states, such as a picture appended to it, is none of its chunks.
+  const end = 8 + view.getUint32(4, true)
+  const chunks: { type: string; data: Uint8Array; whole: Uint8Array }[] = []
+  for (let at = 12; at < end;) {
+    const next = at + 8 + view.getUint32(at + 4, true)
+    if (next > end || end > bytes.length) throw new Error('a damaged WebP')
+    const [type, whole] = [latin1.decode(bytes.subarray(at, at + 4)), bytes.subarray(at, next)]
+    // Some leave out the byte that pads a last chunk of an odd length, which another one now follows.
+    chunks.push({ type, data: whole.subarray(8), whole: joined(whole, new Uint8Array(whole.length % 2)) })
+    at = next + ((next - at) % 2)
   }
   const [first] = chunks
   if (!first) throw new Error('a damaged WebP')
@@ -42,8 +44,8 @@ export function webp(bytes: Uint8Array, label: string): Uint8Array {
   const body = joined(
     encoder.encode('WEBP'),
     riff('VP8X', header),
-    ...chunks.filter(({ type }) => type !== 'VP8X' && type !== 'XMP ').map(({ type, data }) => riff(type, data)),
+    ...chunks.filter(({ type }) => type !== 'VP8X' && type !== 'XMP ').map(({ whole }) => whole),
     riff('XMP ', packetWith(label, chunks.find(({ type }) => type === 'XMP ')?.data)),
   )
-  return riff('RIFF', body)
+  return joined(riff('RIFF', body), bytes.subarray(end))
 }

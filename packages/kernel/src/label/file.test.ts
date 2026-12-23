@@ -2,9 +2,16 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { aiLabel } from '../shared/aiLabel'
+import sharp from 'sharp'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as AiLabel from '../shared/aiLabel'
+import { aiLabel, labelledPicture } from '../shared/aiLabel'
 import { fileSays, labelFile } from './file'
+
+vi.mock('../shared/aiLabel', async (original) => {
+  const real = await original<typeof AiLabel>()
+  return { ...real, labelledPicture: vi.fn(real.labelledPicture) }
+})
 
 const LABEL = aiLabel('PiCreation', '0123456789abcdef0123456789abcdef')
 const SAMPLES = 'what plays'
@@ -175,6 +182,23 @@ describe('labelFile', () => {
   ])('refuses %s, and leaves no copy', async (_, bytes) => {
     const copy = join(dir, 'copy')
     await expect(labelFile(await fileOf(bytes), copy, LABEL)).rejects.toThrow()
+    expect(existsSync(copy)).toBe(false)
+  })
+
+  it.each(['png', 'jpeg', 'webp'] as const)('refuses a %s of which anything but its label would change', async (format) => {
+    const picture = sharp({ create: { width: 9, height: 7, channels: 3, background: '#38c' } })
+    const made = await fileOf(await picture[format]().toBuffer())
+    const copy = join(dir, 'copy')
+    await labelFile(made, copy, LABEL)
+    expect(await fileSays(copy)).toEqual({ label: LABEL })
+    const { labelledPicture: real } = await vi.importActual<typeof AiLabel>('../shared/aiLabel')
+    vi.mocked(labelledPicture).mockImplementationOnce(async (bytes, label) => {
+      const written = Buffer.from(await real(bytes, label))
+      const at = written.indexOf(Buffer.from(bytes).subarray(-24, -16))
+      written[at]! ^= 1
+      return written
+    })
+    await expect(labelFile(made, copy, LABEL)).rejects.toThrow('its media would be lost')
     expect(existsSync(copy)).toBe(false)
   })
 })

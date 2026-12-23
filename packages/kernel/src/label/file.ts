@@ -1,15 +1,15 @@
 /**
  * The AI label of a file on disk: which one it carries, and a copy of it with one. No picture, video or sound is decoded
- * or encoded again: the label goes in between the file's own bytes, by the format's reader here or, for a picture, in
- * `shared/aiLabel.ts`. FFmpeg is not needed, so a file is labelled as it is stored, whether or not it is installed.
+ * or encoded again: the label goes in between the file's own bytes, by the format's reader beside this one. FFmpeg is not
+ * needed, so a file is labelled as it is stored, whether or not it is installed.
  */
 import { createReadStream, createWriteStream } from 'node:fs'
 import { open, rm, type FileHandle } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
-import { labelledPicture, pictureLabel } from '../shared/aiLabel'
-import { read, saysGenerated, type Carrier, type Piece } from './bytes'
+import { read, type Carrier, type Piece } from './bytes'
 import { mp3 } from './mp3'
 import { mp4 } from './mp4'
+import { picture } from './picture'
 import { wav } from './wav'
 import { webm } from './webm'
 
@@ -33,18 +33,6 @@ async function carrierOf(file: FileHandle): Promise<Carrier> {
     }
     return { media: refuse, write: refuse }
   })
-}
-
-async function picture(file: FileHandle, size: number): Promise<Carrier> {
-  const bytes = await read(file, 0, size)
-  const label = await pictureLabel(bytes)
-  return {
-    ...(label === undefined ? {} : { label }),
-    generated: saysGenerated(bytes),
-    // A picture names no place in its file, so nothing in it can lead astray.
-    media: () => [],
-    write: async (value) => [await labelledPicture(bytes, value)],
-  }
 }
 
 /** What `work` makes of the file at `path` and of what that tells. */
