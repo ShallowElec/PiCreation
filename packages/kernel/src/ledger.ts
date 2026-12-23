@@ -43,7 +43,7 @@ export interface LedgerEntry {
   request?: string
 }
 
-const entrySchema = originSchema.extend({
+export const ledgerEntrySchema = originSchema.extend({
   at: z.number(),
   kind: z.enum(['llm', 'tool', 'run']),
   title: z.string(),
@@ -88,7 +88,7 @@ export class Ledger {
     const entries: LedgerEntry[] = []
     for (const [index, line] of whole.split('\n').entries()) {
       if (!line) continue
-      const entry = entrySchema.safeParse(json(line))
+      const entry = ledgerEntrySchema.safeParse(json(line))
       if (entry.success) entries.push(entry.data)
       else warn(`skipped line ${index + 1} of ${file}, which is not a ledger entry`)
     }

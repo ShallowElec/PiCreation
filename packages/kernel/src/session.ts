@@ -79,8 +79,8 @@ import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget } from './undo'
-import { lacks, type Finished, type KeptRun, type KeptRuns, type PaidRequest, type StepFrom } from './keptRuns'
-import type { Ledger } from './ledger'
+import { lacks, type Due, type Finished, type KeptRun, type KeptRuns, type PaidRequest, type StepFrom } from './keptRuns'
+import type { Ledger, LedgerEntry } from './ledger'
 import { unpaid, type Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import { PaidRequests, requestKey, unsure, type About, type Followed, type Paying } from './paid'
@@ -628,13 +628,21 @@ export class Session {
   }
 
   /**
-   * Puts what the platforms have made in the ledger once more: the list of requests may say that it was paid for where
-   * the ledger does not, as the app ended while only the project's disk was full. Once the project is the one open, as
-   * the pages are told of what is spent.
+   * Puts what the platforms have made in the ledger once more: what is kept beside the project may say that it was paid
+   * for where the ledger does not, as the app ended while only the project's disk was full. Once the project is the one
+   * open, as the pages are told of what is spent.
    */
   chargeAgain(): void {
+    const due = this.#kept.due()
+    for (const entry of due) this.#book(entry)
     for (const { id, origin, title, node, cost, charged } of this.#paid.all())
-      if (charged && cost) this.#charge(origin, title, node, [cost], true, id)
+      if (charged && cost && !due.some((d) => d.request === id)) this.#charge(origin, title, node, [cost], true, id)
+  }
+
+  /** Puts `entry` in the ledger, and keeps it beside the project until the ledger has it on disk. */
+  #book(entry: Due): void {
+    this.#kept.owe(entry)
+    this.ledger.add(entry).then(() => this.#kept.booked(entry.request), this.#keepError)
   }
 
   /** A step's `settings`, each model a model field names by an id it had before named by its id now (`current`); `settings` itself when none is. */
@@ -2063,26 +2071,25 @@ export class Session {
     if (node !== undefined && !beside) this.#charged.set(node, [...(this.#charged.get(node) ?? []), ...cost])
     const name = node === undefined ? undefined : readImage(this.bus.document.nodes[node])?.name
     const title = name ? `${verb}「${name}」` : verb
-    this.ledger
-      .add({
-        at: Date.now(),
-        ...(origin ?? { actor: 'user' }),
-        kind: 'run',
-        title,
-        ...(node === undefined ? {} : { targets: [node] }),
-        cost: sumCosts(cost),
-        estimated: false,
-        ...(request === undefined ? {} : { request }),
-      })
-      .catch(this.#keepError)
+    const entry: LedgerEntry = {
+      at: Date.now(),
+      ...(origin ?? { actor: 'user' }),
+      kind: 'run',
+      title,
+      ...(node === undefined ? {} : { targets: [node] }),
+      cost: sumCosts(cost),
+      estimated: false,
+    }
+    if (request === undefined) this.ledger.add(entry).catch(this.#keepError)
+    else this.#book({ ...entry, request })
   }
 
   /**
    * Writes down once what a single-user project's pictures recorded before the person's runs were put in the ledger, so
    * its budget does not start again. Those ledgers had runs of other actors only, which the pictures record as well, so
-   * only the rest is new. The entry is written even when nothing is left, so the project is not carried over twice, as
-   * when a priced picture is pasted later. A project with nothing to carry gets it with its first priced picture
-   * (`#uncarried`), so an empty one keeps no ledger.
+   * only the rest is new, less what `chargeAgain` is about to put in. The entry is written even when nothing is left, so
+   * the project is not carried over twice, as when a priced picture is pasted later. A project with nothing to carry gets
+   * it with its first priced picture (`#uncarried`), so an empty one keeps no ledger.
    */
   #carryOver(): void {
     const runs = this.ledger.runs()
@@ -2092,10 +2099,11 @@ export class Session {
       this.#uncarried = true
       return
     }
+    const due = this.#kept.due().filter((d) => !runs.some((e) => e.request === d.request))
     this.#carried(
       unpaid(
         recorded,
-        runs.flatMap((e) => e.cost),
+        [...runs, ...due].flatMap((e) => e.cost),
       ).filter((c) => c.amount > 0),
     )
   }

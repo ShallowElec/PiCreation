@@ -213,6 +213,29 @@ describe('opening another project while the changes to the open one cannot be sa
     expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
   })
 
+  it('removes the copy of a project that is imported when the changes made meanwhile cannot be saved', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    const { open } = Project
+    vi.spyOn(Project, 'open').mockImplementationOnce(async (...asked) => {
+      await blocked()
+      await write()
+      return open.apply(Project, asked)
+    })
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow(CHECK)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+  })
+
+  it('keeps a project that is imported when it is open and only the list of recent ones cannot be written', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    vi.spyOn(Projects.prototype, 'opened').mockRejectedValueOnce(new Error('EACCES'))
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow('EACCES')
+    const { dir: imported } = (await kernel.session()).project
+    expect({ other: imported === other, files: await readdir(imported) }).toMatchObject({
+      other: false,
+      files: expect.arrayContaining(['project.json']) as unknown,
+    })
+  })
+
   it('saves them and opens it as the person has it tried again once there is room', async () => {
     await blocked()
     await write()

@@ -3,8 +3,8 @@
  * not part of the project. The runs that make something, so that a restart picks them up: each with its job as it was
  * queued, the results of the requests already finished (stored in the project), the request it is on, and whether it
  * started. What those that are over made, until the project's own file has it (`Finished`). The requests that cost money
- * (`PaidRequest`), which outlive their runs. And the project's failed runs (`RunQueue.failures`), so a picture whose run
- * failed still says why after a restart.
+ * (`PaidRequest`), which outlive their runs, and what they cost until the project's ledger has it (`Due`), which outlives
+ * them. And the project's failed runs (`RunQueue.failures`), so a picture whose run failed still says why after a restart.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile, rename } from 'node:fs/promises'
@@ -13,6 +13,7 @@ import { z } from 'zod'
 import type { ProjectDocument } from '@picreation/core'
 import type { GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import type { Job } from './backend'
+import { ledgerEntrySchema } from './ledger'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, readImage, recipeSchema, resultSchema, type Result } from './shared/image'
@@ -139,6 +140,10 @@ export interface PaidRequest extends Omit<z.infer<typeof paidSchema>, 'of'> {
   of?: { kind: 'generate'; job: Job; index: number } | { kind: 'step'; step: string; key: string; from: StepFrom }
 }
 
+/** The ledger's entry of what paid request `request` cost, which a full disk or a crash can keep from the ledger. */
+const dueSchema = ledgerEntrySchema.required({ request: true })
+export type Due = z.infer<typeof dueSchema>
+
 const failedSchema = z.object({
   node: z.string(),
   kind: z.enum(['generate', 'steps']),
@@ -170,6 +175,7 @@ const entrySchema = z.union([
   z.object({ finished: finishedSchema }),
   z.object({ failed: failedSchema }),
   z.object({ paid: paidSchema }),
+  z.object({ due: dueSchema }),
   z.object({ cancellation: cancellationSchema }),
 ])
 
@@ -212,6 +218,8 @@ export class KeptRuns {
   readonly #paid = new Map<string, PaidRequest>()
   /** The paid requests the app was stopped on before it knew whether they arrived. */
   readonly #cut = new Set<string>()
+  /** By request. */
+  readonly #due = new Map<string, Due>()
   #saving: Promise<void> = Promise.resolve()
   #unsaved = false
 
@@ -262,6 +270,7 @@ export class KeptRuns {
       if (!read.success) damaged(read.error)
       else if ('finished' in read.data) kept.#finished.add(read.data.finished)
       else if ('failed' in read.data) kept.#failures.push(read.data.failed)
+      else if ('due' in read.data) kept.owe(read.data.due)
       else if ('paid' in read.data) {
         const { paid } = read.data
         kept.#paid.set(paid.id, cutOff(paid))
@@ -331,6 +340,21 @@ export class KeptRuns {
     return known.length ? this.#save() : this.#saving
   }
 
+  /** What is not known to be in the ledger. */
+  due(): Due[] {
+    return [...this.#due.values()]
+  }
+
+  /** Keeps `entry` until it is `booked`, from the next write on: until then its paid request is kept as charged. */
+  owe(entry: Due): void {
+    this.#due.set(entry.request, entry)
+  }
+
+  /** The ledger has what `request` cost. The next write leaves it out; the ledger takes no second entry of it meanwhile. */
+  booked(request: string): void {
+    this.#due.delete(request)
+  }
+
   /** The failed runs, as `fail` was last given them. */
   failures(): FailedRun[] {
     return this.#failures
@@ -378,6 +402,7 @@ export class KeptRuns {
       ...this.finished().map((finished) => ({ finished })),
       ...this.#failures.map((failed) => ({ failed })),
       ...this.paid().map((paid) => ({ paid })),
+      ...this.due().map((due) => ({ due })),
     ])
     const saved = this.#saving.then(() => writeAtomic(this.#file, data))
     this.#saving = saved.then(

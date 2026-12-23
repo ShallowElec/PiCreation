@@ -629,6 +629,49 @@ it('what a picture cost is in the ledger again after the app quit while the disk
   await arrived('picture', id)
 }, 60_000)
 
+it.each([
+  ['nor its project’s file', true],
+  ['alone, which has the picture in the project’s file', false],
+])(
+  'what a picture cost is put down once when the ledger could not be written before the app quit, %s',
+  async (_, both) => {
+    const id = await ordered('picture')
+    await kernel.saved()
+    const { dir: at } = (await kernel.session()).project
+    const file = join(at, 'project.json')
+    await writeFile(join(at, 'agent'), '')
+    if (both) {
+      await rename(file, `${file}-away`)
+      await mkdir(join(file, 'in-the-way'), { recursive: true })
+    }
+    platform.says = 'completed'
+    await soon(async () => expect({ made: (await card(id)).results.length, open: await open() }).toEqual({ made: 1, open: [] }))
+    await kernel.close()
+    await rm(join(at, 'agent'))
+    if (both) {
+      await rm(file, { recursive: true })
+      await rename(`${file}-away`, file)
+    }
+    await start()
+    await arrived('picture', id)
+  },
+  60_000,
+)
+
+it('what the first of two pictures cost is put down when the ledger could not be written before the app quit on the second', async () => {
+  Object.assign(platform, { says: 'completed', stuck: 2 })
+  const id = await add('picture', 2)
+  const ledger = join((await kernel.session()).project.dir, 'agent')
+  await writeFile(ledger, '')
+  await kernel.run([id])
+  await soon(async () => expect(platform.orders).toBe(2))
+  await kernel.close()
+  await rm(ledger)
+  platform.stuck = 0
+  await start()
+  await arrived('picture', id, 2)
+}, 60_000)
+
 it('a picture that came as an address, with no job, arrives though the project is closed before its file is there', async () => {
   const { id, answer } = await asked('Q')
   const { project } = await kernel.session()
