@@ -230,7 +230,8 @@ it('goes on with the queue while one journal cannot be written, and tells how th
   await vi.advanceTimersByTimeAsync(5_000)
   await vi.waitFor(async () => expect(await readFile(join(dir, 'jobs', `${id}.jsonl`), 'utf8')).toContain('acked'))
   const types = async (of: WorkerJobs) => (await events(of, id)).map((event) => event.type)
-  expect(await types(jobs)).toEqual(['queued', 'running', 'done', 'acked'])
+  // Told only once its line is written, a moment after the file has it.
+  await vi.waitFor(async () => expect(await types(jobs)).toEqual(['queued', 'running', 'done', 'acked']))
   expect(await types(await restart(jobs))).toEqual(['queued', 'running', 'done', 'acked'])
 })
 
