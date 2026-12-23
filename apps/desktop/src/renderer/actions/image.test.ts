@@ -229,6 +229,25 @@ it.each<[string, (store: Store) => Promise<unknown>, (true | undefined)[]]>([
   expect(made.filter(({ type }) => type === IMAGE).map(({ params }) => params.lastWords)).toEqual(follows)
 })
 
+it.each<[string, (store: Store) => Promise<unknown>, string[][]]>([
+  ['a variant', (store) => createVariant(store, 'p'), []],
+  // The picture itself ran before.
+  ['a picture on another model', (store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }]), [['p']]],
+  // Asked whether the budget has room for it before.
+  ['a grid’s cell', (store) => createSweep(store, 'p', [{ row: 0, col: 0, name: '灯塔', recipe: lighthouse }], '提示词', () => true), [[]]],
+])('%s that the kernel makes only as a lost connection is back does not run', async (_, make, ran) => {
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const store = addedTo()
+  vi.spyOn(api, 'execute').mockImplementation(async () => {
+    store.set({ online: false })
+    store.set({ online: true })
+    return { ok: true, result: { ids: ['v', 'w'] }, rev: 1 }
+  })
+  vi.mocked(toast).mockClear()
+  await make(store)
+  expect([run.mock.calls.map(([ids]) => ids), vi.mocked(toast).mock.calls]).toEqual([ran, [['连接中断，未生成']]])
+})
+
 it('a sweep of a picture a text adds to keeps its own prompt and the text on the cells whose prompt it did not change', async () => {
   vi.spyOn(api, 'run').mockResolvedValue({})
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })

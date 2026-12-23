@@ -13,7 +13,7 @@ import { Store } from '../store'
 import { toast } from '../toast'
 import { reopen } from '../unsaved'
 import { setRecipe, setStep, undo } from './commands'
-import { run, runSteps } from './image'
+import { applyFix, continueRuns, createSweep, createVariant, run, runAnew, runSteps, runWithModels } from './image'
 import { setText } from './text'
 
 vi.hoisted(() => {
@@ -226,6 +226,28 @@ it.each<[string, (page: ReturnType<typeof open>) => unknown, number, string[]]>(
   await release()
   await running
   expect([page.kept().prompt, ran.mock.calls.length, told()]).toEqual(['灯塔灭了', runs, says])
+})
+
+it.each<[string, (store: Store) => Promise<unknown>, string]>([
+  ['生成', (store) => run(store, ['p']), '未连接，未生成'],
+  ['重新生成', (store) => runAnew(store, 'p'), '未连接，未生成'],
+  ['继续', (store) => continueRuns(store, ['p']), '未连接，未生成'],
+  ['a fix', (store) => applyFix(store, 'p', 0), '未连接，未生成'],
+  ['a variant', (store) => createVariant(store, 'p'), '未连接，未生成'],
+  ['对比', (store) => runWithModels(store, 'p', [{ model: 'm2', tier: 'high' }]), '未连接，未生成'],
+  ['参数网格', (store) => createSweep(store, 'p', [], '网格', () => true), '未连接，未生成'],
+  ['运行', (store) => runSteps(store, 'p'), '未连接，未运行'],
+])('starts nothing at %s pressed without a connection, nor once others’ dearer settings come with it', async (_, press, says) => {
+  const page = open()
+  const ran = (['run', 'continueRuns', 'applyFix', 'runSteps'] as const).map((call) =>
+    vi.spyOn(api, call).mockResolvedValue(undefined as never),
+  )
+  page.disconnect()
+  page.theirs({ model: 'dear', count: 4 })
+  await press(page.store)
+  page.connect()
+  await page.pass(5000)
+  expect([ran.flatMap((call) => call.mock.calls), page.saves.mock.calls, told()]).toEqual([[], [], [says]])
 })
 
 it('hands over the words not saved yet of a card someone else deletes', async () => {

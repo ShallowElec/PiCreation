@@ -420,6 +420,20 @@ it.each([
   expect({ runs: page.run.mock.calls, said: page.said.mock.calls.map(([text]) => text) }).toEqual({ runs, said })
 })
 
+it('Enter in the edit view does not run a step someone else set anew while it was checked', async () => {
+  const page = cropping({})
+  const checked = Promise.withResolvers<StepCheck[]>()
+  vi.spyOn(api, 'checkSteps').mockReturnValue(checked.promise)
+  const running = applyStep(page.store, 'p', 'c')
+  await vi.waitFor(() => expect(api.checkSteps).toHaveBeenCalled())
+  const p = page.store.state.doc.nodes['p']!
+  const steps = (p.params as ImageParams).steps.map((s) => ({ ...s, settings: { n: 4 } }))
+  page.store.set({ rev: 1, doc: { nodes: { p: { ...p, params: { ...p.params, steps } } }, edges: {} } })
+  checked.resolve([{ id: 'c', costs: [] }])
+  await running
+  expect([page.run.mock.calls, page.said.mock.calls]).toEqual([[], [['参数刚有变化，未运行']]])
+})
+
 it('Enter in the edit view does not run a step for a device that may edit but not run', async () => {
   const page = cropping({})
   page.store.set({ principal: { ...page.store.state.principal, scopes: ['view', 'edit'] } })

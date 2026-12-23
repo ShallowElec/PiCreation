@@ -86,7 +86,7 @@ export interface NotMade extends act.Refusal {
 }
 
 /** The new pictures the kernel did not make, by why: which goes with what was asked, as a draft changed is another. */
-const refusals = new WeakMap<act.Draft, act.Refusal & { start: boolean; others: act.ModelPick[] }>()
+const refusals = new WeakMap<act.Draft, act.Refusal & { start: boolean; others: act.ModelPick[]; isCut(): boolean }>()
 
 /** The new picture a canvas is to go on with: the one written last of those the kernel is not asked for. */
 const unmade = ({ drafts }: Store['state']): act.Draft | null => drafts.findLast((d) => !asking.has(d)) ?? null
@@ -474,10 +474,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   )
   /**
    * Asks the kernel for draft `draft`, after those it is asked for already, and goes on with its picture: run, with
-   * `others` too, or left as one not run.
+   * `others` too, or left as one not run. `isCut` tells whether the connection was lost since the person asked for it.
    */
   const ask = useCallback(
-    async (draft: act.Draft, start: boolean, others: act.ModelPick[]) => {
+    async (draft: act.Draft, start: boolean, others: act.ModelPick[], isCut = act.watchConnection(store)) => {
       // Not the canvas's draft but one kept in the list, whose picture had been made after all.
       const listed = store.state.drafts.includes(draft)
       const d = draft.ask ? draft : { ...draft, ask: randomId() }
@@ -492,7 +492,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const create = async () => {
         const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, {
           whole: start,
-          refused: (why) => refusals.set(d, { ...why, start, others }),
+          refused: (why) => refusals.set(d, { ...why, start, others, isCut }),
         })
         if (!id) return null
         // Its answer may be that of the first time, or another person be signed in once the page has caught up, as after
@@ -500,11 +500,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         if (draft.ask || several) await store.caughtUp()
         if (draft.ask && !store.state.doc.nodes[id] && !undone(id)) {
           left = { ...d, ask: randomId() }
-          refusals.set(left, { said: '图片已被删除，请重试', start, others })
+          refusals.set(left, { said: '图片已被删除，请重试', start, others, isCut })
           return null
         }
         // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
-        if (start && !several && theirs() && !undone(id)) void act.runDraft(store, id, d)
+        if (start && !several && theirs() && !undone(id) && !isCut()) void act.runDraft(store, id, d)
         return id
       }
       refusals.delete(d)
@@ -553,8 +553,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (why && waiting && (store.state.drafts.includes(left) || covered())) act.tell(why)
       if (!id || !waiting || undone(id)) return
       if (firstPicture) store.set({ inspectorFolded: true })
-      if (several) await withModels(id, others, mark)
-      else selectUnmoved(mark, [id])
+      if (several && !isCut()) return withModels(id, others, mark)
+      if (several) setPicks((p) => ({ ...p, [id]: others }))
+      selectUnmoved(mark, [id])
     },
     [store, setDraft, withModels, selectUnmoved, firstPicture],
   )
@@ -603,6 +604,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       }
       // Each copy for another model picked in 对比 gets the draft's recipe, its words included, and its lines.
       if (start && wantsWords(store, DRAFT, d.recipe, others, words)) return
+      // It stays as it is written: made now, it would only be a picture not run.
+      if (start && !store.state.online) {
+        toast('未连接，未生成')
+        return
+      }
       await ask(d, start, others)
     },
     [store, setDraft, dropStart, ask, pulse],
@@ -630,7 +636,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const retyped = heard && heard === here && (typed() ?? act.draftPrompt(doc, heard)) !== act.draftPrompt(doc, heard)
       if (heard && !retyped) {
         const why = refusals.get(heard)
-        void ask(heard, why?.start ?? false, why?.others ?? [])
+        void ask(heard, why?.start ?? false, why?.others ?? [], why?.isCut)
       } else if (here && act.picturesAt(doc, here).length) {
         // Written otherwise since, it is another picture, beside that one.
         changeDraft((d) => ({ ...d, at: clearSpot(d.at, draftSize(d.recipe), act.allRects(store)) }))

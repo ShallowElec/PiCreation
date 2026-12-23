@@ -196,6 +196,27 @@ it.each([
   expect(await waited).toBe(after)
 })
 
+it.each<[string, (page: typeof api) => Promise<unknown>, string]>([
+  ['生成', (api) => api.run(['p']), '未连接，未生成'],
+  ['重试 with a fix', (api) => api.applyFix('p', 0), '未连接，未生成'],
+  ['继续', (api) => api.continueRuns(['p']), '未连接，未生成'],
+  ['a run on Colab', (api) => api.colabGenerate('preview'), '未连接，未生成'],
+  ['运行', (api) => api.runSteps('p'), '未连接，未运行'],
+  ['a plugin’s command', (api) => api.runPluginCommand('a.b'), '未连接，未运行'],
+  ['words to the agent', (api) => api.agentPrompt('画灯塔'), '未连接，未发送'],
+  ['a yes to a price', (api) => api.answerAsk('ask', { action: 'accept', values: {} }), '未连接，未发送'],
+  ['a click on an object', (api) => api.selectObject('a.png', []), '未连接，未选择'],
+])('refuses %s asked for while the kernel is gone, and does not send it once that is back', async (_, spend, message) => {
+  const { bridge, opened, asked, up } = await dropped(503, STARTING)
+  const before = asked.length
+  await expect(spend(bridge.api)).rejects.toMatchObject({ code: 'unavailable', message })
+  await vi.advanceTimersByTimeAsync(4000)
+  up()
+  opened.at(-1)?.['open']?.()
+  await vi.advanceTimersByTimeAsync(20_000)
+  expect(asked.slice(before).filter((call) => call.startsWith('rpc/'))).toEqual([])
+})
+
 it.each([
   ['is sent anew once the kernel is back', false, 2],
   ['is not sent again once a newer one took its place', true, 1],

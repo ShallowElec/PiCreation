@@ -99,11 +99,28 @@ async function send(name: string, body: string): Promise<unknown> {
 const waiting = new Map<string, { body: string; answer: Promise<unknown> }>()
 /** The calls that take another back: each is a step of its own, and what is asked again after one is no repetition. */
 const TAKES_BACK = new Set(['undo', 'redo', 'undoCancelSoonDownload'])
+/**
+ * The calls that can spend, by what the person asks for with them. None waits for the kernel: it would go ahead with what
+ * others set meanwhile, which nobody here has seen.
+ */
+const SPENDS = new Map([
+  ['run', '生成'],
+  ['applyFix', '生成'],
+  ['continueRuns', '生成'],
+  ['colabGenerate', '生成'],
+  ['runSteps', '运行'],
+  ['runPluginCommand', '运行'],
+  ['agentPrompt', '发送'],
+  ['answerAsk', '发送'],
+  ['selectObject', '选择'],
+])
 
 const call =
   (name: string) =>
   async (...args: unknown[]): Promise<unknown> => {
     refuseStill()
+    const then = SPENDS.get(name)
+    if (then && (gone || state === 'offline')) throw new KernelError('unavailable', `未连接，未${then}`)
     // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
     while (args.length && args.at(-1) === undefined) args.pop()
     const body = JSON.stringify(args)

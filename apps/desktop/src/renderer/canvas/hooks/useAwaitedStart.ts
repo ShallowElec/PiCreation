@@ -13,7 +13,8 @@ import { stopOf } from '../CardControls'
  */
 export function useAwaitedStart(store: Store, run: (id: string) => void): void {
   const waiting = useStore(store, (s) => s.awaitingStart?.picture || null)
-  const ready = useStore(store, (s) => runnableModels(s.backend).length > 0)
+  // Not as a lost connection comes back, before it is: the start would be spent on a run that is refused.
+  const ready = useStore(store, (s) => s.online && runnableModels(s.backend).length > 0)
   useEffect(() => {
     if (!waiting || !ready) return
     store.set({ awaitingStart: null })

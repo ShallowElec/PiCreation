@@ -794,14 +794,20 @@ function runBefore(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: 
  */
 export async function applyStep(store: Store, id: string, step: string): Promise<void> {
   if (!holds(store.state, 'run')) return
-  if (!(await act.ready(store, [id], '运行'))) return
-  await store.settled()
+  const may = async () => {
+    await store.settled()
+    const now = await checkedRun(store, id, step)
+    if (now?.blocked) toast(now.blocked.tip)
+    return !!now && !now.blocked
+  }
+  await act.runSteps(store, id, step, { may })
+}
+
+/** The run of picture `id`'s steps up to step `step` (`runTo`), as the steps are checked now. */
+async function checkedRun(store: Store, id: string, step: string) {
   const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
   const p = readImage(store.state.doc.nodes[id])
-  const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
-  if (!now) return
-  if (now.blocked) toast(now.blocked.tip)
-  else await act.runSteps(store, id, step)
+  return p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
 }
 
 /** The most pixels a step that makes a picture larger than it reads may make and still run by itself (`instant`). */
@@ -1278,14 +1284,12 @@ function StepCard({
  * lacked.
  */
 async function runUpTo(store: Store, id: string, step: string, blocked: boolean): Promise<void> {
-  if (!holds(store.state, 'run') || !(await act.ready(store, [id], '运行'))) return
-  if (blocked) {
-    const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
-    const p = readImage(store.state.doc.nodes[id])
-    const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
-    if (!now || now.blocked !== undefined) return
+  if (!holds(store.state, 'run')) return
+  const may = async () => {
+    const now = await checkedRun(store, id, step)
+    return !!now && now.blocked === undefined
   }
-  await act.runSteps(store, id, step)
+  await act.runSteps(store, id, step, { may: blocked ? may : undefined })
 }
 
 /** The chosen step's settings, above the timeline, with what it would make, who runs it and what that costs. */

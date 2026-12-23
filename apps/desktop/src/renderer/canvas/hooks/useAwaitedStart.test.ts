@@ -59,6 +59,17 @@ it.each<[string, string, string[][]]>([
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(ran)
 })
 
+it('a start that something can run while the connection is lost is kept until that is back', async () => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  const { store, page } = waiting({ ...defaultRecipe(start, backend(false), '雾中灯塔'), model: 'sketch' })
+  await page.settle(() => store.set({ online: false }))
+  await page.settle(() => store.set({ backend: backend(true) }))
+  const meanwhile = run.mock.calls.length
+  await page.settle(() => store.set({ online: true }))
+  expect([meanwhile, run.mock.calls.map(([ids]) => ids)]).toEqual([0, [['a']]])
+})
+
 it.each<[string, string, Partial<StoryShot>, number, number]>([
   ['covers the shot on the model it is given', 'gone', { duration: '6s', held: true }, 6, 8],
   ['is no longer than that takes, whatever its old model made', 'clip', { duration: '6s' }, 10, 8],

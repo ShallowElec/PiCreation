@@ -460,6 +460,8 @@ export class Store {
   readonly #listeners = new Set<() => void>()
   /** Updates that arrive while the session is asked for again, applied once it is in. */
   #held: Update[] | null = null
+  /** How often the page lost its connection: others may have changed anything since, which it hears of only once back. */
+  cuts = 0
 
   constructor(session: Session, updates: UpdateState) {
     this.#state = {
@@ -541,6 +543,7 @@ export class Store {
   }
 
   set(patch: Partial<State>): void {
+    if (this.#state.online && patch.online === false) this.cuts += 1
     this.#state = { ...this.#state, ...patch }
     // A turn's contour lasts as long as some turn runs: the broadcasts do not say which turn wrote.
     if (patch.agent && patch.agent.running.length === 0) this.#state.agentTouched = NONE

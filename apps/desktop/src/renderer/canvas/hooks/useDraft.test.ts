@@ -855,6 +855,32 @@ it.each<[string, boolean]>([
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(start ? [['a']] : [])
 })
 
+it('生成 pressed without a connection leaves a new picture as it is written, to be asked for once that is back', async () => {
+  const { store, seen, page } = writing()
+  vi.mocked(toast).mockClear()
+  await page.settle(() => store.set({ online: false }))
+  await page.settle(() => void seen.drafting.finishDraft(true))
+  await page.settle(() => store.set({ online: true }))
+  expect([seen.drafting.draft, vi.mocked(api.execute).mock.calls, vi.mocked(toast).mock.calls]).toEqual([written, [], [['未连接，未生成']]])
+})
+
+it.each<[string, act.ModelPick[]]>([
+  ['alone', []],
+  ['with another model too', [{ model: 'm2', tier: '' }]],
+])('a new picture asked for %s before the connection was lost does not run once its picture shows', async (_, others) => {
+  const { store, seen, page, made, refuse } = writing()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  store.set({ backend: inputBackend([{ id: 'm' }, { id: 'm2' }]) })
+  await page.settle(() => void seen.drafting.finishDraft(true, others))
+  await page.settle(() => store.set({ online: false }))
+  await refuse(LOST)
+  vi.mocked(toast).mockClear()
+  await page.settle(() => store.set({ online: true, doc: withMade(made()) }))
+  expect([run.mock.calls, [...seen.selection], vi.mocked(toast).mock.calls]).toEqual([[], ['a'], [['连接中断，未生成']]])
+  expect(seen.drafting.picks['a'] ?? []).toEqual(others)
+})
+
 it('a new picture whose answer was lost is asked for again under the same name, so that the kernel makes one', async () => {
   const { store, seen, page, refuse } = writing()
   await page.settle(() => seen.drafting.startDraft({ x: 0, y: 900 }, [], act.newRecipe(store, '雪夜')))

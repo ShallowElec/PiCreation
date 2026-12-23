@@ -344,6 +344,7 @@ export const allRects = (store: Store) => [...cardRects(store.state.doc), ...sto
  */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
   if (!(await ready(store, [id]))) return null
+  const isCut = watchConnection(store)
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return null
@@ -362,7 +363,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     ...(p.textMode && { textMode: p.textMode }),
   }
   const created = await addPicture(at, params, sameInputs(store.state.doc, id, NEW))
-  if (created) await started([created])
+  if (created && !isCut()) await started([created])
   return created
 }
 
@@ -383,12 +384,31 @@ function runsWith(doc: ProjectDocument, id: string) {
 }
 
 /**
+ * Tells from now on whether the connection was lost since, which a toast says: a run that waited for it does not start,
+ * as what others set meanwhile nobody here has seen.
+ */
+export function watchConnection(store: Store): () => boolean {
+  const { cuts } = store
+  return () => {
+    const isCut = store.cuts !== cuts
+    if (isCut) toast('连接中断，未生成')
+    return isCut
+  }
+}
+
+/**
  * Whether what cards `ids` are run with is saved: what was set on them, and the words that feed them. One without a
  * prompt of its own is made with the words of its shot, so the film's edits are saved first. Nothing starts, which a
- * toast says, while some of it cannot be, nor where someone else changed it meanwhile: nobody pays for what they have
- * not seen. What the person sets while it waits is run too. Of a picture just made of `draft`, `ids` are what feeds it.
+ * toast says, while some of it cannot be or the page is not connected, nor where someone else changed it meanwhile:
+ * nobody pays for what they have not seen. What the person sets while it waits is run too. Of a picture just made of
+ * `draft`, `ids` are what feeds it. `may`, asked once all is saved, can say no too, and why.
  */
-export async function ready(store: Store, ids: readonly string[], then: '生成' | '运行' = '生成', draft?: Draft): Promise<boolean> {
+async function ready(
+  store: Store,
+  ids: readonly string[],
+  then: '生成' | '运行' = '生成',
+  { draft, may }: { draft?: Draft; may?: (() => Promise<boolean>) | undefined } = {},
+): Promise<boolean> {
   const look = ({ doc }: State) => ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id)))
   let [seen, shown, isChanged] = [store.state, look(store.state), false]
   // What the person sets shows at once, on the project as the page has it; what others do comes with a later revision.
@@ -402,10 +422,17 @@ export async function ready(store: Store, ids: readonly string[], then: '生成'
     ? [{ ...draftShows(store.state.doc, draft), recipe: draft.recipe }]
     : ids.map((id) => readImage(store.state.doc.nodes[id]))
   const isFilmed = then === '生成' && made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim())
-  const isSaved = (!isFilmed || (await allSaved(then))) && (await written(store, ids, then))
-  stop()
-  if (isSaved && isChanged) toast(`参数刚有变化，未${then}`)
-  return isSaved && !isChanged
+  try {
+    if (isFilmed && !(await allSaved(then))) return false
+    if (!(await written(store, ids, then))) return false
+    if (may && store.state.online && !(await may())) return false
+  } finally {
+    stop()
+  }
+  // Not even with all of it saved: others can change it before the page hears of it.
+  if (!store.state.online) toast(`未连接，未${then}`)
+  else if (isChanged) toast(`参数刚有变化，未${then}`)
+  return store.state.online && !isChanged
 }
 
 /**
@@ -427,7 +454,7 @@ export async function run(store: Store, ids: string[]): Promise<void> {
 /** Starts picture `id`, just made of `draft`: what feeds it can still wait to be saved. */
 export async function runDraft(store: Store, id: string, draft: Draft): Promise<void> {
   const feeding = draft.inputs.map(({ from }) => from)
-  if (await ready(store, feeding, '生成', draft)) await started([id])
+  if (await ready(store, feeding, '生成', { draft })) await started([id])
 }
 
 /** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */
@@ -436,12 +463,18 @@ export async function runAnew(store: Store, id: string): Promise<void> {
 }
 
 /**
- * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
- * like making a picture. `free`, as an instant run sends it, has the kernel run them only while they spend nothing.
+ * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given, if they `may` (`ready`);
+ * it shows in the runs like making a picture. `free`, as an instant run sends it, has the kernel run them only while they
+ * spend nothing.
  */
-export async function runSteps(store: Store, id: string, until?: string, options?: { free: true }): Promise<void> {
-  if (!(await (options ? written(store, [id]) : ready(store, [id], '运行')))) return
-  const sent = until === undefined ? api.runSteps(id) : options ? api.runSteps(id, until, options) : api.runSteps(id, until)
+export async function runSteps(
+  store: Store,
+  id: string,
+  until?: string,
+  { free, may }: { free?: true; may?: (() => Promise<boolean>) | undefined } = {},
+): Promise<void> {
+  if (!(await (free ? written(store, [id]) : ready(store, [id], '运行', { may })))) return
+  const sent = until === undefined ? api.runSteps(id) : free ? api.runSteps(id, until, { free }) : api.runSteps(id, until)
   await sent.catch(failed)
 }
 
@@ -521,9 +554,10 @@ export async function applyFix(store: Store, id: string, index: number): Promise
  * first, or none when the user declined past the budget or a run could not be started.
  */
 export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
+  const isCut = watchConnection(store)
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
-  await store.caughtUp()
-  if (!(await ready(store, [id]))) return []
+  if (store.state.online) await store.caughtUp()
+  if (isCut() || !(await ready(store, [id]))) return []
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return []
@@ -568,7 +602,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   const outcome = await send('canvas.paste', { nodes, edges })
   if (!outcome.ok) return [id]
   const ids = (outcome.result as { ids: string[] }).ids
-  return (await started(ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
+  return !isCut() && (await started(ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
 }
 
 /** The room between the cards of a sweep's cells, all each draws included (`pictureFootprint`), in world units. */
@@ -591,13 +625,14 @@ export async function createSweep(
   title: string,
   runs: (recipe: Recipe) => boolean,
 ): Promise<{ frame: string; box: Rect } | null> {
-  await store.caughtUp()
+  const isCut = watchConnection(store)
+  if (store.state.online) await store.caughtUp()
   const says = () => {
     const recipe = readImage(store.state.doc.nodes[id])?.recipe
     return recipe && runRecipe(store.state.doc, id, recipe).prompt
   }
   const said = says()
-  if (!(await ready(store, [id]))) return null
+  if (isCut() || !(await ready(store, [id]))) return null
   const { doc } = store.state
   const node = doc.nodes[id]
   const p = readImage(node)
@@ -671,6 +706,6 @@ export async function createSweep(
   const [frame, ...ids] = (outcome.result as { ids: string[] }).ids
   if (!frame) return null
   const starts = ids.filter((_, i) => going[i])
-  if (starts.length) await started(starts, granted.grant ? { grant: granted.grant } : undefined)
+  if (starts.length && !isCut()) await started(starts, granted.grant ? { grant: granted.grant } : undefined)
   return { frame, box: { ...at, w, h } }
 }
