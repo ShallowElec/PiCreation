@@ -217,6 +217,7 @@ async function prepared(setup: Setup = {}) {
       onChange: () => () => {},
       register: async () => {},
       classify: () => {},
+      header: async () => null,
       offers: () => {
         throw new Error('not used here')
       },

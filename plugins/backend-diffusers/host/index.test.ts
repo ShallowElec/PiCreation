@@ -130,6 +130,7 @@ async function backend(env: Env, library: ModelEntry[] = [MODEL]): Promise<Backe
       onChange: () => () => {},
       register: () => Promise.resolve(),
       classify: () => {},
+      header: async () => null,
       offers: () => {
         throw new Error('not used here')
       },

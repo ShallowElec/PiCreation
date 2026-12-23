@@ -200,6 +200,7 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
         await request('models.register', entry)
       },
       classify: (rule) => notify('models.classify', rule),
+      header: async () => null,
       offers: (list) => modelOffers(context, list),
     },
     downloads: {
