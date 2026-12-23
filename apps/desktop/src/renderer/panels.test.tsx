@@ -2,8 +2,8 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from './fakeDom'
-import { openPanel, usePanel } from './panels'
-import { keepPanels, Store, type Workspace } from './store'
+import { openPanel, useForms, usePanel } from './panels'
+import { keepPanels, keepUnsent, Store, type Workspace } from './store'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
@@ -87,4 +87,30 @@ it('keeps what is open for each page, on this device', async () => {
 
 it('starts anew from what it cannot read', () => {
   expect(sides('board', 1600, new Map([['picreation.panels', '{"board":{"right":"no"}}']])).open()).toEqual(['right'])
+})
+
+it('two windows on one project keep the forms of two items, until each is saved', async () => {
+  const kept = new Map<string, string>()
+  const load = () => {
+    const session = { runs: [], preferences: {}, project: { name: '潮汐来信', dir: '/a' }, principal: { account: 'ann' } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepUnsent(store, { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, value) })
+    let forms!: ReturnType<typeof useForms<{ name: string }>>
+    function Forms() {
+      forms = useForms<{ name: string }>(store, 'materials')
+      return null
+    }
+    mount(<Forms />)
+    return {
+      type: (id: string, name: string) => act(async () => forms.fill(id, { name: '' }, { name })),
+      save: (id: string) => act(async () => forms.drop(id)),
+      shown: () => ['pier', 'tower'].map((id) => forms.filled(id, { name: '' }).name),
+    }
+  }
+  const [one, other] = [load(), load()]
+  await one.type('pier', '防波堤')
+  await other.type('tower', '灯塔')
+  expect(load().shown()).toEqual(['防波堤', '灯塔'])
+  await one.save('pier')
+  expect(load().shown()).toEqual(['', '灯塔'])
 })
