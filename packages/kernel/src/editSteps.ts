@@ -727,14 +727,17 @@ export class EditSteps implements StepRuns {
       output: this.#waitsOn(step, input, why.cause),
     })
     // What the step lacks itself says nothing against its engine: who would run it, and for what, is told beside it. No
-    // other place is offered meanwhile, as the step could not run there either.
+    // other place is offered meanwhile, as the step could not run there either. That nothing would run it comes first, as
+    // no setting mends that; what refuses it as it is may take it once it is set.
     const lacking = async (blocker: string, calls: PlannedCall[]) => {
       const { waits: _waits, ...weighed } = await this.#weigh(step, calls, prepared, job)
-      return { ...(weighed.blocker === undefined ? weighed : { costs: [] }), blocker }
+      if (weighed.blocker === undefined) return { ...weighed, blocker }
+      return weighed.runs || weighed.cause === 'starting' ? { costs: [], blocker } : { ...weighed, blocker: weighed.blocker }
     }
     if (prepared.lacks !== undefined) {
-      const { check, output } = unplanned({ blocker: prepared.lacks })
-      return { check: { ...check, ...(await lacking(prepared.lacks, likelyCalls(prepared))) }, output }
+      const why = await lacking(prepared.lacks, likelyCalls(prepared))
+      const { check, output } = unplanned(why)
+      return { check: { ...check, ...why }, output }
     }
     let plan: z.infer<typeof planSchema>
     try {

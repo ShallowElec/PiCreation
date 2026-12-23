@@ -84,8 +84,9 @@ it('says that a download is paused only while none of its files comes in, and st
 it('says why a download failed, and asks again for the same files, by which the queue knows what went wrong with each', () => {
   const { offers, item, queue, asked } = library()
   offers.download(sam!.id)
-  for (const [i, d] of queue.entries()) queue[i] = { ...d, state: 'failed', problem: '磁盘空间不足' }
-  expect(item()).toMatchObject({ state: 'failed', problem: '磁盘空间不足' })
+  const why = { problem: '磁盘空间不足', detail: 'ENOSPC: no space left on device' }
+  for (const [i, d] of queue.entries()) queue[i] = { ...d, state: 'failed', ...why }
+  expect(item()).toMatchObject({ state: 'failed', ...why })
   offers.download(sam!.id)
   expect(asked.slice(4)).toEqual(asked.slice(0, 4))
 })

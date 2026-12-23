@@ -337,6 +337,7 @@ const isChosen = (goes: Chosen | Waiting | Error): goes is Chosen => 'ready' in 
  * waits for an engine first, and where it goes, as the page that shows it hands it to the run (`Session.runSteps`).
  */
 export interface CallCheck extends CheckResult {
+  /** Who would run it, or refuses it as it is; none where nothing would. */
   runs?: ModelOnBackend
   note?: string
   waits?: EngineWait

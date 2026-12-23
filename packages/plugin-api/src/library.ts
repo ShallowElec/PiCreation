@@ -30,6 +30,8 @@ export interface LibraryItem {
   paused?: boolean
   /** Why it `failed`; for an engine build installed and not in use, why the app uses another, which 重试 (`use`) changes. */
   problem?: string
+  /** What the system or a source said of it, in its own words, shown behind 详情. */
+  detail?: string
   /** For an engine: the one in use. */
   active?: boolean
   /** What the backend suggests for this machine, e.g. the engine build that fits its GPU. */

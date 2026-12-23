@@ -811,28 +811,48 @@ describe('Downloads as pages see them', () => {
 
   const errno = (message: string, code: string) => Object.assign(new Error(message), { code })
 
-  it.each<[string, Error, string]>([
-    ['an HTTP status a source answered', new HttpError(404, { url: 'https://a.test/f' }), '下载源上没有这个文件：换源重试'],
-    ['a refusal, which a login may mend', new HttpError(403, { url: 'https://a.test/f' }), '下载源拒绝访问：先在网站上登录或填写访问令牌'],
-    ['a full disk', errno('ENOSPC: no space left on device, write', 'ENOSPC'), '磁盘空间不足，腾出空间后重试'],
+  it.each<[string, Error, string, string?]>([
+    [
+      'an HTTP status a source answered',
+      new HttpError(404, { url: 'https://a.test/f' }),
+      '下载源上没有这个文件：换源重试',
+      'HTTP 404 from a.test',
+    ],
+    [
+      'a refusal, which a login may mend',
+      new HttpError(403, { url: 'https://a.test/f' }),
+      '下载源拒绝访问：先在网站上登录或填写访问令牌',
+      'HTTP 403 from a.test',
+    ],
+    [
+      'a full disk',
+      errno("ENOSPC: no space left on device, open '/home/ann/models/f'", 'ENOSPC'),
+      '磁盘空间不足，腾出空间后重试',
+      "ENOSPC: no space left on device, open 'f'",
+    ],
     [
       'a connection that broke off',
       new TypeError('fetch failed', { cause: errno('read ECONNRESET', 'ECONNRESET') }),
       '无法连接下载源：检查网络或代理后重试',
+      'fetch failed: read ECONNRESET',
     ],
     ['the downloader’s own sentence', new Error('下载地址跳转次数太多'), '下载地址跳转次数太多'],
-    ['anything else', new Error('boom'), '下载失败，请重试'],
-  ])('says why a download failed in a sentence, and tells the log the error itself: %s', async (_, error, problem) => {
-    const download = () => Promise.reject(error)
-    const failed = vi.fn()
-    const events = { changed() {}, finished: async () => {}, error() {}, failed }
-    const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
-    queues.push(queue)
-    await queue.load()
-    await expect(queue.finished(queue.add('test', request('a')))).rejects.toThrow(problem)
-    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', problem })
-    expect(failed).toHaveBeenCalledWith(expect.any(String), error)
-  })
+    ['anything else', new Error('boom'), '下载失败，请重试', 'boom'],
+  ])(
+    'says why a download failed in a sentence, with what it came in, and tells the log the error itself: %s',
+    async (_, error, problem, detail) => {
+      const download = () => Promise.reject(error)
+      const failed = vi.fn()
+      const events = { changed() {}, finished: async () => {}, error() {}, failed }
+      const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
+      queues.push(queue)
+      await queue.load()
+      await expect(queue.finished(queue.add('test', request('a')))).rejects.toThrow(problem)
+      expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', problem })
+      expect(queue.list()[0]?.detail).toBe(detail)
+      expect(failed).toHaveBeenCalledWith(expect.any(String), error)
+    },
+  )
 
   it('fails a download whose folder cannot take it now, saying why, before fetching anything', async () => {
     const download = vi.fn()

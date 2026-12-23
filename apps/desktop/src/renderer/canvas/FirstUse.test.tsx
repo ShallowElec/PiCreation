@@ -169,9 +169,13 @@ it('a download that stopped says why, and 重试 fetches only what is not there'
   })
 })
 
-it('an environment that did not install says why in a sentence, and what uv said once 详情 is pressed', async () => {
+const failure = { state: 'failed', problem: '无法连接下载源：检查网络或代理后重试', detail: 'dns error' } as const
+it.each([
+  ['an environment that did not install', failure, { state: 'installed' }],
+  ['a model that did not download', { state: 'ready' }, failure],
+] as const)('%s says why in a sentence, and what the source or uv said once 详情 is pressed', async (_, env, model) => {
   const { page, stand } = card()
-  await stand({ state: 'failed', problem: '无法连接下载源：检查网络或代理后重试', detail: 'dns error' }, { state: 'installed' })
+  await stand(env, model)
   const before = page.text()
   await page.click('详情')
   expect([before, page.text()]).toEqual([

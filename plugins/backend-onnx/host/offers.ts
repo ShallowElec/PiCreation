@@ -37,9 +37,10 @@ export class Offers implements Library {
   #item(model: Model): LibraryItem {
     const size = sum(model.files.map((f) => f.size))
     const files = this.#queued(model)
-    const problem = this.#refused.get(model.id) ?? files.find((d) => d.state === 'failed')?.problem
+    const refused = this.#refused.get(model.id)
+    const { problem, detail } = refused === undefined ? (files.find((d) => d.state === 'failed') ?? {}) : { problem: refused }
     const coming = files.filter(active)
-    const status: Pick<LibraryItem, 'state' | 'progress' | 'paused' | 'problem'> = coming.length
+    const status: Pick<LibraryItem, 'state' | 'progress' | 'paused' | 'problem' | 'detail'> = coming.length
       ? {
           state: 'downloading',
           ...(coming.every((d) => d.state === 'paused') ? { paused: true } : {}),
@@ -48,7 +49,7 @@ export class Offers implements Library {
       : this.#app.models.list().some((m) => m.architecture === model.id)
         ? { state: 'installed' }
         : problem
-          ? { state: 'failed', problem }
+          ? { state: 'failed', problem, ...(detail ? { detail } : {}) }
           : { state: 'available' }
     return {
       id: model.id,

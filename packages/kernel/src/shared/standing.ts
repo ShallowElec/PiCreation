@@ -492,7 +492,7 @@ export function taskSetup(
     state: failed ? 'failed' : !still ? 'coming' : still === paused ? 'paused' : 'missing',
     moving: still < parts.length,
     ...(failed?.problem === undefined ? {} : { problem: failed.problem }),
-    ...(failed && 'detail' in failed && failed.detail !== undefined ? { detail: failed.detail } : {}),
+    ...(failed?.detail === undefined ? {} : { detail: failed.detail }),
     update: !models.length && lacking.length > 0 && lacking.every((e) => e.state === 'outdated'),
     ask: sum((p) => (p.coming ? 0 : p.left)),
     whole: sum((p) => p.size),

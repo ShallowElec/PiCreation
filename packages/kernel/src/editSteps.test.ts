@@ -476,6 +476,18 @@ describe('EditSteps.check', () => {
     expect(check).toEqual({ id: 's', blocker: '还没有提示词', costs: [] })
   })
 
+  it.each<[string, () => Promise<object>, StepCause]>([
+    ['its picture’s model is one nothing offers', () => Promise.reject(new ModelMissing('还没有能生成的模型')), 'missing'],
+    ['its engine has still to be installed', async () => ({ ok: false, reason: '没有能重绘的模型', lacks: 'uninstalled' }), 'uninstalled'],
+    ['its model cannot do it', async () => ({ ok: false, reason: '当前模型不能局部重绘' }), 'refused'],
+    ['the machine it runs on is out of reach', () => Promise.reject(new Error('「书房」未连接')), 'fault'],
+  ])('says of a step that lacks its words first that %s, which no words mend', async (_, answer, cause) => {
+    const redo = { ...step('s', {}, `${PLUGIN}:redo`), settings: { mask: null, text: '', count: 1, model: '' } }
+    const checkRedraw = answer as EditStepsDeps['backends']['checkRedraw']
+    const [check, next] = await editSteps({}, { checkRedraw }).check(job([redo, step('t')]))
+    expect([check?.cause, check?.blocker === '还没有提示词', next?.blocker]).toEqual([cause, false, expect.stringMatching(/^先解决/)])
+  })
+
   const dollars = (amount: number): Cost => ({ amount, currency: 'USD' })
   it.each<[string, Cost, Cost[], string | undefined]>([
     ['comes to what was shown goes on', dollars(0.04), [dollars(0.08)], undefined],
