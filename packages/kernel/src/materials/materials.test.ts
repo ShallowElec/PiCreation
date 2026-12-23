@@ -762,10 +762,56 @@ describe('the index', () => {
     await materials.close()
     await damage('item_text_content')
     materials = await opened()
-    expect(() => materials.change([id], { note: '改了' })).toThrow('malformed')
+    expect(() => materials.change([id], { note: '改了' })).toThrow(/^素材库正在恢复，请稍候$/)
     await vi.waitFor(() => expect(materials.state().restored).toMatchObject({ found: 0 }))
     materials.change([id], { note: '又改了' })
     expect(found({ text: '又改了' })).toEqual(['海'])
+  })
+
+  it('gives way to its copy when it is found to be damaged while it is being opened', async () => {
+    const id = await keep('海.png', { note: '反光' })
+    await copied()
+    await materials.close()
+    await damage('project')
+    materials = await opened()
+    await vi.waitFor(() => expect(materials.state().restored).toMatchObject({ found: 0 }))
+    expect(materials.details([id])).toMatchObject([{ note: '反光' }])
+  })
+
+  it('that is damaged says that the disk is full when its copy has no room, and gives way to it once there is some', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const id = await keep('海.png', { note: '反光' })
+    await vi.advanceTimersByTimeAsync(1)
+    const from = await copied()
+    await materials.close()
+    await damage('item_text_content')
+    materials = await opened()
+    save({ name: '之后整理的' })
+    const full = Object.assign(new Error(`ENOSPC: no space left on device, copyfile '${dir}'`), { code: 'ENOSPC' })
+    vi.spyOn(MaterialsIndex.prototype, 'replace').mockRejectedValueOnce(full)
+    expect(() => materials.change([id], { note: '改了' })).toThrow()
+    await vi.waitFor(() => expect(() => materials.state()).toThrow(/^磁盘空间不足，腾出空间后重试$/))
+    await materials.refresh()
+    await vi.waitFor(() => expect(materials.state().restored).toEqual({ from, found: 0 }))
+    expect(materials.details([id])).toMatchObject([{ note: '反光' }])
+    save({ name: '又整理的' })
+    await vi.advanceTimersByTimeAsync(3_700_000)
+    await vi.waitFor(async () => expect(await copied()).toBeGreaterThan(from))
+  })
+
+  it('is closed without waiting for the copy that is being made of it, of which nothing is left', async () => {
+    await materials.close()
+    const { promise: made, reject: end } = Promise.withResolvers<boolean>()
+    const whole = async (_: string, to = '') => {
+      for (const part of ['', '-journal']) await writeFile(to + part, '')
+      return made
+    }
+    materials = await openLibrary(join(dir, 'library'), { whole })
+    const copies = async () => (await readdir(join(dir, 'library'))).filter((name) => name.startsWith('index.backup'))
+    save({ name: '整理过' })
+    await vi.waitFor(async () => expect(await copies()).toHaveLength(2))
+    await materials.close(async () => end(new KernelError('unavailable', '素材库已关闭')))
+    expect(await copies()).toEqual([])
   })
 
   it('is copied in an hour when it could not be this time, though nothing was sorted since', async () => {

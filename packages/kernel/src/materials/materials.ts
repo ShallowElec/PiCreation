@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { MediaKind } from '@picreation/plugin-api'
-import { NO_ROOM } from '../diskFloor'
+import { isFull, NO_ROOM } from '../diskFloor'
 import { receiveUpload, uploadPath } from '../bundle'
 import { sha256Of } from '../download'
 import {
@@ -129,7 +129,9 @@ interface Queue {
   held: string | null
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+/** What went wrong, for the log: what a program said, where the person is told in other words. */
+const messageOf = (error: unknown): string =>
+  !(error instanceof Error) ? String(error) : error.cause === undefined ? error.message : messageOf(error.cause)
 /** Whether a file could not be read for what is wrong with the computer now, not with the file. */
 const isHeldUp = (error: unknown) => ['unavailable', 'ENOSPC'].includes((error as { code?: string }).code ?? '')
 
@@ -142,6 +144,8 @@ export class Materials {
   readonly #incoming: string
   readonly #thumbnail: ReturnType<typeof thumbnails>
   #opened: MaterialsIndex | null = null
+  /** Whether it was opened and not closed since, though its index may not be open. */
+  #isWanted = false
   /** Why no index is open. */
   #why = new KernelError('unavailable', '素材库未打开')
   // Counted from the time on, so that a page never takes a number of an earlier kernel's for one of this one's.
@@ -191,17 +195,21 @@ export class Materials {
       hash: options.hash,
       reasonOf: (error, path) => this.#refusal(error, path),
     })
-    this.results = new ProjectResults({ ...heard, projects: options.projects })
+    this.results = new ProjectResults({ ...heard, projects: options.projects, moves: join(options.dir, 'moves.json') })
   }
 
   /** Opens the library, or makes it. One that does not open keeps nothing else from working: its calls say why. */
   async open(): Promise<void> {
-    await this.#takeUp(async () => {
-      // What was still being brought in when the kernel ended, its page sends again.
-      await rm(this.#incoming, { recursive: true, force: true })
-      for (const folder of [this.#blobs, this.#incoming]) await mkdir(folder, { recursive: true })
-      await this.folders.open()
-      return MaterialsIndex.open(this.#o.dir, { whole: this.#o.whole, damaged: () => void this.#verify() })
+    this.#isWanted = true
+    await this.#serially(async () => {
+      if (this.#opened || !this.#isWanted) return
+      await this.#takeUp(async () => {
+        // What was still being brought in when the kernel ended, its page sends again.
+        await rm(this.#incoming, { recursive: true, force: true })
+        for (const folder of [this.#blobs, this.#incoming]) await mkdir(folder, { recursive: true })
+        await this.folders.open()
+        return MaterialsIndex.open(this.#o.dir, { whole: this.#o.whole, damaged: () => void this.#verify() })
+      })
     })
     if (this.#opened?.isDoubted) void this.#verify()
     else await this.#begin()
@@ -215,7 +223,7 @@ export class Materials {
       sortNames(opened.index)
       this.#copied = (await opened.index.copied()) ?? 0
       this.#copyAfter = this.#copied + COPY_EVERY_MS
-      this.results.open()
+      await this.results.open()
       if (opened.was === 'kept') return
       const found = await this.#reconcile(true)
       if (opened.was !== 'new' || found > 0) this.#restored = { from: opened.was === 'copied' ? opened.from : null, found }
@@ -223,7 +231,8 @@ export class Materials {
       // One that turned out to be damaged is being replaced by now.
       if (isBroken(error) && this.#opened) return
       this.#o.warn(`could not open the library in ${this.#o.dir}: ${messageOf(error)}`)
-      this.#why = error instanceof KernelError ? error : new KernelError('unavailable', `素材库打不开：${messageOf(error)}`)
+      const said = isFull(error) ? NO_ROOM : `素材库打不开：${messageOf(error)}`
+      this.#why = error instanceof KernelError ? error : new KernelError('unavailable', said, { cause: error })
       this.#shut()
     }
   }
@@ -274,14 +283,20 @@ export class Materials {
     if (this.#opened) this.#changed(false)
   }
 
-  /** Waits for what adds or deletes files and closes the index, then waits for the copy that is being made of it. */
-  async close(): Promise<void> {
+  /**
+   * Waits for what adds or deletes files and closes the index, then has `stop` end what `hash` and `whole` still do: a copy
+   * that is being made is thrown away, as the one before it is good.
+   */
+  async close(stop?: () => Promise<void>): Promise<void> {
+    this.#isWanted = false
     await this.#serially(async () => this.#shut())
+    await stop?.()
     await this.#copying
   }
 
   #shut(): void {
     clearTimeout(this.#copyTimer)
+    this.#copyTimer = undefined
     this.folders.close()
     this.results.close()
     const index = this.#opened
@@ -350,6 +365,8 @@ export class Materials {
 
   /** Catches up with what changed without anyone telling the library, then answers how it stands. */
   async refresh(): Promise<MaterialsState> {
+    // There may be room on the disk by now.
+    if (this.#isWanted && !this.#opened && isFull(this.#why)) await this.open()
     await this.#expire()
     this.folders.look()
     void this.results.look()

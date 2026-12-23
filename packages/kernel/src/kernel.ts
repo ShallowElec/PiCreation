@@ -481,6 +481,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
   const { gateway } = options
+  /** Whether it keeps the library of materials of the person at this computer. */
+  const hasMaterials = !gateway && !clientOf && !options.worker
   const persons = gateway ? new GatewayPersons(new PrefsPersons(prefs), gateway) : new PrefsPersons(prefs)
   const listeners = new Map<Channel, Set<(payload: never) => void>>()
   const revokedAccounts = new Set<(account: string, closed?: string) => void>()
@@ -1285,7 +1287,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async moved(from, to) {
       await shares.move(from, to)
       await KeptRuns.move(dataDir, from, to)
-      await materials.results.move(from, to)
+      if (hasMaterials) await materials.results.move(from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1710,7 +1712,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       materialsNews.stop()
       // Before the plugins stop, whose importers tell the recipe of the file being read: it is not entered without one, but
       // read again at the next start.
-      const materialsClosed = materials.close().then(() => indexer.close())
+      const materialsClosed = materials.close(() => indexer.close())
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
@@ -1860,7 +1862,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await updates.load()
   // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
   if (!clientOf) await library.load()
-  if (!gateway && !clientOf && !options.worker) await materials.open()
+  if (hasMaterials) await materials.open()
   updates.start()
   void projects
     .sweep()

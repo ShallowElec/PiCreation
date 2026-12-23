@@ -4,12 +4,12 @@
  * library, and one is read again only once its file was written since. Its pictures, videos and sounds stay in its
  * `assets/`, and are read there like all others.
  */
-import { lstat, readdir, stat } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { lstat, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { dirname, extname, join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import type { NodeRecord } from '@picreation/core'
 import { migrate, type RawProject } from '../formats'
-import { ASSETS, readProjectFile } from '../project'
+import { ASSETS, readProjectFile, writeAtomic } from '../project'
 import { projectKey } from '../projects'
 import type { ProjectSummary } from '../shared/api'
 import { kindOf, readImage, type Recipe, type Result } from '../shared/image'
@@ -47,6 +47,8 @@ interface ProjectResultsOptions {
   index(): MaterialsIndex
   /** The projects the person sees: their own, and those others share with them. */
   projects(): Promise<ListedProject[]>
+  /** The file for the projects that were moved while the index could not hear of it. */
+  moves: string
   /** Hears that the projects were looked through, and that there may be files to read. */
   changed(): void
   /** Hears which files, by hash, nothing points to any more. */
@@ -77,7 +79,11 @@ export class ProjectResults {
   readonly #o: ProjectResultsOptions
   #isOpen = false
   /** The projects that were moved, from where and to where, of which the index has not heard. */
-  #moved: [from: string, to: string][] = []
+  readonly #moved: [from: string, to: string][] = []
+  /** Settles when those of an earlier start are among them. */
+  #recalled: Promise<void> | undefined
+  /** Settles when their file says what was last known of them. */
+  #noted: Promise<void> = Promise.resolve()
   /** Where each project was found since the library was opened, by its id. */
   readonly #dirs = new Map<string, string>()
   /** Settles when the projects were looked through as often as was asked. */
@@ -91,10 +97,11 @@ export class ProjectResults {
   }
 
   /** Goes on with an index that was just opened: where its projects are now, only looking through them tells. */
-  open(): void {
+  async open(): Promise<void> {
     this.#o.index().run('UPDATE project SET there = 0')
+    await this.#recall()
     this.#isOpen = true
-    this.#follow()
+    await this.#follow()
   }
 
   close(): void {
@@ -103,21 +110,51 @@ export class ProjectResults {
 
   /**
    * Hears that the project in the folder `from` is now in `to`, by which it has another id. Settles once what was kept of
-   * it leads there, or, while the library is not open, at once: it is seen to when that opens.
+   * it leads there, or, while the library is not open, once that is noted: it is seen to when that opens, now or in
+   * another start of the app.
    */
   move(from: string, to: string): Promise<void> {
     this.#moved.push([from, to])
     // Not while it is being looked through: what is read of it goes by the id it had when that began.
     this.#looking = this.#looking
-      .then(() => {
-        if (this.#isOpen) this.#follow()
-      })
+      .then(() => this.#follow())
       .catch((error: unknown) => this.#o.warn(`could not follow a project from ${from} to ${to} in the library: ${messageOf(error)}`))
     return this.#looking
   }
 
-  /** Has the materials that came from the projects moved, and what is listed of those, lead to where they are. */
-  #follow(): void {
+  /** Takes up the moves that an earlier start of the app noted. One that cannot be read keeps nothing from opening. */
+  #recall(): Promise<void> {
+    return (this.#recalled ??= readFile(this.#o.moves, 'utf8')
+      .then((noted) => void this.#moved.unshift(...(JSON.parse(noted) as [string, string][])))
+      .catch((error: unknown) => {
+        if (!isGone(error)) this.#o.warn(`could not read ${this.#o.moves}: ${messageOf(error)}`)
+      }))
+  }
+
+  /** Has the materials that came from the projects moved lead to where they are, or notes what the index cannot hear now. */
+  async #follow(): Promise<void> {
+    try {
+      if (this.#isOpen) this.#tell()
+    } finally {
+      await this.#note()
+    }
+  }
+
+  /** Keeps in the file what the index has not heard of, as the app may end before it does. */
+  #note(): Promise<void> {
+    this.#noted = this.#noted
+      .then(async () => {
+        await this.#recall()
+        if (this.#moved.length === 0) return rm(this.#o.moves, { force: true })
+        await mkdir(dirname(this.#o.moves), { recursive: true })
+        await writeAtomic(this.#o.moves, JSON.stringify(this.#moved))
+      })
+      .catch((error: unknown) => this.#o.warn(`could not note which projects were moved: ${messageOf(error)}`))
+    return this.#noted
+  }
+
+  /** Tells the index of the projects moved: what came from them, and what is listed of them, goes by the new ids. */
+  #tell(): void {
     const index = this.#o.index()
     // One that cannot be written now, as the disk is full, is tried again with the next look.
     for (let next; (next = this.#moved[0]); this.#moved.shift()) {
@@ -196,7 +233,8 @@ export class ProjectResults {
     this.#asked = false
     this.#at = true
     try {
-      this.#follow()
+      await this.#follow()
+      if (!this.#isOpen) return
       const own = (await this.#o.projects()).filter((p) => p.owner === undefined && !p.missing && p.problem === undefined)
       for (const project of own) {
         if (!this.#isOpen) return

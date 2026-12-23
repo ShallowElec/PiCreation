@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
 import { FORMAT } from '../formats'
@@ -281,6 +282,28 @@ it.each([
       await materials.open()
     },
   ],
+  [
+    'twice while the library does not open, each time before the app ends',
+    async (from: string, to: string) => {
+      await materials.close()
+      const index = new DatabaseSync(join(dir, 'library', 'index.sqlite'))
+      const { user_version: version } = index.prepare('PRAGMA user_version').get()!
+      // As a newer app would have left it.
+      index.exec('PRAGMA user_version = 99')
+      const between = join(dir, '中途')
+      for (const [at, next] of [
+        [from, between],
+        [between, to],
+      ] as const) {
+        materials = await openLibrary(join(dir, 'library'), { projects })
+        await materials.results.move(at, next)
+        await materials.close()
+      }
+      index.exec(`PRAGMA user_version = ${String(version)}`)
+      index.close()
+      materials = await openLibrary(join(dir, 'library'), { projects })
+    },
+  ],
 ])('leads to a project that is moved %s, from what was kept of it and from what is listed', async (_, move) => {
   const project = await save('灯塔', { a: ['海边', result('雾.png', 2), result('浪.png', 1)] })
   await settle()
@@ -292,6 +315,8 @@ it.each([
   const card = { key, name: '灯塔', node: 'a' }
   const listedAs = `${key}/a/${assetOf('浪.png')}`
   expect(materials.details([kept!.id, listedAs])).toMatchObject([{ sources: [{ project: card }] }, { result: { project: card } }])
+  // Told again at the next start, it would take along what was made in another project in that folder since.
+  expect(await readdir(join(dir, 'library'))).not.toContain('moves.json')
   listed = [{ ...project, key, dir: dir2 }]
   await settle()
   expect([found(), idOf('浪.png')]).toEqual([['雾.png', '浪.png'], listedAs])
