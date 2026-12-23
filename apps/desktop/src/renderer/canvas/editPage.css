@@ -234,7 +234,7 @@
  */
 .marks-place {
   grid-column: 2;
-  min-width: 573px;
+  min-width: 574px;
 }
 
 .marks-place:empty {
@@ -242,7 +242,7 @@
 }
 
 .marks-place:has(> .edit-marks > [aria-expanded]) {
-  min-width: 641px;
+  min-width: 642px;
 }
 
 .edit-marks {
@@ -357,11 +357,11 @@
 
 @container edit-head (width <= 908px) {
   .marks-place {
-    min-width: 439px;
+    min-width: 440px;
   }
 
   .marks-place:has(> .edit-marks > [aria-expanded]) {
-    min-width: 471px;
+    min-width: 472px;
   }
 
   .edit-marks > button > span {
@@ -375,11 +375,11 @@
 
 @container edit-head (width <= 708px) {
   .marks-place {
-    min-width: 363px;
+    min-width: 364px;
   }
 
   .marks-place:has(> .edit-marks > [aria-expanded]) {
-    min-width: 393px;
+    min-width: 394px;
   }
 
   .edit-marks {
