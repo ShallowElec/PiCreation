@@ -47,3 +47,8 @@ it.each([
   const stage = new RegExp(`^FROM scratch AS ffmpeg-${docker}\\nADD --checksum=sha256:(\\S+) (\\S+) `, 'm').exec(dockerfile)
   expect(stage?.slice(1)).toEqual([asset.sha256, asset.url])
 })
+
+it('the FFmpeg the macOS app comes with is of the version the app downloads elsewhere', async () => {
+  const script = await readFile(new URL('../../../apps/desktop/scripts/ffmpeg-mac.mjs', import.meta.url), 'utf8')
+  expect(ffmpegAsset('linux', 'x64')!.name).toContain(`ffmpeg-n${/^const FFMPEG = '(.+)'$/m.exec(script)?.[1]}-`)
+})

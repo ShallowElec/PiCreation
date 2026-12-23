@@ -27,7 +27,10 @@ function run({ command, args, signal, onLine }, started) {
   const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
   const tail = []
   createInterface({ input: child.stdout }).on('line', (line) => onLine?.('stdout', line))
-  createInterface({ input: child.stderr }).on('line', (line) => tail.push(line))
+  createInterface({ input: child.stderr }).on('line', (line) => {
+    tail.push(line)
+    onLine?.('stderr', line)
+  })
   const stop = () => child.kill('SIGTERM')
   signal?.addEventListener('abort', stop, { once: true })
   started?.(args)
