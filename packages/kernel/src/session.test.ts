@@ -471,8 +471,7 @@ describe('Session', () => {
         },
       }),
     }
-    const errors: unknown[] = []
-    const { session, create, idle } = await open(APP_NODE_TYPES, using, false, (error) => errors.push(error))
+    const { session, create, idle } = await open(APP_NODE_TYPES, using, false, () => undefined)
     const node = create(params({ model: 'cloud', count: 1 }))
     session.runs.start([node], 'generate', { actor: 'user:ann', account: 'ann' })
     if (storageFailure) {
@@ -481,7 +480,7 @@ describe('Session', () => {
       await mkdir(join(dir, 'runs.json'))
     }
     session.runs.cancel(node)
-    return { session, node, idle, calls, using, errors, end: () => end.resolve(), confirm: () => confirm?.() }
+    return { session, create, node, idle, calls, using, end: () => end.resolve(), confirm: () => confirm?.() }
   }
 
   it('keeps an unconfirmed cancellation private and never resumes it after a restart', async () => {
@@ -561,23 +560,33 @@ describe('Session', () => {
     expect((await KeptRuns.open(join(dir, 'runs.json'), () => undefined)).list()).toEqual([])
   })
 
-  it('keeps a cloud slot until the failed cancellation write is repaired, including on close', async () => {
-    const { session, end, idle, errors } = await cancellingCloud(true, true)
+  it('goes on as before when it cannot close, as what became of a cancelled request cannot be written, until it can', async () => {
+    const { session, create, node, end, using } = await cancellingCloud(true, true)
     end()
-    await expect.poll(() => session.cancellations('ann')[0]?.status).toBe('unsaved')
-    expect(errors.length).toBeGreaterThan(0)
-    expect(session.runs.states()[0]?.state).toBe('running')
-    await expect(session.close(true)).rejects.toThrow()
+    await expect(session.close()).rejects.toThrow('取消记录还未保存')
+    const later = create(params())
+    await session.flush()
+    expect(Object.keys(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8')).document.nodes)).toEqual([node, later])
+    await rm(join(dir, 'runs.json'), { recursive: true })
+    await session.close()
+    const next = await open(APP_NODE_TYPES, using)
+    expect(next.session.cancellations('ann')).toEqual([expect.objectContaining({ status: 'unknown', checkable: true })])
+  })
+
+  it('quits with a cancelled request it cannot write down, which the next start collects from what the file still has', async () => {
+    const { session, end, using } = await cancellingCloud(true, true)
+    end()
+    await session.close(true)
     await rm(join(dir, 'runs.json'), { recursive: true })
     await rename(join(dir, 'original'), join(dir, 'runs.json'))
-    await session.saveCancellation('ann', session.cancellations('ann')[0]!.id)
-    await idle()
-    await session.close(true)
-    const kept = await KeptRuns.open(join(dir, 'runs.json'), (error) => {
-      throw error
+    const from: unknown[] = []
+    const next = await open(APP_NODE_TYPES, {
+      ...using,
+      runner: () => ({ generate: async (_, hooks) => void from.push(hooks.from?.state) }),
     })
-    expect(kept.list()).toEqual([])
-    expect(kept.cancellations('ann')[0]?.status).toBe('unknown')
+    next.session.resume()
+    await next.idle()
+    expect(from).toEqual([{ id: 'private-job-token' }])
   })
 
   it('clears a cancellation only on an explicit terminal receipt for that request', async () => {
@@ -1530,7 +1539,7 @@ describe('Session', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     progress?.({ fraction: 0.5 })
     const before = reported.length
-    const closed = session.close()
+    const closed = session.close(true)
     vi.advanceTimersByTime(1000)
     vi.useRealTimers()
     expect(reported).toHaveLength(before)

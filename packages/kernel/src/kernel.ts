@@ -1209,8 +1209,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async close() {
       // The plugins still run, so the backends hear its runs cancelled: they are forgotten, not kept for a next start.
       const closing = session
-      session = null
       await closing?.close()
+      // Only now, as one that could not close goes on, with what it could not write still to save.
+      if (session === closing) session = null
     },
     async moved(from, to) {
       await shares.move(from, to)
@@ -1609,9 +1610,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     logged: () => logs.close(),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close(next = () => undefined) {
-      const part = <T>(name: string, work: T): T => {
+      /** Waits for `work`. One that fails holds up none after it, which let go of locks and files of their own. */
+      const part = async (name: string, work: unknown) => {
         next(name)
-        return work
+        try {
+          await work
+        } catch (error) {
+          logs.add('kernel', 'error', `could not stop ${name}: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
       jobs?.close()
@@ -1619,7 +1625,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       serverNews?.stop()
       serverAdmin?.stop()
       clearInterval(sweeping)
-      await part('the collaboration', collaboration.close()).catch((error) => logs.add('kernel', 'warn', String(error)))
+      await part('the collaboration', collaboration.close())
       await part('remote access', remote.close())
       await part('the share links', lanShare.close())
       clearInterval(checking)
@@ -1634,8 +1640,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const disconnected = Promise.all([machines.close(), tunnels.closeAll()]).then(() => ssh.home.close())
       const stopped = plugins.stop()
       const closing = session?.close(true)
+      // Each is waited for in its own part below; one that fails before then would be a failure nobody handles, which ends
+      // the process there and then.
+      for (const work of [disconnected, stopped]) work.catch(() => undefined)
       // These first: the rest can take longer than the 40 s the whole stop has (`stopping.ts`), as the scan of a slow drive
-      // does, or fail, which ends it, as saving the queue does on a full disk. A lock left behind keeps other computers out.
+      // does. A lock left behind keeps other computers out.
       await part('the project', closing)
       await part('the project’s lock', locked?.unlock())
       // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.

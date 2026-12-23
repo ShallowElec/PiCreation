@@ -213,7 +213,8 @@ export class Session {
   readonly #kept: KeptRuns
   readonly #reportCancellations: () => void
   readonly #refreshing = new Map<string, Promise<void>>()
-  readonly #unsaved = new Map<string, { record: KeptCancellation; release(): void }>()
+  /** The cancelled requests whose record could not be written; the file still has them as they were before. */
+  readonly #unsaved = new Map<string, KeptCancellation>()
   /** Where a failed save of the kept runs is reported. */
   readonly #keepError: (error: unknown) => void
   /** A server's session, where several people spend in one project (`RunHooks.accountNeeded`). */
@@ -772,11 +773,10 @@ export class Session {
   }
 
   async saveCancellation(account: string, id: string): Promise<void> {
-    const waiting = this.#unsaved.get(id)
-    if (!waiting || waiting.record.account !== account) throw new KernelError('not-found', '没有这条待保存的任务')
-    await this.#kept.cancel(waiting.record)
+    const record = this.#unsaved.get(id)
+    if (record?.account !== account) throw new KernelError('not-found', '没有这条待保存的任务')
+    await this.#kept.cancel(record)
     this.#unsaved.delete(id)
-    waiting.release()
     this.#reportCancellations()
   }
 
@@ -817,13 +817,9 @@ export class Session {
           else await this.#kept.cancel(unknown)
         } catch (error) {
           this.#keepError(error)
-          // Do not let the next job take this slot while the only file on disk could still resume this one.
-          const saved = Promise.withResolvers<void>()
-          this.#unsaved.set(record.id, { record: unknown, release: saved.resolve })
-          if (this.#closed) return
-          this.#reportCancellations()
-          await saved.promise
-          return
+          // Its place in the queue goes to the next run all the same: the entry still on disk is only collected at the next
+          // start, never sent again.
+          this.#unsaved.set(record.id, unknown)
         }
         this.#reportCancellations()
       },
@@ -894,22 +890,48 @@ export class Session {
   }
 
   /**
-   * Stops the runs and the film job and stops telling the pages anything but the job's end, then waits for the run under
-   * way and the job to end and for the last save: what a run stores and spends while it stops, such as an engine call
-   * that came back as it was cancelled, is on disk before the project is opened again or moved. With `keepRuns`, for when
-   * the app quits, the runs stay kept for the next start; the plugins must be stopped first, so no backend hears a cancel.
+   * Ends the session. Its runs, its film job and the last save are waited for: what a run stores and spends while it
+   * stops, such as an engine call that came back as it was cancelled, is on disk before the project is opened again or
+   * moved. Rejects when what became of a cancelled request cannot be written, and the session then goes on as before,
+   * without its runs, for the person to free disk space and save it again. With `keepRuns`, for when the app quits, it
+   * never rejects and the runs stay kept for the next start; the plugins must be stopped first, so no backend hears a
+   * cancel.
    */
   async close(keepRuns = false): Promise<void> {
-    // Leave the session usable on a failed save so the person can free disk space and retry.
-    if (this.#unsaved.size) throw new KernelError('unavailable', '取消记录还未保存。请在队列中重新保存后再关闭项目。')
+    if (keepRuns) {
+      // In the same tick, before the runs hear their requests fail, so they are kept rather than forgotten as failed.
+      this.#keeping = true
+      this.#end()
+      this.#cancelRuns()
+      await Promise.all([this.runs.settled(), this.films.close()])
+      return this.flush()
+    }
+    // Until its records are saved the session works as before, so a page can start another run meanwhile.
+    while (this.#cancelRuns() || this.#unsaved.size) {
+      await Promise.all([this.runs.settled(), this.#kept.saved()])
+      try {
+        for (const { account, id } of this.#unsaved.values()) await this.saveCancellation(account, id)
+      } catch (error) {
+        this.#keepError(error)
+        throw new KernelError('unavailable', '取消记录还未保存。请在队列中重新保存后再关闭项目。')
+      }
+    }
+    this.#end()
+    await Promise.all([this.#kept.forget(() => false), this.films.close()])
+    await this.flush()
+  }
+
+  /** Stops telling the pages anything and saving the document. */
+  #end(): void {
     this.#closed = true
-    this.#keeping = keepRuns
     this.#unsubscribe()
-    for (const run of this.runs.states()) this.runs.cancel(run.node)
-    await Promise.all([this.runs.settled(), this.films.close()])
-    // A request still winding down above may have reported a write failure while closing.
-    for (const { record } of this.#unsaved.values()) await this.saveCancellation(record.account, record.id)
-    await Promise.all([keepRuns ? undefined : this.#kept.forget(() => false), this.flush()])
+  }
+
+  /** Cancels every run queued or under way; whether there was one. */
+  #cancelRuns(): boolean {
+    const going = this.runs.states().filter((r) => r.state !== 'failed')
+    for (const run of going) this.runs.cancel(run.node)
+    return going.length > 0
   }
 
   /**
