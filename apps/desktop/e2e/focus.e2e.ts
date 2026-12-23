@@ -1,5 +1,6 @@
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { aimInput, draftAt, launch, makePicture, newHome, node, stillCamera, test, TWO_RUNS } from './app'
 
@@ -512,7 +513,7 @@ type Box = { x: number; y: number; width: number; height: number }
 const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
 
 test('in a 1024×640 window a failed 抠图’s reason in focus lies over the picture’s foot as wide as it, keeps its 重试 whole, and goes once its 背景 changes', async () => {
-  const app = await launch()
+  const app = await launch(newHome(), { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/engines', import.meta.url)) })
   try {
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
@@ -526,9 +527,11 @@ test('in a 1024×640 window a failed 抠图’s reason in focus lies over the pi
     await window.keyboard.press('e')
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '抠图' }).click()
+    // The demo engine cuts out any picture; the fixture's model runs out of memory over it.
+    await window.locator('[data-tip^="模型：自动"]').click()
+    await window.getByRole('menuitemradio', { name: '精细抠图' }).click()
     await window.getByRole('button', { name: '运行 1 个步骤' }).click()
-    // The sample's pictures are WebP, which the demo engine cannot read.
-    const why = '演示引擎只能读取 PNG 图片'
+    const why = '显存不足：需要 6 GB，可用 4 GB'
     await expect(window.locator('.step-panel')).toContainText(why)
     await window.keyboard.press('Escape')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
