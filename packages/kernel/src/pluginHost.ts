@@ -375,18 +375,22 @@ export class PluginHost {
 
   #start(): void {
     this.#restart = undefined
+    const logged = (error: unknown) => this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${messageOf(error)}`)
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
     let child: ChildProcess
     try {
       child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() })
     } catch (error) {
       // As for want of memory. Not at once: whoever makes this host does not listen yet.
-      return queueMicrotask(() => this.#unbegun(error))
+      return queueMicrotask(() => {
+        logged(error)
+        this.#unbegun(error)
+      })
     }
     this.#child = child
     child.on('message', (message: HostMessage) => this.#receive(child, message))
     child.on('error', (error) => {
-      this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${messageOf(error)}`)
+      logged(error)
       // Without a pid it never began, and no exit follows, only what comes of messaging it; with one, it could not be
       // messaged or killed, and its exit follows.
       if (child.pid === undefined && this.#child === child) this.#unbegun(error)

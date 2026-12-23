@@ -157,6 +157,22 @@ describe('PluginHost', () => {
     }
   })
 
+  it.each([
+    ['tells so', () => join(dir, 'gone')],
+    ['throws at once', () => 'no\0program'],
+  ])('leaves a line in the log when the system %s that it cannot begin the process', async (_, program) => {
+    const lines: string[] = []
+    const node = process.execPath
+    process.execPath = program()
+    try {
+      const host = await start(CRASHES, events({ log: (_source, level, text) => lines.push(`${level}: ${text}`) }))
+      await expect.poll(() => host.status(), { timeout: 10_000 }).toMatchObject({ state: 'failed' })
+      expect(lines[0]).toMatch(/^error: plugin test\.c process error: /)
+    } finally {
+      process.execPath = node
+    }
+  })
+
   it('restarts a crashed plugin after a backoff that doubles, and strikes it at the third crash within ten minutes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const host = await start(CRASHES, events())
