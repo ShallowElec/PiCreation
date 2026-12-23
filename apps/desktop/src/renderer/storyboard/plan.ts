@@ -1,3 +1,4 @@
+import { namesOf, says } from '@picreation/kernel/shared/shotWords'
 import type { StoryShot } from '@picreation/kernel/shared/story'
 
 /** A shot as a script or a table has it, all in words; nobody set its length (`held`). */
@@ -68,15 +69,6 @@ function nameOf(heading: string): string | undefined {
 
 /** 林晚：船要开了。 */
 const spokenLine = /^([^：:]{1,24})\s*[:：]\s*(.+)$/u
-/** Whether a cell says anything: 无 and a dash stand for nothing. */
-const says = (cell: string): boolean => cell !== '' && !/^(?:无|none|n\/a|[-–—/]+)$/iu.test(cell)
-
-/** The people a shot names, with notes such as 墨灵（便服）. Tables also write 糖糖 阿朗 and 海燕+糖糖, but 林 晚 is one. */
-export const namesOf = (people: string): string[] =>
-  people
-    .split(/(?:[、，,；;／/+＋&\n]|(?<=\p{Script=Han}{2})\s+(?=\p{Script=Han}{2}))(?![^（(]*[）)])/u)
-    .map((name) => name.trim())
-    .filter(says)
 
 function pipeCells(line: string): string[] {
   const edge = line.trim().replace(/^\|/, '').replace(/\|$/, '')

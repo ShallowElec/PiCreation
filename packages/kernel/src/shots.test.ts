@@ -212,6 +212,11 @@ describe('the words a card of a shot runs with', () => {
     expect(runs(setup([prompted('c', own)], { shots: [shot('s1', words)] }))).toBe(prompt)
   })
 
+  it('say nothing of a field that a table fills with 无 or a dash', () => {
+    const table = { ...words, size: '-', people: '无', scene: '——' }
+    expect(runs(setup([prompted('c', {})], { shots: [shot('s1', table)] }))).toBe('林晚推开门')
+  })
+
   it('end with what each setting bound to the shot looks like, but for a voice', () => {
     const film = setup([card('c'), lin, setting('hall', '候船室', 'place'), setting('low', '低沉', 'voice', '沙哑')], {
       shots: [shot('s1', words)],

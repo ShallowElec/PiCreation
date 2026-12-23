@@ -1,5 +1,5 @@
+import { namesOf } from '@picreation/kernel/shared/shotWords'
 import type { StoryShot } from './draft'
-import { namesOf } from './plan'
 
 export type SplitShot = { before: StoryShot; after: StoryShot }
 
