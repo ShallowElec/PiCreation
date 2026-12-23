@@ -9,6 +9,7 @@ export interface OffersHost extends Pick<PluginContext, 'dataDir' | 'log'> {
   models: Pick<ModelLibrary, 'dir' | 'list' | 'onChange'>
 }
 
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const active = (d: DownloadInfo) => d.state === 'queued' || d.state === 'running' || d.state === 'paused'
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 const sizeOf = (files: OfferedFile[]) => sum(files.map((f) => f.size))
@@ -26,23 +27,6 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
   const wrong = (what: string) => {
     if (!said.has(what)) log(`offers of models: ${what}`, 'warn')
     said.add(what)
-  }
-  /** The plugin's offers without those that could not be shown or fetched; none where its list fails. */
-  const offered = (): ModelOffer[] => {
-    const ids = new Set<string>()
-    try {
-      return list().filter(({ id, files }) => {
-        const sized = Array.isArray(files) && files.length > 0 && files.every((f) => f.size > 0 && Number.isFinite(f.size))
-        const taken = ids.has(id)
-        if (!sized) wrong(`${id} names no files, or one without its size`)
-        else if (taken) wrong(`two have the id ${id}, and the first counts`)
-        else ids.add(id)
-        return sized && !taken
-      })
-    } catch (error) {
-      wrong(`they could not be listed: ${error instanceof Error ? error.message : String(error)}`)
-      return []
-    }
   }
 
   const pathOf = (f: OfferedFile) => join(f.into === 'models' ? models.dir : dataDir, ...f.file.split('/'))
@@ -71,6 +55,41 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
     return { size: sizeOf(missing), ...(problem ? { state: 'failed', problem } : { state: 'available' }) }
   }
 
+  /** `offer` as the library shows it; undefined for one that could not be shown or fetched. */
+  const itemOf = (offer: ModelOffer): LibraryItem | undefined => {
+    const { files, ...item } = offer
+    if (Array.isArray(files) && files.length > 0 && files.every((f) => f.size > 0 && Number.isFinite(f.size)))
+      return { ...item, kind: 'model', ...standing(offer) }
+    wrong(`${offer.id} names no files, or one without its size`)
+    return undefined
+  }
+
+  /** The plugin's offers, each as the library shows it, without the bad ones; none where its list fails. */
+  const offered = (): { offer: ModelOffer; item: LibraryItem }[] => {
+    let listed: ModelOffer[]
+    try {
+      listed = [...list()]
+    } catch (error) {
+      wrong(`they could not be listed: ${messageOf(error)}`)
+      return []
+    }
+    const ids = new Set<string>()
+    return listed.flatMap((offer, i) => {
+      try {
+        const item = itemOf(offer)
+        if (item && ids.has(offer.id)) wrong(`two have the id ${offer.id}, and the first counts`)
+        if (!item || ids.has(offer.id)) return []
+        ids.add(offer.id)
+        return [{ offer, item }]
+      } catch (error) {
+        // A plugin's own code may list anything, and one that is no offer does not take the others with it.
+        wrong(`number ${i + 1} of the list is no offer: ${messageOf(error)}`)
+        return []
+      }
+    })
+  }
+  const find = (id: string) => offered().find(({ offer }) => offer.id === id)?.offer
+
   const enqueue = async (offer: ModelOffer) => {
     const now = downloads.list()
     const live = new Set(now.filter(active).map((d) => d.group))
@@ -85,30 +104,25 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
   }
 
   return {
-    state: () => ({
-      items: offered().map((offer) => {
-        const { files: _, ...item } = offer
-        return { ...item, kind: 'model', ...standing(offer) }
-      }),
-    }),
+    state: () => ({ items: offered().map(({ item }) => item) }),
     onChange: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
     download: (id) => {
-      const offer = offered().find((o) => o.id === id)
+      const offer = find(id)
       if (!offer) return
       refused.delete(id)
       void enqueue(offer)
         .catch((error: unknown) => {
-          const message = error instanceof Error ? error.message : String(error)
+          const message = messageOf(error)
           log(`download of ${id} failed: ${message}`, 'error')
           refused.set(id, message)
         })
         .finally(changed)
     },
     cancel: (id) => {
-      const offer = offered().find((o) => o.id === id)
+      const offer = find(id)
       if (!offer) return
       const { own } = queued(offer)
       // One file called off takes the rest of its download with it, also when only one shared with another is to come.

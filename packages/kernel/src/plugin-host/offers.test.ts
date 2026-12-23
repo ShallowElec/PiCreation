@@ -197,6 +197,23 @@ it.each<[string, unknown[], RegExp]>([
   ['without its files', [{ id: 'bad', name: 'bad' }], /^offers of models: bad names no files/],
   ['of a file of no size', [offer('bad', part('model', 60), part('empty', 0))], /^offers of models: bad names no files, or one without/],
   ['of a file whose size is no number', [offer('bad', part('model', 60, { size: NaN }))], /^offers of models: bad names no files, or one/],
+  ['that is none', [null], /^offers of models: number 2 of the list is no offer: /],
+  ['of a file that is none', [{ ...EDITOR, id: 'bad', files: [null] }], /^offers of models: number 2 of the list is no offer: /],
+  ['of a file without a place', [offer('bad', part('model', 60, { file: undefined as never }))], /^offers of models: number 2 of the list/],
+  [
+    'of a file the plugin cannot look for',
+    [
+      offer(
+        'bad',
+        part('model', 60, {
+          has: () => {
+            throw new Error('no table')
+          },
+        }),
+      ),
+    ],
+    /^offers of models: number 2 of the list is no offer: no table$/,
+  ],
   ['with the id of another', [{ ...EDITOR, name: 'bad' }], /^offers of models: two have the id model:editor/],
 ])('leaves out an offer %s, and logs that once', async (_, bad, said) => {
   const { lib, logged } = await open([EDITOR, ...(bad as ModelOffer[])])
