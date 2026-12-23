@@ -47,6 +47,9 @@ test('typing an instruction and Ctrl Enter makes a state, whose action leaves th
     await expect(tool).toHaveAttribute('aria-pressed', 'false', TWO_RUNS)
     await tool.click()
     await expect(panel.getByLabel('修改内容')).toHaveValue('')
+    // The page's letters go to the words at once, as after the first press.
+    await window.keyboard.type('加一只海鸥')
+    await expect(panel.getByLabel('修改内容')).toHaveValue('加一只海鸥')
   } finally {
     await app.close()
   }
