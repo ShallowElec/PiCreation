@@ -69,8 +69,9 @@ export function runtimesRoutes({
     // The action is the one the kernel stored with the failure: the page names it only by its place in the list.
     applyFix: async (node, index, ctx) => {
       const session = current()
-      const fix = session.runs.fix(node, index)
-      if (!fix) throw new KernelError('not-found', '这个修复已经不能用了')
+      const failed = session.runs.fix(node, index)
+      if (!failed) throw new KernelError('not-found', '这个修复已经不能用了')
+      const { fix, ...run } = failed
       const { action } = fix
       requireScope(ctx.principal, action.kind === 'recipe' ? 'edit' : 'admin')
       // The model takes a while to get there, so the run is not tried again now; the download shows in the list.
@@ -84,8 +85,13 @@ export function runtimesRoutes({
         const outcome = session.execute({ command: 'image.setRecipe', args: { id: node, recipe: action.recipe } }, ctx.principal)
         if (!outcome.ok) throw new KernelError('refused', outcome.message)
       }
-      // As `run` starts a picture: whoever reaches this call is the person.
-      await spend.run({ ...originOf(ctx.principal), kind: 'generate', nodes: [node], client: ctx.client })
+      // As `run` and `runSteps` start it: whoever reaches this call is the person.
+      await spend.run({
+        ...originOf(ctx.principal),
+        ...run,
+        nodes: [node],
+        client: ctx.client,
+      })
     },
   }
 }

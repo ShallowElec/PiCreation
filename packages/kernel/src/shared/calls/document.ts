@@ -4,6 +4,7 @@ import type { CheckResult, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { PipelineInfo, Session } from '../api'
 import { recipeSchema } from '../image'
+import { shownSchema } from '../places'
 import { toolSchema, type StepCheck } from '../steps'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
@@ -66,12 +67,20 @@ export const documentCalls = {
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
    * so a set declined is never added; the grant returned starts those, once added, without asking again. A picture with
-   * a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew` orders another.
+   * a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew` orders another. `shown` is,
+   * by picture, where the page said its edit steps go, as `runSteps` takes it.
    */
   run: call(
     'run',
     nodeIds,
-    z.strictObject({ planned: z.array(planned).optional(), grant: z.string().optional(), anew: z.literal(true).optional() }).optional(),
+    z
+      .strictObject({
+        planned: z.array(planned).optional(),
+        grant: z.string().optional(),
+        anew: z.literal(true).optional(),
+        shown: z.record(z.string(), shownSchema).optional(),
+      })
+      .optional(),
   ).returns<{ grant?: string }>(),
   cancel: call('run', nodeId).returns(),
   /**
@@ -87,17 +96,26 @@ export const documentCalls = {
   /** Writes the open requests down again, once that failed (`OpenRequest.unsaved`). */
   saveRequests: call('run').returns(),
   /**
-   * Runs a picture's edit steps that are out of date, in order, up to the step id given or all of them, as one run of
+   * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
    * that picture; `cancel` stops it. With `again`, the step given runs even when it is current, and its results join
    * those it has. It asks past the budget as `run` does. With `free`, as an instant run of a step that takes a moment
    * sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an engine or costs
-   * anything.
+   * anything. `shown` is where the page said each step goes and what it costs there (`StepCheck`), by its id, which is
+   * all the person agreed to, nothing when left out: a step that would cost more by now, there or elsewhere, fails,
+   * saying what. With the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this one
+   * once it may start.
    */
   runSteps: call(
     'run',
     nodeId,
-    z.string().optional(),
-    z.strictObject({ free: z.literal(true).optional(), again: z.literal(true).optional() }).optional(),
+    z.string().nullish(),
+    z
+      .strictObject({
+        free: z.literal(true).optional(),
+        again: z.literal(true).optional(),
+        shown: shownSchema.optional(),
+      })
+      .optional(),
   ).returns(),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
@@ -117,9 +135,12 @@ export const documentCalls = {
   engineEdit: call('run', nodeId).returns<{ url: string }>(),
   /**
    * What each of a picture's edit steps would do as it is now: why it cannot run, the size it makes, what its engine
-   * calls would cost and who runs them. With a tool, the steps up to where it works, and last the one it would add.
+   * calls would cost and who runs them. With a `tool`, the steps up to where it works, and last the one it would add;
+   * with `anew`, as they would be after a run that makes the picture first.
    */
-  checkSteps: call('view', nodeId, toolSchema.optional()).returns<StepCheck[]>(),
+  checkSteps: call('view', nodeId, z.strictObject({ tool: toolSchema.optional(), anew: z.literal(true).optional() }).optional()).returns<
+    StepCheck[]
+  >(),
   /**
    * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
    * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size.

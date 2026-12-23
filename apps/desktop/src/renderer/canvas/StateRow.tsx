@@ -13,8 +13,8 @@ import * as act from '../actions'
 import { Again, Back, Eye, More, Off, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
-import { holds, lostStep, useStore, type Store } from '../store'
-import { stateTip } from '../ui/labels'
+import { holds, lostStep, ordersAgain, useStore, type Store } from '../store'
+import { ORDERS_AGAIN, stateTip } from '../ui/labels'
 import { useStopped } from './CardControls'
 import { IconMenu, MenuAction } from './controls'
 import { cropRatio, turnOf, turns, type Crop } from './CropTool'
@@ -458,6 +458,7 @@ function UpdateAll({
     store,
     (stop > 0 ? stale.slice(0, stop) : stale).map((l) => checks.get(l.step.id)),
   )
+  const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'steps'
   const held = isBusy(run) || stopped !== null
   const due = mayRun && stale.length > 0
   const [stands, setStands] = useState(due)
@@ -469,7 +470,7 @@ function UpdateAll({
   const now = {
     time: price?.seconds !== undefined && aboutSeconds(price.seconds),
     price: price && priceText(price),
-    tip: price && priceTip(price),
+    tip: [price && priceTip(price), again && ORDERS_AGAIN].filter(Boolean).join('\n'),
   }
   const read = useRef(now)
   if (!held) read.current = now
@@ -489,7 +490,7 @@ function UpdateAll({
       onClick={() => {
         if (off) return
         // A change just made on the page, such as the words the press took the focus from, is in first.
-        void flush().then((all) => (all ? act.runSteps(id) : undefined))
+        void flush().then((all) => (all ? act.runSteps(store, id) : undefined))
       }}
     >
       <Again />

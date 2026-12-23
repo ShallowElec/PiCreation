@@ -1,5 +1,6 @@
 import type { Contribution, OpenRequest, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
+import type { NamedPlace } from '@picreation/kernel/shared/places'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -66,6 +67,8 @@ interface Setup {
   other?: object
   /** The step's plugin is not there any more. */
   gone?: boolean
+  /** With 1 the changes are in that the tests before it sent, which a run started beside the page's button waits for. */
+  rev?: number
 }
 
 const ran = (step: Step, name = 'b') => ({ asset: asset(name), width: 400, height: 300, made: { input: asset('a'), step: callOf(step) } })
@@ -110,7 +113,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   const store = new Store(
     {
       document: { nodes: { p: node }, edges: {} },
-      rev: 0,
+      rev: more.rev ?? 0,
       runs: more.run ? [more.run] : [],
       openRequests: more.requests ?? [],
       backend: {
@@ -663,6 +666,10 @@ const lost = (more: Partial<OpenRequest> = {}): OpenRequest => ({
   ...more,
 })
 const LATER = [paint({ text: '金色' }), paint({ text: '银色' }, 't')]
+const BEHIND = [paint({ text: '金色' }, 'r'), paint({ text: '银色' })]
+/** The step a run stopped on, as it was then. */
+const STOPPED = { id: 's', input: asset('a'), call: callOf(paint({ text: '金色' })) }
+const onStep: RunState = { node: 'p', state: 'running', kind: 'steps', progress: 0.5, preview: 2, step: { id: 's', index: 0, count: 1 } }
 it.each<[string, string, Setup]>([
   ['a step whose job was lost', '重新连接', { requests: [lost()] }],
   ['a step whose job is done and paid for', '取回结果', { requests: [lost({ unfetched: true })] }],
@@ -676,6 +683,7 @@ it.each<[string, string, Setup]>([
   await later()
   expect(wait).toHaveBeenCalledWith('r1')
   expect(run).not.toHaveBeenCalled()
+  expect(button()!['data-tip']).toMatch(/不会再次计费/)
   // Once it is let go of, the button orders again.
   await page.settle(() => store.set({ openRequests: [] }))
   expect(page.text()).not.toContain(word)
@@ -696,14 +704,151 @@ it('names the button of 原图 by what it does for a job that was lost, at no pr
   ])
 })
 
-it.each<[string, object, boolean]>([
-  ['has nothing left of', { code: 'expired' }, true],
-  ['may have charged for', { request: 'r1' }, true],
-  ['never had', {}, false],
-])('says that a press pays again for what the platform %s', async (_, how, again) => {
-  const step = { id: 's', input: asset('a'), call: callOf(paint({ text: '金色' })) }
-  const { button } = await open({ checks: [check(PRICED)], run: failed({ step, ...how }) })
-  expect(String(button()!['data-tip']).includes('提交新的任务，会再次计费')).toBe(again)
+it.each<[string, object, OpenRequest[], boolean]>([
+  ['has nothing left of', { code: 'expired' }, [], true],
+  ['may have charged for', { request: 'r1' }, [{ ...lost(), status: 'unknown', reconnects: false }], true],
+  ['charged for, once that was taken off the list', { request: 'r1' }, [], true],
+  ['made nothing of', { request: 'r1' }, [{ id: 'r1', title: '局部重绘', node: 'p', kind: 'steps', at: 1, status: 'failed' }], false],
+  ['never had', {}, [], false],
+])('says that a press pays again for what the platform %s, on the button and 全部更新', async (_, how, requests, again) => {
+  const { page, button } = await open({ checks: [check(PRICED)], run: failed({ step: STOPPED, ...how }), requests })
+  const update = page.tagged('button').find((b) => b.class === 'states-update')
+  expect([button(), update].map((b) => String(b!['data-tip']).includes('提交新的任务，会再次计费'))).toEqual([again, again])
+})
+
+const usd = (amount: number) => ({ amount, currency: 'USD' })
+const fal: NamedPlace = {
+  backend: 'fal',
+  name: 'fal',
+  model: 'm',
+  tier: 'high',
+  card: { output: 'image', model: 'm', tier: '', width: 512, height: 512, duration: 5 },
+  paid: { cost: usd(0.04) },
+}
+const onFal = { to: 'fal', cost: usd(0.04), places: { 'instruct-edit': fal } }
+const WHY = '正在等待 stable-diffusion.cpp 启动'
+/** Step `id` waiting for an engine to start, in place of which the person may press fal, for `cost` or a price not known. */
+const waits = (id: string, cost?: ReturnType<typeof usd>): StepCheck => ({
+  ...check({ id, shown: { 'instruct-edit': null } }),
+  waits: { why: WHY, instead: { to: 'fal', ...(cost && { cost }), places: { 'instruct-edit': fal } } },
+})
+const atFal = (cost: ReturnType<typeof usd>[]) => ({ places: { 'instruct-edit': fal }, cost })
+
+it('a step whose engine is starting says so on its card and over the button', async () => {
+  const { page } = await open({ checks: [waits('s', usd(0.04))] })
+  const card = page.tagged('button').find((b) => b.class === 'state-open' && b['data-tip']?.includes(WHY))
+  expect([card?.['aria-label'], page.text().replaceAll('\u00a0', ' ').includes(WHY)]).toEqual(['等待引擎 局部重绘：金色', true])
+})
+
+it.each([
+  ['重绘', 'waits, as the page showed, and goes nowhere that costs', { places: { 'instruct-edit': null }, cost: [] }],
+  ['改用 fal · US$0.04', 'goes there, for the price it says', atFal([usd(0.04)])],
+])('a run started by %s on a step whose engine is starting %s', async (button, _, shown) => {
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const { page } = await open({ checks: [waits('s', usd(0.04))] })
+  await page.click(button)
+  await page.settle()
+  expect(run.mock.calls).toEqual([['p', 's', { shown: { s: shown } }]])
+})
+
+it('makes a step of the tool in hand to run it at the paid place pressed in place of the wait', async () => {
+  const { page, store, at, later } = await open({ steps: [], state: null, data: SEEDED })
+  const { execute, run } = kernelOf(store)
+  vi.mocked(api.checkSteps).mockImplementation((_, options) => Promise.resolve([waits(options!.tool!.step.id, usd(0.04))]))
+  await page.settle(() => at()!.do.take(KIND))
+  await later()
+  await page.click('改用 fal · US$0.04')
+  const id = at()!.link!.step.id
+  expect([execute.mock.calls.length, run.mock.calls]).toEqual([1, [['p', id, { shown: { [id]: atFal([usd(0.04)]) } }]]])
+})
+
+it.each<[string, StepCheck[], string | undefined]>([
+  ['the sum of the steps out of date up to it that go there too', [waits('a', usd(0.04)), waits('b', usd(0.04))], '改用 fal · US$0.12'],
+  ['the sum with a step before it that costs where it is', [check({ id: 'a', costs: [usd(0.02)] })], '改用 fal · US$0.06'],
+  ['its own beside a step before it that is free', [check({ id: 'a' })], '改用 fal · US$0.04'],
+  ['that it is not known, where that of a step before it is not', [waits('a')], '改用 fal · 价格未知'],
+  ['nothing, where a step before it cannot run', [check({ id: 'a', blocker: '还没有填写指令' })], undefined],
+  ['nothing, where a step before it waits and can go nowhere else', [check({ id: 'a', waits: { why: '正在等待插件启动' } })], undefined],
+  [
+    'both sums, where a step before it costs money of another currency',
+    [check({ id: 'a', costs: [{ amount: 0.2, currency: 'CNY' }] })],
+    '改用 fal · ¥0.20 + US$0.04',
+  ],
+])('the button of the paid place on a step that waits says what its press costs: %s', async (_, before, offered) => {
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const checks = [...before, waits('s', usd(0.04))]
+  const { page } = await open({ steps: checks.map(({ id }) => paint({ text: '金色' }, id)), data: SEEDED, checks })
+  expect(page.said().find((b) => b.startsWith('改用'))).toBe(offered)
+  if (offered) await page.click(offered)
+  await page.settle()
+  expect(run.mock.calls.map(([id, until]) => [id, until])).toEqual(offered ? [['p', 's']] : [])
+})
+
+it('the buttons that run several steps say what those cost together', async () => {
+  const costs = [usd(0.04)]
+  const { page, button } = await open({ steps: BEHIND, checks: [check({ id: 'r', costs }), check({ costs })] })
+  const update = page.said().find((name) => name.startsWith('全部更新'))
+  expect([page.text().includes('预计花费US$0.08'), button()!['data-tip'], update]).toEqual([
+    true,
+    expect.stringContaining('预计US$0.08'),
+    '全部更新US$0.08',
+  ])
+})
+
+it.each<[string, StepCheck[] | 'asked', string | undefined, object | undefined]>([
+  ['nothing where no price was shown', 'asked', undefined, undefined],
+  ['the price shown', [check({ shown: { 'instruct-edit': fal }, costs: [usd(0.04)] })], undefined, { s: atFal([usd(0.04)]) }],
+  [
+    'the price shown, though its words were changed just before the press',
+    [check({ shown: { 'instruct-edit': fal }, costs: [usd(0.04)] })],
+    '银色',
+    { s: atFal([usd(0.04)]) },
+  ],
+])('the button carries %s', async (_, checks, text, shown) => {
+  executed().mockResolvedValue({ ok: true, rev: 0, result: null })
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const { page, at } = await open({ checks })
+  await page.settle(() => void (text !== undefined && at()!.writer.set({ text })))
+  await page.click('重绘')
+  await page.settle()
+  expect(run.mock.calls.map(([, , options]) => options?.shown)).toEqual([shown])
+})
+
+it('a step stopped as it costs more than was shown asks that price of the next press, which pays it', async () => {
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const message = '重试将改用「fal」，约 US$0.08。运行前显示的是 US$0.04'
+  const retry = { to: 'fal', cost: usd(0.08), places: { 'instruct-edit': fal } }
+  const { page, button } = await open({
+    checks: [check({ shown: { 'instruct-edit': fal }, costs: [usd(0.04)] })],
+    run: failed({ step: STOPPED, message, retry }),
+  })
+  expect([page.text().includes(message), page.text().includes('预计花费US$0.08'), button()!['data-tip']]).toEqual([
+    true,
+    true,
+    expect.stringMatching(/改用 fal · US\$0\.08\n预计US\$0\.08$/),
+  ])
+  await page.click('重绘')
+  await page.settle()
+  expect(run.mock.calls).toEqual([['p', 's', { shown: { s: atFal([usd(0.08)]) } }]])
+})
+
+it.each<[string, Setup]>([
+  [
+    'once its engine did not start',
+    { run: failed({ step: STOPPED, message: '「stable-diffusion.cpp」仍在启动：稍后重试', instead: onFal }) },
+  ],
+  ['while it waits', { run: { ...onStep, waits: { why: WHY, instead: onFal } } as RunState }],
+  [
+    'while more results of it wait',
+    { run: { ...onStep, waits: { why: WHY, instead: onFal } } as RunState, outputs: { s: ran(paint({ text: '金色' })) } },
+  ],
+])('a run offers the paid place for the step it is on, %s', async (_, setup) => {
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const { page } = await open({ checks: [check()], rev: 1, ...setup })
+  await page.click('改用 fal · US$0.04')
+  await page.settle()
+  const again = setup.outputs ? { again: true } : {}
+  expect(run.mock.calls).toEqual([['p', 's', { ...again, shown: { s: atFal([usd(0.04)]) } }]])
 })
 
 it('has the row of states wait for a lost job in place of 全部更新', async () => {
@@ -724,7 +869,6 @@ it('says what updating the steps before costs beside it', async () => {
   expect(page.text()).toContain('更新前面的步骤US$0.50')
 })
 
-const BEHIND = [paint({ text: '金色' }, 'r'), paint({ text: '银色' })]
 it.each<[string, Setup, boolean]>([
   ['with it in hand', { steps: BEHIND, hand: true }, true],
   ['with it looked at', { steps: BEHIND }, true],
@@ -788,7 +932,6 @@ it('shows a running step’s percent and remaining time, with one stop action', 
   expect(page.said().filter((name) => name === '停止')).toHaveLength(1)
 })
 
-const onStep: RunState = { node: 'p', state: 'running', kind: 'steps', progress: 0.5, preview: 2, step: { id: 's', index: 0, count: 1 } }
 const onPicture: RunState = { node: 'p', state: 'running', kind: 'generate', progress: 0.5, preview: 2 }
 it.each<[string, string | null, RunState, string, boolean]>([
   ['a step while 原图 is looked at', null, onStep, '50% 局部重绘：金色', false],

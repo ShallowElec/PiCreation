@@ -43,7 +43,7 @@ import {
   type StepDef,
 } from '../editPage'
 import { chooseMaskMode, findsObject, type MaskMode } from '../MaskTool'
-import { isBusy, runMaking, stepName, type RunningState } from '../stepState'
+import { isBusy, placesOf, runMaking, stepName, type RunningState, type StepsOffer } from '../stepState'
 import { StepWriter, type Sending } from '../stepWriter'
 import type { Editing, EditingState } from './useEditMode'
 
@@ -107,9 +107,10 @@ interface EditActs {
   peek(asset: string | null): void
   /**
    * The bright button: runs the step the panel is about, and what is out of date before it. What a tool made before its
-   * press was undone is there still (`outputs`), and comes back without a run.
+   * press was undone is there still (`outputs`), and comes back without a run. The run carries what the panel says each
+   * step costs, or what `offer` does, where the press was of that.
    */
-  run(): Promise<void>
+  run(offer?: StepsOffer): Promise<void>
   /** Puts the tool in hand away and looks at what it made, or says that another window's took its place; false with none in hand. */
   putAway(elsewhere?: boolean): boolean
 }
@@ -129,7 +130,7 @@ async function runFree(store: Store, id: string, step: string): Promise<void> {
     const stop = store.subscribe(look)
     look()
   })
-  if (store.state.documentId === documentId) await act.runSteps(id, step, { free: true })
+  if (store.state.documentId === documentId) await act.runSteps(store, id, step, { free: true })
 }
 
 /**
@@ -137,7 +138,7 @@ async function runFree(store: Store, id: string, step: string): Promise<void> {
  * fails with why it cannot. `tool` is the step when it is none of the picture yet.
  */
 async function upToDate(id: string, step: string, tool?: Tool): Promise<Settings> {
-  const checks = await (tool ? api.checkSteps(id, tool) : api.checkSteps(id))
+  const checks = await (tool ? api.checkSteps(id, { tool }) : api.checkSteps(id))
   const check = checks.find((c) => c.id === step)
   if (!check?.settings) throw new Error(check?.blocker ?? '插件没有更新这一步的设置')
   return check.settings as Settings
@@ -181,7 +182,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const link = links.find((l) => l.step.id === step)
   const c = link && kinds.get(link.step.kind)
   const check = step === null ? undefined : checks.checks.get(step)
-  const instant = !!link && !!c && atOnce(c) && !staleBefore(links, link).length && !check?.blocker && !check?.costs.length
+  const instant = !!link && !!c && atOnce(c) && !staleBefore(links, link).length && !check?.blocker && !check?.waits && !check?.costs.length
 
   const latest = useRef<{ page: EditPage | null; who: string; kinds: StepKinds }>({ page: null, who, kinds })
   /** The kind that marked a part last, which the keys of the ways to mark take in hand. */
@@ -290,8 +291,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const e = editingRef.current
       if (e && page) put({ ...without(e, page), step })
     }
-    /** Runs step `step` of `page`, or the tool in hand it is of, as that step. */
-    const start = async (page: EditPage, step: string) => {
+    /** Runs step `step` of `page`, or the tool in hand it is of, as that step, at what `page` or `offer` says it costs. */
+    const start = async (page: EditPage, step: string, offer: StepsOffer | undefined) => {
       const { who, kinds } = latest.current
       if (!(await page.writer.flush())) return
       const read = () => readImage(store.state.doc.nodes[page.node])
@@ -321,7 +322,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       // Left up to compare, the state before would stand over what the run makes.
       const hand = editingRef.current?.hand
       change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })
-      await act.runSteps(page.node, step, link.fresh ? { again: true } : undefined)
+      await act.runSteps(store, page.node, step, { again: true, shown: placesOf(page.checks.checks.values()), ...(offer && { offer }) })
     }
     return {
       take,
@@ -354,13 +355,13 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         return (at = Infinity) => held && at - from >= CLICK_MS && change({ held: false })
       },
       peek: (peek) => editingRef.current?.peek !== peek && change({ peek }),
-      async run() {
+      async run(offer) {
         const { page } = latest.current
         const step = page?.link?.step.id
         if (!page || step === undefined || !holds(store.state, 'run') || pressed.has(step)) return
         pressed.add(step)
         try {
-          await start(page, step)
+          await start(page, step, offer)
         } finally {
           pressed.delete(step)
         }

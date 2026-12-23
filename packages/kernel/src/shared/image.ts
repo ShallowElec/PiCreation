@@ -441,6 +441,24 @@ export const currentResult = (p: ImageParams): Result | undefined => p.results[p
 /** What a result, the picture's own or an edit step's, is: a picture unless it says otherwise. */
 export const kindOf = (r: Result | StepResult): MediaKind => ('kind' in r && r.kind) || 'image'
 
+/**
+ * What a run of picture `p` makes, as its recipe says, where the picture it has does not tell: it has none yet, or one
+ * made at another size or length. Its edit steps read that, so it is what they cost after the run. Undefined where the
+ * picture it has tells, and for sound, which has no edit steps.
+ */
+export function pictureToCome(
+  p: ImageParams,
+): { kind: Exclude<MediaKind, 'audio'>; width: number; height: number; duration?: number; fps?: number } | undefined {
+  const { recipe } = p
+  if (!recipe || recipe.output === 'audio') return undefined
+  const { output: kind, width, height, duration, fps } = recipe
+  const had = currentResult(p)
+  const asked = had?.made?.recipe ?? (had && { ...had, output: kindOf(had) })
+  const media = { kind, width, height, ...(kind === 'video' ? { duration, fps } : {}) }
+  const told = asked?.output === kind && Object.entries(media).every(([k, v]) => k === 'kind' || asked[k as 'width'] === v)
+  return told ? undefined : media
+}
+
 /** Whether picture `p` is a video: what it shows moves, or, with nothing made yet, its recipe makes one. */
 export function isVideo(p: ImageParams): boolean {
   const shown = shownResult(p)
@@ -938,12 +956,16 @@ export function defaultRecipe(
 const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean => b.ready && !b.missing && b.key?.state !== 'invalid'
 
 /**
- * The models of `info` that can run now: the backend that runs each can, and lists nothing the model still lacks
- * (`ModelChoice.lacking`), such as a workflow's node pack, nor holds it back for its server's owner (`approval`).
+ * The models of `info` that can run now: the backend that runs each can, its machine can run the model
+ * (`ModelChoice.unfit`), and it lists nothing the model still lacks (`ModelChoice.lacking`), such as a workflow's node
+ * pack, nor holds it back for its server's owner (`approval`).
  */
-export const runnableModels = <M extends { backend: string; lacking?: readonly string[]; approval?: string }>(
+export const runnableModels = <M extends { backend: string; lacking?: readonly string[]; approval?: string; unfit?: string }>(
   info: { models: M[] } & Pick<BackendInfo, 'backends'>,
-): M[] => info.models.filter((m) => !m.lacking?.length && !m.approval && info.backends.some((b) => b.id === m.backend && canRun(b)))
+): M[] =>
+  info.models.filter(
+    (m) => m.unfit === undefined && !m.lacking?.length && !m.approval && info.backends.some((b) => b.id === m.backend && canRun(b)),
+  )
 
 /** Different engines can offer different inputs for the same file. Until a location is chosen, check each separately. */
 export function* pictureTargets(info: BackendInfo, shortcut?: 'image' | 'video') {
@@ -977,21 +999,22 @@ export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.
 /**
  * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or
  * not it can run the model now, since a run never moves elsewhere behind their back; else the only one that offers it,
- * not counting a platform `keyless` for the person while another offers it too, unless that one is `billed` by the
- * time, which only the person sends runs to. Undefined when the person picks first: several offer it and none was
- * chosen, or only a billed one does; or when none does.
+ * not counting one `useless` to the person while another offers it too, a platform without their key or a machine the
+ * model does not fit (`ModelChoice.unfit`), unless that one is `billed` by the time, which only the person sends runs to.
+ * Undefined when the person picks first: several offer it and none was chosen, or only a billed one does; or when none
+ * does.
  */
 export function resolvePlace(
   places: readonly string[],
   chosen: string | undefined,
   billed: (backend: string) => boolean,
-  keyless: (backend: string) => boolean,
+  useless: (backend: string) => boolean,
 ): string | undefined {
   if (chosen !== undefined) return chosen
   // A platform without the person's key is no choice to them: a model several platforms offer, such as one of an
   // identity, runs on the one they have a key for, as it did when that one alone offered it.
-  const keyed = places.filter((p) => !keyless(p))
-  const offering = keyed.length ? keyed : places
+  const useful = places.filter((p) => !useless(p))
+  const offering = useful.length ? useful : places
   const [only] = offering
   return offering.length === 1 && only !== undefined && !billed(only) ? only : undefined
 }
@@ -1008,7 +1031,7 @@ export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'
     placesOf(info, model),
     info.runsOn[model],
     (id) => !!backend(id)?.billed,
-    (id) => !!backend(id)?.missing,
+    (id) => !!backend(id)?.missing || info.models.some((m) => m.id === model && m.backend === id && m.unfit !== undefined),
   )
 }
 

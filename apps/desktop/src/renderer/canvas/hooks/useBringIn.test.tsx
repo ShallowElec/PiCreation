@@ -6,7 +6,7 @@ import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { toast } from '../../toast'
 import { View } from '../view'
-import { MODEL_TYPE } from '../incoming'
+import { EDITOR_TYPE, MODEL_TYPE } from '../incoming'
 import { useBringIn, type BringIn } from './useBringIn'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
@@ -75,6 +75,24 @@ it('a project file dropped on a project shared to be looked at only is still imp
   const imported = vi.spyOn(act.projects, 'importFile').mockResolvedValue(undefined)
   const { said } = dropped(['view', 'own'], { files: [new File([], '海边.picreation')], getData: () => '' })
   expect({ imported: imported.mock.calls.map(([file]) => file.name), said }).toEqual({ imported: ['海边.picreation'], said: [] })
+})
+
+it('a model that only edits pictures is refused at the pointer over an empty canvas, with why', async () => {
+  const { page, bring } = bringing(['view', 'edit'], {
+    backend: { models: [], backends: [] },
+    settings: { width: 1024, height: 1024 },
+    document: { nodes: {}, edges: {} },
+  })
+  const drag = { items: [], files: [], dropEffect: 'copy', types: [EDITOR_TYPE] }
+  await page.settle(() =>
+    bring()?.handlers.onDragOver({
+      preventDefault: () => undefined,
+      dataTransfer: drag,
+      clientX: 500,
+      clientY: 500,
+    } as unknown as React.DragEvent),
+  )
+  expect([bring()?.dropping?.invalid, drag.dropEffect]).toEqual(['只能编辑图片', 'none'])
 })
 
 it('a model stays under the pointer and is refused over another card', async () => {

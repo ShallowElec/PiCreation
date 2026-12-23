@@ -8,6 +8,7 @@ import { API_VERSION } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel, type KernelOptions } from '../kernel'
 import { autoV2, type LibraryEntry, type ModelsState } from '../shared/models'
+import { weights } from '../testing'
 
 const SITE = 'https://hub.example'
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -50,7 +51,7 @@ const rule = {
 }
 
 /** What each file the site serves holds, by name. */
-const content = (file: string) => `the bytes of ${file}`
+const content = (file: string) => weights(`the bytes of ${file}`)
 /** The site's models by id: each one's current version and its one file. */
 const MODELS: Record<string, { name: string; version: string; file: string }> = {
   1: { name: 'Pixel', version: 'v1', file: 'pixel-v1.safetensors' },
@@ -58,8 +59,8 @@ const MODELS: Record<string, { name: string; version: string; file: string }> = 
   3: { name: 'Line', version: 'v1', file: 'line-v1.safetensors' },
 }
 /** A file the user has on disk that the site knows as model 1, and one it does not know. */
-const KNOWN = 'the bytes the site knows'
-const UNKNOWN = 'bytes nobody knows'
+const KNOWN = weights('the bytes the site knows')
+const UNKNOWN = weights('bytes nobody knows')
 
 let dir = ''
 let kernel: Kernel

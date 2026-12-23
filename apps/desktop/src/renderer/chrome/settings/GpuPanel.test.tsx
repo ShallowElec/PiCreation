@@ -47,6 +47,18 @@ it.each([
   expect(found.reduce((a, b) => a + b, 0)).toBeCloseTo(100)
 })
 
+it('only the size of a card shows when no driver says what is in use of it', () => {
+  const gpu: GpuState = {
+    devices: [{ index: 0, name: 'AMD Radeon RX 7800 XT', totalBytes: 16 * GiB }],
+    holders: [],
+    others: [],
+    pressure: 'ok',
+  }
+  const html = renderToStaticMarkup(<GpuPanel gpu={gpu} machine="本机" />)
+  expect(html).toContain('<small class="">共 16.0 GB</small>')
+  for (const claim of ['已用', '空闲', '其他程序 0']) expect(html).not.toContain(claim)
+})
+
 it('the other programs show once each by name, with how many and what they hold, or a dash when it is not known', () => {
   const others = [
     ...[1, 2, 3].map((pid) => ({ pid, name: 'electron', bytes: 20 * 2 ** 20 })),

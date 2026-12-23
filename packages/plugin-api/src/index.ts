@@ -80,13 +80,16 @@ export type {
   ModelCard,
   ModelEntry,
   ModelFormat,
+  ModelHeader,
   ModelKind,
   ModelLibrary,
+  ModelOffer,
   ModelQuery,
   ModelSource,
+  OfferedFile,
 } from './models'
 export type { DocumentEdge, DocumentNode, DocumentSnapshot, LogLevel, PluginContext, PluginModule } from './plugin'
-export type { JsonEvent, JsonLineClient, ProcessService, ProcessSpec, ProcessState, RunSpec, Supervised } from './process'
+export type { JsonEvent, JsonLineClient, ProcessService, ProcessSpec, ProcessState, RunSpec, StartFailure, Supervised } from './process'
 export type { Json, ProviderHooks } from './provider'
 export type {
   ComponentFound,

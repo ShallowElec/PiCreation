@@ -338,6 +338,7 @@ it.each([
     [generated('m'), backend({ runsOn: { m: 'moss' } })],
     [generated('m'), backend({ runsOn: { m: 'other' } })],
   ],
+  ['the last engine still starting has started', [generated('m'), backend({ starting: true })], [generated('m'), backend()]],
 ] as const)('checks a picture’s steps again when %s', (_, before, after) => {
   expect(stepChecksKey(...before)).not.toBe(stepChecksKey(...after))
 })

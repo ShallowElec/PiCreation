@@ -17,7 +17,7 @@ import { underWay } from './gesture'
 import type { EditPage } from './hooks/useEditPage'
 import { MaskTint, MaskTool } from './MaskTool'
 import type { Sides, StepInputSize } from './StepForm'
-import { noteStepChecks, stepChecksKey, stepName } from './stepState'
+import { checkStepsOnce, stepChecksKey, stepName } from './stepState'
 import { TrimBar, type Trim } from './TrimBar'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
@@ -306,33 +306,6 @@ const NONE: ReadonlyMap<string, StepCheck> = new Map()
 /** Nothing asked: one object, so setting it again draws nothing again. */
 const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: string; key: string | null } = { checks: NONE, key: null }
 
-/** The checks of steps under way, by the plugins' contributions they are made with, then picture and `stepChecksKey`. */
-const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
-
-/**
- * `checkSteps` of picture `id` as `key` (`stepChecksKey`) says it is, shared while under way: the card, the row of
- * states, the page's panel and the run button of one picture each check its steps, and as their timers end together, the
- * first one's call answers them all. Once plugins change, the check is made anew. Its answer is kept for what is worked out at
- * once (`knownStepChecks`).
- */
-export function checkStepsOnce(store: Store, id: string, key: string): Promise<StepCheck[]> {
-  const plugins = store.state.contributions.entries
-  const open = checking.get(plugins) ?? new Map<string, Promise<StepCheck[]>>()
-  checking.set(plugins, open)
-  const at = `${id}\n${key}`
-  const asked =
-    open.get(at) ??
-    api
-      .checkSteps(id)
-      .then((checks) => {
-        noteStepChecks(plugins, id, key, checks)
-        return checks
-      })
-      .finally(() => open.delete(at))
-  open.set(at, asked)
-  return asked
-}
-
 /**
  * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever what `stepChecksKey` covers or the
  * plugins change. With `tool`, what a tool in hand would add, `p` has it as a step and it is checked as one. Nothing is
@@ -351,7 +324,7 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
     }
     let current = true
     const timer = setTimeout(() => {
-      const answer = tool ? api.checkSteps(id, tool) : checkStepsOnce(store, id, key)
+      const answer = tool ? api.checkSteps(id, { tool }) : checkStepsOnce(store, id, key)
       answer.then(
         (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])), key }),
         (error: unknown) => current && setState({ checks: new Map(), problem: reasonInWords(error), key }),

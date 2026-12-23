@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -14,6 +14,7 @@ import { libraryModels } from './modelQuery'
 import type * as Classify from './classify'
 import { ROLES, type Principal } from './shared/auth'
 import type { LibraryEntry, ModelState, ModelsPage } from './shared/models'
+import { gguf } from './testing'
 
 /** While set, a scan opening a file waits on it, which lets a test act while a scan is under way. */
 const reading = vi.hoisted(() => ({ wait: undefined as ((path: string) => Promise<void>) | undefined }))
@@ -584,6 +585,69 @@ describe('ModelLibrary', () => {
     expect((await readFile(moved, 'latin1')).slice(-1)).toBe('a')
   })
 
+  describe('with a file that is not whole', () => {
+    const film = () => join(dir, 'data/models/film.safetensors')
+    const cut = async () => (await safetensors(film(), LORA), await truncate(film(), (await stat(film())).size - 1))
+    const quantised = async (bytes: Buffer) => (
+      await mkdir(join(dir, 'data/models'), { recursive: true }),
+      await writeFile(join(dir, 'data/models/film.gguf'), bytes)
+    )
+
+    it.each([
+      ['a safetensors file cut short', cut],
+      ['a GGUF file cut short', () => quantised(gguf({}, { 'img_in.weight': [4, 64] }, true).subarray(0, -1))],
+      ['a web page saved under a model’s name', () => quantised(Buffer.from('<!doctype html><title>Sign in</title>'))],
+    ])('shows %s as incomplete, and gives no plugin it', async (_, write) => {
+      await write()
+      const library = await open()
+      expect(library.state().models.map((m) => library.about(m.id).incomplete)).toEqual([true])
+      expect(library.list()).toEqual([])
+    })
+
+    it('gives plugins the file once all of it is there', async () => {
+      await cut()
+      const library = await open()
+      await safetensors(film(), LORA)
+      await library.rescan()
+      expect(library.list()).toMatchObject([{ path: film(), kind: 'lora' }])
+      expect(library.about(library.list()[0]!.id)).not.toHaveProperty('incomplete')
+    })
+
+    it('asks whether a file is whole that an earlier version of the app kept without asking', async () => {
+      await cut()
+      const { size, mtimeMs: modified } = await stat(film())
+      const known = { [film()]: { size, modified, kind: 'lora', format: 'safetensors', sha256: 'a'.repeat(64) } }
+      await writeFile(join(dir, 'data/library.json'), JSON.stringify({ known }))
+      expect((await open()).list()).toEqual([])
+    })
+
+    // Only another user than root is kept from reading a file by its mode, and only elsewhere than on Windows.
+    describe.skipIf(!process.getuid?.())('or that cannot be read', () => {
+      it('lists the file and the others all the same, and says what it is once the app is opened again', async () => {
+        const grain = await safetensors(join(dir, 'data/models/grain.safetensors'), LORA)
+        await safetensors(film(), LORA, 'locked')
+        await chmod(film(), 0)
+        const library = await open()
+        expect(library.list().map((m) => [m.path, m.kind])).toEqual([
+          [film(), 'other'],
+          [grain, 'lora'],
+        ])
+        expect(library.state().models.filter((m) => library.about(m.id).incomplete)).toEqual([])
+        await library.close()
+        await chmod(film(), 0o644)
+        expect((await open()).list().map((m) => m.kind)).toEqual(['lora', 'lora'])
+      })
+
+      it('keeps what it knew of the file', async () => {
+        await safetensors(film(), LORA)
+        const library = await open()
+        await chmod(film(), 0)
+        await library.refresh([library.list()[0]!.id])
+        expect(library.list()).toMatchObject([{ path: film(), kind: 'lora' }])
+      })
+    })
+  })
+
   it('takes what a plugin says a file is over what it worked out, and keeps it across restarts', async () => {
     const file = await safetensors(join(dir, 'data/models/dit.safetensors'), ['blocks.0.attn.weight'])
     await (await open()).register({ path: file, kind: 'model', architecture: 'moss-image' })
@@ -729,6 +793,15 @@ describe('the 模型库 query', () => {
     expect(models[0]!.missing?.map((m) => m.kind) ?? []).toEqual(lacks)
   })
 
+  it('counts no file cut short as a part a model lacks', async () => {
+    await safetensors(join(dir, 'data/models/flux.safetensors'), FLUX)
+    await safetensors(join(dir, 'data/models/t5.safetensors'), T5)
+    const vae = await safetensors(join(dir, 'data/models/ae.safetensors'), VAE)
+    await truncate(vae, (await stat(vae)).size - 1)
+    const { models } = await (await start()).queryModels({})
+    expect(Object.fromEntries(models.map((m) => [m.name, m.state]))).toEqual({ ae: 'incomplete', flux: 'partial', t5: 'ready' })
+  })
+
   it.each([
     [
       'only configs, which make it no model of its own but a bundle of configs',
@@ -775,7 +848,7 @@ describe('the 模型库 query', () => {
 
   it('takes the type the person set over what the file was worked out to be', async () => {
     await mkdir(join(dir, 'data/models'), { recursive: true })
-    await writeFile(join(dir, 'data/models/mystery.gguf'), 'quantised weights')
+    await writeFile(join(dir, 'data/models/mystery.gguf'), gguf({}))
     const k = await start()
     const [found] = (await k.queryModels({})).models
     expect(found).toMatchObject({ kind: 'other', state: 'unrecognised' })

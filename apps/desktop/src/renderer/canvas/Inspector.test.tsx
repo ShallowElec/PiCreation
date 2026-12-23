@@ -839,10 +839,12 @@ it.each([
   expect(page.said()).toContain(label)
 })
 
-it.each<[string, string[], string, string | null]>([
-  ['only waits for the jobs each of them lost, at no price', ['a', 'b'], '重新连接', null],
-  ['makes the ones that lost none, at the price of those alone', ['a'], '全部重新生成', '¥0.10'],
-])('the run button of several pictures %s', async (_, lost, label, price) => {
+it.each<[string, string[], string, string | null, string[]]>([
+  ['only waits for the jobs each of them lost, at no price', ['a', 'b'], '重新连接', null, []],
+  ['makes the ones that lost none, at the price of those alone, and waits for the others', ['a'], '全部重新生成', '¥0.10', ['b']],
+])('the run button of several pictures %s', async (_, lost, label, price, made) => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
+  const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
   const store = storeWith([picture('a'), picture('b')], [], offered)
@@ -852,7 +854,13 @@ it.each<[string, string[], string, string | null]>([
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  expect({ label: page.said().includes(label), price: /¥[\d.]+/.exec(page.text())?.[0] ?? null }).toEqual({ label: true, price })
+  expect(/¥[\d.]+/.exec(page.text())?.[0] ?? null).toBe(price)
+  await page.click(label)
+  await page.settle()
+  expect({ waited: reconnect.mock.calls.flat(), made: run.mock.calls.flatMap(([ids]) => ids) }).toEqual({
+    waited: lost.map((node) => `r-${node}`),
+    made,
+  })
 })
 
 it.each<[string, Inspected]>([

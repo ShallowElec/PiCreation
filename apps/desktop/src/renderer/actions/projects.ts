@@ -7,6 +7,7 @@
  */
 import type { ImportReport, Navigation, ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION, EXPORTING_NOW } from '@picreation/kernel/shared/calls/bundle'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { api, randomId, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
 import { dropHomeProject, homeOrganizationKey } from '../home/home'
@@ -64,12 +65,16 @@ async function go(answer: Navigation | null): Promise<void> {
   loadPage(answer.navigate)
 }
 
-/** Opens the first project of `dirs` that opens, which one another copy of the app has open does not, else a new one. */
+/**
+ * Opens the first project of `dirs` that opens, which one another copy of the app has open does not, else a new one.
+ * None does while the one to remove cannot be left (`unavailable`), as the person was just asked.
+ */
 async function openAny(dirs: readonly string[]): Promise<Navigation | null> {
   for (const dir of dirs)
     try {
       return await api.openProject(dir)
     } catch (error) {
+      if (error instanceof KernelError && error.code === 'unavailable') throw error
       console.warn(`[projects] could not open ${dir} in place of the project to remove:`, error)
     }
   return api.newProject()

@@ -6,12 +6,13 @@
 import { useSyncExternalStore } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
+import { offerWords } from '@picreation/kernel/shared/places'
 import { stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
-import { holds, lostStep, useStore, type Store } from '../store'
+import { holds, lostStep, ordersAgain, useStore, type Store } from '../store'
 import { blockedTip, ORDERS_AGAIN, Stat } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
@@ -26,7 +27,7 @@ import { MissingStep } from './MissingNode'
 import { PictureResults } from './PictureResults'
 import { awayTip, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
 import { StepSettings, type Sides } from './StepForm'
-import { blockerWords, isBusy, stepName } from './stepState'
+import { blockerWords, isBusy, offerOf, stepName } from './stepState'
 
 type Settings = Step['settings']
 
@@ -58,12 +59,20 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
   // A job one of them lost is waited for alone; those after it run once it is there, at the price the button then says.
   const lost = useStore(store, (s) => (pending ? undefined : lostStep(s, page.node, toRun)))
-  const again = run?.state === 'failed' && run.kind === 'steps' && (run.code === 'expired' || run.request !== undefined)
+  const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'steps'
+  // A run that stopped as a step costs more than the panel said asks that price, for it alone, of the next press.
+  const stopped = run?.state === 'failed' ? toRun.find((l) => l.step.id === run.step?.id) : undefined
+  const asked = run?.state === 'failed' && run.retry && stopped ? offerOf(run.retry, stopped.step.id) : undefined
   const priced = useStepsPrice(
     store,
-    toRun.map((l) => (l.step.id === step.id ? weighed(check) : checks.checks.get(l.step.id))),
+    toRun.map((l) => {
+      const c = l.step.id === step.id ? weighed(check) : checks.checks.get(l.step.id)
+      return c && asked && l === stopped ? { ...c, costs: asked.cost } : c
+    }),
   )
-  const price = undone ? { costs: [], free: true, rate: null } : priced
+  // Not known in part, what it all costs is not known.
+  const dearer = priced && asked && { ...priced, free: false, ...(asked.cost.length ? {} : { costs: [] }) }
+  const price = undone ? { costs: [], free: true, rate: null } : (dearer ?? priced)
 
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
   const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
@@ -134,10 +143,10 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
           store={store}
           icon={<Spark />}
           label={c.data.verb ?? c.data.name}
-          about={again && toRun.some((l) => l.step.id === run.step?.id) ? ORDERS_AGAIN : undefined}
+          about={[asked && offerWords(asked), again && stopped && ORDERS_AGAIN].filter(Boolean).join('\n') || undefined}
           off={why}
           price={price}
-          onPress={() => void page.do.run().catch(act.failed)}
+          onPress={() => void page.do.run(asked).catch(act.failed)}
         />
       )}
     </StoppedOr>

@@ -5,12 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { API_VERSION } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { encodePng, mp4, png } from '../../provider-kit/test/fake.ts'
 import type { ShellMessage } from './cli'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel, type KernelOptions } from './kernel'
 import { KeptRuns } from './keptRuns'
+import { Project } from './project'
 import { agent, modern } from './mcp/testing'
 import { Starting } from './backend'
 import { PaidRequests } from './paid'
@@ -18,9 +19,11 @@ import { PluginGone } from './runs'
 import type { Principal } from './shared/auth'
 import type { OpenRequest, Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
+import type { ShownPlaces } from './shared/places'
 import { defaultSettings } from './shared/prefs'
 import { resultsOf } from './shared/steps'
 import { newPictureRecipe } from './shared/standing'
+import type { StepCheck } from './shared/steps'
 
 /** A platform that keeps jobs: it counts what it is ordered and how often it is told to cancel, and answers as a test sets it. */
 const platform = {
@@ -48,19 +51,22 @@ const platform = {
   file: 0,
   /** It knows the jobs it took. */
   knows: true,
-  /** What it waits for before it answers an order. */
+  /** The side of the pictures it makes. */
+  side: 64,
+  /** What it waits for before it answers an order, or gives a file. */
   held: Promise.resolve(),
 }
 const FRESH = { ...platform }
 
 /**
- * The plugin of that platform. Its waits take a thousandth of their time, but for those of 15 s, which bound an answer:
+ * The plugin of that platform. Its waits take a thousandth of their time, but for those of 14 s, which bound an answer:
  * no look at a job (`max`) waits that long. It sends for model S without a word, as a plugin made before `sending` was,
- * model U has no price, and model Q answers with the picture itself, with no job to ask about.
+ * model U has no price, model Q answers with the picture itself, or its address, with no job to ask about,
+ * and model M asks for an edit by the size of the picture.
  */
 const plugin = (url: string) => `
 const { setTimeout } = globalThis
-globalThis.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 1000 && ms <= 30000 && ms !== 15000 ? ms / 1000 : ms, ...args)
+globalThis.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 1000 && ms <= 30000 && ms !== 14000 ? ms / 1000 : ms, ...args)
 const make = (operation) => ({ operation })
 const price = [{ amount: 0.6 }]
 const silent = (cloud) => ({ ...cloud, generate: (r, job) => cloud.generate(r, r.model === 's' ? { ...job, sending: undefined } : job) })
@@ -71,9 +77,10 @@ export const activate = (context) => context.backends.register(silent(context.pr
     { id: 'v', name: 'V', tiers: ['standard'], price, uses: { 'text-to-video': make('video') } },
     { id: 's', name: 'S', tiers: ['standard'], price, uses: { 'text-to-image': make('picture') } },
     { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture') } },
+    { id: 'm', name: 'M', tiers: ['standard'], price: [{ amount: 0.04, per: 'megapixel' }], uses: { 'instruct-edit': make('picture') } },
     { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once'), 'instruct-edit': make('once') } },
   ],
-  operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data' } }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
+  operations: { once: { submit: { url: 'once', json: { prompt: '{{prompt}}' } }, outputs: { list: 'outputs[]', base64: 'data', url: 'url' } }, ...Object.fromEntries(['picture', 'video'].map((kind) => [kind, {
     submit: { url: 'jobs', json: { prompt: '{{prompt}}' } },
     job: { id: 'id' },
     poll: { call: { url: 'jobs/{{job.id}}' }, max: 10, status: 'status', done: ['completed'], failed: ['cancelled'] },
@@ -108,8 +115,9 @@ beforeEach(async () => {
       res.end(JSON.stringify(json))
     }
     const [, of, id = '', verb] = (req.url ?? '').split('/')
-    const bytes = (video: boolean) =>
-      Buffer.from(video ? mp4() : platform.differs ? encodePng(new Uint8Array(64 * 64 * 4).fill(200 - ++pictures), 64, 64) : png(64, 64))
+    const { side } = platform
+    const differing = () => encodePng(new Uint8Array(side * side * 4).fill(200 - ++pictures), side, side)
+    const bytes = (video: boolean) => Buffer.from(video ? mp4() : platform.differs ? differing() : png(side, side))
     const made = (video = false) => ({
       outputs: [platform.file ? { url: `http://${req.headers.host}/file/${id}` } : { data: bytes(video).toString('base64') }],
     })
@@ -128,8 +136,10 @@ beforeEach(async () => {
       if (platform.takesCancel) cancelled.add(id)
       answer({})
     } else if (of === 'file') {
-      res.writeHead(platform.file)
-      res.end(bytes(id === 'video'))
+      void platform.held.then(() => {
+        res.writeHead(platform.file)
+        res.end(bytes(id === 'video'))
+      })
     } else if (of === 'made' && platform.made !== 200) answer({ error: 'no' }, platform.made)
     else if (of === 'made') answer(made(id === 'video'))
     else if (!platform.knows) answer({ error: 'no such job' }, 404)
@@ -179,7 +189,7 @@ type Thing = 'picture' | 'video' | 'step'
 const ready = () =>
   soon(async () => {
     const { backend, plugins } = await kernel.session()
-    expect(backend.models).toHaveLength(5)
+    expect(backend.models).toHaveLength(6)
     expect(plugins.plugins.map((p) => p.state)).toEqual(['active', 'active'])
   })
 
@@ -204,7 +214,13 @@ async function add(thing: Thing, count = 1, by = thing === 'video' ? 'V' : 'P'):
   return (outcome.result as { id: string }).id
 }
 
-const run = (thing: Thing, id: string) => (thing === 'step' ? kernel.runSteps(id) : kernel.run([id]))
+/** Where the page says edit steps go, and what they ask there, once `checks` answered. */
+const shownOf = (checks: StepCheck[]): ShownPlaces =>
+  Object.fromEntries(checks.flatMap(({ id, shown, costs }) => (shown ? [[id, { places: shown, cost: costs }]] : [])))
+/** Runs the edit steps of card `id` as its page does, which shows their price first; `again` runs the one it has for more results. */
+const runSteps = async (id: string, again?: true) =>
+  kernel.runSteps(id, again && 's', { ...(again ? { again } : {}), shown: shownOf(await kernel.checkSteps(id)) })
+const run = (thing: Thing, id: string) => (thing === 'step' ? runSteps(id) : kernel.run([id]))
 /** Orders `thing` by model `by` on a card of its own, and answers the card's id once the platform has the order. */
 async function ordered(thing: Thing, by?: string): Promise<string> {
   const id = await add(thing, 1, by)
@@ -216,12 +232,12 @@ async function ordered(thing: Thing, by?: string): Promise<string> {
 }
 
 /** Resolves once what `thing` ordered is on card `id`, ordered and paid for `times` in all, with nothing left open. */
-const arrived = (thing: Thing, id: string, times = 1) =>
+const arrived = (thing: Thing, id: string, times = 1, seen = () => kernel.session()) =>
   soon(async () => {
-    const p = await card(id)
-    const { runs, spent } = await kernel.session()
+    const { document, runs, spent, openRequests = [] } = await seen()
+    const p = readImage(document.nodes[id])!
     const there = thing === 'step' ? !!p.outputs['s'] : p.results.length > 0
-    expect({ there, runs, open: await open(), orders: platform.orders }).toEqual({ there: true, runs: [], open: [], orders: times })
+    expect({ there, runs, openRequests, orders: platform.orders }).toEqual({ there: true, runs: [], openRequests: [], orders: times })
     expect(spent).toEqual([{ amount: expect.closeTo(0.6 * times), currency: 'USD' }])
   })
 
@@ -487,7 +503,10 @@ describe('a job one person of a server lost at the platform', () => {
     await start({ principalHeader: true, people: join(dir, 'people'), gateway })
     const id = await add(thing)
     const [ann, bob] = [as('ann'), as('bob')]
-    const run = (page: typeof ann) => (thing === 'step' ? page.call('runSteps', [id]) : page.call('run', [[id]]))
+    const run = async (page: typeof ann) =>
+      thing === 'step'
+        ? page.call('runSteps', [id, null, { shown: shownOf((await page.call('checkSteps', [id])) as StepCheck[]) }])
+        : page.call('run', [[id]])
     await run(ann)
     await soon(async () => expect((await ann.seen()).runs[0]).toMatchObject({ phase: '生成中' }))
     platform.drops = Infinity
@@ -517,6 +536,28 @@ describe('a job one person of a server lost at the platform', () => {
       })
       expect(platform.orders).toBe(2)
       expect((await ann.seen()).openRequests).toMatchObject([{ status: 'lost' }])
+    },
+    60_000,
+  )
+
+  it.each(['picture', 'step'] as const)(
+    'is paid for though the %s it made finds the server’s disk full, which they are told, and is fetched for nothing once there is room',
+    async (thing) => {
+      const { id, ann } = await lostOn(thing)
+      const full = Object.assign(new Error("ENOSPC: no space left on device, open '/srv/people/bob/x.png'"), { code: 'ENOSPC' })
+      const stored = vi.spyOn(Project.prototype, 'putFile').mockRejectedValue(full)
+      onTestFinished(() => stored.mockRestore())
+      const [request] = (await ann.seen()).openRequests!
+      await ann.call('reconnect', [request!.id])
+      const message = '任务已完成并计费，但结果没有保存：服务器磁盘空间不足，请所有者腾出空间'
+      await soon(async () => expect((await ann.seen()).runs).toMatchObject([{ state: 'failed', message }]))
+      expect(await ann.seen()).toMatchObject({
+        spent: [{ amount: 0.6 }],
+        openRequests: [{ id: request!.id, unfetched: true, reconnects: true }],
+      })
+      stored.mockRestore()
+      await ann.call('reconnect', [request!.id])
+      await arrived(thing, id, 1, ann.seen)
     },
     60_000,
   )
@@ -569,6 +610,74 @@ it('a picture that came with the answer to its request and cannot be stored is p
   await back()
 }, 60_000)
 
+it.each([
+  ['its platform refuses', 403, '平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表'],
+  ['cannot be reached', 500, '无法连接平台：检查网络或代理后重试'],
+])(
+  'a picture that came as an address that %s, with no job, is fetched later at no other cost',
+  async (_, file, why) => {
+    platform.file = file
+    const id = await add('picture', 1, 'Q')
+    await kernel.run([id])
+    const { id: request, unfetched } = await lost(id)
+    expect({ unfetched, said: (await failure())?.message, spent: (await kernel.session()).spent }).toEqual({
+      unfetched: true,
+      said: `任务已完成并计费，但结果没有保存：${why}`,
+      spent: [{ amount: 0.6, currency: 'USD' }],
+    })
+    platform.file = 200
+    await kernel.reconnect(request)
+    await arrived('picture', id)
+  },
+  60_000,
+)
+
+it('what a picture cost is in the ledger again after the app quit while the disk of its project alone was full', async () => {
+  const id = await ordered('picture')
+  const back = await noRoom()
+  const ledger = join((await kernel.session()).project.dir, 'agent')
+  await writeFile(ledger, '')
+  platform.says = 'completed'
+  const { id: request } = await lost(id)
+  await kernel.close()
+  await back()
+  await rm(ledger)
+  await start()
+  await ready()
+  expect((await kernel.session()).spent).toEqual([{ amount: 0.6, currency: 'USD' }])
+  await kernel.reconnect(request)
+  await arrived('picture', id)
+}, 60_000)
+
+it('a picture that came as an address, with no job, arrives though the project is closed before its file is there', async () => {
+  const { id, answer } = await asked('Q')
+  const { project } = await kernel.session()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  Object.assign(platform, { file: 200, held: promise })
+  answer()
+  await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '下载结果' }))
+  await kernel.newProject()
+  resolve()
+  await kernel.openProject(project.dir)
+  await arrived('picture', id)
+}, 60_000)
+
+it.each(things)(
+  'a %s fetched once its platform asks another price is put down at the price it was sent at',
+  async (thing) => {
+    const id = await ordered(thing)
+    await kernel.close()
+    const host = join(dir, 'plugins', 'cloud', 'host.mjs')
+    const before = await readFile(host, 'utf8')
+    expect(before).toContain('amount: 0.6')
+    await writeFile(host, before.replace('amount: 0.6', 'amount: 0.9'))
+    platform.says = 'completed'
+    await start()
+    await arrived(thing, id)
+  },
+  60_000,
+)
+
 it('keeps a job the platform took while the list of requests could not be written, once that can be as the app quits', async () => {
   const { id, answer } = await asked()
   const file = await runsFile()
@@ -583,6 +692,26 @@ it('keeps a job the platform took while the list of requests could not be writte
   await start()
   await arrived('picture', id)
 }, 60_000)
+
+it.each(things)(
+  'a %s that was paid for as the app was killed, before its request was written down as paid, is put down once',
+  async (thing) => {
+    const id = await ordered(thing)
+    const files = [await runsFile(), join((await kernel.session()).project.dir, 'project.json')]
+    for (const file of files) await copyFile(file, `${file}-killed`)
+    expect(await readFile(files[0]!, 'utf8')).not.toContain('charged')
+    platform.says = 'completed'
+    await arrived(thing, id)
+    await kernel.close()
+    for (const file of files) await rename(`${file}-killed`, file)
+    await start()
+    // A step's job is gone on with only once its plugin is there, which a run before that would be in the way of.
+    await ready()
+    if (thing === 'step') await run(thing, id)
+    await arrived(thing, id)
+  },
+  60_000,
+)
 
 it('quits as soon as a picture asked for just before has come, which its card shows when the app starts again', async () => {
   const { id, answer } = await asked('Q')
@@ -697,17 +826,43 @@ it('a step changed since its job was lost orders what it asks for now, and waits
   }
   await told('清晨')
   await expect(kernel.reconnect(request)).rejects.toThrow('这个编辑步骤已更改或删除')
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect(platform.orders).toBe(2))
   await kernel.cancel(id)
   await soon(async () => expect((await kernel.session()).runs).toEqual([]))
   expect((await open()).map((r) => [r.id, r.reconnects])).toEqual([[request, undefined]])
   await told('黄昏')
   platform.says = 'completed'
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
   expect({ open: await open(), orders: platform.orders }).toEqual({ open: [], orders: 2 })
 }, 60_000)
+
+it.each<[string, Partial<Recipe>, boolean]>([
+  ['whose words it did not send', { prompt: '森林' }, true],
+  ['whose guidance it sent', { cfg: 9 }, false],
+])(
+  'a lost job of an edit step, with the recipe of its card changed since, %s, is waited for: %#',
+  async (_, change, waits) => {
+    const id = await add('step')
+    const { recipe } = await card(await add('picture'))
+    const set = (params: Partial<ImageParams>) => kernel.execute({ command: 'node.setParams', args: { id, params } })
+    await set({ recipe })
+    await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount: 1, currency: 'USD' } })
+    await runSteps(id)
+    await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '生成中' }))
+    platform.drops = Infinity
+    await lost(id)
+    Object.assign(platform, { drops: 0, says: 'completed' })
+    await set({ recipe: { ...recipe!, ...change } })
+    expect((await open()).map((r) => !!r.reconnects)).toEqual([waits])
+    if (!waits) return
+    // Nobody is at a page to say yes to more than the budget has left.
+    await runSteps(id)
+    await arrived('step', id)
+  },
+  60_000,
+)
 
 it('a picture changed since its job was lost says that what the job makes is of what it asked for then', async () => {
   const id = await ordered('picture')
@@ -724,7 +879,7 @@ it('an edit step the app was killed on as its request left says so on its card o
   const id = await add('step')
   const answer = Promise.withResolvers<void>()
   platform.held = answer.promise
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect(platform.orders).toBe(1))
   const file = await runsFile()
   await copyFile(file, `${file}-killed`)
@@ -780,6 +935,27 @@ it.each<[string, (id: string) => Promise<void>, string, string, number]>([
   },
   60_000,
 )
+
+it('an agent runs the edit steps of a card whose picture may have been ordered, and not again a step that may have been', async () => {
+  const mcp = { fetch: (request: Request, by: Principal) => kernel.mcp(request, by) }
+  const by = agent(['view', 'edit', 'run'], { allowance: { amount: 5, currency: 'USD' } })
+  const tool = async (name: string, args: object) => (await modern(mcp, by, 'tools/call', { name, arguments: args })).body.result
+  const steps = () => tool('generate', { items, what: 'steps' })
+  const id = await add('step')
+  const { recipe } = await card(await add('picture'))
+  await kernel.execute({ command: 'node.setParams', args: { id, params: { name: '黄昏', recipe } } })
+  platform.drops = 1
+  await kernel.run([id])
+  await soon(async () => expect(await open()).toMatchObject([{ status: 'unknown', kind: 'generate' }]))
+  await soon(async () => expect(await failure()).toBeDefined())
+  const items = /p\d+(?= 「黄昏」)/.exec(JSON.stringify(await tool('find_items', {})))
+  platform.drops = 1
+  expect(await steps()).not.toMatchObject({ isError: true })
+  await soon(async () => expect(await open()).toMatchObject([{ kind: 'generate' }, { status: 'unknown', kind: 'steps', step: 's' }]))
+  await soon(async () => expect(await failure()).toMatchObject({ kind: 'steps' }))
+  expect(await steps()).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/^Not started/) }] })
+  expect(platform.orders).toBe(2)
+}, 60_000)
 
 describe('a run the person cancels', () => {
   /** What is left of it: how many results its card has, what is said of its request, and what was spent. */
@@ -871,6 +1047,21 @@ describe('a run the person cancels', () => {
     await soon(async () => expect(await left(id)).toEqual({ results: 0, open: [['expired', false]], spent: [0.6] }))
   }, 60_000)
 
+  it('whose file is not to be had by then is paid for, and fetched as the platform is asked again', async () => {
+    const id = await ordered('picture')
+    const { promise, resolve } = Promise.withResolvers<void>()
+    Object.assign(platform, { file: 403, held: promise, says: 'completed' })
+    await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '下载结果' }))
+    await kernel.cancel(id)
+    resolve()
+    await soon(async () => expect(await left(id)).toEqual({ results: 0, open: [['stopped', true]], spent: [0.6] }))
+    const [request] = await open()
+    expect(request).toMatchObject({ unfetched: true })
+    platform.file = 200
+    await kernel.checkRequest(request!.id)
+    await soon(async () => expect(await left(id)).toEqual({ results: 1, open: [['completed', false]], spent: [0.6] }))
+  }, 60_000)
+
   it('whose job the platform finished all the same gets its result when the person asks the platform, not shown in place of another', async () => {
     const id = await add('picture')
     platform.says = 'completed'
@@ -923,9 +1114,24 @@ it('waits again for the job an edit step lost with no room left in the budget, a
   Object.assign(platform, { drops: 0, says: 'completed' })
   const budget = { amount: 0.6, currency: 'USD' }
   await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
-  await kernel.runSteps(id)
+  await runSteps(id)
   await arrived('step', id)
   expect(platform.orders).toBe(1)
+}, 60_000)
+
+it('waits again for the job an edit step lost although its platform asks more for one by now', async () => {
+  const id = await ordered('step')
+  platform.drops = Infinity
+  const { id: request } = await lost(id)
+  await kernel.close()
+  const host = join(dir, 'plugins', 'cloud', 'host.mjs')
+  await writeFile(host, (await readFile(host, 'utf8')).replace('amount: 0.6', 'amount: 0.9'))
+  Object.assign(platform, { drops: 0, says: 'completed' })
+  await start()
+  await ready()
+  await kernel.reconnect(request)
+  await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
+  expect({ open: await open(), orders: platform.orders }).toEqual({ open: [], orders: 1 })
 }, 60_000)
 
 it('running a picture again waits for the job it lost, whatever its last run came to, and orders another only as asked', async () => {
@@ -977,7 +1183,7 @@ it.each([
     const { promise, resolve } = Promise.withResolvers<void>()
     if (early) platform.held = promise
     const id = await add('step')
-    await kernel.runSteps(id)
+    await runSteps(id)
     await soon(async () => expect(early ? platform.orders : platform.looks).toBeGreaterThan(0))
     await kernel.enablePlugin('picreation.step-instruct', false)
     resolve()
@@ -995,7 +1201,7 @@ it('a step whose plugin stops while its order is on its way tells of no cost whe
   const { promise, resolve } = Promise.withResolvers<void>()
   Object.assign(platform, { held: promise, refuses: 1 })
   const id = await add('step')
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect(platform.orders).toBe(1))
   await kernel.enablePlugin('picreation.step-instruct', false)
   resolve()
@@ -1012,7 +1218,7 @@ it('a step whose plugin stops before the picture it paid for is there says that 
   const { promise, resolve } = Promise.withResolvers<void>()
   platform.held = promise
   const id = await add('step', 1, 'Q')
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect(platform.orders).toBe(1))
   await kernel.enablePlugin('picreation.step-instruct', false)
   resolve()
@@ -1020,7 +1226,7 @@ it('a step whose plugin stops before the picture it paid for is there says that 
   expect((await failure())?.message).toBe('插件已停止。已生成的结果已保留，再次运行时直接使用')
   await kernel.enablePlugin('picreation.step-instruct', true)
   await ready()
-  await kernel.runSteps(id)
+  await runSteps(id)
   await arrived('step', id)
 }, 60_000)
 
@@ -1061,10 +1267,10 @@ it('orders nothing while it cannot be written down', async () => {
 it('an edit step whose second picture was refused orders only that one when it runs again', async () => {
   const id = await add('step', 2)
   Object.assign(platform, { says: 'completed', refuses: 2, differs: true })
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ state: 'failed' }))
   expect((await kernel.session()).spent).toEqual([{ amount: 0.6, currency: 'USD' }])
-  await kernel.runSteps(id)
+  await runSteps(id)
   await soon(async () => expect((await card(id)).outputs['s']?.variants).toHaveLength(2))
   expect({ orders: platform.orders, spent: (await kernel.session()).spent }).toEqual({
     orders: 3,
@@ -1077,11 +1283,11 @@ it('runs of a step for more results each order their own, and one whose job was 
   const results = async () => resultsOf((await card(id)).outputs['s']).length
   Object.assign(platform, { says: 'completed', differs: true })
   for (const times of [1, 2]) {
-    await kernel.runSteps(id, 's', { again: true })
+    await runSteps(id, true)
     await arrived('step', id, times)
   }
   platform.says = 'running'
-  await kernel.runSteps(id, 's', { again: true })
+  await runSteps(id, true)
   await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'running', phase: '生成中' }]))
   platform.drops = Infinity
   expect(await lost(id)).toMatchObject({ kind: 'steps', step: 's' })
@@ -1115,3 +1321,158 @@ it.each([
   },
   60_000,
 )
+
+/** The ways a page starts edit steps: 全部更新, a tool's own button, 重试 and 改用 … run them, 生成 and 重新生成 after making the picture. */
+const presses: Record<string, (id: string, shown: ShownPlaces | undefined) => Promise<unknown>> = {
+  'the steps alone': (id, shown) => kernel.runSteps(id, null, shown && { shown }),
+  'the steps up to one': (id, shown) => kernel.runSteps(id, 's', shown && { shown }),
+  'the picture with its steps': (id, shown) => kernel.run([id], shown && { shown: { [id]: shown } }),
+}
+it.each(Object.keys(presses).flatMap((press) => ['chosen for the step', 'the app takes for it'].map((model) => [press, model])))(
+  'a press that runs %s, on a model %s, pays for a step only where its price was shown',
+  async (press, model) => {
+    platform.says = 'completed'
+    const id = await add('picture')
+    const { recipe } = await card(id)
+    const settings = { instruction: '黄昏', mask: null, model: model === 'chosen for the step' ? recipe!.model : '', seed: null, count: 1 }
+    const steps = [{ id: 's', on: true, kind: 'picreation.step-instruct:instruct', version: 1, settings }]
+    const results = [{ asset: await kernel.importImage(png(64, 64)), width: 64, height: 64 }]
+    expect(await kernel.execute({ command: 'node.setParams', args: { id, params: { results, steps } } })).toMatchObject({ ok: true })
+    const shown = shownOf(await kernel.checkSteps(id))
+    const lower = structuredClone(shown)
+    lower['s']!.cost = [{ amount: 0.3, currency: 'USD' }]
+    for (const place of Object.values(lower['s']!.places)) place!.paid!.cost!.amount = 0.3
+    // Making the picture is paid each time, as the person pressed that at its own price.
+    const picture = press === 'the picture with its steps' ? 1 : 0
+    const orders: number[] = []
+    for (const places of [undefined, lower]) {
+      await presses[press]!(id, places)
+      await soon(async () => {
+        const retry = { cost: { amount: 0.6, currency: 'USD' } }
+        expect((await kernel.session()).runs).toMatchObject([{ state: 'failed', kind: 'steps', step: { id: 's' }, retry }])
+        expect(platform.orders).toBe(picture * (orders.length + 1))
+      })
+      orders.push(platform.orders)
+    }
+    await presses[press]!(id, shown)
+    await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
+    expect([...orders, platform.orders]).toEqual([picture, 2 * picture, 3 * picture + 1])
+  },
+  60_000,
+)
+
+/** The app is killed as the request that is out leaves, and starts again. */
+async function killed() {
+  const file = await runsFile()
+  await copyFile(file, `${file}-killed`)
+  server.closeAllConnections()
+  await kernel.close()
+  await rename(`${file}-killed`, file)
+  await start()
+  await ready()
+}
+
+const orderedOne = () => soon(async () => expect(platform.orders).toBe(1))
+/** An edit by model M, which asks US$0.04 for one picture of 1024 × 1024. */
+const edit = (model: string, id = 's', count = 1) => ({
+  id,
+  on: true,
+  kind: 'picreation.step-instruct:instruct',
+  version: 1,
+  settings: { instruction: '黄昏', mask: null, model, seed: null, count },
+})
+
+type Change = (set: (params: object) => Promise<unknown>, model: string, id: string) => Promise<unknown>
+it.each<[string, { press: string; before?: Change; during?: Change; stops: [string, number, number]; then: [string[], number] }]>([
+  [
+    'the picture was to be made larger',
+    {
+      press: 'the picture with its steps',
+      before: async (set, _, id) => {
+        platform.side = 2048
+        await set({ recipe: { ...(await card(id)).recipe!, width: 2048, height: 2048 } })
+      },
+      stops: ['s', 4, 1],
+      then: [['s'], 2],
+    },
+  ],
+  [
+    '数量 was raised while the picture was made',
+    {
+      press: 'the picture with its steps',
+      during: (set, model) => set({ steps: [edit(model, 's', 4)] }),
+      stops: ['s', 4, 1],
+      then: [['s'], 5],
+    },
+  ],
+  [
+    'a step was added before the one pressed',
+    {
+      press: 'the steps up to one',
+      before: (set, model) => set({ steps: [edit(model, 'added'), edit(model)] }),
+      stops: ['added', 1, 0],
+      then: [['added'], 1],
+    },
+  ],
+  [
+    'the app was killed as its request left, another step after it',
+    {
+      press: 'the steps up to one',
+      before: (set, model) => set({ steps: [edit(model), edit(model, 'after')] }),
+      during: killed,
+      stops: ['s', 0, 1],
+      then: [['s'], 2],
+    },
+  ],
+])(
+  'a press whose price was shown before %s pays for nothing else until it is pressed again',
+  async (_, { press, before, during, stops, then }) => {
+    Object.assign(platform, { says: 'completed', side: 1024 })
+    const id = await add('picture')
+    const model = (await kernel.session()).backend.models.find((m) => m.name === 'M')!.id
+    const set = async (params: object) =>
+      expect(await kernel.execute({ command: 'node.setParams', args: { id, params } })).toMatchObject({ ok: true })
+    await set({
+      recipe: { ...(await card(id)).recipe!, width: 1024, height: 1024 },
+      results: [{ asset: await kernel.importImage(png(1024, 1024)), width: 1024, height: 1024 }],
+      steps: [edit(model)],
+    })
+    const shown = shownOf(await kernel.checkSteps(id))
+    await before?.(set, model, id)
+    const answer = Promise.withResolvers<void>()
+    if (during) platform.held = answer.promise
+    await presses[press]!(id, shown)
+    if (during) await orderedOne()
+    await during?.(set, model, id)
+    answer.resolve()
+    let failed: Awaited<ReturnType<typeof failure>>
+    await soon(async () => expect((failed = await failure())).toBeDefined())
+    if (failed?.state !== 'failed' || !failed.step) throw new Error('stopped on no step')
+    const { step, retry, until } = failed
+    expect([step.id, (retry?.cost?.amount ?? 0) / 0.04, platform.orders]).toEqual(stops)
+    // As the page's button does: at the price it names, that step; else what the failed run was to go up to.
+    const offered = retry && { [step.id]: { places: retry.places, cost: [retry.cost!] } }
+    await kernel.runSteps(id, offered ? step.id : (until ?? null), { shown: { ...shownOf(await kernel.checkSteps(id)), ...offered } })
+    await soon(async () => {
+      expect((await kernel.session()).runs).toEqual([])
+      expect([Object.keys((await card(id)).outputs), platform.orders]).toEqual(then)
+    })
+  },
+  60_000,
+)
+
+it('a run that makes the picture larger pays for its edit step at once where the price of that size was shown', async () => {
+  Object.assign(platform, { says: 'completed', side: 2048 })
+  const id = await add('picture')
+  const model = (await kernel.session()).backend.models.find((m) => m.name === 'M')!.id
+  const params = {
+    recipe: { ...(await card(id)).recipe!, width: 2048, height: 2048 },
+    results: [{ asset: await kernel.importImage(png(1024, 1024)), width: 1024, height: 1024 }],
+    steps: [edit(model)],
+  }
+  expect(await kernel.execute({ command: 'node.setParams', args: { id, params } })).toMatchObject({ ok: true })
+  const checks = await kernel.checkSteps(id, { anew: true })
+  await kernel.run([id], { shown: { [id]: shownOf(checks) } })
+  await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
+  expect({ asked: checks[0]?.costs, orders: platform.orders }).toEqual({ asked: [{ amount: 0.16, currency: 'USD' }], orders: 2 })
+}, 60_000)

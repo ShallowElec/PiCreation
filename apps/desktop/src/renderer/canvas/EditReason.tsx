@@ -15,8 +15,8 @@ import { frames, staleBefore, taskBlocker, toolWaits, type StepKinds } from './E
 import { atOnce, type StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, WaitAgain, type StepsPrice } from './RecipeBar'
-import { Away, RunStatus, useAway } from './RunStatus'
-import { blockerWords, isBusy, stepName } from './stepState'
+import { Away, Instead, OfferButton, RunStatus, useAway } from './RunStatus'
+import { blockerWords, insteadUpTo, isBusy, placesOf, stepName } from './stepState'
 
 export function Reason({ store, text, bad = false, children }: { store: Store; text: string; bad?: boolean; children?: ReactNode }) {
   return (
@@ -38,7 +38,10 @@ const Way = ({ label, price, go }: { label: string; price?: StepsPrice | null; g
   </>
 )
 
-/** Why the picture's last run failed (`message`), with what the kernel can mend; and the machine it is on, while that is away. */
+/**
+ * Why the picture's last run failed (`message`), with what the kernel can mend; the machine it is on, while that is away;
+ * and what the person may press instead of waiting for an engine to start, which the run's progress says it does.
+ */
 export function useRunReason(store: Store, page: EditPage, message: string | undefined): ReactNode {
   const { run, node } = page
   const mayRun = useStore(store, (s) => holds(s, 'run'))
@@ -48,6 +51,12 @@ export function useRunReason(store: Store, page: EditPage, message: string | und
     return (
       <div className="edit-reason">
         <Away m={away} submitting={running?.phase === AWAY_SUBMITTING} />
+      </div>
+    )
+  if (running?.waits?.instead && mayRun)
+    return (
+      <div className="edit-reason">
+        <Instead store={store} id={node} run={running} />
       </div>
     )
   if (run?.state !== 'failed' || message === undefined) return null
@@ -66,7 +75,8 @@ export function useRunReason(store: Store, page: EditPage, message: string | und
 
 /**
  * What stands over the button of `step`, set to `settings`; null while nothing does. `off` is why the button would do
- * nothing: a line of its own where no other says it, as what the step still lacks, or that its engine is starting.
+ * nothing: a line of its own where no other says it, as what the step still lacks, or that its engine is starting. A
+ * run that would wait for an engine first says so, with the place it could go at once for money.
  */
 export function useStepReason(
   store: Store,
@@ -86,6 +96,7 @@ export function useStepReason(
   // A run makes what is out of date before it too, and one of those may be what cannot run.
   const stale = link ? staleBefore(links, link) : []
   const waited = useStore(store, (s) => lostStep(s, node, stale))
+  const kept = useStore(store, (s) => link && lostStep(s, node, [...stale, link]))
   const price = useStepsPrice(
     store,
     stale.map((l) => checks.get(l.step.id)),
@@ -162,7 +173,11 @@ export function useStepReason(
     (waited ? (
       <WaitAgain lost={waited} look="link" />
     ) : (
-      <Way label="更新前面的步骤" price={price} go={() => void act.runSteps(node, last.step.id)} />
+      <Way
+        label="更新前面的步骤"
+        price={price}
+        go={() => void act.runSteps(store, node, last.step.id, { shown: placesOf(checks.values()) })}
+      />
     ))
   const waits = page.hand && toolWaits(p, link, kinds, checks)
   if (waits && last)
@@ -201,7 +216,16 @@ export function useStepReason(
         {quiet}
       </>
     )
-  return quiet
+  // A run would wait for it first; what is made already waits for nothing, nor does a job that was lost.
+  const engine =
+    link.fresh || kept ? undefined : [...stale, link].map((l) => checks.get(l.step.id)?.waits).find((wait) => wait !== undefined)
+  if (quiet || !engine) return quiet
+  const instead = insteadUpTo(links, checks, step.id, run)
+  return (
+    <Reason store={store} text={engine.why}>
+      {instead && <OfferButton store={store} offer={instead} onPress={() => void page.do.run(instead).catch(act.failed)} />}
+    </Reason>
+  )
 }
 
 /** The one way on for a step whose `check` says it cannot run, by what holds it up. */
