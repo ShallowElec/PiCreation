@@ -52,8 +52,10 @@ const SD15: ModelOffer = {
 }
 
 /** A model that runs on a graphics card, with each file for the family or part models.ts names so, which the user may have already. */
-interface ForCard extends Omit<ModelOffer, 'files'> {
+interface ForCard extends Omit<ModelOffer, 'files' | 'tip'> {
   family: string
+  /** What comes with it, for its tip. */
+  holds: string[]
   /** It was seen to run on Apple chips too. */
   apple?: true
   files: Record<string, OfferedFile>
@@ -69,7 +71,7 @@ const KLEIN: ForCard = {
   id: 'model:flux2-klein-4b',
   name: 'FLUX.2 klein 4B',
   note: '生成和修改图片',
-  tip: '包含文本编码器和 VAE',
+  holds: ['文本编码器', 'VAE'],
   licence: { name: 'Apache-2.0', commercial: true },
   files: {
     flux2: file(
@@ -121,7 +123,7 @@ const QWEN: ForCard = {
   id: 'model:qwen-image-edit-2511',
   name: 'Qwen-Image-Edit-2511',
   note: '修改图片和换机位',
-  tip: '包含文本编码器、VAE 和 LoRA',
+  holds: ['文本编码器', 'VAE', 'LoRA'],
   licence: { name: 'Apache-2.0', commercial: true },
   files: {
     'qwen-image-edit': file(
@@ -223,14 +225,20 @@ export function withOffers(engines: Engines, models: ModelLibrary, gpus: Promise
     // larger models far faster there.
     const sd15 = { ...SD15, ...(devices && !devices.some(roomy) ? { recommended: true } : {}) }
     const forCards = [KLEIN, QWEN]
-      .filter((m) => !tooSmallFor(m.family, devices) && (m.apple || !devices?.some((d) => d.unified)))
-      .map(({ family: _, apple: _apple, files, ...m }) => ({
+      .filter((m) => m.apple || !devices?.some((d) => d.unified))
+      .map(({ apple: _, files, ...m }) => ({
         ...m,
         files: Object.entries(files).map(([name, f]) => ({ ...f, has: () => found.has(name) })),
       }))
     list = () => {
       const engine = engines.needed()
-      return [sd15, ...(engine ? forCards.map((m) => ({ ...m, files: [...m.files, engine] })) : [])]
+      if (!engine) return [sd15]
+      const cards = devices && engines.cards(devices)
+      const fitting = forCards.filter((m) => !tooSmallFor(m.family, cards))
+      const brought = engines.brings()
+      const tipOf = (holds: string[]) =>
+        `包含${[...holds, ...(brought ? [brought.build] : [])].join('、')}${brought?.later ? `；${brought.later}` : ''}`
+      return [sd15, ...fitting.map(({ family: _, holds, ...m }) => ({ ...m, tip: tipOf(holds), files: [...m.files, engine] }))]
     }
     for (const listener of listeners) listener()
   })

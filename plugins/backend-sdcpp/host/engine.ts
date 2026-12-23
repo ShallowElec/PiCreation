@@ -27,6 +27,7 @@ import type {
   ProcessService,
   Supervised,
 } from '@picreation/plugin-api'
+import { runsMore } from './models.ts'
 
 export type Variant = 'cuda12' | 'vulkan' | 'cpu' | 'metal'
 export interface Asset {
@@ -86,6 +87,11 @@ const urlOf = (tag: string, asset: Asset) => `https://github.com/leejet/stable-d
 
 /** The app's shared libraries a build loads, each needed by the kernel before it starts sd-server. */
 const COMPONENTS: Partial<Record<Variant, ComponentId[]>> = { cuda12: ['cuda-12', 'cudart-12'] }
+/**
+ * What fetching those means for the first start, where the machine has none of its own: PyPI's wheels of cuBLAS were
+ * 553 MB for Windows and 581 for Linux in December 2026.
+ */
+const FIRST_START: Partial<Record<Variant, string>> = { cuda12: '首次启动可能另下载 CUDA 组件（约 0.6 GB）' }
 
 /** Each build by what it runs on, short enough for a chip, and what that means for the person in its tip. */
 const VARIANTS: Record<Variant, { name: string; tip: string }> = {
@@ -107,14 +113,20 @@ function atLeast(have: string, need: string): boolean {
   return true
 }
 
+/** Those of `devices` that build `variant` runs on: CUDA's knows no other maker's. */
+export const cardsOf = (variant: Variant | null | undefined, devices: GpuDevice[]): GpuDevice[] =>
+  variant === 'cuda12' ? devices.filter((d) => d.vendor === 'nvidia') : devices
+
 /**
  * The build to suggest among those `offered`: Metal where there is one (Apple), CUDA for an NVIDIA driver that runs
- * it, Vulkan for any other GPU (and an NVIDIA one whose driver is too old for CUDA), else the CPU.
+ * it, Vulkan for any other GPU (and an NVIDIA one whose driver is too old for CUDA, or that is too small for a model
+ * another maker's card beside it runs), else the CPU.
  */
 export function recommend(devices: GpuDevice[], offered: Variant[]): Variant | null {
   if (offered.includes('metal')) return 'metal'
-  const nvidia = devices.find((d) => d.vendor === 'nvidia')
-  if (nvidia?.driver && offered.includes('cuda12') && atLeast(nvidia.driver, CUDA12_DRIVER)) return 'cuda12'
+  const nvidia = cardsOf('cuda12', devices)
+  const driver = nvidia[0]?.driver
+  if (driver && offered.includes('cuda12') && atLeast(driver, CUDA12_DRIVER) && !runsMore(devices, nvidia)) return 'cuda12'
   if (devices.some((d) => d.vendor !== 'apple') && offered.includes('vulkan')) return 'vulkan'
   return offered.includes('cpu') ? 'cpu' : null
 }
@@ -141,6 +153,9 @@ export interface Engine {
   variant: Variant
 }
 
+/** Kept in place of a build where the person took the recommended one. */
+const RECOMMENDED = 'recommended'
+
 /**
  * The engine builds as library items: one per build this machine has, the recommended one marked. What is installed is
  * read from disk and what downloads from the queue, and a build is installed once its archive is there, whether it was
@@ -156,7 +171,7 @@ export class Engines implements Library {
   readonly #listeners = new Set<() => void>()
   #installed: Engine[] = []
   #active: string | undefined
-  /** The build the person asked for by hand last. */
+  /** What the person asked for by hand last: a build, or the one the app recommends, whichever that comes to be. */
   #chosen: string | undefined
   /** The build in use before the one now, until that has started once. */
   #before: string | undefined
@@ -239,14 +254,32 @@ export class Engines implements Library {
     return { ...this.#request(variant, asset), has }
   }
 
+  /** Notes `variant` as asked for by hand; the recommended one is no choice against a better one that a new card brings. */
+  #choose(variant: Variant): void {
+    this.#chosen = variant === this.#recommended ? RECOMMENDED : variant
+  }
+
   /**
    * Whether the build in use is the one the person chose by hand. Where no choice was noted, as before this was kept, only
    * the CPU's may have come by itself on a machine that is to have another.
    */
   #byHand(): boolean {
     const variant = this.engine()?.variant
-    if (variant === undefined) return false
+    if (variant === undefined || this.#chosen === RECOMMENDED) return false
     return this.#chosen === undefined ? variant !== 'cpu' && variant !== this.#recommended : variant === this.#chosen
+  }
+
+  /** The build a model's download brings (`needed`) while it is not there, and what that may fetch as it starts, in words. */
+  brings(): { build: string; later?: string } | undefined {
+    const variant = this.#recommended
+    if (!variant || this.needed()?.has?.() !== false) return undefined
+    const later = FIRST_START[variant]
+    return { build: `${VARIANTS[variant].name} 版引擎`, ...(later ? { later } : {}) }
+  }
+
+  /** The machine's `devices` a model downloaded now is to run on: those of the build it brings, or of the one chosen by hand. */
+  cards(devices: GpuDevice[]): GpuDevice[] {
+    return cardsOf(this.#byHand() ? this.engine()?.variant : recommend(devices, Object.keys(this.#offered) as Variant[]), devices)
   }
 
   /** Whether models run on the processor, and stay there, though the machine has a graphics card another build runs on. */
@@ -385,7 +418,7 @@ export class Engines implements Library {
     this.#failed.delete(id)
     // An update is no choice of another build.
     if (!this.#installed.some((e) => e.variant === variant)) {
-      this.#chosen = variant
+      this.#choose(variant)
       void this.#note()
     }
     // A download that fails says so in the queue.
@@ -433,7 +466,7 @@ export class Engines implements Library {
     }
     const older = this.#installed.filter((e) => e.variant === variant && e.dir !== dir)
     await this.#read()
-    const suits = variant === this.#recommended && !this.#byHand()
+    const suits = variant === this.#chosen || (variant === this.#recommended && !this.#byHand())
     const updates = older.some((e) => e.dir === this.#active)
     // The older one is deleted, so there is no going back to it.
     if (!this.engine() || suits || updates) await this.#use(dir, true, updates ? undefined : this.engine() ? this.#active : undefined)
@@ -460,7 +493,7 @@ export class Engines implements Library {
   async use(id: string): Promise<void> {
     const engine = this.#installed.find((e) => `engine:${e.variant}` === id)
     if (!engine) throw new Error('这个引擎还没有安装')
-    this.#chosen = engine.variant
+    this.#choose(engine.variant)
     await this.#use(engine.dir)
     this.#changed()
   }

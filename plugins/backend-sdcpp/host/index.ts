@@ -25,7 +25,7 @@ import type {
   Supervised,
 } from '@picreation/plugin-api'
 import { CardFull, SdClient, type Job } from './client.ts'
-import { Engines, supervise, type Server } from './engine.ts'
+import { cardsOf, Engines, supervise, type Server } from './engine.ts'
 import { GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
 import { choicesFrom, lacks, wantsHeader, type Found, type Lora, type Model } from './models.ts'
 import { withOffers } from './offers.ts'
@@ -117,7 +117,11 @@ class SdcppBackend implements Backend {
       downloads: context.downloads,
       archive: context.archive,
       devices: () => context.gpu.devices(),
-      engineChanged: (waits) => (waits ? after(this.#runs, () => this.restart()) : this.restart()),
+      engineChanged: (waits) => {
+        // Another build may run on other cards, which other models fit.
+        void this.find()
+        return waits ? after(this.#runs, () => this.restart()) : this.restart()
+      },
       log: (message, level) => context.log(message, level),
     })
     this.library = withOffers(this.#engines, context.models, this.#devices, {
@@ -144,7 +148,7 @@ class SdcppBackend implements Backend {
       const devices = await this.#devices
       for (const path of this.#headers.keys()) if (!listed.some((m) => m.path === path)) this.#headers.delete(path)
       if (seen !== this.#finds) return
-      this.#found = choicesFrom(entries, headers, devices)
+      this.#found = choicesFrom(entries, headers, devices && cardsOf(this.#engines.engine()?.variant, devices))
       this.#changed()
     })()
     return this.#finding
@@ -209,6 +213,7 @@ class SdcppBackend implements Backend {
       this.#failed('引擎库无法读取', error)
       return
     }
+    void this.find()
     await this.restart()
   }
 
@@ -309,10 +314,9 @@ class SdcppBackend implements Backend {
     return !room || (program.state() === 'ready' && holds(room, inUse(await this.#cards())))
   }
 
-  /** The machine's GPUs that the build in use runs on: CUDA's knows no other maker's. */
+  /** The machine's GPUs that the build in use runs on. */
   async #cards(): Promise<GpuDevice[]> {
-    const devices = await this.#context.gpu.devices()
-    return this.#engines.engine()?.variant === 'cuda12' ? devices.filter((d) => d.vendor === 'nvidia') : devices
+    return cardsOf(this.#engines.engine()?.variant, await this.#context.gpu.devices())
   }
 
   /** What the card has for `model` now, when it is one kept within what is free; throws when that is too little to start. */

@@ -26,6 +26,15 @@ it.each([
   ['an NVIDIA GPU with a new driver on Windows', [nvidia('580.97')], 'win32-x64', 'cuda12'],
   ['an NVIDIA GPU with a driver too old for CUDA 12', [nvidia('472.12')], 'win32-x64', 'vulkan'],
   ['an NVIDIA GPU on Linux, which has no CUDA build', [nvidia('580.95.05')], 'linux-x64', 'vulkan'],
+  [
+    'an NVIDIA GPU too small for a model an AMD one beside it runs',
+    [
+      { ...nvidia('580.97'), totalBytes: 4 * 2 ** 30 },
+      { index: 1, name: 'Radeon RX 9070', vendor: 'other', totalBytes: 16 * 2 ** 30 },
+    ],
+    'win32-x64',
+    'vulkan',
+  ],
   ['an AMD GPU', [{ index: 0, name: 'Radeon RX 7900', vendor: 'other', totalBytes: 24e9 }], 'win32-x64', 'vulkan'],
   ['no GPU', [], 'linux-x64', 'cpu'],
   ['an Apple chip', [{ index: 0, name: 'Apple M3', vendor: 'apple', totalBytes: 24e9, unified: true }], 'darwin-arm64', 'metal'],
@@ -174,15 +183,15 @@ describe('a machine with an engine from before the app noted what the person cho
     const asset = (name: string) => ({ name, size: 1, sha256 })
     const builds = { cuda12: asset('sd-cuda12'), vulkan: asset('sd-vulkan'), cpu: asset('sd-cpu') }
     const release = { tag: 'v1', builds: { 'test-x64': builds } }
-    const queue = fakeQueue(root, { 'sd-vulkan': FAKE_SERVER })
+    const queue = fakeQueue(root, { 'sd-cuda12': FAKE_SERVER, 'sd-vulkan': FAKE_SERVER, 'sd-cpu': FAKE_SERVER })
     const waited: boolean[] = []
-    const again = async () => {
+    const again = async (devices: GpuDevice[] = [device]) => {
       const engines = new Engines(
         root,
         {
           downloads: queue,
           archive: { extract: (file, into) => copyFile(file, join(into, 'sd-server')) },
-          devices: async () => [device],
+          devices: async () => devices,
           engineChanged: async (waits) => void waited.push(waits),
           log: () => {},
         },
@@ -224,6 +233,36 @@ describe('a machine with an engine from before the app noted what the person cho
   ])('the build in use beside an NVIDIA card %s', async (_, build, kept) => {
     const engines = await (await machine(build, nvidia('580.97'))).again()
     expect([engines.needed()!.name.includes('CUDA 12'), engines.needed()!.has!()]).toEqual([true, kept])
+  })
+
+  it('takes a press on the recommended build for no choice against a better one a card found later brings', async () => {
+    const { again } = await machine('vulkan')
+    const without = await again([])
+    without.download('engine:cpu')
+    await vi.waitFor(() => expect(without.engine()?.variant).toBe('cpu'))
+    await without.remove('engine:vulkan')
+
+    const engines = await again()
+    expect([engines.needed()!.name, engines.needed()!.has!(), engines.slow()]).toEqual([expect.stringContaining('Vulkan'), false, false])
+  })
+
+  const small = { ...nvidia('580.97'), totalBytes: 8 * 2 ** 30 }
+  it('says which build comes with a model’s download, what that may fetch as it starts, and which cards count then', async () => {
+    const { again } = await machine()
+    expect((await again()).brings()).toEqual({ build: 'Vulkan 版引擎' })
+    const cuda = await again([small, radeon])
+    expect([cuda.brings(), cuda.cards([small, radeon])]).toEqual([
+      { build: 'CUDA 12 版引擎', later: expect.stringContaining('约 0.6 GB') },
+      [small],
+    ])
+    await cuda.use('engine:cpu')
+    expect([cuda.brings(), cuda.cards([small, radeon])]).toEqual([undefined, [small, radeon]])
+  })
+
+  it('uses a build installed by hand beside the recommended one, which may not start', async () => {
+    const engines = await (await machine('cuda12', nvidia('580.97'))).again()
+    engines.download('engine:vulkan')
+    await vi.waitFor(() => expect(engines.engine()?.variant).toBe('vulkan'))
   })
 
   it('keeps the CPU build the person chose by hand, after a restart too, and says so', async () => {

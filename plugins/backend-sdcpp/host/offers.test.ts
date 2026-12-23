@@ -26,12 +26,16 @@ interface Machine {
   build?: Partial<LibraryItem>
   /** Whether the person chose the CPU's build on a machine with a card. */
   slow?: boolean
+  /** The cards the build runs on, when not all. */
+  cards?: GpuDevice[]
+  /** What the plugin says a download brings of the engine. */
+  brings?: { build: string; later?: string }
   /** What the plugin found in the model library. */
   has?: string[]
 }
 
 /** The plugin's library on a machine, with a queue that keeps what it is asked. */
-async function library({ devices, engine = false, build = {}, slow = false, has = [] }: Machine = {}) {
+async function library({ devices, engine = false, build = {}, slow = false, cards, brings, has = [] }: Machine = {}) {
   const asked: DownloadRequest[] = []
   const queue: DownloadInfo[] = []
   const downloads = {
@@ -52,6 +56,8 @@ async function library({ devices, engine = false, build = {}, slow = false, has 
     state: () => ({ items: [item] }),
     onChange: () => () => {},
     slow: () => slow,
+    cards: (all: GpuDevice[]) => cards ?? all,
+    brings: () => brings,
     needed: (): OfferedFile | undefined => (engine === null ? undefined : { ...ENGINE, has: () => engine }),
   } as unknown as Engines
   const gpus = Promise.resolve(devices)
@@ -86,6 +92,7 @@ it.each<[string, string, Machine, boolean]>([
   ['does not offer', 'with a card of 4 GB', { devices: [card(4)] }, false],
   ['does not offer', 'with an Apple chip and 8 GB', { devices: [mac(8)] }, false],
   ['does not offer', 'without a card', { devices: [] }, false],
+  ['does not offer', 'whose only card large enough its build does not run on', { devices: [card(4), card(16)], cards: [card(4)] }, false],
   ['does not offer', 'no build of the engine runs on', { devices: [card(24)], engine: null }, false],
 ])('%s FLUX.2 klein 4B on a machine %s', async (_, _machine, machine, offered) => {
   expect(!!(await library(machine)).item(KLEIN)).toBe(offered)
@@ -138,6 +145,19 @@ it('says on FLUX.2 klein 4B why the engine it came with could not be installed, 
   const build = { state: 'failed', problem: '磁盘空间不足' } as const
   expect((await library({ devices: [card(8)], has, build })).item(KLEIN)).toMatchObject(build)
   expect((await library({ devices: [card(8)], build })).item(KLEIN)).toMatchObject({ state: 'available' })
+})
+
+it.each<[string, Machine['brings'], string]>([
+  [
+    'the engine it brings and what that fetches as it starts',
+    { build: 'CUDA 12 版引擎', later: '首次启动另下载' },
+    '、CUDA 12 版引擎；首次启动另下载',
+  ],
+  ['the engine it brings', { build: 'Vulkan 版引擎' }, '、Vulkan 版引擎'],
+  ['its parts alone where the engine is there', undefined, ''],
+])('names in the tip of a model for a card %s', async (_, brings, rest) => {
+  const { item } = await library({ devices: [card(8)], ...(brings ? { brings } : { engine: true }) })
+  expect([item(KLEIN)?.tip, item(QWEN)?.tip]).toEqual([`包含文本编码器、VAE${rest}`, `包含文本编码器、VAE、LoRA${rest}`])
 })
 
 it('says on a model for a card that it runs on the CPU build the person chose', async () => {
