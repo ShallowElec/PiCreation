@@ -1027,6 +1027,15 @@ function tierAtLevel(model: Pick<ModelChoice, 'tiers' | 'levels'>, tier: string,
   return nearest?.t ?? first
 }
 
+/** The sizes offered for a model that does not say which it makes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
+export const USUAL_SIZES = [
+  { width: 1024, height: 1024 },
+  { width: 1024, height: 768 },
+  { width: 768, height: 1024 },
+  { width: 1344, height: 768 },
+  { width: 768, height: 1344 },
+]
+
 /**
  * A recipe brought within what its model can do, after the user changed what it makes or which model makes it: a
  * model that cannot make the output gives way to the first that can, and size, steps, duration and frame rate move to

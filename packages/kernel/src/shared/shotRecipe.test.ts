@@ -43,8 +43,10 @@ it.each<[string, { from?: [number, number]; cut?: [number, number]; limits?: Lim
   ['of sizes in that shape the one with about as many pixels', { limits: sizes([3840, 2160], [1280, 720], [1920, 1080]) }, [1280, 720]],
   ['its own size where that is in the shape already, as rounded by its model', { from: [832, 480], limits: wan }, [832, 480]],
   ['that size on its side for an upright film', { from: [832, 480], cut: [1080, 1920], limits: wan }, [480, 832]],
-  ['the shape itself, as many pixels in all, where its model does not say which sizes it makes', {}, [1360, 768]],
-  ['its own size where that is in the shape already, for such a model', { from: [1344, 768] }, [1344, 768]],
+  ['the size menu’s own where its model does not say which sizes it makes', {}, [1344, 768]],
+  ['that on its side for an upright film', { from: [1024, 768], cut: [1080, 1920] }, [768, 1344]],
+  ['the shape itself, as many pixels in all, where the menu has none of it', { cut: [2560, 1080] }, [1568, 656]],
+  ['its own size where that is in the shape already, for such a model', { from: [1920, 1080] }, [1920, 1080]],
   ['no more pixels than such a model draws', { limits: { pixels: { native: 262_144, max: 262_144 } } }, [672, 384]],
   ['no longer a side than such a model draws', { limits: { side: 1024 } }, [1024, 576]],
   ['the size it had where its model takes none', { model: 'flow' }, [1024, 1024]],
@@ -63,10 +65,10 @@ it('lists the cards of a film in another shape than it, with the size each takes
     card('square', 1024, 1024, true),
     card('wide', 1344, 768, true),
     card('not made', 1024, 1024, false),
-    card('to be made again', 1024, 1024, true, { width: 1360, height: 768 }),
+    card('to be made again', 1024, 1024, true, { width: 1344, height: 768 }),
     card('of a model that makes only squares', 1024, 1024, true, { model: 'square' }),
   ])
-  const size = { width: 1360, height: 768 }
+  const size = { width: 1344, height: 768 }
   expect(otherShape(doc, readFilm(doc.nodes).film.episodes[0]!, offering())).toEqual([
     { card: 'square', made: true, ...size },
     { card: 'not made', made: false, ...size },

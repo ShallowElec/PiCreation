@@ -1,7 +1,7 @@
 /** What a new card of a shot of a film starts with, and which of its cards have another shape than the film. */
 import type { ProjectDocument } from '@picreation/core'
 import type { Episode } from './film'
-import { shownResult, takes, type Offering, type Recipe } from './image'
+import { shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
 import { shotLength } from './shotLength'
 import { shotAt } from './shotPlaces'
 import { cardsOf } from './shots'
@@ -15,7 +15,7 @@ const SIDE = { min: 64, max: 4096 }
 /** Shapes this near to each other are one, as a model's sizes are rounded to its grid: 832×480 is its 16:9. */
 const SAME_SHAPE = 0.03
 
-/** The pixels that the sides of a model's pictures go by, where it does not say which sizes it makes. */
+/** The pixels that the sides of a picture go by, where neither its model nor the menu lists a size of its shape. */
 const GRID = 16
 
 /** How far the shapes of `a` and `b` are apart. */
@@ -23,8 +23,9 @@ const apart = (a: Size, b: Size) => Math.abs(Math.log((a.width * b.height) / (a.
 const area = ({ width, height }: Size) => width * height
 
 /**
- * `recipe` at the size nearest the shape of `cut` that its model offers, with about as many pixels as it has. A model that
- * does not say which sizes it makes draws that shape itself.
+ * `recipe` at the size nearest the shape of `cut` that its model offers, with about as many pixels as it has. For a model
+ * that does not say which sizes it makes it is the size menu's own of that shape, so that the shape picked there and the
+ * film's are one size, and the shape itself where the menu has none, as for 21:9.
  */
 export function shapedRecipe(recipe: Recipe, cut: Size, offering: Offering): Recipe {
   if (recipe.output === 'audio' || !takes(offering, recipe).size) return recipe
@@ -35,7 +36,10 @@ export function shapedRecipe(recipe: Recipe, cut: Size, offering: Offering): Rec
     .toSorted((a, b) => Math.abs(Math.log(area(a) / area(recipe))) - Math.abs(Math.log(area(b) / area(recipe))))
   if (size) return { ...recipe, width: size.width, height: size.height }
   if (apart(recipe, cut) <= SAME_SHAPE) return recipe
-  const most = Math.min(area(recipe), pixels?.max ?? Infinity)
+  const max = pixels?.max ?? Infinity
+  const usual = USUAL_SIZES.find((size) => apart(size, cut) <= SAME_SHAPE && area(size) <= max && Math.max(size.width, size.height) <= side)
+  if (usual) return { ...recipe, ...usual }
+  const most = Math.min(area(recipe), max)
   const scale = Math.min(Math.sqrt(most / area(cut)), side / Math.max(cut.width, cut.height))
   const drawn = (length: number) => Math.max(SIDE.min, Math.floor((length * scale) / GRID) * GRID)
   return { ...recipe, width: drawn(cut.width), height: drawn(cut.height) }
