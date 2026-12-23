@@ -428,7 +428,7 @@ it('asks before another project opens while words are not saved, and keeps them 
 })
 
 it('saves what was typed right before another project opens, and asks nothing', async () => {
-  const { store, edit, stored, saves } = open()
+  const { edit, stored, saves } = open()
   const opens = vi.spyOn(api, 'openProject').mockResolvedValue(null)
   const page = mount(<LeaveQuestion />)
   await edit(written('灯塔灭了。'))
