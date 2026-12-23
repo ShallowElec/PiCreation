@@ -9,11 +9,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent } from 'react'
 import type { Folder, FolderEntry, Place } from '@picreation/kernel/shared/api'
 import { OWN_FOLDER } from '@picreation/kernel/shared/calls/files'
-import { KernelError } from '@picreation/kernel/shared/rpc'
+import type { Worded } from '@picreation/kernel/shared/reason'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import { IconButton, Pencil } from '../icons'
 import { shownPath } from '../labels'
 import { holdModal, ownsKeys } from '../modal'
+import { Said } from '../said'
 import { Switch } from '../ui/inputs'
 
 /** A whole path on the kernel's machine: from the root, a drive or a network share. */
@@ -80,7 +82,7 @@ function Browser({ request, root }: { request: Request; root: string | undefined
   const [folder, setFolder] = useState<Folder | null>(null)
   /** The folder last asked for that has answered, with its contents or why not: until `at` has, it is being read. */
   const [answered, setAnswered] = useState<string | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
+  const [problem, setProblem] = useState<Worded | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const [hidden, setHidden] = useState(false)
   /** The path being typed in place of the trail, while it is. */
@@ -99,7 +101,7 @@ function Browser({ request, root }: { request: Request; root: string | undefined
         // At first the projects folder, where most things the app asks for are.
         setAt((current) => current ?? places[1]?.path ?? places[0]?.path ?? null)
       },
-      (error: unknown) => setProblem(String(error)),
+      (error: unknown) => setProblem(wordsOf(error)),
     )
   }, [request.machine])
 
@@ -122,8 +124,7 @@ function Browser({ request, root }: { request: Request; root: string | undefined
         const home = roots[0]?.path
         if (last[where] === null && home !== undefined && at !== home) return setAt(home)
         setAnswered(at)
-        // The kernel says why in a sentence of its own; anything else is why the call failed.
-        setProblem(error instanceof KernelError ? error.message : `无法打开文件夹：${String(error)}`)
+        setProblem(wordsOf(error))
       },
     )
     return () => {
@@ -209,7 +210,7 @@ function Browser({ request, root }: { request: Request; root: string | undefined
     if (event.key === 'Escape') setTyping(null)
     if (event.key !== 'Enter' || !typing?.trim()) return
     const path = whole(typing.trim())
-    if (path === null) setProblem('请输入完整的文件夹路径')
+    if (path === null) setProblem({ message: '请输入完整的文件夹路径' })
     else setAt(path)
     setTyping(null)
   }
@@ -264,7 +265,12 @@ function Browser({ request, root }: { request: Request; root: string | undefined
             onKeyDown={listKey}
           >
             {reading && <li className="files-problem">读取中…</li>}
-            {!reading && problem && <li className="files-problem">{problem}</li>}
+            {!reading && problem && (
+              <li className="files-problem">
+                {problem.message}
+                <Said text={problem.detail} />
+              </li>
+            )}
             {!reading && !problem && folder && entries.length === 0 && <li className="files-problem">这里没有可选的内容</li>}
             {!reading &&
               entries.map((e, i) => (

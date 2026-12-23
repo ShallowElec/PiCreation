@@ -815,8 +815,8 @@ it.each<[string, boolean]>([
   await page.settle(() => void seen.drafting.finishDraft(start))
   vi.mocked(toast).mockClear()
   await refuse(LOST)
-  const { said, detail, retry } = seen.drafting.notMade!
-  expect([said, detail, vi.mocked(toast).mock.calls]).toEqual(['操作未完成，请重试', 'Failed to fetch', []])
+  const { message, detail, retry } = seen.drafting.notMade!
+  expect([message, detail, vi.mocked(toast).mock.calls]).toEqual(['操作未完成，请重试', 'Failed to fetch', []])
   const { answers } = answering()
   await page.settle(retry!)
   expect([seen.drafting.notMade, seen.drafting.making]).toEqual([undefined, [written]])
@@ -923,7 +923,7 @@ it('a new picture whose picture someone deleted before it was asked for again st
   // The kernel answers as it did the first time.
   vi.mocked(api.execute).mockResolvedValue({ ok: true, rev: 1, result: { ids: ['a'] } })
   await page.settle(seen.drafting.notMade!.retry!)
-  expect([seen.drafting.draft?.recipe.prompt, seen.drafting.notMade?.said]).toEqual(['雾中灯塔', '图片已被删除，请重试'])
+  expect([seen.drafting.draft?.recipe.prompt, seen.drafting.notMade?.message]).toEqual(['雾中灯塔', '图片已被删除，请重试'])
   await page.settle(seen.drafting.notMade!.retry!)
   const names = vi.mocked(api.execute).mock.calls.map(([request]) => request.id)
   expect([names.slice(0, -1), names.at(-1) === 'written', run.mock.calls]).toEqual([['written', 'written', 'written'], false, []])
@@ -975,7 +975,7 @@ it.each<[string, (drafts: ReturnType<typeof writing>) => Promise<void>]>([
   const drafts = writing()
   const { seen, page } = drafts
   await lose(drafts)
-  expect([seen.drafting.notMade?.said, vi.mocked(api.execute).mock.calls, run.mock.calls]).toEqual([gone, [], []])
+  expect([seen.drafting.notMade?.message, vi.mocked(api.execute).mock.calls, run.mock.calls]).toEqual([gone, [], []])
   await page.settle(seen.drafting.notMade!.disconnect!)
   expect([seen.drafting.notMade, seen.drafting.draft?.inputs]).toEqual([undefined, []])
   vi.mocked(api.execute).mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
@@ -989,14 +989,14 @@ it('a toast too says why the kernel did not make a new picture while something c
   onTestFinished(holdModal('place'))
   vi.mocked(toast).mockClear()
   await refuse(PAUSED)
-  expect([vi.mocked(toast).mock.calls, seen.drafting.notMade?.said]).toEqual([[[PAUSED.message]], PAUSED.message])
+  expect([vi.mocked(toast).mock.calls, seen.drafting.notMade?.message]).toEqual([[[PAUSED.message]], PAUSED.message])
 })
 
 it('a new picture the kernel refused no longer says why once it is written otherwise', async () => {
   const { seen, page, refuse } = writing()
   await page.settle(() => void seen.drafting.finishDraft(true))
   await refuse(PAUSED)
-  const why = seen.drafting.notMade?.said
+  const why = seen.drafting.notMade?.message
   await page.settle(() => seen.drafting.changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt: '雪夜' } })))
   expect([why, seen.drafting.notMade]).toEqual([PAUSED.message, undefined])
 })

@@ -5,6 +5,7 @@ import { sizeText } from '@picreation/kernel/shared/size'
 import * as act from '../../actions'
 import { IconButton, Undo } from '../../icons'
 import { isEnter } from '../../keys'
+import { Said } from '../../said'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Card, Chip } from '../../ui/labels'
@@ -121,12 +122,24 @@ export function Setting({
 }
 
 /** A line under the groups: when something was last checked, or why it failed, and the action that checks again. */
-export function Foot({ text, bad, children }: { text?: string | undefined; bad?: boolean; children: ReactNode }) {
+/** A line under a group, with its links; `detail` is what the system said of a failure it tells. */
+export function Foot({
+  text,
+  detail,
+  bad,
+  children,
+}: {
+  text?: string | undefined
+  detail?: string | undefined
+  bad?: boolean
+  children: ReactNode
+}) {
   return (
-    <p className="library-foot">
+    <div className="library-foot">
       <span className={bad ? 'bad' : ''}>{text}</span>
       <span className="links">{children}</span>
-    </p>
+      <Said text={detail} />
+    </div>
   )
 }
 

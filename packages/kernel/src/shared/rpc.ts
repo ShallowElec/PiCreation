@@ -26,14 +26,20 @@ export const STATUS: Record<ErrorCode, number> = {
  */
 export const PAUSED_CODE = 'paused'
 
-/** A failure the kernel can name. Anything else a call throws is a bug, and answers `internal`. */
+/**
+ * A failure the kernel can name. Anything else a call throws is a bug, and answers `internal`. `detail` is what the
+ * system said of it (`reason.ts`), which the page shows behind 「详情」: it travels beside the message, as the `cause` it
+ * comes from stays in the process.
+ */
 export class KernelError extends Error {
   readonly code: ErrorCode
+  readonly detail: string | undefined
 
-  constructor(code: ErrorCode, message: string, options?: ErrorOptions) {
+  constructor(code: ErrorCode, message: string, { detail, ...options }: ErrorOptions & { detail?: string | undefined } = {}) {
     super(message, options)
     this.name = 'KernelError'
     this.code = code
+    this.detail = detail
   }
 }
 

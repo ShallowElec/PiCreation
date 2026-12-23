@@ -27,6 +27,7 @@ import type { GpuDevice } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
 import { torchBuild } from './gpu/torch'
 import type { EnvInfo } from './shared/api'
+import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
 export interface EnvSpec {
@@ -132,7 +133,6 @@ const DERIVED_KEPT = 2
 const UNITS: Record<string, number> = { B: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2 ** 30 }
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** Why a build asked for failed, for its caller, which would otherwise take it for done. */
 const unbuilt = (env: Env) => new KernelError('unavailable', `运行环境「${env.spec.name}」没有装好：${env.problem}`)
 const isEnvDir = (id: string, name: string) => name.startsWith(`${id}-`) && /^[0-9a-f]{12}$/.test(name.slice(id.length + 1))
@@ -384,7 +384,7 @@ export class PythonEnvs {
           await this.declare(plugin, [{ id, ...data, project: '.' }], project)
           kept.add(`${plugin}/${id}`)
         } catch (error) {
-          this.#deps.warn(`left out Python environment ${plugin}/${id}: ${message(error)}`)
+          this.#deps.warn(`left out Python environment ${plugin}/${id}: ${messageOf(error)}`)
         }
       }
       for (const [key, env] of this.#envs) if (!kept.has(key) && !env.pending) this.#envs.delete(key)
@@ -607,7 +607,7 @@ export class PythonEnvs {
             return { conflict: error.lines.join('\n') }
           }
           failure = error
-          console.warn(`[envs] could not resolve ${env.plugin}/${env.spec.id} from these indexes: ${message(error)}`)
+          console.warn(`[envs] could not resolve ${env.plugin}/${env.spec.id} from these indexes: ${messageOf(error)}`)
           continue
         }
         let lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
@@ -751,8 +751,8 @@ export class PythonEnvs {
         async (error: unknown): Promise<Outcome> => {
           if (job.dir) await rm(join(this.#folder(env), job.dir), { recursive: true, force: true })
           if (job.cancelled) return 'cancelled'
-          env.problem = message(error)
-          console.warn(`[envs] ${env.plugin}/${env.spec.id} did not install: ${env.problem}`)
+          env.problem = inWords(error) ?? UNKNOWN
+          console.warn(`[envs] ${env.plugin}/${env.spec.id} did not install: ${messageOf(error)}`)
           return 'failed'
         },
       )
@@ -823,7 +823,7 @@ export class PythonEnvs {
     delete job.dir
     await this.#activate(env, name, marker)
     // The cache only saves time and disk; an environment that installed has not failed because pruning it did.
-    await run(['cache', 'prune']).catch((error: unknown) => console.warn(`[envs] uv cache prune failed: ${message(error)}`))
+    await run(['cache', 'prune']).catch((error: unknown) => console.warn(`[envs] uv cache prune failed: ${messageOf(error)}`))
   }
 
   /** uv, and the variables every uv call runs with: the proxy, the shared cache, and none of the user's uv settings. */
@@ -850,7 +850,7 @@ export class PythonEnvs {
       } catch (error) {
         if (job.cancelled) throw error
         failure = error
-        console.warn(`[envs] ${index} did not serve the packages locked to ${registry}: ${message(error)}`)
+        console.warn(`[envs] ${index} did not serve the packages locked to ${registry}: ${messageOf(error)}`)
       }
     }
     throw failure

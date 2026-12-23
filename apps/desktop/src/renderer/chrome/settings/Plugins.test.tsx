@@ -1,5 +1,5 @@
 import type { AgentState } from '@picreation/kernel/shared/agent'
-import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
+import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, Plugins, Session } from '@picreation/kernel/shared/api'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
@@ -62,19 +62,29 @@ interface Page {
   entries?: Contribution[]
   backend?: object
   noticed?: boolean
+  problems?: Plugins['problems']
 }
 
 /** The page's store for `plugins`, with the kernel answering `catalog` and a page whose token holds `scopes`. */
 function storeFor(
   plugins: PluginInfo[],
-  { catalog = { plugins: [] }, allowsUnlisted = false, scopes = OWNER, agent = null, entries = [], backend, noticed = true }: Page = {},
+  {
+    catalog = { plugins: [] },
+    allowsUnlisted = false,
+    scopes = OWNER,
+    agent = null,
+    entries = [],
+    backend,
+    noticed = true,
+    problems = [],
+  }: Page = {},
 ) {
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue(catalog)
   const session = {
     document: { nodes: {}, edges: {} },
     rev: 0,
     runs: [],
-    plugins: { plugins, problems: [], allowsUnlisted },
+    plugins: { plugins, problems, allowsUnlisted },
     contributions: { entries },
     backend: { backends: [], models: [], runsOn: {}, ...backend },
     envs: [],
@@ -123,6 +133,22 @@ it.each<[string, Partial<PluginInfo>, string[]]>([
 ])('a plugin %s says so in its row, and why', async (_, patch, said) => {
   const shown = await place(storeFor([plugin(patch)]), INSTALLED)
   for (const part of said) expect(shown.text()).toContain(part)
+})
+
+it('a folder that cannot be used says why, and 详情 opens what the system said of it', async () => {
+  const [reason, detail] = ['manifest.json 不是有效的 JSON', "Expected property name or '}' in JSON at position 2"]
+  const shown = await place(storeFor([], { problems: [{ dir: '/data/plugins/broken', reason, detail }] }), INSTALLED)
+  expect([shown.text().includes(reason), shown.text().includes(detail)]).toEqual([true, false])
+  await shown.click('详情')
+  expect(shown.text()).toContain(detail)
+})
+
+it('the page of a plugin that did not start says why, and 详情 opens what the system said of it', async () => {
+  const [reason, detail] = ['插件启动失败', "Cannot find package 'left-pad'"]
+  const shown = await place(storeFor([plugin({ state: 'failed', reason, detail })]), PAGE)
+  expect([shown.text().includes(reason), shown.text().includes(detail)]).toEqual([true, false])
+  await shown.click('详情')
+  expect(shown.text()).toContain(detail)
 })
 
 it('a plugin’s row opens its page, which gives the place’s head the way back to the list', async () => {
@@ -362,7 +388,11 @@ it('a catalog row says what the plugin does under its name', async () => {
 
 it.each<[string, () => void, string]>([
   ['while it is read', () => vi.spyOn(api, 'pluginCatalog').mockReturnValue(new Promise(() => undefined)), '正在读取插件目录…'],
-  ['when it could not be read', () => vi.spyOn(api, 'pluginCatalog').mockRejectedValue(new Error('HTTP 404')), '无法读取插件目录HTTP 404'],
+  [
+    'when it could not be read',
+    () => vi.spyOn(api, 'pluginCatalog').mockRejectedValue(new Error('HTTP 404')),
+    '无法读取插件目录操作未完成，请重试详情',
+  ],
   ['before the kernel has one', () => vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ plugins: [] }), '尚未获取插件目录'],
 ])('the catalog tab says so %s', async (_, answer, said) => {
   const store = storeFor([])

@@ -8,6 +8,7 @@
  */
 import type { GatewayFile } from '../gateway/halt'
 import type { MachineProbe, MachineServer } from '../shared/calls/machines'
+import { because } from '../shared/reason'
 import { workerFileSchema, type WorkerFile } from '../worker'
 import { sendFile, ssh, SshError, type Connection } from './command'
 
@@ -279,7 +280,7 @@ async function nodeRuns(remote: Remote, node: string, installing?: (systemPackag
   for (let tried = false; ; tried = true) {
     const facts = new Map((await remote.sh(NODE_RUNS, [node])).split('\n').map((line) => line.split('\t', 2) as [string, string]))
     const failed = facts.get('failed')
-    if (failed !== undefined) throw new Error(`Node 在这台机器上运行不了：${failed}`)
+    if (failed !== undefined) throw new Error('Node 在这台机器上运行不了', { cause: failed })
     const library = facts.get('library')
     if (library === undefined) return
     const manager = facts.get('manager') ?? ''
@@ -288,16 +289,14 @@ async function nodeRuns(remote: Remote, node: string, installing?: (systemPackag
     if (!known || !manager) throw new Error(`缺少系统库 ${library}：请在机器上装好它后重试`)
     const name = manager === 'apt-get' ? known.apt : known.rpm
     const command = `${as === 'root' ? '' : 'sudo '}${manager === 'apt-get' ? 'apt' : manager} install ${name}`
-    const refused = `缺少系统库 ${library}：请在机器上运行 ${command} 后重试`
-    if (tried || !as) throw new Error(refused)
+    const itself = `请在机器上运行 ${command} 后重试`
+    if (tried || !as) throw new Error(`缺少系统库 ${library}：${itself}`)
     installing?.(name)
     try {
       await remote.sh(INSTALL_PACKAGE, [manager, name, as])
     } catch (error) {
       if (error instanceof SshError && error.kind !== 'other') throw error
-      throw new Error(`${refused}（自动安装没有成功：${error instanceof Error ? error.message.trim() : String(error)}）`, {
-        cause: error,
-      })
+      throw new Error(`缺少系统库 ${library}，自动安装没有成功：${itself}`, { cause: error })
     }
   }
 }
@@ -394,7 +393,7 @@ export async function install(
   progress.step?.('node')
   const node = async (url?: string) => (await remote.sh(INSTALL_NODE, [dataDir, options.nodeSha256, ...(url ? [url] : [])])).trim()
   let installed = await node()
-  const failures: string[] = []
+  const failures: unknown[] = []
   for (const url of options.nodeUrls) {
     if (installed) break
     progress.source?.(url)
@@ -403,10 +402,10 @@ export async function install(
     } catch (error) {
       // ssh's own failure is the machine's, not the source's: the next source would fail the same way.
       if (error instanceof SshError && error.kind !== 'other') throw error
-      failures.push(error instanceof Error ? error.message : String(error))
+      failures.push(error)
     }
   }
-  if (!installed) throw new Error(failures.join('\n') || 'no source to fetch Node from')
+  if (!installed) throw because('无法在这台机器上安装 Node', new AggregateError(failures, 'no source gave Node'))
   await nodeRuns(remote, installed, (name) => progress.systemPackage?.(name))
   progress.step?.('bundle')
   return { node: installed, worker: await putBundle(remote, dataDir, bundle, progress.sent) }

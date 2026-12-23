@@ -87,8 +87,9 @@ export interface MachineServeStep {
   /** The server's release fetched onto the machine, the gateway started in the worker's place, the server updated. */
   step: 'bundle' | 'start' | 'update'
   state: 'running' | 'done' | 'failed'
-  /** Why a step failed, in words for the user. */
+  /** Why a step failed, in words for the user, and what the machine said of it. */
   error?: string
+  detail?: string
 }
 
 export type TransportConfig = z.infer<typeof transportSchema> | SshTransportConfig
@@ -249,8 +250,9 @@ export interface MachineInstallStep {
   systemPackage?: string
   /** How long a step that ended took. */
   seconds?: number
-  /** Why a step failed, in words for the user. */
+  /** Why a step failed, in words for the user, and what the machine said of it. */
   error?: string
+  detail?: string
 }
 
 /** A machine's host key as the person compares it with what the provider shows. */

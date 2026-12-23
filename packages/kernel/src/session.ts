@@ -78,7 +78,6 @@ import type { CheckResult, Cost, ExportMeta, JobStatus, Made, ModelEntry, Output
 import { drawsAlike, type Backends, type Job, type Runner, type TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
-import { reasonOf } from './diskFloor'
 import { mediaSeconds } from './mediaLength'
 import { stepsProblem, type ContributedStep, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs } from './film/jobs'
@@ -111,10 +110,10 @@ import {
   type Run,
   type RunOrigin,
 } from './runs'
-import { saidOf } from './said'
 import { accountOf, actorOf, isPerson, OWNER } from './auth'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
+import { because, inWords, UNKNOWN, worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
 /** Sound has no picture; it shows as a strip of this size. */
@@ -485,7 +484,7 @@ export class Session {
           settled({ state: 'saved' })
         },
         (error: unknown) => {
-          settled({ state: 'failed', reason: reasonOf(error, accountNeeded) })
+          settled({ state: 'failed', reason: inWords(error, accountNeeded) ?? UNKNOWN })
           events.error(error)
         },
       )
@@ -535,8 +534,7 @@ export class Session {
     const { dir } = this.project
     // One that cannot be told of, as on a disk that does not answer, may be there.
     if (!(await folderThere(dir).catch(() => true))) return `找不到文件夹「${basename(dir)}」，可能已删除或磁盘已断开`
-    // The system's own words are English, and can name a file whose path is not.
-    return /^\p{Script=Han}/u.test(reason) ? reason : '检查项目文件夹是否可以写入'
+    return reason === UNKNOWN ? '检查项目文件夹是否可以写入' : reason
   }
 
   /** Capture the write at dispatch time. A later successful save must not turn this write's failure into an acknowledgement. */
@@ -973,10 +971,11 @@ export class Session {
 
   /**
    * What each of picture `node`'s edit steps would do as they are now for `account`, in order, each from the output the
-   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them. With
-   * `tool`, the steps up to where it works and then the step it would add, on, whether or not the document has it as a
-   * draft; none when the step it works after is gone. With `shown`, as a run started by what a page showed would go
-   * (`runSteps`); with `anew`, as they would after a run that makes the picture first (`pictureToCome`).
+   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them. What
+   * the system said goes to a page, as a failed run's does (`Backends.shown`). With `tool`, the steps up to where it
+   * works and then the step it would add, on, whether or not the document has it as a draft; none when the step it works
+   * after is gone. With `shown`, as a run started by what a page showed would go (`runSteps`); with `anew`, as they would
+   * after a run that makes the picture first (`pictureToCome`).
    */
   async checkSteps(
     node: string,
@@ -999,12 +998,14 @@ export class Session {
         return input ? [[step.id, input] as const] : []
       }),
     )
-    return this.#backends.steps.check({
+    const checks = await this.#backends.steps.check({
       ...this.#stepJob(node, p, (anew && pictureToCome(p)) ?? (base ? stepInput(base) : null), steps),
       made,
       ...(account === undefined ? {} : { account }),
       ...(told ? { named: agreed(steps, { tasks: {}, shown: told }) } : {}),
     })
+    const cut = this.#backends.shown ?? ((text: string) => text)
+    return checks.map((check) => (check.detail === undefined ? check : { ...check, detail: cut(check.detail) }))
   }
 
   /**
@@ -1934,8 +1935,9 @@ export class Session {
         const { fixes = [], code, request } = error as Partial<RunFailure>
         const unit = unitOf(job)
         // One still open at its platform did not fail.
-        const words = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}：${reasonOf(error, this.#accountNeeded)}`
-        throw new RunFailure(words, { fixes, code, said: saidOf(error), request, partial: { made, of: job.recipe.count } })
+        const words = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}`
+        const { message, detail } = worded(because(words, error), this.#accountNeeded)
+        throw new RunFailure(message, { fixes, code, detail, request, partial: { made, of: job.recipe.count } })
       } finally {
         const left = sent?.id ?? call?.id
         if (left !== undefined) this.#paid.unfollowed(left)
@@ -2319,8 +2321,8 @@ export class Session {
           },
         },
       )
-      const { blocker, retry } = checks[stop] ?? {}
-      if (blocker !== undefined && !free) throw new RunFailure(blocker, { retry })
+      const { blocker, detail, retry } = checks[stop] ?? {}
+      if (blocker !== undefined && !free) throw new RunFailure(blocker, { detail, retry })
     } catch (error) {
       this.#ends(node, signal)
       const failed = steps[at]
@@ -2329,7 +2331,7 @@ export class Session {
         .all()
         .find((r) => r.status === 'sent' && r.node === node && r.of?.kind === 'step' && r.of.step === failed.id)
       const ends = waiting && !signal.aborted ? this.#paid.unfollowed(waiting.id, error) : error
-      const why = reasonOf(ends, this.#accountNeeded)
+      const { message: why, detail } = worded(ends, this.#accountNeeded)
       const account = origin?.account ?? OWNER
       const kept = (r: PaidRequest) => r.status === 'made' && r.node === node && ownerOf(r) === account && this.#asksStill(r)
       // What was paid for is not lost with the plugin: the step takes it as it runs again (`#payStep`).
@@ -2341,7 +2343,7 @@ export class Session {
         fixes: failure?.fixes,
         step: where,
         code: failure?.code,
-        said: saidOf(ends),
+        detail,
         request: failure?.request,
         retry: failure?.retry,
         instead: failure?.instead,

@@ -4,6 +4,7 @@ import * as act from '../../actions'
 import { Choice } from '../../canvas/controls'
 import type { Shell } from '../../../shared/shell'
 import { serverShell, shell } from '../../shell'
+import { Said } from '../../said'
 import { useStore, type Store } from '../../store'
 import { BLOCKED, blockedTip, Unavailable, Stat, Status, type UnavailableReason } from '../../ui/labels'
 import { Switch } from '../../ui/inputs'
@@ -54,6 +55,7 @@ export function About({ store }: { store: Store }) {
         <Group title="软件更新">
           <Row
             label="更新状态"
+            detail={updates.state === 'error' && updates.detail && <Said text={updates.detail} />}
             note={
               updates.state === 'unsupported'
                 ? undefined
@@ -181,7 +183,7 @@ function UpdateStatus({ store, shell }: { store: Store; shell: Shell }) {
     case 'error':
       return (
         <>
-          <span className="bad">检查失败：{updates.message}</span>
+          <span className="bad">{updates.message}</span>
           {check}
         </>
       )

@@ -9,6 +9,7 @@ import { failedStep, sizeBlocker, stepsOf, type Step, type StepCheck } from '@pi
 import * as act from '../actions'
 import { SettingsText } from '../chrome/settings/sections'
 import { placeAt, jump } from '../places/places'
+import { Said } from '../said'
 import { holds, lostStep, useStore, type Store } from '../store'
 import { stateTip } from '../ui/labels'
 import { frames, staleBefore, taskBlocker, toolWaits, type StepKinds } from './EditLayer'
@@ -18,14 +19,28 @@ import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, WaitAgain, typ
 import { Away, Instead, OfferButton, RunStatus, useAway } from './RunStatus'
 import { blockerWords, insteadUpTo, isBusy, placesOf, stepName } from './stepState'
 
-export function Reason({ store, text, bad = false, children }: { store: Store; text: string; bad?: boolean; children?: ReactNode }) {
+export function Reason({
+  store,
+  text,
+  detail,
+  bad = false,
+  children,
+}: {
+  store: Store
+  text: string
+  /** What the system said of it, behind 「详情」. */
+  detail?: string | undefined
+  bad?: boolean
+  children?: ReactNode
+}) {
   return (
-    <p className={`edit-reason${bad ? ' bad' : ''}`} role="status">
+    <div className={`edit-reason${bad ? ' bad' : ''}`} role="status">
       <span>
         <SettingsText store={store} text={text} />
       </span>
       {children}
-    </p>
+      <Said text={detail} />
+    </div>
   )
 }
 
@@ -120,7 +135,7 @@ export function useStepReason(
   if (lost !== undefined)
     return (
       <>
-        <Reason store={store} text={`没有保存：${lost}`} bad>
+        <Reason store={store} text={`没有保存：${lost.message}`} detail={lost.detail} bad>
           {way('重试', () => void writer.flush())}
         </Reason>
         {quiet}
@@ -147,7 +162,7 @@ export function useStepReason(
     )
   if (problem !== undefined)
     return (
-      <Reason store={store} text={`无法检查这一步：${problem}`} bad>
+      <Reason store={store} text={`无法检查这一步：${problem.message}`} detail={problem.detail} bad>
         <Way label="重试" go={retry} />
       </Reason>
     )
@@ -161,14 +176,14 @@ export function useStepReason(
   const stopped = check?.cause !== undefined && check.cause !== 'starting' && !(check.cause === 'waiting' && before)
   if (stopped && check.blocker !== undefined)
     return (
-      <Reason store={store} text={blockerWords(check)?.tip ?? check.blocker} bad={check.cause === 'fault'}>
+      <Reason store={store} text={blockerWords(check)?.tip ?? check.blocker} detail={check.detail} bad={check.cause === 'fault'}>
         {mayEdit && <Mend store={store} page={page} c={c} check={check} settings={settings} />}
       </Reason>
     )
   if (before) {
     const stop = checks.get(before.step.id)
     return (
-      <Reason store={store} text={stateTip(nameOf(before.step) + blockerWords(stop)?.word, stop?.blocker)}>
+      <Reason store={store} text={stateTip(nameOf(before.step) + blockerWords(stop)?.word, stop?.blocker)} detail={stop?.detail}>
         <Way label="查看" go={() => page.do.look(before.step.id)} />
       </Reason>
     )
@@ -205,7 +220,7 @@ export function useStepReason(
     if (other)
       return (
         <>
-          <Reason store={store} text={stateTip(`${nameOf(other.step)}失败`, failed.message)} bad>
+          <Reason store={store} text={stateTip(`${nameOf(other.step)}失败`, failed.message)} detail={failed.detail} bad>
             <Way label="查看" go={() => page.do.look(failed.step)} />
           </Reason>
           {quiet}

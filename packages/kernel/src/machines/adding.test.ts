@@ -3,8 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import type { Connection } from '../ssh/command'
-import { MachineDrafts, nodeRelease, parseSshCommand, suggestDataDir } from './adding'
+import type { MachineInstallStep } from '../shared/calls/machines'
+import { worded } from '../shared/reason'
+import { SshError, type Connection } from '../ssh/command'
+import { MachineDrafts, nodeRelease, parseSshCommand, sshFailure, suggestDataDir } from './adding'
 import type { SshHome } from './ssh'
 
 /** Whether the app's key logs in to the machine being added; a refused one is what ssh says to a key it does not know. */
@@ -104,26 +106,78 @@ describe('suggestDataDir', () => {
   })
 })
 
+describe('sshFailure', () => {
+  const MKDIR = "mkdir: cannot create directory '/data/picreation': Permission denied"
+  it.each([
+    ['a folder that may not be written to', MKDIR, '没有权限写入这台机器上的「/data/picreation」'],
+    ['one that busybox names', "mkdir: can't create directory '/data': Permission denied", '没有权限写入这台机器上的「/data」'],
+    [
+      'one quoted as a Chinese or English locale does',
+      'mkdir: cannot create directory ‘/数据/a b’: Permission denied',
+      '没有权限写入这台机器上的「/数据/a b」',
+    ],
+    [
+      'a file a shell cannot write',
+      'sh: 1: cannot create /srv/worker.tgz: Permission denied',
+      '没有权限写入这台机器上的「/srv/worker.tgz」',
+    ],
+    [
+      'another file it may not touch',
+      'tar: node: Cannot open: Permission denied',
+      '这台机器上的命令没有成功：没有读写这个文件或文件夹的权限',
+    ],
+    ['what there are no words for', 'curl: (22) The requested URL returned error: 403', '这台机器上的命令没有成功'],
+  ])('says why a command failed over %s, with the machine’s own words behind it', (_, stderr, message) => {
+    expect(worded(sshFailure(new SshError('other', 1, `${stderr}\n`)))).toEqual({ message, detail: stderr })
+  })
+})
+
+/** The machines being added, whose files are in `dir`: nothing is fetched for one, nor is one added. */
+function draftsIn(dir: string, deps: Partial<ConstructorParameters<typeof MachineDrafts>[0]>) {
+  const home = { knownHosts: (id: string) => join(dir, id), connection: async () => ({}) as Connection } as unknown as SshHome
+  const drafts = new MachineDrafts({
+    home,
+    machines: { add: () => Promise.reject(new Error('no machine is added here')) },
+    workerArgs: [],
+    probeUrls: async () => [],
+    node: () => Promise.reject(Object.assign(new Error('getaddrinfo ENOTFOUND nodejs.org'), { code: 'ENOTFOUND' })),
+    bundle: () => Promise.reject(new Error('no bundle is made here')),
+    progress: () => undefined,
+    enabled: () => true,
+    ...deps,
+  })
+  return { home, drafts }
+}
+const target = { name: 'GPU', host: 'gpu.example', port: 22, user: 'root' }
+
 describe('MachineDrafts', () => {
+  it('tells and logs why a step of the install failed, with the system’s own words', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'drafts-'))
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const steps: MachineInstallStep[] = []
+    const { drafts } = draftsIn(dir, { progress: (step) => steps.push(step) })
+    try {
+      const { draft } = await drafts.scan(target)
+      await drafts.trust(draft)
+      await drafts.probe(draft)
+      await expect(drafts.install(draft, { dataDir: '/data/picreation', idleMinutes: 30 })).rejects.toThrow()
+
+      const detail = 'getaddrinfo ENOTFOUND nodejs.org'
+      expect(steps).toEqual([{ draft, step: 'node', state: 'failed', error: '找不到这个地址，请检查网络', detail }])
+      expect(warned.mock.calls).toEqual([[expect.stringContaining(detail)]])
+    } finally {
+      warned.mockRestore()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it.each([
     ['keeps the keys pinned for a trusted draft handed over to a server once the draft’s time is up', true, true],
     ['forgets the keys pinned for a draft never trusted, which is not handed over', false, false],
   ])('%s', async (_, trusted, kept) => {
     const dir = await mkdtemp(join(tmpdir(), 'drafts-'))
     let now = 0
-    const home = { knownHosts: (id: string) => join(dir, id), connection: async () => ({}) as Connection } as unknown as SshHome
-    const drafts = new MachineDrafts({
-      home,
-      machines: { add: () => Promise.reject(new Error('no machine is added here')) },
-      workerArgs: [],
-      probeUrls: async () => [],
-      node: () => Promise.reject(new Error('no Node is fetched here')),
-      bundle: () => Promise.reject(new Error('no bundle is made here')),
-      progress: () => undefined,
-      enabled: () => true,
-      now: () => now,
-    })
-    const target = { name: 'GPU', host: 'gpu.example', port: 22, user: 'root' }
+    const { home, drafts } = draftsIn(dir, { now: () => now })
     try {
       const { draft } = await drafts.scan(target)
       logsIn = trusted

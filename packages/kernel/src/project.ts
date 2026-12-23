@@ -15,6 +15,7 @@ import { sha256Of } from './download'
 import { fileSays, labelFile } from './label/file'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE, UNUSED_BATCH } from './shared/calls/assets'
 import { ASSET_ID } from './shared/image'
+import { inWords } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
 import { emptyTrash, newBatch } from './trash'
@@ -126,6 +127,12 @@ export async function writeAtomic(path: string, data: string | Uint8Array, mode?
     throw error
   }
 }
+
+/**
+ * Why the text of a project's file cannot be used: `error`'s own words, such as of a newer format, or that it is damaged.
+ */
+export const unusable = (error: unknown): KernelError =>
+  new KernelError('refused', inWords(error) ?? '项目文件已损坏，无法读取', { cause: error })
 
 /**
  * The text of the project file in `dir`. Node names the path when the file cannot be opened but not when reading it
@@ -241,8 +248,14 @@ export class Project {
       await project.save(project.document)
       return project
     }
-    const raw = JSON.parse(text) as RawProject
-    const file = parseProjectFile(raw)
+    let raw: RawProject
+    let file: ReturnType<typeof parseProjectFile>
+    try {
+      raw = JSON.parse(text) as RawProject
+      file = parseProjectFile(raw)
+    } catch (error) {
+      throw unusable(error)
+    }
     const project = new Project(dir, file.name, file.document, app, warn)
     if (raw.version !== FORMAT) {
       await copyFile(join(dir, PROJECT_FILE), join(dir, `project.v${raw.version}.json`))

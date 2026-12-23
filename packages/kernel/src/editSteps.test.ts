@@ -19,6 +19,7 @@ import { STRUCK_REASON, type GpuState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
 import type { Offer } from './shared/places'
+import { UNKNOWN } from './shared/reason'
 import { SpendGate, type Spending } from './spend'
 import type { StepCause } from './shared/steps'
 
@@ -252,6 +253,7 @@ describe('EditSteps.check', () => {
     expect(await editSteps(handlers, backends).check(job([s]))).toMatchObject([{ id: 's', blocker }])
   })
 
+  const denied = Object.assign(new Error("EACCES: permission denied, open 'mask.png'"), { code: 'EACCES' })
   const planned: Handler = () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'image-to-image', width: 1024, height: 768 }] })
   it.each<[string, ContributedStep, Handler, Partial<EditStepsDeps['backends']>, StepCause | undefined]>([
     [
@@ -316,6 +318,15 @@ describe('EditSteps.check', () => {
   ])('a step is blocked as a refusal, a fault, a missing model or one to wait for only when %s', async (_, s, plan, backends, cause) => {
     const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
     expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
+  })
+
+  it.each([
+    ['its plugin’s plan', '插件出错：没有读写这个文件或文件夹的权限', {}],
+    ['the engine’s check', '没有读写这个文件或文件夹的权限', { checkRedraw: () => Promise.reject(denied) }],
+  ])('a step the system keeps from %s says so in words, with the system’s own apart', async (_, blocker, backends) => {
+    const plan: Handler = 'checkRedraw' in backends ? planned : () => Promise.reject(denied)
+    const checks = await editSteps({ 'cut.plan': plan }, backends).check(job([step('s')]))
+    expect(checks).toMatchObject([{ blocker, cause: 'fault', detail: denied.message }])
   })
 
   it('a step whose plugin is off after its crashes is a fault that says how to start it again, and no more', async () => {
@@ -758,6 +769,28 @@ describe('EditSteps.run', () => {
       named: {},
     })
     await expect(running).rejects.toMatchObject(failure)
+  })
+
+  it('tells of a step’s own failure and not of an engine call it got over, where there are words for neither', async () => {
+    const unknown = (detail: string) => new PluginError(UNKNOWN, PLUGIN, 'engine_error', [], detail)
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          await steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => undefined)
+          throw unknown('items.map is not a function')
+        },
+      },
+      { task: () => Promise.reject(unknown('no kernel image is available')) },
+    )
+    const running = steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
+    await expect(running).rejects.toMatchObject({ message: UNKNOWN, detail: 'items.map is not a function' })
   })
 
   it.each([

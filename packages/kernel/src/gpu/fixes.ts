@@ -88,7 +88,7 @@ export function fixesFor(failure: Failure, context: FixContext): { message: stri
 /** `error`, with which a plugin said why its run failed, as the run's failure: its message and the fixes for it. */
 export function runFailure(error: PluginError, context: FixContext): RunFailure {
   const { message, fixes } = fixesFor(error, context)
-  return new RunFailure(message, { fixes, code: error.code, said: error.said })
+  return new RunFailure(message, { fixes, code: error.code, detail: error.detail })
 }
 
 /** A fix the plugin offers, kept only when it sets one of its own `choice` settings to another of its options. */

@@ -146,7 +146,7 @@ export function RunStatus({
           </button>
         ))}
       {run && <Instead store={store} id={run.node} run={run} />}
-      {run?.state === 'failed' && run.said && <Said text={run.said} />}
+      {run?.state === 'failed' && <Said text={run.detail} />}
     </div>
   )
 }

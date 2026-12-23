@@ -7,6 +7,7 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { writeAtomic } from '../project'
+import { KernelError } from '../shared/rpc'
 import { run } from './command'
 import { fingerprint } from './keys'
 
@@ -36,10 +37,9 @@ export function parseKnownHosts(text: string): HostKey[] {
  * Nothing answered on the port: the address or the port is wrong, the machine is off or a firewall drops the
  * connection. ssh-keyscan prints why once per key type it tries, so the same line comes several times.
  */
-export class HostUnreachable extends Error {
+export class HostUnreachable extends KernelError {
   constructor(host: string, port: number) {
-    super(`连不上 ${host.includes(':') ? `[${host}]` : host}:${port}：检查地址和端口`)
-    this.name = 'HostUnreachable'
+    super('unavailable', `连不上 ${host.includes(':') ? `[${host}]` : host}:${port}：检查地址和端口`)
   }
 }
 

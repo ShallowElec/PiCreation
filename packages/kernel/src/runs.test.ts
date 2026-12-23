@@ -257,13 +257,17 @@ describe('RunQueue', () => {
   it('keeps the category of a failed run and what its engine said on screen and across a restart without replaying its fixes', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放显存', action: { kind: 'free', plugin: 'other' } }
-    runs.add('a', () => Promise.reject(new RunFailure('显存不足', { fixes: [free], code: 'out_of_memory', said: 'CUDA oom' })), LOCAL_LANE)
+    runs.add(
+      'a',
+      () => Promise.reject(new RunFailure('显存不足', { fixes: [free], code: 'out_of_memory', detail: 'CUDA oom' })),
+      LOCAL_LANE,
+    )
     await settle()
-    expect(states()[0]).toMatchObject({ code: 'out_of_memory', said: 'CUDA oom', fixes: [{ label: free.label }] })
+    expect(states()[0]).toMatchObject({ code: 'out_of_memory', detail: 'CUDA oom', fixes: [{ label: free.label }] })
     const next = queue()
     for (const failure of runs.failures()) next.runs.restore(failure)
     expect(next.states()).toEqual([
-      { node: 'a', state: 'failed', kind: 'generate', message: '显存不足', code: 'out_of_memory', said: 'CUDA oom' },
+      { node: 'a', state: 'failed', kind: 'generate', message: '显存不足', code: 'out_of_memory', detail: 'CUDA oom' },
     ])
   })
 

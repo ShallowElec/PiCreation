@@ -16,6 +16,7 @@ import type { ImageFormats, ImporterVia } from './imageFormats'
 import { writeAtomic } from './project'
 import type { Account } from './shared/calls/worker'
 import { ASSET_TYPES, readImage, type Recipe } from './shared/image'
+import { messageOf } from './shared/reason'
 
 type Source = NonNullable<Recipe['source']>
 
@@ -27,8 +28,6 @@ interface Kept {
    */
   models: Record<string, { removed?: true }>
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const keyOf = (backend: string, model: string) => `${backend}\0${model}`
 

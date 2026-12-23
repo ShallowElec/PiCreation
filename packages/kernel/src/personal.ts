@@ -61,11 +61,11 @@ const runsMachine = (principal: Principal | undefined) => !principal || principa
 
 /**
  * A plugin as someone who may not run the machine sees it: their own keys, and nothing of the machine's. Its folder,
- * programs and settings name paths, process ids and ports on the machine; its repair errors are the platform's words
- * on anyone's requests, which can quote part of another person's key.
+ * programs, settings and what the system said of a failed start name paths, process ids and ports on the machine; its
+ * repair errors are the platform's words on anyone's requests, which can quote part of another person's key.
  */
 function machineFree(
-  { dir: _dir, settings: _settings, processes: _processes, repair: _repair, ...plugin }: PluginInfo,
+  { dir: _dir, settings: _settings, processes: _processes, detail: _detail, repair: _repair, ...plugin }: PluginInfo,
   credentials: CredentialInfo[],
 ) {
   return { ...plugin, dir: '', settings: [], processes: [], credentials } satisfies PluginInfo

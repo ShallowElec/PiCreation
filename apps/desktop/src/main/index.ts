@@ -34,7 +34,9 @@ import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
+import { messageOf } from '@picreation/kernel/shared/reason'
 import { opensExternally } from '../shared/external'
+import { inFull } from '../shared/failure'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { endKernel } from './kernelEnd'
@@ -103,8 +105,8 @@ async function callKernel<T>(path: string, authorization: string, args: unknown[
   })
   const body = (await res.json()) as unknown
   if (!res.ok) {
-    const { error, code } = body as { error?: string; code?: string }
-    throw Object.assign(new Error(error ?? `PiCreation 出错（状态码 ${res.status}）`), { code })
+    const { error, code, detail } = body as { error?: string; code?: string; detail?: string }
+    throw Object.assign(new Error(error ?? `PiCreation 出错（状态码 ${res.status}）`, { cause: detail }), { code })
   }
   return body as T
 }
@@ -191,8 +193,9 @@ async function checkNode(node: string): Promise<void> {
   const minimum = kernelPackage.engines.node.match(/\d+(\.\d+)*/)?.[0] ?? '0'
   const version = await promisify(execFile)(node, ['-p', 'process.versions.node'], { windowsHide: true }).then(
     ({ stdout }) => stdout.trim(),
-    () => {
-      throw new Error(`找不到 Node（${node}）。PiCreation 需要 Node ${minimum} 或更高版本，可以用 PICREATION_NODE 指定它的路径。`)
+    (error: unknown) => {
+      const problem = `找不到 Node（${node}）。PiCreation 需要 Node ${minimum} 或更高版本，可以用 PICREATION_NODE 指定它的路径。`
+      throw new Error(problem, { cause: error })
     },
   )
   if (older(version, minimum)) {
@@ -221,7 +224,7 @@ async function answerKeychain(child: ChildProcess, ask: Extract<KernelReport, { 
         : (await safeStorage.decryptStringAsync(Buffer.from(ask.data, 'base64'))).result
     answer = { type: 'keychain', id: ask.id, data }
   } catch (error) {
-    answer = { type: 'keychain', id: ask.id, error: error instanceof Error ? error.message : String(error) }
+    answer = { type: 'keychain', id: ask.id, error: messageOf(error) }
   }
   if (child.connected) child.send(answer)
 }
@@ -291,7 +294,8 @@ async function startKernel(token: string, asked: number, over?: number): Promise
       if (report.type === 'ready') {
         listened.add(child)
         resolve(report.port)
-      } else if (report.type === 'failed') reject(report.held ? new FolderInUse(report.message, report.held) : new Error(report.message))
+      } else if (report.type === 'failed')
+        reject(report.held ? new FolderInUse(report.message, report.held) : new Error(report.message, { cause: report.detail }))
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
         proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
@@ -338,7 +342,7 @@ function hideWindows(): void {
 function cannotStart(error: unknown): void {
   // Quitting ended the kernel, or the person was told why there is none already (`gaveUp`).
   if (quitting) return
-  showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
+  showFailure('PiCreation 无法启动', inFull(error))
   app.quit()
 }
 
@@ -805,7 +809,7 @@ const askAlone = async (question: Electron.MessageBoxOptions) => (await dialog.s
 const starting = new AbortController()
 const openLogs = async () => {
   const problem = await shell.openPath(logFolder())
-  if (problem) dialog.showErrorBox('无法打开日志文件夹', problem)
+  if (problem) dialog.showErrorBox('无法打开日志文件夹', inFull(problem))
 }
 const sayStarting = startingNotice(askAlone, () => void openLogs(), starting.signal)
 

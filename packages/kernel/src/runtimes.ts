@@ -15,6 +15,7 @@ import { extract } from './extract'
 import type { Gpu } from './gpu/probe'
 import { driverProblem } from './gpu/torch'
 import type { Net, Progress } from './net/service'
+import { worded } from './shared/reason'
 import { withoutPaths } from './withoutPaths'
 
 export interface Machine {
@@ -518,7 +519,7 @@ function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRA
           const found = devices.find((d) => d.vendor === 'nvidia')?.driver ?? null
           return { driver: found, reason: driverProblem(found, `${row.major}`, m.platform) }
         },
-        (error: Error) => ({ driver: 'unknown', reason: error.message }),
+        (error: unknown) => ({ driver: 'unknown', reason: worded(error).message }),
       )
       // With no NVIDIA driver there is no NVIDIA GPU to update one for.
       return reason ? { reason, ...(driver ? { link: DRIVER_PAGE } : {}) } : null

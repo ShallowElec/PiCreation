@@ -100,7 +100,7 @@ export type HostMessage =
   | { type: 'status'; state: 'activating' }
   /** `unregistered`: the declared backends the plugin had not registered by the end of its activation. */
   | { type: 'status'; state: 'activated'; unregistered: string[] }
-  | { type: 'status'; state: 'failed'; reason: string }
+  | { type: 'status'; state: 'failed'; reason: string; detail?: string }
   | { type: 'log'; level: LogLevel; message: string }
   | { type: 'alive' }
   /** With a `request`, the plugin goes on only once a `reply` with the same one says the kernel took note. */
@@ -108,9 +108,21 @@ export type HostMessage =
   | { type: 'result'; call: number; ok: true; value: unknown }
   /**
    * `missing`: the plugin registered no such target, so the call never reached its code. `code`, `fixes` and `said` are those
-   * of the plugin's error (plugin-api's RunError), as it threw them: the kernel checks them before it uses them.
+   * of the plugin's error (plugin-api's RunError), as it threw them: the kernel checks them before it uses them. An error
+   * that is none of the contract's, such as the system's, has the words for it as `error` and its own as `said`, `noted`
+   * in the log already.
    */
-  | { type: 'result'; call: number; ok: false; error: string; missing?: true; code?: string; fixes?: unknown[]; said?: string }
+  | {
+      type: 'result'
+      call: number
+      ok: false
+      error: string
+      missing?: true
+      code?: string
+      fixes?: unknown[]
+      said?: string
+      noted?: true
+    }
   /**
    * Calls `method` of the kernel's facade; answered by a `reply` with the same `request`. Without a `request` it is a
    * notification, which gets no answer; the kernel logs it under the plugin if it fails. `call` is the `invoke` the

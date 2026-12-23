@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import type { ProjectRole, ProjectSharing } from '@picreation/kernel/shared/gateway'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import * as act from '../../actions'
 import { Choice } from '../../canvas/controls'
@@ -27,7 +28,7 @@ const Dot = ({ id, name }: { id: string; name: string }) => (
 
 export function Sharing() {
   /** Who it is shared with; or, to anyone but its owner, why they cannot manage it; or why it could not be read. */
-  const [sharing, setSharing] = useState<ProjectSharing | { forbidden: string } | { failed: string } | null>(null)
+  const [sharing, setSharing] = useState<ProjectSharing | { forbidden: string } | { failed: Worded } | null>(null)
   // Who is added with what: only to look unless the owner picks 可编辑, as giving less is the safer slip.
   const [role, setRole] = useState<ProjectRole>('view')
   // The person whose removal is being asked about: their open pages close at once.
@@ -37,7 +38,7 @@ export function Sharing() {
     () =>
       void gateway['projects.members'](project).then(setSharing, (error: unknown) =>
         setSharing(
-          error instanceof KernelError && error.code === 'forbidden' ? { forbidden: error.message } : { failed: act.reason(error) },
+          error instanceof KernelError && error.code === 'forbidden' ? { forbidden: error.message } : { failed: act.wordsOf(error) },
         ),
       ),
     [project],
@@ -52,7 +53,7 @@ export function Sharing() {
     )
   if ('failed' in sharing)
     return (
-      <Foot text={`无法读取共享：${sharing.failed}`} bad>
+      <Foot text={`无法读取共享：${sharing.failed.message}`} detail={sharing.failed.detail} bad>
         <button className="link" onClick={read}>
           重试
         </button>
