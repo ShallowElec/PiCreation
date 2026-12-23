@@ -205,10 +205,13 @@ it.each([
   const { store, view, modes, select } = canvas()
   act(() => open(modes()))
   frames(20)
-  const during = { camera: view.camera, edited: store.state.edited?.node }
-  act(() => select('p', true))
-  expect({ camera: view.camera, open: view.open, edited: store.state.edited }).toEqual({ camera: START, open: null, edited: null })
-  expect(during.camera).not.toEqual(START)
+  act(() => store.set({ edited: { node: 'p', step: null } }))
+  const now = () => ({ camera: view.camera, open: view.open, edited: store.state.edited })
+  const during = now()
+  select('p', true)
+  const before = { camera: START, open: null }
+  expect(now()).toEqual({ ...before, edited: null })
+  expect(during).not.toMatchObject(before)
 })
 
 it.each([

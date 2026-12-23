@@ -140,8 +140,8 @@ export interface FocusLayout {
    */
   lifted: Placed | null
   /**
-   * The picture in every shape it shows in, then each card drawn, with room for a tab above it, as near as it comes: what
-   * the camera fits.
+   * The picture in every shape it shows in, then each card drawn, with room for a tab above it, in its place and, where
+   * it comes nearer once chosen, there too: what the camera fits.
    */
   boxes: [Placed, ...Placed[]]
 }
@@ -220,9 +220,10 @@ export function focusLayout(rect: Rect, cards: FocusCards, olderChosen = false):
     return { x: rowLeft + i * ROW.pitch * u, y: slot.y + slot.h + ROW.below * u + rowH - h, w: ROW.w * u, h, z: 20 * u }
   })
 
-  // Chosen, an input or a card of the row stands LIFT nearer in its place, which shows it further from the window's middle.
-  const near = (at: Placed): Placed => ({ ...at, z: at.z + LIFT * u })
-  const others = [...inputs.map(near), ...plugins.map(near), ...older, ...(more ? [more] : []), ...(lifted ? [lifted] : [])]
+  // Chosen, an input or a card of the row stands LIFT nearer in its place, which shows it further from the window's
+  // middle: past the edge of the room, or, in a room that lies all to one side of that middle, further inside it.
+  const both = (at: Placed): Placed[] => [at, { ...at, z: at.z + LIFT * u }]
+  const others = [...inputs.flatMap(both), ...plugins.flatMap(both), ...older, ...(more ? [more] : []), ...(lifted ? [lifted] : [])]
   return {
     inputs,
     older,

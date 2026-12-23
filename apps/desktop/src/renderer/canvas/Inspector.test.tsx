@@ -1203,7 +1203,7 @@ const vaeOffered = {
 } as unknown as BackendInfo
 it.each([
   ['as the backend of its model offers it', vaeOffered, [], undefined],
-  ['as the model library has it', backend, [{ id: VAE, card: { name: '清透' } }], undefined],
+  ['as the model library has it', backend, [{ id: VAE, card: { name: '清透' }, copies: [] }], undefined],
   ['as the result made with it recorded it', backend, [], [{ kind: 'vae' as const, id: VAE, name: '清透' }]],
 ])(
   'an older result’s VAE reads by its name %s, never by its id, also where it differs from the picture’s own',
