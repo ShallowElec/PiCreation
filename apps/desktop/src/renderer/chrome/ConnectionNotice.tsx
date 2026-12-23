@@ -1,6 +1,8 @@
 import { ASK_OWNER, SIGNED_OUT } from '@picreation/kernel/shared/gateway'
 import type { ReactNode } from 'react'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { SignedOutFor } from '../bridge'
+import { Said } from '../said'
 import { signOut } from '../shell'
 
 /**
@@ -92,10 +94,11 @@ export function SignedOut({ server, why: said }: { server: boolean; why: SignedO
 }
 
 /** The page when it could not reach its kernel to start, with why: trying again is loading it again. */
-export const StartFailed = ({ reason }: { reason: string }) => (
-  <PageGone reason={reason}>
+export const StartFailed = ({ why }: { why: Worded }) => (
+  <PageGone reason={why.message}>
     <button type="button" className="pill primary" onClick={() => location.reload()}>
       重试
     </button>
+    <Said text={why.detail} />
   </PageGone>
 )

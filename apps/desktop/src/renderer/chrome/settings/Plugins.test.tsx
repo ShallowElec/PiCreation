@@ -388,7 +388,11 @@ it('a catalog row says what the plugin does under its name', async () => {
 
 it.each<[string, () => void, string]>([
   ['while it is read', () => vi.spyOn(api, 'pluginCatalog').mockReturnValue(new Promise(() => undefined)), '正在读取插件目录…'],
-  ['when it could not be read', () => vi.spyOn(api, 'pluginCatalog').mockRejectedValue(new Error('HTTP 404')), '无法读取插件目录HTTP 404'],
+  [
+    'when it could not be read',
+    () => vi.spyOn(api, 'pluginCatalog').mockRejectedValue(new Error('HTTP 404')),
+    '无法读取插件目录操作未完成，请重试详情',
+  ],
   ['before the kernel has one', () => vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ plugins: [] }), '尚未获取插件目录'],
 ])('the catalog tab says so %s', async (_, answer, said) => {
   const store = storeFor([])

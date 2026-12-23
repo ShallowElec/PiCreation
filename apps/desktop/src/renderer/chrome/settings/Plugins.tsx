@@ -16,6 +16,7 @@ import {
   type Plugins,
 } from '@picreation/kernel/shared/api'
 import { engineState, ownMachine, platformState } from '@picreation/kernel/shared/standing'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
@@ -105,14 +106,14 @@ const whyText = (p: PluginInfo): string | undefined =>
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it
  * offers, and when asked to retry; why it could not be read, while it could not.
  */
-function useCatalog(plugins: Plugins): { catalog: PluginCatalogInfo | null; failed: string | null; retry(): void } {
-  const [read, setRead] = useState<{ catalog: PluginCatalogInfo | null; failed: string | null }>({ catalog: null, failed: null })
+function useCatalog(plugins: Plugins): { catalog: PluginCatalogInfo | null; failed: Worded | null; retry(): void } {
+  const [read, setRead] = useState<{ catalog: PluginCatalogInfo | null; failed: Worded | null }>({ catalog: null, failed: null })
   const [asked, setAsked] = useState(0)
   useEffect(() => {
     let current = true
     api.pluginCatalog().then(
       (catalog) => current && setRead({ catalog, failed: null }),
-      (error: unknown) => current && setRead((r) => ({ ...r, failed: act.reason(error) })),
+      (error: unknown) => current && setRead((r) => ({ ...r, failed: act.wordsOf(error) })),
     )
     return () => {
       current = false
@@ -377,7 +378,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
     return (
       <Group>
         {failed ? (
-          <Row label="无法读取插件目录" note={failed}>
+          <Row label="无法读取插件目录" note={failed.message} detail={failed.detail && <Said text={failed.detail} />}>
             {again}
           </Row>
         ) : (

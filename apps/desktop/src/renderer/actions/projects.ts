@@ -15,7 +15,7 @@ import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { dropStart, reloadAfter, removeNext, type Store, type ToRemove } from '../store'
 import { keep as keepToast, toast } from '../toast'
 import { saveAll, saveToOpen } from '../unsaved'
-import { detailOf, failed, reasonInWords, Stays } from './commands'
+import { failed, Stays, wordsOf } from './commands'
 import { chooseFile, download } from './files'
 
 type Listed = Pick<ProjectSummary, 'dir' | 'name' | 'open'>
@@ -139,7 +139,8 @@ async function exported(asked: Exporting): Promise<void> {
   } catch (error) {
     console.error(error)
     // Stays until closed: who takes the project for exported may delete it.
-    keepToast(toast(`导出「${name}」失败：${reasonInWords(error)}`, ACTION_MS, undefined, detailOf(error)))
+    const { message, detail } = wordsOf(error)
+    keepToast(toast(`导出「${name}」失败：${message}`, ACTION_MS, undefined, detail))
   } finally {
     keepWith()
   }

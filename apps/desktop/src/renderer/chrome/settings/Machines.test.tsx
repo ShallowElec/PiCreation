@@ -378,7 +378,7 @@ it.each<[string, number, string | undefined]>([
   ['one its lines cut has the whole of it as its tip', 120, '连不上 192.0.2.1:2222：检查地址和端口'],
 ])('an error on a machine card: %s', async (_, scrollHeight, tip) => {
   const text = '连不上 192.0.2.1:2222：检查地址和端口'
-  const shown = mount(<Problem text={text} />)
+  const shown = mount(<Problem why={text} />)
   await shown.fire('pointerover', 'machine-problem', {}, { scrollHeight, clientHeight: 20 })
   expect(shown.tagged('p')[0]?.['data-tip']).toBe(tip)
 })

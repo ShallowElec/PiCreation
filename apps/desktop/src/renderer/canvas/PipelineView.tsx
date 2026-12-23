@@ -20,10 +20,12 @@ import {
   takes,
   type Role,
 } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { modelTitle, tierName } from '../labels'
 import { useEditSteps } from '../registry'
+import { Said } from '../said'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Chip, Stat } from '../ui/labels'
@@ -230,7 +232,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   // What it runs with: its own recipe with the words of a text that feeds it joined, which change on the text and the line.
   const made = older ? [older.recipe, older.inputs] : recipe && [runRecipe(doc, id, recipe), currentInputs(doc, id)]
   const key = recipe ? JSON.stringify([made, result, p.steps, placesKey(backend, [(older?.recipe ?? recipe).model])]) : ''
-  const [shown, setShown] = useState<{ info: PipelineInfo } | { error: string } | null>(null)
+  const [shown, setShown] = useState<{ info: PipelineInfo } | { error: Worded } | null>(null)
   const [raw, setRaw] = useState(false)
   // `key` changes with what the kernel works the pipeline out from, so the kernel is asked again then.
   useEffect(() => {
@@ -238,7 +240,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
     let live = true
     api.pipeline(id, result).then(
       (info) => live && setShown({ info }),
-      (error: unknown) => live && setShown({ error: error instanceof Error ? error.message : String(error) }),
+      (error: unknown) => live && setShown({ error: act.wordsOf(error) }),
     )
     return () => {
       live = false
@@ -248,7 +250,13 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   // An imported picture was not made here: there is nothing for the kernel to work a pipeline out from.
   if (!recipe) return <p className="quiet">导入的图片没有生成参数，也就没有提交内容。</p>
   if (!shown) return <p className="quiet">正在读取提交内容…</p>
-  if ('error' in shown) return <p className="flow-problem">无法读取提交内容：{shown.error}</p>
+  if ('error' in shown)
+    return (
+      <>
+        <p className="flow-problem">无法读取提交内容：{shown.error.message}</p>
+        <Said text={shown.error.detail} />
+      </>
+    )
   const { info } = shown
   // A backend's own form of the request is what a user can take elsewhere, such as a workflow to load in ComfyUI.
   const data = info.description ? { title: info.description.title, body: info.description.body } : { title: '原始请求', body: info.request }

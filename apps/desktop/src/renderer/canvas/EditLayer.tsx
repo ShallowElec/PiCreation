@@ -35,7 +35,6 @@ import {
   type StepCheck,
 } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
-import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { FocusBack } from '../chrome/Header'
 import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Stop, Trash } from '../icons'
@@ -421,14 +420,14 @@ const CHECK_AFTER_MS = 150
 export interface StepChecks {
   checks: ReadonlyMap<string, StepCheck>
   /** Why the check itself failed. */
-  problem?: string
+  problem?: Worded
   /** The checks are of the steps as they are now: false until the first answer comes, and again while a change is checked. */
   checked: boolean
 }
 
 const UNCHECKED: StepChecks = { checks: new Map(), checked: false }
 /** Nothing asked: one object, so setting it again draws nothing again. */
-const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: string; key: string | null } = { checks: UNCHECKED.checks, key: null }
+const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: Worded; key: string | null } = { checks: UNCHECKED.checks, key: null }
 
 /** The checks of steps under way, by the plugins' contributions they are made with, then picture and `stepChecksKey`. */
 const checking = new WeakMap<object, Map<string, Promise<StepCheck[]>>>()
@@ -475,7 +474,7 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
     const timer = setTimeout(() => {
       checkStepsOnce(store, id, key).then(
         (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])), key }),
-        (error: unknown) => current && setState({ checks: new Map(), problem: reason(error), key }),
+        (error: unknown) => current && setState({ checks: new Map(), problem: act.wordsOf(error), key }),
       )
     }, CHECK_AFTER_MS)
     return () => {
@@ -1346,7 +1345,7 @@ function StepPanel({
   /** What the picture is, and so what each of its steps reads. */
   media: 'image' | 'video'
   check: StepCheck | undefined
-  problem: string | undefined
+  problem: Worded | undefined
   models: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>
   /** Why no backend can select an object now, when none can. */
   cannotSelect: string | undefined
@@ -1360,7 +1359,7 @@ function StepPanel({
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const step = link.step
-  const blocker = check?.blocker ?? problem
+  const blocker = check?.blocker ?? problem?.message
   const sending = useRef<Promise<void>>(Promise.resolve())
   // The model field's chooser names the model the step runs on, so the facts do not name it again.
   const chooser = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'model')
@@ -1377,7 +1376,7 @@ function StepPanel({
   const settled = !tool?.text && failed === undefined && blocker === undefined && !queued && ((link.fresh && !behind) || !step.on)
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
-  const { detail } = failed ?? check ?? {}
+  const { detail } = (tool?.bad ? tool : undefined) ?? failed ?? check ?? problem ?? {}
   const beforeTip = before && (before.blocked?.tip ?? (before.costs.length ? `预计花费 ${before.costs.map(money).join(' + ')}` : undefined))
   const variants = link.output?.variants ?? []
   // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
@@ -1506,7 +1505,7 @@ function StepPanel({
             )}
           </span>
         )}
-        {detail && !running && !tool?.text && <Said text={detail} />}
+        {!running && (!tool?.text || tool.bad) && <Said text={detail} />}
         {missing && !running && <SwapModel store={store} ids={[id]} />}
         {/*
          * The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs.

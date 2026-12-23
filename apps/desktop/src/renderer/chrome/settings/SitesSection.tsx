@@ -11,6 +11,7 @@ import * as act from '../../actions'
 import { PluginImage } from '../../icons'
 import { jump, placeAt } from '../../places/places'
 import { useSiteRules } from '../../registry'
+import { Said } from '../../said'
 import { shell } from '../../shell'
 import { holds, useStore, type Store } from '../../store'
 import { Empty } from '../../ui/labels'
@@ -96,7 +97,7 @@ function Sites({ store }: { store: Store }) {
   if (problem)
     return (
       <Group>
-        <Row label="无法读取网站列表" note={problem} />
+        <Row label="无法读取网站列表" note={problem.message} detail={problem.detail && <Said text={problem.detail} />} />
       </Group>
     )
   if (!sites) return null

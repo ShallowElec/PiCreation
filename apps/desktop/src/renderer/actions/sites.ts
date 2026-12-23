@@ -4,18 +4,19 @@
  * model a file is.
  */
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { downloadSaid, onHosts, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 import type { ModelEntry } from '@picreation/plugin-api'
 import { api } from '../bridge'
 import { shell } from '../shell'
 import { toast } from '../toast'
-import { failed, reason } from './commands'
+import { failed, wordsOf } from './commands'
 
 /**
  * What a pasted address offers, or why it offers nothing, said for the user: on a capture page, with that page and the
  * site whose window downloads the model (`capture`).
  */
-export type Found = { offer: SiteOffer } | { problem: string; capture?: { site: SiteShellRule; page: string } }
+export type Found = { offer: SiteOffer } | { problem: Worded; capture?: { site: SiteShellRule; page: string } }
 
 /** A file of an offer by its id, or one of its groups whole. */
 export type Choice = { file: string } | { group: string }
@@ -68,11 +69,11 @@ export const sites = {
       if ('capture' in step) {
         const { page } = step.capture
         const site = (await api.siteRules()).find((r) => onHosts(page, r.hosts))
-        return { problem: '请在该网站的模型页下载', ...(site ? { capture: { site, page } } : {}) }
+        return { problem: { message: '请在该网站的模型页下载' }, ...(site ? { capture: { site, page } } : {}) }
       }
-      return { problem: '这个地址不是已知网站的模型页' }
+      return { problem: { message: '这个地址不是已知网站的模型页' } }
     } catch (error) {
-      return { problem: reason(error) }
+      return { problem: wordsOf(error) }
     }
   },
 
@@ -80,12 +81,12 @@ export const sites = {
    * Queues the file or group `choice` of `offer` and says so in a toast; the reason when the kernel refused it, for the
    * flyout to show beside the files.
    */
-  download: async (offer: Pick<SiteOffer, 'id'>, choice: Choice): Promise<string | undefined> => {
+  download: async (offer: Pick<SiteOffer, 'id'>, choice: Choice): Promise<Worded | undefined> => {
     try {
       toast(await queue(offer, choice))
       return undefined
     } catch (error) {
-      return reason(error)
+      return wordsOf(error)
     }
   },
 
@@ -106,9 +107,9 @@ export const sites = {
   identify: async (model: Pick<ModelEntry, 'id'>): Promise<Found> => {
     try {
       const offer = await api.identifyModel(model.id)
-      return offer ? { offer } : { problem: '模型网站上未找到这个模型' }
+      return offer ? { offer } : { problem: { message: '模型网站上未找到这个模型' } }
     } catch (error) {
-      return { problem: reason(error) }
+      return { problem: wordsOf(error) }
     }
   },
 
@@ -116,12 +117,12 @@ export const sites = {
    * Takes what a site says `model` is: the found card merged into the model's, and the site as where it is from, in
    * one call so a refused adoption changes nothing. The reason when the kernel refused, for the model's row to show.
    */
-  adopt: async (model: Pick<ModelEntry, 'id'>, offer: Pick<SiteOffer, 'id'>): Promise<string | undefined> => {
+  adopt: async (model: Pick<ModelEntry, 'id'>, offer: Pick<SiteOffer, 'id'>): Promise<Worded | undefined> => {
     try {
       await api.adoptSiteSource(model.id, offer.id)
       return undefined
     } catch (error) {
-      return reason(error)
+      return wordsOf(error)
     }
   },
 

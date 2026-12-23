@@ -70,23 +70,17 @@ function told(error: unknown): Worded {
   return takenApart(text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
 }
 
-/** Why a call to the kernel or the shell failed. */
-export const reason = (error: unknown): string => told(error).message
-
 /**
- * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
- * words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」, that it did not go through.
+ * Why a call to the kernel or the shell failed, in words for the user: the kernel's and the plugins' as they are, and in
+ * their place a system error in words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」,
+ * that it did not go through. Its `detail`, which 「详情」 opens beside them (`Said`), is what the system said, as the
+ * kernel passed it on, or an error's own words left out of them.
  */
-export const reasonInWords = (error: unknown): string => inWords(reason(error)) ?? UNKNOWN
-
-/** What 「详情」 opens beside `reasonInWords`: what the system said, as the kernel passed it on, or an error's own words left out there. */
-export const detailOf = (error: unknown): string | undefined =>
-  told(error).detail ?? (reasonInWords(error) === reason(error) ? undefined : reason(error))
-
-/** Both of them, for a failure told where it happened. */
 export function wordsOf(error: unknown): Worded {
-  const detail = detailOf(error)
-  return { message: reasonInWords(error), ...(detail !== undefined && { detail }) }
+  const { message: said, detail } = told(error)
+  const message = inWords(said) ?? UNKNOWN
+  const left = detail ?? (message === said ? undefined : said)
+  return { message, ...(left !== undefined && { detail: left }) }
 }
 
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
@@ -99,7 +93,7 @@ let folderToast: number | undefined
 export class Stays extends Error {}
 
 /**
- * Says in a toast why a call to the kernel or the shell failed (`reasonInWords`), an error's own words it leaves out
+ * Says in a toast why a call to the kernel or the shell failed (`wordsOf`), an error's own words it leaves out
  * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
  * words without counting them as a new error. Where the projects folder is gone, the toast leads to the setting that
  * chooses another.
@@ -107,7 +101,7 @@ export class Stays extends Error {}
 export function failed(error: unknown): void {
   if (error instanceof Stays) return
   console.error(error)
-  const text = reason(error)
+  const text = told(error).message
   const store = pageStore
   if (store && error instanceof KernelError && error.code === 'folder-gone') {
     if (folderToast !== undefined) dismiss(folderToast)

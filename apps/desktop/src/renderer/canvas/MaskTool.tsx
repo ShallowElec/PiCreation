@@ -19,7 +19,6 @@ import {
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import * as act from '../actions'
-import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { Eraser, IconButton, Invert, Lasso, ObjectSelect, Pencil, Trash } from '../icons'
 import { chordText } from '../keymap'
@@ -42,7 +41,7 @@ interface MaskState {
   mode: MaskMode
   size: number
   erase: boolean
-  status: { text: string; bad: boolean } | null
+  status: { text: string; bad: boolean; detail?: string } | null
 }
 
 /** The brush's sizes, as shares of the picture's width, and the step `[` and `]` change it by, as its slider does. */
@@ -331,7 +330,8 @@ export function MaskTool({
       // The object stays as its last answer drew it; a click that found nothing is not one of its points.
       now.points = now.points.filter((q) => q !== point)
       setPicked({ points: now.points, erase: now.erase })
-      update({ status: { text: reason(error), bad: true } })
+      const { message: text, ...said } = act.wordsOf(error)
+      update({ status: { text, bad: true, ...said } })
     }
   }
 

@@ -8,8 +8,9 @@ import * as act from './actions'
 import { Copy, IconButton } from './icons'
 import { toast } from './toast'
 
-export function Said({ text }: { text: string }) {
+export function Said({ text }: { text: string | undefined }) {
   const [open, setOpen] = useState(false)
+  if (!text) return null
   const copy = () => void navigator.clipboard.writeText(text).then(() => toast('已复制详情'), act.failed)
   return (
     <div className="said">
