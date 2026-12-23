@@ -82,7 +82,8 @@ test('exports a two-shot episode with inspected previews after switching episode
     await exportButton.click()
 
     const inspection = exportDialog.getByRole('region', { name: '导出验片' })
-    await expect(inspection).toBeVisible()
+    // Encoding six seconds and looking through them takes five on a slow runner.
+    await expect(inspection).toBeVisible({ timeout: 20_000 })
     await expect(exportDialog.getByRole('alert')).toHaveCount(0)
     await expect(inspection.getByText('1920 × 1080 · 0:06 · 24 fps · 无声音', { exact: true })).toBeVisible()
     const previews = inspection.getByRole('region', { name: '首中尾帧' }).getByRole('img')
