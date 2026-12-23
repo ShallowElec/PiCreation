@@ -86,7 +86,7 @@ import type { NodeTypes } from './nodeTypes'
 import { PaidRequests, requestKey, unsure, type About, type Followed, type Paying } from './paid'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
-import { LOCAL_LANE, laneAt, originAccount, RunFailure, RunQueue, Unwatched, type Lane, type Run, type RunOrigin } from './runs'
+import { LOCAL_LANE, laneAt, originAccount, PluginGone, RunFailure, RunQueue, Unwatched, type Lane, type Run, type RunOrigin } from './runs'
 import { saidOf } from './said'
 import { accountOf, actorOf, isPerson, OWNER } from './auth'
 import { readiness } from './shared/readiness'
@@ -1960,7 +1960,12 @@ export class Session {
         .all()
         .find((r) => r.status === 'sent' && r.node === node && r.of?.kind === 'step' && r.of.step === failed.id)
       const ends = waiting && !signal.aborted ? this.#paid.unfollowed(waiting.id, error) : error
-      const message = reasonOf(ends, this.#accountNeeded)
+      const why = reasonOf(ends, this.#accountNeeded)
+      const account = origin?.account ?? OWNER
+      const kept = (r: PaidRequest) => r.status === 'made' && r.node === node && ownerOf(r) === account && this.#asksStill(r)
+      // What was paid for is not lost with the plugin: the step takes it as it runs again (`#payStep`).
+      const bought = ends instanceof PluginGone && this.#paid.all().some(kept)
+      const message = bought ? `${why.replace(/。$/, '')}。已生成的结果已保留，再次运行时直接使用` : why
       const failure = ends instanceof RunFailure ? ends : undefined
       const where = { id: failed.id, input: read, call: callOf(failed) }
       throw new RunFailure(message, {
