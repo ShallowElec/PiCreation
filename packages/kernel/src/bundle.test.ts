@@ -11,6 +11,7 @@ import { Backends, type BackendCalls } from './backend'
 import { hasModel, neededModels } from './bundle'
 import { FORMAT } from './formats'
 import { serve } from './http'
+import { KeptRuns } from './keptRuns'
 import { createKernel, type Kernel } from './kernel'
 import { RequestFolders } from './requestFolders'
 import { SOURCE_BYTES } from './shared/calls/assets'
@@ -257,6 +258,21 @@ describe('a project bundle', () => {
     const report = await kernel.importProject({ path: path! })
     expect(await savedDocument(report.dir)).toEqual(await savedDocument(first))
     expect(report.pictures).toBe(1)
+  })
+
+  it('exports no closed project while a picture made for it is not in its file yet, but once it was opened', async () => {
+    const id = await picture({ results: [] })
+    const asset = await kernel.importImage(png(1))
+    const first = await openDir()
+    await kernel.newProject()
+    const kept = await KeptRuns.open(KeptRuns.fileOf(join(dir, 'data'), first), () => undefined)
+    await kept.finish({ node: id, results: [{ asset: asset!, width: 1, height: 1 }], shown: 1 }, {})
+    const asked = { dir: first, folder: dir }
+    await expect(kernel.exportProject(asked)).rejects.toThrow('这个项目有生成结果还没有保存：打开项目后再导出')
+    await kernel.openProject(first)
+    await kernel.newProject()
+    const { dir: imported } = await kernel.importProject({ path: (await kernel.exportProject(asked)).path! })
+    expect(await readdir(join(imported, 'assets'))).toEqual([asset])
   })
 
   it('keeps a project where it is until the last of its download is sent, though another opened meanwhile', async () => {

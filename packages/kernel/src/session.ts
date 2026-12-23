@@ -63,7 +63,7 @@ import {
   type StepCheck,
 } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile, StepMade } from '@picreation/plugin-api'
-import type { Backends, Job, Runner, TaskCall } from './backend'
+import { drawsAlike, type Backends, type Job, type Runner, type TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
 import { reasonOf } from './diskFloor'
@@ -79,7 +79,7 @@ import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget } from './undo'
-import type { Finished, KeptRun, KeptRuns, PaidRequest, StepFrom } from './keptRuns'
+import { lacks, type Finished, type KeptRun, type KeptRuns, type PaidRequest, type StepFrom } from './keptRuns'
 import type { Ledger } from './ledger'
 import { unpaid, type Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
@@ -917,6 +917,7 @@ export class Session {
           ...(own ? {} : { by: nameOf(r) }),
           ...(node === undefined ? {} : { node }),
           ...(r.of ? { kind: r.of.kind === 'step' ? ('steps' as const) : r.of.kind } : {}),
+          ...(r.of?.kind === 'step' ? { step: r.of.step } : {}),
           ...(r.of && !this.#placeFor(r) ? { homeless: true as const } : {}),
           ...(to ? { platform: to.platform } : {}),
           ...(to?.page ? { page: to.page } : {}),
@@ -983,7 +984,7 @@ export class Session {
   }
 
   /** Whether the edit step `request` was sent for is still to run, reading and drawing with what it did then (`StepFrom`). */
-  #asksStill({ of, node }: PaidRequest): boolean {
+  #asksStill({ of, node, request }: PaidRequest): boolean {
     const p = node === undefined ? null : readImage(this.bus.document.nodes[node])
     if (node === undefined || !p || of?.kind !== 'step') return false
     const link = staleSteps(stepChain(p)).find((l) => l.step.id === of.step)
@@ -994,7 +995,14 @@ export class Session {
     if (input !== link.input || !equal(named(call), named(callOf(link.step)))) return false
     if (!recipe || !p.recipe) return !recipe && !p.recipe
     const now = runRecipe(this.bus.document, node, p.recipe)
-    return equal(renamedRecipe({ ...now, ...recipe }, current), renamedRecipe(now, current))
+    const [before, after] = [renamedRecipe({ ...now, ...recipe }, current), renamedRecipe(now, current)]
+    if (!request) return equal(before, after)
+    const { kind } = link.step
+    const model = current('model', request.model) ?? request.model
+    const settings = this.#renamedSettings(kind, link.step.settings, current)
+    const fields = Object.entries(this.#backends.steps.contribution(kind)?.settings ?? {})
+    const own = fields.some(([key, field]) => field.type === 'model' && settings[key] === model)
+    return drawsAlike({ ...request, model }, before, after, own)
   }
 
   /** Paid request `id` as `account`, whose it is, sees it; refused when it is not there or its run still follows it. */
@@ -1349,9 +1357,7 @@ export class Session {
 
   /** Has the card of `made`, kept from before, show it if the project was not written with it. */
   #putBack(made: Finished): void {
-    const listed = readImage(this.bus.document.nodes[made.node])?.results
-    if (listed && !made.results.every((r) => listed.some(({ asset }) => asset === r.asset)))
-      this.#addResults(made.node, made.results, undefined, made.shown)
+    if (lacks(this.bus.document, made)) this.#addResults(made.node, made.results, undefined, made.shown)
     this.#onDisk(() => void this.#kept.written(made).catch(this.#keepError))
   }
 

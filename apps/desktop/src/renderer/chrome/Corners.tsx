@@ -41,7 +41,7 @@ import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
-import { holds, lostJob, quietSample, useProjectSpent, useStore, type Store } from '../store'
+import { holds, lostJob, ordersAgain, quietSample, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, ORDERS_AGAIN, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -867,6 +867,7 @@ function QueueRow({
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
+  const again = useStore(store, (s) => ordersAgain(s, r))
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
   return (
@@ -894,7 +895,7 @@ function QueueRow({
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}
+              label={`${r.state === 'failed' && (bad || r.partial) ? againLabel(r) : '重新生成'}${again ? `：${ORDERS_AGAIN}` : ''}`}
               small
               onClick={() => void (r.kind === 'steps' ? act.runSteps(r.node) : act.run(store, [r.node]))}
             >

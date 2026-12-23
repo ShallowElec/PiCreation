@@ -221,6 +221,13 @@ it('the queue has a run that made some of its pictures retried, though nothing f
   expect(page.said()).toContain('重试')
 })
 
+it('the queue has a run whose result its platform no longer has made anew, and says that it is paid for again', async () => {
+  const message = '任务已完成并计费，但结果已过期，无法取回'
+  const page = openRequest({ status: 'completed' }, { message, code: 'expired', interrupted: undefined, request: undefined })
+  await page.click('队列：1 项有结果')
+  expect(page.said()).toContain('重新生成：提交新的任务，会再次计费')
+})
+
 it('the queue tells of a request whose card is deleted', async () => {
   const page = openRequest({ status: 'completed' }, undefined, 'deleted')
   await page.click('队列：1 项有结果')

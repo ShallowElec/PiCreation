@@ -5,6 +5,7 @@ import { accountOf } from '../auth'
 import { bundleOf, hasModel, neededModels, receiveUpload, saveBundle, unpackBundle, uploadPath, usedPlugins, writeBundle } from '../bundle'
 import { freeName } from '../delivery'
 import { jailed } from '../jail'
+import { KeptRuns, lacks } from '../keptRuns'
 import type { KernelParts } from '../parts'
 import { refuseFolderGone, type Project } from '../project'
 import type { ImportReport } from '../shared/api'
@@ -58,12 +59,22 @@ export async function unpackProject(
 }
 
 export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof bundleCalls> {
-  const { version, dataDir, current, projects, backends, library, contributions, steps } = parts
+  const { version, dataDir, current, projects, backends, library, contributions, steps, logs } = parts
 
   /** The project in `dir`, and its document as its file has it: a bundle is read from the file. */
   async function saved(dir: string): Promise<{ project: Project; document: ProjectDocument }> {
     if (!projects.isOpen(dir)) {
       const project = await projects.other(dir, version)
+      const kept = await KeptRuns.open(KeptRuns.fileOf(dataDir, project.dir), (error) =>
+        logs.add(
+          'kernel',
+          'warn',
+          `could not read a run kept for ${project.dir}: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      )
+      // Only opening the project puts back what a run made that its file does not have, and the copy would be without it.
+      if (kept.finished().some((made) => lacks(project.document, made)))
+        throw new KernelError('refused', '这个项目有生成结果还没有保存：打开项目后再导出')
       return { project, document: project.document }
     }
     const s = current()

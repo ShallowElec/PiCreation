@@ -1015,6 +1015,12 @@ it.each<'generate' | 'steps'>(['generate', 'steps'])(
   },
 )
 
+it('重试 on a failed card whose platform may have charged for its edit step says that it is paid for again', async () => {
+  const page = mount(card(storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'steps', message: '连接中断', request: 'r1' }])))
+  await page.settle()
+  expect(page.tagged('button').find((b) => b.class === 'chip card2d-retry')?.['data-tip']).toBe('提交新的任务，会再次计费')
+})
+
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParams>, 'generate' | 'steps', number]>([
   ['the one selected whose generation failed, on its run button only', { selected: true, solo: true }, {}, 'generate', 1],
   ['the one selected whose steps failed, beside a run button that makes it anew', { selected: true, solo: true }, {}, 'steps', 1],

@@ -10,11 +10,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { ProjectDocument } from '@picreation/core'
 import type { GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import type { Job } from './backend'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
-import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
+import { inputSchema, readImage, recipeSchema, resultSchema, type Result } from './shared/image'
 import { costSchema, failedStepSchema } from './shared/steps'
 
 export interface KeptRun {
@@ -193,6 +194,12 @@ function cancelledRequest({ id, account, node, platform, at, status, lookup }: z
 function cutOff(request: PaidRequest): PaidRequest {
   if (request.status === 'sending') return { ...request, status: 'unknown' }
   return request.status === 'cancelling' ? { ...request, status: 'stopped' } : request
+}
+
+/** Whether the card of `made` is in `document` without what was made for it. */
+export function lacks(document: ProjectDocument, made: Finished): boolean {
+  const listed = readImage(document.nodes[made.node])?.results
+  return !!listed && !made.results.every(({ asset }) => listed.some((r) => r.asset === asset))
 }
 
 export class KeptRuns {

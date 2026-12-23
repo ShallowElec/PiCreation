@@ -222,6 +222,8 @@ export interface OpenRequest {
   node?: string
   /** What it makes of its card; absent for one that is over, and for one beside the runs. */
   kind?: RunKind
+  /** The edit step it was sent for, by id. */
+  step?: string
   /** Who sent it, for the owner of a project they may not open any more, who sees to it in their place. */
   by?: string
   /** Its card or its edit step was deleted, so what it makes has no place until an undo brings that back. */

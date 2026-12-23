@@ -5,12 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { API_VERSION } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mp4, png } from '../../provider-kit/test/fake.ts'
 import type { ShellMessage } from './cli'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel, type KernelOptions } from './kernel'
 import { KeptRuns } from './keptRuns'
+import { Project } from './project'
 import { agent, modern } from './mcp/testing'
 import type { Principal } from './shared/auth'
 import type { OpenRequest, Session } from './shared/api'
@@ -481,6 +482,28 @@ describe('a job one person of a server lost at the platform', () => {
     60_000,
   )
 
+  it.each(['picture', 'step'] as const)(
+    'is paid for though the %s it made finds the server’s disk full, which they are told, and is fetched for nothing once there is room',
+    async (thing) => {
+      const { id, ann } = await lostOn(thing)
+      const full = Object.assign(new Error("ENOSPC: no space left on device, open '/srv/people/bob/x.png'"), { code: 'ENOSPC' })
+      const stored = vi.spyOn(Project.prototype, 'putFile').mockRejectedValue(full)
+      onTestFinished(() => stored.mockRestore())
+      const [request] = (await ann.seen()).openRequests!
+      await ann.call('reconnect', [request!.id])
+      const message = '任务已完成并计费，但结果没有保存：服务器磁盘空间不足，请所有者腾出空间'
+      await soon(async () => expect((await ann.seen()).runs).toMatchObject([{ state: 'failed', message }]))
+      expect(await ann.seen()).toMatchObject({
+        spent: [{ amount: 0.6 }],
+        openRequests: [{ id: request!.id, unfetched: true, reconnects: true }],
+      })
+      stored.mockRestore()
+      await ann.call('reconnect', [request!.id])
+      await arrived(thing, id)
+    },
+    60_000,
+  )
+
   it('is waited for once when two of their windows ask for it, and is over for a third that asks once it came', async () => {
     const { id, ann } = await lostOn('picture')
     const [request] = (await ann.seen()).openRequests!
@@ -667,6 +690,32 @@ it('a step changed since its job was lost orders what it asks for now, and waits
   expect({ open: await open(), orders: platform.orders }).toEqual({ open: [], orders: 2 })
 }, 60_000)
 
+it.each<[string, Partial<Recipe>, boolean]>([
+  ['whose words it did not send', { prompt: '森林' }, true],
+  ['whose guidance it sent', { cfg: 3 }, false],
+])(
+  'a lost job of an edit step, with the recipe of its card changed since, %s, is waited for: %#',
+  async (_, change, waits) => {
+    const id = await add('step')
+    const { recipe } = await card(await add('picture'))
+    const set = (params: Partial<ImageParams>) => kernel.execute({ command: 'node.setParams', args: { id, params } })
+    await set({ recipe })
+    await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount: 1, currency: 'USD' } })
+    await kernel.runSteps(id)
+    await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '生成中' }))
+    platform.drops = Infinity
+    await lost(id)
+    Object.assign(platform, { drops: 0, says: 'completed' })
+    await set({ recipe: { ...recipe!, ...change } })
+    expect((await open()).map((r) => !!r.reconnects)).toEqual([waits])
+    if (!waits) return
+    // Nobody is at a page to say yes to more than the budget has left.
+    await kernel.runSteps(id)
+    await arrived('step', id)
+  },
+  60_000,
+)
+
 it('a picture changed since its job was lost says that what the job makes is of what it asked for then', async () => {
   const id = await ordered('picture')
   platform.drops = Infinity
@@ -738,6 +787,27 @@ it.each<[string, (id: string) => Promise<void>, string, string, number]>([
   },
   60_000,
 )
+
+it('an agent runs the edit steps of a card whose picture may have been ordered, and not again a step that may have been', async () => {
+  const mcp = { fetch: (request: Request, by: Principal) => kernel.mcp(request, by) }
+  const by = agent(['view', 'edit', 'run'], { allowance: { amount: 5, currency: 'USD' } })
+  const tool = async (name: string, args: object) => (await modern(mcp, by, 'tools/call', { name, arguments: args })).body.result
+  const steps = () => tool('generate', { items: ['p1'], what: 'steps' })
+  const id = await add('step')
+  const { recipe } = await card(await add('picture'))
+  await kernel.execute({ command: 'node.setParams', args: { id, params: { recipe } } })
+  platform.drops = 1
+  await kernel.run([id])
+  await soon(async () => expect(await open()).toMatchObject([{ status: 'unknown', kind: 'generate' }]))
+  await soon(async () => expect(await failure()).toBeDefined())
+  await tool('find_items', { query: id })
+  platform.drops = 1
+  expect(await steps()).not.toMatchObject({ isError: true })
+  await soon(async () => expect(await open()).toMatchObject([{ kind: 'generate' }, { status: 'unknown', kind: 'steps', step: 's' }]))
+  await soon(async () => expect(await failure()).toMatchObject({ kind: 'steps' }))
+  expect(await steps()).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/^Not started/) }] })
+  expect(platform.orders).toBe(2)
+}, 60_000)
 
 describe('a run the person cancels', () => {
   /** What is left of it: how many results its card has, what is said of its request, and what was spent. */

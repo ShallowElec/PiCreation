@@ -80,7 +80,7 @@ import { modelTitle, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { awaitStart, StartMenu } from '../firstRun/start'
-import { lostJob, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
+import { lostJob, ordersAgain, quietSample, useProjectSpent, useStore, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -496,7 +496,13 @@ export function runAll(
   if (store.state.quietSample) store.set({ quietSample: false })
   const { runnable, blocked } = runnableOf(store, ids)
   if (runnable.length) {
-    void act.run(store, runnable)
+    // One with a lost job waits for that, as its own button does: run, it would order another once the job has come.
+    const lost = runnable.flatMap((id) => lostJob(store.state, id) ?? [])
+    for (const { id } of lost) void api.reconnect(id).catch(act.failed)
+    void act.run(
+      store,
+      runnable.filter((id) => !lost.some((r) => r.node === id)),
+    )
     return
   }
   const first = blocked[0]
@@ -1946,8 +1952,7 @@ function useRunGo(
     : inputLabel
       ? { word: inputLabel, estimate: null }
       : { word: label, estimate, ...(badge && { badge }) }
-  // What a request of the last run was, or may have been, charged for is charged for again.
-  const again = run?.state === 'failed' && run.kind === 'generate' && (run.code === 'expired' || run.request !== undefined)
+  const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'generate'
   const left = leftOf(run, recipe.count)
   const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
   const does = [rest, again && ORDERS_AGAIN].filter(Boolean).join('，')
@@ -2252,6 +2257,7 @@ export function Failed({
   const model = useStore(store, (s) => modelNameOf(s, id))
   const failure = useFailure(store, id, run)
   const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
+  const again = useStore(store, (s) => ordersAgain(s, run))
   // 详情 opens what is already on screen while the inspector shows this card's 状态, so it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
@@ -2271,7 +2277,7 @@ export function Failed({
       />
       {lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
       {retry && !lost && !failure?.stuck && !failure?.checking && (
-        <button className="chip card2d-retry" data-tip={run.code === 'expired' ? ORDERS_AGAIN : undefined} onClick={retry}>
+        <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={retry}>
           {againLabel(run)}
         </button>
       )}
