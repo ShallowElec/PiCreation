@@ -40,15 +40,17 @@ export interface Place {
 /** Where the page begins below the window's top: right under the clusters the header has today. */
 const PAGE_TOP = 52
 
-/** Space between the tool rail, mark strip, panel and the row of states. A narrow window has a sheet below. */
+/** How much of a narrow window's height the open panel (`panel`), a sheet there, takes from what is over it (sidePanel.css). */
+export const sheetHeight = ({ w, h }: Viewport, panel: boolean): number => (panel && w < 900 ? (h - PAGE_TOP) * 0.45 : 0)
+
+/** The room the picture has between the tools, the way to mark, the panel and the row of states. */
 export function editArea({ w, h }: Viewport, panel: boolean): Rect {
-  const sheet = panel && w < 900
-  const bottom = sheet ? (h - PAGE_TOP) * 0.45 : 0
+  const sheet = sheetHeight({ w, h }, panel)
   return {
     x: 98,
     y: PAGE_TOP + 60,
     w: Math.max(1, w - 120 - (panel && !sheet ? 356 : 0)),
-    h: Math.max(1, h - PAGE_TOP - 60 - 118 - bottom),
+    h: Math.max(1, h - PAGE_TOP - 60 - 118 - sheet),
   }
 }
 
@@ -78,13 +80,13 @@ export function toolsOf(p: ImageParams, kinds: StepKinds): StepDef[] {
   return [...groups.flat(), ...rest]
 }
 
-/** The heights, in px, of the rail's cells, lower in a low window, and of the rule between two groups (editPage.css). */
+/** The heights, in px, of a cell of the rail with its gap, less in a low window, and of the rule between two groups (editPage.css). */
 const CELL = 50
 const LOW_CELL = 45
 const RULE = 7
 
 /**
- * What of `rail` stands in a window `height` px high, the last tools giving way first, and what its 更多 lists. The rail
+ * What of `rail` stands over a page `height` px high, the last tools giving way first, and what its 更多 lists. The rail
  * keeps clear of the row of states below it, and of its own undo and redo.
  */
 export function fitRail({ groups, rest }: Rail, height: number): { groups: StepDef[][]; more: StepDef[] } {

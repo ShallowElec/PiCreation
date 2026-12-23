@@ -4,7 +4,6 @@ import { ZoomCluster } from '../../chrome/ViewMenu'
 import { holds, useStore, type Store } from '../../store'
 import { toScreen, type Point, type Rect } from '../camera'
 import { CompareView, type Compared } from '../CompareView'
-import { Layers, Picture } from '../../icons'
 import { EditHead, EditZoom } from '../EditHead'
 import type { StepKinds } from '../EditLayer'
 import { EditPanel } from '../EditPanel'
@@ -122,18 +121,12 @@ export function ScreenLayer({
       </Mount>
       <Mount id="canvas.screen.bottom" store={store}>
         {page && !reviewing.review && (
-          <div className={`edit-page${folded ? ' folded' : ''}${focused ? ' depth' : ''}`} key={page.node}>
+          <div className={`edit-page${folded ? ' folded' : ''}`} key={page.node}>
             <MaskLook view={view} />
             <div className="edit-stage">
-              <EditHead store={store} page={page} exit={exitEdit} to={to}>
-                <MarkStrip store={store} page={page} />
+              <EditHead store={store} page={page} exit={exitEdit} to={to} depth={toggleDepth && { on: focused, toggle: toggleDepth }}>
+                {mayEdit && <MarkStrip store={store} page={page} />}
               </EditHead>
-              {toggleDepth && (
-                <button className="edit-depth" onClick={toggleDepth}>
-                  {focused ? <Picture /> : <Layers />}
-                  {focused ? '平面' : '3D 视图'}
-                </button>
-              )}
               {mayEdit && <EditRail store={store} page={page} kinds={kinds} />}
               <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} flush={() => page.writer.flush()} />
               {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}

@@ -13,7 +13,7 @@ import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { MenuAction } from './controls'
 import { mediaOf, type StepKinds } from './EditLayer'
-import { fitRail, kindName, railOf, type StepDef } from './editPage'
+import { fitRail, kindName, railOf, sheetHeight, type StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 
 /** The icon edit step `c` names, or a plugin's for one that names none. */
@@ -26,7 +26,8 @@ const resized = (listener: () => void) => {
 }
 
 export function EditRail({ store, page, kinds }: { store: Store; page: EditPage; kinds: StepKinds }) {
-  const height = useSyncExternalStore(resized, () => innerHeight)
+  const folded = useStore(store, (s) => s.inspectorFolded)
+  const height = useSyncExternalStore(resized, () => innerHeight - sheetHeight({ w: innerWidth, h: innerHeight }, !folded))
   const { groups, more } = fitRail(railOf(kinds, mediaOf(page.doc)), height)
   return (
     <nav className="edit-rail" aria-label="编辑工具">

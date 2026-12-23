@@ -1,7 +1,10 @@
-/** Along the top of a picture's page: the way back, how to mark a part, and the state before the one shown; and its zoom. */
+/**
+ * Along the top of a picture's page: the way back, how to mark a part, the state before the one shown, and whether the
+ * picture lies flat or stands in depth; and the page's zoom.
+ */
 import type { ReactNode } from 'react'
 import { Zoomed } from '../chrome/ViewMenu'
-import { Back, BeforeAfter, IconButton, Minus, Plus, Viewfinder } from '../icons'
+import { Back, BeforeAfter, Cube, Flat, IconButton, Minus, Plus, Viewfinder } from '../icons'
 import { useKeyOf } from '../registry'
 import type { Store } from '../store'
 import { zoomAt } from './camera'
@@ -13,6 +16,7 @@ export function EditHead({
   page,
   to,
   exit,
+  depth,
   children,
 }: {
   store: Store
@@ -20,6 +24,8 @@ export function EditHead({
   /** Where one came from, which the way back names and goes to. */
   to: string
   exit(): void
+  /** The picture stands in depth, and the way to turn that; none where it always lies flat. */
+  depth: { on: boolean; toggle(): void } | undefined
   children: ReactNode
 }) {
   const compare = `按住对比 ${useKeyOf(store)('compareStep')}`
@@ -30,28 +36,49 @@ export function EditHead({
         {to}
       </button>
       {children}
-      <button
-        className="edit-compare"
-        aria-label={compare}
-        data-tip={compare}
-        disabled={!page.comparable}
-        // The swap is instant: a before and after are compared by flicking between them.
-        onPointerDown={(e) => {
-          if (e.button !== 0) return
-          page.do.hold(true)
-          // On the window, so the release still counts when the button has gone meanwhile, or the pointer left it.
-          const release = () => {
-            window.removeEventListener('pointerup', release)
-            window.removeEventListener('pointercancel', release)
-            page.do.hold(false)
-          }
-          window.addEventListener('pointerup', release)
-          window.addEventListener('pointercancel', release)
-        }}
-      >
-        <BeforeAfter />
-        <span>对比</span>
-      </button>
+      <div className="edit-view">
+        <button
+          className="edit-compare"
+          aria-label={compare}
+          data-tip={compare}
+          disabled={!page.comparable}
+          // The swap is instant: a before and after are compared by flicking between them.
+          onPointerDown={(e) => {
+            if (e.button !== 0) return
+            page.do.hold(true)
+            // On the window, so the release still counts when the button has gone meanwhile, or the pointer left it.
+            const release = () => {
+              window.removeEventListener('pointerup', release)
+              window.removeEventListener('pointercancel', release)
+              page.do.hold(false)
+            }
+            window.addEventListener('pointerup', release)
+            window.addEventListener('pointercancel', release)
+          }}
+        >
+          <BeforeAfter />
+          <span>对比</span>
+        </button>
+        {depth && (
+          <div className="edit-depth" role="radiogroup" aria-label="视图">
+            {[
+              { name: '平面', on: false, icon: <Flat /> },
+              { name: '3D 视图', on: true, icon: <Cube /> },
+            ].map(({ name, on, icon }) => (
+              <button
+                key={name}
+                role="radio"
+                aria-label={name}
+                aria-checked={depth.on === on}
+                data-tip={name}
+                onClick={() => depth.on !== on && depth.toggle()}
+              >
+                {icon}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

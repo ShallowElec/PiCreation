@@ -189,6 +189,8 @@ export function useEditMode(m: EditMode) {
       const hand = c ? handOf(p, steps, who, c, step) : null
       const back = editingRef.current?.back ?? view.open?.back ?? view.camera
       const focused = focus && depth
+      // Open, the panel would cover the lower half of the picture just asked for; its bar has the tool and the button.
+      if (isSheet()) store.set({ inspectorFolded: true })
       setSelection(new Set([node]))
       setEditing({
         node,

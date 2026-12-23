@@ -1,19 +1,17 @@
-/* Chrome for the page that edits one picture. The picture retains the room between the rail, panel, and state row. */
+/* The page that edits one picture: what stands round the picture, which keeps the room editPage.ts `editArea` gives it. */
 .edit-page {
-  --edit-edge: 14px;
-  --edit-rail-width: 72px;
-  --edit-bottom: 108px;
-  --edit-float: var(--sr-s2);
   position: absolute;
-  top: 52px;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  inset: 52px 0 0;
   z-index: 8;
+  color: var(--sr-t2);
+  font-size: 13px;
   pointer-events: none;
 }
 
-.edit-page :is(button, input, textarea, select, .side-panel, .edit-tool, .states) {
+.edit-page > .side-panel,
+.edit-page > .side-bar,
+.edit-stage > :not(.edit-head),
+.edit-head > * {
   pointer-events: auto;
 }
 
@@ -22,232 +20,281 @@
   inset: 0 356px 0 0;
 }
 
-/* Folding keeps the tool name and main action visible while returning the panel's room to the picture. */
 .edit-page.folded .edit-stage {
   right: 0;
 }
 
-/* SidePanel is normally a flex item on full-page views. Here it is a sibling of the stage, so it takes the same fixed
-   right-side frame without taking controls out of the picture page. */
+/* The picture is behind the page, not in its row, so the panel stands at its right instead of taking room from it. */
 .edit-page > .side-panel {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0 0 0 auto;
 }
 
-/* Leave room for the tool name and its action on the same line as the view switch. */
-.edit-page.folded .edit-head {
-  right: 348px;
-}
-
-.edit-page.folded .edit-depth {
-  right: 258px;
-}
-
-.edit-page.folded .side-bar {
-  width: 228px;
-  justify-content: flex-end;
+/* 254 px, which the strip along the top leaves free for it. */
+.edit-page > .side-bar {
+  max-width: 248px;
 }
 
 .edit-page .side-unfold {
   min-width: 0;
 }
 
-.edit-page .side-unfold b {
+.edit-page .side-unfold > b {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The head keeps the marking strip centred between the way back and view controls. */
+.edit-page :is(.edit-back, .edit-view > button, .edit-rail button, .edit-marks > button, .states button, .edit-zoom button):focus-visible {
+  outline: 2px solid var(--sr-star);
+  outline-offset: 1px;
+}
+
+/* ---- along the top ---- */
+
+/* The marks stand in the middle, and give way sideways before they would lie on what is beside them. */
 .edit-head {
   position: absolute;
   z-index: 3;
   top: 12px;
-  left: var(--edit-edge);
-  right: 112px;
+  left: 14px;
+  right: 22px;
   height: 36px;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.edit-back {
+  justify-self: start;
+}
+
+.edit-view {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  gap: 6px;
+}
+
+.edit-page.folded .edit-view {
+  margin-right: 254px;
+}
+
+:is(.edit-back, .edit-view > button) {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.edit-head > :first-child {
-  flex: none;
-}
-.edit-marks {
-  position: relative;
-  margin-inline: auto;
-}
-
-.edit-back,
-.edit-compare,
-.edit-depth {
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
   border-radius: 8px;
-  background: var(--edit-float);
-  box-shadow: 0 4px 18px oklch(0.06 0.008 64 / 0.24);
-  color: var(--sr-t2);
-  font-size: 12.5px;
+  background: var(--sr-s2);
+  color: var(--sr-t1);
   white-space: nowrap;
 }
 
-.edit-back:hover,
-.edit-compare:hover,
-.edit-depth:hover {
-  background: oklch(0.23 0.015 64 / 0.97);
+:is(.edit-back, .edit-view > button:not(:disabled)):hover {
+  background: var(--sr-s3);
+}
+
+.edit-view > button:disabled {
+  color: var(--sr-t4);
+}
+
+.edit-head svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* 平面 and 3D 视图, the page's two ways to show the picture. */
+.edit-depth {
+  display: flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.edit-depth > button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--sr-t3);
+}
+
+.edit-depth > button[aria-checked='true'] {
+  background: var(--sr-s4);
   color: var(--sr-t1);
 }
-.edit-back svg,
-.edit-compare svg,
-.edit-depth svg {
-  width: 15px;
-  height: 15px;
-}
-.edit-compare {
-  margin-left: auto;
-}
-.edit-marks + .edit-compare {
-  margin-left: 0;
-}
 
-.edit-depth {
-  position: absolute;
-  z-index: 4;
-  top: 12px;
-  right: 22px;
-}
+/* ---- the tools ---- */
 
-/* A compact, named rail is easier to scan than the former bare icon stack. */
+/* As tall as its tools; `fitRail` knows these heights. */
 .edit-rail {
   position: absolute;
   z-index: 3;
   top: 60px;
-  bottom: calc(var(--edit-bottom) + 10px);
-  left: var(--edit-edge);
-  width: var(--edit-rail-width);
+  left: 14px;
+  box-sizing: border-box;
+  width: 72px;
+  padding: 6px 5px;
+  border-radius: 14px;
+  background: var(--sr-s2);
+}
+
+.edit-rail > div {
+  display: grid;
+  gap: 1px;
+}
+
+.edit-rail > div + div::before {
+  content: '';
+  width: 44px;
+  height: 1px;
+  margin: 3px auto 2px;
+  background: var(--sr-field);
+}
+
+.edit-rail > :not(.edit-rail-foot) button {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 5px 4px;
-  border-radius: 10px;
-  background: var(--edit-float);
-  box-shadow: 0 10px 32px oklch(0.06 0.008 64 / 0.3);
-}
-
-.edit-rail > [role='group'] {
-  display: grid;
-  gap: 2px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid oklch(0.34 0.012 64 / 0.45);
-}
-.edit-rail > [role='group']:last-of-type {
-  padding-bottom: 0;
-}
-.edit-rail > div:not(.edit-rail-foot) > button,
-.edit-rail > button {
-  min-height: 49px;
-  display: grid;
-  place-items: center;
-  gap: 1px;
-  padding: 3px 2px;
-  border-radius: 7px;
-  color: var(--sr-t3);
-  font-size: 10px;
-  line-height: 1.12;
-}
-
-.edit-rail > div:not(.edit-rail-foot) > button svg,
-.edit-rail > button svg {
-  width: 18px;
-  height: 18px;
-}
-.edit-rail > div:not(.edit-rail-foot) > button:hover,
-.edit-rail > button:hover {
-  background: oklch(0.28 0.018 64);
-  color: var(--sr-t1);
-}
-.edit-rail > div:not(.edit-rail-foot) > button.on,
-.edit-rail > button.on {
-  background: var(--sr-field);
-  color: var(--sr-t1);
-}
-
-.edit-rail-foot {
-  display: flex;
-  justify-content: center;
-  gap: 2px;
-  margin-top: auto;
-  padding-top: 6px;
-  border-top: 1px solid oklch(0.34 0.012 64 / 0.45);
-}
-.edit-rail-foot .icon-button {
-  width: 23px;
-  height: 24px;
-  color: var(--sr-t3);
-}
-.edit-rail-foot .icon-button:hover {
-  color: var(--sr-t1);
-}
-
-/* Ways of marking stay over the picture, where their effect is immediately apparent. */
-.edit-marks {
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 5px;
-  border-radius: 8px;
-  background: var(--edit-float);
-  box-shadow: 0 4px 18px oklch(0.06 0.008 64 / 0.24);
-}
-.edit-marks > button {
-  min-width: 29px;
-  height: 28px;
-  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  padding: 0 6px;
-  border-radius: 6px;
-  color: var(--sr-t3);
+  width: 100%;
+  height: 49px;
+  border-radius: 9px;
+  color: var(--sr-t2);
   font-size: 12px;
+  line-height: 14px;
   white-space: nowrap;
 }
-.edit-marks > button.word {
-  min-width: auto;
+
+.edit-rail > :not(.edit-rail-foot) button :is(svg, img) {
+  width: 19px;
+  height: 19px;
 }
-.edit-marks > button svg {
-  width: 15px;
-  height: 15px;
+
+.edit-rail button:hover {
+  background: var(--sr-s3);
 }
-.edit-marks > button:hover,
-.edit-marks > button.on {
-  background: var(--sr-field);
+
+.edit-rail button.on {
+  background: var(--sr-s4);
   color: var(--sr-t1);
 }
+
+.edit-rail > .edit-rail-foot {
+  grid-template-columns: 1fr 1fr;
+}
+
+.edit-rail-foot::before {
+  grid-column: 1 / -1;
+}
+
+.edit-rail-foot > .icon-button {
+  width: 100%;
+  height: 30px;
+}
+
+@media (height < 860px), (width < 900px) {
+  .edit-rail > :not(.edit-rail-foot) button {
+    gap: 3px;
+    height: 44px;
+  }
+
+  .edit-rail > :not(.edit-rail-foot) button :is(svg, img) {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+/* ---- how to mark a part ---- */
+
+.edit-marks {
+  grid-column: 2;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+  transition: opacity var(--sr-quick);
+}
+
+.edit-marks[inert] {
+  opacity: 0.4;
+}
+
+.edit-marks > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: var(--sr-t2);
+  white-space: nowrap;
+}
+
 .edit-marks > button.square {
+  width: 28px;
   padding: 0;
 }
+
+.edit-marks > button.word {
+  padding: 0 7px;
+}
+
+.edit-marks > button:is(:disabled, [aria-disabled]) {
+  opacity: 0.35;
+}
+
+.edit-marks > button:not(:disabled, [aria-disabled]):hover {
+  background: var(--sr-s3);
+}
+
+.edit-marks > button.on {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+}
+
 .edit-marks > i {
   width: 1px;
-  height: 17px;
-  margin: 0 3px;
-  background: oklch(0.38 0.012 64 / 0.7);
+  height: 18px;
+  margin: 0 6px;
+  background: var(--sr-s4);
 }
+
+/* The brush's size, between a small dot and a large one. */
 .edit-size {
-  width: 72px;
-  height: 28px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 6px;
 }
-.edit-size input {
-  width: 62px;
-  accent-color: var(--sr-t2);
+
+.edit-size::before,
+.edit-size::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sr-t3);
+}
+
+.edit-size::after {
+  width: 13px;
+  height: 13px;
+}
+
+.edit-size > input {
+  width: 92px;
+  accent-color: var(--sr-star);
 }
 
 .mark-status {
@@ -257,189 +304,260 @@
   width: max-content;
   max-width: min(410px, 100%);
   padding: 8px 12px;
+  border-radius: 10px;
   background: var(--sr-s2);
-  border-radius: 7px;
   color: var(--sr-t1);
   font-size: 12px;
 }
 
-.states {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
+@media (width <= 1300px) {
+  .edit-marks > button > span {
+    display: none;
+  }
+
+  .edit-marks > button {
+    padding: 0 7px;
+  }
 }
 
+@media (width <= 1100px) {
+  .edit-marks {
+    padding: 0 3px;
+  }
+
+  .edit-marks > button {
+    padding: 0 6px;
+  }
+
+  .edit-marks > i {
+    margin: 0 3px;
+  }
+
+  .edit-size {
+    gap: 6px;
+    margin: 0 3px;
+  }
+
+  .edit-size > input {
+    width: 56px;
+  }
+
+  .edit-compare > span {
+    display: none;
+  }
+
+  .edit-compare {
+    padding: 0 10px;
+  }
+}
+
+/* ---- the picture's states ---- */
+
+.states {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* Clear of the zoom on both sides, so it keeps to the middle. */
 .edit-page .states {
   position: absolute;
   z-index: 3;
   bottom: 14px;
   left: 50%;
-  width: max-content;
-  max-width: calc(100% - 318px);
-  transform: translateX(-50%);
-  padding: 6px;
-  border-radius: 12px;
-  background: var(--edit-float);
-  box-shadow: var(--sr-float);
+  box-sizing: border-box;
+  max-width: calc(100% - 350px);
+  padding: 5px 7px 3px;
+  border-radius: 13px;
+  background: var(--sr-s2);
+  translate: -50%;
 }
 
+/* Its padding is the room the ring round the chosen card needs, which the scrolling would cut off. */
 .states-cards {
   min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: flex-start;
+  gap: 16px;
   overflow: auto hidden;
   padding: 4px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
+
 .state-card {
   position: relative;
   flex: none;
   width: 84px;
-  padding-top: 1px;
 }
+
 .state-card:not(:first-child)::before {
+  content: '';
   position: absolute;
   top: 23px;
-  right: calc(100% + 2px);
-  width: 7px;
-  height: 1px;
-  background: oklch(0.59 0.035 285 / 0.65);
-  content: '';
+  right: 100%;
+  width: 16px;
+  height: 2px;
+  background: var(--sr-s5);
 }
+
 .state-open {
+  display: block;
   width: 100%;
-  display: grid;
-  gap: 3px;
-  color: var(--sr-t3);
+  color: var(--sr-t2);
+  font-size: 12px;
+  line-height: 16px;
   text-align: center;
 }
+
 .state-face {
   position: relative;
-  width: 100%;
-  height: 47px;
   display: block;
+  height: 47px;
+  margin-bottom: 5px;
   overflow: hidden;
   border-radius: 6px;
-  background: oklch(0.23 0.014 64);
+  background: var(--sr-s3);
 }
-.state-face img {
+
+.state-face > img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
-.state-card.on .state-face {
-  box-shadow: 0 0 0 2px var(--sr-t1);
-}
-.state-card.off .state-face,
-.state-card.waits .state-face {
+
+.state-card:is(.off, .waits) .state-face > img {
   opacity: 0.5;
 }
+
+.state-card.waits .state-face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px dashed oklch(0.975 0.014 85 / 0.6);
+  border-radius: 6px;
+}
+
+.state-card.on {
+  .state-open {
+    color: var(--sr-t1);
+  }
+
+  .state-face {
+    outline: 2px solid var(--sr-star);
+    outline-offset: 1.5px;
+  }
+}
+
 .state-name {
+  display: block;
   overflow: hidden;
-  color: inherit;
-  font-size: 11px;
-  line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.state-card.on .state-name {
-  color: var(--sr-t1);
-}
+
 .state-tag,
 .state-off {
   position: absolute;
-  right: 3px;
-  bottom: 3px;
+  z-index: 1;
+  top: 3px;
+  left: 3px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
   max-width: calc(100% - 6px);
+  height: 17px;
+  padding: 0 4px;
   overflow: hidden;
-  padding: 1px 5px;
   border-radius: 4px;
   background: oklch(0.12 0.008 64 / 0.86);
-  color: var(--sr-t2);
+  color: var(--sr-t1);
   font-size: 10px;
-  line-height: 1.35;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .state-tag.bad {
-  color: oklch(0.78 0.14 25);
+  color: var(--sr-err);
 }
-.state-off {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
+
+:is(.state-tag, .state-off) > svg {
+  flex: none;
+  width: 11px;
+  height: 11px;
 }
-.state-off svg {
-  width: 12px;
-  height: 12px;
-}
+
 .state-card > .icon-menu {
   position: absolute;
+  z-index: 1;
   top: 2px;
   right: 2px;
   opacity: 0;
   transition: opacity var(--sr-quick);
 }
-.state-card:hover > .icon-menu,
-.state-card:focus-within > .icon-menu,
-.state-card.on > .icon-menu {
+
+.state-card:is(:hover, :focus-within) > .icon-menu {
   opacity: 1;
 }
+
 .state-card > .icon-menu > .icon-button {
   width: 21px;
   height: 21px;
   border-radius: 5px;
-  background: oklch(0.12 0.008 64 / 0.8);
+  background: oklch(0.12 0.008 64 / 0.86);
 }
+
+.state-later {
+  display: grid;
+  rotate: 180deg;
+}
+
 .state-card.lifted {
   z-index: 1;
 }
+
 .states-cards.dragging .state-card {
   transition: transform var(--sr-medium) var(--sr-drift);
 }
+
 .states-cards.dragging .state-card.lifted {
   transition: none;
 }
 
 .states-update {
   flex: none;
-  min-height: 42px;
-  display: grid;
-  grid-template-columns: auto auto;
+  display: flex;
   align-items: center;
-  column-gap: 5px;
-  padding: 5px 9px;
+  gap: 6px;
+  height: 28px;
+  margin: 13px 4px 0 8px;
+  padding: 0 10px;
   border-radius: 7px;
-  background: oklch(0.3 0.042 285 / 0.54);
-  color: oklch(0.9 0.065 285);
-  font-size: 11px;
-  line-height: 1.25;
-  text-align: left;
-}
-.states-update:hover {
-  background: oklch(0.37 0.063 285 / 0.72);
-}
-.states-update[aria-disabled='true'] {
-  cursor: default;
-  opacity: 0.42;
-}
-.states-update svg {
-  grid-row: span 2;
-  width: 15px;
-  height: 15px;
-}
-.states-update small {
-  grid-column: 2;
-  color: var(--sr-t3);
-  font-size: 10px;
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+  font-size: 12px;
   white-space: nowrap;
 }
 
+.states-update:not([aria-disabled]):hover {
+  background: var(--sr-s5);
+}
+
+.states-update[aria-disabled] {
+  color: var(--sr-t3);
+  cursor: default;
+}
+
+.states-update > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.states-update > small {
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+
+/* The same row in the canvas's own panel, which is narrower. */
 .inspector .states {
   margin: 2px 0 10px;
 }
@@ -452,159 +570,111 @@
   height: 40px;
 }
 
-.inspector .states-update small {
+.inspector .state-card:not(:first-child)::before {
+  top: 19px;
+}
+
+.inspector .states-update > small {
   display: none;
 }
 
-.mask-look {
-  position: absolute;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-}
-
-.canvas.editing .node .card {
-  border-radius: calc(3px * var(--inv));
-}
-
-/* The mask tools draw in the world, while the filter definitions are mounted in the page. White mask pixels become the
-   violet fill, with the morphology filter adding the same crisp white edge at every zoom. */
-.canvas.editing .mask-line {
-  flood-color: oklch(0.97 0.015 322);
-}
-
-.canvas.editing .mask-fill {
-  flood-color: oklch(0.62 0.25 322 / 0.5);
-}
-
-.canvas.editing .mask-lasso polygon {
-  fill: oklch(0.62 0.25 322 / 0.24);
-  stroke: oklch(0.97 0.02 322 / 0.95);
-  stroke-dasharray: none;
-}
-.canvas.editing .mask-lasso.erase polygon {
-  fill: oklch(0.72 0.18 25 / 0.18);
-  stroke: oklch(0.87 0.13 25);
-}
-
-.canvas.editing .mask-ring {
-  position: absolute;
-  aspect-ratio: 1;
-  border: 1.5px solid oklch(0.98 0.01 85 / 0.96);
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px oklch(0.06 0.008 64 / 0.72);
-  pointer-events: none;
-  translate: -50% -50%;
-}
-
-.canvas.editing .mask-ring.less::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 25%;
-  width: 50%;
-  height: calc(2px * var(--inv));
-  background: white;
-  box-shadow: 0 0 1px black;
-}
-
-.canvas.editing .crop-keep {
-  outline-color: oklch(0.92 0.08 78);
-  background:
-    linear-gradient(
-      90deg,
-      transparent calc(33.3% - 0.5px),
-      oklch(0.98 0.01 85 / 0.35) 0 calc(33.3% + 0.5px),
-      transparent 0 calc(66.6% - 0.5px),
-      oklch(0.98 0.01 85 / 0.35) 0 calc(66.6% + 0.5px),
-      transparent 0
-    ),
-    linear-gradient(
-      transparent calc(33.3% - 0.5px),
-      oklch(0.98 0.01 85 / 0.35) 0 calc(33.3% + 0.5px),
-      transparent 0 calc(66.6% - 0.5px),
-      oklch(0.98 0.01 85 / 0.35) 0 calc(66.6% + 0.5px),
-      transparent 0
-    );
-}
-.canvas.editing .crop-handle {
-  background: oklch(0.92 0.08 78);
-}
-.canvas.editing .pad-outline {
-  outline-color: oklch(0.76 0.12 285 / 0.94);
-}
-.canvas.editing .pad-handle {
-  background: oklch(0.76 0.12 285);
-}
+/* ---- the zoom ---- */
 
 .edit-zoom {
   position: absolute;
   z-index: 3;
-  right: 20px;
+  right: 22px;
   bottom: 16px;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--edit-float);
-  box-shadow: 0 4px 18px oklch(0.06 0.008 64 / 0.24);
+  gap: 1px;
+  height: 36px;
+  padding: 0 4px;
+  border-radius: 10px;
+  background: var(--sr-s2);
 }
+
+.edit-zoom > .icon-button {
+  width: 28px;
+  height: 28px;
+}
+
 .edit-percent {
-  min-width: 41px;
-  color: var(--sr-t3);
-  font-size: 11px;
+  width: 44px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
-@media (max-width: 1300px) {
-  .edit-marks > button > span {
+/* From here on the zoom is its percentage alone, and the row stands between the rail and it. */
+@media (width <= 1100px) {
+  .edit-zoom > .icon-button {
+    display: none;
+  }
+
+  .edit-zoom {
+    padding: 0 2px;
+  }
+
+  .edit-page .states {
+    left: 98px;
+    right: 82px;
+    width: fit-content;
+    max-width: none;
+    margin: 0 auto;
+    translate: none;
+  }
+
+  .edit-page .states-update > small {
     display: none;
   }
 }
-@media (max-width: 1100px) {
-  .edit-compare > span {
-    display: none;
+
+/* Too narrow for both: the panel is a sheet over the lower part (sidePanel.css), and the rest stands above it. */
+@media (width < 900px) {
+  .edit-stage {
+    right: 0;
   }
-  .edit-marks > button {
-    min-width: 26px;
-    padding: 0 4px;
+
+  .edit-page:not(.folded) .edit-stage {
+    bottom: 45%;
   }
-  .edit-size {
-    width: 60px;
+
+  .edit-page > .side-panel {
+    inset: auto 0 0;
   }
-  .edit-size input {
-    width: 56px;
-  }
+}
+
+/* The Agent's line, once open, stands above the row, and above the sheet where that is under it. */
+#root:has(.edit-page) .agent-dock {
+  bottom: 118px;
 }
 
 @media (width < 900px) {
-  .edit-page:not(.folded) .edit-stage {
-    right: 0;
-    bottom: 45%;
+  #root:has(.edit-page:not(.folded)) .agent-dock {
+    bottom: calc(45vh + 118px);
   }
-  .edit-rail {
-    overflow-y: auto;
-    scrollbar-width: none;
+
+  #root:has(.edit-page:not(.folded)) .corner {
+    bottom: calc(45% + 16px);
   }
 }
 
-@media (max-height: 860px) {
-  .edit-rail > div:not(.edit-rail-foot) > button,
-  .edit-rail > button {
-    min-height: 44px;
-  }
-  .edit-rail {
-    gap: 3px;
-    bottom: 100px;
-  }
-  .edit-rail > [role='group'] {
-    gap: 0;
-    padding-bottom: 3px;
-  }
+/* The filters a mask is drawn with (MaskTool.tsx `MaskLook`), which take no room. */
+.mask-look {
+  position: absolute;
+  width: 0;
+  height: 0;
 }
 
-:root[data-motion='off'] .states-cards.dragging .state-card,
-:root[data-motion='off'] .state-card > .icon-menu {
+.mask-line {
+  flood-color: #fff;
+}
+
+.mask-fill {
+  flood-color: oklch(0.62 0.25 322 / 0.5);
+}
+
+:root[data-motion='off'] :is(.states-cards.dragging .state-card, .state-card > .icon-menu, .edit-marks) {
   transition: none;
 }

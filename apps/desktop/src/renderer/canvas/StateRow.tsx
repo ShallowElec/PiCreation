@@ -355,7 +355,12 @@ function StateCard({
               <Off />
             </span>
           ) : (
-            badge && <span className={`state-tag${badge.tone === 'danger' ? ' bad' : ''}`}>{badge.text}</span>
+            badge && (
+              <span className={`state-tag${badge.tone === 'danger' ? ' bad' : ''}`}>
+                {badge.text === '待更新' && <Again />}
+                {badge.text}
+              </span>
+            )
           )}
         </span>
         <span className="state-name">{name}</span>
