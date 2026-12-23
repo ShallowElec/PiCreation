@@ -61,18 +61,17 @@ export function useRunReason(store: Store, page: EditPage, message: string | und
   )
 }
 
-/** The words a field of `c` that must be set has while it is not; the button's tip says them, not a line. */
-const isRequired = (c: StepDef, blocker: string): boolean =>
-  Object.values(c.data.settings).some((f) => 'required' in f && f.required === blocker)
-
-/** What stands over the button of `step`, set to `settings`; null while nothing does. `asked` is why a press just now did nothing. */
+/**
+ * What stands over the button of `step`, set to `settings`; null while nothing does. `off` is why the button would do
+ * nothing: a line of its own where no other says it, as what the step still lacks, or that its engine is starting.
+ */
 export function useStepReason(
   store: Store,
   page: EditPage,
   step: Step,
   settings: Step['settings'],
   kinds: StepKinds,
-  asked: string | undefined,
+  off: string | undefined,
 ): ReactNode {
   const { c, run, link, writer, node, p } = page
   const { checks, problem, retry } = page.checks
@@ -88,12 +87,16 @@ export function useStepReason(
   const ran = useRunReason(store, page, message)
   const nameOf = (s: Step) => `「${kinds.get(s.kind)?.data.name ?? s.kind}」`
   const way = (label: string, go: () => void) => mayEdit && <Way label={label} go={go} />
+  const quiet = off === undefined ? null : <Reason store={store} text={off} />
 
   if (lost !== undefined)
     return (
-      <Reason store={store} text={`没有保存：${lost}`} bad>
-        {way('重试', () => void writer.flush())}
-      </Reason>
+      <>
+        <Reason store={store} text={`没有保存：${lost}`} bad>
+          {way('重试', () => void writer.flush())}
+        </Reason>
+        {quiet}
+      </>
     )
   if (isBusy(run)) return ran
   // The panel's body says what becomes of a step whose plugin is gone or off.
@@ -124,7 +127,9 @@ export function useStepReason(
   const stale = staleBefore(links, link)
   const held = check?.cause === 'waiting' ? links.slice(0, links.indexOf(link)) : stale
   const before = held.find((l) => l.step.on && checks.get(l.step.id)?.blocker !== undefined && checks.get(l.step.id)?.cause !== 'waiting')
-  if (check?.blocker !== undefined && !(check.cause === 'waiting' && before) && !isRequired(c, check.blocker))
+  // What the step lacks itself, and an engine that is starting, are no trouble: the button's own line says them.
+  const stopped = check?.cause !== undefined && check.cause !== 'starting' && !(check.cause === 'waiting' && before)
+  if (stopped && check.blocker !== undefined)
     return (
       <Reason store={store} text={blockerWords(check)?.tip ?? check.blocker} bad={check.cause === 'fault'}>
         {mayEdit && <Mend store={store} page={page} c={c} check={check} settings={settings} />}
@@ -146,17 +151,26 @@ export function useStepReason(
         {mayRun && <Way label="更新前面的步骤" go={() => void act.runSteps(node, last.step.id)} />}
       </Reason>
     )
-  if (ran) return ran
+  if (ran)
+    return (
+      <>
+        {ran}
+        {quiet}
+      </>
+    )
   if (failed && failed.step !== step.id) {
     const other = links.find((l) => l.step.id === failed.step)
     if (other && links.indexOf(other) < links.indexOf(link))
       return (
-        <Reason store={store} text={stateTip(`${nameOf(other.step)}失败`, failed.message)} bad>
-          <Way label="查看" go={() => page.do.look(failed.step)} />
-        </Reason>
+        <>
+          <Reason store={store} text={stateTip(`${nameOf(other.step)}失败`, failed.message)} bad>
+            <Way label="查看" go={() => page.do.look(failed.step)} />
+          </Reason>
+          {quiet}
+        </>
       )
   }
-  return asked === undefined ? null : <Reason store={store} text={asked} />
+  return quiet
 }
 
 /** The one way on for a step whose `check` says it cannot run, by what holds it up. */

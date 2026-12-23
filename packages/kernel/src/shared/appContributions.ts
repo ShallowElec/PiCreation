@@ -67,7 +67,7 @@ export const APP_COMMANDS = [
   { id: 'putToolAway', title: '完成', category: '编辑', effect: 'read' },
   { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
-  { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
+  { id: 'compareStep', title: '对比编辑前后', category: '编辑', effect: 'read' },
   { id: 'maskBrush', title: '用画笔涂抹蒙版', category: '编辑', effect: 'read' },
   { id: 'maskLasso', title: '用套索圈出蒙版', category: '编辑', effect: 'read' },
   { id: 'maskObject', title: '选择对象作为蒙版', category: '编辑', effect: 'read' },

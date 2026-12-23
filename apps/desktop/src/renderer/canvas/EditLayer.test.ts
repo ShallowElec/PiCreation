@@ -6,7 +6,18 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { availability, editable, editFrame, editShown, insertStep, mediaOf, pullInside, taskBlocker, type StepKinds } from './EditLayer'
+import {
+  availability,
+  editable,
+  editFrame,
+  editShown,
+  heldName,
+  insertStep,
+  mediaOf,
+  pullInside,
+  taskBlocker,
+  type StepKinds,
+} from './EditLayer'
 import { stepBadge, stepChecksKey } from './stepState'
 
 vi.hoisted(() => {
@@ -64,6 +75,14 @@ it.each([
       backends: [{ id: 'fal', name: 'fal', ready: true, missing: 'API 密钥' }],
     },
     '「fal」能抠图：先在「引擎与平台」中填写「fal」的API 密钥',
+  ],
+  [
+    'the engine that can is busy starting, which passes by itself',
+    {
+      models: [{ id: 'm', backend: 'moss', capabilities: ['remove-background'] }],
+      backends: [{ id: 'moss', name: 'MOSS', ready: false, busy: '正在启动引擎' }],
+    },
+    undefined,
   ],
 ])('a task is blocked when %s', (_, backend, reason) =>
   expect(taskBlocker('remove-background', backend as unknown as BackendInfo)).toBe(reason),
@@ -247,6 +266,18 @@ it.each<[string, string, object, string | undefined, Size?]>([
   expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds, checks)?.asset).toBe(shown)
 })
 
+it.each([
+  ['the step before it', true, 's1', false, 'inpaint'],
+  ['原图, for the first step', true, 's0', false, '原图'],
+  ['原图, past a step that is off', false, 's1', false, '原图'],
+  ['the step itself, whose tool in hand shows what it works on', true, 's1', true, 'adjust'],
+])('held up to compare, a step shows, by name, %s', (_, on, step, inHand, name) => {
+  const p = withSteps('inpaint', 'adjust')
+  const steps = p.steps.map((s) => (s.id === 's0' ? { ...s, on } : s))
+  const named = (held: boolean) => heldName({ ...p, steps }, { step, held, inHand }, kinds)
+  expect([named(true), named(false)]).toEqual([name, null])
+})
+
 it('a crop step that reads a picture not made yet has nothing to work on until it is', () => {
   const p = withSteps('inpaint', 'adjust')
   expect(editFrame(p, { step: 's1', held: false, inHand: true }, kinds, new Map())).toBeUndefined()
@@ -271,13 +302,24 @@ const generated = (model: string): ImageParams => {
 
 /** The one backend, with only what a step's check reads of it and its downloads. */
 const backend = (
-  change: { ready?: boolean; missing?: string; downloading?: number; runsOn?: Record<string, string> } = {},
+  change: { ready?: boolean; missing?: string; problem?: string; downloading?: number; runsOn?: Record<string, string> } = {},
 ): BackendInfo => {
-  const { ready = true, missing, downloading = 0, runsOn = {} } = change
+  const { ready = true, missing, problem, downloading = 0, runsOn = {} } = change
   const library = { items: [{ id: 'engine', progress: downloading }] }
   return {
     models: ready ? [{ id: 'm', backend: 'moss' }] : [],
-    backends: [{ id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(missing ? { missing } : {}) }],
+    backends: [
+      {
+        id: 'moss',
+        name: 'Moss',
+        plugin: 'moss',
+        ready,
+        offers: {},
+        library,
+        ...(missing ? { missing } : {}),
+        ...(problem ? { problem } : {}),
+      },
+    ],
     runsOn,
   } as unknown as BackendInfo
 }
@@ -292,8 +334,20 @@ it.each<[string | undefined, string, number]>([
   expect(stepBadge(chain(base, [step], { s: output })[0]!, undefined)?.text).toBe(word)
 })
 
+it('a step a run failed on says so while its engine starts again', () => {
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
+  const check = { blocker: '正在启动引擎', cause: 'starting' as const }
+  const [link] = chain('1.png', [step], {})
+  expect([stepBadge(link!, check)?.text, stepBadge(link!, check, undefined, '引擎意外退出')?.tip]).toEqual(['未启动', '失败：引擎意外退出'])
+})
+
 it.each([
   ['the backend becomes ready', [generated('m'), backend({ ready: false })], [generated('m'), backend()]],
+  [
+    'the engine that was starting cannot start',
+    [generated('m'), backend({ ready: false })],
+    [generated('m'), backend({ ready: false, problem: '引擎无法启动' })],
+  ],
   ['a credential the backend needs is filled in', [generated('m'), backend({ missing: 'API 密钥' })], [generated('m'), backend()]],
   ['the picture’s model changes', [generated('m'), backend()], [generated('x'), backend()]],
   [

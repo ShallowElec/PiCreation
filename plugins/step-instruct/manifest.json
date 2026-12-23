@@ -28,7 +28,7 @@
             "type": "text",
             "title": "修改内容",
             "placeholder": "例如：把天空换成黄昏",
-            "required": "还没有写修改内容"
+            "required": "写下要改什么"
           },
           "mask": { "type": "mask", "title": "修改区域" },
           "count": { "type": "count", "title": "数量", "max": 4 },

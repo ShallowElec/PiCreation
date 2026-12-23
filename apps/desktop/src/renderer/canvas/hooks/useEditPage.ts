@@ -7,6 +7,7 @@ import { explain } from '../../actions/commands'
 import { holds, personOf, useStore, type Store } from '../../store'
 import {
   frames,
+  heldName,
   staleBefore,
   taskBlocker,
   toolIn,
@@ -60,11 +61,19 @@ export interface EditPage extends Place {
   instant: boolean
   /** There is a state before the one the picture shows, to hold up against it. */
   comparable: boolean
+  /** Held up to compare, the name of the state the picture shows; null while it is not. */
+  held: string | null
   checks: StepChecks
   run: RunState | undefined
   writer: StepWriter
   do: EditActs
 }
+
+/** Ends a press that compares: let go of at `at`, or, with none, taken away, as when the window loses the keys. */
+type Release = (at?: number) => void
+
+/** A press shorter than this, in ms, is a click. */
+const CLICK_MS = 250
 
 /** What can be done on the page. */
 interface EditActs {
@@ -78,8 +87,11 @@ interface EditActs {
   mark(open: boolean): void
   /** Marks with `mode`, taking the tool that marked last in hand when the one in hand does not. */
   markWith(mode: MaskMode): void
-  /** Holds up the state before the one shown, or lets it go. */
-  hold(held: boolean): void
+  /**
+   * A press at `from`, in ms, of the button or the key that compares: holds up the state before the one shown until it
+   * is let go (`Release`), and one short enough for a click until the next press, which this is when it is up already.
+   */
+  compare(from: number): Release
   /** Shows result `asset` of the state looked at in the picture meanwhile; null shows the one in use again. */
   peek(asset: string | null): void
   /** The bright button: runs the step the panel is about, and what is out of date before it. */
@@ -241,9 +253,13 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           take(kindName(c))
         }
         chooseMaskMode(mode, mode === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
-        change({ marking: true })
+        change({ marking: true, held: false })
       },
-      hold: (held) => editingRef.current?.held !== held && change({ held }),
+      compare(from) {
+        const held = !editingRef.current?.held
+        change({ held })
+        return (at = Infinity) => held && at - from >= CLICK_MS && change({ held: false })
+      },
       peek: (peek) => editingRef.current?.peek !== peek && change({ peek }),
       async run() {
         const { page, who, kinds } = latest.current
@@ -264,8 +280,9 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const now = read()
         const link = now && stepChain(now).find((l) => l.step.id === step)
         if (!link) return
+        // Left up to compare, the state before would stand over what the run makes.
         const hand = editingRef.current?.hand
-        if (hand?.id === step) change({ hand: { ...hand, ran: true } })
+        change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })
         await act.runSteps(page.node, step, link.fresh ? { again: true } : undefined)
       },
       putAway() {
@@ -298,24 +315,28 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const shown = hand && !own ? links.find((l) => l.step.id === place.step) : link
   const results: readonly Frame[] = step === null ? doc.results : resultsOf(link?.output)
   const peek = editing.peek === null ? undefined : results.find((r) => r.asset === editing.peek)
+  const comparable = !!shown?.in && (!!shown.used || !own)
+  const held = editing.held && comparable
+  // Held up to compare, a tool that has made nothing yet leaves the state it works on to be held against the one before.
+  const look: EditLook = {
+    step: held && !own ? place.step : step,
+    held,
+    inHand: hand !== null && (own || !held),
+    ...(peek ? { peek } : {}),
+  }
   const page: EditPage = {
     ...place,
     node: id,
     doc,
     p,
     at: pageOf(doc, place, kinds, isBusy(run)),
-    // Held up to compare, a tool that has made nothing yet leaves the state it works on to be held against the one before.
-    look: {
-      step: editing.held && !own ? place.step : step,
-      held: editing.held,
-      inHand: hand !== null && (own || !editing.held),
-      ...(peek ? { peek } : {}),
-    },
+    look,
     link,
     c,
     own,
     instant,
-    comparable: !!shown?.in && (!!shown.used || !own),
+    comparable,
+    held: heldName(p, look, kinds),
     checks,
     run,
     writer,

@@ -3,7 +3,7 @@
  * its foot the one bright button, named by what it does, with what that takes and costs. What keeps it from working
  * stands in a line over it (EditReason.tsx).
  */
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
 import { stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
@@ -53,30 +53,31 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     stepsToRun(links, { until: step.id, again: true }).flatMap((l) => checks.checks.get(l.step.id) ?? []),
   )
 
-  const why = c?.enabled ? offWhy(c) : undefined
-  /** The reason a press of the greyed button found, which the line says while it holds. */
-  const [asked, ask] = useState<string>()
-  const reason = useStepReason(store, page, step, settings, kinds, asked === why ? asked : undefined)
+  // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
+  const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
+  const why = c?.enabled && mayRun && !instant ? offWhy(c) : undefined
+  const reason = useStepReason(store, page, step, settings, kinds, why)
 
   /** Why the button of a step of `c` would do nothing, or nothing new. */
   function offWhy(c: StepDef): string | undefined {
     if (!step.on) return blockedTip('off', '启用后才能运行')
     const required = fieldBlocker(c.data, settings)
-    if (required) return blockedTip('unset', required)
+    if (required) return required
     const needed = c.data.needs.map((task) => taskBlocker(task, backend)).find((word) => word !== undefined)
     if (needed !== undefined) return needed
     if (checks.problem !== undefined) return `无法检查这一步：${checks.problem}`
     // What was checked before the last change says nothing of what is set now.
     if (pending || !checks.checked) return undefined
-    if (check?.blocker !== undefined) return blockerWords(check)?.tip
+    if (check?.blocker !== undefined) {
+      if (check.cause === 'starting') return `${check.blocker}…`
+      return check.cause === undefined ? check.blocker : blockerWords(check)?.tip
+    }
     if (!link.fresh) return undefined
     const seed = Object.entries(c.data.settings).find(([, f]) => f.type === 'seed')?.[0]
     if (seed === undefined) return '设置没变，结果会一样'
     return typeof settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
   }
 
-  // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
-  const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
   const busy = !instant && isBusy(run)
   const size = check?.output
   const resized = size && link.in && (size.width !== link.in.width || size.height !== link.in.height)
@@ -106,7 +107,6 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
         icon={<Spark />}
         label={c.data.verb ?? c.data.name}
         off={why}
-        onOff={() => ask(why)}
         onPress={() => void page.do.run().catch(act.failed)}
       />
     </StoppedOr>

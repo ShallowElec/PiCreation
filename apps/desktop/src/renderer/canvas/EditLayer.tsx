@@ -11,6 +11,7 @@ import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool a
 import { inWords } from '../actions/commands'
 import { api } from '../bridge'
 import { useStore, type Store } from '../store'
+import { BLOCKED } from '../ui/labels'
 import { stateBox, type Rect } from './camera'
 import { CropFrame, turnCrop, turnOf, turnSize, unturnCrop, type Crop, type Turned } from './CropTool'
 import { underWay } from './gesture'
@@ -28,13 +29,14 @@ type Backends = Pick<BackendInfo, 'starting' | 'models' | 'backends'>
 /**
  * Why engine task `task` cannot run yet: no model a ready backend of `backend` lists offers it. A backend that offers
  * it but lacks a credential says which. The words are the kernel's, which a step's blocker shows once it is added.
- * Undefined when one can, or while it is not known: until every backend has reported, the one that can may be missing.
+ * Undefined when one can, or will once its engine is up, which the step's check says, or while it is not known: until
+ * every backend has reported, the one that can may be missing.
  */
 export function taskBlocker(task: string, backend: Backends): string | undefined {
   if (backend.starting) return undefined
-  // Of the ready backends that offer the task, one that cannot run lacks a credential.
+  // Of the backends that offer the task and are ready or busy getting so, one that cannot run lacks a credential.
   const offering = backend.models.flatMap((m) =>
-    m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && b.ready) : [],
+    m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && (b.ready || b.busy !== undefined)) : [],
   )
   if (offering.some((b) => !b.missing)) return undefined
   const verb = capabilityVerb(task)
@@ -212,6 +214,17 @@ export function editFrame(p: ImageParams, look: EditLook, kinds: StepKinds, chec
   const input = toolInput(p, link, kinds, checks)
   const turn = turnIn(kinds, link)
   return input && (turn.rotate || turn.flip) ? { ...turnSize(input, turn), turn } : input
+}
+
+/** The name of the state the big picture shows while it is held up to compare (`editFrame`); null while it is not. */
+export function heldName(p: ImageParams, look: EditLook, kinds: StepKinds): string | null {
+  if (!look.held || look.peek) return null
+  const { links } = frames(p)
+  const at = links.findIndex((l) => l.step.id === look.step)
+  const link = links[at]
+  if (!link) return null
+  const of = onInput(link, look, kinds) ? link : links.slice(0, at).findLast((l) => l.step.on)
+  return of ? (kinds.get(of.step.kind)?.data.name ?? BLOCKED.uninstalled) : '原图'
 }
 
 /** How step `link` turns the picture it crops. */

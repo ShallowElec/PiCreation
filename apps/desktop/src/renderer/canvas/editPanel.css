@@ -161,6 +161,17 @@
   justify-content: space-between;
 }
 
+/* Where there is nothing to choose, as tall as where there is. */
+.step-model > .field > .ui-chip {
+  box-sizing: border-box;
+  overflow: hidden;
+  width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
 .side-body .choice {
   display: flex;
   flex-wrap: wrap;

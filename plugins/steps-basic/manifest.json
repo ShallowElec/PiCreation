@@ -101,7 +101,7 @@
         "version": 2,
         "media": ["image"],
         "settings": {
-          "mask": { "type": "mask", "title": "重绘区域", "required": "还没有选区" },
+          "mask": { "type": "mask", "title": "重绘区域", "required": "在图上涂出要重绘的部分" },
           "prompt": { "type": "text", "title": "提示词", "placeholder": "留空则使用原图的提示词" },
           "strength": { "type": "number", "title": "重绘幅度", "min": 0.1, "max": 1, "step": 0.05, "format": "percent" },
           "count": { "type": "count", "title": "数量", "max": 4 },
@@ -124,7 +124,7 @@
         "version": 2,
         "media": ["image"],
         "settings": {
-          "pad": { "type": "pad", "title": "扩展范围", "required": "还没有设置扩展范围" },
+          "pad": { "type": "pad", "title": "扩展范围", "required": "拖动图片的边，或选一个比例" },
           "prompt": { "type": "text", "title": "提示词", "placeholder": "新画面里有什么（可不填）" },
           "count": { "type": "count", "title": "数量", "max": 4 },
           "model": { "type": "model", "title": "模型", "task": "inpaint" },

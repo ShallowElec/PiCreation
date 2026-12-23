@@ -4,7 +4,7 @@ import { ZoomCluster } from '../../chrome/ViewMenu'
 import { holds, useStore, type Store } from '../../store'
 import { toScreen, type Point, type Rect } from '../camera'
 import { CompareView, type Compared } from '../CompareView'
-import { EditHead, EditZoom } from '../EditHead'
+import { EditHead, EditZoom, HeldName } from '../EditHead'
 import type { StepKinds } from '../EditLayer'
 import { EditPanel } from '../EditPanel'
 import { EditRail } from '../EditRail'
@@ -125,6 +125,7 @@ export function ScreenLayer({
               {mayEdit && <EditRail store={store} page={page} kinds={kinds} />}
               <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} flush={() => page.writer.flush()} />
               {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}
+              {page.held !== null && <HeldName view={view} at={() => onScreen(page.node)} name={page.held} />}
             </div>
             <EditPanel store={store} page={page} kinds={kinds} />
           </div>

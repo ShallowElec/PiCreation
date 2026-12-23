@@ -456,7 +456,10 @@ export function MaskTool({
   )
 }
 
-/** Mask `mask` over the picture in world units over its box (`style`) while it cannot be changed: it takes no pointer. */
+/**
+ * Mask `mask` over the picture in world units over its box (`style`) while it cannot be changed, as during a run: its
+ * line alone, which leaves the preview under it to be seen, and it takes no pointer.
+ */
 export const MaskTint = ({ style, mask }: { style: CSSProperties; mask: string }) => (
   <img className="edit-tool mask-tint" style={style} src={assetUrl(mask)} alt="" draggable={false} />
 )
@@ -466,28 +469,34 @@ const LINE = 1.7
 
 /**
  * How a mask is drawn wherever it shows, as filters its white on black goes through (editPage.css): a tint, and one
- * white line round it that shows on any picture. The line keeps its width on screen at any zoom, once that settles.
+ * white line round it that shows on any picture, or the line alone. The line keeps its width on screen at any zoom, once
+ * that settles.
  */
 export function MaskLook({ view }: { view: View }) {
   const zoom = useView(view, (v) => v.settledZoom)
   return (
     <svg className="mask-look" aria-hidden="true">
       {[
-        { id: 'mask-look', line: LINE / zoom },
-        { id: 'mask-look-small', line: 1 },
-      ].map(({ id, line }) => (
+        { id: 'mask-look', line: LINE / zoom, tint: true },
+        { id: 'mask-look-line', line: LINE / zoom, tint: false },
+        { id: 'mask-look-small', line: 1, tint: true },
+      ].map(({ id, line, tint }) => (
         <filter key={id} id={id} x="0" y="0" width="1" height="1" colorInterpolationFilters="sRGB">
           <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="part" />
           <feMorphology in="part" operator="dilate" radius={line} />
           <feComposite in2="part" operator="out" result="round" />
           <feFlood className="mask-line" />
           <feComposite in2="round" operator="in" result="line" />
-          <feFlood className="mask-fill" />
-          <feComposite in2="part" operator="in" />
-          <feMerge>
-            <feMergeNode />
-            <feMergeNode in="line" />
-          </feMerge>
+          {tint && (
+            <>
+              <feFlood className="mask-fill" />
+              <feComposite in2="part" operator="in" />
+              <feMerge>
+                <feMergeNode />
+                <feMergeNode in="line" />
+              </feMerge>
+            </>
+          )}
         </filter>
       ))}
     </svg>

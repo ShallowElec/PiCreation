@@ -19,20 +19,18 @@ export function stepBadge(
   running?: RunState,
   failed?: string,
   queued?: boolean,
-  behind?: boolean,
 ): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string } | null {
   if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
-  // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew; so is
-  // one on a picture `behind` its recipe or inputs, which the next run makes anew.
-  if (link.fresh && !queued && !behind) return null
+  // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew.
+  if (link.fresh && !queued) return null
   const blocked = blockerWords(check)
   // An engine that stopped under a run is starting again meanwhile; that the run failed is what there is to know.
   if (blocked && !(check?.cause === 'starting' && failed !== undefined))
     return { text: blocked.word, tone: failingCause(check) || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
   if (queued) return { text: '排队中', tone: 'neutral' }
-  const word = stepWord(link, behind)
+  const word = stepWord(link)
   const why = WHY_STALE[word]
   return { text: word, tone: link.output ? 'warn' : 'neutral', ...(why && { tip: stateTip(word, why) }) }
 }
@@ -67,12 +65,11 @@ export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undef
 
 /**
  * Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before, and
- * whether its own settings changed since. On a picture `behind` its recipe or inputs it is not current, whatever it read
- * last, as the next run makes it anew.
+ * whether its own settings changed since.
  */
-const stepWord = (link: Link, behind = false): string => {
+const stepWord = (link: Link): string => {
   if (!link.step.on) return '已停用'
-  if (link.fresh && !behind) return '已是最新'
+  if (link.fresh) return '已是最新'
   if (!link.output) return '未运行'
   return isChanged(link) ? '已改动' : '待更新'
 }
@@ -153,7 +150,8 @@ export function runStepOf(
  * backend's downloads, which change often and none of that.
  */
 export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
-  const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null])
+  // With what is wrong with each, as one that was starting may end with a problem and never be ready.
+  const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null, b.problem ?? null])
   return JSON.stringify([
     stepsOf(p),
     currentResult(p)?.asset ?? null,

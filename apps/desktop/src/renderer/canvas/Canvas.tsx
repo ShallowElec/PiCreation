@@ -451,7 +451,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     fitEdit: edit.fitEdit,
     page,
     moveStep: edit.moveChosen,
-    holdCompare: (held) => page?.do.hold(held),
     compare: compareSelected,
     review: reviewing.commands,
     group: groupSelected,

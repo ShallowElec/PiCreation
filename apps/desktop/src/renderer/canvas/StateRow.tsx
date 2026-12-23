@@ -6,16 +6,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import {
-  currentResult,
-  freshness,
-  isStale,
-  readImage,
-  remakesSame,
-  stillOf,
-  type ImageParams,
-  type Result,
-} from '@picreation/kernel/shared/image'
+import { currentResult, readImage, remakesSame, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
 import { failedStep, staleSteps, stepsOf, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { Again, Back, Eye, More, Off, Trash } from '../icons'
@@ -25,6 +16,7 @@ import { holds, useStore, type Store } from '../store'
 import { BLOCKED, stateTip } from '../ui/labels'
 import { useStopped } from './CardControls'
 import { IconMenu, MenuAction } from './controls'
+import { changedSince, recipeFieldOf } from './differences'
 import { frames, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
 import { aboutSeconds, priceText, useStepsPrice } from './RecipeBar'
 import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge } from './stepState'
@@ -199,7 +191,8 @@ export function StateRow({
 function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
-  const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
+  // That the recipe or an input changed is said of 原图 alone, which 重新生成 makes again: its steps stand as they did.
+  const changed = useStore(store, (s) => changedSince(s.doc, id, recipeFieldOf(s.backend.models, s.contributions.entries)))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const kinds = useEditSteps(store)
   const { checks } = useStepChecks(store, id, p, kinds)
@@ -224,7 +217,9 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
               ? { text: `${Math.round(run.progress * 100)}%` }
               : unmade
                 ? { text: '失败', tone: 'danger', tip: stateTip('失败', run.message) }
-                : null
+                : changed
+                  ? { text: '已改动', tip: stateTip('已改动', changed) }
+                  : null
           }
           onOpen={open && (() => open(null))}
         />
@@ -237,7 +232,6 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
             running === step.id ? run : undefined,
             failed?.step === step.id ? failed.message : undefined,
             queued.has(step.id),
-            behind,
           )
           return (
             <StateCard
@@ -326,9 +320,10 @@ function StateCard({
 }) {
   const off = step?.on === false
   const card = useRef<HTMLDivElement>(null)
-  // In braces, as Chromium's scrollIntoView returns a promise, which React would take for the effect's cleanup.
+  // The row alone scrolls: `scrollIntoView` to the middle would move whatever around it can.
   useEffect(() => {
-    if (chosen) card.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const [at, row] = [card.current, card.current?.parentElement]
+    if (chosen && at && row) row.scrollTo({ left: at.offsetLeft - (row.clientWidth - at.offsetWidth) / 2 })
   }, [chosen])
   return (
     <div

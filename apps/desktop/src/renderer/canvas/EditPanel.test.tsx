@@ -6,14 +6,17 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { EditHead, HeldName } from './EditHead'
 import type { StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
 import { useEditing } from './hooks/useEditMode'
 import { markedPart, tilePart } from './PictureResults'
 import { StateRow } from './StateRow'
+import { keyHandlers } from './useCanvasKeys'
+import { View } from './view'
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -43,6 +46,8 @@ interface Setup {
   state?: string | null
   hand?: boolean
   made?: boolean
+  /** The picture's words have changed since it was made. */
+  changed?: boolean
   models?: object[]
 }
 
@@ -51,6 +56,7 @@ const ran = (step: Step, name = 'b') => ({ asset: asset(name), width: 400, heigh
 /** The panel of picture `p`, on its state `state`, beside its row of states; `state` null for the picture as made. */
 async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = {}, checks = [], ...more }: Setup = {}) {
   const contribution = {
+    kind: 'editSteps',
     plugin: 'test.steps',
     id: 'paint',
     enabled: true,
@@ -66,12 +72,21 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
     },
   } as unknown as Contribution<'editSteps'>
   const kinds: StepKinds = new Map([[KIND, contribution]])
-  const results = [{ asset: asset('a'), width: 400, height: 300 }]
+  const made = more.changed && { made: { recipe, inputs: [], seed: 7 } }
+  const results = [{ asset: asset('a'), width: 400, height: 300, ...made }]
   const node = {
     id: 'p',
     type: IMAGE,
     position: { x: 0, y: 0 },
-    params: { name: 'p', recipe: more.made ? recipe : null, results, current: 0, size: 260, steps, outputs },
+    params: {
+      name: 'p',
+      recipe: more.changed ? { ...recipe, prompt: '雪山' } : more.made ? recipe : null,
+      results,
+      current: 0,
+      size: 260,
+      steps,
+      outputs,
+    },
   }
   const store = new Store(
     {
@@ -104,6 +119,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   if (checks instanceof Error) asked.mockRejectedValue(checks)
   else asked.mockResolvedValue(checks)
   vi.useFakeTimers()
+  const view = new View()
   let state: ReturnType<typeof useEditing> | null = null
   function Page() {
     state = useEditing(store, kinds)
@@ -111,6 +127,10 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
     return (
       page && (
         <div>
+          <EditHead store={store} page={page} to="画布" exit={() => undefined} depth={undefined}>
+            {null}
+          </EditHead>
+          {page.held !== null && <HeldName view={view} at={() => null} name={page.held} />}
           <EditPanel store={store} page={page} kinds={kinds} />
           <StateRow store={store} id="p" chosen={page.at.card} open={page.do.look} />
         </div>
@@ -134,8 +154,8 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   )
   const later = () => page.settle(() => void vi.advanceTimersByTime(400))
   await later()
-  const button = (name: string) =>
-    page.tagged('button').find((b) => b['data-edit-action'] !== undefined && String(b['data-tip']).startsWith(name))
+  /** The bright button. */
+  const button = () => page.tagged('button').find((b) => b['data-edit-action'] !== undefined)
   return { page, store, later, button, at: () => state?.page }
 }
 
@@ -207,7 +227,8 @@ it.each([
 })
 
 it.each([
-  ['the words it needs are missing', { steps: [paint({ text: '' })] }, '待设置：还没有提示词'],
+  ['the words it needs are missing', { steps: [paint({ text: '' })] }, '还没有提示词'],
+  ['its engine is starting', { checks: [check({ blocker: '正在启动引擎', cause: 'starting' as const })] }, '正在启动引擎…'],
   ['nothing has changed since it ran', { outputs: { s: ran(paint({ text: '金色' })) } }, '设置没变，结果会一样'],
   [
     'its seed is fixed and nothing has changed',
@@ -219,18 +240,65 @@ it.each([
     '种子已固定，结果会一样',
   ],
 ] satisfies [string, Setup, string][])(
-  'greys the button while %s, says so on hover and, pressed, in the line over it',
+  'greys the button while %s, and says so in the line over it without a tip that says it again',
   async (_, setup, why) => {
     const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
     const { page, button } = await open({ checks: [check()], ...setup })
-    expect(button(why)).toHaveProperty('aria-disabled')
-    const said = page.text()
-    expect(said).not.toContain(why)
+    expect(button()).toMatchObject({ 'aria-disabled': true, 'aria-description': why })
+    expect(button()).not.toHaveProperty('data-tip')
+    expect(page.text().split(why)).toHaveLength(2)
     await page.click('重绘')
-    expect(page.text()).toContain(why)
     expect(run).not.toHaveBeenCalled()
   },
 )
+
+it('says under a failed run that its engine is starting again', async () => {
+  const checks = [check({ blocker: '正在启动引擎', cause: 'starting' as const })]
+  const { page } = await open({ checks, run: failed({ message: '引擎意外退出' }) })
+  expect(page.text()).toMatch(/引擎意外退出.*正在启动引擎…/)
+})
+
+it('says that the picture’s words changed on 原图 alone, as its steps stand as they did', async () => {
+  const { page } = await open({ changed: true, outputs: { s: ran(paint({ text: '金色' })) }, checks: [check()] })
+  const cards = page.tagged('button').filter((b) => b.class === 'state-open')
+  expect(cards.map((b) => [b['aria-label'], b['data-tip']])).toEqual([
+    ['已改动 原图', '已改动：提示词已更改'],
+    ['局部重绘', undefined],
+  ])
+})
+
+/** Event `type`, sent at `timeStamp`, which an event made here does not take. */
+const sent = (type: string, timeStamp: number, more = {}) =>
+  Object.defineProperty(Object.assign(new Event(type), more), 'timeStamp', { value: timeStamp })
+
+it.each<[string, string, (page: Awaited<ReturnType<typeof open>>, at: number) => Promise<void>, object]>([
+  ['the button', 'pointerup', ({ page }, at) => page.fire('pointerdown', 'edit-compare', { button: 0, timeStamp: at }), {}],
+  [
+    'its key',
+    'keyup',
+    ({ page, store, at }, time) =>
+      page.settle(() => {
+        const { handlers } = keyHandlers({ store, scene: {}, page: at() } as unknown as Parameters<typeof keyHandlers>[0])
+        handlers.compareStep(sent('keydown', time, { code: 'Backslash' }) as KeyboardEvent)
+      }),
+    { code: 'Backslash' },
+  ],
+])('compares with the state before, by name, while %s is held, and after a click until the next', async (_, up, press, more) => {
+  const opened = await open({ outputs: { s: ran(paint({ text: '金色' })) }, checks: [check()] })
+  const { page, at } = opened
+  const shown = () => [at()!.held, page.styleOf('edit-held') !== undefined]
+  const release = (time: number) => page.settle(() => window.dispatchEvent(sent(up, time, more)))
+  await press(opened, 1000)
+  expect(shown()).toEqual(['原图', true])
+  await release(1400)
+  expect(shown()).toEqual([null, false])
+  await press(opened, 2000)
+  await release(2100)
+  expect(shown()).toEqual(['原图', true])
+  await press(opened, 3000)
+  await release(3100)
+  expect(shown()).toEqual([null, false])
+})
 
 it('leaves who may only look the picture’s states, results and words, without a button, a menu or a field to change', async () => {
   const step = paint({ text: '金色' })

@@ -46,8 +46,8 @@ export function PagePanel({
 }
 
 /**
- * The bright button, which Ctrl+Enter presses too. `off` says why it would do nothing: greyed, it still takes the
- * pointer and the keys, so that says why, and a press puts it into the line over it (`onOff`).
+ * The bright button, which Ctrl+Enter presses too. `off` says why it would do nothing: it is greyed, and the line over
+ * it says why, so its tip does not.
  */
 export function Bright({
   store,
@@ -55,7 +55,6 @@ export function Bright({
   label,
   keys = 'run',
   off,
-  onOff,
   onPress,
 }: {
   store: Store
@@ -64,7 +63,6 @@ export function Bright({
   /** The command whose keys press it too. */
   keys?: 'run' | 'putToolAway'
   off?: string | undefined
-  onOff?: () => void
   onPress(): void
 }) {
   const tip = off ?? `${label} ${useKeyOf(store)(keys)}`
@@ -74,8 +72,8 @@ export function Bright({
       data-edit-action
       aria-disabled={off === undefined ? undefined : true}
       aria-description={tip}
-      data-tip={tip}
-      onClick={() => (off === undefined ? onPress() : onOff?.())}
+      data-tip={off === undefined ? tip : undefined}
+      onClick={() => off === undefined && onPress()}
     >
       {icon}
       {label}

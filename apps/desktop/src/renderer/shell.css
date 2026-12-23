@@ -6027,7 +6027,8 @@ input.frame-name {
   transform-origin: 0 0;
 }
 
-/* The mask over the picture, tinted with one white line round it (MaskTool.tsx `MaskLook`); the lasso being drawn on top. */
+/* The mask over the picture, tinted with one white line round it, or the line alone while it cannot be changed
+   (MaskTool.tsx `MaskLook`); the lasso being drawn on top. */
 .mask-tool {
   cursor: crosshair;
 }
@@ -6049,6 +6050,7 @@ input.frame-name {
 }
 
 .mask-tint {
+  filter: url('#mask-look-line');
   pointer-events: none;
 }
 

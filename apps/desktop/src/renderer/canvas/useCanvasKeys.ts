@@ -192,8 +192,6 @@ interface KeyTargets {
   fitEdit(): void
   /** Presses the picture panel's bright button. */
   pressBright(): void
-  /** Holds the edited picture's chosen step's other side up to compare, or lets it go. */
-  holdCompare(held: boolean): void
   compare(): void
   /** Reviews the results of the pictures `ids`, in that order, and drives the review once open. */
   review: ReviewCommands & { open(ids: string[]): void }
@@ -232,18 +230,18 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       stepEarlier: () => t.moveStep(-1),
       stepLater: () => t.moveStep(1),
       compareStep: (e) => {
-        // Held keys repeat; the hold began with the first press and ends when the key comes up, or the window loses the
-        // keys and with them the release.
+        // Held keys repeat; the press began with the first and ends when the key comes up, or the window loses the keys
+        // and with them the release.
         if (e.repeat || !t.page?.comparable) return
-        t.holdCompare(true)
-        const up = (u: KeyboardEvent) => u.code === e.code && release()
-        const release = () => {
-          window.removeEventListener('keyup', up)
-          window.removeEventListener('blur', release)
-          t.holdCompare(false)
+        const release = t.page.do.compare(e.timeStamp)
+        const end = (u: Event) => {
+          if ('code' in u && u.code !== e.code) return
+          window.removeEventListener('keyup', end)
+          window.removeEventListener('blur', end)
+          release(u.type === 'keyup' ? u.timeStamp : undefined)
         }
-        window.addEventListener('keyup', up)
-        window.addEventListener('blur', release)
+        window.addEventListener('keyup', end)
+        window.addEventListener('blur', end)
       },
       maskBrush: () => t.page?.do.markWith('brush'),
       maskLasso: () => t.page?.do.markWith('lasso'),

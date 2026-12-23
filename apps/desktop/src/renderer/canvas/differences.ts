@@ -7,7 +7,10 @@ import { equal, type ProjectDocument } from '@picreation/core'
 import type { ModelField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import {
+  currentResult,
+  freshness,
   inputEdges,
+  isStale,
   ownRecipe,
   readImage,
   RECIPE_TITLES,
@@ -199,6 +202,24 @@ export function snippetDifference(doc: ProjectDocument, id: string, made: NonNul
   const own = readImage(doc.nodes[id])?.recipe
   if (!own || runRecipe(doc, id, { ...own, ...settingsPatch(doc, id, made) }).prompt === made.recipe.prompt) return undefined
   return { kind: 'prompt', field: 'prompt', label: '提示词片段不同' }
+}
+
+/**
+ * What changed of picture `id`'s recipe and inputs since the result it shows was made, by name, 「提示词、种子已更改」;
+ * null while it still matches them (`freshness`).
+ */
+export function changedSince(doc: ProjectDocument, id: string, field: Names['field']): string | null {
+  const fresh = freshness(doc, id)
+  if (!isStale(fresh)) return null
+  const p = readImage(doc.nodes[id])
+  const result = p && currentResult(p)
+  // Only the names are told, so the values are not read; how many a run makes is no part of any one result (`madeFrom`).
+  const values = { model: () => '', vae: () => '', node: () => '', field }
+  const found = result && p.recipe ? resultDifferences(doc, id, result, p.recipe, values).filter((d) => d.field !== 'count') : []
+  const names = new Set(found.map((d) => (d.kind === 'settings' ? d.label : diffName[d.kind])))
+  // The same inputs, one of which shows another picture now.
+  if (fresh !== 'stale-recipe' && !names.has(diffName.inputs)) names.add('输入图片')
+  return names.size ? `${[...names].join('、')}已更改` : '提示词或参数已更改'
 }
 
 /** Whether an older result's inputs differ from the picture's current input lines. */

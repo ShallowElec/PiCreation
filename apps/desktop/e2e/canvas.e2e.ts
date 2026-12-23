@@ -1370,7 +1370,7 @@ test('Escape puts the crop away before a second Escape leaves the page', async (
   }
 })
 
-test('a step run shows its result on the picture, and the timeline’s 按住对比 shows its input until the pointer is let go, even off the button', async () => {
+test('a step run shows its result on the picture, and 对比 its input: while the pointer holds it, even off the button, and from one click to the next', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1389,14 +1389,21 @@ test('a step run shows its result on the picture, and the timeline’s 按住对
         .evaluate((img: HTMLImageElement) => img.complete && img.naturalHeight > img.naturalWidth)
     await expect.poll(upright).toBe(true)
     await expect(window.locator('.crop-frame')).toHaveCount(0)
-    const hold = (await editPage(window)
-      .getByRole('button', { name: /按住对比/ })
-      .boundingBox())!
-    await window.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2)
+    const compare = editPage(window).getByRole('button', { name: /^对比/ })
+    const box = (await compare.boundingBox())!
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await window.mouse.down()
-    await window.mouse.move(hold.x - 200, hold.y - 200, { steps: 4 })
+    const pressed = Date.now()
+    await window.mouse.move(box.x - 200, box.y - 200, { steps: 4 })
     await expect.poll(upright).toBe(false)
+    // A press let go of within a quarter of a second is a click, however fast the picture changed.
+    await expect.poll(() => Date.now() - pressed).toBeGreaterThan(300)
     await window.mouse.up()
+    await expect.poll(upright).toBe(true)
+    await compare.click()
+    await expect.poll(upright).toBe(false)
+    await expect(editPage(window).getByRole('status').filter({ hasText: '原图' })).toBeVisible()
+    await compare.click()
     await expect.poll(upright).toBe(true)
   } finally {
     await app.close()

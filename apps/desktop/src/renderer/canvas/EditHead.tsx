@@ -1,15 +1,15 @@
 /**
  * Along the top of a picture's page: the way back, how to mark a part, the state before the one shown, and whether the
- * picture lies flat or stands in depth; and the page's zoom.
+ * picture lies flat or stands in depth; the name of that state while it is held up; and the page's zoom.
  */
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Zoomed } from '../chrome/ViewMenu'
 import { Back, BeforeAfter, Cube, Flat, IconButton, Minus, Plus, Viewfinder } from '../icons'
 import { useKeyOf } from '../registry'
 import type { Store } from '../store'
-import { zoomAt } from './camera'
+import { zoomAt, type Point } from './camera'
 import type { EditPage } from './hooks/useEditPage'
-import type { View } from './view'
+import { useView, type View } from './view'
 
 export function EditHead({
   store,
@@ -28,7 +28,7 @@ export function EditHead({
   depth: { on: boolean; toggle(): void } | undefined
   children: ReactNode
 }) {
-  const compare = `按住对比 ${useKeyOf(store)('compareStep')}`
+  const key = useKeyOf(store)('compareStep')
   return (
     <div className="edit-head">
       <button className="edit-back" aria-label={`回到${to}`} data-tip={`回到${to} Esc`} onClick={exit}>
@@ -39,22 +39,25 @@ export function EditHead({
       <div className="edit-view">
         <button
           className="edit-compare"
-          aria-label={compare}
-          data-tip={compare}
+          aria-label={`对比 ${key}`}
+          aria-pressed={page.held !== null}
+          data-tip={`点按或按住，对比前后 ${key}`}
           disabled={!page.comparable}
           // The swap is instant: a before and after are compared by flicking between them.
           onPointerDown={(e) => {
             if (e.button !== 0) return
-            page.do.hold(true)
+            const release = page.do.compare(e.timeStamp)
             // On the window, so the release still counts when the button has gone meanwhile, or the pointer left it.
-            const release = () => {
-              window.removeEventListener('pointerup', release)
-              window.removeEventListener('pointercancel', release)
-              page.do.hold(false)
+            const end = (u: PointerEvent) => {
+              window.removeEventListener('pointerup', end)
+              window.removeEventListener('pointercancel', end)
+              release(u.type === 'pointerup' ? u.timeStamp : undefined)
             }
-            window.addEventListener('pointerup', release)
-            window.addEventListener('pointercancel', release)
+            window.addEventListener('pointerup', end)
+            window.addEventListener('pointercancel', end)
           }}
+          // Pressed by the keys, which send no pointer.
+          onClick={(e) => e.detail === 0 && page.do.compare(e.timeStamp)}
         >
           <BeforeAfter />
           <span>对比</span>
@@ -80,6 +83,17 @@ export function EditHead({
         )}
       </div>
     </div>
+  )
+}
+
+/** The name of the state held up to compare, at the top left of the picture, or of what of it is on screen (`at`). */
+export function HeldName({ view, at, name }: { view: View; at(): Point | null; name: string }) {
+  useView(view, (v) => v.camera)
+  const { x, y } = at() ?? { x: 0, y: 0 }
+  return (
+    <span className="edit-held" role="status" style={{ '--x': `${x}px`, '--y': `${y}px` } as CSSProperties}>
+      {name}
+    </span>
   )
 }
 
