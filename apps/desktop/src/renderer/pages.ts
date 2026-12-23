@@ -12,8 +12,10 @@ interface Target {
   shot?: string | null
   /** The card the canvas goes to and selects. */
   card?: string
-  /** The cards the canvas selects and brings into sight together. */
+  /** The cards the canvas selects. */
   cards?: readonly string[]
+  /** What the canvas brings into sight as a whole. */
+  sight?: readonly string[]
 }
 
 const isStory = (page: Workspace) => page === 'script' || page === 'board'
@@ -22,7 +24,7 @@ const isStory = (page: Workspace) => page === 'script' || page === 'board'
  * Goes to a page once everything on this one is saved; resolves with whether it went. 剧本 and 分镜 are one editor, which
  * keeps what waits, and where its cards go, as it turns from one to the other. Who may not edit has nothing to save.
  */
-export async function goTo(store: Store, { workspace = 'canvas', home = false, shot, card, cards }: Target): Promise<boolean> {
+export async function goTo(store: Store, { workspace = 'canvas', home = false, shot, card, cards, sight }: Target): Promise<boolean> {
   const turns = !home && isStory(workspace) && isStory(store.state.workspace)
   if (!turns && holds(store.state, 'edit') && (await saveAll()).length > 0) return false
   if (cards || shot !== undefined) chooseShot(store, shot ?? null)
@@ -35,6 +37,6 @@ export async function goTo(store: Store, { workspace = 'canvas', home = false, s
     ...(card !== undefined && { showNode: card }),
     ...(cards && { selected: new Set(cards) }),
   })
-  if (cards?.length) void bringIntoSight(store, cards).catch(failed)
+  if (sight?.length) void bringIntoSight(store, sight).catch(failed)
   return true
 }

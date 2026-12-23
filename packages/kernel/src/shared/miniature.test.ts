@@ -31,11 +31,7 @@ function film(change: (episode: Episode) => void): NodeRecord[] {
   return filmEdit(film, changed, {}, 1).put.map(({ id, params }) => ({ id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }))
 }
 
-function use(episode: Episode, shotId: string, source: FilmSource): void {
-  const id = `take of ${shotId}`
-  episode.takes.push({ id, shotId, source, created: 1, references: [], notes: '', by: '' })
-  episode.shots.push({ id: shotId, references: [], selected: id })
-}
+const use = (episode: Episode, id: string, card: string) => episode.shots.push({ id, references: [], card })
 
 const CLIP = { inFrame: 0, frames: 48, speed: 1, fit: 'cover', transition: 'cut', transitionFrames: 0, volume: 1 } as const
 const place = (episode: Episode, clip: Partial<FilmClip> & { id: string }) =>
@@ -55,17 +51,17 @@ function exported(episode: Episode, id: string, first: FilmSource): void {
   episode.exports.push({ id, name: id, stills, ...of })
 }
 
-const summary = (nodes: NodeRecord[]) => filmSummary(Object.fromEntries(nodes.map((n) => [n.id, n])))
+const summary = (nodes: NodeRecord[]) => filmSummary({ nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} })
 
 it.each<[string, NodeRecord[]]>([
   [
     'the version in use of the first shot, before the cards and the cut',
     [
       story('', ['one', 'two']),
-      card('b', 'one'),
+      ...[card('b', 'one'), card('a', 'one'), card('c', 'two')],
       ...film((episode) => {
-        use(episode, 'two', still('c'))
-        use(episode, 'one', still('a'))
+        use(episode, 'two', 'c')
+        use(episode, 'one', 'a')
         place(episode, { id: 'clip', source: still('d') })
       }),
     ],

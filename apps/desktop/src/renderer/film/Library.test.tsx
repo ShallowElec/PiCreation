@@ -48,7 +48,6 @@ const film: OpenFilm = {
           sync: [],
         },
       ],
-      takes: [],
       shots: [{ id: 's', references: [] }],
       reviews: [],
       exports: [],
@@ -425,17 +424,6 @@ it('keeps a selected old setting version until the user explicitly updates this 
       {
         ...film.episodes[0]!,
         shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'old' }] }],
-        takes: [
-          {
-            id: 'take',
-            shotId: 's',
-            source: { asset, kind: 'image', name: '已选画面' },
-            created: 1,
-            references: [{ entityId: 'lin', revisionId: 'old' }],
-            notes: '',
-            by: '本机',
-          },
-        ],
       },
     ],
   }
@@ -445,7 +433,6 @@ it('keeps a selected old setting version until the user explicitly updates this 
   await page.click('更新版本')
   const saved = edited()
   expect(saved.episodes[0]?.shots[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'new' }])
-  expect(saved.episodes[0]?.takes[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'old' }])
 })
 
 it('imports several selected files together and reports unsupported files without discarding valid ones', async () => {

@@ -26,18 +26,6 @@
   background: var(--sr-s2);
   color: var(--sr-t1);
 }
-.production-drawer {
-  position: fixed;
-  right: 0;
-  top: 48px;
-  bottom: 0;
-  display: flex;
-  z-index: 150;
-  box-shadow: -12px 0 44px #0006;
-}
-.production-drawer[hidden] {
-  display: none;
-}
 .film-save-issue {
   position: fixed;
   top: 56px;

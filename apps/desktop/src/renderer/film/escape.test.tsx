@@ -30,7 +30,6 @@ const onWindow = vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   return heard
 })
-vi.mock('./ShotPanel', () => ({ ShotPanel: () => <section aria-label="镜头版本" /> }))
 afterEach(() => vi.restoreAllMocks())
 
 /** 剧本, 分镜 or 剪辑 of the shots s1 and s2, each cut in, with s1 selected, under the pages' header. */
@@ -84,7 +83,6 @@ function filmPage(workspace: 'script' | 'board' | 'edit') {
   /** What is open over or beside the page, by what it is read out as. */
   const open = () => [
     ...page.tagged('aside').map((aside) => (aside.class?.endsWith('expanded') ? '设定与素材（展开）' : aside['aria-label'])),
-    ...page.tagged('section').flatMap((section) => (section['aria-label'] === '镜头版本' ? ['选片'] : [])),
     ...(page.said().includes('编辑详情') ? ['菜单'] : []),
   ]
   return { store, page, press, pressOn, open }
@@ -98,7 +96,6 @@ it.each<[string, 'board' | 'edit', string[], string, string[][]]>([
     'side-panel',
     [['镜头详情', '菜单'], ['镜头详情'], [], []],
   ],
-  ['the drawer of 选片, then the panel with the focus', 'board', ['选片'], 'side-panel', [['镜头详情', '选片'], ['镜头详情'], [], []]],
   [
     'the widened 设定与素材, then that panel, which has the focus, in 剪辑',
     'edit',
@@ -163,10 +160,10 @@ it.each<['script' | 'edit', string[], string, string, string]>([
   expect(page.valueOf(field)).toBe('等潮水退去。')
 })
 
-it.each(['镜头 2 更多操作', '选片'])('a press on a row while %s is open closes that and selects the row', async (opened) => {
+it('a press on a row while the menu of another is open closes that and selects the row', async () => {
   const { store, page, pressOn, open } = filmPage('board')
   store.set({ focusShot: 's2' })
-  await page.click(opened)
+  await page.click('镜头 2 更多操作')
   const before = open().length
   await pressOn('board-row')
   expect([before, open(), store.state.focusShot]).toEqual([2, ['镜头详情'], 's1'])

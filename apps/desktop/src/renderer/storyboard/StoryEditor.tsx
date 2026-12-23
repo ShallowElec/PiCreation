@@ -7,24 +7,27 @@ import type { ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { shotLength, withLength } from '@picreation/kernel/shared/shotLength'
+import { shotShows, shotsWithCards, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
+import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
 import { useFilm } from '../film/project'
-import { ProjectTools, SaveProblem } from '../film/ProjectTools'
+import { SaveProblem } from '../film/ProjectTools'
 import { PanelButton } from '../chrome/PanelButton'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
-import { shotSettings } from '../film/shotMedia'
+import { shotSettings } from '../film/shotSettings'
 import { StoryHistory } from '../film/StoryHistory'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { openPanel, usePanel, useUnsent } from '../panels'
 import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { referenceChoices } from './apply'
+import { boardsOf, referenceChoices } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
 import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, agentSelectionRequest, readShots } from './plan'
@@ -80,17 +83,20 @@ export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, fi
   return { validCount, staleIds, checkedNames, missingNames, olderNames, needsAttention: labels.length > 0, label: labels.join(' · ') }
 }
 
+/** What stands for `source` when small; null for a video without a poster. */
+export function stillUrl({ kind, asset, poster }: FilmSource): string | null {
+  const still = kind === 'image' ? asset : poster
+  return still === undefined ? null : thumbUrl(still, THUMB_WIDTH)
+}
+
 /**
  * Resolves the real thumbnail and canvas link state for a shot without inventing placeholder media.
- * Priority: generated linked canvas card > valid reference picture preview > ungenerated linked card > empty.
+ * Priority: what the shot shows > valid reference picture preview > ungenerated linked card > empty.
  */
 export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNodeId: string | undefined): ShotMedia {
-  const linkedPicture = linkedNodeId ? readImage(doc.nodes[linkedNodeId]) : null
-  if (linkedNodeId && linkedPicture) {
-    const shown = shownResult(linkedPicture)
-    const still = shown && stillOf(shown)
-    if (still) return { kind: 'linked', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId, name: linkedPicture.name }
-  }
+  const shows = shotShows(doc, shot.id)
+  const url = shows && stillUrl(shows.source)
+  if (url) return { kind: 'linked', url, nodeId: shows.card, name: shows.source.name }
   for (const id of shot.imageIds) {
     const picture = readImage(doc.nodes[id])
     const shown = picture && shownResult(picture)
@@ -99,6 +105,7 @@ export function resolveShotMedia(doc: ProjectDocument, shot: StoryShot, linkedNo
       return { kind: 'ref', url: thumbUrl(still, THUMB_WIDTH), nodeId: linkedNodeId ?? id, name: picture.name }
     }
   }
+  const linkedPicture = linkedNodeId ? readImage(doc.nodes[linkedNodeId]) : null
   if (linkedNodeId && linkedPicture) {
     return { kind: 'linked-pending', url: null, nodeId: linkedNodeId, name: linkedPicture.name }
   }
@@ -162,6 +169,7 @@ const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
 
 export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
   const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const onServer = useStore(store, (s) => Boolean(s.server))
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
@@ -232,9 +240,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setSubmittedRequest(null)
   }, [episode.suggestions, pendingRequest, submittedRequest])
 
+  const lengthOf = (shot: StoryShot) => shotLength(doc, shot, backend)
+
   const locateAllOnCanvas = () => {
     const cards = plan.shots.flatMap((shot) => linked(shot.id) ?? [])
-    if (cards.length) void goTo(store, { cards })
+    if (cards.length) void goTo(store, { cards, sight: boardsOf(doc, cards) })
   }
 
   const applyToCanvas = async () => {
@@ -244,9 +254,10 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setPendingConfirm(null)
     const at = store.state.storyAt ?? (view ? toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }) : { x: 0, y: 0 })
     try {
-      const cards = await apply(at)
-      // The header can have taken the person elsewhere meanwhile, where they stay.
-      if (store.state.workspace === 'board') await goTo(store, { cards })
+      const { frame, pictures } = await apply(at)
+      // The header can have taken the person elsewhere meanwhile, where they stay. The frame, for its name, the script and
+      // the notes show with the pictures.
+      if (store.state.workspace === 'board') await goTo(store, { cards: pictures, sight: [frame] })
     } catch (reason) {
       setLocalError((reason instanceof Error && reason.message) || '添加到画布失败，请重试')
     } finally {
@@ -486,12 +497,9 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setLocalError('')
   }
 
-  const updateShot = (id: string, patch: Partial<StoryShot>) => {
+  const editShot = (id: string, edit: (shot: StoryShot) => StoryShot) => {
     if (!mayEdit || busy) return
-    change((prev) => ({
-      ...prev,
-      shots: prev.shots.map((shot) => (shot.id === id ? { ...shot, ...patch } : shot)),
-    }))
+    change((prev) => ({ ...prev, shots: prev.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) }))
   }
 
   const moveShot = (index: number, direction: -1 | 1) => {
@@ -539,7 +547,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError('没有下一镜可合并')
       return
     }
-    const checked = canMergeShots(current, next, Boolean(linked(current.id)), Boolean(linked(next.id)))
+    const checked = canMergeShots(current, next, shotsWithCards(doc.nodes))
     if (!checked.ok) {
       setLocalError(checked.reason)
       return
@@ -549,7 +557,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       const first = prev.shots[at]
       const second = prev.shots[at + 1]
       if (!first || !second) return prev
-      const check = canMergeShots(first, second, Boolean(linked(first.id)), Boolean(linked(second.id)))
+      const check = canMergeShots(first, second, shotsWithCards(doc.nodes))
       if (!check.ok) return prev
       const shots = [...prev.shots]
       shots.splice(at, 2, mergeShots(first, second))
@@ -573,6 +581,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     doRemove()
   }
 
+  /** Has the shot show one of its versions, once the page's own words are saved, so undo takes them back in order. */
+  const chooseVersion = async (shot: string, { card, result }: Version) => {
+    if (mayEdit && !busy && (await flush())) await send('shot.use', { shot, card, asset: result.asset })
+  }
+
   const locateShotInScript = (shot: string) => {
     setLocateShotId(shot)
     void goTo(store, { workspace: 'script', shot })
@@ -591,16 +604,13 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   }
 
   const drafts = episode.suggestions?.length ?? 0
-  const tools =
-    mode === 'script' ? (
-      <PanelButton className="story-btn sm" side="right" open={side} set={(open) => openPanel(store, 'right', open)}>
-        <icon.Clock />
-        <span>版本与建议</span>
-        {drafts > 0 && <b>{drafts}</b>}
-      </PanelButton>
-    ) : (
-      <ProjectTools store={store} editor={records} story={plan} {...(shotId ? { shotId } : {})} />
-    )
+  const tools = (
+    <PanelButton className="story-btn sm" side="right" open={side} set={(open) => openPanel(store, 'right', open)}>
+      <icon.Clock />
+      <span>版本与建议</span>
+      {drafts > 0 && <b>{drafts}</b>}
+    </PanelButton>
+  )
   const selectInScript = (start: number, end: number) => {
     const textarea = document.querySelector<HTMLTextAreaElement>('.script-shell textarea[aria-label="剧本"]')
     textarea?.focus()
@@ -662,6 +672,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           <ScriptWorkspace
             // Someone's undo can turn the page to another episode while a person types: the rest must not go into its script.
             key={film.activeEpisode}
+            store={store}
             doc={doc}
             plan={plan}
             film={film}
@@ -677,6 +688,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             importOpen={importOpen}
             importedText={importedText}
             linked={linked}
+            lengthOf={lengthOf}
             onChangeTitle={(title) => mayEdit && !busy && change((prev) => ({ ...prev, title }))}
             onChangeScript={(script) => mayEdit && !busy && change((prev) => ({ ...prev, script }))}
             onToggleFocus={() => setScriptFocus((v) => !v)}
@@ -706,6 +718,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           />
         ) : (
           <BoardWorkspace
+            store={store}
             doc={doc}
             plan={plan}
             film={film}
@@ -717,7 +730,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             hideStills={hideStills}
             hideNotes={hideNotes}
             filter={boardFilter}
-            tools={tools}
             detailShotId={shotId}
             detailOpen={side}
             firstShotId={firstShot?.id}
@@ -725,6 +737,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             importOpen={importOpen}
             importedText={importedText}
             linked={linked}
+            lengthOf={lengthOf}
             onChangeLayout={setBoardLayout}
             onToggleHideStills={() => setHideStills((v) => !v)}
             onToggleHideNotes={() => setHideNotes((v) => !v)}
@@ -736,12 +749,14 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onChangeImported={setImportedText}
             onImportTable={() => replaceShotsFromText(importedText, 'import')}
             onAddShot={addBlankShot}
-            onUpdateShot={updateShot}
+            onUpdateShot={(id, patch) => editShot(id, (shot) => ({ ...shot, ...patch }))}
+            onSetLength={(id, text) => editShot(id, (shot) => withLength(shot, text))}
             onMoveShot={moveShot}
             onReorderShot={reorderShot}
             onSplitShot={splitBoardShot}
             onMergeShot={mergeBoardShot}
             onRemoveShot={removeShot}
+            onUse={(shot, version) => void chooseVersion(shot, version)}
             onApply={() => void applyToCanvas()}
             onLocateCanvas={(card) => void goTo(store, { card })}
             onLocateAllCanvas={locateAllOnCanvas}

@@ -4,10 +4,10 @@ import {
   cardRects,
   connectBlocker,
   isVideo,
-  MEDIA_ID,
   nameFromPrompt,
   OUT,
   PROMPT,
+  promptOf,
   readImage,
   replacedLine,
   type ImageParams,
@@ -15,6 +15,7 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
@@ -26,7 +27,7 @@ import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
-import { assetsOf, namedHere, placed, withoutSources, type Copied } from '../canvas/clipboard'
+import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
@@ -46,6 +47,8 @@ const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐�
 /** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
 function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
+  // A command of the app that refuses says why in the user's words, such as of a version that is gone by now.
+  if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return STEP_BY_STEP
   if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
@@ -440,17 +443,24 @@ export async function rewire(store: Store, edge: string, to: string, role: Socke
  */
 const sentPrompts = new Map<string, string>()
 
+/** The prompt picture `id` has of its own as last written. */
+const latestOwn = (id: string, recipe: Recipe): string => sentPrompts.get(id) ?? recipe.prompt
+
 /**
- * Picture `id`'s description as last written. A change that rewrites it, such as adding a LoRA's trigger words, starts
- * from this, so it builds on typing sent a moment before rather than undoing it.
+ * What picture `id` says as last written, by its own prompt or its shot's words (`promptOf`). A change that rewrites it,
+ * such as adding a LoRA's trigger words, starts from this, so it builds on typing sent a moment before rather than
+ * undoing it.
  */
-export const latestPrompt = (store: Store, id: string): string =>
-  sentPrompts.get(id) ?? readImage(store.state.doc.nodes[id])?.recipe?.prompt ?? ''
+export function latestPrompt(store: Store, id: string): string {
+  const { doc } = store.state
+  const recipe = readImage(doc.nodes[id])?.recipe
+  return recipe ? promptOf(doc, id, { ...recipe, prompt: latestOwn(id, recipe) }).text : ''
+}
 
 export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return
-  const current: Recipe = { ...p.recipe, prompt: latestPrompt(store, id) }
+  const current: Recipe = { ...p.recipe, prompt: latestOwn(id, p.recipe) }
   if (Object.entries(patch).every(([k, v]) => JSON.stringify(current[k as keyof Recipe]) === JSON.stringify(v))) return
   // Only the fields that changed go to main, which merges them into its own copy of the recipe.
   const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
@@ -499,11 +509,9 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
   if (missing === null) return []
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
   if (pictures) toast(`有 ${pictures} 张图在原来的项目里找不到了，粘贴过来会是空的`)
-  const nodes = namedHere(
-    placed(withoutSources(copied, missing), at, cardRects(store.state.doc), view),
-    store.state.backend,
-    stepFieldsOf(store.state.contributions.entries),
-  )
+  const { doc, backend, contributions } = store.state
+  const there = settledIn(placed(withoutSources(copied, missing), at, cardRects(doc), view), doc)
+  const nodes = namedHere(there, backend, stepFieldsOf(contributions.entries))
   const outcome = await send('canvas.paste', { nodes, edges: copied.edges })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
 }

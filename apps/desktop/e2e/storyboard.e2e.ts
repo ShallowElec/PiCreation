@@ -35,7 +35,7 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
     await expect(pictures).toHaveCount(2)
     await expect(window.locator('.node.card2d.text')).toHaveCount(3)
     await pictures.first().click()
-    await expect(pictures.first().locator('.prompt-field .card2d-field')).toHaveValue('阿遥沿海堤跑向灯塔，阿遥，海岛码头，黄昏')
+    await expect(pictures.first().locator('.prompt-field .card2d-field')).toHaveValue('阿遥沿海堤跑向灯塔，海岛码头，黄昏')
     // Reviewing and applying a shot list only creates unrun picture cards.
     await expect(window.locator('.node.card2d.busy')).toHaveCount(0)
     await expect(window.locator('.node.card2d img')).toHaveCount(0)
@@ -120,12 +120,12 @@ test("a video made with 图生视频 from a shot's picture is among that shot's 
 
     // 分镜 opens at the shot of the video just made, the card selected.
     await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
-    await expect(window.getByRole('complementary', { name: '镜头详情' })).toBeVisible()
-    await window.getByRole('button', { name: '选片', exact: true }).click()
-    const panel = window.getByRole('complementary', { name: '镜头版本' })
-    const versions = panel.getByRole('region', { name: '镜头 1', exact: true }).getByRole('article')
-    await expect(versions).toHaveCount(2)
-    await expect(versions.locator('video')).toHaveCount(1)
+    const versions = window.getByRole('complementary', { name: '镜头详情' }).getByRole('region', { name: '版本', exact: true })
+    await expect(versions.getByRole('button', { name: /^版本 / })).toHaveCount(2)
+    // The shot shows its video as soon as it has one, until somebody uses the picture again.
+    await expect(versions.getByRole('button', { name: '版本 2', exact: true, pressed: true })).toBeVisible()
+    await versions.getByRole('button', { name: '版本 1', exact: true }).click()
+    await expect(versions.getByRole('button', { name: '版本 1', exact: true, pressed: true })).toBeVisible()
   } finally {
     await app.close()
   }

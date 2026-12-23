@@ -100,6 +100,34 @@ it('saves a named script snapshot including its shots', async () => {
   expect(next.episodes[0]?.history).toEqual([expect.objectContaining({ name: '录音版', story })])
 })
 
+it.each([
+  ['stays held where it is as somebody set it', '4s', { duration: '4s', held: true }],
+  ['is the agent’s where that changed it', '6s', { duration: '6s' }],
+])('the length of a shot an agent sent back %s', async (_, duration, length) => {
+  const live = { ...story.shots[0]!, duration: '4s', held: true as const }
+  const proposed = { ...suggestion, shots: [{ ...suggestion.shots[0]!, id: 'live', duration }] }
+  const saved = { ...story, shots: [live] }
+  const { onChange, page } = render({
+    story: saved,
+    film: replaceEpisode(empty, { ...empty.episodes[0]!, story: saved, suggestions: [proposed] }),
+  })
+  await page.click('追加 1 镜')
+  const [accepted] = onChange.mock.calls[0]![0].episodes[0]!.story.shots.slice(-1)
+  expect({ duration: accepted?.duration, ...(accepted?.held && { held: true }) }).toEqual(length)
+})
+
+it.each([
+  ['holds the shot to it', ['4s'], { duration: '4s', held: true }, true],
+  ['leaves nothing once it is cleared', ['4s', ''], { duration: '', held: undefined }, false],
+])('a length typed for a candidate’s shot %s', async (_, typed, length, kept) => {
+  const { onChange, page } = render()
+  for (const text of typed) await page.type('候选镜头 1 时长', text)
+  expect(page.said().includes('保存修改')).toBe(kept)
+  await page.click('追加 1 镜')
+  const [accepted] = onChange.mock.calls[0]![0].episodes[0]!.story.shots.slice(-1)
+  expect({ duration: accepted?.duration, held: accepted?.held }).toEqual(length)
+})
+
 it('opens a saved script beside the current draft before restoring it through confirmation', async () => {
   const saved = { ...story, script: '旧稿里的父亲录音。', shots: [] }
   const versioned = film()
@@ -217,6 +245,7 @@ it('keeps unselected proposal shots reviewable while appending selected shots wi
     id: expect.not.stringMatching(/^first$/),
     action: '录音机亮起，海浪压低。',
     duration: '3s',
+    held: true,
     sound: '父亲旁白',
     imageIds: ['ref-1'],
     source: '父亲',

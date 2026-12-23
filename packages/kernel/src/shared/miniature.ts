@@ -3,10 +3,11 @@
  * a saved project.json and the page from the open project's live document, so the open project shows exactly what its
  * pages do.
  */
-import type { NodeRecord } from '@picreation/core'
+import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import type { ProjectSummary } from './api'
 import { activeCut, filmId, readFilm, type Episode } from './film'
 import { IMAGE, isPictureAsset, isVideo, readImage, shownResult, stillOf } from './image'
+import { shotShows } from './shots'
 import { pictureLength, type FilmSource } from './timeline'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -46,26 +47,19 @@ function first<T>(items: readonly T[], look: (item: T) => string | undefined): s
 
 /**
  * What a project's card says of its film, all its episodes together, in their order. The cover is the picture the film
- * opens with: that of the first shot to have one, the version in use or else its card's, as 剪辑 places it; without any,
- * that of a cut or of a cut's last export. Any other project's is the newest picture on its canvas, and without a picture
+ * opens with: what the first shot to have one shows, as 剪辑 places it; without any, that of a cut or of a cut's last
+ * export. Any other project's is the newest picture on its canvas, and without a picture
  * there are the first words of its script. Of each episode's cuts the first counts, as which one is open is each
  * person's own.
  */
-export function filmSummary(
-  nodes: Readonly<Record<string, unknown>>,
-): Pick<ProjectSummary, 'cover' | 'words' | 'shots' | 'duration' | 'episodes'> {
-  const { episodes } = readFilm(nodes).film
-  const written = episodes.filter((episode) => nodes[filmId('story', episode.id)])
-  const cards = Object.values(nodes).filter(isPicture)
-  const ofShots = ({ story, shots, takes }: Episode) =>
+export function filmSummary(doc: ProjectDocument): Pick<ProjectSummary, 'cover' | 'words' | 'shots' | 'duration' | 'episodes'> {
+  const { episodes } = readFilm(doc.nodes).film
+  const written = episodes.filter((episode) => doc.nodes[filmId('story', episode.id)])
+  const cards = Object.values(doc.nodes).filter(isPicture)
+  const ofShots = ({ story }: Episode) =>
     first(story.shots, ({ id }) => {
-      const selected = shots.find((shot) => shot.id === id)?.selected
-      const take = takes.find((t) => t.id === selected)
-      if (take) return stillIn(take.source)
-      return first(
-        cards.filter((card) => isObject(card.params) && card.params['shotId'] === id),
-        stillOn,
-      )
+      const shown = shotShows(doc, id)
+      return shown && stillIn(shown.source)
     })
   const cuts = episodes.map(activeCut)
   const clips = cuts.flatMap((cut) => cut.clips.filter((clip) => !clip.excluded))

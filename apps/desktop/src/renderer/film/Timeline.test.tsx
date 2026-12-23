@@ -207,7 +207,7 @@ it('renders workspace tools and states the precise audio overflow', () => {
   expect(page.text()).toContain('声音超出 2.50 秒')
 })
 
-it('reserves 待选片 for a missing source and falls back from an unreadable video', async () => {
+it('reserves 未生成 for a missing source and falls back from an unreadable video', async () => {
   const video: Cut = { ...cut, clips: [{ ...cut.clips[0]!, source: { asset, kind: 'video', name: '海面' } }] }
   const { page } = render({ cut: video })
   expect(page.tagged('video')).toHaveLength(1)
@@ -215,7 +215,7 @@ it('reserves 待选片 for a missing source and falls back from an unreadable vi
   expect(page.text()).toContain('视频')
 
   const missing: Cut = { ...cut, clips: [{ ...cut.clips[0]!, source: undefined }] }
-  expect(render({ cut: missing }).page.text()).toContain('待选片')
+  expect(render({ cut: missing }).page.text()).toContain('未生成')
 })
 
 it('brings into sight what is chosen elsewhere, and leaves what was pressed in it where it is', async () => {

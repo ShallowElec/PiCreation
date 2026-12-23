@@ -10,7 +10,8 @@ import { basename, join } from 'node:path'
 import { NO_ROOM } from './diskFloor'
 import { loadSharp } from './loadSharp'
 import { writeAtomic } from './project'
-import { isPictureAsset, MEDIA_ID } from './shared/image'
+import { isPictureAsset } from './shared/image'
+import { MEDIA_ID } from './shared/mediaId'
 import { KernelError } from './shared/rpc'
 
 /** Whether each picture is tagged to be turned or mirrored, by its file as it was when that was read. */

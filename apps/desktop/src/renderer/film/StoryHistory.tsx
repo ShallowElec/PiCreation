@@ -1,5 +1,6 @@
 import { useState, type ComponentProps } from 'react'
 import { activeEpisode, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
+import { withLength } from '@picreation/kernel/shared/shotLength'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import type { StorySuggestion } from '@picreation/kernel/shared/storySuggestions'
 import { SidePanel } from '../chrome/SidePanel'
@@ -37,8 +38,10 @@ const cloneShots = (story: StoryDraft, suggestion: StorySuggestion, shots: reado
         ? { start: range.start + local, end: range.start + local + shot.source.length }
         : undefined
     if (local >= 0) from = local + shot.source.length
-    const { id: _id, anchor: _anchor, ...copy } = shot
-    return { ...copy, id: newShot().id, imageIds: [...shot.imageIds], ...(anchor ? { anchor } : {}) }
+    const { id: before, anchor: _anchor, ...copy } = shot
+    // An agent proposes no length to hold a shot to, but may leave one as somebody set it.
+    const held = story.shots.some((live) => live.id === before && live.held && live.duration === shot.duration)
+    return { ...copy, id: newShot().id, imageIds: [...shot.imageIds], ...(anchor && { anchor }), ...(held && { held }) }
   })
 }
 const backup = (story: StoryDraft, name = `自动备份 ${stamp()}`) => ({ id: id(), name, created: Date.now(), story })
@@ -507,7 +510,10 @@ export function StoryHistory({
                       value={shot.duration}
                       disabled={readOnly}
                       placeholder="时长"
-                      onChange={(event) => draftShots.fill(shot.id, shot, { duration: event.target.value })}
+                      onChange={(event) => {
+                        const { duration, held } = withLength(shot, event.target.value)
+                        draftShots.fill(shot.id, shot, { duration, held })
+                      }}
                     />
                     <input
                       aria-label={`候选镜头 ${index + 1} 声音`}

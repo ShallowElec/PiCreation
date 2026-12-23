@@ -15,7 +15,7 @@ import { openPanel, usePanel } from '../panels'
 import { holds, shotAmong, useStore, type Store } from '../store'
 
 /** Puts `source` on the canvas as a card, and goes to it there. */
-export async function addCard(store: Store, source: FilmSource): Promise<void> {
+async function addCard(store: Store, source: FilmSource): Promise<void> {
   const width = source.width ?? (source.kind === 'audio' ? 640 : 512)
   const height = source.height ?? (source.kind === 'audio' ? 120 : 512)
   const [position] = placeAround([{ w: NODE_SIZE, h: (NODE_SIZE * height) / width }], { x: 0, y: 0 }, cardRects(store.state.doc))

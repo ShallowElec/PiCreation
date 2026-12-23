@@ -65,7 +65,8 @@ export function useForms<T extends object>(store: Store, name: string) {
     has: (id: string): boolean => id in forms,
     /** `item` with what was typed in its form. */
     filled: (id: string, item: T): T => ({ ...item, ...forms[id]?.typed }),
-    fill: (id: string, item: T, fields: Partial<T>) =>
+    /** A field given as undefined is one `item` is to have no more. */
+    fill: (id: string, item: T, fields: { [K in keyof T]?: T[K] | undefined }) =>
       setForms(({ [id]: { from, typed } = { from: item, typed: {} }, ...others }) => {
         const changed = Object.entries({ ...typed, ...fields }).filter(([field, value]) => value !== from[field as keyof T])
         return keep(changed.length ? { ...others, [id]: { from, typed: Object.fromEntries(changed) as Partial<T> } } : others)

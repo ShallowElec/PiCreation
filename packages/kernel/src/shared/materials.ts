@@ -5,7 +5,8 @@
  */
 import type { MediaKind } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { MEDIA_ID, recipeSchema, type Recipe } from './image'
+import { recipeSchema, type Recipe } from './image'
+import { MEDIA_ID } from './mediaId'
 import { absolutePath } from './rpc'
 
 /** The files 素材库 takes, by the extension it keeps them under, with what each is and the media type it is served as. */
