@@ -699,6 +699,8 @@ it.each(things)(
     await kernel.close()
     for (const file of files) await rename(`${file}-killed`, file)
     await start()
+    // A step's job is gone on with only once its plugin is there, which a run before that would be in the way of.
+    await ready()
     if (thing === 'step') await run(thing, id)
     await arrived(thing, id)
   },
