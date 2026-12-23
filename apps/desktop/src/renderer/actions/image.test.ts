@@ -9,7 +9,7 @@ import { Store } from '../store'
 import { toast } from '../toast'
 import { storyOf } from '../storyboard/fakeStory'
 import { register } from '../unsaved'
-import { applyFix, createPicture, createSweep, createVariant, pictureEdit, run, runWithModels, type Draft } from './image'
+import { applyFix, createPicture, createSweep, createVariant, pictureEdit, run, runDraft, runWithModels, type Draft } from './image'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -75,7 +75,7 @@ it('compared with several models, each picture’s recipe refers only to its own
 
 const lighthouse = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
 const drafting = (draft: Partial<Draft>) => (store: Store) =>
-  createPicture(store, { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [], ...draft }, false)
+  createPicture(store, { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [], ...draft })
 const line = (from: string, to: string, port: string) => ({ from, to, port, fromPort: 'image' })
 it.each<[string, (store: Store) => Promise<unknown>, object[]]>([
   [
@@ -386,8 +386,7 @@ const MAKERS: [string, (store: Store) => Promise<unknown>][] = [
   ['a grid', grid],
   [
     'a new video of it',
-    (store) =>
-      createPicture(store, { at: { x: 0, y: 0 }, recipe: { ...lighthouse, prompt: '', output: 'video' }, inputs: [], moves: 'p' }, true),
+    (store) => runDraft(store, 'v', { at: { x: 0, y: 0 }, recipe: { ...lighthouse, prompt: '', output: 'video' }, inputs: [], moves: 'p' }),
   ],
 ]
 

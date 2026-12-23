@@ -2386,6 +2386,64 @@ it('a draft that comes back with its words has the caret after them', async () =
   expect(page.caret()).toBe('雾中灯塔'.length)
 })
 
+const drafted = (store: Store, props: Partial<ComponentProps<typeof DraftCard>>) => (
+  <DraftCard
+    store={store}
+    draft={{ at: { x: 0, y: 0 }, recipe: { ...recipe, prompt: '雾中灯塔' }, inputs: [] }}
+    rect={{ x: 0, y: 0, w: 360, h: 240 }}
+    change={() => undefined}
+    create={() => undefined}
+    cancel={() => undefined}
+    leave={() => undefined}
+    {...props}
+  />
+)
+
+it('a new picture being made keeps its words, out of reach, and says so once that takes a while', async () => {
+  vi.useFakeTimers()
+  try {
+    const page = mount(drafted(storeWith(picture({ recipe })), { making: true }))
+    await page.settle(() => vi.advanceTimersByTime(299))
+    const early = page.text().includes('正在新建')
+    await page.settle(() => vi.advanceTimersByTime(1))
+    expect({
+      early,
+      late: page.text().includes('正在新建'),
+      words: page.valueOf('描述你想要的画面，回车生成'),
+      reached: page.focused(),
+      inert: page.tagged('div').find((d) => d.class === 'card2d-box')?.inert !== undefined,
+      closes: page.said().includes('关闭'),
+    }).toEqual({ early: false, late: true, words: '雾中灯塔', reached: undefined, inert: true, closes: false })
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('a new picture being made leaves the start asked for to the one written beside it', async () => {
+  const store = storeWith(picture({ recipe }))
+  store.set({ awaitingStart: { ask: 1, call: 'taken' } })
+  const page = mount(drafted(store, { making: true }))
+  await page.settle()
+  expect(store.state.awaitingStart).not.toBeNull()
+})
+
+it('a new picture whose source is deleted says so on its card, with 断开', async () => {
+  const disconnect = vi.fn()
+  const page = mount(drafted(storeWith(picture({ recipe })), { notMade: { said: '参考「海边」已删除', disconnect } }))
+  await page.settle()
+  await page.click('断开')
+  expect(disconnect).toHaveBeenCalledOnce()
+})
+
+it('a new picture the kernel did not make says why on its card, with 重试', async () => {
+  const retry = vi.fn()
+  const page = mount(drafted(storeWith(picture({ recipe })), { notMade: { said: '操作未完成，请重试', detail: 'Failed to fetch', retry } }))
+  await page.settle()
+  expect(page.tagged('span').find((s) => s.class === 'card2d-reason')?.['data-tip']).toBe('操作未完成，请重试（Failed to fetch）')
+  await page.click('重试')
+  expect(retry).toHaveBeenCalledOnce()
+})
+
 it('a draft card folds its submission preview inside 更多设置 without repeating unlinked prompts on the card face', async () => {
   Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
   const info = {
