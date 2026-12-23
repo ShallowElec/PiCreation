@@ -79,6 +79,8 @@ class Writer {
   private trouble?: 'failed' | 'offline'
   /** Why the last edit was not taken. */
   private refused = ''
+  /** How many wait for everything to be saved, which nothing typed meanwhile then holds up. */
+  private flushing = 0
 
   constructor(store: Store) {
     this.store = store
@@ -249,7 +251,7 @@ class Writer {
     }
     const now = Date.now()
     const edit: Edit = { writes, due: now }
-    if (isTyping(edit)) Object.assign(edit, { since: now, due: now + PAUSE })
+    if (isTyping(edit)) Object.assign(edit, { since: now, due: this.flushing ? now : now + PAUSE })
     const last = join(this.edits, edit)
     if (last) last.due = last.since === undefined ? now : Math.min(edit.due, last.since + LONGEST_PAUSE)
     else this.edits.push(edit)
@@ -266,7 +268,8 @@ class Writer {
     this.hurry()
     // Whoever asks for this has left the field, which ends what was being composed there.
     if (this.composition?.ended) this.composed()
-    await this.save()
+    this.flushing++
+    await this.save().finally(() => this.flushing--)
     return this.edits.length === 0 && sameProject(project, this.seen.project)
   }
 

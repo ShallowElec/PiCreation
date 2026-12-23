@@ -82,10 +82,11 @@ const listeners = new Map<Channel, Set<(payload: never) => void>>()
  * the page's device was signed out, as by removing it in 我的设备, which only signing in again undoes.
  */
 export type Connection = 'online' | 'offline' | 'paused' | 'signedOut'
-const connection = new Set<(state: Connection, why: SignedOutWhy) => void>()
+/** Why the device was signed out, as a server said; `unsaid` where the answer gave no reason, as a desktop's kernel or a proxy's. */
+export type SignedOutFor = SignedOutWhy | 'unsaid'
+const connection = new Set<(state: Connection, why: SignedOutFor) => void>()
 let state: Connection = 'online'
-/** Why the device was signed out, as a server said once it was; a device removed where nothing says, as on a desktop's kernel. */
-let why: SignedOutWhy = 'removed'
+let why: SignedOutFor = 'unsaid'
 /** Whether the page has stopped trying for good. */
 const ended = () => state === 'paused' || state === 'signedOut'
 
@@ -347,7 +348,7 @@ export async function uploadPluginArchive(file: Blob): Promise<string> {
  * Listens for the event stream dropping, coming back, its project pausing, or the device being signed out, with why it
  * was once it is (`signedOut`).
  */
-export function onConnection(listener: (state: Connection, why: SignedOutWhy) => void): void {
+export function onConnection(listener: (state: Connection, why: SignedOutFor) => void): void {
   connection.add(listener)
 }
 

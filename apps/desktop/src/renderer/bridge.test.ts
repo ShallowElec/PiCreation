@@ -111,7 +111,7 @@ async function dropped(status: number, said: object) {
 it.each([
   ['paused, and stops trying', 503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }, ['offline', 'paused'], 1],
   ['lost, and tries again while the kernel starts', 503, STARTING, ['offline'], 2],
-  ['the device is signed out, and stops trying', 401, { error: '还没有登录', code: 'forbidden' }, ['offline', 'signedOut:removed'], 1],
+  ['the device is signed out, and stops trying', 401, { error: '还没有登录', code: 'forbidden' }, ['offline', 'signedOut:unsaid'], 1],
   [
     'the device’s account is disabled, saying so, and stops trying',
     401,

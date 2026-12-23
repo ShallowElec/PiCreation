@@ -87,13 +87,16 @@ const SYSTEM_ERRORS: Record<string, string> = {
   EAI_AGAIN: '找不到这个地址，请检查网络',
 }
 
+/** The system error whose code `text` names, in words for the user; undefined for any other text. */
+export const systemError = (text: string): string | undefined => SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? '']
+
 /**
  * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
  * words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」, that it did not go through.
  */
 export function reasonInWords(error: unknown): string {
   const text = reason(error)
-  return SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? ''] ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
+  return systemError(text) ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
 }
 
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
@@ -630,10 +633,11 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
 }
 
 /**
+/**
  * Saves what is still being typed, which is the newest step, before `then` goes by what the project holds. Whether all of
  * it is saved: with some of it left, `then` is not to happen, which a toast says.
  */
-export async function allSaved(then: '撤销' | '重做' | '生成'): Promise<boolean> {
+export async function allSaved(then: '撤销' | '重做' | '生成' | '切换'): Promise<boolean> {
   const [left] = await saveAll()
   if (left) toast(`${left}，未${then}`)
   return !left

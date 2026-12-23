@@ -4,11 +4,11 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { FilmWorkspace } from '../film/FilmWorkspace'
 import { saveBeforeLeaving } from '../leave'
 import { CANVAS } from '../places/places'
 import { Store } from '../store'
 import { BillingPills } from './BillingPill'
+import { Header } from './Header'
 import { idleLook, sessionNow, type IdleLook } from './settings/MachineBilling'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -80,7 +80,15 @@ const COLAB: ColabStatus = { available: true, added: true, name: 'Google Colab',
 function pills(machines: MachineInfo[], colab: Partial<ColabStatus> = {}, remoteMachines = true) {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...COLAB, ...colab })
-  const session = { runs: [], preferences: { remoteMachines }, principal: { scopes: ['view', 'own', 'admin'] } }
+  const session = {
+    runs: [],
+    llmSpent: [],
+    spent: [],
+    saved: { state: 'saved' },
+    preferences: { remoteMachines, keys: {}, budget: null },
+    contributions: { entries: [] },
+    principal: { scopes: ['view', 'own', 'admin'] },
+  }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ machines: { keyProtection: 'keychain', machines } })
   return { store, shown: mount(<BillingPills store={store} />) }
@@ -96,10 +104,10 @@ it('shows a billed machine in a session with its cost and idle countdown, and ta
   expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: MACHINE.id, from: CANVAS })
 })
 
-it('shows in the bar of 剪辑 as well', () => {
+it('shows in the header of a film’s pages', () => {
   const { store } = pills([MACHINE])
   store.set({ documentId: 'document', doc: { nodes: {}, edges: {} }, rev: 0, project: { name: '潮汐来信', dir: '/projects/tide' } })
-  expect(mount(<FilmWorkspace store={store} />).text()).toContain('机房')
+  expect(mount(<Header store={store} />).text()).toContain('机房')
 })
 
 it('says 生成中 while a job holds the idle countdown', () => {
@@ -128,6 +136,14 @@ it('says a billed machine the app lost the connection to is out of reach, not ru
   expect(shown.tagged('span').map((a) => a.class)).toContain('ui-dot ui-warn')
 })
 
+it.each<[string, Partial<MachineInfo>, string]>([
+  ['the countdown to its shutdown', {}, '机房：运行中，5 分钟后空闲关机。'],
+  ['a lost connection', { state: { state: 'lost', retries: 2, retryAt: NOW + 5000 }, idle: undefined }, '机房：连接中断。'],
+])('says %s in the tip too, as a narrow header has room for the figures alone', (_, more, said) => {
+  const { shown } = pills([{ ...MACHINE, ...more }])
+  expect(shown.tagged('button')[0]!['data-tip']).toContain(said)
+})
+
 it('shows no pill for a machine that shut itself down', () => {
   const { shown } = pills([{ ...MACHINE, state: { state: 'stopped' }, idle: undefined }])
   expect(shown.text()).toBe('')
@@ -138,7 +154,8 @@ it('shows two pills at most, then how many more', () => {
   const { shown } = pills(ids.map((id, i) => ({ ...MACHINE, id, name: `机器${i + 1}` })))
   expect(shown.text()).toContain('机器2')
   expect(shown.text()).not.toContain('机器3')
-  expect(shown.said()).toContain('另有 2 台机器在计费')
+  // The second count is for a header with room for one pill, which its style shows instead.
+  expect(shown.said().slice(-2)).toEqual(['另有 2 台机器在计费', '另有 3 台机器在计费'])
 })
 
 it.each<[string, Partial<ColabStatus>, string[]]>([
