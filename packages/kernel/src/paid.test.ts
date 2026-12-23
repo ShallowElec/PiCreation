@@ -18,8 +18,10 @@ import { newPictureRecipe } from './shared/standing'
 const platform = {
   orders: 0,
   cancels: 0,
-  /** Where every job stands. `crash` is no status: it ends the plugin's process, which is told so once. */
-  says: 'running' as 'running' | 'completed' | 'crash',
+  /** Where every job stands. */
+  says: 'running' as 'running' | 'completed',
+  /** How many of the next looks at a job end the plugin's process. */
+  crashes: 0,
   /** It ends a job it is asked to. */
   takesCancel: true,
   /** How many of the next requests lose their connection before an answer. */
@@ -90,8 +92,9 @@ beforeEach(async () => {
       answer({})
     } else if (of === 'made') answer({ outputs: [{ data: Buffer.from(id === 'video' ? mp4() : png(64, 64)).toString('base64') }] })
     else {
-      answer({ status: cancelled.has(id) ? 'cancelled' : platform.says })
-      if (platform.says === 'crash') platform.says = 'completed'
+      const crashes = platform.crashes > 0
+      if (crashes) platform.crashes--
+      answer({ status: crashes ? 'crash' : cancelled.has(id) ? 'cancelled' : platform.says })
     }
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -224,7 +227,22 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
     [
       'when its plugin crashes, by itself',
       async () => {
-        platform.says = 'crash'
+        Object.assign(platform, { crashes: 1, says: 'completed' })
+      },
+    ],
+    [
+      'when its plugin crashes until the app leaves it off, though asked for again, once the plugin is turned on',
+      async (id) => {
+        platform.crashes = Infinity
+        const states = async () => (await kernel.session()).plugins.plugins.map((p) => p.state).sort()
+        await soon(async () => expect(await states()).toEqual(['active', 'struck']))
+        await lost(id)
+        await run(thing, id)
+        await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ node: id, state: 'failed' }]))
+        expect({ open: await open(), orders: platform.orders }).toMatchObject({ open: [{ status: 'lost', reconnects: true }], orders: 1 })
+        Object.assign(platform, { crashes: 0, says: 'completed' })
+        await kernel.enablePlugin('test.cloud', false)
+        await kernel.enablePlugin('test.cloud', true)
       },
     ],
     [

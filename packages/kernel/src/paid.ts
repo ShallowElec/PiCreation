@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Cost, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
 import { unreachable } from '@picreation/provider-kit'
-import { CLOUD_GRACE_MS } from './pluginHost'
+import { CLOUD_GRACE_MS, PluginError } from './pluginHost'
 import { PluginGone, RunFailure, Unwatched } from './runs'
 import { KernelError } from './shared/rpc'
 import { inputsOf, mapInputs } from './shared/calls/worker'
@@ -251,13 +251,13 @@ export class PaidRequests {
     this.keep({ ...record, status: 'lost', at: Date.now(), ...(gone ? { gone } : {}) })
     const message = error instanceof Error ? error.message : String(error)
     const why = gone
-      ? `「${platform}」插件已停止，任务可能已经完成`
+      ? `「${platform}」插件已停止，任务可能已经完成并计费`
       : unreachable(message)
-        ? `与「${platform}」的连接中断，任务可能已经完成`
+        ? `与「${platform}」的连接中断，任务可能已经完成并计费`
         : shown instanceof Error
           ? shown.message
           : String(shown)
-    return new RunFailure(why, [], undefined, undefined, record.id)
+    return new RunFailure(why, [], undefined, error instanceof PluginError ? error.code : undefined, record.id)
   }
 }
 

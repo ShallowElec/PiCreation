@@ -693,7 +693,7 @@ function requestText({ status, platform, title }: OpenRequest, picture: string |
     case 'unknown':
       return { state: '状态未知', tone: 'warn', text: `不确定${at}是否收到了这次请求，可能会计费` }
     case 'lost':
-      return { state: '连接中断', tone: 'warn', text: `与${at}的连接中断，任务可能已经完成` }
+      return { state: '连接中断', tone: 'warn', text: `与${at}的连接中断，任务可能已经完成并计费` }
     case 'cancelling':
       return { state: '正在取消', tone: 'warn', text: `正在等待${at}确认取消` }
     case 'stopped':

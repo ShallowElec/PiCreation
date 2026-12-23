@@ -45,6 +45,7 @@ import { bindCalls } from './routes'
 import { runtimesRoutes } from './routes/runtimes'
 import { runtimesCalls } from './shared/calls/runtimes'
 import { undoAsking } from './undo'
+import { PluginError } from './pluginHost'
 import { ROLES, type Principal } from './shared/auth'
 import { laneAt, LOCAL_LANE } from './runs'
 
@@ -536,6 +537,28 @@ describe('Session', () => {
     expect(next.session.openRequests('ann')).toEqual([])
     // Sent once, and not taken up again.
     expect(states).toEqual([undefined])
+  })
+
+  it('says what kind of failure left a job at its platform open, apart from the words for it', async () => {
+    const using: SessionBackends = {
+      ...backends,
+      laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }),
+      runner: () => ({
+        generate: async (_, hooks) => {
+          const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
+          await call.sending(yuan(0.6))
+          call.submitted({ id: 'job' })
+          const error = new PluginError('结果无法写入', 'acme.cloud', 'io', [])
+          throw call.failed(error, error)
+        },
+      }),
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, using, false, () => undefined)
+    session.runs.start([create(params({ model: 'cloud', count: 1 }))], 'generate')
+    await idle()
+    const [request] = session.openRequests(OWNER)
+    expect(request).toMatchObject({ status: 'lost' })
+    expect(session.runs.states()).toMatchObject([{ state: 'failed', code: 'io', message: '结果无法写入', request: request!.id }])
   })
 
   it('goes on as before when it cannot close, as what became of a cancelled request cannot be written, until it can', async () => {

@@ -128,7 +128,7 @@ it.each<[string, Partial<OpenRequest>, string, string, string[]]>([
     'lost, whose card is there',
     { status: 'lost', reconnects: true, checkable: true, page: PAGE },
     '1 项待确认',
-    '与「云平台」的连接中断，任务可能已经完成',
+    '与「云平台」的连接中断，任务可能已经完成并计费',
     ['重新连接', '移出列表'],
   ],
   ['being cancelled', { status: 'cancelling' }, '1 项待确认', '正在等待「云平台」确认取消', []],
