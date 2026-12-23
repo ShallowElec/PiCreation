@@ -153,6 +153,7 @@ it.each([
   ['the words for a bare error, and all of it', failed('EROFS'), '这个位置只能读，不能写入', EROFS],
   ['one nobody has words for, and all of it', new Error('404'), UNKNOWN, '404'],
   ['a sentence alone', new Error('没有这台服务器'), '没有这台服务器', undefined],
+  ['one that its detail repeats', new KernelError('refused', '没有这台服务器', { detail: '没有这台服务器' }), '没有这台服务器', undefined],
   [
     'what a call answered, its detail and not what the process kept behind it',
     new KernelError('unavailable', '无法打开项目', { detail: 'EROFS', cause: new Error('/srv/data') }),

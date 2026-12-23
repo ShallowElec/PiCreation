@@ -47,7 +47,7 @@ import {
   type WorkerState,
 } from './shared/calls/worker'
 import { entryOf, pathIn } from './shared/models'
-import { DISK_FULL, inWords, messageOf, UNKNOWN } from './shared/reason'
+import { because, DISK_FULL, inWords, worded } from './shared/reason'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
@@ -697,7 +697,8 @@ export function workerRoutes({
         // Asked again, it joins the download.
         return await Promise.race([components.found('ffmpeg'), late.promise])
       } catch (error) {
-        throw new KernelError('unavailable', told(inWords(error) ?? UNKNOWN), { detail: told(messageOf(error)) })
+        const { message, detail } = worded(error)
+        throw new KernelError('unavailable', told(message), { detail: detail && told(detail) })
       } finally {
         clearTimeout(timer)
       }
@@ -755,7 +756,8 @@ export function workerRoutes({
       const reading = carried.reading(ours, state().backend.models)
       try {
         const found = await importers.read(plugin, importer, files.path(sha256), name, mime).catch((error: unknown) => {
-          throw new KernelError('invalid', told(inWords(error) ?? '无法读取这个文件'), { detail: told(messageOf(error)) })
+          const { message, detail } = worded(inWords(error) === undefined ? because('无法读取这个文件', error) : error)
+          throw new KernelError('invalid', told(message), { detail: detail && told(detail) })
         })
         const model = modelOf(found)
         // A model listed before that no one brought is one the worker offers everyone, such as one in an engine's own folder.

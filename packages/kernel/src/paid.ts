@@ -371,7 +371,7 @@ export class PaidRequests {
           : said.replaceAll(/[重再]试/g, record.charged ? '取回结果' : '重新连接')
     return new RunFailure(why, {
       code: error instanceof PluginError ? error.code : undefined,
-      detail: worded(error).detail ?? (said === undefined ? message : undefined),
+      detail: worded(because(why, error)).detail,
       request: record.id,
     })
   }

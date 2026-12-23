@@ -59,7 +59,7 @@ import { Held, lockDataFolder, ProjectInUse } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
-import { inWords, messageOf, UNKNOWN } from './shared/reason'
+import { messageOf, worded } from './shared/reason'
 import { outliveReaders, stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
@@ -346,15 +346,15 @@ try {
   const over = values['take-over'] === undefined ? undefined : Number(values['take-over'])
   unlock = worker ? await lockWorker(dataDir) : await lockDataFolder(dataDir, people ? 'machine' : 'home', { over })
 } catch (error) {
-  const message = inWords(error) ?? UNKNOWN
+  const why = worded(error)
   if (error instanceof Held) {
     const { sure, holder } = error
     const { pid, elsewhere, host } = holder
-    console.error(`${message}（pid ${pid}）${sure ? '' : `。确认没有别的 PiCreation 在运行后，加上 --take-over ${pid} 再启动`}`)
-    await report({ type: 'failed', message, held: { pid, sure, ...(elsewhere ? { host } : {}) } })
+    console.error(`${why.message}（pid ${pid}）${sure ? '' : `。确认没有别的 PiCreation 在运行后，加上 --take-over ${pid} 再启动`}`)
+    await report({ type: 'failed', message: why.message, held: { pid, sure, ...(elsewhere ? { host } : {}) } })
   } else {
     console.error(messageOf(error))
-    await report({ type: 'failed', message, detail: messageOf(error) })
+    await report({ type: 'failed', ...why })
   }
   process.exit(1)
 }
@@ -455,7 +455,7 @@ try {
 } catch (error) {
   console.error('[kernel] could not start:', error)
   const remedy = error instanceof ProjectInUse ? error.remedy : undefined
-  await report({ type: 'failed', message: inWords(error) ?? UNKNOWN, detail: messageOf(error), ...(remedy ? { remedy } : {}) })
+  await report({ type: 'failed', ...worded(error), ...(remedy ? { remedy } : {}) })
   process.exit(1)
 }
 

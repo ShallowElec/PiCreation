@@ -17,7 +17,7 @@ import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type Recei
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
-import { inWords, messageOf, UNKNOWN } from './shared/reason'
+import { messageOf, worded } from './shared/reason'
 import { KernelError, type CallContext } from './shared/rpc'
 import { tierOf, type Dispatcher, type Plans, type Scope } from './tools/dispatcher'
 import type { CallerContext, ToolRegistry } from './tools/registry'
@@ -582,7 +582,8 @@ export class AgentService {
     } catch (error) {
       // Such as the model no longer there: the receipt says so, the log keeps it.
       this.#o.error(`the agent's turn failed: ${messageOf(error)}`)
-      ended = { outcome: 'error', reply: '', message: inWords(error) ?? UNKNOWN, detail: withoutPaths(messageOf(error), []) }
+      const { message, detail } = worded(error)
+      ended = { outcome: 'error', reply: '', message, ...(detail && { detail: withoutPaths(detail, []) }) }
     } finally {
       session.bus.endTurn(turn)
       this.#turns.delete(turn)

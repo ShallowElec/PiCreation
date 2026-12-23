@@ -33,7 +33,7 @@ import type { KernelReport, ShellMessage } from '../cli'
 import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
 import type { Busy } from '../kernel'
 import { dataFolderHeld, LOCK } from '../lock'
-import { inWords, messageOf, UNKNOWN } from '../shared/reason'
+import { inWords, messageOf, worded } from '../shared/reason'
 import { Restarts } from '../shared/restarts'
 import { KernelError } from '../shared/rpc'
 import { told } from '../told'
@@ -165,7 +165,10 @@ export class Kernels {
       started: Promise.withResolvers(),
     }
     this.#kernels.set(project.id, kernel)
-    this.#start(kernel, freed).catch((error: unknown) => this.#fail(kernel, inWords(error, true) ?? UNKNOWN, { detail: messageOf(error) }))
+    this.#start(kernel, freed).catch((error: unknown) => {
+      const { message, ...rest } = worded(error, true)
+      this.#fail(kernel, message, rest)
+    })
     return kernel.state
   }
 

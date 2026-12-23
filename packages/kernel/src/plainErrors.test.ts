@@ -1,9 +1,10 @@
 /**
  * Keeps a caught error's own words, English and with paths in them, out of what a person reads, by reading the sources:
  * sentences in Chinese put together by a template or by `+`, a `KernelError`'s message, and the `reason`, `problem` and
- * `error` of an answer. It does not see a `message` taken out by destructuring, words that pass through a helper with a
- * body or through another error (`new Error(messageOf(error))`, which the table words where it is told), nor the pages,
- * the plugins and `packages/agent`, which it does not read.
+ * `error` of an answer. Its `detail` is `worded`'s, which leaves out what the sentence says already. This does not see a
+ * `message` taken out by destructuring, words that pass through a helper with a body or through another error
+ * (`new Error(messageOf(error))`, which the table words where it is told), nor the pages, the plugins and
+ * `packages/agent`, which it does not read.
  */
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -119,10 +120,10 @@ function putInto(node: ts.Node): ts.Expression[] {
   return parts.some((part) => ts.isStringLiteral(part) && isChinese(part.text)) ? parts : []
 }
 
-/** What says alone why something failed: a call's failure, or an answer's `reason`, `problem` or `error`. */
+/** What says alone why something failed: a call's failure, or an answer's `reason`, `problem`, `error` or `detail`. */
 function saidAlone(node: ts.Node): ts.Expression | undefined {
   if (ts.isNewExpression(node) && node.expression.getText() === 'KernelError') return node.arguments?.[1]
-  if (!ts.isPropertyAssignment(node) || !/^(reason|problem|error)$/.test(node.name.getText())) return undefined
+  if (!ts.isPropertyAssignment(node) || !/^(reason|problem|error|detail)$/.test(node.name.getText())) return undefined
   // The kernel hears this one of the shell, and words it where it tells of it.
   return /\btype: 'keychain'/.test(node.parent.getText()) ? undefined : node.initializer
 }
@@ -164,6 +165,8 @@ it.each([
   ['its message as an answer’s reason', "run().then(use, (x: unknown) => ({ driver: 'unknown', reason: (x as Error).message }))", 1],
   ['its message as an answer’s problem', 'try {} catch (e) { return { problem: messageOf(e) } }', 1],
   ['the words for it', 'try {} catch (e) { say(saying(`打不开「${name}」`, e)) }', 0],
+  ['all it says as the detail beside one', 'try {} catch (e) { return { message: UNKNOWN, detail: messageOf(e) } }', 1],
+  ['what the sentence leaves out as its detail', 'try {} catch (e) { return { detail: worded(e).detail } }', 0],
   ['the words for it as an answer’s reason', 'try {} catch (e) { return { reason: worded(e).message } }', 0],
   ['a reason already in words', 'const said = (reason: string) => `无法运行：${reason}`', 0],
   ['what a pattern takes out of its message', 'try {} catch (e) { say(`没有权限写入「${PATH.exec(e.message)?.[1]}」`) }', 0],
@@ -177,7 +180,7 @@ it('puts no system’s own words, English and with paths in them, into a sentenc
   const found: string[] = []
   for await (const [path, source] of sourcesOf(SOURCES)) found.push(...rawSentences(path, source))
   for await (const [path, source] of sourcesOf(SHELL)) found.push(...rawSentences(path, source))
-  expect(found, 'say these with `saying` or `because` (shared/reason.ts)').toEqual([])
+  expect(found, 'say these with `saying`, `because` or `worded` (shared/reason.ts)').toEqual([])
 })
 
 // What it says goes into a dialog or a state as it is, in no sentence the rule above could find.
