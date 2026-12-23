@@ -79,7 +79,7 @@ it.each([
 })
 
 const NONE = new Map<string, never>()
-/** Pictures `a` and `b` of no shot, and `c` and `d` of shot s5, on a page, and the canvas as far as its selection goes. */
+/** Pictures `a` and `b` of no shot, and `c`, never made, and `d` of shot s5, on a page, and the canvas as far as its selection goes. */
 function selecting() {
   // The camera cuts to where it flies, on a frame that comes as soon as the page lets go.
   setMotion({ motion: 'off', still: [] })
@@ -88,6 +88,7 @@ function selecting() {
     return 1
   })
   const store = page({ a: undefined, b: undefined, c: 's5', d: 's5' })
+  Object.assign(store.state.doc.nodes['d']!.params, { results: [{ asset: `${'d'.repeat(64)}.png`, width: 4, height: 3 }] })
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   const navigation = new Navigation(view)
@@ -108,8 +109,8 @@ function selecting() {
 it.each<[string, string[], Partial<State>, string[], string[]]>([
   ['what was selected still is, less a card deleted meanwhile', ['a', 'b'], {}, ['a'], ['a']],
   ['a card another page asks for is selected once the camera is there, and none before', ['a'], { showNode: 'c' }, [], ['c']],
-  ['the first card of the shot another page was at is selected instead', ['a'], { focusShot: 's5' }, ['c'], ['c']],
-  ['another card of that shot still is', ['d'], { focusShot: 's5' }, ['d'], ['d']],
+  ['the card that shows the shot another page was at is selected instead', ['a'], { focusShot: 's5' }, ['d'], ['d']],
+  ['another card of that shot still is', ['c'], { focusShot: 's5' }, ['c'], ['c']],
   ['nothing is where that shot has no card', ['a'], { focusShot: 's6' }, [], []],
 ])('back on the canvas, %s', async (_, left, asked, opens, then) => {
   const { store, Canvas, select } = selecting()

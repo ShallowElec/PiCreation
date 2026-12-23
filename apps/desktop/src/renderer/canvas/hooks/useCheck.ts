@@ -1,6 +1,16 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
 import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
-import { currentResult, fitChange, inputEdges, placeOf, readImage, remakesSame, stepChain, sumCosts } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  fitChange,
+  inputEdges,
+  placeOf,
+  readImage,
+  remakesSame,
+  runRecipe,
+  stepChain,
+  sumCosts,
+} from '@picreation/kernel/shared/image'
 import { chain, failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
@@ -45,7 +55,9 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
-  const recipe = readImage(doc.nodes[id])?.recipe
+  const own = readImage(doc.nodes[id])?.recipe
+  // As it runs, with the words of its shot or of a text: a check of another model is sent the whole recipe.
+  const recipe = own && runRecipe(doc, id, own)
   const key = recipe
     ? JSON.stringify([
         id,

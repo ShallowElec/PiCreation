@@ -39,10 +39,12 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
 /**
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
  * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
- * turns true once mounted. `onDraft` hears each change as it is written, before any is sent.
+ * turns true, or into another word, once mounted. `onDraft` hears each change as it is written, before any is sent.
  */
 export function Text({
   value,
+  blank,
+  name,
   placeholder,
   autoFocus,
   focus,
@@ -53,9 +55,13 @@ export function Text({
   onEscape,
 }: {
   value: string
+  /** What it says once left blank, as a prompt cleared is its shot's words again; without it, it stays blank. */
+  blank?: string | undefined
+  /** What it is read out as, where the example it shows while empty does not name it. */
+  name?: string
   placeholder?: string
   autoFocus?: boolean
-  focus?: boolean
+  focus?: boolean | string
   className?: string
   onCommit: (v: string) => void
   onDraft?: (v: string) => void
@@ -66,7 +72,12 @@ export function Text({
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setDraft(value), [value])
   useEffect(() => {
-    if (focus) ref.current?.focus()
+    const el = ref.current
+    if (!focus || !el || el === document.activeElement) return
+    // The person goes on after the words it is drawn with, which its caret would stand before. Set first, as taking the
+    // keys brings the caret into sight.
+    el.setSelectionRange(el.textLength, el.textLength)
+    el.focus()
   }, [focus])
   useCommitOnLeave(draft, value, onCommit)
   useEffect(() => {
@@ -75,12 +86,18 @@ export function Text({
     el.style.height = '0'
     el.style.height = `${el.scrollHeight}px`
   }, [draft])
+  const commit = () => {
+    if (draft === value) return
+    onCommit(draft)
+    if (blank && !draft.trim()) setDraft(blank)
+  }
   return (
     <textarea
       ref={ref}
       className={className}
       rows={1}
       value={draft}
+      aria-label={name}
       placeholder={placeholder}
       autoFocus={autoFocus}
       // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.
@@ -89,11 +106,11 @@ export function Text({
         setDraft(e.target.value)
         onDraft?.(e.target.value)
       }}
-      onBlur={() => draft !== value && onCommit(draft)}
+      onBlur={commit}
       onKeyDown={(e) => {
         if (onSubmit && isEnter(e) && !e.shiftKey) {
           e.preventDefault()
-          if (draft !== value) onCommit(draft)
+          commit()
           onSubmit(draft)
         } else if (e.key === 'Escape' && onEscape) {
           e.stopPropagation()

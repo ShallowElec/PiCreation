@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { sha256Of } from '../download'
 import { materialEntrySchema, materialQuerySchema, type MaterialChange } from '../shared/materials'
 import { KernelError } from '../shared/rpc'
+import { MaterialsIndex } from './indexFile'
 import type { Materials } from './materials'
 import { bytesOf, facts, hashed, openLibrary } from './testing'
 
@@ -64,6 +65,21 @@ afterEach(async () => {
   await materials.close()
   vi.useRealTimers()
   await rm(dir, { recursive: true, force: true })
+})
+
+it('looks through the folders again when a library that a full disk kept from opening opens after all', async () => {
+  await put('海.png')
+  await link()
+  await materials.close()
+  vi.spyOn(MaterialsIndex, 'open')
+    .mockRejectedValueOnce(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }))
+    // As SQLite says of the memory it shares.
+    .mockRejectedValueOnce(Object.assign(new Error('disk I/O error'), { code: 'ERR_SQLITE_ERROR', errcode: 4874 }))
+  materials = await openLibrary(join(dir, 'library'))
+  await expect(materials.refresh()).rejects.toThrow('磁盘空间不足')
+  await put('灯塔.png')
+  await settle()
+  expect(names()).toEqual(['灯塔', '海'])
 })
 
 it('lists the pictures, videos and sounds in a folder where they lie, the newest first, and copies none', async () => {

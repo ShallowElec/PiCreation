@@ -1,5 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -154,27 +156,40 @@ const WAYLAND = ['XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'ELECTRON_OZONE_PLATFORM
  */
 export const catalogIn = (home: string) => join(home, 'plugin-catalog', 'catalog.json')
 
-/**
- * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
- * It records no trace, so scripts outside a test can use it too; tests use `launch`.
- */
-export async function start(home = newHome(), env: Record<string, string> = {}) {
+async function appEnv(home: string) {
   const base = { ...process.env }
   if (process.platform === 'linux') {
     for (const name of WAYLAND) delete base[name]
     base['DISPLAY'] = await display()
   }
-  return electron.launch({
-    args: [appDir],
-    env: {
-      ...base,
-      PICREATION_HOME: home,
-      PICREATION_MOCK_STEP_MS: '0',
-      PICREATION_FAKE_BACKEND: '1',
-      PICREATION_PLUGIN_CATALOG: catalogIn(home),
-      ...env,
-    },
-  })
+  return {
+    ...base,
+    PICREATION_HOME: home,
+    PICREATION_MOCK_STEP_MS: '0',
+    PICREATION_FAKE_BACKEND: '1',
+    PICREATION_PLUGIN_CATALOG: catalogIn(home),
+  }
+}
+
+/**
+ * Starts the built app with its own home and the fake backend, which finishes runs at once unless `env` says otherwise.
+ * It records no trace, so scripts outside a test can use it too; tests use `launch`.
+ */
+export async function start(home = newHome(), env: Record<string, string> = {}) {
+  return electron.launch({ args: [appDir], env: { ...(await appEnv(home)), ...env } })
+}
+
+/**
+ * Starts the app on `home` while another runs there, and resolves with what it exits with. Not through Playwright, which
+ * takes an app that ends at once for one that failed to launch; on Linux without the sandbox, as Playwright does.
+ */
+export async function startAgain(home: string): Promise<number | null> {
+  const binary = createRequire(import.meta.url)('electron') as string
+  const args = [...(process.platform === 'linux' ? ['--no-sandbox'] : []), appDir]
+  const again = spawn(binary, args, { env: await appEnv(home), stdio: 'inherit', detached: process.platform !== 'win32' })
+  track(again, () => 'an app started again')
+  const [code] = (await once(again, 'exit')) as [number | null]
+  return code
 }
 
 /** `start`, recording a trace that the test keeps if it fails. */
@@ -184,10 +199,46 @@ export async function launchAtStart(home = newHome(), env: Record<string, string
   return app
 }
 
-/** Enter through the project list just as a returning owner does. */
+/** What an empty canvas starts with (Starters.tsx). */
+export const startOf = (page: Page) => page.getByRole('region', { name: '开始', exact: true })
+
+/**
+ * Gives the canvas the keys on a project just opened empty, whose field for the first picture's words takes them as it
+ * comes, once the engines and platforms have started.
+ */
+export async function canvasKeys(page: Page): Promise<void> {
+  const field = startOf(page).getByRole('textbox', { name: '提示词', exact: true })
+  await field.waitFor()
+  await expect(field).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(field).not.toBeFocused()
+}
+
+/**
+ * Goes from the project page into the open project as a returning owner does: by its card, or, not listed while it is
+ * empty and never named, by 新建项目. The canvas has the keys then, as most tests press its own.
+ */
 export async function openCurrentProject(page: Page): Promise<void> {
-  await page.getByRole('main', { name: '项目', exact: true }).locator('button[aria-current="true"]').click()
+  const home = page.getByRole('main', { name: '项目', exact: true })
+  await home.locator('.home-grid').waitFor()
+  const name = await page.evaluate(async () => {
+    const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
+    return ((await res.json()) as { project: { name: string } }).project.name
+  })
+  const card = home.getByRole('button', { name: `打开「${name}」`, exact: true })
+  await ((await card.count()) > 0 ? card : home.getByRole('button', { name: '新建项目', exact: true })).click()
   await page.locator('.canvas').waitFor()
+  await startOf(page).or(page.locator('[data-node], .frame')).first().waitFor()
+  if (await startOf(page).count()) await canvasKeys(page)
+}
+
+/**
+ * Opens the sample board from the project page, which offers it while it has nothing to list. An empty canvas offers it
+ * too, but only where nothing can make a picture.
+ */
+export async function openSample(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '项目', exact: true }).click()
+  await page.getByRole('main', { name: '项目', exact: true }).getByRole('button', { name: '打开示例', exact: true }).click()
 }
 
 /** Most tests start on the current canvas. Project-list tests exercise startup directly. */
@@ -234,7 +285,7 @@ export function personToken(home: string, role: 'editor' | 'viewer'): string {
 /**
  * Double-clicks empty canvas at a share of the window, which opens a new picture's card there. A picture still selected
  * has its inspector resting over the right of a small window, so it is let go of first: the click lands on canvas. On
- * an empty canvas a share that falls on a starter is taken just clear of it (`clearOfStarters`).
+ * an empty canvas a share that falls on what it starts with is taken just clear of that (`clearOfStart`).
  */
 export async function draftAt(window: Page, at: [number, number]) {
   await window.locator('.canvas').waitFor()
@@ -243,34 +294,37 @@ export async function draftAt(window: Page, at: [number, number]) {
     await expect(window.locator('.inspector')).toHaveCount(0)
   }
   const size = await window.evaluate(() => [innerWidth, innerHeight])
-  const point = await clearOfStarters(window, { x: (size[0] ?? 0) * at[0], y: (size[1] ?? 0) * at[1] })
+  const point = await clearOfStart(window, { x: (size[0] ?? 0) * at[0], y: (size[1] ?? 0) * at[1] })
   await window.mouse.dblclick(point.x, point.y)
 }
 
-/** How far from a starter's button a press still counts as on it, in px: what rounding the boxes can move them by. */
+/** How far from a part of the start panel a press still counts as on it, in px: what rounding the boxes can move them by. */
 const NEAR = 2
 
 /**
- * `point`, or, where it falls on a button of the empty canvas's starters, which would take the press, the nearest point
- * straight above or below it that no button takes: their heading and the room between them let presses through to the
- * canvas. It moves no further than it must, as what the picture made there meets later depends on where it is. Where
- * the starters lie depends on their names and the font, so they are measured, once they have risen into place.
+ * `point`, or, where it falls on a part of the empty canvas's start panel that would take the press, the first picture's
+ * field with what is under it or one of the pictures below, the nearest point straight above or below that is clear: the
+ * heading and the room between the parts let presses through to the canvas. It moves no further than it must, as what the
+ * picture made there meets later depends on where it is. Where the parts lie depends on the window, so they are measured,
+ * once they have risen into place; what a small window's panel cuts off takes no press.
  */
-async function clearOfStarters(window: Page, point: { x: number; y: number }): Promise<{ x: number; y: number }> {
-  const buttons = await window.locator('.starters').evaluateAll(async (starters) => {
-    await Promise.all(starters.flatMap((s) => s.getAnimations()).map((a) => a.finished))
-    return starters.flatMap((s) =>
-      [...s.querySelectorAll('button')].map((b) => {
-        const r = b.getBoundingClientRect()
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
-      }),
-    )
+async function clearOfStart(window: Page, point: { x: number; y: number }): Promise<{ x: number; y: number }> {
+  const parts = await window.locator('.starters').evaluateAll(async (panels) => {
+    await Promise.all(panels.flatMap((s) => s.getAnimations()).map((a) => a.finished))
+    return panels.flatMap((s) => {
+      const shown = s.getBoundingClientRect()
+      return [...s.querySelectorAll('.start-ask, .start-picture')].flatMap((part) => {
+        const r = part.getBoundingClientRect()
+        const [top, bottom] = [Math.max(r.top, shown.top), Math.min(r.bottom, shown.bottom)]
+        return top < bottom ? [{ left: r.left, right: r.right, top, bottom }] : []
+      })
+    })
   })
   const taken = (y: number) =>
-    buttons.some((b) => point.x > b.left - NEAR && point.x < b.right + NEAR && y > b.top - NEAR && y < b.bottom + NEAR)
+    parts.some((b) => point.x > b.left - NEAR && point.x < b.right + NEAR && y > b.top - NEAR && y < b.bottom + NEAR)
   if (!taken(point.y)) return point
-  // The topmost button's top is always clear above, so there is a height to take.
-  const clear = buttons.flatMap((b) => [b.top - NEAR - 1, b.bottom + NEAR + 1]).filter((y) => !taken(y))
+  // The topmost part's top is always clear above, so there is a height to take.
+  const clear = parts.flatMap((b) => [b.top - NEAR - 1, b.bottom + NEAR + 1]).filter((y) => !taken(y))
   const y = clear.reduce((best, y) => (Math.abs(y - point.y) < Math.abs(best - point.y) ? y : best))
   return { x: point.x, y }
 }

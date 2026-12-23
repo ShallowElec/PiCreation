@@ -1,5 +1,6 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, storedTextMode, type Role } from '@picreation/kernel/shared/image'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { readText, TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
@@ -110,7 +111,6 @@ export function useAdding(a: Adding) {
 
   /** Opens the add panel at `at` on screen, or by `by`, adding at `world`, or where `at` is when not given. */
   const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at), by?: Rect) => setOpened({ kind: 'add', at, world, from, by })
-  const story = (at: Point, world = toWorld(view.camera, at)) => store.set({ workspace: 'script', storyAt: world })
 
   /** A right-click let go at `at` on screen, on `target`. */
   const context = (at: Point, target: Element) => {
@@ -155,18 +155,16 @@ export function useAdding(a: Adding) {
     const placed = (id: string | null, at: Point, size: { w: number; h: number }) =>
       id && !seenIn({ x: at.x - size.w / 2, y: at.y - size.h / 2, ...size }, inView()) ? act.bringIntoSight(store, [id]) : undefined
     if (action.do === 'picture') {
+      // The panel 图生视频 opens sets its picture in motion whichever input is picked; a wire let go says no such thing.
+      const moves = from.from === 'output' && from.category === 'video' ? from.node : undefined
+      const { doc, backend } = store.state
+      const shot = moves === undefined ? undefined : readImage(doc.nodes[moves])?.shotId
       const recipe = action.model
-        ? fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, store.state.backend)
+        ? shotRecipe(doc, shot, fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, backend), backend)
         : undefined
       // Rows reached from an output name their exact input. Never turn a chosen image role into a video's first frame.
       const inputs = from.from === 'output' && action.role ? [{ from: from.node, role: action.role }] : []
-      const of =
-        from.from === 'input'
-          ? { feeds: { node: from.node, role: from.role } }
-          : // The panel 图生视频 opens sets its picture in motion whichever input is picked; a wire let go says no such thing.
-            from.from === 'output' && from.category === 'video'
-            ? { moves: from.node }
-            : undefined
+      const of = from.from === 'input' ? { feeds: { node: from.node, role: from.role } } : moves === undefined ? undefined : { moves }
       startDraft(world, inputs, recipe, of)
     } else if (action.do === 'frame') {
       // As big as a picture, with room round it, for pictures to be put in: clear of the cards, which it would take in.
@@ -297,5 +295,5 @@ export function useAdding(a: Adding) {
     ]
   }
 
-  return { opened, add, story, context, pick, close, cardEntries, wireEntries, pasteBlocked }
+  return { opened, add, context, pick, close, cardEntries, wireEntries, pasteBlocked }
 }

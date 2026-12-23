@@ -1819,8 +1819,8 @@ export function Offered({ store }: { store: Store }) {
   const remote = on ? (machines?.machines ?? []) : []
   const models = useStore(store, (s) => s.backend.models)
   const offers = backends.map((b) => ({ b, items: offeredItems(b, models) })).filter(({ items }) => items.length > 0)
-  // 推荐 goes only to the model of the start recommended on the backend's machine, as the first-run map offers it; what
-  // a plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
+  // 推荐 goes only to the model of the start recommended on the backend's machine, as the empty canvas offers it; what a
+  // plugin recommends besides, such as the text encoder its model downloads with, is not a way to start.
   const startOf = (b: (typeof backends)[number]) => {
     const start = localStart(backends, envs, b.machine)
     return start?.backend.id === b.id ? start.model?.id : undefined

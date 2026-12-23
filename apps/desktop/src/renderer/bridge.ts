@@ -31,18 +31,29 @@ export const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(1
 /** This tab, as the kernel tells its pages apart. */
 export const client = randomId()
 
+/**
+ * How long, in ms, a call without an answer waits before it fails. The browser cuts off the calls of a page that goes,
+ * mostly before it says `pagehide`, while the kernel goes on with them: that is no refusal, and the page is gone by then.
+ */
+const GOING_MS = 1_000
+
 const call =
   (name: string) =>
   async (...args: unknown[]): Promise<unknown> => {
     // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
     while (args.length && args.at(-1) === undefined) args.pop()
-    return answer(
-      await fetch(`rpc/${name}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client },
-        body: JSON.stringify(args),
-      }),
-    )
+    try {
+      return await answer(
+        await fetch(`rpc/${name}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client },
+          body: JSON.stringify(args),
+        }),
+      )
+    } catch (error) {
+      if (!(error instanceof KernelError)) await new Promise((resolve) => setTimeout(resolve, GOING_MS))
+      throw error
+    }
   }
 
 const listeners = new Map<Channel, Set<(payload: never) => void>>()

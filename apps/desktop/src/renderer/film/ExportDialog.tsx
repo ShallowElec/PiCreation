@@ -12,7 +12,7 @@ import {
   type FilmJob,
   type FilmPreflight,
 } from '@picreation/kernel/shared/filmExport'
-import { audible, pictureLength, type Cut } from '@picreation/kernel/shared/timeline'
+import { audible, captionLines, pictureLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -46,7 +46,7 @@ const captionOptions: readonly { value: CaptionExport; label: string }[] = [
   { value: 'burn', label: '烧录字幕' },
 ]
 
-const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写', detach: '正在分离原声' }
+const underWay: Record<FilmJob['kind'], string> = { export: '正在导出', transcribe: '正在转写' }
 /** What a job under way is at. */
 const stateOf = ({ state, kind }: FilmJob) => (state === 'queued' ? '排队中' : underWay[kind])
 /** What an export in the queue waits for. */
@@ -137,8 +137,8 @@ function Preflight({
   failure: string | undefined
   onSelectIssue(id: string | undefined): void
 }) {
-  const clips = cut.clips.filter((clip) => !clip.excluded)
-  const sounds = cut.sounds.filter((sound) => audible(cut, sound.track))
+  const played = playedCut(cut)
+  const { clips, sounds } = played
   const frames = preflight?.durationFrames ?? pictureLength(cut)
   const warnings = preflight?.warnings ?? []
   const errors = preflight?.errors ?? []
@@ -156,8 +156,8 @@ function Preflight({
       </div>
       <PreviewStrip cut={cut} />
       <p className="film-export-preflight-meta">
-        {duration(frames, cut.fps)} · {clips.length} 个画面 · {sounds.length} 段音频 ·{' '}
-        {captionSummary(output.captions, cut.captions.length)}
+        {duration(frames, cut.fps)} · {clips.length} 个画面 · {sounds.filter((sound) => audible(cut, sound.track)).length} 段音频 ·{' '}
+        {captionSummary(output.captions, captionLines(played).length)}
       </p>
       {failure && (
         <p className="film-export-errors" role="alert">

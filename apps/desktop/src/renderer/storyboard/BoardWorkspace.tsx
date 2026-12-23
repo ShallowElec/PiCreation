@@ -5,14 +5,19 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
+import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
+import { shotsWithCards, shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
 import * as icon from '../icons'
+import type { Store } from '../store'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
-import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
+import { ImportSummary } from './ImportSummary'
+import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
 import { canMergeShots } from './shotEditing'
+import { ShotState } from './ShotState'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
 export type BoardFilter = 'all' | 'missing' | 'linked'
@@ -21,24 +26,8 @@ const LAYOUT_LABEL: Record<BoardLayout, string> = { read: '列表', grid: '网�
 const SHOT_SIZES = ['大远景', '远景', '全景', '中远景', '中景', '中近景', '近景', '特写', '大特写']
 const CAM_MOVES = ['固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍', '手持']
 
-const parseSeconds = (value: string): number | null => {
-  const num = parseFloat(value.replace(/[^\d.]/g, ''))
-  return Number.isFinite(num) && num > 0 ? num : null
-}
-
-const formatDuration = (value: string): string => {
-  const trimmed = value.trim()
-  if (!trimmed) return ''
-  return /^\d+(?:\.\d+)?$/.test(trimmed) ? `${trimmed}s` : trimmed
-}
-
-const nudgeDuration = (current: string, delta: number): string => {
-  const base = parseSeconds(current) ?? 3
-  const next = Math.max(0.5, Number((base + delta).toFixed(1)))
-  return `${next}s`
-}
-
 export function BoardWorkspace({
+  store,
   doc,
   plan,
   film,
@@ -52,10 +41,12 @@ export function BoardWorkspace({
   hideNotes,
   filter,
   detailShotId,
+  firstShotId,
   rulerOpen,
   importOpen,
   importedText,
   linked,
+  lengthOf,
   onChangeLayout,
   onToggleHideStills,
   onToggleHideNotes,
@@ -67,17 +58,20 @@ export function BoardWorkspace({
   onImportTable,
   onAddShot,
   onUpdateShot,
+  onSetLength,
   onMoveShot,
   onReorderShot,
   onSplitShot,
   onMergeShot,
   onRemoveShot,
+  onUse,
   onApply,
   onLocateCanvas,
   onLocateAllCanvas,
   onLocateScript,
   onBackToScript,
 }: {
+  store: Store
   doc: ProjectDocument
   plan: StoryDraft
   film: OpenFilm
@@ -91,10 +85,13 @@ export function BoardWorkspace({
   hideNotes: boolean
   filter: BoardFilter
   detailShotId: string | null
+  /** The empty shot the board was begun with: its words take the keys as it comes. */
+  firstShotId?: string | undefined
   rulerOpen: boolean
   importOpen: boolean
   importedText: string
   linked(shotId: string): string | undefined
+  lengthOf(shot: StoryShot): ShotLength
   onChangeLayout(layout: BoardLayout): void
   onToggleHideStills(): void
   onToggleHideNotes(): void
@@ -106,11 +103,14 @@ export function BoardWorkspace({
   onImportTable(): void
   onAddShot(afterIndex?: number): void
   onUpdateShot(id: string, patch: Partial<StoryShot>): void
+  /** `text` as typed; none has the shot be as long as its words again. */
+  onSetLength(id: string, text: string): void
   onMoveShot(index: number, direction: -1 | 1): void
   onReorderShot(from: number, to: number): void
   onSplitShot(id: string, at: number): void
   onMergeShot(id: string): void
   onRemoveShot(shot: StoryShot, index: number): void
+  onUse(shotId: string, version: Version): void
   onApply(): void
   onLocateCanvas(nodeId: string): void
   onLocateAllCanvas(): void
@@ -120,6 +120,7 @@ export function BoardWorkspace({
   const importId = useId()
   const sizesId = useId()
   const movesId = useId()
+  const unreadId = useId()
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
   const [menuShotId, setMenuShotId] = useState<string | null>(null)
   const [caretByShot, setCaretByShot] = useState<Record<string, number>>({})
@@ -130,11 +131,11 @@ export function BoardWorkspace({
 
   const editable = mayEdit && !applying && !leaving
   const canReorder = editable && filter === 'all'
+  const withCards = shotsWithCards(doc.nodes)
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
   const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
-  const knownSeconds = plan.shots.reduce((sum, shot) => sum + (parseSeconds(shot.duration) ?? 0), 0)
-  const unknownSeconds = plan.shots.filter((shot) => parseSeconds(shot.duration) === null).length
+  const total = lengthText(plan.shots.reduce((sum, shot) => sum + lengthOf(shot).seconds, 0))
 
   const filtered = plan.shots.filter((shot) => {
     if (filter === 'missing') return shotRefStatus(shot, validChoiceIds, film).needsAttention
@@ -159,12 +160,12 @@ export function BoardWorkspace({
           type="button"
           className={`still-box${media.kind === 'ref' ? ' ref' : ''}${media.url ? '' : refStatus.needsAttention ? ' missing' : ''}`}
           aria-label={linkedId ? `定位镜头 ${num} 到画布` : `查看镜头 ${num} 详情`}
-          onClick={() => (linkedId ? onLocateCanvas(linkedId) : onSelectDetail(shot.id))}
+          onClick={() => (linkedId ? onLocateCanvas(media.nodeId ?? linkedId) : onSelectDetail(shot.id))}
         >
           {media.url ? (
             <ShotThumbImage key={media.url} src={media.url} alt={`镜头 ${num}`} fallback="暂无画面" />
           ) : media.kind === 'linked-pending' ? (
-            <span className="story-thumb-empty">画布待生成</span>
+            <ShotState store={store} shot={shot.id} className="story-thumb-empty" rest="暂无画面" />
           ) : refStatus.needsAttention ? (
             <span className="story-thumb-empty warn">
               <icon.Alert />
@@ -174,7 +175,7 @@ export function BoardWorkspace({
             <span className="story-thumb-empty">暂无画面</span>
           )}
           {media.kind === 'ref' && <span className="still-top-tag">参考图</span>}
-          {linkedId && <span className="still-corner-tag">{media.kind === 'linked' ? '已上画布' : '画布待生成'}</span>}
+          {media.url && <ShotState store={store} shot={shot.id} className="still-corner-tag" />}
         </button>
       </div>
     )
@@ -228,9 +229,7 @@ export function BoardWorkspace({
     const num = shotDisplayNumber(shot, index)
     const caret = caretByShot[shot.id] ?? -1
     const next = plan.shots[index + 1]
-    const merge = next
-      ? canMergeShots(shot, next, Boolean(linked(shot.id)), Boolean(linked(next.id)))
-      : { ok: false as const, reason: '没有下一镜可合并' }
+    const merge = next ? canMergeShots(shot, next, withCards) : { ok: false as const, reason: '没有下一镜可合并' }
     return (
       <div className="shot-menu-wrap">
         <button
@@ -329,9 +328,7 @@ export function BoardWorkspace({
     if (!mayEdit) return null
     const at = caretByShot[shot.id] ?? -1
     const next = plan.shots[index + 1]
-    const merge = next
-      ? canMergeShots(shot, next, Boolean(linked(shot.id)), Boolean(linked(next.id)))
-      : { ok: false as const, reason: '没有下一镜可合并' }
+    const merge = next ? canMergeShots(shot, next, withCards) : { ok: false as const, reason: '没有下一镜可合并' }
     return (
       <div className="shot-edit-actions" aria-label={`镜头 ${shotDisplayNumber(shot, index)} 编辑操作`}>
         <button
@@ -439,6 +436,7 @@ export function BoardWorkspace({
             <textarea
               className="shot-text-input"
               aria-label="画面"
+              autoFocus={shot.id === firstShotId && !shot.action}
               rows={2}
               readOnly={!editable}
               value={shot.action}
@@ -457,7 +455,7 @@ export function BoardWorkspace({
             {renderShotNotes(shot)}
           </div>
           <div className="board-row-end">
-            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <span className="sec-quiet mono">{lengthText(lengthOf(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -485,7 +483,7 @@ export function BoardWorkspace({
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
-            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <span className="sec-quiet mono">{lengthText(lengthOf(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -534,7 +532,7 @@ export function BoardWorkspace({
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
-            {shot.duration.trim() && <span className="sec-quiet mono">{formatDuration(shot.duration)}</span>}
+            <span className="sec-quiet mono">{lengthText(lengthOf(shot).seconds)}</span>
             <button
               type="button"
               className={selected ? 'story-btn xs quiet active' : 'story-btn xs quiet'}
@@ -605,7 +603,8 @@ export function BoardWorkspace({
     if (!detailShot) return null
     const num = shotDisplayNumber(detailShot, detailIndex)
     const linkedId = linked(detailShot.id)
-    const linkedMedia = linkedId ? resolveShotMedia(doc, detailShot, linkedId) : null
+    const versions = shotVersions(doc, detailShot.id)
+    const length = lengthOf(detailShot)
     const selectedRefs = new Set(detailShot.imageIds)
     const refStatus = shotRefStatus(detailShot, validChoiceIds, film)
 
@@ -644,11 +643,14 @@ export function BoardWorkspace({
               <span>时长</span>
               <input
                 aria-label="时长"
-                placeholder="选填"
+                aria-invalid={length.unread || undefined}
+                aria-describedby={length.unread ? unreadId : undefined}
+                placeholder={lengthText(length.seconds)}
                 readOnly={!mayEdit}
-                value={detailShot.duration}
-                onChange={(event) => onUpdateShot(detailShot.id, { duration: event.target.value })}
+                value={length.held || length.unread ? detailShot.duration : ''}
+                onChange={(event) => onSetLength(detailShot.id, event.target.value)}
               />
+              {length.unread && <span id={unreadId}>{`无法识别，按 ${lengthText(length.seconds)} 计算`}</span>}
             </label>
             <label className="detail-field">
               <span>景别</span>
@@ -792,21 +794,41 @@ export function BoardWorkspace({
             )}
           </section>
 
-          {linkedId && linkedMedia && (
-            <section className="detail-section" aria-label="画布关联">
+          {linkedId && (
+            <section className="detail-section" aria-label="版本">
               <div className="detail-sec-head">
-                <span>画布图卡</span>
-                <button type="button" className="story-btn xs quiet" onClick={() => onLocateCanvas(linkedId)}>
+                <span>版本</span>
+                <button
+                  type="button"
+                  className="story-btn xs quiet"
+                  onClick={() => onLocateCanvas(versions.find((version) => version.inUse)?.card ?? linkedId)}
+                >
                   定位到画布
                 </button>
               </div>
-              <div className="detail-linked-card">
-                {linkedMedia.kind === 'linked' && linkedMedia.url ? (
-                  <ShotThumbImage key={linkedMedia.url} src={linkedMedia.url} alt={linkedMedia.name ?? `镜头 ${num}`} fallback="暂无画面" />
-                ) : (
-                  <span className="story-thumb-empty">画布待生成</span>
-                )}
-              </div>
+              {versions.length > 0 ? (
+                <div className="detail-versions">
+                  {versions.map((version, i) => {
+                    const still = stillUrl(version.source)
+                    return (
+                      <button
+                        key={version.card + version.result.asset}
+                        type="button"
+                        aria-label={`版本 ${i + 1}`}
+                        aria-pressed={version.inUse}
+                        disabled={!editable}
+                        onClick={() => onUse(detailShot.id, version)}
+                      >
+                        {still ? <ShotThumbImage src={still} alt="" fallback="暂无画面" /> : <icon.Film />}
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="detail-linked-card">
+                  <ShotState store={store} shot={detailShot.id} className="story-thumb-empty" rest="暂无画面" />
+                </div>
+              )}
             </section>
           )}
 
@@ -844,11 +866,7 @@ export function BoardWorkspace({
               <h1>{plan.title.trim() ? `${plan.title.trim()} · 分镜` : '分镜'}</h1>
               <div className="board-summary">
                 <Chip>{plan.shots.length} 镜</Chip>
-                {knownSeconds > 0 && (
-                  <Chip>
-                    {knownSeconds.toFixed(knownSeconds % 1 ? 1 : 0)}s{unknownSeconds > 0 ? '+' : ''}
-                  </Chip>
-                )}
+                {plan.shots.length > 0 && <Chip>{total}</Chip>}
                 {missingCount > 0 && (
                   <button
                     type="button"
@@ -1003,6 +1021,7 @@ export function BoardWorkspace({
                 onChange={(event) => onChangeImported(event.target.value)}
               />
               <div className="story-import-actions">
+                <ImportSummary text={importedText} />
                 <button type="button" className="story-btn sm" onClick={onToggleImport}>
                   取消
                 </button>
@@ -1074,9 +1093,7 @@ export function BoardWorkspace({
                   <div className="story-inline-row">
                     <icon.Clock />
                     <strong>镜头时长</strong>
-                    <span className="mono">
-                      {knownSeconds > 0 ? `${knownSeconds.toFixed(knownSeconds % 1 ? 1 : 0)}s${unknownSeconds > 0 ? '+' : ''}` : '时长待定'}
-                    </span>
+                    <span className="mono">{total}</span>
                   </div>
                   <button type="button" className="story-btn xs quiet" aria-expanded={rulerOpen} onClick={onToggleRuler}>
                     {rulerOpen ? '收起' : '展开'}
@@ -1086,16 +1103,17 @@ export function BoardWorkspace({
                   <div className="ruler-dock-body">
                     <div className="ruler-bar-track">
                       {plan.shots.map((shot, index) => {
-                        const sec = parseSeconds(shot.duration) ?? 3
+                        const { seconds } = lengthOf(shot)
+                        const nudge = (by: number) => onSetLength(shot.id, lengthText(Math.max(0.5, seconds + by)))
                         return (
                           <div
                             key={shot.id}
                             className={`ruler-seg${shotRefStatus(shot, validChoiceIds, film).needsAttention ? ' missing' : ''}`}
-                            style={{ flex: sec }}
+                            style={{ flex: seconds }}
                           >
                             <div className="ruler-seg-top">
                               <span className="mono story-num">{shotDisplayNumber(shot, index)}</span>
-                              <span className="mono">{shot.duration.trim() ? formatDuration(shot.duration) : '~3s'}</span>
+                              <span className="mono">{lengthText(seconds)}</span>
                             </div>
                             {mayEdit && (
                               <div className="ruler-seg-ctrl">
@@ -1103,7 +1121,7 @@ export function BoardWorkspace({
                                   type="button"
                                   className="story-btn xs"
                                   aria-label={`减少镜头 ${shotDisplayNumber(shot, index)} 时长`}
-                                  onClick={() => onUpdateShot(shot.id, { duration: nudgeDuration(shot.duration, -0.5) })}
+                                  onClick={() => nudge(-0.5)}
                                 >
                                   −0.5
                                 </button>
@@ -1111,7 +1129,7 @@ export function BoardWorkspace({
                                   type="button"
                                   className="story-btn xs"
                                   aria-label={`增加镜头 ${shotDisplayNumber(shot, index)} 时长`}
-                                  onClick={() => onUpdateShot(shot.id, { duration: nudgeDuration(shot.duration, 0.5) })}
+                                  onClick={() => nudge(0.5)}
                                 >
                                   +0.5
                                 </button>

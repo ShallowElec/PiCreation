@@ -223,7 +223,7 @@ export interface BackendCatalog {
   engine?: { name: string; version: string; page?: string }
 }
 
-/** One run to make. Paths are absolute; input files are only read. */
+/** One run to make. Paths are absolute; input files are only read, and pictures among them stand upright. */
 export interface GenerateRequest {
   /** What to make. */
   kind: MediaKind

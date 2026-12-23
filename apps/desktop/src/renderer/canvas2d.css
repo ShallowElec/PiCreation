@@ -186,17 +186,11 @@ body,
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.88);
 }
 
-.stage.contrast-backdrop .starters :is(h2, .starter-hint, .starters-empty) {
+.stage.contrast-backdrop .starters :is(h2, .starters-empty) {
   color: #fff;
   text-shadow:
     0 1px 1px rgb(0 0 0 / 0.94),
     0 0 6px rgb(0 0 0 / 0.82);
-}
-
-.stage.contrast-backdrop .starter-sample {
-  background: rgb(0 0 0 / 0.56);
-  color: #fff;
-  box-shadow: 0 1px 5px rgb(0 0 0 / 0.48);
 }
 
 .card2d-tag {
@@ -619,6 +613,23 @@ body,
 
 .prompt-field.one-line:focus-within .prompt-rest {
   display: none;
+}
+
+/* The way back to the words of the card's shot stands at the end of its line, clear of the prompt. */
+.prompt-field.one-line .prompt-restore {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  padding: 0;
+}
+
+.node.card2d .card2d-line .prompt-field.one-line:has(.prompt-restore) {
+  padding-right: 32px;
+}
+
+.prompt-field.one-line:has(.prompt-restore) .prompt-rest {
+  right: 32px;
 }
 
 /* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
@@ -1215,6 +1226,7 @@ body,
 
 .prompt-full-toggle,
 .prompt-copy,
+.prompt-restore,
 .prompt-summary .chip {
   display: inline-flex;
   align-items: center;
@@ -1242,7 +1254,8 @@ body,
   color: var(--sr-type-text);
 }
 
-.prompt-summary svg {
+.prompt-summary svg,
+.prompt-restore svg {
   width: 14px;
   height: 14px;
 }
@@ -1251,7 +1264,8 @@ body,
   transform: rotate(-90deg);
 }
 
-.prompt-summary button:hover {
+.prompt-summary button:hover,
+.prompt-restore:hover {
   background: var(--sr-chip);
   color: var(--sr-t1);
 }
@@ -2727,26 +2741,53 @@ body,
 }
 
 /*
- * The empty canvas's starters (canvas/Starters.tsx), in the middle of the window. They rise into place as they come; the
- * gaps between them let presses through to the canvas, so a double-click there still makes a picture.
+ * The room for what an empty canvas starts with: clear of the tool rail on both sides, so that is centred, and of what
+ * stands along the window's top and foot. The space above the panel, not the panel's own height, says where its head is:
+ * about the middle of the window for what it shows at first. So the panel grows downwards with its head in place, and
+ * what would reach below the room takes from that space, which it gives back.
  */
-.starters {
+.start-room {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  translate: -50% -50%;
+  inset: 58px 72px 72px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  width: min(768px, calc(100% - 144px));
   pointer-events: none;
+}
+
+.start-room::before {
+  content: '';
+  flex: 0 1 calc(46% - 191px);
+}
+
+/* One line that the canvas is empty has nothing below it to leave room for. */
+.start-room:has(.starters-empty)::before {
+  flex-basis: 46%;
+}
+
+/*
+ * What an empty canvas starts with (canvas/Starters.tsx). It scrolls where the window has no room for all of it
+ * (useWheel.ts); a press in its gaps still reaches the canvas it is drawn in, so a double-click there makes a picture.
+ * Its padding keeps the edges' focus rings from being cut off.
+ */
+.starters {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(728px, 100%);
+  max-height: 100%;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
   animation: starters-in var(--sr-gentle) var(--sr-drift) backwards;
 }
 
 @keyframes starters-in {
   from {
-    translate: -50% calc(-50% + 48px);
+    translate: 0 48px;
   }
 }
 
@@ -2754,151 +2795,549 @@ body,
   animation: none;
 }
 
-.starters button {
-  pointer-events: auto;
+/* The share card and the add panel come up where this stands: it steps aside while one shows, and is as it was after. */
+body:has(.deliver-card, .add-panel) .starters {
+  visibility: hidden;
 }
 
 .starters-empty {
   margin: 0;
   font-size: 14px;
+  text-align: center;
   color: var(--sr-t3);
 }
 
 .starters h2 {
-  margin: 0 0 4px;
-  font-size: 22px;
-  line-height: 28px;
+  margin: 0 0 6px;
+  font-size: 23px;
+  line-height: 32px;
+  font-weight: 650;
+  text-align: center;
+  color: var(--sr-t1);
+}
+
+.start-ask {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 16px 14px;
+  border-radius: 16px;
+  background: var(--sr-s1);
+}
+
+.start-words {
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  min-height: 58px;
+  max-height: 156px;
+  margin: 0 0 6px;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--sr-t1);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 26px;
+  resize: none;
+}
+
+.start-words::placeholder,
+p.start-words {
+  color: var(--sr-t3);
+}
+
+/* A new picture's own controls, with room for all of them: each as wide as what it says, and 生成 at the end. */
+.start-row .card2d-shared,
+.start-row .card2d-shared > .chip-wrap {
+  flex: 0 1 auto;
+}
+
+.start-row > .card2d-estimate {
+  margin-inline: auto 6px;
+}
+
+.start-row > .card2d-estimate + .card2d-go {
+  margin-left: 0;
+}
+
+/* Without words 生成 has nothing to make: the whole of it is dimmed, not its word alone. */
+.card2d-go:has(> .card2d-run:disabled) {
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+}
+
+/* The ways to start, side by side, in the panel or in a run button's menu (firstRun/start.tsx). */
+.start-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 10px;
+}
+
+.start-ask > .start-ways {
+  margin-top: 6px;
+}
+
+.start-way {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 11px;
+  padding: 13px 14px;
+  border-radius: 11px;
+  background: var(--sr-s2);
+}
+
+.start-way > svg {
+  grid-row: 1 / span 2;
+  width: 20px;
+  height: 20px;
+  color: var(--sr-t2);
+}
+
+.start-way h3 {
+  justify-self: start;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sr-t1);
+}
+
+.start-line {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--sr-t3);
+}
+
+.start-line .bad {
+  color: var(--sr-err);
+}
+
+.start-way > .btn {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+
+.start-way > .btn:not(.primary) {
+  background: var(--sr-s4);
+}
+
+.start-way > .btn:not(.primary):hover:not(:disabled) {
+  background: var(--sr-s5);
+}
+
+/* The rest of what this computer is offered, a step back: one line under the ways. */
+.start-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 12px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--sr-t3);
+}
+
+.start-under > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.start-under a:has(> .ui-chip) {
+  text-decoration: none;
+}
+
+.start-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-model {
+  font-weight: 500;
+  color: var(--sr-t2);
+}
+
+.start-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* What else makes pictures here, under the other models: far enough apart that each reads as a way of its own. */
+.start-under.start-else {
+  column-gap: 20px;
+}
+
+/* The platforms, or the other models, in the ways' place, under the way back to them. */
+.start-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 0 0 6px -7px;
+  padding: 0 10px 0 4px;
+  border-radius: 7px;
+  color: var(--sr-t1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.start-back:hover {
+  background: var(--sr-s2);
+}
+
+.start-back svg {
+  width: 16px;
+  height: 16px;
+}
+
+.start-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-item {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 50px;
+  padding: 0 10px 0 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--sr-t3);
+}
+
+.start-item.used,
+.start-item[role='radio']:hover:not(:disabled),
+.start-item[aria-checked='true'] {
+  background: var(--sr-s2);
+}
+
+.start-item[aria-checked='true'] {
+  box-shadow: inset 0 0 0 1px var(--sr-s5);
+}
+
+.start-name {
+  flex: none;
+  min-width: 124px;
   font-weight: 600;
   color: var(--sr-t1);
 }
 
-.starter-cards {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 16px;
+.start-price {
+  flex: none;
+  min-width: 78px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
-/* Each starter as large as what it holds: its tile beside its name, and why it cannot be used under the name. */
-.starter {
+.start-price .ui-mono {
+  font-size: 13px;
+  color: var(--sr-t2);
+}
+
+.start-key {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.start-key input {
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px 10px 10px;
-  border: 1px solid var(--sr-field);
-  border-radius: 14px;
-  background: var(--sr-card);
-  color: var(--sr-t1);
-  font-size: 14px;
-  text-align: left;
-}
-
-.starter:hover:not([aria-disabled='true']) {
-  border-color: var(--sr-line-hi);
-}
-
-.starter[aria-disabled='true'] {
-  cursor: default;
-}
-
-.starter[aria-disabled='true'] :is(.add-tile, .starter-name) {
-  opacity: 0.45;
-}
-
-.starter .add-tile {
-  width: 32px;
+  flex: 1;
+  min-width: 0;
   height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sr-s1);
+  color: var(--sr-t1);
+  font: inherit;
 }
 
-.starter .add-tile svg {
-  width: 18px;
-  height: 18px;
+.start-key input::placeholder {
+  color: var(--sr-t3);
 }
 
-.starter-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.start-item .btn {
+  background: var(--sr-s3);
 }
 
-.starter small {
+.start-item .btn:hover:not(:disabled) {
+  background: var(--sr-s4);
+}
+
+.start-steps,
+.start-note {
+  margin: 6px 14px 10px;
   font-size: 12px;
-  color: var(--sr-t4);
+  line-height: 20px;
+  color: var(--sr-t3);
 }
 
-.starter-add,
-.starter-sample,
-.starter-story {
-  display: flex;
+.start-steps {
+  padding-left: 18px;
+}
+
+.start-more {
+  align-self: flex-start;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 36px;
+  gap: 6px;
+  height: 34px;
   padding: 0 14px;
   border-radius: 8px;
-  color: var(--sr-t2);
+  color: var(--sr-t3);
   font-size: 13px;
 }
 
-.starter-add {
-  background: var(--sr-chip);
-}
-
-.starter-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-  pointer-events: auto;
-}
-
-.starter-story {
-  border: 1px solid var(--sr-field);
-  background: color-mix(in srgb, var(--sr-card) 82%, var(--sr-accent));
-}
-
-.starter-add:hover,
-.starter-sample:hover:not(:disabled),
-.starter-story:hover {
-  background: var(--sr-field);
+.start-more:hover {
   color: var(--sr-t1);
 }
 
-.starter-add kbd {
-  font: inherit;
-  font-size: 11px;
-  color: var(--sr-t4);
+.start-more[aria-expanded='true'] > svg {
+  rotate: 180deg;
 }
 
-.starter-hint {
-  margin: 0;
-  font-size: 13px;
-  color: var(--sr-t4);
+/* In the app's palette, as everywhere else, not the browser's blue; each keeps to one line. */
+:is(.start-ask, .start-menu) .link {
+  color: var(--sr-star);
+  font-size: inherit;
+  white-space: nowrap;
 }
 
-/* On a phone or in a short window: smaller cards and gaps, so the starters keep to the middle. */
-@media (width < 640px), (height < 500px) {
-  .starters,
-  .starter-cards {
-    gap: 12px;
+:is(.start-ask, .start-menu) .link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+/* 确认清除 in the colour of what it undoes, and its 取消 as quiet as the row's other words. */
+:is(.start-ask, .start-menu) .link.bad {
+  color: var(--sr-err);
+}
+
+:is(.start-ask, .start-menu) .link.quiet-link {
+  color: var(--sr-t3);
+}
+
+:is(.start-ask, .start-menu) > .engine-offer {
+  margin: 12px 4px 0;
+}
+
+/* The other beginnings: each a picture of what it makes, its word over the foot of it. */
+.start-pictures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.start-picture {
+  position: relative;
+  height: 150px;
+  overflow: hidden;
+  border-radius: 13px;
+  background: var(--sr-s1);
+  color: var(--sr-t1);
+  text-align: left;
+  transition: background var(--sr-quick);
+}
+
+.start-picture:hover:not(:disabled) {
+  background: var(--sr-s2);
+}
+
+.start-picture::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 30%, oklch(from var(--sr-void) l c h / 0.86));
+}
+
+.start-word {
+  position: absolute;
+  z-index: 1;
+  left: 14px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.start-word svg {
+  width: 16px;
+  height: 16px;
+}
+
+.start-script {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 16px 18px;
+  font-size: 12px;
+  line-height: 19px;
+  color: var(--sr-t2);
+}
+
+.start-script b {
+  font-weight: 600;
+  color: var(--sr-t1);
+}
+
+.start-script i {
+  margin-right: 14px;
+  font-style: normal;
+  color: var(--sr-t3);
+}
+
+/* Two shots: a still each, over the first of its words. */
+.start-shots {
+  position: absolute;
+  inset: 14px 16px auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.start-shots i {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 5px;
+  background: url('./canvas/start/shot-1.webp') center / cover;
+  opacity: 0.9;
+}
+
+.start-shots i + i {
+  background-image: url('./canvas/start/shot-2.webp');
+}
+
+.start-shots i::before,
+.start-shots i::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: calc(100% + 5px);
+  width: 90%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--sr-s4);
+}
+
+.start-shots i::after {
+  top: calc(100% + 13px);
+  width: 60%;
+}
+
+/* Three pictures, the middle one over the others. */
+.start-files i {
+  position: absolute;
+  left: 20px;
+  top: 20px;
+  width: 104px;
+  height: 78px;
+  border-radius: 7px;
+  background: url('./canvas/start/file-1.webp') center / cover;
+  box-shadow:
+    0 0 0 2px var(--sr-s1),
+    0 6px 18px #0008;
+  opacity: 0.95;
+  rotate: -7deg;
+}
+
+.start-files i:nth-child(2) {
+  z-index: 1;
+  left: calc(50% - 52px);
+  top: 13px;
+  background-image: url('./canvas/start/file-2.webp');
+  rotate: none;
+}
+
+.start-files i:nth-child(3) {
+  left: auto;
+  right: 20px;
+  background-image: url('./canvas/start/file-3.webp');
+  rotate: 6deg;
+}
+
+/* 海边灯塔 of the sample board, as on the project page (home.css). */
+.start-picture.sample::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('./home/sample.webp') center / cover;
+  opacity: 0.62;
+  transition: opacity var(--sr-quick);
+}
+
+.start-picture.sample:hover:not(:disabled)::before {
+  opacity: 0.8;
+}
+
+:root[data-motion='off'] :is(.start-picture, .start-picture::before) {
+  transition: none;
+}
+
+/* On a phone or in a narrow window everything goes under each other, and the panel scrolls. */
+@media (width < 640px) {
+  .start-room {
+    inset-inline: 56px;
   }
 
-  .starters {
-    width: calc(100% - 112px);
+  .start-row,
+  .start-item {
+    flex-wrap: wrap;
   }
 
-  .starter {
-    gap: 8px;
-    padding: 8px 12px 8px 8px;
+  .start-way > .btn {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-content: center;
+    margin-top: 8px;
   }
 
-  .starter .add-tile {
-    width: 24px;
-    height: 24px;
+  .start-item {
+    gap: 8px 14px;
+    padding-block: 10px;
   }
 
-  .starter .add-tile svg {
-    width: 14px;
-    height: 14px;
+  .start-key {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .start-pictures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .start-picture {
+    height: 120px;
   }
 }
 

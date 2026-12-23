@@ -1,10 +1,9 @@
-import { basename } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { accountOf, OWNER, refusal } from '../auth'
 import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { projectCalls } from '../shared/calls/project'
-import type { Handlers } from '../shared/rpc'
-import { NEW_PROJECT } from '../workspace'
+import { KernelError, type Handlers } from '../shared/rpc'
 
 export function projectRoutes({
   version,
@@ -22,12 +21,20 @@ export function projectRoutes({
     async newProject(ctx) {
       // On a server the new project gets a page of its own, which the gateway makes.
       if (gateway) return gateway.ask('create', { account: accountOf(ctx.principal) })
-      const name = await workspace.freeName(NEW_PROJECT)
-      return openProject(workspace.dirOf(name), name, ctx)
-    },
-    async openProject(given, ctx) {
-      const dir = await jailed(ctx.principal, given, true)
+      const dir = await projects.make(accountOf(ctx.principal), version)
       return openProject(dir, basename(dir), ctx)
+    },
+    async openProject(given, missing, ctx) {
+      const dir = resolve(await jailed(ctx.principal, given, true))
+      if (missing === undefined) return openProject(dir, basename(dir), ctx)
+      const account = accountOf(ctx.principal)
+      if (gateway) {
+        // Its own kernel, which would be stopped, is this one, still to answer the page.
+        if (projects.isOpen(missing)) throw new KernelError('refused', '先打开其他项目')
+        return gateway.ask('open', { account, dir, missing: resolve(missing) })
+      }
+      const at = await projects.locate(resolve(missing), dir, account, version)
+      return openProject(at, basename(at), ctx)
     },
     async renameProject(name, given, ctx) {
       // The open project too, which on a server may be one only shared with the person: its owner names it.
@@ -47,7 +54,8 @@ export function projectRoutes({
       const s = current()
       s.project.name = name
       await s.project.save(s.bus.document)
-      await gateway?.ask('renamed', { name })
+      if (gateway) await gateway.ask('renamed', { name })
+      else await projects.named({ [s.project.dir]: name }, accountOf(ctx.principal))
     },
     async moveProjects(given, ctx) {
       const folder = await jailed(ctx.principal, given)

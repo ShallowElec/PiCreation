@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { launch, newHome, test, unfoldPlaces } from './app'
+import { launch, newHome, startAgain, test, unfoldPlaces } from './app'
 
 test('opens one window titled PiCreation whose enabled star field resizes its canvas', async () => {
   const app = await launch()
@@ -35,6 +35,37 @@ test('quitting stops the kernel cleanly, which removes the kernel.json it publis
   }
   // Only the kernel's own shutdown removes it; a kernel that dies reading the shell's message leaves it behind.
   expect(existsSync(published)).toBe(false)
+})
+
+test('starting the app again ends that start, and the app that runs brings its one window to the front', async () => {
+  const home = newHome()
+  const app = await launch(home)
+  try {
+    // Which window is in front is up to a window manager, which Xvfb has none of: what the app does is ask.
+    const focused = app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]!
+      return new Promise<boolean>((resolve) => (window.focus = () => resolve(true)))
+    })
+    expect(await startAgain(home)).toBe(0)
+    expect(await focused).toBe(true)
+    expect(app.windows()).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the app quits although its hidden page no longer answers', async () => {
+  const app = await launch()
+  await app.firstWindow()
+  // Only once the window is hidden: the trace is saved before that, for which the page has to answer.
+  await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows()
+    window!.once('hide', () => void window!.webContents.executeJavaScript('for (;;);'))
+  })
+  // Playwright forgets the process once the app is closed.
+  const child = app.process()
+  await app.close()
+  await expect.poll(() => child.exitCode).toBe(0)
 })
 
 test('a launch after one that died before its window painted goes without hardware acceleration, once', async () => {

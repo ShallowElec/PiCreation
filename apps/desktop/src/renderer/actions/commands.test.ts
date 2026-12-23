@@ -7,6 +7,7 @@ import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/share
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -180,12 +181,13 @@ it('connects a text into a picture’s prompt with its words going after the pic
 })
 
 it.each([
-  ['a picture whose params do not fit', invalidParams('图片', '「size」要填数字')],
-  ['a plugin node whose params do not fit', invalidParams('盒子', '「count」要填数字')],
-  ['steps whose settings do not fit', invalidSettings('「强度」不能大于 1')],
-])('says why the kernel refused %s, in its words', async (_, message) => {
+  ['a picture whose params do not fit', 'invalid_args', invalidParams('图片', '「size」要填数字')],
+  ['a plugin node whose params do not fit', 'invalid_args', invalidParams('盒子', '「count」要填数字')],
+  ['steps whose settings do not fit', 'invalid_args', invalidSettings('「强度」不能大于 1')],
+  ['what is no longer there', 'failed', '找不到这个版本'],
+] as const)('says why the kernel refused %s, in its words', async (_, code, message) => {
   const { store } = stepsPage()
-  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'invalid_args', message, rev: 1 })
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code, message, rev: 1 })
   await setSteps(store, 'p', [step('bad')])
   expect(toast).toHaveBeenCalledWith(message)
 })
@@ -586,6 +588,24 @@ it.each<[string, Error, unknown[]]>([
   vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
   failed(error)
   expect(vi.mocked(toast).mock.calls).toEqual([said])
+})
+
+it('a call refused as the projects folder is gone says so once however often it is asked, with 更改文件夹, which opens the setting', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.mocked(toast).mockReturnValueOnce(7)
+  const store = new Store({ runs: [], principal: { scopes: ['own'] } } as unknown as Session, { state: 'idle' })
+  logFrom(store)
+  const gone = new KernelError('folder-gone', '找不到项目文件夹「作品」')
+  failed(gone)
+  failed(gone)
+  const [said, , action] = vi.mocked(toast).mock.calls[1] ?? []
+  action?.run()
+  expect({ said, offered: action?.label, replaced: vi.mocked(dismiss).mock.calls, open: store.state.place }).toEqual({
+    said: '找不到项目文件夹「作品」',
+    offered: '更改文件夹',
+    replaced: [[7]],
+    open: { place: 'settings', section: 'general', setting: 'projects', from: { place: 'canvas' } },
+  })
 })
 
 /** A page whose token holds `scopes`, as `logPage` asks whether it may write the log. */

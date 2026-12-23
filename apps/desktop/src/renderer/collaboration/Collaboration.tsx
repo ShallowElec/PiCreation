@@ -107,6 +107,12 @@ const CollaborationContext = createContext<Collaboration>({
 
 const useCollaboration = () => useContext(CollaborationContext)
 
+/** Whether the person has the open project's room open to others. */
+export function useHosting(): boolean {
+  const { members, room } = useCollaboration()
+  return members.length > 0 || room?.owner === true
+}
+
 /** One local peer link stays alive while the owner switches canvas, project home, and settings. */
 export function CollaborationProvider({ store, children }: { store: Store; children: ReactNode }) {
   const documentId = useStore(store, (s) => s.documentId)

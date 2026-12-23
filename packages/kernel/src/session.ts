@@ -31,6 +31,7 @@ import {
   madeFrom,
   madeNow,
   projectCost,
+  promptOf,
   promptSource,
   readImage,
   runBlocker,
@@ -66,6 +67,7 @@ import type { Backends, Job, Runner, TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
 import { reasonOf } from './diskFloor'
+import { mediaSeconds } from './mediaLength'
 import { stepsProblem, type ContributedStep, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
@@ -75,6 +77,7 @@ import { madeIn } from './label/made'
 import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
+import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget } from './undo'
 import type { Finished, KeptRun, KeptRuns, PaidRequest, StepFrom } from './keptRuns'
 import type { Ledger } from './ledger'
@@ -113,11 +116,13 @@ const usedInputs = (doc: ProjectDocument, node: string): Input[] => currentInput
  * What picture `node`, of recipe `recipe`, runs as now: the recipe as it runs (`runRecipe`), with its own prompt beside
  * it, which a text that feeds the picture, now or once it is connected later, joins again (`ownRecipe`), and the inputs
  * it uses. While a text's words take the place of the picture's own (`replacesOwn`), its own prompt has no part in the
- * run and none is kept, so taking the result's settings back later leaves the picture's own prompt as it is then.
+ * run and none is kept, so taking the result's settings back later leaves the picture's own prompt as it is then. One
+ * that follows its shot has the shot's words kept instead (`promptOf`).
  */
 function jobOf(doc: ProjectDocument, node: string, recipe: Recipe): Job {
   const source = promptSource(doc, node)
-  const own = source && replacesOwn(source.text.text, source.mode) ? {} : { ownPrompt: recipe.prompt }
+  const { text, follows } = promptOf(doc, node, recipe)
+  const own = source && replacesOwn(source.text.text, source.mode) ? {} : follows ? { followed: text } : { ownPrompt: recipe.prompt }
   return { node, recipe: runRecipe(doc, node, recipe), ...own, inputs: usedInputs(doc, node) }
 }
 
@@ -309,6 +314,7 @@ export class Session {
       restate: (node) => nodeTypes.restate(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
     })
+    keepWordsOnUndo(this.bus)
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
     this.#paid = new PaidRequests(kept, open(events.openRequests), events.error, ({ origin, title, node, cost, late }) =>
@@ -1712,7 +1718,8 @@ export class Session {
    * Stores the files one request made as results, with what they were made from, when, in how many ms and by what; a
    * cost is shared among them. A picture gets its recipe written into its file first, so a copy dragged out of the app
    * carries it, and its asset is the file with the recipe. That copy goes to others, so its recipe names no path
-   * (`exportedMade`); the result keeps the project's ids. Every file, a video's poster too, gets its AI label.
+   * (`exportedMade`); the result keeps the project's ids. A video or sound lasts as long as its file does, as the engine
+   * may tell what it was asked for (`mediaSeconds`). Every file, a video's poster too, gets its AI label.
    */
   async #store(asked: Job, made: Made, at: number, ms: number, sentTo: string | undefined): Promise<Result[]> {
     // The picture's recipe follows its models' ids while the run is under way (`renameModels`), so what it made does too.
@@ -1737,16 +1744,18 @@ export class Session {
       const poster = output.kind === 'video' && output.poster ? await this.project.putFile(output.poster, label) : undefined
       if (poster && !isPictureAsset(poster)) throw new Error('引擎返回的视频封面不是图片')
       const size = output.kind === 'audio' ? SOUND_STRIP : { width: output.width, height: output.height }
+      const seconds = output.kind === 'image' ? undefined : await mediaSeconds(output.file, output)
       results.push({
         ...(output.kind === 'image' ? {} : { kind: output.kind }),
         asset,
         ...size,
-        ...(output.kind === 'image' ? {} : { duration: output.duration }),
+        ...(seconds === undefined ? {} : { duration: seconds }),
         ...(output.kind === 'video' ? { fps: output.fps } : {}),
         ...(poster ? { poster } : {}),
         made: {
           recipe: job.recipe,
           ...(job.ownPrompt === undefined ? {} : { ownPrompt: job.ownPrompt }),
+          ...(job.followed === undefined ? {} : { followed: job.followed }),
           inputs: job.inputs,
           // A document holds JSON, which has no undefined: a platform that told no seed leaves the key out.
           ...(made.seed === undefined ? {} : { seed: made.seed }),
@@ -1934,8 +1943,9 @@ export class Session {
 
   /**
    * Puts the files a step made into the project: its first variant as the output, with `made`, and all of them as its
-   * variants when it made more than one. Their AI label is that of the files the step read, which an edit does not take
-   * away; else a new one, when `producer` made something new in them.
+   * variants when it made more than one. A video lasts as long as its file does, as one a run makes (`#store`). Their AI
+   * label is that of the files the step read, which an edit does not take away; else a new one, when `producer` made
+   * something new in them.
    */
   async #storeOutput(made: StepMade, about: Omit<Output['made'], 'seed' | 'producer'>, producer: string | undefined): Promise<Output> {
     const read = await this.labelOf([about.input, ...referencedAssets([about.step.settings])])
@@ -1946,12 +1956,13 @@ export class Session {
         if ((o.kind === 'image') !== isPictureAsset(asset)) throw new Error('插件给出的文件与它说的类型不符')
         const poster = o.kind === 'video' && o.poster ? await this.project.putFile(o.poster, label) : undefined
         if (poster && !isPictureAsset(poster)) throw new Error('插件给出的视频封面不是图片')
+        const seconds = o.kind === 'video' ? await mediaSeconds(o.path) : undefined
         return {
           asset,
           ...(o.kind === 'video' ? { kind: 'video' as const } : {}),
           width: o.width,
           height: o.height,
-          ...(o.duration === undefined ? {} : { duration: o.duration }),
+          ...(seconds === undefined ? {} : { duration: seconds }),
           ...(o.fps === undefined ? {} : { fps: o.fps }),
           ...(poster ? { poster } : {}),
           ...(o.seed === undefined ? {} : { seed: o.seed }),

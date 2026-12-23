@@ -134,6 +134,7 @@ function editSteps(
   backends: Partial<EditStepsDeps['backends']> = {},
   spend: EditStepsDeps['spend'] = NO_BUDGET,
   enabled = true,
+  assetPath: EditStepsDeps['assetPath'] = async (asset) => join(ROOT, asset),
 ): EditSteps {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const manifest = {
@@ -154,7 +155,7 @@ function editSteps(
     invoke: invoker({ 'cut.plan': plan, ...handlers }),
     backends: { checkTask: async () => ({ ok: true }), producer: () => 'PiCreation', ...backends } as EditStepsDeps['backends'],
     codec,
-    assetPath: (asset) => join(ROOT, asset),
+    assetPath,
     requests,
     spend,
   })
@@ -276,6 +277,19 @@ describe('EditSteps.check', () => {
       ['two', blocker, 'waiting'],
       ['three', blocker, 'waiting'],
     ])
+  })
+
+  it.each([
+    ['the picture', 'base.png', ['fault', 'fault']],
+    ['a file its settings name', MASK, ['fault', 'waiting']],
+  ])('a step says why %s cannot be handed to its plugin', async (_, lost, causes) => {
+    const assetPath = async (asset: string) => {
+      if (asset === lost) throw new Error('磁盘空间不足，腾出空间后重试')
+      return join(ROOT, asset)
+    }
+    const checks = await editSteps({}, {}, NO_BUDGET, true, assetPath).check(job([step('one'), step('two')]))
+    expect(checks[0]?.blocker).toBe('磁盘空间不足，腾出空间后重试')
+    expect(checks.map((c) => c.cause)).toEqual(causes)
   })
 
   it('checks each step with the output the step before it plans', async () => {

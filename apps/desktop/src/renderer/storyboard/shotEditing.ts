@@ -1,3 +1,4 @@
+import { namesOf } from '@picreation/kernel/shared/shotWords'
 import type { StoryShot } from './draft'
 
 export type SplitShot = { before: StoryShot; after: StoryShot }
@@ -12,27 +13,22 @@ export function splitShot(shot: StoryShot, at: number, id: string): SplitShot | 
   const before = shot.action.slice(0, at)
   const after = shot.action.slice(at)
   if (!before.trim() || !after.trim()) return null
+  const { anchor: _anchor, held: _held, ...seen } = shot
   return {
     before: { ...shot, action: before },
-    after: {
-      ...shot,
-      id,
-      number: '',
-      action: after,
-      source: '',
-      anchor: undefined,
-      sound: '',
-      duration: '',
-    },
+    after: { ...seen, id, number: '', action: after, source: '', sound: '', duration: '' },
   }
 }
 
 export type MergeCheck = { ok: true } | { ok: false; reason: string }
 
-/** Do not collapse two distinct generated cards or conflicting single-value shot settings. */
-export function canMergeShots(first: StoryShot, next: StoryShot, firstLinked: boolean, nextLinked: boolean): MergeCheck {
-  if (firstLinked && nextLinked) return { ok: false, reason: '两镜均已上画布，不能合并' }
-  if (nextLinked) return { ok: false, reason: '下一镜已上画布，不能合并' }
+/**
+ * Do not collapse two distinct generated cards or conflicting single-value shot settings. `withCards` holds the shots that
+ * have a card of any kind (kernel shared/shots.ts `shotsWithCards`).
+ */
+export function canMergeShots(first: StoryShot, next: StoryShot, withCards: ReadonlySet<string>): MergeCheck {
+  if (withCards.has(first.id) && withCards.has(next.id)) return { ok: false, reason: '两镜均已上画布，不能合并' }
+  if (withCards.has(next.id)) return { ok: false, reason: '下一镜已上画布，不能合并' }
   if (first.anchor && next.anchor && (first.anchor.start !== next.anchor.start || first.anchor.end !== next.anchor.end))
     return { ok: false, reason: '原文位置不同，不能合并' }
   for (const [label, left, right] of [
@@ -46,24 +42,29 @@ export function canMergeShots(first: StoryShot, next: StoryShot, firstLinked: bo
   return { ok: true }
 }
 
-const join = (first: string, next: string) => (first.trim() && next.trim() ? `${first.trim()}\n${next.trim()}` : first || next)
+/** One under the other, and once what is the same: a sound that goes on over both shots is one sound. */
+const join = (...texts: string[]) => [...new Set(texts.map((text) => text.trim()).filter(Boolean))].join('\n')
 const choose = (first: string | undefined, next: string | undefined): string => first || next || ''
 
 /** The first shot remains stable. No canvas linkage or reference id is discarded. */
 export function mergeShots(first: StoryShot, next: StoryShot): StoryShot {
+  const { held: _held, ...kept } = first
+  const anchor = first.anchor ?? next.anchor
+  const { held } = first.duration ? first : next
   return {
-    ...first,
+    ...kept,
     action: join(first.action, next.action),
-    people: join(first.people, next.people),
+    people: [...new Set([...namesOf(first.people), ...namesOf(next.people)])].join('、'),
     scene: join(first.scene, next.scene),
     sound: join(first.sound, next.sound),
     duration: choose(first.duration, next.duration),
     source: choose(first.source, next.source),
-    anchor: first.anchor ?? next.anchor,
-    references: join(first.references, next.references),
+    references: join(...first.references.split('\n'), ...next.references.split('\n')),
     size: choose(first.size, next.size),
     camera: choose(first.camera, next.camera),
     imageIds: [...new Set([...first.imageIds, ...next.imageIds])],
+    ...(anchor && { anchor }),
+    ...(held && { held }),
   }
 }
 

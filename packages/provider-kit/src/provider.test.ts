@@ -79,8 +79,8 @@ const provider = async (routes: Routes) => {
   fake = await fakeProvider(routes)
   return createProvider(definition, {}, fake)
 }
-afterEach(() => {
-  fake?.close()
+afterEach(async () => {
+  await fake?.close()
   for (const server of servers.splice(0)) server.close()
 })
 

@@ -492,7 +492,7 @@ export class PluginManager {
     } catch (error) {
       // Without them a provider asks for its key again; the app itself still works.
       this.#o.logs.add('kernel', 'error', `could not read the saved credentials: ${error instanceof Error ? error.message : String(error)}`)
-      return error instanceof KeychainNeeded ? error.message : '保存的插件凭据无法读取，需要重新填写。'
+      return error instanceof KeychainNeeded ? error.message : '保存的插件凭据无法读取，需要重新填写'
     }
   }
 

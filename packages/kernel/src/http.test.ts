@@ -3,13 +3,14 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, syml
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { basePath, platform, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
 import type { KernelReport, ShellMessage } from './cli'
@@ -23,6 +24,7 @@ import {
   materialThumbUrl,
   materialUrl,
   PROTOCOL,
+  thumbUrl,
   type BackendInfo,
   type ContributionsState,
   type LogBatch,
@@ -443,6 +445,16 @@ describe('the HTTP layer', () => {
       .toBuffer()
     await writeFile(kept, marked)
     expect(Buffer.from(await (await thumb()).arrayBuffer())).toEqual(marked)
+  })
+
+  it('serves the thumbnail of a photo upright, though one of it was kept as the camera stored it', async () => {
+    const id = await kernel.importImage(new Uint8Array(await photo(6).jpeg().toBuffer()))
+    await mkdir(join(dir, 'data', 'thumbs', '256'), { recursive: true })
+    await photo(6)
+      .webp()
+      .toFile(join(dir, 'data', 'thumbs', '256', `${id}.webp`))
+    const made = await fetch(`${base}/${thumbUrl(id)}`, { headers: auth })
+    expect(await lies(Buffer.from(await made.arrayBuffer()))).toEqual(UPRIGHT)
   })
 
   it.each(['300/', '2048/', ''])('answers 404 for a thumbnail at /thumbs/%s<id>, a width it is not made in', async (width) => {
@@ -1547,6 +1559,7 @@ describe('a gateway naming the person a request is for', () => {
     const people = new Map<string, Person>()
     /** Each person's projects in the gateway's index, beside the open one, which 阿明 shared. */
     const indexed = new Map<string, string[]>()
+    const theirs = (account: string) => (indexed.get(account) ?? []).map((dir) => ({ dir, name: basename(dir) }))
     const gateway = new GatewayLink(
       (report) => {
         if (report.type === 'answer') return void answered.push(report)
@@ -1555,9 +1568,9 @@ describe('a gateway naming the person a request is for', () => {
         asked.push(ask)
         if (ask.op === 'open') {
           // As the gateway registers a folder only in the person's own folder, as theirs (`Lifecycle`).
-          const theirs = !relative(join(dir, ask.account), ask.dir).startsWith('..')
-          if (theirs) indexed.set(ask.account, [...(indexed.get(ask.account) ?? []), ask.dir])
-          const answer = theirs
+          const own = !relative(join(dir, ask.account), ask.dir).startsWith('..')
+          if (own) indexed.set(ask.account, [...(indexed.get(ask.account) ?? []), ask.dir])
+          const answer = own
             ? { value: { navigate: '/p/fedcba9876543210/' } }
             : { error: { code: 'refused' as const, message: OUTSIDE_ERROR.error } }
           return void queueMicrotask(() => push({ type: 'answer', id: report.id, ...answer }))
@@ -1570,7 +1583,7 @@ describe('a gateway naming the person a request is for', () => {
               : ask.op === 'create'
                 ? { navigate: '/p/0123456789abcdef/' }
                 : ask.op === 'list'
-                  ? [{ dir: dirOf(), owner: '阿明' }, ...(indexed.get(ask.account) ?? []).map((dir) => ({ dir }))]
+                  ? [{ dir: dirOf(), name: '海边', owner: '阿明' }, ...theirs(ask.account)]
                   : null
         queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
       },
@@ -1580,6 +1593,9 @@ describe('a gateway naming the person a request is for', () => {
     /** The sample board the app came with, outside every person's folder. */
     const sampleOf = () => join(dir, 'sample.picreation')
     beforeAll(async () => {
+      await mkdir(dirOf(), { recursive: true })
+      const empty = { version: FORMAT, name: '海边', document: { nodes: {}, edges: {} } }
+      await writeFile(join(dirOf(), 'project.json'), JSON.stringify(empty))
       project = await createKernel({
         dataDir: join(dir, 'gateway-data'),
         projectsDir: join(dir, 'gateway-projects'),
@@ -1925,6 +1941,14 @@ describe('the MCP endpoint', () => {
     ],
   ])('answers %s with %i', async (_, status, headers) => {
     expect((await post(await headers(), 'tools/list')).status).toBe(status)
+  })
+
+  it('gives an agent the file of a photo as it shows, not as the camera stored it', async () => {
+    const asset = await kernel.importImage(new Uint8Array(await photo(6).jpeg().toBuffer()))
+    const headers = { authorization: `Bearer ${(await agentToken(['view'])).token}` }
+    const { messages } = await post(headers, 'resources/read', { uri: `picreation://asset/${asset}` })
+    const { contents } = messages[0]?.result as { contents: { blob: string }[] }
+    expect(await lies(Buffer.from(contents[0]?.blob ?? '', 'base64'))).toEqual(UPRIGHT)
   })
 
   it.each<[string, (token: string) => [string, RequestInit]]>([

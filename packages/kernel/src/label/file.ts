@@ -1,7 +1,8 @@
 /**
- * The AI label of a file on disk: which one it carries, and a copy of it with one. No picture, video or sound is decoded
- * or encoded again: the label goes in between the file's own bytes, by the format's reader beside this one. FFmpeg is not
- * needed, so a file is labelled as it is stored, whether or not it is installed.
+ * The AI label of a file on disk: which one it carries, and a copy of it with one; and how long the file lasts. No
+ * picture, video or sound is decoded or encoded again: the label goes in between the file's own bytes, by the format's
+ * reader beside this one. FFmpeg is not needed, so a file is labelled and timed as it is stored, whether or not it is
+ * installed.
  */
 import { createReadStream, createWriteStream } from 'node:fs'
 import { open, rm, type FileHandle } from 'node:fs/promises'
@@ -52,6 +53,19 @@ export const fileSays = (path: string): Promise<Pick<Carrier, 'label' | 'credent
     ...(credentials ? { credentials } : {}),
     ...(generated ? { generated } : {}),
   }))
+
+/** The seconds that the video or sound at `path` lasts; undefined when it does not say. */
+export const fileSeconds = (path: string): Promise<number | undefined> =>
+  reading(path, async (carrier) => {
+    try {
+      const seconds = await carrier.seconds?.()
+      return seconds !== undefined && seconds > 0 && Number.isFinite(seconds) ? seconds : undefined
+    } catch (error) {
+      // Tables not understood tell nothing, as in `carrierOf`; a disk that does not answer is no fault of theirs.
+      if (error instanceof Error && 'syscall' in error) throw error
+      return undefined
+    }
+  })
 
 async function* joined(path: string, pieces: Piece[]): AsyncGenerator<Uint8Array> {
   for (const piece of pieces) {

@@ -6,7 +6,15 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, MediaKind } from '@picreation/plugin-api'
-import { leftOf, thumbUrl, type BackendInfo, type EnvInfo, type OpenRequest, type RunState } from '@picreation/kernel/shared/api'
+import {
+  leftOf,
+  thumbUrl,
+  type BackendInfo,
+  type BackendModel,
+  type EnvInfo,
+  type OpenRequest,
+  type RunState,
+} from '@picreation/kernel/shared/api'
 import {
   connectedSockets,
   fitBlocker,
@@ -20,6 +28,7 @@ import {
   placeOf,
   placesOf,
   PROMPT,
+  promptOf,
   promptSource,
   readImage,
   runnableModels,
@@ -62,6 +71,7 @@ import {
   Settings,
   Stop,
   Text as TextGlyph,
+  Undo,
   Unlink,
 } from '../icons'
 import { mayContinue } from '../chrome/queue'
@@ -386,7 +396,7 @@ const awayStop = (lost: OpenRequest): PlaceBlocker | null =>
  * whether it has no words (`wordless`), which its run button does not show as a stop, so a click on it asks for them;
  * null when nothing does or it has no recipe, or while running it only waits for a job that was lost (`lostJob`).
  */
-function stopOf(store: Store, id: string): Stop | null {
+export function stopOf(store: Store, id: string): Stop | null {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return null
   const lost = lostJob(store.state, id)
@@ -549,7 +559,8 @@ export const modelNameOf = (state: State, id: string): string | undefined => {
 /**
  * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field.
  * With `asked`, the inspector's, it takes the keys as a run with no prompt asks (`writePrompt`). With `line`, the card's,
- * it shows one line cut short with an ellipsis until it is written in.
+ * it shows one line cut short with an ellipsis until it is written in. A card that follows its shot shows the shot's
+ * words (`promptOf`), which a change makes its own; left blank, or by 恢复为分镜文字, it follows them again.
  */
 export function PromptField({
   store,
@@ -570,20 +581,23 @@ export function PromptField({
   useEffect(() => {
     if (asking) store.set({ writePrompt: null })
   }, [asking, store])
+  const text = useStore(store, (s) => promptOf(s.doc, id, recipe).text)
+  const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
   // What was typed last, so the line shows it in the moment between leaving the field and the document having it.
-  const [typed, setTyped] = useState(recipe.prompt)
-  useEffect(() => setTyped(recipe.prompt), [recipe.prompt])
+  const [typed, setTyped] = useState(text)
+  useEffect(() => setTyped(text), [text])
   const editing = useRef<State['promptDraft']>(null)
   useEffect(
     () => () => {
       if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
     },
-    [store, id, recipe.prompt],
+    [store, id, text],
   )
-  const change = (text: string) => {
-    if (line) setTyped(text)
+  const change = (written: string) => {
+    const next = written.trim() ? written : shot
+    if (line) setTyped(next)
     if (!promptSource(store.state.doc, id)) return
-    editing.current = text === recipe.prompt ? null : { id, text }
+    editing.current = next === text ? null : { id, text: next }
     store.set({ promptDraft: editing.current })
   }
   const commit = async (prompt: string) => {
@@ -591,7 +605,7 @@ export function PromptField({
     await act.setRecipe(store, id, { prompt })
     if (draft) {
       await store.caughtUp()
-      // A rejected edit never changes recipe.prompt. Do not present it as the next run's prompt.
+      // A rejected edit never changes the prompt. Do not present it as the next run's.
       if (draft === store.state.promptDraft) store.set({ promptDraft: null })
     }
   }
@@ -601,7 +615,8 @@ export function PromptField({
     <div className={`prompt-field${line ? ' one-line' : ''}`}>
       <Text
         className="card2d-field"
-        value={recipe.prompt}
+        value={text}
+        blank={shot}
         focus={asking}
         placeholder="描述你想要的画面，回车生成"
         onCommit={(prompt) => void commit(prompt)}
@@ -614,6 +629,18 @@ export function PromptField({
         <span className="prompt-rest" aria-hidden>
           {typed}
         </span>
+      )}
+      {shot && text !== shot && (
+        <button
+          type="button"
+          className="prompt-restore"
+          aria-label="恢复为分镜文字"
+          data-tip={line ? '恢复为分镜文字' : undefined}
+          onClick={() => void act.setRecipe(store, id, { prompt: '' })}
+        >
+          <Undo />
+          {!line && '恢复为分镜文字'}
+        </button>
       )}
     </div>
   )
@@ -1147,6 +1174,74 @@ export function PlaceChip({
   )
 }
 
+/** What the chip of a recipe's shape says: its aspect, or a video's length, which takes its place. */
+const shapeWord = (recipe: Recipe): string => (recipe.output === 'video' ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height))
+
+/** A recipe's 画幅 chip, by its aspect, or a video's 时长 in its place. */
+function ShapeChip({ edit, recipe, model }: { edit: RecipeEdit; recipe: Recipe; model: BackendModel | undefined }) {
+  const video = recipe.output === 'video'
+  const Items = video ? DurationItems : SizeItems
+  return (
+    <Chip
+      label={<Value>{shapeWord(recipe)}</Value>}
+      title={video ? `视频时长 ${recipe.duration} 秒` : `尺寸 ${recipe.width} × ${recipe.height}`}
+    >
+      {(close) => <Items model={model} recipe={recipe} set={edit.set} close={close} />}
+    </Chip>
+  )
+}
+
+/** A recipe's 质量 chip. */
+function TierChip({ edit, recipe, model }: { edit: RecipeEdit; recipe: Recipe; model: BackendModel | undefined }) {
+  const word = tierName(recipe.tier, model)
+  return (
+    <Chip label={<Value>{word}</Value>} title={`质量：${word}`}>
+      {(close) => <TierItems model={model} recipe={recipe} set={edit.set} close={close} />}
+    </Chip>
+  )
+}
+
+/** The model of `recipe`, and which of its chips have something to choose: 运行于, 质量 and its shape. */
+function choicesOf(backend: BackendInfo, recipe: Recipe) {
+  const model = backend.models.find((m) => m.id === recipe.model)
+  const taken = takes(backend, recipe)
+  return {
+    model,
+    placed: hasPlace(backend, recipe.model),
+    tiered: !!model && model.tiers.length > 1,
+    sized: recipe.output === 'video' ? taken.duration : taken.size,
+  }
+}
+
+/**
+ * The chips of a new picture's recipe on the empty canvas (Starters), which has room for them all: 模型, 运行于, 画幅
+ * and 质量. `choosing` opens and closes the 运行于 chooser from elsewhere too.
+ */
+export function RecipeChips({
+  store,
+  edit,
+  recipe,
+  choosing,
+}: {
+  store: Store
+  edit: RecipeEdit
+  recipe: Recipe
+  choosing: readonly [boolean, (open: boolean) => void]
+}) {
+  const { model, placed, tiered, sized } = choicesOf(
+    useStore(store, (s) => s.backend),
+    recipe,
+  )
+  return (
+    <>
+      <ModelChip store={store} edit={edit} recipe={recipe} />
+      {placed && <PlaceChip store={store} recipe={recipe} choosing={choosing} />}
+      {sized && <ShapeChip edit={edit} recipe={recipe} model={model} />}
+      {tiered && <TierChip edit={edit} recipe={recipe} model={model} />}
+    </>
+  )
+}
+
 /**
  * Whether `model` has a place to run: one is chosen, or a backend offers it. With none, its 运行于 has nothing to choose
  * from, which a card shows by leaving the chip out and the inspector by NoPlace.
@@ -1260,14 +1355,9 @@ export function ControlRow({
   node?: string
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const model = backend.models.find((m) => m.id === recipe.model)
+  const { model, placed, tiered, sized } = choicesOf(backend, recipe)
   const { set } = edit
-  const video = recipe.output === 'video'
-  const unit = video ? '段' : '张'
-  const placed = hasPlace(backend, recipe.model)
-  const tiered = !!model && model.tiers.length > 1
-  const taken = takes(backend, recipe)
-  const sized = video ? taken.duration : taken.size
+  const unit = recipe.output === 'video' ? '段' : '张'
   const shared = (
     <span className="card2d-shared">
       <ModelChip store={store} edit={edit} recipe={recipe} />
@@ -1285,23 +1375,6 @@ export function ControlRow({
       </button>
     </span>
   )
-  const tierWord = tierName(recipe.tier, model)
-  const tier = (
-    <Chip label={<Value>{tierWord}</Value>} title={`质量：${tierWord}`}>
-      {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
-    </Chip>
-  )
-  // A video's length takes its shape's place on the card; ⚙ still changes its shape.
-  const shapeWord = video ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height)
-  const shape = video ? (
-    <Chip label={<Value>{shapeWord}</Value>} title={`视频时长 ${recipe.duration} 秒`}>
-      {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
-    </Chip>
-  ) : (
-    <Chip label={<Value>{shapeWord}</Value>} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
-      {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
-    </Chip>
-  )
   // Greyed in place on a page that may not edit; the fieldset draws no box of its own, so the row lays out the same.
   const lock = (parts: ReactNode) =>
     locked ? (
@@ -1316,8 +1389,9 @@ export function ControlRow({
   const longest: RunText = { word: runLabel(undefined, 'fresh', recipe), estimate: null }
   const shown = runText ?? longest
   const first = [PART.shared, placed && PART.shared]
-  const tierWidth = tiered && chipWidth(tierWord)
-  const shapeWidth = sized && chipWidth(shapeWord)
+  const tierWidth = tiered && chipWidth(tierName(recipe.tier, model))
+  // A video's length takes its shape's place on the card; ⚙ still changes its shape.
+  const shapeWidth = sized && chipWidth(shapeWord(recipe))
   const menu = typeof settings === 'function'
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
@@ -1345,8 +1419,8 @@ export function ControlRow({
         <>
           {count}
           {one && shared}
-          {tiered && room.tier && tier}
-          {sized && room.shape && shape}
+          {tiered && room.tier && <TierChip edit={edit} recipe={recipe} model={model} />}
+          {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} />}
         </>,
       )}
       {gear}
@@ -2011,6 +2085,8 @@ export function draftText(
  * `blocked`, what keeps it from running (`blockedText`). `go` makes it, or goes to the fix. The fix may be its menu, open while
  * `menu` says: the way out of a workflow its server's owner declined (DeclinedMenu), whose 换成默认模型 puts the model in
  * by `put`, or, while nothing at all can run, the ways to start (StartMenu), whose start the card then waits on to run.
+ * On the empty canvas the estimate stands before the button (`apart`), which is `wordless`, and dimmed, until there are
+ * words to make the picture from.
  */
 export function DraftGo({
   store,
@@ -2020,11 +2096,15 @@ export function DraftGo({
   go,
   menu,
   put,
+  apart,
+  wordless,
 }: {
   store: Store
   recipe: Recipe
   blocked: PlaceBlocker | null
   issue?: string | null | undefined
+  apart?: boolean
+  wordless?: boolean
   go(): void
   menu: readonly [boolean, (open: boolean) => void]
   put(model: string): void
@@ -2039,25 +2119,30 @@ export function DraftGo({
   const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, [recipe.model]) && !rate
   const estimate = estimateText(estimated, unknownCost)
   const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost)} ${key('run')}`
+  const took = estimate && <span className="card2d-estimate">{estimate}</span>
   return (
-    <span className={`card2d-go${blocked || inputLabel ? ' blocked' : ''}`} ref={at}>
-      <button
-        className="card2d-run"
-        aria-label={blocked?.reason ?? (inputLabel ? issue : null) ?? '生成'}
-        aria-description={tip}
-        data-tip={tip}
-        onClick={go}
-      >
-        <Generate />
-        {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">生成</span>}
-        {(blocked || inputLabel) && <span className="card2d-warn">{blocked ? blocked.label : inputLabel}</span>}
-        {estimate && <span className="card2d-estimate">{estimate}</span>}
-      </button>
-      {blocked?.fix === 'swap' && (
-        <DeclinedMenu store={store} anchor={at} shown={menu} rows={[{ model: recipe.model, ids: [] }]} put={put} />
-      )}
-      {startsFrom(backend, blocked) && <StartMenu store={store} anchor={at} shown={menu} started={(ask) => awaitStart(store, ask)} />}
-    </span>
+    <>
+      {apart && took}
+      <span className={`card2d-go${blocked || inputLabel ? ' blocked' : ''}`} ref={at}>
+        <button
+          className="card2d-run"
+          aria-label={blocked?.reason ?? (inputLabel ? issue : null) ?? '生成'}
+          aria-description={tip}
+          data-tip={tip}
+          disabled={wordless}
+          onClick={go}
+        >
+          <Generate />
+          {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">生成</span>}
+          {(blocked || inputLabel) && <span className="card2d-warn">{blocked ? blocked.label : inputLabel}</span>}
+          {!apart && took}
+        </button>
+        {blocked?.fix === 'swap' && (
+          <DeclinedMenu store={store} anchor={at} shown={menu} rows={[{ model: recipe.model, ids: [] }]} put={put} />
+        )}
+        {startsFrom(backend, blocked) && <StartMenu store={store} anchor={at} shown={menu} started={(ask) => awaitStart(store, ask)} />}
+      </span>
+    </>
   )
 }
 

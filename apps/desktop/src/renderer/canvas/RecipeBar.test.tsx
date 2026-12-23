@@ -1,7 +1,7 @@
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, BackendSummary, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE, PROMPT, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { chain } from '@picreation/kernel/shared/steps'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
@@ -14,6 +14,7 @@ import { mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { CANVAS, placeAt } from '../places/places'
 import { useDraft, type DraftState } from './hooks/useDraft'
 import { NOTHING } from './hooks/useScene'
@@ -86,6 +87,7 @@ function drafting(
   {
     recipe,
     inputs = [],
+    moves,
     also,
     create = () => undefined,
     cancel = () => undefined,
@@ -94,6 +96,7 @@ function drafting(
   }: {
     recipe?: act.Draft['recipe']
     inputs?: act.Draft['inputs']
+    moves?: string
     also?: act.ModelPick[]
     create?: () => void
     cancel?: () => void
@@ -108,6 +111,7 @@ function drafting(
       recipe: recipe ?? act.newRecipe(store),
       inputs,
       ...(also && { also }),
+      ...(moves && { moves }),
     }))
     seen.draft = draft
     seen.change = setDraft
@@ -323,7 +327,7 @@ it('a new picture with no model that can run opens the ways to start on its card
   expect({
     made: create.mock.calls.length,
     place: store.state.place,
-    ways: ['用云端', '在本机运行'].map((w) => page.text().includes(w)),
+    ways: ['这台电脑', '云端平台'].map((w) => page.headings().includes(w)),
   }).toEqual({
     made: 0,
     place,
@@ -543,6 +547,56 @@ it('picking another model drops the ref of a model dragged from the 模型库', 
   await page.click('sdxl-base')
   await page.fire('click', 'sketch')
   expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
+})
+
+it('a new picture given another model drops the file its workflow was brought in by, which the kernel refuses with that model', async () => {
+  noFavourites()
+  const store = firstRun()
+  store.set({ backend: { ...reported(true), models: [model('sketch', 'local'), model('flow', 'local')] } as unknown as BackendInfo })
+  const source = { model: 'flow', plugin: 'p', asset: `${'a'.repeat(64)}.json` }
+  const { page, seen } = drafting(store, { recipe: { ...act.newRecipe(store, '灯塔'), model: 'flow', source } })
+  await page.settle()
+  await page.click('flow')
+  await page.fire('click', 'sketch')
+  expect([seen.draft?.recipe.model, seen.draft?.recipe.source]).toEqual(['sketch', undefined])
+})
+
+const film = (id: string) => ({ ...model(id, 'local'), capabilities: ['image-to-video'] })
+
+/** A new video of a shot of 6 s, as 图生视频 begins one on `sketch`, but for what somebody `picked`, where `models` run. */
+function shotVideo(store: Store, models: object[], picked: Partial<Recipe> = {}) {
+  const params = { name: '镜头 1', shotId: 's1', recipe: null, results: [], current: 0, size: 320 }
+  const nodes = {
+    p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+    ...storyOf('s1', '船靠岸', { duration: '6s', held: true }),
+  }
+  store.set({ backend: { ...reported(true), models } as unknown as BackendInfo, doc: { nodes, edges: {} } })
+  const recipe = { ...act.newRecipe(store), model: 'sketch', output: 'video' as const, duration: 6, ...picked }
+  return drafting(store, { recipe, inputs: [{ from: 'p', role: 'first' }], moves: 'p' })
+}
+
+it('a new video of a shot begun before any model could run covers the shot on the one it is given', async () => {
+  const store = firstRun()
+  const { page, seen } = shotVideo(store, [])
+  await page.settle()
+  const models = [{ ...film('other'), limits: { durations: [5, 10] } }]
+  const settings = { ...store.state.settings, model: 'other' }
+  await page.settle(() => store.set({ settings, backend: { ...reported(true), models } as unknown as BackendInfo }))
+  expect(seen.draft?.recipe).toMatchObject({ model: 'other', output: 'video', duration: 10 })
+})
+
+it.each<[string, object, Partial<Recipe>, Partial<Recipe>]>([
+  ['which makes only 5 or 10 s, covers the shot', { limits: { durations: [5, 10] } }, {}, { duration: 10 }],
+  ['which makes any length, covers the shot', {}, {}, { duration: 6 }],
+  ['keeps the length somebody picked', {}, { duration: 8 }, { duration: 8 }],
+  ['keeps the size somebody picked', {}, { width: 512, height: 512 }, { width: 512, height: 512, duration: 6 }],
+])('a new video of a shot of 6 s given another model %s', async (_, limits, picked, expected) => {
+  noFavourites()
+  const { page, seen } = shotVideo(firstRun(), [film('sketch'), { ...film('other'), ...limits }], picked)
+  await page.settle()
+  await page.click('sketch')
+  await page.fire('click', 'other')
+  expect(seen.draft?.recipe).toMatchObject({ model: 'other', ...expected })
 })
 
 const HELD = 'c'.repeat(64)

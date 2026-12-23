@@ -102,7 +102,10 @@ export class Ledger {
     for (const listener of this.#listeners) listener(entry)
     const line = `${JSON.stringify(entry)}\n`
     const written = this.#writing.then(async () => {
-      await mkdir(dirname(this.#file), { recursive: true })
+      // Its own folder alone: that of a project that is gone, as its disk was unplugged, is not made again in its place.
+      await mkdir(dirname(this.#file)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EEXIST') throw error
+      })
       await appendFile(this.#file, line)
     })
     this.#writing = written.catch(() => undefined)

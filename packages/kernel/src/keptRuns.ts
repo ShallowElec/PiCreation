@@ -46,6 +46,7 @@ const jobSchema = z.object({
   node: z.string(),
   recipe: recipeSchema,
   ownPrompt: z.string().optional(),
+  followed: z.string().optional(),
   inputs: z.array(inputSchema),
   skip: z.int().optional(),
 })

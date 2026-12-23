@@ -19,6 +19,7 @@ import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { WorkerClient } from './machines/client'
 import { extract } from './extract'
+import { FORMAT } from './formats'
 import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import {
@@ -1869,9 +1870,13 @@ it('tells the pages of a kernel on the server when its gateway says the machine 
     () => undefined,
     (listener) => listeners.push(listener),
   )
+  const project = join(other, 'projects', '海边')
+  await mkdir(project, { recursive: true })
+  await writeFile(join(project, 'project.json'), JSON.stringify({ version: FORMAT, name: '海边', document: { nodes: {}, edges: {} } }))
   const kernel = await createKernel({
     dataDir: join(other, 'data'),
     projectsDir: join(other, 'projects'),
+    project,
     version: '1.2.3',
     principalHeader: true,
     gateway,
@@ -2836,7 +2841,6 @@ const SERVER_FIRST_RUN: FirstRunInfo = {
   ],
   found: [],
   disk: { path: '/srv/picreation/worker/models', freeBytes: 1, totalBytes: 2 },
-  projectsDisk: { freeBytes: 1, totalBytes: 2 },
   sampleBoard: false,
 }
 
@@ -2863,18 +2867,13 @@ it('answers an owner’s first run on a server with its worker’s GPU and plans
   try {
     const owner = (await kernel.dispatch('firstRun', [], gateway.as(OWNER_PAGE))) as FirstRunInfo
     const member = (await kernel.dispatch('firstRun', [], { principal: MEMBER_PAGE })) as FirstRunInfo
-    // Where the pictures go and the sample are the project kernel's own.
+    // The sample is the project kernel's own.
     expect(owner).toMatchObject({
       gpu: SERVER_FIRST_RUN.gpu,
       plans: SERVER_FIRST_RUN.plans,
       disk: SERVER_FIRST_RUN.disk,
       sampleBoard: true,
     })
-    // Free space moves between two reads of a live disk, so the disk is told by its size, which the worker's is not.
-    expect([owner.projectsDisk?.totalBytes, owner.projectsDisk?.totalBytes === SERVER_FIRST_RUN.projectsDisk?.totalBytes]).toEqual([
-      member.projectsDisk?.totalBytes,
-      false,
-    ])
     expect([member.gpu, member.plans, member.sampleBoard]).toEqual([undefined, [], true])
   } finally {
     await kernel.close()

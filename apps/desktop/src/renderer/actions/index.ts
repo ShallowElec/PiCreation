@@ -18,6 +18,7 @@ export {
   move,
   paste,
   reason,
+  reasonInWords,
   redo,
   removable,
   remove,
@@ -46,16 +47,20 @@ export {
   createPicture,
   createSweep,
   createVariant,
+  draftPrompt,
   draftTextMode,
   fallbackModel,
+  hearDraft,
   modelRecipe,
   newRecipe,
   NODE_SIZE,
+  patchDraft,
   pictureEdit,
   run,
   runAnew,
   runSteps,
   runWithModels,
+  startedAgain,
   stopRun,
   swapModel,
   type Draft,
@@ -87,5 +92,5 @@ export {
   updateFromCatalog,
   type CatalogOffer,
 } from './plugins'
-export { importedReport, projects } from './projects'
+export { beforeOpening, importedReport, projects } from './projects'
 export { sites } from './sites'

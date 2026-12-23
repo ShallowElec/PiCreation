@@ -15,6 +15,7 @@ import {
   kindOf,
   pictureTargets,
   placeOf,
+  promptOf,
   readImage,
   runnableModels,
   stillOf,
@@ -184,7 +185,8 @@ const imageRow = (about: AddRow['about']): AddRow => ({
   about,
 })
 
-const importRow: AddRow = {
+/** Also what the empty canvas's 导入图片或视频 does (Canvas.tsx). */
+export const importRow: AddRow = {
   key: 'node:import',
   section: 'nodes',
   name: '导入图片…',
@@ -276,9 +278,6 @@ const noteRow: AddRow = {
   action: { do: 'note' },
   about: { text: '写给人看的备注，不参与生成' },
 }
-
-/** What the empty canvas's starters add (Starters.tsx), as the panel's rows of the same names do. */
-export const starterRows = (s: Project): AddRow[] => [imageRow({ text: TEXT_TO_IMAGE }), videoRow(s), textRow, importRow]
 
 function nodeRows(s: AddSources): AddRow[] {
   const plugins = s.entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes' && e.enabled && e.plugin !== APP)
@@ -491,6 +490,7 @@ function pictureRows(s: AddSources): AddRow[] {
         if (!p) return []
         const shown = currentResult(p)
         const still = shown && stillOf(shown)
+        const { text } = promptOf(doc, id, p.recipe)
         return [
           {
             key: `picture:${id}`,
@@ -500,7 +500,7 @@ function pictureRows(s: AddSources): AddRow[] {
             category: mediaOf(p) === 'video' ? 'video' : 'image',
             ...(why ? { disabled: why } : {}),
             action: own ? { do: 'connect', node: id } : { do: 'go', node: id },
-            about: { ...(p.recipe?.prompt ? { text: p.recipe.prompt } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
+            about: { ...(text ? { text } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
           },
         ]
       })

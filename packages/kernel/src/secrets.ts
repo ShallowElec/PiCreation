@@ -183,7 +183,7 @@ export function personVault(dir: string): Vault {
   const locked = async (): Promise<() => Promise<void>> => {
     for (const deadline = Date.now() + VAULT_WAIT_MS; ; await delay(VAULT_RETRY_MS)) {
       try {
-        return await takeLock(join(dir, PERSON_FILES.vault, '.lock'), false)
+        return await takeLock(join(dir, PERSON_FILES.vault, '.lock'))
       } catch (error) {
         if (!(error instanceof Held) || Date.now() > deadline) throw error
       }

@@ -37,6 +37,7 @@ import {
   type Role,
   type Socket,
   unfitWords,
+  USUAL_SIZES,
 } from '@picreation/kernel/shared/image'
 import { droppedWords, withoutField } from '@picreation/kernel/shared/modelFields'
 import { autoV2 } from '@picreation/kernel/shared/models'
@@ -56,15 +57,6 @@ import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { placeName, runBlocker } from './ModelPicker'
 import { knownStepChecks, runStepOf, stepCheckAnswers, stepChecksKey, stepsSeconds, type RunStep } from './stepState'
-
-/** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
-const SIZES = [
-  { width: 1024, height: 1024 },
-  { width: 1024, height: 768 },
-  { width: 768, height: 1024 },
-  { width: 1344, height: 768 },
-  { width: 768, height: 1344 },
-]
 
 /** Lengths and frame rates offered for a video model that does not say which it takes. */
 const DURATIONS = [3, 5, 8, 10]
@@ -101,7 +93,7 @@ export function shapeOf(width: number, height: number): string {
 
 /** The sizes `model` takes, by their shape, or the usual ones when it does not say. */
 const sizesOf = (model: BackendModel | undefined) =>
-  (model?.limits?.sizes ?? SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
+  (model?.limits?.sizes ?? USUAL_SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
 
 /** What a chip's menu gets: the recipe's model as its backend has it, how to change the recipe, and how to close. */
 interface ItemsProps {

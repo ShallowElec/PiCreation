@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, makePicture, stillCamera, test } from './app'
+import { launch, makePicture, openSample, stillCamera, test } from './app'
 
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
 const FAKE_AGENT = { PICREATION_FAKE_AGENT: '1' }
@@ -54,7 +54,7 @@ test('a prompt on the sample board just opened shows its receipt, which neither 
       await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([w, h])
     }
     await resize(1024, 640)
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     await expect(window.getByText('已导入「示例项目」')).toBeVisible()
     await window.getByRole('button', { name: /^展开小地图/ }).click()
     await expect(window.locator('.minimap-map')).toBeVisible()
@@ -83,7 +83,7 @@ test('what the agent adds to the sample board lands with its control row clear o
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 1000))
     await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1600, 1000])
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     // Opening the board reloads the page, which a CI runner takes 5 to 6 s to draw this big (as its first load).
     await expect(window.getByText('已导入「示例项目」')).toBeVisible({ timeout: 15_000 })
     await stillCamera(window)

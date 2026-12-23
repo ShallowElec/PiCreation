@@ -16,8 +16,8 @@ import {
   offersFor,
   placeOf,
   PROMPT,
+  promptOf,
   readImage,
-  runnableModels,
   shownResult,
   stepChain,
   stillOf,
@@ -55,24 +55,19 @@ import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'
 import { modelTitle, tierName } from '../labels'
-import { jump } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { toast } from '../toast'
 import { BLOCKED, Stat, Unavailable } from '../ui/labels'
 import type { Rect } from './camera'
 import type { Draft, ModelPick } from '../actions'
 import {
   BusyRun,
   CardInputs,
-  cardInputIssue,
   chooseModel,
   ControlRow,
   DraftGo,
-  draftBlocker,
   draftText,
-  engineWay,
   Failed,
   LacksMenu,
   LikeButton,
@@ -82,7 +77,6 @@ import {
   PromptWith,
   placeStop,
   ResultsStrip,
-  startsFrom,
   stripFits,
   runOrFix,
   SoloControls,
@@ -130,6 +124,7 @@ import { runLook } from './runLook'
 import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown } from './hooks/useDraft'
+import { useNewPicture } from './hooks/useNewPicture'
 import type { Pulse } from './view'
 import { portName, readInputs } from './wires'
 
@@ -508,6 +503,8 @@ function PictureCardView(props: CardProps) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const renaming = useStore(store, (s) => s.renameNode === id)
   const p = useMemo(() => readImage(node), [node])
+  // Its own prompt or the words of the shot it follows, which change without the card.
+  const words = useStore(store, (s) => (p ? promptOf(s.doc, id, p.recipe).text : ''))
   const result = p && shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
   const still = clip ? clip.poster : result?.asset
@@ -635,7 +632,7 @@ function PictureCardView(props: CardProps) {
         <PromptField store={store} id={id} recipe={recipe} line {...(mayRun ? { run: go } : {})} />
       </fieldset>
     ) : (
-      <Prompt p={p} fed={!!fromText} />
+      <Prompt p={p} words={words.trim()} fed={!!fromText} />
     )
   // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
   // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
@@ -760,7 +757,7 @@ function PictureCardView(props: CardProps) {
                     onMode={mayEdit ? (mode) => void act.joinText(id, mode) : undefined}
                     from={fromText}
                     mode={storedTextMode(node)}
-                    prompt={recipe.prompt}
+                    prompt={words}
                     own={own}
                     invalid={!prompted(backend, p) ? '当前工作流不接收提示词' : undefined}
                     {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
@@ -957,12 +954,11 @@ function StaleSteps({ store, id, p, stale, compact }: { store: Store; id: string
 const prompted = (backend: Offering, p: ImageParams): boolean => !p.recipe || modelInputs(backend, p.recipe.model, p.recipe.output).prompt
 
 /**
- * The prompt, one line; an imported picture, which has none, says its size instead. One a text feeds says nothing of a
- * blank prompt, the text's words beside it being what it is made from.
+ * The prompt `words`, one line; an imported picture, which has none, says its size instead. One a text feeds says
+ * nothing of a blank prompt, the text's words beside it being what it is made from.
  */
-function Prompt({ p, fed }: { p: ImageParams; fed: boolean }) {
+function Prompt({ p, words, fed }: { p: ImageParams; words: string; fed: boolean }) {
   const result = p.results[p.current]
-  const words = p.recipe?.prompt.trim()
   if (p.recipe) return words || !fed ? <span className={`card2d-prompt${words ? '' : ' none'}`}>{words || '无提示词'}</span> : null
   return result && <span className="card2d-tag">{`${result.width} × ${result.height}`}</span>
 }
@@ -1010,38 +1006,26 @@ export function DraftCard({
   const envs = useStore(store, (s) => s.envs)
   const doc = useStore(store, (s) => s.doc)
   const library = useStore(store, (s) => s.models.models)
-  const choosing = useState(false)
   const { recipe } = draft
-  const runnable = runnableModels(backend)
-  // The model the draft was given, not picked. A draft opened before any model could run, as in the first seconds
-  // after launch, gets the one a new picture would start on once one can; a model the person picked stays, and so
-  // does one a ref names, as a model dragged from the 模型库 that nothing here runs: the card says what it lacks.
-  const given = useRef(recipe.model)
-  const named = recipe.refs.some((r) => r.kind === 'model')
-  const refill = runnable.length > 0 && recipe.model === given.current && !named && !runnable.some((m) => m.id === recipe.model)
-  useEffect(() => {
-    if (!refill) return
-    const { model, tier } = act.newRecipe(store)
-    given.current = model
-    change((d) => ({ ...d, recipe: fitChange(d.recipe, { model, tier }, store.state.backend) }))
-  }, [refill, store, change])
   // A text the draft was drawn from joins its words to the draft's own, as on the picture it becomes.
   const fromText = draft.inputs.find((i) => i.role === PROMPT)?.from
   const pictures = draft.inputs.flatMap(({ from, role }) => (role === PROMPT ? [] : [{ from, role }]))
   const roles = pictures.map((i) => i.role)
   const edit: act.RecipeEdit = {
-    set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })),
+    set: (patch) => change((d) => act.patchDraft(store, d, patch)),
     roles: () => roles,
     inputs: () => draft.inputs.map((i) => i.role),
   }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
-  const blocked = draftBlocker(backend, recipe, envs)
-  const inputProblem = cardInputIssue(
-    backend,
+  const { blocked, issue, starts, choosing, menu, go, ready } = useNewPicture({
+    store,
     recipe,
-    draft.inputs.map((i) => i.role),
-  )
+    inputs: draft.inputs.map((i) => i.role),
+    change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
+    create: () => create(true, others),
+    runKey,
+  })
   const spec = modelInputs(backend, recipe.model, recipe.output)
   const takesPrompt = spec.prompt
   const linkedInputs: LinkedInput[] = pictures.map((input, index) => {
@@ -1057,50 +1041,27 @@ export function DraftCard({
       remove: () => change((d) => ({ ...d, inputs: d.inputs.filter((x) => !(x.from === input.from && x.role === input.role)) })),
     }
   })
-  const starts = startsFrom(backend, blocked)
   const awaited = useStore(store, (s) => s.awaitingStart !== null && s.awaitingStart.picture === undefined)
-  // Its run button's menu: the way out of a workflow its server's owner declined, where nothing changes the recipe until
-  // 换成默认模型 there is picked, or the ways to start while nothing can run. It closes once neither is the fix.
-  const [menuOpen, setMenu] = useState(false)
-  const shut = menuOpen && !starts && blocked?.fix !== 'swap'
-  useEffect(() => {
-    if (shut) setMenu(false)
-  }, [shut])
-  const go = () => {
-    if (!blocked) {
-      if (inputProblem) {
-        toast(inputProblem)
-        return
-      }
-      create(true, others)
-    } else if (blocked.fix === 'choose') choosing[1](true)
-    else if (blocked.fix === 'swap' || starts) setMenu(true)
-    // A workflow that waits for its server's owner has nothing for the person to do.
-    else if (blocked.fix !== 'wait') jump(store, engineWay(blocked))
-  }
-  useEffect(() => {
-    if (!runKey) return
-    runKey.current = go
-    return () => void (runKey.current = null)
-  })
   // The start the person asked for is ready once something can run and the draft has its model: it runs, once, as they
   // asked, through the spend gate as any run. A model they picked meanwhile that still cannot run is left to its badge,
   // with nothing opened by itself. The store is read as it is, so the run is not asked twice.
   useEffect(() => {
     const asked = store.state.awaitingStart
-    if (!asked || asked.picture !== undefined || !runnable.length || refill) return
+    if (!asked || asked.picture !== undefined || !ready) return
     store.set({ awaitingStart: null })
     if (!blocked) create(true, others)
   })
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
   const setPrompt = (prompt: string) => edit.set({ prompt })
+  const words = act.draftPrompt(doc, draft)
   const field = (
     <Text
       className="card2d-field"
-      value={recipe.prompt}
+      value={words}
+      blank={act.draftPrompt(doc, { ...draft, recipe: { ...recipe, prompt: '' } })}
       placeholder="描述你想要的画面，回车生成"
-      autoFocus
+      focus
       onCommit={setPrompt}
       onDraft={fromText ? setPrompt : undefined}
       onSubmit={go}
@@ -1220,8 +1181,8 @@ export function DraftCard({
             prompt={
               takesPrompt
                 ? fromText
-                  ? composePrompt(recipe.prompt, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft))
-                  : recipe.prompt
+                  ? composePrompt(words, readText(doc.nodes[fromText])?.text ?? '', act.draftTextMode(draft))
+                  : words
                 : null
             }
             negative={taken.negative && recipe.negative.trim() ? recipe.negative.trim() : null}
@@ -1287,7 +1248,7 @@ export function DraftCard({
                   onMode={(textMode) => change((d) => ({ ...d, textMode }))}
                   from={fromText}
                   mode={act.draftTextMode(draft)}
-                  prompt={recipe.prompt}
+                  prompt={words}
                   own={field}
                   invalid={!takesPrompt ? '当前工作流不接收提示词' : undefined}
                   unlink={() => change(({ textMode: _kept, ...d }) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
@@ -1312,8 +1273,8 @@ export function DraftCard({
             {takesPrompt && ownWordsShown(store, draft) && (
               <Triggers
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
-                prompt={recipe.prompt}
-                latestPrompt={() => recipe.prompt}
+                prompt={words}
+                latestPrompt={() => words}
                 setPrompt={setPrompt}
               />
             )}
@@ -1328,13 +1289,13 @@ export function DraftCard({
                     store={store}
                     recipe={recipe}
                     blocked={blocked}
-                    issue={inputProblem}
+                    issue={issue}
                     go={go}
-                    menu={[menuOpen, setMenu]}
+                    menu={menu}
                     put={(model) => edit.set(fitChange(recipe, { model }, backend))}
                   />
                 }
-                runText={draftText(backend, doc, recipe, blocked, inputProblem)}
+                runText={draftText(backend, doc, recipe, blocked, issue)}
                 choosing={choosing}
                 settings={settings}
                 settingsText={comparing}

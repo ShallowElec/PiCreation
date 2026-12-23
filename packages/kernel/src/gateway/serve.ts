@@ -71,7 +71,6 @@ import { ROLES, type Scope } from '../shared/auth'
 import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type SignedOutWhy } from '../shared/gateway'
 import { isWorkerAsk } from '../gatewayLink'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
-import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
 import { agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
@@ -280,9 +279,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const now = options.now ?? Date.now
   const run = options.run ?? execRun
   await mkdir(root, { recursive: true, mode: 0o700 })
-  const unlock = await takeLock(join(root, '.lock'), false).catch((error: unknown) => {
-    if (error instanceof Held) throw new Error(`另一个 PiCreation 服务器（pid ${error.holder.pid}）正在使用 ${root}`)
-    throw error
+  const lock = join(root, '.lock')
+  const unlock = await takeLock(lock, 'home').catch((error: unknown) => {
+    if (!(error instanceof Held)) throw error
+    const { sure, holder } = error
+    const who = holder.elsewhere ? `「${holder.host}」上的 PiCreation 服务器` : `另一个 PiCreation 服务器（pid ${holder.pid}）`
+    const using = `${who}${sure ? '正在' : '可能正在'}使用 ${root}`
+    throw new Error(sure ? using : `${using}。确认没有别的服务器在运行后，删除 ${lock}，再启动`, { cause: error })
   })
   try {
     const accounts = new Accounts(join(root, 'accounts.json'))
@@ -700,7 +703,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (!device || !account || account.disabled) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       if (account.role !== 'owner' && !MEMBER_SITES_CALLS.has(call))
         return turnAway(req, res, 'forbidden', '只有服务器所有者的浏览器扩展能读取模型页和下载模型')
-      const project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      const project = await lifecycle.last(account.id)
       if (!project) return turnAway(req, res, 'not-found', '还没有打开项目：先在 PiCreation 里打开一个')
       let state: KernelState
       try {
@@ -786,21 +789,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     /**
-     * Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. A device
-     * that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
+     * Sends `account` on to the project it opened last, or the newest it owns; one is made when none is there, as on its
+     * first visit. A device that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
      */
     async function home(res: ServerResponse, account: Account, joined: boolean) {
-      let project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      let project = await lifecycle.last(account.id)
       if (!project) {
-        const made =
-          making.get(account.id) ??
-          (async () => {
-            const folder = join('people', account.id, 'projects', NEW_PROJECT)
-            await mkdir(join(root, folder), { recursive: true })
-            const entry = await projects.add(NEW_PROJECT, account.id, folder)
-            log(`made the first project ${entry.id} of ${account.name} (${account.id})`)
-            return entry
-          })().finally(() => making.delete(account.id))
+        const made = making.get(account.id) ?? lifecycle.create(account.id, true).finally(() => making.delete(account.id))
         making.set(account.id, made)
         project = await made
       }
@@ -870,7 +865,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           kernels.retry(id)
           return res.writeHead(303, { location: base }).end()
         }
-        if (page) return failedPage(res, project.name, state.message, base)
+        if (page) {
+          const remedy = who.account.role === 'owner' ? state.remedy : undefined
+          return failedPage(res, project.name, remedy ? `${state.message}。${remedy}` : state.message, base)
+        }
         return json(res, 503, { error: state.message, code: 'unavailable' })
       }
       if (state.phase === 'starting') {
@@ -1115,6 +1113,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         rule?.close()
         // After the kernels, whose runs it finishes no more and whose last calls it answers.
         await worker.close()
+        // While the root is this gateway's alone.
+        await Promise.all([devices.close(), agentTokens.close()])
         await unlock()
       },
     }

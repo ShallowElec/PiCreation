@@ -1,0 +1,78 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { filmId } from '@picreation/kernel/shared/film'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { StoryShot } from '@picreation/kernel/shared/story'
+import { createElement } from 'react'
+import { expect, it, vi } from 'vitest'
+import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
+import { Store } from '../../store'
+import { storyOf } from '../../storyboard/fakeStory'
+import { AwaitedPicture } from './useAwaitedStart'
+
+// The page in a browser, whose modules read the window and location at import.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const sketch = { id: 'sketch', name: 'sketch', backend: 'local', tiers: ['high'], capabilities: ['text-to-image'] }
+
+/** `local`, which runs `models` once the start asked for has come (`ready`). */
+const backend = (ready: boolean, models: object[] = [sketch]) => {
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+  return { ...offers, models, backends: [{ id: 'local', name: '本地', plugin: 'p', ready, offers }], runsOn: {} } as never
+}
+
+/** The page beside the canvas, with picture `a`, `of` a shot in `nodes` or of none, waiting on the start; `rev` is how far its copy is. */
+function waiting(recipe: object, { of = {}, nodes = {}, rev = 0 } = {}) {
+  const params = { name: '', recipe, results: [], current: 0, size: 280, steps: [], outputs: {}, ...of }
+  const session = {
+    document: { nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }, ...nodes }, edges: {} },
+    rev,
+    runs: [],
+    backend: backend(false),
+    models: { models: [] },
+    plugins: { plugins: [] },
+    settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ awaitingStart: { ask: 1, call: 'taken', picture: 'a' } })
+  return { store, page: mount(createElement(AwaitedPicture, { store })) }
+}
+const start = { model: '', tier: '', width: 1024, height: 1024, count: 1 }
+
+it.each<[string, string, string[][]]>([
+  ['is made once something can make it', '雾中灯塔', [['a']]],
+  ['is left as it is with no words to make it from, for its card to ask for them', ' ', []],
+])('while another page shows in place of the canvas, the picture waiting on a start %s', async (_, prompt, ran) => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  const { store, page } = waiting({ ...defaultRecipe(start, backend(false), prompt), model: 'sketch' })
+  await page.settle()
+  expect(run).not.toHaveBeenCalled()
+  await page.settle(() => store.set({ backend: backend(true) }))
+  await page.settle(() => store.set({ backend: backend(true) }))
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual(ran)
+})
+
+it.each<[string, string, Partial<StoryShot>, number, number]>([
+  ['covers the shot on the model it is given', 'gone', { duration: '6s', held: true }, 6, 8],
+  ['is no longer than that takes, whatever its old model made', 'clip', { duration: '6s' }, 10, 8],
+  ['is as short as a shot of no length takes', 'clip', {}, 5, 4],
+])('a video of a shot that waited on a start %s', async (_, model, shot, asked, seconds) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
+  execute.mockClear()
+  const makes = (id: string, durations: number[]) => ({ ...sketch, id, capabilities: ['text-to-video'], limits: { durations } })
+  const recipe = { ...defaultRecipe(start, backend(false)), model, output: 'video', duration: asked }
+  const record = { id: filmId('shot', 'episode-1', 's1'), type: 'shot', position: { x: 0, y: 0 }, params: { references: [], card: 'a' } }
+  const nodes = { ...storyOf('s1', '船靠岸', shot), [record.id]: record }
+  const { store, page } = waiting(recipe, { of: { shotId: 's1' }, nodes, rev: 99 })
+  // `clip` is listed still, of a platform whose key is refused, say.
+  const clip = { ...makes('clip', [5, 10]), backend: 'cloud' }
+  const now = backend(true, [makes('film', [4, 8, 12]), clip])
+  await page.settle(() => store.set({ backend: now, settings: { ...store.state.settings, model: 'film' } }))
+  expect(execute.mock.calls).toMatchObject([
+    [{ command: 'image.setRecipes', args: { items: [{ id: 'a', recipe: { model: 'film', duration: seconds } }] } }],
+  ])
+})

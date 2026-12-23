@@ -1,7 +1,7 @@
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { aimInput, draftAt, launch, makePicture, newHome, node, stillCamera, test, TWO_RUNS } from './app'
+import { aimInput, draftAt, launch, makePicture, newHome, node, openSample, stillCamera, test, TWO_RUNS } from './app'
 
 /** The panel of the selection's settings along the right edge. */
 const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
@@ -519,7 +519,7 @@ test('in a 1024×640 window a failed 抠图’s reason in focus lies over the pi
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
     // With motion reduced the camera cuts to the view, laid out flat, so each box is measured where the layout puts it.
     await window.emulateMedia({ reducedMotion: 'reduce' })
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await openSample(window)
     await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
     await stillCamera(window)
     await node(window, '白瓷花瓶').locator('.card2d-media').click()

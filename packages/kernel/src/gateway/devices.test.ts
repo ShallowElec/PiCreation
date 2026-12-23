@@ -33,6 +33,17 @@ describe('devices', () => {
     expect(devices.verify(away, '10.0.0.3')).toBeNull()
   })
 
+  it('has written down when a device was last seen once it is closed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { device, token } = await devices.add('a', '手机', 'browser', '10.0.0.2')
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000)
+    devices.verify(token, '10.0.0.3')
+    await devices.close()
+    const again = new Devices(join(dir, 'devices.json'), () => undefined)
+    await again.load()
+    expect(again.of('a')).toMatchObject([{ id: device.id, lastSeen: Date.now() }])
+  })
+
   it.each<[string, (token: string) => string]>([
     ['a device signed out, after the gateway starts again', (token) => token],
     ['no one, for a token whose secret is not the one given', (token) => `${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`],

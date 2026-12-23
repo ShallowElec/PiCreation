@@ -621,7 +621,7 @@ it.each<[string, Partial<typeof platform>, string, number]>([
     Object.assign(platform, { says: 'completed', ...trouble })
     await kernel.run([id])
     if (platform.stuck) {
-      await soon(async () => expect(platform.orders).toBe(3))
+      await vi.waitUntil(() => platform.orders === 3, { timeout: 15_000 })
       platform.drops = Infinity
       const { id: request } = await lost(id)
       Object.assign(platform, { drops: 0, stuck: 0 })

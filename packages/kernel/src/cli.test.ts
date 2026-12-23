@@ -7,10 +7,15 @@ type Json = string | number | boolean | null | Json[] | { [key: string]: Json | 
 // Keyed by type, so that a new kind of message cannot be added without an example here.
 const REPORTS: { [T in KernelReport['type']]: Extract<KernelReport, { type: T }> } = {
   ready: { type: 'ready', port: 47620 },
-  failed: { type: 'failed', message: '端口被占用' },
+  failed: {
+    type: 'failed',
+    message: '「studio-mac」可能正在使用这个数据文件夹',
+    held: { pid: 104, sure: false, host: 'studio-mac' },
+    remedy: '删除 /srv/p/.lock',
+  },
   proxy: { type: 'proxy', proxy: 'http://127.0.0.1:7890' },
   keychain: { type: 'keychain', id: 3, op: 'decrypt', data: Buffer.from('sealed').toString('base64') },
-  busy: { type: 'busy', runs: 2, turns: 1, films: 0 },
+  busy: { type: 'busy', runs: 2, turns: 1, films: 0, exports: ['/srv/p'] },
   shares: { type: 'shares', ids: ['k3J9xQ2bLm0p'] },
   ask: { type: 'ask', id: 5, ask: { op: 'patch', account: '0123456789abcdef', patch: { lastProject: '/srv/p' } } },
   answer: { type: 'answer', id: 6, error: { code: 'refused', message: '这个项目正在打开：稍后再试' } },
