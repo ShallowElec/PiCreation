@@ -188,7 +188,7 @@ export interface State {
   panels: Panels
   /**
    * What is typed beside the pages of a film and not sent yet, by what it is for (`useUnsent`), so that no key and no page
-   * that closes a panel takes it away. This window keeps it for when the project is opened again (`keepUnsent`).
+   * that closes a panel takes it away. This device keeps it for when the project is opened again (`keepUnsent`).
    */
   unsent: Readonly<Record<string, unknown>>
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
@@ -783,31 +783,82 @@ export function keepStart(store: Store, storage: VisitStorage): void {
   })
 }
 
-/** Takes what `storage` kept of what the person typed beside the open project's pages, then keeps it there as it changes. */
-export function keepUnsent(store: Store, storage: VisitStorage): void {
-  const key = projectKey('unsent', store.state)
-  const { by, unsent } = JSON.parse(storage.getItem(key) ?? '{}') as { by?: string; unsent?: State['unsent'] }
-  if (by === personOf(store.state) && unsent) store.set({ unsent })
+/** Under which name a device keeps what is typed beside films' pages, and for how long after the last word. */
+const UNSENT = 'picreation.unsent'
+const UNSENT_MS = 30 * 24 * 3_600_000
+
+/** It by the person, as another may sign in here next, then by the project. */
+type KeptUnsent = Record<string, Record<string, { at: number; unsent: State['unsent'] }>>
+
+function editUnsent(storage: DeviceStorage, edit: (kept: KeptUnsent) => void): void {
+  // Damaged or with no room left, it costs only what is typed now if the window closes before that is sent.
+  try {
+    const kept = JSON.parse(storage.getItem(UNSENT) ?? '{}') as KeptUnsent
+    edit(kept)
+    storage.setItem(UNSENT, JSON.stringify(kept))
+  } catch (error) {
+    console.error(`[store] ${UNSENT} could not be kept on this device:`, error)
+  }
+}
+
+/**
+ * Takes what `storage` kept of what the person typed beside the open project's pages, then keeps it there as it changes,
+ * until they sign out. What was last typed over 30 days ago goes, of every project.
+ */
+export function keepUnsent(store: Store, storage: DeviceStorage): void {
+  const project = projectKey('unsent', store.state)
+  let person = personOf(store.state)
   let last = store.state.unsent
+  const take = () =>
+    editUnsent(storage, (kept) => {
+      for (const projects of Object.values(kept))
+        for (const [key, { at }] of Object.entries(projects)) if (Date.now() - at > UNSENT_MS) delete projects[key]
+      last = kept[person]?.[project]?.unsent ?? last
+    })
+  take()
+  store.set({ unsent: last })
   store.subscribe(() => {
-    if (store.state.unsent === last) return
-    last = store.state.unsent
-    if (Object.keys(last).length) storage.setItem(key, JSON.stringify({ by: personOf(store.state), unsent: last }))
-    else storage.removeItem(key)
+    const { unsent, signedOut } = store.state
+    if (signedOut) return editUnsent(storage, (kept) => void delete kept[person])
+    if (personOf(store.state) !== person) {
+      person = personOf(store.state)
+      last = unsent
+      take()
+      return store.set({ unsent: last })
+    }
+    if (unsent === last) return
+    // Only what changed here, as another window may have the project open too.
+    const changed = Object.keys({ ...last, ...unsent }).filter((name) => unsent[name] !== last[name])
+    last = unsent
+    editUnsent(storage, (kept) => {
+      const projects = (kept[person] ??= {})
+      const words = { ...projects[project]?.unsent }
+      for (const name of changed)
+        if (name in unsent) words[name] = unsent[name]
+        else delete words[name]
+      if (Object.keys(words).length) projects[project] = { at: Date.now(), unsent: words }
+      else delete projects[project]
+    })
   })
 }
 
 /**
- * Drops what this window keeps of the project in `dir`, deleted since: how it was started, and what was typed beside its
- * pages. A new one may get its folder. What it returns puts it back, for 撤销.
+ * Drops what is kept here of the person's project in `dir`, deleted since: how it was started, and what was typed beside
+ * its pages. A new one may get its folder. What it returns puts it back, for 撤销.
  */
-export function dropStart(dir: string): () => void {
-  const kept = [startKey(dir), projectKey('unsent', { project: { name: '', dir } })].map(
-    (key) => [key, sessionStorage.getItem(key)] as const,
-  )
-  for (const [key] of kept) sessionStorage.removeItem(key)
+export function dropStart(state: State, dir: string): () => void {
+  const key = startKey(dir)
+  const start = sessionStorage.getItem(key)
+  sessionStorage.removeItem(key)
+  const [person, project] = [personOf(state), projectKey('unsent', { project: { name: '', dir } })]
+  let words: KeptUnsent[string][string] | undefined
+  editUnsent(localStorage, (kept) => {
+    words = kept[person]?.[project]
+    delete kept[person]?.[project]
+  })
   return () => {
-    for (const [key, words] of kept) if (words !== null) sessionStorage.setItem(key, words)
+    if (start !== null) sessionStorage.setItem(key, start)
+    if (words) editUnsent(localStorage, (kept) => void ((kept[person] ??= {})[project] = words!))
   }
 }
 
@@ -914,7 +965,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   keepOpened(ready, localStorage)
   keepStart(ready, sessionStorage)
   keepShot(ready, sessionStorage)
-  keepUnsent(ready, sessionStorage)
+  keepUnsent(ready, localStorage)
   void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
   for (const update of early) ready.update(update)
   ready.set(earlySlices)

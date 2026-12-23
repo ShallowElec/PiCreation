@@ -213,7 +213,7 @@ export const projects = {
   async trash(store: Store, p: Named & Pick<ProjectSummary, 'key'>, listed: () => void): Promise<void> {
     const { batch } = await api.trashProject(p.dir)
     const { principal, server } = store.state
-    const dropped = [dropStart(p.dir), dropHomeProject(homeOrganizationKey(principal, server), p)]
+    const dropped = [dropStart(store.state, p.dir), dropHomeProject(homeOrganizationKey(principal, server), p)]
     listed()
     const restored = () => {
       for (const putBack of dropped) putBack()

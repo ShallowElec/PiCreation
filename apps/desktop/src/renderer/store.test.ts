@@ -156,25 +156,61 @@ it.each<[string, string | null | undefined, string, string | null | undefined]>(
   expect(load(dir).state.focusShot).toBe(shown)
 })
 
-it.each<[string, [dir: string, account: string], object]>([
-  ['what was typed beside its pages and not sent', ['/a', 'ann'], { comment: '等潮水退去。' }],
-  ['none of another project', ['/b', 'ann'], {}],
-  ['none of another person', ['/a', 'bob'], {}],
-])('a project opened again in this window has %s', (_, [dir, account], shown) => {
+/** A device, by how a page loads on it with the project in `dir` for the person of `account`. */
+function device() {
   const kept = new Map<string, string>()
-  const storage = {
-    getItem: (key: string) => kept.get(key) ?? null,
-    setItem: (key: string, value: string) => void kept.set(key, value),
-    removeItem: (key: string) => void kept.delete(key),
-  }
-  const load = (dir: string, account: string) => {
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  return (dir: string, account: string) => {
     const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir }, principal: { account } }
     const store = new Store(session as unknown as Session, { state: 'idle' })
     keepUnsent(store, storage)
     return store
   }
-  load('/a', 'ann').set({ unsent: { comment: '等潮水退去。' } })
+}
+const DAY = 24 * 3_600_000
+
+it.each<[string, (page: Store) => void, [dir: string, account: string], object]>([
+  ['what was typed beside its pages and not sent', () => undefined, ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['it for 30 days', () => vi.setSystemTime(30 * DAY), ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['none of it after 30 days', () => vi.setSystemTime(30 * DAY + 1), ['/a', 'ann'], {}],
+  ['none of it once it was sent', (page) => page.set({ unsent: {} }), ['/a', 'ann'], {}],
+  ['none of it once the person signed out', (page) => page.set({ signedOut: 'removed' }), ['/a', 'ann'], {}],
+  ['none of another project', () => undefined, ['/b', 'ann'], {}],
+  ['none of another person', () => undefined, ['/a', 'bob'], {}],
+])('a project opened again on this device has %s', (_, since, [dir, account], shown) => {
+  vi.useFakeTimers({ now: 0, toFake: ['Date'] })
+  onTestFinished(() => void vi.useRealTimers())
+  const load = device()
+  const page = load('/a', 'ann')
+  page.set({ unsent: { comment: '等潮水退去。' } })
+  since(page)
   expect(load(dir, account).state.unsent).toEqual(shown)
+})
+
+it('two windows on one project keep what is typed in either', () => {
+  const load = device()
+  const [one, other] = [load('/a', 'ann'), load('/a', 'ann')]
+  one.set({ unsent: { comment: '等潮水退去。' } })
+  other.set({ unsent: { setting: '灯塔' } })
+  expect(load('/a', 'ann').state.unsent).toEqual({ comment: '等潮水退去。', setting: '灯塔' })
+})
+
+it('a page someone else signs in to shows what they typed there themselves, and keeps the first person’s for them', async () => {
+  const load = device()
+  load('/a', 'bob').set({ unsent: { setting: '灯塔' } })
+  const page = load('/a', 'ann')
+  page.set({ unsent: { comment: '等潮水退去。' } })
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    project: { name: '潮汐来信', dir: '/a' },
+    principal: { account: 'bob' },
+  }
+  vi.spyOn(api, 'session').mockResolvedValueOnce(session as unknown as Session)
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined)
+  await page.reload()
+  expect([page.state.unsent, load('/a', 'ann').state.unsent]).toEqual([{ setting: '灯塔' }, { comment: '等潮水退去。' }])
 })
 
 /** A start asked for in this window, which picture `p` waits on. */
