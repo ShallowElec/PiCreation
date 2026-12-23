@@ -11,7 +11,7 @@
  */
 import { mkdir, realpath, rename, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import type { GatewayAnswer, GatewayAsk, GatewayAsks, WorkerAsk } from '../gatewayLink'
+import type { GatewayAnswer, GatewayAsk, GatewayAsks, TurnAsk, WorkerAsk } from '../gatewayLink'
 import { jailedTo } from '../jail'
 import { KeptRuns } from '../keptRuns'
 import { lockProject } from '../lock'
@@ -75,7 +75,7 @@ export class Lifecycle {
   }
 
   /** Answers what `project`'s kernel asks. */
-  async answer(project: ProjectEntry, ask: Exclude<GatewayAsk, WorkerAsk>): Promise<GatewayAnswer> {
+  async answer(project: ProjectEntry, ask: Exclude<GatewayAsk, WorkerAsk | TurnAsk>): Promise<GatewayAnswer> {
     if (ask.op === 'renamed') {
       await this.#o.projects.rename(project, ask.name)
       return null

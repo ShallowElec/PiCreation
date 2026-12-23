@@ -34,16 +34,17 @@ import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { MEDIA_ID } from '@picreation/kernel/shared/image'
 import { opensExternally } from '../shared/external'
-import { shellChannels, type AgentClient, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
+import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
+import { boundQuit } from './quitBound'
 import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
-import { installAgent, type AgentInstallPlan } from './agentInstall'
+import { saveSkill } from './agentInstall'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -152,29 +153,6 @@ const nodeBinary = () =>
     ? resources('node', process.platform === 'win32' ? 'node.exe' : join('bin', 'node'))
     : (process.env['PICREATION_NODE'] ?? 'node')
 
-/** The setup dialog repeats the exact fixed targets, so page code cannot make the native prompt describe a different write. */
-async function confirmAgentInstall(plan: AgentInstallPlan): Promise<boolean> {
-  const client = plan.client === 'codex' ? 'Codex' : 'Claude Code'
-  const home = app.getPath('home')
-  const shown = (path: string) => `~${path.slice(home.length)}`
-  const detail = [
-    `将写入 ${shown(plan.config)}，添加 PiCreation 的 MCP 连接。`,
-    `将复制 ${plan.skillNames.length} 个 PiCreation 技能到 ${shown(plan.skills)}。`,
-    '不会启动 Agent，不会读取其他密钥，也不会覆盖已有的 PiCreation 配置或技能；遇到同名内容会停止并保留原样。',
-  ].join('\n\n')
-  const options = {
-    type: 'warning' as const,
-    message: `安装 PiCreation 到 ${client}？`,
-    detail,
-    buttons: ['安装', '取消'],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  }
-  const parent = theWindow.window
-  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-  return response === 0
-}
 // A Node outside the app cannot read inside app.asar, where electron-builder puts the page; it is unpacked beside it.
 const webRoot = () => join(import.meta.dirname, '../renderer').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
 
@@ -390,8 +368,14 @@ function handleShellRequests(): void {
     return picked.canceled ? [] : picked.filePaths
   }
   const which = (kind: unknown) => (kind === 'folder' ? 'openDirectory' : 'openFile')
-  // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
-  const access = security(admin, () => theWindow.window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
+  const access = security(
+    admin,
+    () => theWindow.window,
+    // A separate setup keeps to its folder here too, or trying it out would change the person's own agents.
+    { ...(home ? { home, env: {} } : { home: app.getPath('home'), env: process.env }), skillSource: builtInSkills() },
+    // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
+    app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined,
+  )
   const text = (value: unknown) => {
     if (typeof value !== 'string') throw new Error('expected a text')
     return value
@@ -411,6 +395,10 @@ function handleShellRequests(): void {
       if (!(await stat(path)).isDirectory()) return shell.showItemInFolder(path)
       const problem = await shell.openPath(path)
       if (problem) throw new Error(problem)
+    },
+    saveSkill: async (_event, skill: unknown) => {
+      const [folder] = await pick(['openDirectory', 'createDirectory'], '保存 Skill 到文件夹')
+      return folder === undefined ? { state: 'cancelled' } : saveSkill(builtInSkills(), text(skill), folder)
     },
     copyImage: async (_event, png: unknown, text: unknown, html: unknown) => {
       // A server's page from before the HTML was passed sends none: its picture and text still go.
@@ -455,18 +443,7 @@ function handleShellRequests(): void {
     setLanShare: (_event, enabled: boolean) => access.setLanShare(enabled),
     pair: (_event, request: Parameters<typeof access.pair>[0]) => access.pair(request),
     createToken: (_event, request: Parameters<typeof access.createToken>[0]) => access.createToken(request),
-    installAgent: (_event, asked: unknown) => {
-      const { client, token } = (asked ?? {}) as { client?: unknown; token?: unknown }
-      if ((client !== 'codex' && client !== 'claude-code') || typeof token !== 'string') throw new Error('expected an agent setup request')
-      return installAgent({
-        client: client as AgentClient,
-        token,
-        endpoint: `http://127.0.0.1:${local.listening}/mcp`,
-        home: app.getPath('home'),
-        skillSource: builtInSkills(),
-        confirm: confirmAgentInstall,
-      })
-    },
+    installAgent: (_event, request: Parameters<typeof access.installAgent>[0]) => access.installAgent(request),
     servers: () => servers.list.view(servers.problems),
     serverStatus: (_event, id: unknown) => servers.status(text(id)),
     chooseServer: (_event, id: unknown) => choose(id === null ? null : text(id)),
@@ -781,6 +758,9 @@ if (proxying) {
   if (mark.failed) app.disableHardwareAcceleration()
   // Quitting before the window painted is no crash, as when the kernel could not start and the user was told why.
   app.on('will-quit', () => mark.done())
+  // Added only here, to come last: electron-updater installs an update in a `quit` listener of its own, which may take
+  // longer than the bound.
+  app.on('will-quit', () => app.once('quit', () => boundQuit(nodeBinary())))
   void app
     .whenReady()
     .then(async () => {

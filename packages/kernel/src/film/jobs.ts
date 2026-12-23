@@ -6,7 +6,7 @@
 import type { CancelSignal } from '@picreation/plugin-api'
 import { accountOf } from '../auth'
 import type { Principal } from '../shared/auth'
-import type { FilmJob } from '../shared/filmExport'
+import { filmUnderWay, type FilmJob } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
 
 const NAMES: Record<FilmJob['kind'], string> = { export: '导出', transcribe: '转写', detach: '原声分离' }
@@ -26,10 +26,34 @@ export async function untilStopped<T>(work: () => Promise<T>, signal: CancelSign
   return Promise.race([work(), stopped])
 }
 
+/** How long work has to end once it is stopped: the programs it runs are killed after ten seconds (`processes.ts`). */
+export const ENDS_MS = 15_000
+
+/**
+ * What `work` comes to. When `signal` stops it, it fails with why, once it has ended and its files are gone, or after
+ * `ENDS_MS`: a program that hangs in a driver never ends, not even killed.
+ */
+export async function onceEnded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  const late = Promise.withResolvers<never>()
+  let timer: NodeJS.Timeout | undefined
+  const stopped = () => {
+    timer = setTimeout(() => late.reject(signal.reason), ENDS_MS)
+  }
+  signal.addEventListener('abort', stopped)
+  try {
+    return await Promise.race([work, late.promise])
+  } catch (error) {
+    throw signal.aborted ? signal.reason : error
+  } finally {
+    signal.removeEventListener('abort', stopped)
+    clearTimeout(timer)
+  }
+}
+
 export class FilmJobs {
   #job: FilmJob | null = null
   #controller = new AbortController()
-  /** Settles once the last job's work has ended, its files gone. */
+  /** Settles once the last job has ended. */
   #ended: Promise<unknown> = Promise.resolve()
   #closed = false
   readonly #listeners: ((job: FilmJob) => void)[] = []
@@ -44,15 +68,19 @@ export class FilmJobs {
     this.#listeners.push(listener)
   }
 
-  /** Starts `work` as the project's job. `done` settles as the work does, which the job's state tells everyone else. */
+  /**
+   * Starts `work` as the project's job, or has it wait for its `turn` first. `done` settles as the work does, which the
+   * job's state tells everyone else.
+   */
   start<T>(
     about: Pick<FilmJob, 'id' | 'kind' | 'cut' | 'by' | 'output'>,
     work: (at: FilmWork) => Promise<T>,
+    turn?: () => Promise<unknown>,
   ): { job: FilmJob; done: Promise<T> } {
     if (this.#closed) throw new KernelError('unavailable', '没有打开的项目')
-    if (this.#job?.state === 'running') throw new KernelError('conflict', `请等待${NAMES[this.#job.kind]}完成`)
+    if (filmUnderWay(this.#job)) throw new KernelError('conflict', `请等待${NAMES[this.#job.kind]}完成`)
     const { signal } = (this.#controller = new AbortController())
-    let job: FilmJob = { ...about, state: 'running', progress: 0 }
+    let job: FilmJob = { ...about, state: turn ? 'queued' : 'running', progress: 0 }
     const tell = (change: Partial<FilmJob>) => {
       this.#job = job = { ...job, ...change }
       for (const listener of this.#listeners) listener(job)
@@ -60,9 +88,17 @@ export class FilmJobs {
     tell({})
     const progress = (fraction: number) => {
       const percent = Math.floor(fraction * 100)
-      if (percent !== job.progress) tell({ progress: percent })
+      // Work that was given up on may go on for a while, when another job has started.
+      if (filmUnderWay(job) && percent !== job.progress) tell({ progress: percent })
     }
-    const done = work({ signal, progress }).then(
+    const begin = async () => {
+      if (turn) {
+        await untilStopped(turn, signal)
+        tell({ state: 'running' })
+      }
+      return work({ signal, progress })
+    }
+    const done = onceEnded(begin(), signal).then(
       (made) => {
         tell({ state: 'done', progress: 100 })
         return made
@@ -79,7 +115,7 @@ export class FilmJobs {
 
   /** Stops job `id` for the person who started it; resolves once it has ended, so another can start. */
   async cancel(id: string, principal: Principal | undefined): Promise<void> {
-    if (this.#job?.state !== 'running' || this.#job.id !== id || this.#job.by.id !== accountOf(principal))
+    if (!filmUnderWay(this.#job) || this.#job.id !== id || this.#job.by.id !== accountOf(principal))
       throw new KernelError('not-found', '未找到任务')
     await this.#stop()
   }
@@ -94,7 +130,7 @@ export class FilmJobs {
     if (last?.state === 'interrupted') this.#job = last
   }
 
-  /** Stops the job and starts no other, as its project closes; resolves once its files are gone. */
+  /** Stops the job and starts no other, as its project closes; resolves once it has ended. */
   close(): Promise<void> {
     this.#closed = true
     return this.#stop()

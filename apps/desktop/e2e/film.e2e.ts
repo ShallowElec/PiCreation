@@ -18,7 +18,7 @@ test('exports a two-shot episode with inspected previews after switching episode
     await startOf(page).getByRole('button', { name: '写剧本', exact: true }).click()
     const script = page.getByRole('main', { name: '剧本' })
     await page.getByRole('button', { name: '版本与建议' }).click()
-    await page.getByRole('button', { name: '外部助手' }).click()
+    await page.getByRole('button', { name: '外部 Agent', exact: true }).click()
     await page.getByRole('button', { name: '管理外部 Agent' }).click()
     const drawer = page.getByRole('button', { name: '关闭版本与候选' })
     await expect(drawer).toBeHidden()

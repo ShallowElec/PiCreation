@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { request, ServerResponse } from 'node:http'
-import { connect, createServer, type Socket } from 'node:net'
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -242,6 +242,9 @@ async function serverWith(count: number, maxProjects = 8, also: string[] = []): 
 const get = (url: string, path: string, cookie: string, headers: Record<string, string> = {}) =>
   fetch(new URL(path, url), { headers: { cookie, ...headers }, redirect: 'manual' })
 
+const post = (url: string, path: string, cookie: string, body = '') =>
+  fetch(new URL(path, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body })
+
 /** What the kernel of a project heard of a request, once it is ready to answer. */
 const echoed = (url: string, path: string, cookie: string, headers: Record<string, string> = {}) =>
   vi.waitFor(
@@ -453,6 +456,22 @@ describe("the gateway's projects", () => {
     expect(shutDown(a)).toBe(false)
   })
 
+  it.skipIf(process.platform === 'win32')('ends the programs a kernel leaves running as it crashes', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    let program: Socket | undefined
+    const programs = createServer((socket) => (program = socket.resume())).listen(0, '127.0.0.1')
+    onTestFinished(() => {
+      programs.close()
+      program?.destroy()
+    })
+    await vi.waitFor(() => expect(programs.listening).toBe(true))
+    await post(url, `/p/${ids[0]}/program`, cookie, String((programs.address() as AddressInfo).port))
+    await vi.waitFor(() => expect(program).toBeDefined(), { timeout: 4_000 })
+    await post(url, `/p/${ids[0]}/crash`, cookie)
+    await vi.waitFor(() => expect(program!.destroyed).toBe(true))
+  })
+
   it('starts a kernel only once the one before it has let go of its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
@@ -501,6 +520,53 @@ const heard = async (id: string) =>
     .map((line) => JSON.parse(line) as Record<string, unknown>)
 
 const ownerId = async () => ((await accounts()) as { id: string }[])[0]!.id
+
+describe('the turn to export a film', () => {
+  /** Two projects that have a film to export: `a`, whose turn it is, and `b`, which waits for `next`. */
+  async function exporting() {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    for (const id of [a, b]) {
+      await opened(url, id, cookie)
+      await reportBusy(url, id, cookie, { films: 1 })
+    }
+    expect(await ask(url, a, cookie, { op: 'filmTurn' })).toEqual({ value: null })
+    const next = ask(url, b, cookie, { op: 'filmTurn' })
+    // A kernel's asks reach the gateway in order.
+    await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    return { url, cookie, a, b, next }
+  }
+
+  it.each([
+    ['has no film job under way', (url: string, id: string, cookie: string) => reportBusy(url, id, cookie, { runs: 1 })],
+    ['crashed', (url: string, id: string, cookie: string) => post(url, `/p/${id}/crash`, cookie)],
+  ])('is the next project’s once the kernel before it %s', async (_, ends) => {
+    const { url, cookie, a, next } = await exporting()
+    let given = false
+    void next.then(() => (given = true))
+    await ask(url, a, cookie, { op: 'person', account: await ownerId() })
+    expect(given).toBe(false)
+    await ends(url, a, cookie)
+    expect(await next).toEqual({ value: null })
+  })
+
+  it('is given to nobody once the server stops for an update, which waits for the film under way', async () => {
+    const { url, cookie, a, b, next } = await exporting()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let finished = false
+    void running[0]!.finishJobs(true).then(() => (finished = true))
+    expect((await next).error?.message).toBe('服务器正在更新，请稍后重试')
+    await reportBusy(url, b, cookie, {})
+    await vi.waitFor(async () => expect(await workerCalls()).toContainEqual({ name: 'jobsList', args: [] }))
+    await ask(url, b, cookie, { op: 'person', account: await ownerId() })
+    expect(finished).toBe(false)
+    await reportBusy(url, a, cookie, {})
+    await vi.waitFor(() => {
+      vi.advanceTimersByTime(MINUTE)
+      expect(finished).toBe(true)
+    })
+  })
+})
 
 describe("a server's people and their projects", () => {
   it('keeps both fields two kernels patch of one person at once, and tells every kernel', async () => {
@@ -1430,12 +1496,16 @@ async function workerSays(type: string, data: unknown): Promise<void> {
 }
 
 describe("the server's worker", () => {
-  it('runs its worker never to shut the machine down without gateway.json, and to keep the disk above its floor', async () => {
+  it('runs its worker never to shut the machine down without gateway.json', async () => {
     await start()
-    const args = await workerArgs()
-    expect(args).toContain('--no-halt')
-    // The disk's floor, 2 GiB.
-    expect(args[args.indexOf('--disk-floor') + 1]).toBe(String(2 * 2 ** 30))
+    expect(await workerArgs()).toContain('--no-halt')
+  })
+
+  it("has its worker and each project's kernel keep 2 GiB of the disk free", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const { heard } = await opened(url, ids[0]!, cookie)
+    for (const args of [await workerArgs(), (heard as unknown as { args: string[] }).args])
+      expect(args[args.indexOf('--disk-floor') + 1]).toBe(String(2 * 2 ** 30))
   })
 
   it("runs its worker and each project's kernel on the plugin catalog it is given", async () => {
@@ -1554,6 +1624,7 @@ describe("the server's worker", () => {
         expect(await heard(id)).toContainEqual({ type: 'server-closing', at: expect.any(Number), reason: 'cap' }),
       )
       expect((await workerCalls()).map((call) => call.name)).toEqual(expect.arrayContaining(['idleSettings', 'queueClose', 'idleShutdown']))
+      expect((await ask(url, id, cookie, { op: 'filmTurn' })).error?.message).toBe('服务器即将关闭，不再接受新任务')
     } finally {
       delete process.env['FAKE_WORKER_UP_MS']
     }

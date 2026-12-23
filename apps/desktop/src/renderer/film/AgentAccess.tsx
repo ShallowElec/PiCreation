@@ -34,9 +34,9 @@ export function AgentAccess({ store }: { store: Store }) {
   if (!allowed) return null
   const settings = () => store.set({ place: { place: 'settings', section: 'external-agents', from: store.state.place } })
   return (
-    <section className="film-agent-access" aria-label="外部助手">
-      <button type="button" aria-label="外部助手" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        外部助手
+    <section className="film-agent-access" aria-label="外部 Agent">
+      <button type="button" aria-label="外部 Agent" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        外部 Agent
         <small>{project}</small>
       </button>
       {open && (
@@ -44,13 +44,13 @@ export function AgentAccess({ store }: { store: Store }) {
           {tokens === null && !failed && <small>正在读取…</small>}
           {failed && (
             <span role="alert">
-              无法读取外部助手
+              无法读取外部 Agent
               <button type="button" onClick={() => setAttempt((value) => value + 1)}>
                 重试
               </button>
             </span>
           )}
-          {tokens?.length === 0 && <small>没有已授权的外部助手</small>}
+          {tokens?.length === 0 && <small>没有已授权的外部 Agent</small>}
           {tokens?.map((token) => (
             <article key={token.id}>
               <b>{token.name}</b>
