@@ -80,6 +80,24 @@ describe('flight', () => {
     expect(zoom.camera.z).toBe(2)
   })
 
+  it.each([33, 16, 8])('keeps up with a wheel that turns on through a zoom, in frames of %i ms', (ms) => {
+    setMotion({ motion: 'normal', still: [] })
+    let draw: ((now: number) => void) | undefined
+    vi.stubGlobal('requestAnimationFrame', (frame: (now: number) => void) => ((draw = frame), 1))
+    vi.stubGlobal('cancelAnimationFrame', () => (draw = undefined))
+    const view = new View()
+    for (let turned = 0; turned < 500; turned += ms) {
+      // The browser hands over a frame's notches just before it draws, and says when the frame began.
+      const began = performance.now()
+      vi.advanceTimersByTime(1)
+      view.zoomSmoothly(2 ** (ms / 500), { x: 0, y: 0 })
+      draw?.(began)
+      vi.advanceTimersByTime(ms - 1)
+    }
+    expect(view.camera.z).toBeGreaterThan(1.75)
+    expect(view.camera.z).toBeLessThan(2)
+  })
+
   it('stops a pending zoom and applies no inertia with motion off', () => {
     setMotion({ motion: 'off', still: [] })
     const view = new View()
