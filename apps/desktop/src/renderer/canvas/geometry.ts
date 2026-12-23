@@ -3,7 +3,7 @@ import { socketsFor, type Role, type Socket } from '@picreation/kernel/shared/im
 import { CONTROL_ROW, intersects, pictureFootprint, placeAround } from '@picreation/kernel/shared/layout'
 import { fitInto, type Camera, type Point, type Rect } from './camera'
 
-// The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
+// The kernel lays out agents' pictures by the same boxes and rules.
 export { nodeRect } from '@picreation/kernel/shared/image'
 export {
   aligned,

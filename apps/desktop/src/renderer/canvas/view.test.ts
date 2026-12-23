@@ -143,6 +143,22 @@ describe('flight', () => {
     vi.advanceTimersByTime(700)
     expect([view.open, view.camera]).toEqual([null, camera])
   })
+
+  it.each<[string, (view: View) => void, Camera | undefined]>([
+    ['opened', (view) => view.openFocus('a'), undefined],
+    ['opened from the editor', (view) => view.openFocus('a', 420, { x: 5, y: 0, z: 1 }), undefined],
+    ['edited', () => undefined, { x: 5, y: 0, z: 1 }],
+  ])('left while a picture is %s, the canvas is at once as it was before that, and stays so', (_, enter, back) => {
+    setMotion({ motion: 'normal', still: [] })
+    const view = new View()
+    view.setCamera({ x: 5, y: 0, z: 1 })
+    enter(view)
+    vi.advanceTimersByTime(200)
+    view.leave(back)
+    const left = [view.open, view.camera]
+    vi.advanceTimersByTime(700)
+    expect([left, [view.open, view.camera]]).toEqual(Array(2).fill([null, { x: 5, y: 0, z: 1 }]))
+  })
 })
 
 describe('settled zoom', () => {

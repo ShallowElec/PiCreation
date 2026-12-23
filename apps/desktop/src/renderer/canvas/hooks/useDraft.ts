@@ -22,8 +22,9 @@ import { api } from '../../bridge'
 import { mayContinue } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
-import { useStore, type Store } from '../../store'
+import { startWritten, type Store } from '../../store'
 import { toast } from '../../toast'
+import { register } from '../../unsaved'
 import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
 import { clearSpot } from '../geometry'
@@ -76,6 +77,52 @@ const asking = new WeakMap<act.Draft, Promise<string | null>>()
 /** The new picture a canvas is to go on with: the one written last, else the one the kernel did not make. */
 const unmade = ({ keptDraft, askedDraft }: Store['state']): act.Draft | null =>
   [keptDraft, askedDraft].find((d) => d && !asking.has(d)) ?? null
+
+/** The new picture being written on the canvas, for `keepDrafts`: a press away leaves it as `leave` does. */
+let writing: { draft(): act.Draft | null; leave(): Promise<void> } | undefined
+
+/**
+ * Has what only this window keeps (`keepStart`) kept in the project before the window goes for good: each new picture
+ * that is none yet, and the words on the empty canvas, as a picture not run. Until the function this returns is called.
+ */
+export function keepDrafts(store: Store): () => void {
+  /** The next to make: one kept over the canvas or for it, else the words no picture was begun of. */
+  const next = (): act.Draft | undefined => {
+    const { askedDraft, keptDraft, start } = store.state
+    if (askedDraft || keptDraft) return askedDraft ?? keptDraft ?? undefined
+    if (!start.recipe?.prompt.trim()) return undefined
+    const at = clearSpot({ x: 0, y: 0 }, draftSize(start.recipe), act.allRects(store))
+    return { at, recipe: start.recipe, inputs: [], fromStart: true }
+  }
+  const left = () => {
+    const draft = writing?.draft()
+    if (!(draft && written(draft)) && !startWritten(store.state)) return undefined
+    return `新图片：${store.state.online ? '未保存' : '未连接'}`
+  }
+  return register({
+    isOfWindow: true,
+    left,
+    save: async () => {
+      if (writing?.draft()) await writing.leave()
+      for (let d = next(); d && !writing?.draft(); d = next()) {
+        // The canvas goes on with none that is being made.
+        const making = asking.get(d) ?? act.createPicture(store, d, false)
+        asking.set(d, making)
+        const id = await making
+        asking.delete(d)
+        if (!id) break
+        const { askedDraft, keptDraft, awaitingStart } = store.state
+        store.set({
+          ...(askedDraft === d && { askedDraft: null }),
+          ...(keptDraft === d && { keptDraft: null }),
+          ...(d.fromStart && { start: {} }),
+          ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: id } }),
+        })
+      }
+      return left() === undefined
+    },
+  })
+}
 
 /** Whether words are typed in the draft's field, which the draft itself has only once the field is left. */
 const typing = () => !!document.querySelector<HTMLTextAreaElement>('.draft-card .card2d-field')?.value.trim()
@@ -237,14 +284,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     },
     [store],
   )
-  const library = useStore(store, (s) => s.library)
-  const away = elsewhere || library
   const free = draft === null
   // A draft that is no picture yet and shows nowhere (`unmade`) goes on here once the canvas alone shows, with no other
-  // on it. In a picture opened over it, or among all projects, it waits: there it would take each press and Escape for
-  // its own.
+  // on it. In a picture opened over it, it waits: there it would take each press and Escape for its own.
   useEffect(() => {
-    if (away) {
+    if (elsewhere) {
       if (!draftRef.current) return
       leaveField()
       store.set({ keptDraft: draftRef.current })
@@ -270,7 +314,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // The one being written here is kept too, as the page goes.
       if (unmade(store.state) !== draftRef.current) take()
     })
-  }, [store, away, free, setDraft])
+  }, [store, elsewhere, free, setDraft])
   /** Drops the start the new picture waits on, as it goes without becoming a picture, or is made and run. */
   const dropStart = useCallback(() => {
     const asked = store.state.awaitingStart
@@ -512,6 +556,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       }),
     [finishDraft],
   )
+  useEffect(() => {
+    writing = { draft: () => draftRef.current, leave: () => finishDraft(false) }
+    return () => void (writing = undefined)
+  }, [finishDraft])
   // Loaded anew by anything else, as when another window opens another project, this window keeps the draft for when the
   // project is open in it again; one with no words and no line goes, as a press away drops it.
   useEffect(() => {

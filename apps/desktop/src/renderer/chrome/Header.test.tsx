@@ -1,0 +1,434 @@
+import type { SaveState, Session } from '@picreation/kernel/shared/api'
+import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
+import { filmId } from '@picreation/kernel/shared/film'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
+import type { ReactNode } from 'react'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import * as act from '../actions'
+import * as commands from '../actions/commands'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { gateway } from '../gateway'
+import { holdModal } from '../modal'
+import { Store, type Workspace } from '../store'
+import { register } from '../unsaved'
+import { DeliveryHost } from './ExportCard'
+import { Header, presenceLabel, VIEW_ONLY } from './Header'
+
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+const heard = vi.hoisted(() => {
+  const heard = new Set<(e: KeyboardEvent) => void>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: () => void) => type === 'keydown' && heard.add(listener),
+    removeEventListener: (type: string, listener: () => void) => type === 'keydown' && heard.delete(listener),
+  })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('HTMLElement', class {})
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return heard
+})
+
+// The fake DOM has no layout to open a menu by.
+vi.mock('../popover', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}))
+
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
+
+afterEach(() => vi.restoreAllMocks())
+
+const APP_ENTRY = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+/** The app's own commands and keys, as the kernel lists them. */
+const ENTRIES = [
+  ...APP_COMMANDS.map((data) => ({ ...APP_ENTRY, kind: 'commands', id: data.id, data })),
+  ...APP_KEYBINDINGS.map((data, i) => ({ ...APP_ENTRY, kind: 'keybindings', id: String(i), data })),
+]
+
+const OWNER = ['view', 'edit', 'run', 'own']
+const EDITOR = ['view', 'edit', 'run']
+
+const setting = (id: string, kind: 'character' | 'voice', pictured = false) => ({
+  id,
+  kind,
+  name: id,
+  created: 0,
+  current: 'r',
+  revisions: [
+    {
+      id: 'r',
+      created: 0,
+      notes: '',
+      avoid: '',
+      references: pictured ? [{ asset: `${'a'.repeat(64)}.png`, kind: 'image', name: id }] : [],
+      variant: '',
+    },
+  ],
+})
+
+/**
+ * A page on project 海边灯塔, open on `at`, that has spent `spent` yuan, with a budget of `budget` yuan or none; with
+ * `owner`, the project is theirs, shared with the page's person. It has `episodes` of them, and `settings`. Its file
+ * stands as `saved` when the page opens.
+ */
+function page({
+  at = 'canvas' as Workspace,
+  spent = 0,
+  budget = null as number | null,
+  scopes = OWNER,
+  owner = undefined as string | undefined,
+  saved = { state: 'saved' } as SaveState,
+  history = {} as object,
+  episodes = 1,
+  settings = [] as ReturnType<typeof setting>[],
+} = {}) {
+  const records = [
+    ...Array.from(
+      { length: episodes },
+      (_, i) => [filmId('episode', `episode-${i + 1}`), 'episode', { name: `第 ${i + 1} 集`, created: i }] as const,
+    ),
+    ...settings.map(({ id, ...params }) => [filmId('entity', id), 'entity', params] as const),
+  ]
+  const session = {
+    documentId: 'tide',
+    rev: 3,
+    saved,
+    history,
+    runs: [],
+    downloads: { downloads: [] },
+    document: {
+      nodes: Object.fromEntries(records.map(([id, type, params]) => [id, { id, type, position: { x: 0, y: 0 }, params }])),
+      edges: {},
+    },
+    project: { name: '海边灯塔', dir: '/projects/lighthouse', ...(owner ? { owner } : {}) },
+    llmSpent: [],
+    spent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
+    preferences: { keys: {}, remoteMachines: false, budget: budget === null ? null : { amount: budget, currency: 'CNY' } },
+    principal: { scopes },
+    contributions: { entries: ENTRIES },
+    backend: { models: [], backends: [], runsOn: {} },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ workspace: at })
+  return store
+}
+
+/** Presses `key` with Ctrl, as the window hears it. */
+const press = (key: string) => {
+  const event = { key, code: `Key${key.toUpperCase()}`, ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, target: null }
+  for (const hear of heard) hear({ ...event, preventDefault: () => undefined } as unknown as KeyboardEvent)
+}
+
+it.each(['canvas', 'script', 'board', 'edit'] as const)('names the pages the same on %s and marks the one open', (at) => {
+  const shown = mount(<Header store={page({ at })} />)
+  const pages = ['画布', '剧本', '分镜', '剪辑']
+  expect(shown.said().filter((name) => pages.includes(name))).toEqual(pages)
+  expect(shown.tagged('button').filter((b) => b['aria-current'] === 'page')).toHaveLength(1)
+})
+
+it.each([
+  ['canvas', '画布'],
+  ['script', '剧本'],
+  ['board', '分镜'],
+  ['edit', '剪辑'],
+] as const)('%s has its name as its first heading', (at, name) => {
+  expect(mount(<Header store={page({ at })} />).headings()).toEqual([name])
+})
+
+it('shows the page pressed as the one to come until this one is saved', async () => {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const release = register({ left: () => '剧本：正在保存', save: () => promise })
+  const shown = mount(<Header store={page({ at: 'script' })} />)
+  const look = () => ['aria-current', 'aria-busy'].map((state) => shown.said().filter((_, i) => shown.tagged('button')[i]?.[state]))
+  await shown.click('剪辑')
+  const during = look()
+  await shown.settle(() => resolve(true))
+  release()
+  expect([during, look()]).toEqual([
+    [['剧本'], ['剪辑']],
+    [['剪辑'], []],
+  ])
+})
+
+it('goes to the page pressed', async () => {
+  const store = page()
+  const shown = mount(<Header store={store} />)
+  await shown.click('剪辑')
+  await shown.settle()
+  expect(store.state.workspace).toBe('edit')
+})
+
+it.each([
+  ['the owner', OWNER, ['项目', '海边灯塔', '撤销', '重做'], false],
+  ['who may edit', EDITOR, ['海边灯塔', '撤销', '重做'], false],
+  ['who may only look', ['view'], [], true],
+])('at its left on 剧本 gives %s what they may do', (_, scopes, buttons, viewOnly) => {
+  const shown = mount(<Header store={page({ at: 'script', scopes, history: { undo: '修改剧本', redo: '添加镜头' } })} />)
+  const said = shown.said()
+  expect(said.slice(0, said.indexOf('画布'))).toEqual(buttons)
+  expect(shown.text()).toContain('海边灯塔')
+  expect(shown.text().includes('仅查看')).toBe(viewOnly)
+})
+
+it.each([
+  ['the owner of a project', {}, ['重命名', '新建剧集', '导出项目', '清理未使用的文件']],
+  ['one who may edit a project', { scopes: EDITOR }, ['新建剧集']],
+])('the menu under the project’s name gives %s what they may do', async (_, over, rows) => {
+  const shown = mount(<Header store={page(over)} />)
+  const before = shown.said()
+  await shown.click('海边灯塔')
+  const at = before.indexOf('海边灯塔') + 1
+  const opened = shown.said().slice(at, at + shown.said().length - before.length)
+  // Showing the folder needs the desktop app, as this page is in a browser.
+  expect(opened.filter((name) => !name.includes('在文件夹中显示'))).toEqual(rows)
+})
+
+it.each([
+  ['to edit, leaves renaming it to its owner', OWNER, ['仅所有者：由 阿明 共享']],
+  [
+    'only to look, leaves cleaning it up to those who may change it too',
+    ['view', 'own'],
+    ['仅所有者：由 阿明 共享', `仅查看：${VIEW_ONLY}`],
+  ],
+])('the menu of a project another person shared %s', async (_, scopes, unavailable) => {
+  const shown = mount(<Header store={page({ scopes, owner: '阿明' })} />)
+  await shown.click('海边灯塔')
+  await shown.click('重命名')
+  expect(shown.tagged('input')).toEqual([])
+  const tips = shown
+    .tagged('button')
+    .filter((b) => b['aria-disabled'] === 'true')
+    .map((b) => b['data-tip'])
+  expect(tips.filter((tip) => !tip?.startsWith('需桌面版'))).toEqual(unavailable)
+})
+
+it('renames the project in place', async () => {
+  const shown = mount(<Header store={page()} />)
+  await shown.click('海边灯塔')
+  await shown.click('重命名')
+  expect(shown.tagged('input').map((a) => a['aria-label'])).toEqual(['项目名称'])
+})
+
+it('shares the owner’s project on a server in place, adding people only to look unless chosen otherwise', async () => {
+  vi.stubGlobal('innerWidth', 1600)
+  vi.stubGlobal('innerHeight', 1000)
+  vi.stubGlobal('DOMRect', class {})
+  vi.spyOn(gateway, 'projects.members').mockResolvedValue({ members: [], people: [{ id: 'c', name: '小刚' }] })
+  const share = vi.spyOn(gateway, 'projects.share').mockResolvedValue(undefined)
+  const store = page()
+  store.set({ server: { name: '机房', role: 'member' } })
+  const shown = mount(
+    <>
+      <Header store={store} />
+      <DeliveryHost store={store} />
+    </>,
+  )
+  await shown.click('海边灯塔')
+  await shown.click('共享给成员')
+  await shown.click('共享给 小刚')
+  // Under the page's own.
+  expect([store.state.place, shown.headings()[1], share.mock.calls]).toEqual([{ place: 'canvas' }, '共享「海边灯塔」', [['', 'c', 'view']]])
+})
+
+it('names the server and the person’s part on it beside the project, in a window on a server', () => {
+  const store = page()
+  store.set({ server: { name: '机房', role: 'member' } })
+  const shown = mount(<Header store={store} />)
+  const chip = shown.tagged('span').find((a) => a.class === 'server-chip')
+  expect([chip?.['data-tip'], shown.text().includes('机房成员')]).toEqual(['这个窗口连着「机房」，你是成员', true])
+})
+
+it.each([
+  ['nothing with one episode', 1, false],
+  ['the open one with two', 2, true],
+])('names of the episodes %s', (_, episodes, named) => {
+  expect(
+    mount(<Header store={page({ at: 'script', episodes })} />)
+      .said()
+      .includes('第 1 集'),
+  ).toBe(named)
+})
+
+it('opens another episode from the list of them, once what waited here is saved', async () => {
+  const store = page({ at: 'script', episodes: 2 })
+  const steps: string[] = []
+  const save = async () => steps.push(`saved in ${store.state.opened.episode ?? 'the first'}`) > 0
+  const release = register({ left: () => '剧本：正在保存', save })
+  const shown = mount(<Header store={store} />)
+  await shown.click('第 1 集')
+  await shown.click('第 2 集')
+  await shown.settle()
+  release()
+  expect([steps, store.state.opened.episode]).toEqual([['saved in the first'], 'episode-2'])
+})
+
+it('makes an episode under the name asked for in the menu, with the next number as its first', async () => {
+  const sent = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 3, result: null })
+  const shown = mount(<Header store={page({ episodes: 2 })} />)
+  await shown.click('海边灯塔')
+  await shown.click('新建剧集')
+  expect(shown.valueOf('剧集名称')).toBe('第 3 集')
+  await shown.type('剧集名称', '番外')
+  await shown.fire('submit', 'new-episode')
+  await shown.settle()
+  const put = sent.mock.calls.flatMap(([{ args }]) => (args as { put: { params: object }[] }).put.map(({ params }) => params))
+  expect(put).toContainEqual(expect.objectContaining({ name: '番外' }))
+})
+
+const NOTHING_TO_UNDO = { ok: false, code: 'nothing_to_undo', message: '', rev: 0 } as const
+
+it.each([
+  ['by its button', async (shown: ReturnType<typeof mount>) => shown.click('撤销')],
+  ['by its key', () => press('z')],
+])('undoes %s only once what is still being written is saved', async (_, go) => {
+  const steps: string[] = []
+  vi.spyOn(api, 'undo').mockImplementation(async () => (steps.push('undone'), NOTHING_TO_UNDO))
+  const store = page({ at: 'board', history: { undo: '修改镜头' } })
+  const release = register({ left: () => '剧本：正在保存', save: async () => steps.push('saved') > 0 })
+  const shown = mount(<Header store={store} />)
+  expect(shown.tagged('button').find((b) => b['aria-label'] === '撤销')?.['data-tip']).toContain('撤销「修改镜头」')
+  await go(shown)
+  await shown.settle()
+  release()
+  expect(steps).toEqual(['saved', 'undone'])
+})
+
+it('leaves its keys to a menu or a drawer open over the page', async () => {
+  const undo = vi.spyOn(act, 'undo').mockResolvedValue(undefined)
+  const shown = mount(<Header store={page({ at: 'board', history: { undo: '修改镜头' } })} />)
+  const close = holdModal('menu', { covers: false })
+  await shown.settle(() => press('z'))
+  const under = undo.mock.calls.length
+  close()
+  await shown.settle(() => press('z'))
+  expect([under, undo.mock.calls.length]).toEqual([0, 1])
+})
+
+it('undoes nothing while what is being written cannot be saved', async () => {
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue(NOTHING_TO_UNDO)
+  const release = register({ left: () => '剧本：正在保存', save: () => Promise.resolve(false) })
+  const shown = mount(<Header store={page({ at: 'board', history: { undo: '修改镜头' } })} />)
+  await shown.click('撤销')
+  await shown.settle()
+  release()
+  expect(undo).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['nothing while the file is written', { state: 'saving' }, undefined],
+  ['nothing once it is', { state: 'saved' }, undefined],
+  ['why the file could not be written', { state: 'failed', reason: '磁盘已满' }, '磁盘已满'],
+  ['a system’s error in words', { state: 'failed', reason: 'ENOSPC: no space left on device' }, '磁盘空间不足'],
+])('says of saving %s', (_, saved, why) => {
+  const shown = mount(<Header store={page({ at: 'script', saved: saved as SaveState })} />)
+  const says = saved.state === 'failed'
+  expect([shown.text().includes('保存失败'), shown.said().includes('重试'), shown.text().includes('已保存')]).toEqual([says, says, false])
+  expect(shown.text()).toContain(why ?? '剧本')
+})
+
+it('leads to the notice about what is not saved, which says more and has the ways on', async () => {
+  const release = register({ left: () => '剧本：未连接', save: () => Promise.resolve(false), hasFailed: () => true })
+  const shown = mount(<Header store={page({ at: 'script' })} />)
+  const focus = vi.fn()
+  const found = vi.spyOn(document, 'querySelector').mockReturnValue({ focus } as unknown as Element)
+  expect([shown.said().includes('重试'), shown.text().includes('未连接')]).toEqual([false, false])
+  await shown.click('未保存')
+  release()
+  expect([found.mock.lastCall, focus.mock.calls.length]).toEqual([['.film-save-issue'], 1])
+})
+
+it('writes a project’s file again on 重试', async () => {
+  const sent = vi.spyOn(commands, 'send').mockResolvedValue({ ok: true, rev: 0, result: null } as never)
+  const shown = mount(<Header store={page({ at: 'script', saved: { state: 'failed', reason: '磁盘已满' } })} />)
+  await shown.click('重试')
+  await shown.settle()
+  expect(sent).toHaveBeenCalledWith('film.save', { put: [], remove: [] }, undefined, 3, 'tide')
+})
+
+it.each([
+  ['below 80 % of it plainly', 30, 'ui-neutral'],
+  ['from 80 % of it as a warning', 40, 'ui-warn'],
+  ['once it is reached as an error', 50, 'ui-danger'],
+])('shows the project’s spend against its budget %s', (_, spent, tone) => {
+  const shown = mount(<Header store={page({ spent, budget: 50 })} />)
+  expect(shown.text()).toContain(`¥${spent}`)
+  expect(shown.tagged('span').map((a) => a.class)).toContain(`ui-meter-fill ${tone}`)
+})
+
+/** Lays the bar out: what is in a half of it fits once that steps back to `level`. */
+function fitsFrom(level: number) {
+  const node = Object.getPrototypeOf(document.body) as object
+  Object.defineProperties(node, {
+    clientWidth: { configurable: true, value: 1 },
+    scrollWidth: {
+      configurable: true,
+      get(this: { attrs: Record<string, string> }) {
+        return (this.attrs['data-tight']!.match(/\d/g)?.length ?? 0) < level ? 2 : 1
+      },
+    },
+  })
+  onTestFinished(() => ['clientWidth', 'scrollWidth'].forEach((width) => Reflect.deleteProperty(node, width)))
+}
+
+// The styles, which these tests go without, take them out of the bar at the same levels.
+it.each<[string, number, string[], string[]]>([
+  ['has neither while there is room', 0, OWNER, []],
+  ['has neither while the words and names stepping back make the room', 3, OWNER, []],
+  ['has the people first', 4, EDITOR, ['presence']],
+  ['then has the spend too', 5, OWNER, ['presence', 'spend']],
+  ['is there then for one who may only look, too', 6, ['view'], ['presence', 'spend']],
+])('of the people and the spend, the menu under the project’s name %s', async (_, level, scopes, moved) => {
+  fitsFrom(level)
+  const store = page({ spent: 32, scopes })
+  const there = { kind: 'person' as const, devices: [], selected: [], since: 1 }
+  store.set({ clients: ['小林', '小陈'].map((name) => ({ ...there, principalId: name, account: name, name })) })
+  const shown = mount(<Header store={store} />)
+  const facts = () => shown.tagged('span').flatMap((span) => (['presence', 'spend'].includes(span.class ?? '') ? [span.class!] : []))
+  const inBar = facts()
+  await shown.click('海边灯塔')
+  expect([inBar, facts().slice(0, -2)]).toEqual([['presence', 'spend'], moved])
+})
+
+it('shows no spend while nothing is spent and there is no budget', () => {
+  expect(mount(<Header store={page()} />).text()).not.toContain('本项目')
+})
+
+it('counts beside 设定与素材 the settings without a picture, but for voices', () => {
+  const settings = [setting('林舟', 'character'), setting('灯塔', 'character', true), setting('旁白', 'voice')]
+  const shown = mount(<Header store={page({ settings })} />)
+  expect(shown.tagged('button').find((b) => b['aria-label'] === '设定与素材')?.['aria-description']).toBe('1 项缺参考图')
+})
+
+it.each(['canvas', 'script', 'board'] as const)('opens 设定与素材 beside %s, lit meanwhile, and closes it again', async (at) => {
+  const shown = mount(<Header store={page({ at })} />)
+  const lit = () => shown.tagged('button').find((b) => b['aria-label'] === '设定与素材')?.['aria-expanded']
+  const seen = [[lit(), shown.said().includes('关闭素材与设定')]]
+  await shown.click('设定与素材')
+  seen.push([lit(), shown.said().includes('关闭素材与设定')])
+  await shown.click('设定与素材')
+  seen.push([lit(), shown.said().includes('关闭素材与设定')])
+  expect(seen).toEqual([
+    [false, false],
+    [true, true],
+    [false, false],
+  ])
+})
+
+it('names each person there once, with the devices their pages are on and how many pictures they selected', () => {
+  const device = (id: string) => ({ id, name: id, kind: 'browser' as const })
+  const people = [
+    {
+      principalId: 'a',
+      name: '阿明',
+      kind: 'person' as const,
+      account: 'a',
+      devices: [device('笔记本'), device('手机')],
+      selected: ['n1', 'n2'],
+      since: 1,
+    },
+    { principalId: 'b', name: '小红', kind: 'person' as const, account: 'b', devices: [], selected: [], since: 2 },
+  ]
+  expect(presenceLabel(people)).toBe('在线 2 人：阿明（笔记本、手机，选中了 2 张图）、小红')
+})
