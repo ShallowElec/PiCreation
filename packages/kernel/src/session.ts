@@ -87,6 +87,7 @@ import { PaidRequests, requestKey, unsure, type About, type Followed, type Payin
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, laneAt, originAccount, RunFailure, RunQueue, Unwatched, type Lane, type Run, type RunOrigin } from './runs'
+import { saidOf } from './said'
 import { accountOf, actorOf, isPerson, OWNER } from './auth'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
@@ -160,6 +161,8 @@ const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.accoun
  * kept, what a job would be sent as, and how a picture's recipe is written into its file.
  */
 export interface SessionBackends {
+  /** What a run failed with as a page may show it (`RunHooks.shown`). */
+  shown?: (message: string) => string
   runner(assetPath: (asset: string) => string | null): Runner
   /** The id a project names a model, LoRA, VAE or ControlNet by now, for one it may name it by from before; see Backends.current. */
   current: CurrentIds
@@ -314,6 +317,7 @@ export class Session {
       check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
       basis: (node) => nodeTypes.basis(node),
       restate: (node) => nodeTypes.restate(node),
+      prose: (node) => nodeTypes.prose(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
     })
     keepWordsOnUndo(this.bus)
@@ -329,6 +333,7 @@ export class Session {
     const report = throttleRuns(open(events.runs))
     this.runs = new RunQueue({
       accountNeeded,
+      ...(backends.shown ? { shown: backends.shown } : {}),
       job: (node, kind, origin) => {
         const run = kind === 'steps' ? this.#stepsRun(node, origin) : this.#generateRun(node, origin)
         if (typeof run !== 'string') this.#startedBy(node, origin)
@@ -483,12 +488,18 @@ export class Session {
    * an in-process caller, which is the owner. It has no default: a step left without its person on a server's kernel
    * is one nobody's undo takes.
    */
-  execute({ command, args, baseRev, documentId }: Request, principal: Principal | undefined): Outcome {
-    if (documentId !== undefined && documentId !== this.documentId)
-      return { ok: false, code: 'stale', message: '项目已切换', rev: this.bus.rev }
+  execute({ command, args, baseRev, documentId, id }: Request, principal: Principal | undefined): Outcome {
+    // This project's revision would tell the sender of another nothing, or that what it sent earlier was not done there.
+    if (documentId !== undefined && documentId !== this.documentId) return { ok: false, code: 'stale', message: '项目已切换', rev: -1 }
     const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
-    const outcome = this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
-    // Retrying an identical draft after a failed write produces no changes and hence no broadcast to save it.
+    const outcome = this.bus.execute({
+      command,
+      args,
+      ...by,
+      ...(baseRev === undefined ? {} : { baseRev }),
+      ...(id === undefined ? {} : { id }),
+    })
+    // A save sent again after a failed write changes nothing, so no broadcast has it written.
     if (command === 'film.save' && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
     return outcome
   }
@@ -1632,8 +1643,8 @@ export class Session {
         const { fixes = [], code, request } = error as Partial<RunFailure>
         const unit = unitOf(job)
         // One still open at its platform did not fail.
-        const said = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}：${reasonOf(error, this.#accountNeeded)}`
-        throw new RunFailure(said, { fixes, code, request, partial: { made, of: job.recipe.count } })
+        const words = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}：${reasonOf(error, this.#accountNeeded)}`
+        throw new RunFailure(words, { fixes, code, said: saidOf(error), request, partial: { made, of: job.recipe.count } })
       } finally {
         const left = sent?.id ?? call?.id
         if (left !== undefined) this.#paid.unfollowed(left)
@@ -1796,6 +1807,7 @@ export class Session {
           // A document holds JSON, which has no undefined: a platform that told no seed leaves the key out.
           ...(made.seed === undefined ? {} : { seed: made.seed }),
           ...(share ? { cost: share } : {}),
+          ...(made.note ? { note: made.note } : {}),
           at,
           ms,
           ...(provenance ? { provenance } : {}),
@@ -1966,14 +1978,19 @@ export class Session {
     } catch (error) {
       const failed = steps[at]
       if (!failed) throw error
-      const waiting = this.#paid
-        .all()
-        .find((r) => r.status === 'sent' && r.node === node && r.of?.kind === 'step' && r.of.step === failed.id)
+      const sent = this.#paid.all().filter((r) => r.node === node && r.of?.kind === 'step' && r.of.step === failed.id)
+      const waiting = sent.find((r) => r.status === 'sent') ?? sent.find((r) => r.status === 'sending')
       const ends = waiting && !signal.aborted ? this.#paid.unfollowed(waiting.id, error) : error
       const message = reasonOf(ends, this.#accountNeeded)
       const failure = ends instanceof RunFailure ? ends : undefined
       const where = { id: failed.id, input: read, call: callOf(failed) }
-      throw new RunFailure(message, { fixes: failure?.fixes, step: where, code: failure?.code, request: failure?.request })
+      throw new RunFailure(message, {
+        fixes: failure?.fixes,
+        step: where,
+        code: failure?.code,
+        said: saidOf(ends),
+        request: failure?.request,
+      })
     }
   }
 

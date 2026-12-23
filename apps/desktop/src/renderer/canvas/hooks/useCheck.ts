@@ -162,7 +162,7 @@ export function useQueuedStepChecks(store: Store): void {
     JSON.stringify(
       [...s.runs.values()].flatMap((r) => {
         const p = r.state === 'queued' || r.state === 'running' ? readImage(s.doc.nodes[r.node]) : undefined
-        return p?.steps.some((step) => step.on) ? [[r.node, stepChecksKey(p, s.backend)]] : []
+        return p?.steps.some((step) => step.on) ? [[r.node, stepChecksKey(p, s)]] : []
       }),
     ),
   )
@@ -218,7 +218,7 @@ export function useStepsCost(store: Store, id: string): StepsEstimate {
  */
 function stepsCostKey(s: Store['state'], id: string): string | null {
   const p = readImage(s.doc.nodes[id])
-  return p?.steps.some((step) => step.on) ? `${remakesSame(s.doc, id)}\n${stepChecksKey(p, s.backend)}` : null
+  return p?.steps.some((step) => step.on) ? `${remakesSame(s.doc, id)}\n${stepChecksKey(p, s)}` : null
 }
 
 /**

@@ -103,6 +103,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
+import { shownWith } from './said'
 import {
   keyFile,
   keychainVault,
@@ -170,7 +171,6 @@ import {
   workerRoutes,
   viewerOf,
 } from './worker'
-import { pathCutter } from './withoutPaths'
 import { CarriedModels, carriedTo } from './workerCarried'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
@@ -531,26 +531,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Its clients hear the backends again once someone brings a model, or the owner decides on one, as it is listed anew to each.
   const carriedModels = options.worker
     ? new CarriedModels(join(dataDir, 'carried-models.json'), () =>
-        emit('backend', listedByWorker(backends.info(OWNER), library.list(), cutter())),
+        emit('backend', listedByWorker(backends.info(OWNER), library.list(), shown)),
       )
     : null
   // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
   const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
   /**
-   * How a worker cuts an engine's words for its clients and its owner: every path to its name, and the folders whose
-   * names say whose they are (its owner's, its data, models, plugins and temp) to no name at all. A listing of its
-   * backends makes one for all its words, which may be hundreds: the library's state counts the files of each folder.
+   * The folders whose names say whose they are: the computer's owner's, its data and temp, and once the library and the
+   * plugins are there, theirs.
    */
-  const cutter = () =>
-    pathCutter([
-      homedir(),
-      dataDir,
-      tmpdir(),
-      ...library.state().folders.map((folder) => folder.path),
-      ...plugins.workerPlugins().map((plugin) => plugin.dir),
-    ])
-  /** An engine's words that a worker tells one at a time, such as a job's phase, as `cutter` cuts them. */
-  const told = (text: string) => cutter()(text)
+  let ownFolders = () => [homedir(), dataDir, tmpdir()]
+  /** An engine's words as the log keeps them and a worker tells them to its clients and its owner. */
+  const shown = shownWith(() => ownFolders())
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -564,7 +556,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
         failed: (what, error) => logs.failed(what, error),
-        told,
+        told: shown,
         activity: () => {
           idle?.activity()
           serverNews?.changed()
@@ -599,7 +591,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
 
-  const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
+  const logs = new Logs((batch) => emit('log', batch), {
+    file: join(dataDir, 'logs', 'kernel.log'),
+    shown,
+    consoleKept: options.worker === true,
+  })
   const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
   const nodeTypes = new NodeTypes(APP_NODE_TYPES)
   const sites = new SiteRegistry((problem) => logs.add('kernel', 'warn', `left out a model site: ${problem}`))
@@ -639,7 +635,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
-      emit('backend', options.worker ? listedByWorker(info, library.list(), cutter()) : info)
+      emit('backend', options.worker ? listedByWorker(info, library.list(), shown) : info)
       // Where each engine stands is in what the server's people see of it.
       serverNews?.changed()
       // A plugin's backends say they run in the cloud only once its process reports.
@@ -961,6 +957,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     allowUnlisted: options.allowUnlistedPlugins ?? false,
     served: !!clientOf,
     project: () => session?.project.dir ?? null,
+    ownFolders: () => ownFolders(),
     health,
     requests,
     catalog,
@@ -1006,6 +1003,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     event: (event) => emit('plugin', event),
   })
+  const computers = ownFolders
+  ownFolders = () => [...computers(), ...library.folders(), ...plugins.workerPlugins().map((plugin) => plugin.dir)]
   // The machine's credentials of a plugin are the server's, kept by its worker (`personalCredentials`).
   const machineCredentials = (plugin: string) => !personalCredentials(plugin, contributions, backends)
   const serverAdmin = clientOf?.admin
@@ -1634,7 +1633,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               views: servedViews,
               persons: personsNow,
               floor: diskFloor,
-              told,
+              told: shown,
               importers: {
                 list: () => {
                   const own = new Set(personsNow().map((p) => p.id))
@@ -1653,7 +1652,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               },
               carried: carriedModels,
               state: () => ({
-                backend: listedByWorker(backends.info(OWNER), library.list(), cutter()),
+                backend: listedByWorker(backends.info(OWNER), library.list(), shown),
                 models: { ...library.state(), updates: updates.current() },
                 downloads: downloads(),
                 components: components.list(),
@@ -1775,7 +1774,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         }
       }
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
-      jobs?.close()
+      const recorded = jobs?.close()
       idle?.close()
       serverNews?.stop()
       serverAdmin?.stop()
@@ -1811,6 +1810,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
       await part('Google Colab', colab.close())
       await part('the plugins and their programs', stopped)
+      await part('the journals of the jobs', recorded)
       // The jobs they ran have ended by now.
       await part('the GPU time of the jobs', usage?.saved())
       await part('the machines', disconnected)

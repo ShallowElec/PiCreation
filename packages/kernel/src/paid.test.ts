@@ -13,6 +13,9 @@ import { createKernel, type Kernel, type KernelOptions } from './kernel'
 import { KeptRuns } from './keptRuns'
 import { Project } from './project'
 import { agent, modern } from './mcp/testing'
+import { Starting } from './backend'
+import { PaidRequests } from './paid'
+import { PluginGone } from './runs'
 import type { Principal } from './shared/auth'
 import type { OpenRequest, Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
@@ -25,6 +28,8 @@ const platform = {
   cancels: 0,
   /** Where every job stands. */
   says: 'running' as 'running' | 'completed',
+  /** How often it was asked where a job stands. */
+  looks: 0,
   /** How many of the next looks at a job end the plugin's process. */
   crashes: 0,
   /** It ends a job it is asked to. */
@@ -128,6 +133,7 @@ beforeEach(async () => {
     else if (of === 'made') answer(made(id === 'video'))
     else if (!platform.knows) answer({ error: 'no such job' }, 404)
     else {
+      platform.looks++
       const crashes = platform.crashes > 0
       if (crashes) platform.crashes--
       answer({ status: crashes ? 'crash' : cancelled.has(id) ? 'cancelled' : id === `j${platform.stuck}` ? 'running' : platform.says })
@@ -356,10 +362,15 @@ describe.each(things)('a %s ordered from a platform is ordered once and arrives'
       async (id) => {
         Object.assign(platform, { file: 403, says: 'completed' })
         const { id: request, unfetched } = await lost(id)
-        expect({ unfetched, said: (await failure())?.message, spent: (await kernel.session()).spent }).toEqual({
+        expect({ unfetched, spent: (await kernel.session()).spent }).toEqual({
           unfetched: true,
-          said: '任务已完成并计费，但结果没有保存：平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
           spent: [{ amount: 0.6, currency: 'USD' }],
+        })
+        expect(await failure()).toMatchObject({
+          message: '任务已完成并计费，但结果没有保存：平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
+          said: expect.stringMatching(/^HTTP 403 from /),
+          code: 'unfetched',
+          request,
         })
         // Still refused the next time, it is there to be fetched once more, at no other cost.
         await kernel.reconnect(request)
@@ -1082,6 +1093,43 @@ it('a run weighed at nothing, as it waits for a lost job, orders none when that 
   await pressed
   await arrived('picture', other, 2)
 }, 60_000)
+
+it.each([
+  ['its order is on its way', true],
+  ['the platform makes it', false],
+])(
+  'a job runs on when the plugin of its edit step stops while %s, and the step takes what it made once that is back',
+  async (_, early) => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    if (early) platform.held = promise
+    const id = await add('step')
+    await kernel.runSteps(id)
+    await soon(async () => expect(early ? platform.orders : platform.looks).toBeGreaterThan(0))
+    await kernel.enablePlugin('picreation.step-instruct', false)
+    resolve()
+    await soon(async () => expect((await open())[0]).toMatchObject({ status: 'lost', reconnects: true }))
+    const [request] = await open()
+    expect(await failure()).toMatchObject({ message: '插件已停止，「云平台」的任务可能已经完成并计费', request: request!.id })
+    platform.says = 'completed'
+    await kernel.enablePlugin('picreation.step-instruct', true)
+    await arrived('step', id)
+    expect(platform.cancels).toBe(0)
+  },
+  60_000,
+)
+
+it.each([
+  ['stopped', new PluginGone('「云平台」意外退出，正在重新启动')],
+  ['is starting again', new Starting('正在启动「云平台」')],
+])('a job whose plugin %s as it is asked for goes on by itself once that is back', async (_, error) => {
+  const to = { backend: 'cloud', plugin: 'test.cloud', platform: '云平台' }
+  const none = () => undefined
+  const requests = new PaidRequests(await KeptRuns.open(join(dir, 'kept.json'), none), none, none, none, false)
+  const known = { id: 'r1', status: 'lost' as const, at: 1, title: '生成', to, state: { id: 'j1' } }
+  const ends = requests.follow({ title: '生成' }, to, undefined, new AbortController().signal, known).failed(error, error)
+  expect(ends).toMatchObject({ message: '插件已停止，「云平台」的任务可能已经完成并计费', request: 'r1' })
+  expect(requests.all()).toMatchObject([{ id: 'r1', status: 'lost', gone: true }])
+})
 
 it('says that a request whose answer never came may cost money, and orders it again only as the person asks', async () => {
   const id = await add('picture')

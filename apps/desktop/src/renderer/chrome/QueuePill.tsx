@@ -18,6 +18,7 @@ import { useHover } from '../hover'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { place, Popover } from '../popover'
+import { Said } from '../said'
 import { chooseShot, holds, lostJob, ordersAgain, useProjectSpent, useStore, type Store } from '../store'
 import { Chip, CountBadge, ORDERS_AGAIN, Stat, Status, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter, Ring } from '../ui/meters'
@@ -413,6 +414,7 @@ function QueueRow({
           </icon.IconButton>
         </span>
       )}
+      {r.state === 'failed' && r.said && <Said text={r.said} />}
       {r.state === 'running' && !waiting(r) ? <Meter value={r.progress} progress /> : <span className="run-room" aria-hidden="true" />}
     </div>
   )

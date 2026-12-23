@@ -83,9 +83,12 @@ export type KernelMessage =
   | { type: 'invoke'; call: number; target: string; method: string; args: unknown[] }
   /** Aborts the signal of the `invoke` with the same `call`; `unwatched` when its job is to run on (`JobContext.signal`). */
   | { type: 'cancel'; call: number; unwatched?: boolean }
-  /** The answer to the `api` or `progress` with the same `request`; `code` says why the facade refused it. */
+  /**
+   * The answer to the `api` or `progress` with the same `request`; `code` says why the facade refused it, and `said` is
+   * what the engine an edit step ran on said, for the step's failure to carry on.
+   */
   | { type: 'reply'; request: number; ok: true; value?: unknown }
-  | { type: 'reply'; request: number; ok: false; error: string; code?: string }
+  | { type: 'reply'; request: number; ok: false; error: string; code?: string; said?: string }
   | TopicEvent
   /** Call the plugin's `deactivate` and exit. */
   | { type: 'deactivate' }
@@ -104,10 +107,10 @@ export type HostMessage =
   | { type: 'progress'; call: number; kind: ProgressKind; value: unknown; request?: number }
   | { type: 'result'; call: number; ok: true; value: unknown }
   /**
-   * `missing`: the plugin registered no such target, so the call never reached its code. `code` and `fixes` are those
+   * `missing`: the plugin registered no such target, so the call never reached its code. `code`, `fixes` and `said` are those
    * of the plugin's error (plugin-api's RunError), as it threw them: the kernel checks them before it uses them.
    */
-  | { type: 'result'; call: number; ok: false; error: string; missing?: true; code?: string; fixes?: unknown[] }
+  | { type: 'result'; call: number; ok: false; error: string; missing?: true; code?: string; fixes?: unknown[]; said?: string }
   /**
    * Calls `method` of the kernel's facade; answered by a `reply` with the same `request`. Without a `request` it is a
    * notification, which gets no answer; the kernel logs it under the plugin if it fails. `call` is the `invoke` the

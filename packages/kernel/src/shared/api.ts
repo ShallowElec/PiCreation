@@ -260,6 +260,7 @@ export const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed',
  */
 export const RUN_FAILURE_CODES = [
   'expired',
+  'unfetched',
   'out_of_memory',
   'incompatible_tier',
   'cuda',
@@ -339,6 +340,7 @@ export type RunState =
    * show it apart from a failure, with `message` in the status form, and offer to make the picture again rather than to
    * retry. `request` is the open request (`OpenRequest`) it ended on, by id, whose job may be waited for again instead.
    * `partial` says what a generation made before it ended: run again, the card makes the rest (`leftOf`).
+   * `said` is what the engine itself said (plugin-api's `RunError.said`), which pages keep behind 「详情」.
    */
   | {
       node: string
@@ -346,6 +348,7 @@ export type RunState =
       kind: RunKind
       message: string
       code?: RunFailureCode
+      said?: string
       fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
       lane?: RunLane
@@ -496,9 +499,9 @@ export interface PluginInfo {
 
 /**
  * Why a plugin left off after crashing too often (`struck`) runs nothing, and how to try again: its row on the plugins
- * page and its backends say it.
+ * page and its backends in 引擎与平台 say it.
  */
-export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。停用后再启用即可重试。'
+export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。在「插件」中停用后再启用即可重试。'
 
 /** A program kept running for a plugin, as settings show it. */
 export interface PluginProcess {

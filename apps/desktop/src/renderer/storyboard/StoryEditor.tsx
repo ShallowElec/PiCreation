@@ -17,7 +17,6 @@ import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
 import { useFilm } from '../film/project'
-import { SaveProblem } from '../film/ProjectTools'
 import { PanelButton } from '../chrome/PanelButton'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotSettings'
@@ -60,6 +59,9 @@ interface ShotRefStatus {
   needsAttention: boolean
   label: string
 }
+
+/** Said where no answer came to a request, which the project may have. */
+const UNKNOWN = '未连接，提交状态待确认'
 
 /** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
@@ -170,11 +172,11 @@ const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
 export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const onServer = useStore(store, (s) => Boolean(s.server))
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
   const visible = useStore(store, (s) => s.place.place === 'canvas')
-  const { film, plan, change, status, error, flush, reload, apply, linked } = useStory(store)
+  const { film, plan, change, closed, flush, apply, linked } = useStory(store)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit')) && !closed
   // The episode's versions, takes and drafts, which are records of their own.
   const records = useFilm(store)
   const side = usePanel(store, 'right')
@@ -380,17 +382,18 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       }
       const edit: FilmEdit = { put: [{ id: filmId('story-request', current.id), params: request }], remove: [] }
       const { rev, documentId } = store.state
-      const outcome = await send('film.save', edit, undefined, rev, documentId)
-      if (!outcome.ok) {
-        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未提交')
+      const outcome = await send('film.save', edit, undefined, rev, documentId, randomId())
+      // The project has one it could not write to its file, and `send` said so.
+      if (!outcome.ok && outcome.code !== 'unsaved') {
+        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : outcome.rev < 0 ? UNKNOWN : '保存失败，未提交')
         return false
       }
       if (!(await store.received(documentId, outcome.rev))) {
-        setLocalError('未连接，提交状态待确认')
+        setLocalError(UNKNOWN)
         return false
       }
       setSubmittedRequest(request.id)
-      toast('等待助手处理')
+      if (outcome.ok) toast('等待助手处理')
       return true
     } finally {
       setBusy(false)
@@ -413,35 +416,23 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       }
       const edit: FilmEdit = { put: [], remove: [filmId('story-request', current.id)] }
       const { rev, documentId } = store.state
-      const outcome = await send('film.save', edit, undefined, rev, documentId)
-      if (!outcome.ok) {
-        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : '保存失败，未取消')
+      const outcome = await send('film.save', edit, undefined, rev, documentId, randomId())
+      if (!outcome.ok && outcome.code !== 'unsaved') {
+        setLocalError(outcome.code === 'stale' ? '项目已更新，请重试' : outcome.rev < 0 ? UNKNOWN : '保存失败，未取消')
         return
       }
       if (!(await store.received(documentId, outcome.rev))) {
-        setLocalError('未连接，提交状态待确认')
+        setLocalError(UNKNOWN)
         return
       }
       setSubmittedRequest(null)
-      toast('已取消请求')
+      if (outcome.ok) toast('已取消请求')
     } finally {
       setBusy(false)
     }
   }
 
   const openAgentSettings = () => store.set({ place: { place: 'settings', section: 'external-agents', from: store.state.place } })
-
-  const copyLocalScript = () => {
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      setLocalError('无法访问剪贴板，请手动复制剧本')
-      return
-    }
-    setLocalError('')
-    void navigator.clipboard.writeText(plan.script).then(
-      () => toast('已复制本地剧本'),
-      () => setLocalError('复制失败，请手动复制剧本'),
-    )
-  }
 
   const replaceShotsFromText = (text: string, sourceKind: 'split' | 'import') => {
     if (!mayEdit || busy) return
@@ -499,7 +490,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const editShot = (id: string, edit: (shot: StoryShot) => StoryShot) => {
     if (!mayEdit || busy) return
-    change((prev) => ({ ...prev, shots: prev.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) }))
+    change({ ...plan, shots: plan.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) })
   }
 
   const moveShot = (index: number, direction: -1 | 1) => {
@@ -591,18 +582,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     void goTo(store, { workspace: 'script', shot })
   }
 
-  const askReloadConflict = () => {
-    setPendingConfirm({
-      text: '加载项目版本将替换本地未保存改动，确认继续？',
-      actionLabel: '确认加载',
-      danger: true,
-      run: () => {
-        setLocalError('')
-        reload()
-      },
-    })
-  }
-
   const drafts = episode.suggestions?.length ?? 0
   const tools = (
     <PanelButton className="story-btn sm" side="right" open={side} set={(open) => openPanel(store, 'right', open)}>
@@ -619,21 +598,6 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   return (
     <div className="story-workspace">
-      {records.status === 'conflict' && <SaveProblem editor={records} />}
-      {status === 'conflict' && (
-        <div className="story-banner warn" role="alert">
-          <span>{error || '项目中的剧本和分镜已在别处更新，本地修改已保留'}</span>
-          <div className="story-banner-actions">
-            <button type="button" className="story-btn sm" onClick={copyLocalScript}>
-              复制本地剧本
-            </button>
-            <button type="button" className="story-btn sm warn" onClick={askReloadConflict}>
-              加载项目版本
-            </button>
-          </div>
-        </div>
-      )}
-
       {pendingConfirm && (
         <div className="story-banner confirm" role="alert">
           <span>{pendingConfirm.text}</span>
@@ -689,8 +653,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             importedText={importedText}
             linked={linked}
             lengthOf={lengthOf}
-            onChangeTitle={(title) => mayEdit && !busy && change((prev) => ({ ...prev, title }))}
-            onChangeScript={(script) => mayEdit && !busy && change((prev) => ({ ...prev, script }))}
+            onChangeTitle={(title) => mayEdit && !busy && change({ ...plan, title })}
+            onChangeScript={(script) => mayEdit && !busy && change({ ...plan, script })}
             onToggleFocus={() => setScriptFocus((v) => !v)}
             onToggleAnchors={() => setShowAnchors((v) => !v)}
             onToggleImport={() => setImportOpen((v) => !v)}

@@ -317,12 +317,21 @@ export interface Made {
    * machine, which is billed by the time.
    */
   gpuSeconds?: number
+  /**
+   * What the result did not follow of the request, for a run that worked all the same: one sentence for the user, such as
+   * 「ControlNet 没有生效：它可能不适用于这个模型」. It shows with the result, not as a failure, and only its first 200
+   * characters are kept.
+   */
+  note?: string
 }
 
 export interface Progress {
   /** The share done, 0–1. Left out when the backend cannot tell; the app then estimates it from the model's `seconds`. */
   fraction?: number
-  /** What it is doing, in words for the user, e.g. 加载模型, 排队中. */
+  /**
+   * What it is doing, in words for the user, e.g. 生成中. The run of an edit step shows the step's name instead, but for
+   * 排队中, 启动引擎, 加载模型 and 连接中断，正在重连, which say why nothing moves.
+   */
   phase?: string
   etaSeconds?: number
   /** The request's `preview` file was just rewritten. The app reads it at once, since the next preview replaces it. */
@@ -417,12 +426,16 @@ export interface PluginFix {
  * has: the app writes the cost down and waits for it no more. `unfetched` is for such a job whose result cannot be
  * fetched, though the provider does not say that it is gone: the app writes the cost down and keeps the job, to fetch it
  * when asked. `missing` is for a job the provider took and does not know any more: the app keeps it, as one that may be
- * charged for. Host code has no runtime import of this package, so a backend assigns the fields to an Error:
- * `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes })`.
+ * charged for. `said` is what the engine or platform itself said, as it came: the message is one sentence for the person,
+ * and the app shows this behind 「详情」 and writes it to the log, without the computer's paths and the user's keys. At
+ * most its last 4,000 characters are kept; leave out what the request held, such as the prompt. Host code has no runtime
+ * import of this package, so a backend assigns the fields to an Error:
+ * `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes, said })`.
  */
 export interface RunError extends Error {
   code: string
   fixes?: PluginFix[]
+  said?: string
 }
 
 export interface Backend {

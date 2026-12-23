@@ -1,6 +1,6 @@
 /** The app's request in the diffusers server's terms, and what the server says back in the app's. */
 import { basename } from 'node:path'
-import type { Capability, GenerateRequest, JobState, PluginFix, Progress, RunError } from '@picreation/plugin-api'
+import type { Capability, GenerateRequest, JobState, Progress } from '@picreation/plugin-api'
 import { loraFamily, type Source } from './models.ts'
 import type { ServerEvent } from './server.ts'
 import { videoShape } from './video.ts'
@@ -154,68 +154,3 @@ type VramMode = (typeof VRAM_MODES)[number]
 
 /** The `vram` setting as the user set it; `auto` until they do. */
 export const vramMode = (value: unknown): VramMode => VRAM_MODES.find((mode) => mode === value) ?? 'auto'
-
-/**
- * For each placement the server reports with running out of memory, the `vram` mode that rules it out: `low` keeps
- * the whole pipeline off the GPU, `lowest` every whole model. A run already layer by layer has no mode left that helps.
- */
-const RULE_OUT: Record<string, PluginFix> = {
-  gpu: { label: '改用省显存模式（较慢）后重试', setting: 'vram', value: 'low' },
-  model: { label: '改用最低显存模式（很慢）后重试', setting: 'vram', value: 'lowest' },
-}
-
-/**
- * A server error, with its `data`, as the run fails with it: in words for the user, with its code, and when the GPU ran
- * out of memory with the `vram` mode that rules out how the server had `placed` the model as its fix. A mode that would
- * place it the same way would load it again only to run out of memory again. A video the server refused as too large
- * for the GPU however placed fails as out of memory too, without a mode to try, so that the app offers its own fixes:
- * a smaller size, a shorter video.
- */
-export function runError(code: string, message: string, data: Record<string, unknown>): RunError {
-  if (code === 'too_large') {
-    // To the nearest GB, halves up, as the server's placement.gb says them in its own message.
-    const gb = (bytes: unknown) => Math.floor(Number(bytes) / 2 ** 30 + 0.5)
-    const run = `${Number(data['width'])}×${Number(data['height'])}、${Number(data['frames'])} 帧`
-    const words = `这个模型在 ${run}时需要约 ${gb(data['needed'])} GB 显存，这块显卡只有 ${gb(data['total'])} GB`
-    return Object.assign(new Error(words), { code: 'out_of_memory', fixes: [] })
-  }
-  const placed = data['placed']
-  const fix = code === 'out_of_memory' && typeof placed === 'string' && Object.hasOwn(RULE_OUT, placed) ? RULE_OUT[placed] : undefined
-  return Object.assign(new Error(explain(code, message)), { code: codeOf(code), fixes: fix ? [fix] : [] })
-}
-
-/** One line of an engine message that is safe to put in the UI, without its local paths or credentials. */
-function detail(message: string): string {
-  return message
-    .split(/\r?\n/, 1)[0]!
-    .replace(/(?:token|api[_-]?key|secret|password)\s*(?:=|:)\s*[^\s,;]+/gi, '已隐藏的凭据')
-    .replace(/\bBearer\s+\S+/gi, 'Bearer 已隐藏')
-    .replace(/(?:[A-Za-z]:)?(?:[\\/][^\s:()]+)+/g, '本地文件')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 240)
-}
-
-/** The codes the kernel can act on; protocol-only details are represented as an engine error. */
-function codeOf(code: string): RunError['code'] {
-  if (code === 'out_of_memory' || code === 'model' || code === 'io' || code === 'exited') return code
-  if (code === 'lora') return 'model'
-  if (code === 'no_gpu') return 'cuda'
-  if (code === 'encode') return 'io'
-  return 'engine_error'
-}
-
-/** A server error in words for the user, retaining only details that are useful and safe to show. */
-function explain(code: string, message: string): string {
-  const safe = detail(message)
-  const suffix = safe ? `：${safe}` : ''
-  if (code === 'out_of_memory') return `显存不足${suffix}`
-  if (code === 'model') return `无法加载模型${suffix}`
-  if (code === 'lora') return `无法加载 LoRA${suffix}`
-  if (code === 'encode') return `无法编码视频${suffix}`
-  if (code === 'no_gpu') return 'PyTorch 无法使用显卡：检查 NVIDIA 驱动，或在「引擎与平台」中修复「Diffusers 运行环境」'
-  if (code === 'exited') return `Diffusers 本地引擎已退出${suffix}`
-  if (code === 'busy') return 'Diffusers 引擎正在处理另一项任务，请稍后重试'
-  if (code === 'cancelled') return 'Diffusers 引擎取消了这次生成'
-  return `Diffusers 本地引擎出错${suffix}`
-}

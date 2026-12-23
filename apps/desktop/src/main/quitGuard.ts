@@ -1,15 +1,16 @@
 /**
- * Quitting while the project's file could not be written, whose last changes are then lost, while a film is being
- * exported, which ends with the kernel, or while a remote machine would go on billing
- * without the app: one paid for by the time, in a session, with idle shutdown off, which nothing turns off once the app
- * is gone. The shell asks once about each, natively, before the kernel stops; a machine with idle shutdown on is left to
- * its worker, which turns it off by itself. Shutting down a machine opened to several people asks again first, naming
- * who is online there and how many jobs run and wait, as they lose their work with it. A GPU of Google Colab that a task
- * holds, or that was not seen to be given back, is asked about too, and so is a kernel that cannot tell of any, also
- * before the window goes to a server, whose pages show none of it, or the app starts on one.
+ * Quitting while the kernel cannot write the project's file, whose last changes are then lost, while a film is being
+ * exported, which ends with the kernel, or while a remote machine would go on billing without the app: one paid for by
+ * the time, in a session, with idle shutdown off, which nothing turns off once the app is gone. The shell asks once about
+ * each, natively, before the kernel stops; a machine with idle shutdown on is left to its worker, which turns it off by
+ * itself. Shutting down a machine opened to several people asks again first, naming who is online there and how many jobs
+ * run and wait, as they lose their work with it. A GPU of Google Colab that a task holds, or that was not seen to be given
+ * back, is asked about too, and so is a kernel that cannot tell of any, also before the window goes to a server, whose
+ * pages show none of it, or the app starts on one.
  */
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { unsavedDialog } from './leaveGuard'
 
 /** The person's answer: shut the machines down, or give the GPU back, and quit; quit leaving them on; or stay. */
 export type QuitAnswer = 'shutdown' | 'quit' | 'cancel'
@@ -38,8 +39,8 @@ export const quitDialog = (message: string): Electron.MessageBoxOptions => ({
   noLink: true,
 })
 
-/** What the questions about Google Colab come before, as their buttons say it: quitting, or a move to a server. */
-type Then = '退出' | '继续'
+/** What a question comes before, as its buttons say it: quitting, closing the window, or a move to a server or back. */
+export type Then = '退出' | '关闭' | '继续'
 
 const COLAB_TITLE = 'Google Colab 的 GPU 仍在占用'
 
@@ -94,18 +95,6 @@ export const busyDialog = (message: string): Electron.MessageBoxOptions => ({
   message: '服务器上有人在用',
   detail: message,
   buttons: ['取消', '关闭机器并退出'],
-  defaultId: 0,
-  cancelId: 0,
-  noLink: true,
-})
-
-/** The question before changes are lost that could not be saved, and `why`: staying first, which Enter and Escape pick. */
-export const unsavedDialog = (why: string): Electron.MessageBoxOptions => ({
-  type: 'warning',
-  title: '更改没有保存',
-  message: '更改没有保存',
-  detail: `${why}\n退出后，没有保存的更改会丢失`,
-  buttons: ['取消', '仍然退出'],
   defaultId: 0,
   cancelId: 0,
   noLink: true,
@@ -166,7 +155,7 @@ const reason = (error: unknown) => (error instanceof Error ? error.message : Str
 /** Whether the app may quit now, having asked about changes that are not saved, an export under way and what would go on billing, and done what was chosen. */
 export async function mayQuit(d: QuitDeps): Promise<boolean> {
   const unsaved = await d.unsaved().catch(cannotSay<string | null>(d, 'whether the project is saved', null))
-  if (unsaved !== null && !(await d.confirm(unsavedDialog(unsaved)))) return false
+  if (unsaved !== null && !(await d.confirm(unsavedDialog(`项目：${unsaved}`, '退出')))) return false
   const cut = await d.exporting().catch(cannotSay<string | null>(d, 'the export', null))
   if (cut !== null && !(await d.confirm(exportDialog(cut)))) return false
   const staying = (await d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', []))).filter(staysBilling)

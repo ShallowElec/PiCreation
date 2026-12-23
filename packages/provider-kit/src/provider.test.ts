@@ -299,7 +299,10 @@ describe('a provider definition', () => {
     fake = await fakeProvider({ ...answered(), [PICTURE]: () => ({ status, bytes: png(8, 4) }) })
     const backend = createProvider(byAddress, {}, fake)
     const submitted: JobState[] = []
-    await expect(runOn(backend, { model: 'pic' }, { submitted })).rejects.toMatchObject({ code: 'unfetched' })
+    await expect(runOn(backend, { model: 'pic' }, { submitted })).rejects.toMatchObject({
+      code: 'unfetched',
+      said: 'HTTP 403 from files.demo.test',
+    })
     const state = submitted[0]!
     await expect(backend.query!(state, {})).resolves.toBe('completed')
     status = 200
@@ -334,7 +337,8 @@ describe('a provider definition', () => {
     const backend = createProvider(byAddress, {}, { ...fake, fetch: refusing })
     const heard: string[] = []
     const failure: unknown = await runOn(backend, request, { heard }).catch((error: unknown) => error)
-    expect(failure).toMatchObject({ message: expect.stringContaining('无法访问') as unknown })
+    const said: unknown = expect.stringMatching(/^not sent to (https|gs):\/\/[\w.]+$/)
+    expect(failure).toMatchObject({ message: expect.stringContaining('无法访问') as unknown, said })
     expect((failure as { code?: string }).code).toBe(code)
     expect(heard).toEqual(says)
     // The one wait is before a job is first asked after.

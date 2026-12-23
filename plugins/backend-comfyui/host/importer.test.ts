@@ -46,6 +46,7 @@ async function backend(): Promise<ComfyBackend> {
     state: () => ({ items: [{ id: 'comfyui', kind: 'engine', name: 'ComfyUI', state: 'installed' }] }),
     url: () => started(),
     file: () => undefined,
+    ended: async () => undefined,
     nodes: {
       state: () => ({ packs: [], profile: 'p' }),
       add: async (ref) => void added.push(ref),

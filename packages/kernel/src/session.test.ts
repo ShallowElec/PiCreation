@@ -51,7 +51,7 @@ import { aiLabel, labelledPicture } from './shared/aiLabel'
 import { undoAsking } from './undo'
 import { PluginError } from './pluginHost'
 import { ROLES, type Principal } from './shared/auth'
-import { laneAt, LOCAL_LANE } from './runs'
+import { laneAt, LOCAL_LANE, RunFailure } from './runs'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
@@ -572,7 +572,10 @@ describe('Session', () => {
     expect(states).toEqual([undefined])
   })
 
-  it('says what kind of failure left a job at its platform open, apart from the words for it', async () => {
+  it.each<[string, string, string, string]>([
+    ['left a job at its platform open', 'io', '结果无法写入', '结果无法写入'],
+    ['keeps what a job made from here', 'unfetched', '稍后重试', '任务已完成并计费，但结果没有保存：稍后重试'],
+  ])('says what kind of failure %s, apart from the words for it', async (_, code, words, message) => {
     const using: SessionBackends = {
       ...backends,
       laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }),
@@ -581,7 +584,7 @@ describe('Session', () => {
           const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
           await call.sending(yuan(0.6))
           call.submitted({ id: 'job' })
-          const error = new PluginError('结果无法写入', 'acme.cloud', 'io', [])
+          const error = new PluginError(words, 'acme.cloud', code, [], 'EACCES')
           throw call.failed(error, error)
         },
       }),
@@ -591,7 +594,7 @@ describe('Session', () => {
     await idle()
     const [request] = session.openRequests(OWNER)
     expect(request).toMatchObject({ status: 'lost' })
-    expect(session.runs.states()).toMatchObject([{ state: 'failed', code: 'io', message: '结果无法写入', request: request!.id }])
+    expect(session.runs.states()).toMatchObject([{ state: 'failed', code, message, said: 'EACCES', request: request!.id }])
   })
 
   it('goes on as before when it cannot close, as what became of a cancelled request cannot be written, until it can', async () => {
@@ -1315,6 +1318,29 @@ describe('Session', () => {
     }
     const p = readImage(session.bus.document.nodes[id])
     expect([p?.results.length, p?.current]).toEqual([1, 0])
+  })
+
+  it('keeps with each result what its run did not follow, and nothing with one that followed all', async () => {
+    const notes = ['ControlNet 没有生效', undefined]
+    const noted: SessionBackends = {
+      ...backends,
+      runner: (...at) => {
+        const runner = backends.runner(...at)
+        return {
+          generate: (job, hooks) => {
+            const note = notes.shift()
+            return runner.generate(job, { ...hooks, made: (i, made) => hooks.made(i, { ...made, ...(note ? { note } : {}) }) })
+          },
+        }
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, noted)
+    const id = create(params({ count: 1 }))
+    for (let i = 0; i < 2; i++) {
+      session.generate([id])
+      await idle()
+    }
+    expect(readImage(session.bus.document.nodes[id])?.results.map((r) => r.made?.note)).toEqual(['ControlNet 没有生效', undefined])
   })
 
   it('shows about what a priced run will cost once it is queued, then what it has spent as each picture comes', async () => {
@@ -2287,6 +2313,13 @@ describe('Session', () => {
       await run()
       const read = image()?.outputs['a']?.asset
       expect(runs()).toEqual([expect.objectContaining({ state: 'failed', step: { id: 'b', input: read, call: callOf(blocked) } })])
+    })
+
+    it('keeps on a failed run what the platform said and the request its step ended on', async () => {
+      const lost = new RunFailure('连接中断', { said: 'EOF occurred', request: 'r1' })
+      const { run, runs } = await edited([step('a')], {}, { ...backends, steps: stepsOf(() => Promise.reject(lost)) })
+      await run()
+      expect(runs()).toMatchObject([{ message: '连接中断', said: 'EOF occurred', request: 'r1', step: { id: 'a' } }])
     })
 
     it('still names the step a failed run stopped on after a restart', async () => {

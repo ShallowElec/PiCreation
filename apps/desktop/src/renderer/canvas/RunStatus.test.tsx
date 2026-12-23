@@ -132,6 +132,22 @@ it.each(Object.keys(PLACES))(
   },
 )
 
+it.each(Object.keys(PLACES))('the %s opens what the engine said in place behind 详情, to be copied', async (place) => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const said = 'Traceback:\n  ValueError: no'
+  const store = storeWith(['view'])
+  store.set({ runs: new Map([['n', { ...FAILED, said }]]) })
+  const page = mount(PLACES[place]!(store))
+  expect(page.text()).not.toContain(said)
+  await page.click('详情')
+  expect(page.text()).toContain(said)
+  await page.click('复制')
+  expect(writeText).toHaveBeenCalledWith(said)
+  await page.click('详情')
+  expect(page.text()).not.toContain(said)
+})
+
 it.each(Object.keys(PLACES))('the %s offers no fixes to a page that may not run', (place) => {
   const page = mount(PLACES[place]!(storeWith(['view'])))
   expect(page.text()).toContain(SAID[place])

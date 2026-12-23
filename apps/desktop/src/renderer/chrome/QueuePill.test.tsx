@@ -52,6 +52,7 @@ function queue(cards: Record<string, object>, runs: RunState[], then: (store: St
     project: { name: '灯塔', dir: '/projects/lighthouse' },
     runs,
     contributions: { entries: [] },
+    plugins: { plugins: [] },
     backend: { models: [], backends: [], runsOn: {} },
     preferences: { keys: {}, remoteMachines: false, budget: null },
     llmSpent: [],
@@ -249,6 +250,14 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
     ['移除', '移除'],
   ])
   expect(page.text()).not.toMatch(/重试|移除/)
+})
+
+it('a failed run’s queue row opens what the engine said in place behind 详情', async () => {
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', said: 'CUDA out of memory' })
+  await page.click('失败 1')
+  const before = page.text().includes('CUDA out of memory')
+  await page.click('详情')
+  expect({ before, after: page.text().includes('CUDA out of memory') }).toEqual({ before: false, after: true })
 })
 
 it('a failed run’s queue row waits for a job its picture lost before, in place of 重试, which would only do that', async () => {

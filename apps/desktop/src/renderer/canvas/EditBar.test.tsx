@@ -41,6 +41,7 @@ async function editing(request: Partial<OpenRequest>) {
       runs: [run],
       openRequests: [{ id: 'r1', title: '指令编辑', node: 'p', kind: 'steps', platform: '云平台', at: 1, status: 'lost', ...request }],
       backend: { models: [], backends: [], runsOn: {} },
+      plugins: { plugins: [] },
       contributions: { entries: [contribution] },
       preferences: { keys: {} },
       principal: { scopes: ['view', 'edit', 'run'] },

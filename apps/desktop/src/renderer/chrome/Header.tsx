@@ -12,13 +12,12 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { Cost } from '@picreation/plugin-api'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
-import { send, systemError } from '../actions/commands'
+import { allSaved, send, systemError } from '../actions/commands'
 import { randomId } from '../bridge'
 import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
 import { lacksPicture } from '../film/Library'
 import { useFilm, type FilmEditor } from '../film/project'
-import { SaveProblem } from '../film/ProjectTools'
 import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { isTyping } from '../keys'
@@ -30,7 +29,7 @@ import { useKeymap, useKeyOf, useWhenContext } from '../registry'
 import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { saveAll, useFailedSave } from '../unsaved'
+import { useFailedSave } from '../unsaved'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -84,7 +83,6 @@ export function Header({ store }: { store: Store }) {
         </nav>
         <PeopleSide store={store} film={editor.film} half={people} tight={tight > 0} />
       </header>
-      <SaveProblem editor={editor} />
       {page !== 'edit' && <LibraryPanel store={store} editor={editor} />}
     </>
   )
@@ -122,7 +120,7 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
   }
   /** Opens an episode, made first when it has a `name`; what waits on this one is saved before it is left. */
   const turnTo = async (id: string, name?: string) => {
-    if ((await saveAll()).length === 0) await editor.open(id, name)
+    if (await allSaved('切换')) await editor.open(id, name)
   }
   const newEpisode = (close: () => void) => (
     <NewEpisode
@@ -225,7 +223,7 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
         </MenuButton>
       )}
       {!onCanvas && <History store={store} />}
-      <FailedSave store={store} />
+      <FailedSave store={store} editor={editor} />
     </div>
   )
 }
@@ -318,18 +316,14 @@ function History({ store }: { store: Store }) {
   const keyOf = useKeyOf(store)
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
-  // What is still being written is the last step, so it is one before anything is undone.
-  const step = async (go: (store: Store) => Promise<void>) => {
-    if ((await saveAll()).length === 0) await go(store)
-  }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const { place, exportDialog } = store.state
       if (e.defaultPrevented || place.place !== 'canvas' || exportDialog || held() || isTyping(e.target)) return
       const binding = matchKey(e, context, keymap)
       if (binding?.plugin !== APP) return
-      if (binding.command === 'undo') void step(act.undo)
-      else if (binding.command === 'redo') void step(act.redo)
+      if (binding.command === 'undo') void act.undo(store)
+      else if (binding.command === 'redo') void act.redo(store)
       else if (binding.command === 'library') void goTo(store, { home: true })
       else return
       e.preventDefault()
@@ -346,7 +340,7 @@ function History({ store }: { store: Store }) {
         aria-label="撤销"
         data-tip={undo ? `撤销「${undo}」 ${keyOf('undo')}` : '撤销'}
         disabled={!undo}
-        onClick={() => void step(act.undo)}
+        onClick={() => void act.undo(store)}
       >
         <icon.Undo />
       </button>
@@ -356,7 +350,7 @@ function History({ store }: { store: Store }) {
         aria-label="重做"
         data-tip={redo ? `重做「${redo}」 ${keyOf('redo')}` : '重做'}
         disabled={!redo}
-        onClick={() => void step(act.redo)}
+        onClick={() => void act.redo(store)}
       >
         <icon.Redo />
       </button>
@@ -364,34 +358,44 @@ function History({ store }: { store: Store }) {
   )
 }
 
-/** That the project's file could not be written, or something written here did not reach the project, and why. */
-function FailedSave({ store }: { store: Store }) {
+/**
+ * That the project's file could not be written, and why, or that something written here is not saved, which leads to the
+ * notice with what can be done about it (`SaveProblem`).
+ */
+function FailedSave({ store, editor }: { store: Store; editor: FilmEditor }) {
   const saved = useStore(store, (s) => s.saved)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const failed = useFailedSave()
+  const unsaved = useFailedSave()
   const [trying, setTrying] = useState(false)
-  const why = saved.state === 'failed' ? (systemError(saved.reason) ?? saved.reason) : failed
-  if (why === undefined) return null
+  if (saved.state !== 'failed')
+    return unsaved === undefined ? null : (
+      <span className="save-failed">
+        <button
+          type="button"
+          className="home-nav-btn"
+          aria-description={unsaved}
+          data-tip={unsaved}
+          onClick={() => document.querySelector<HTMLElement>('.film-save-issue')?.focus()}
+        >
+          <Status tone="danger">未保存</Status>
+        </button>
+      </span>
+    )
+  const why = systemError(saved.reason) ?? saved.reason
   const retry = async () => {
     setTrying(true)
-    try {
-      const { saved, rev, documentId } = store.state
-      // Changing nothing, the kernel still writes a file it could not write before.
-      if (saved.state === 'failed' && !(await send('film.save', { put: [], remove: [] }, undefined, rev, documentId)).ok) return
-      await saveAll()
-    } finally {
-      setTrying(false)
-    }
+    // Changing nothing, the kernel still writes a file it could not write before.
+    await send('film.save', { put: [], remove: [] }, undefined, store.state.rev, store.state.documentId)
+    setTrying(false)
   }
   return (
     <span className="save-failed" role="alert">
       <Status tone="danger">保存失败</Status>
-      {why && (
-        <span className="save-why" data-tip={why} aria-description={why}>
-          {why}
-        </span>
-      )}
-      {mayEdit && (
+      <span className="save-why" data-tip={why} aria-description={why}>
+        {why}
+      </span>
+      {/* That of the notice, where an edit failed too, writes the file as well. */}
+      {mayEdit && editor.status !== 'failed' && (
         <button type="button" className="home-nav-btn" disabled={trying} onClick={() => void retry()}>
           重试
         </button>

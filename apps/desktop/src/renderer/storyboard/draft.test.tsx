@@ -30,6 +30,7 @@ function open() {
       rev: 0,
       runs: [],
       principal: { scopes: ['view', 'edit'] },
+      project: { dir: '/projects/tide', name: '潮汐' },
       settings: { model: '', tier: '', width: 768, height: 512, count: 1 },
       backend: { models: [], backends: [], runsOn: {} },
     } as unknown as Session,
@@ -55,44 +56,18 @@ it('autosaves a burst of edits to the project without making cards, preserving e
   const { store, broadcast, read } = open()
   const save = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(planOf(args)))
   const plan = { title: '', script: '  潮声。\n\n远处是灯塔。\n', shots: [newShot({ action: '潮声。' })] }
-  act(() => {
-    read().change({ ...plan, script: '潮' })
-    read().change(plan)
-  })
+  act(() => void broadcast({ ...plan, script: '' }))
+  for (const script of ['潮', plan.script]) act(() => read().change({ ...read().plan, script }))
   await act(async () => {
     await vi.advanceTimersByTimeAsync(500)
   })
   const args = { put: [{ id: STORY, params: plan }], remove: [] }
-  expect(save).toHaveBeenCalledExactlyOnceWith({ command: 'film.save', args, documentId: 'opening', baseRev: 0 })
+  expect(save).toHaveBeenCalledExactlyOnceWith({ command: 'film.save', args, id: expect.any(String), documentId: 'opening', baseRev: 1 })
   expect(Object.keys(store.state.doc.nodes)).toEqual([STORY])
-  expect(read().status).toBe('saved')
   act(() => {
     broadcast({ ...plan, script: '另一个窗口修改' })
   })
   expect(read().plan.script).toBe('另一个窗口修改')
-})
-
-it('waits for edits typed during a save before leaving, even when navigation flushes twice', async () => {
-  const { broadcast, read } = open()
-  let release!: () => void
-  const pending = new Promise<void>((resolve) => {
-    release = resolve
-  })
-  const writes = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
-    await pending
-    return broadcast(planOf(args))
-  })
-  await act(async () => {
-    read().change({ ...read().plan, script: '潮声' })
-    const first = read().flush()
-    read().change((plan) => ({ ...plan, script: '潮声渐远。' }))
-    const second = read().flush()
-    release()
-    expect(await Promise.all([first, second])).toEqual([true, true])
-  })
-  expect(writes.mock.calls.map(([request]) => request.baseRev)).toEqual([0, 1])
-  expect(read().plan.script).toBe('潮声渐远。')
-  expect(read().status).toBe('saved')
 })
 
 it.each([
@@ -109,23 +84,6 @@ it.each([
     await going
   })
   expect([store.state.workspace, store.state.doc.nodes[STORY]?.params['script']]).toEqual([workspace, stored])
-})
-
-it('keeps the local draft on conflict until the author explicitly loads the project copy', async () => {
-  const { broadcast, read } = open()
-  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'stale', rev: 1, message: 'stale' })
-  await act(async () => {
-    read().change({ ...read().plan, script: '本地' })
-    broadcast({ ...read().plan, script: '其他人' })
-    expect(await read().flush()).toBe(false)
-  })
-  expect(read().status).toBe('conflict')
-  expect(read().plan.script).toBe('本地')
-  act(() => {
-    read().reload()
-  })
-  expect(read().plan.script).toBe('其他人')
-  expect(read().status).toBe('saved')
 })
 
 it.each([
@@ -153,24 +111,8 @@ it.each([
     expect(await read().flush()).toBe(true)
   })
   expect(save).toHaveBeenCalledTimes(1 + refusals)
-  expect(read()).toMatchObject({ status: 'saved', plan: { shots: [second] } })
-})
-
-it('retains disconnected edits and retries them when the project is available again', async () => {
-  const { store, broadcast, read } = open()
-  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(planOf(args)))
-  await act(async () => {
-    store.set({ online: false })
-    read().change({ ...read().plan, script: '尚未保存' })
-    expect(await read().flush()).toBe(false)
-  })
-  expect(read().status).toBe('error')
-  expect(read().plan.script).toBe('尚未保存')
-  await act(async () => {
-    store.set({ online: true })
-    expect(await read().flush()).toBe(true)
-  })
-  expect(store.state.doc.nodes[STORY]?.params['script']).toBe('尚未保存')
+  expect(store.state.doc.nodes[STORY]?.params['shots']).toEqual([second])
+  expect(read().plan.shots).toEqual([second])
 })
 
 it('adds only missing cards, keeps their board numbers and leaves a previous prompt untouched', async () => {
@@ -206,32 +148,27 @@ it('adds only missing cards, keeps their board numbers and leaves a previous pro
   expect(read().linked(first.id)).toBeUndefined()
 })
 
-it('unlocks the editor if the connection drops between a save reply and its broadcast', async () => {
+it('adds no cards of a script that cannot be saved', async () => {
   const { store, read } = open()
-  vi.spyOn(api, 'execute').mockImplementation(async () => {
-    store.set({ online: false })
-    return { ok: true, rev: 1, result: null }
-  })
+  const send = vi.spyOn(api, 'execute')
   await act(async () => {
-    read().change({ ...read().plan, script: '未收到回传' })
-    expect(await read().flush()).toBe(false)
+    store.set({ online: false })
+    read().change({ ...read().plan, script: '尚未保存' })
+    await expect(read().apply({ x: 0, y: 0 })).rejects.toThrow('保存失败，未添加到画布')
   })
-  expect(read().status).toBe('error')
-  expect(read().plan.script).toBe('未收到回传')
+  expect(send).not.toHaveBeenCalled()
 })
 
-it('keeps what was typed on screen when an undo opens another episode, and shows that one once it is saved', async () => {
+it('goes to the episode an undo opens at once, and saves what was typed in the one before', async () => {
   const { store, broadcast, read } = open()
   vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => broadcast(planOf(args)))
   const second = { id: 'story/episode-2', type: 'story', position: { x: 0, y: 0 }, params: { title: '', script: '第二集', shots: [] } }
+  act(() => void broadcast({ ...read().plan, script: '第一集' }))
   act(() => {
     read().change({ ...read().plan, script: '还没保存' })
-    store.set({ doc: { nodes: { [second.id]: second }, edges: {} }, opened: { episode: 'episode-2', cuts: {} } })
+    store.set({ doc: { nodes: { ...store.state.doc.nodes, [second.id]: second }, edges: {} }, opened: { episode: 'episode-2', cuts: {} } })
   })
-  expect([read().film.activeEpisode, read().plan.script]).toEqual(['episode-1', '还没保存'])
-  await act(async () => {
-    expect(await read().flush()).toBe(true)
-  })
-  expect(store.state.doc.nodes[STORY]?.params['script']).toBe('还没保存')
-  expect([read().film.activeEpisode, read().plan.script]).toEqual(['episode-2', '第二集'])
+  expect(read().plan.script).toBe('第二集')
+  await act(async () => void (await read().flush()))
+  expect([store.state.doc.nodes[STORY]?.params['script'], read().plan.script]).toEqual(['还没保存', '第二集'])
 })

@@ -12,7 +12,6 @@ import {
   QuitQuestion,
   releasingDialog,
   unreadDialog,
-  unsavedDialog,
   type QuitAnswer,
   type ServerLoad,
 } from './quitGuard'
@@ -37,10 +36,10 @@ const SERVER: MachineInfo = {
 
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
- * (`load`), or first about the project, `unsaved` for that reason, or the cut `exporting`; what was asked, shut down and said. With `gpu`, the answer about them, one
- * task of Google Colab holds the GPU `held` and another left one held, `late` only once the person was asked something;
- * `release` gives one back, which the person waits for unless `confirmed` is given, and `unread` is why none can be told
- * of. `may` asks: `mayMove` before the window goes to a server instead.
+ * (`load`), or first about the project, `unsaved` for that reason, or the cut `exporting`; what was asked, shut down
+ * and said. With `gpu`, the answer about them, one task of Google Colab holds the GPU `held` and another left one held,
+ * `late` only once the person was asked something; `release` gives one back, which the person waits for unless `confirmed`
+ * is given, and `unread` is why none can be told of. `may` asks: `mayMove` before the window goes to a server instead.
  */
 async function quit(
   machines: MachineInfo[] | Error,
@@ -146,7 +145,7 @@ it.each([
     confirmed,
     gpu: 'quit',
   })
-  const said = '磁盘空间不足，腾出空间后重试\n退出后，没有保存的更改会丢失'
+  const said = '项目：磁盘空间不足，腾出空间后重试'
   expect({ quits, confirms, asked: asked.length }).toEqual({ quits: confirmed, confirms: [said], asked: others })
 })
 
@@ -277,7 +276,6 @@ it('shuts a server down when the person confirms, and one nobody uses without as
 })
 
 it.each([
-  ['changes that are not saved', unsavedDialog('磁盘空间不足，腾出空间后重试'), '仍然退出'],
   ['a server in use', busyDialog('小林 在线'), '关闭机器并退出'],
   ['GPUs there is no telling of', unreadDialog('无法读取任务记录', '继续'), '仍然继续'],
   ['GPUs being given back', releasingDialog('退出'), '仍然退出'],
