@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -2026,12 +2026,14 @@ describe('Backends', () => {
 })
 
 describe('a photo stored on its side', () => {
-  const PHOTO = `${'a'.repeat(64)}.png`
+  let photoId = ''
   const signal = new AbortController().signal
   let dir = ''
   beforeAll(async () => {
     dir = await mkdtemp(join(tmpdir(), 'picreation-photo-'))
-    await photo(6).png().toFile(join(dir, PHOTO))
+    const bytes = await photo(6).png().toBuffer()
+    photoId = `${createHash('sha256').update(bytes).digest('hex')}.png`
+    await writeFile(join(dir, photoId), bytes)
   })
   afterAll(() => rm(dir, { recursive: true, force: true }))
 
@@ -2067,7 +2069,7 @@ describe('a photo stored on its side', () => {
       for (const file of [init?.path, ...(references ?? [])]) given.push(await lies(file ?? ''))
     })
     const hooks = { signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
-    const inputs = [input('init', PHOTO), input('reference', PHOTO)]
+    const inputs = [input('init', photoId), input('reference', photoId)]
     await backends.runner((asset) => join(dir, asset)).generate(job(inputs, { count: 1 }), hooks)
     expect(given).toEqual([UPRIGHT, UPRIGHT])
   })
@@ -2080,7 +2082,7 @@ describe('a photo stored on its side', () => {
       under = [...(await sharp(media?.[0]).extract(area).removeAlpha().raw().toBuffer())]
     })
     // The green corner, beyond the width of the stored file.
-    const call = { task: 'segment', recipe, media: [join(dir, PHOTO)], params: { points: [{ x: 35, y: 5, include: true }] } }
+    const call = { task: 'segment', recipe, media: [join(dir, photoId)], params: { points: [{ x: 35, y: 5, include: true }] } }
     await backends.task({ ...call, width: 40, height: 20 }, join(dir, 'mask'), signal, () => {})
     expect(under).toEqual([0, 255, 0])
   })

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { lies, photo, UPRIGHT } from './fakePhoto'
@@ -57,6 +57,25 @@ describe('uprightCopies', () => {
     expect(await readFile(await upright(path), 'utf8')).toBe('kept')
     // A copy handed on once more, as by a step that has an engine work on the picture it got, is not copied again.
     expect(await upright(copy)).toBe(copy)
+  })
+
+  it('hands on a photo that is not all here yet as it is, and its copy once it is', async () => {
+    const whole = await photo(6).jpeg().toBuffer()
+    const path = await asset(whole, 'jpg')
+    const ask = uprightCopies(join(dir, 'upright'))
+    await writeFile(path, whole.subarray(0, -40))
+    expect(await ask(path)).toBe(path)
+    await writeFile(path, whole)
+    expect(await lies(await ask(path))).toEqual(UPRIGHT)
+  })
+
+  it('hands on another picture under the name of one it has a copy of as it is', async () => {
+    const path = await asset(await photo(6).jpeg().toBuffer(), 'jpg')
+    const ask = uprightCopies(join(dir, 'upright'))
+    await ask(path)
+    const other = join(dir, basename(path))
+    await photo(8).jpeg().toFile(other)
+    expect(await ask(other)).toBe(other)
   })
 
   it('hands on a file itself that is upright, or no picture of a project', async () => {

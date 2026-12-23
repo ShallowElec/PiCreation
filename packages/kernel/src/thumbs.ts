@@ -12,7 +12,7 @@ import { liesTurned } from './upright'
  */
 export function thumbnails(dir: string): (id: string, path: string, width: ThumbWidth) => Promise<Uint8Array | null> {
   return async (id, path, width) => {
-    const file = join(dir, String(width), `${id}${(await liesTurned(id, path)) ? '.upright' : ''}.webp`)
+    const file = join(dir, String(width), `${id}${(await liesTurned(path)) ? '.upright' : ''}.webp`)
     const kept = await readFile(file).catch(() => null)
     if (kept) return kept
     const there = await stat(path).then(
