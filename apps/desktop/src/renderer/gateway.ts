@@ -91,7 +91,7 @@ export function followGateway(store: Store): void {
       }),
     ),
   )
-  // A project shared with the person turns up in their 所有项目 without a word otherwise; 打开 goes to its page.
+  // A project shared with the person turns up on their project page without a word otherwise; 打开 goes to its page.
   onGateway('projectShared', ({ id, name, owner }) =>
     toast(`${owner} 共享了项目「${name}」`, 10_000, { label: '打开', run: () => location.assign(`../${id}/`) }),
   )

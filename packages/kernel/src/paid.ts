@@ -245,7 +245,7 @@ export class PaidRequests {
       const said = `任务已完成并计费，但结果没有保存：${reasonOf(error, this.#served)}`
       if (record?.state !== undefined) return this.#lost(record, to, said, error)
       release()
-      return new RunFailure(said, { code: 'expired' })
+      return new RunFailure(said, { code: 'expired', said: saidOf(error) })
     }
     let pricing: Promise<void> | undefined
     const priced = (by = price) => {
@@ -321,8 +321,8 @@ export class PaidRequests {
         over()
         // Not over, but no longer watched: it goes on once the project is opened again.
         if (!record || this.#held || signal.reason instanceof Unwatched) return shown
-        // Its plugin writes nothing before the platform has made it.
-        if (error instanceof PluginError && isFull(error) && !calledOff()) {
+        // Its plugin writes nothing before the platform has made it, and says itself when it cannot have what that made.
+        if (error instanceof PluginError && (isFull(error) || error.code === 'unfetched') && !calledOff()) {
           this.#charge(record)
           now({ charged: true })
           return unstored(error)

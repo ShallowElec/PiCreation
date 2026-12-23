@@ -7,15 +7,15 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import * as act from '../actions'
 import { api } from '../bridge'
 import { MenuItem } from '../canvas/controls'
-import { Shared, VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { openSharing } from '../chrome/ExportCard'
 import { Reveal } from '../chrome/Reveal'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
+import { VIEW_ONLY } from '../chrome/Header'
 import { Item, RenameField } from '../chrome/ViewMenu'
 import * as icon from '../icons'
 import { dateTime } from '../labels'
 import { holds, useStore, type Store } from '../store'
-import { OnServer, Stat, Status, Unavailable } from '../ui/labels'
+import { Chip, OnServer, Stat, Status, Unavailable } from '../ui/labels'
 import {
   addHomeGroup,
   changedText,
@@ -68,6 +68,22 @@ const Fact = ({ kind, mark, tip, children }: { kind: string; mark: ReactNode; ti
     {children}
   </span>
 )
+
+/**
+ * A project another person shared, as its card marks it: whose it is, and whether the person may change it or only look,
+ * so two projects of one name tell apart at rest.
+ */
+function Shared({ project: { owner, role } }: { project: Pick<ProjectSummary, 'owner' | 'role'> }) {
+  if (!owner) return null
+  return (
+    <>
+      <Chip icon={<icon.People size={12} />} tip={`由 ${owner} 共享`}>
+        {owner}
+      </Chip>
+      {role && <Chip>{role === 'edit' ? '可编辑' : '仅查看'}</Chip>}
+    </>
+  )
+}
 
 /** What a project holds: its episodes and shots, or without shots its pictures and videos. */
 function Facts({ project: p }: { project: ProjectSummary }) {

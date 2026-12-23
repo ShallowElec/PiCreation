@@ -423,12 +423,14 @@ export interface PluginFix {
  * What a run may reject with to say more than its message: `code` names what went wrong, and for `out_of_memory` the
  * app adds fixes of its own (freeing what another of its runtimes holds on the GPU, a smaller size, a shorter video)
  * after the backend's `fixes`. `expired` is for a job the provider did, and charges for, but whose result it no longer
- * has: the app writes the cost down and waits for it no more. `missing` is for a job the provider took and does not know
- * any more: the app keeps it, as one that may be charged for. `said` is what the engine or platform itself said, as it
- * came: the message is one sentence for the person, and the app shows this behind 「详情」 and writes it to the log,
- * without the computer's paths and the user's keys. At most its last 4,000 characters are kept; leave out what the
- * request held, such as the prompt. Host code has no runtime import of this package, so a backend assigns the fields to
- * an Error: `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes, said })`.
+ * has: the app writes the cost down and waits for it no more. `unfetched` is for such a job whose result is there but
+ * cannot be fetched yet: the app writes the cost down and keeps the job, to fetch it when asked. `missing` is for a
+ * job the provider took and does not know any more: the app keeps it, as one that may be charged for. `said` is what
+ * the engine or platform itself said, as it came: the message is one sentence for the person, and the app shows this
+ * behind 「详情」 and writes it to the log, without the computer's paths and the user's keys. At most its last 4,000
+ * characters are kept; leave out what the request held, such as the prompt. Host code has no runtime import of this
+ * package, so a backend assigns the fields to an Error:
+ * `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes, said })`.
  */
 export interface RunError extends Error {
   code: string

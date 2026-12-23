@@ -185,12 +185,13 @@ const LONGEST_PAUSE = 30
 /** How long a platform may go without one answer before a run stops waiting for its job; the app keeps the job. */
 const SILENT_MS = 10 * 60_000
 /**
- * How long a platform is asked again about a job it took and says it does not have: a new job, or its result, may not be
- * known to every server of a platform at once, and a request believed gone too soon is forgotten or paid for twice.
+ * How long a platform is asked again about a job it took and says it does not have, or for a file it does not give: a
+ * new job, or what it made, may not be known to every server of a platform at once, and a request believed gone too soon
+ * is forgotten or paid for twice.
  */
 const MISSING_MS = 30_000
 
-/** The file a finished job answered with is not at its address any more: such addresses hold for a while only. */
+/** The file a platform answered with is not to be had at its address: such an address holds for a while only. */
 class FileGone extends Error {}
 
 /** Aborts CANCEL_MS after `signal` does. */
@@ -211,6 +212,10 @@ interface Following {
   job: JobContext
   /** Aborts CANCEL_MS after the run is called off (`graceAfter`). */
   grace: AbortSignal
+  /** It was submitted by a run before this one. */
+  resumed: boolean
+  /** That job was done before this run first saw it, maybe long ago, so its files may have been taken away since. */
+  old?: true
 }
 
 /**
@@ -375,7 +380,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
    * Answers what `ask` does, asked again while the platform cannot be reached or has trouble of its own, as a job goes on
    * there meanwhile; the last failure is thrown once SILENT_MS went by without one answer. That time is the waits asked
    * for and what each try took, at most its limit, so hours the computer slept are not counted as silence. A platform
-   * that says it has no such job is asked again for MISSING_MS.
+   * that says it has no such job, or does not give its file, is asked again for MISSING_MS.
    */
   async function persist<T>(job: JobContext, signal: CancelSignal, ask: () => Promise<T>): Promise<T> {
     let silent = 0
@@ -385,7 +390,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       try {
         return await ask()
       } catch (error) {
-        if (unknownJob(error) && missing < MISSING_MS) missing += pause * 1000
+        if (gone(error) && missing < MISSING_MS) missing += pause * 1000
         else {
           if (!(error instanceof CallFailed) || !error.passing) throw error
           silent += Math.min(performance.now() - asked, ANSWER_MS) + pause * 1000
@@ -414,6 +419,9 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   /** Whether `error`, of asking after a job, says that the platform has no such job, or none any more. */
   const unknownJob = (error: unknown) => error instanceof CallFailed && (error.status === 404 || error.status === 410)
 
+  /** As `unknownJob`, or that a file it made is not at its address. */
+  const gone = (error: unknown) => error instanceof FileGone || unknownJob(error)
+
   /** What the platform answers of a job. One it does not know is a failure, whichever way it says so. */
   async function look(
     { name, poll, vars }: Pick<Following, 'name' | 'poll' | 'vars'>,
@@ -426,14 +434,15 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   }
 
   /** A run's end that `code` names for the app (`RunError`). */
-  const ending = (code: 'expired' | 'missing', cause: unknown) => Object.assign(new CallFailed(MESSAGES[code], { cause }), { code })
+  const ending = (code: 'expired' | 'missing' | 'unfetched', cause: unknown) =>
+    Object.assign(new CallFailed(MESSAGES[code], { cause }), { code, ...(cause instanceof FileGone && { said: cause.message }) })
 
   /** Follows a submitted job until it ends and answers what holds its outputs; cancels it at the platform when called off. */
   async function follow(f: Following): Promise<Json> {
     const { poll, job } = f
     let interval = poll.every
     try {
-      for (;;) {
+      for (let before = f.resumed; ; before = false) {
         await net.wait(interval * 1000, job.signal)
         const answer = await persist(job, job.signal, () => look(f, job.signal, job))
         const { status, reason } = standing(poll, answer)
@@ -441,7 +450,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           job.ended?.()
           throw new Error(reason)
         }
-        if (status === 'completed') return await resultOf(f, answer, job.signal)
+        if (status === 'completed') {
+          if (before) f.old = true
+          return await resultOf(f, answer, job.signal)
+        }
         job.progress({ phase: among(poll.queued, first(answer, poll.status)) ? '排队中' : '生成中' })
         interval = Math.min(poll.max, interval * 1.5)
       }
@@ -470,13 +482,11 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     }
   }
 
-  /** As `resultOf`, asking the platform again about a job it said was done, for a file's new address. */
+  /** As `resultOf`, asked once more about a job that was done, for a new address of its file; `persist` asks again. */
   async function resultAgain(f: Following, signal: CancelSignal): Promise<Json> {
-    const answer = await persist(f.job, signal, () => look(f, signal, f.job)).catch((error: unknown) => {
-      throw unknownJob(error) ? ending('expired', error) : error
-    })
-    if (standing(f.poll, answer).status !== 'completed') throw ending('expired', undefined)
-    return resultOf(f, answer, signal)
+    const answer = await look(f, signal, f.job)
+    if (standing(f.poll, answer).status !== 'completed') throw new FileGone('the job is not completed any more')
+    return f.op.result ? call(f.name, f.op.result, f.vars, signal, f.job) : answer
   }
 
   /**
@@ -514,7 +524,8 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
   /** The file at `request`'s address. */
   async function download(request: { url: URL; init: RequestInit }, signal: CancelSignal): Promise<Uint8Array> {
     const response = await answered(net, request.url, request.init, signal)
-    if ([403, 404, 410].includes(response.status)) throw new FileGone()
+    // Its address may be signed, so only where it is is told.
+    if ([403, 404, 410].includes(response.status)) throw new FileGone(`HTTP ${response.status} from ${request.url.host}`)
     if (!response.ok) throw new CallFailed(`下载结果失败，稍后重试（状态码 ${response.status}）`, { status: response.status })
     const bytes = await response.arrayBuffer().catch((error: unknown) => {
       if (signal.aborted) throw signal.reason
@@ -550,7 +561,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         const request = spec.auth
           ? await build(def, { url, method: 'GET' }, { credentials: job.credentials })
           : { url: new URL(url), init: { method: 'GET' } }
-        bytes = await persist(job, signal, () => download(request, signal))
+        bytes = await download(request, signal)
         if (!bytes.length) {
           invalid = true
           continue
@@ -626,19 +637,19 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         vars['job'] = found
         job.submitted({ operation: name, job: found })
       }
-      following = { name, op, poll: op.poll, vars, job, grace }
+      following = { name, op, poll: op.poll, vars, job, grace, resumed: !!resumed }
       answer = await follow(following)
     }
     job.progress({ phase: '下载结果' })
-    const save = () => saved(op, answer, r, job, grace)
-    // A job done a while ago, as while the app was closed, may still give its files at new addresses. It is paid for.
-    const expired = (error: unknown) => {
-      throw error instanceof FileGone ? ending('expired', error) : error
-    }
-    const outputs = await save().catch(async (error: unknown) => {
-      if (!(error instanceof FileGone) || !following) return expired(error)
-      answer = await resultAgain(following, grace)
-      return save().catch(expired)
+    let again = false
+    const outputs = await persist(job, grace, async () => {
+      if (again && following) answer = await resultAgain(following, grace)
+      again = true
+      return saved(op, answer, r, job, grace)
+    }).catch((error: unknown) => {
+      if (!gone(error)) throw error
+      // Paid for either way. What a job made just now is still at its platform, whatever keeps it from here, as a proxy may.
+      throw ending(following && !following.old ? 'unfetched' : 'expired', error)
     })
     const where = { response: answer, job: found }
     const seed = op.seed ? Number(first(where, op.seed)) : NaN

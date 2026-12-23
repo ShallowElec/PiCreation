@@ -232,7 +232,7 @@ test('copying a picture puts its image and its prompt on the system clipboard be
   }
 })
 
-test('a picture pasted at the window’s top left lands with its title clear of the project’s pill', async () => {
+test('a picture pasted at the window’s top left lands with its title clear of the header', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -243,10 +243,10 @@ test('a picture pasted at the window’s top left lands with its title clear of 
     await window.mouse.move(120, 30)
     await window.keyboard.press('Control+v')
     await expect(node(window, '灯塔')).toHaveCount(2)
-    const pill = await window.locator('.project-cluster').boundingBox()
-    if (!pill) throw new Error('no project pill')
+    const header = await window.locator('.frame-header').boundingBox()
+    if (!header) throw new Error('no header')
     for (const title of await node(window, '灯塔').locator('.card2d-title').all()) {
-      await expect.poll(async () => (await title.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(pill.y + pill.height)
+      await expect.poll(async () => (await title.boundingBox())?.y ?? 0).toBeGreaterThanOrEqual(header.y + header.height)
     }
   } finally {
     await app.close()

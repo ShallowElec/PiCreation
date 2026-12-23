@@ -1,24 +1,12 @@
+/* The script's versions and drafts, in the page's side panel, which spaces its sections. */
 .story-history {
-  position: absolute;
-  z-index: 30;
-  top: 56px;
-  right: 18px;
-  bottom: 18px;
-  width: min(390px, calc(100vw - 28px));
-  overflow: auto;
-  background: var(--sr-s0, #110e0b);
-  color: var(--sr-t1, #f2ede5);
-  border: 1px solid oklch(0.975 0.014 85 / 0.12);
-  border-radius: 12px;
-  box-shadow: 0 20px 70px #0009;
-  font-size: 13px;
+  display: contents;
 }
 .story-history button,
 .story-history input,
 .story-history textarea {
   font: inherit;
 }
-.story-history-head,
 .story-history-row,
 .story-history-section-head,
 .story-history-actions,
@@ -27,22 +15,9 @@
   align-items: center;
   gap: 8px;
 }
-.story-history-head {
-  justify-content: space-between;
-  height: 48px;
-  padding: 0 14px;
-  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
-}
-.story-history-head div {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-}
-.story-history-head span,
 .story-history small {
   color: var(--sr-t3, #827b73);
 }
-.story-history-head button,
 .story-history-section-head button,
 .story-history-actions button {
   background: transparent;
@@ -52,7 +27,7 @@
 }
 .story-history-section,
 .story-history-detail {
-  padding: 13px 14px;
+  padding-bottom: 16px;
   border-bottom: 1px solid oklch(0.975 0.014 85 / 0.08);
 }
 .story-history-row label {
@@ -252,25 +227,14 @@
   color: var(--sr-t1, #f2ede5);
 }
 .story-history-confirm {
-  position: sticky;
-  bottom: 0;
-  padding: 12px 14px;
-  background: var(--sr-s2, #24201c);
-  border-top: 1px solid oklch(0.975 0.014 85 / 0.12);
-}
-.story-history-confirm p {
-  margin: 0 0 9px;
+  display: flex;
+  gap: 6px;
 }
 .story-history-confirm button {
-  margin-right: 6px;
-  padding: 6px 9px;
-  border: 0;
+  padding: 7px 9px;
   border-radius: 6px;
   background: var(--sr-s3, #302925);
-  color: inherit;
 }
 .story-history-error {
-  padding: 8px 14px;
-  background: var(--sr-err-soft, #482523);
   color: var(--sr-err, #ffaaa3);
 }

@@ -2441,7 +2441,7 @@ body,
 }
 
 /*
- * The chrome's clusters (chrome/Corners.tsx, TopClusters.tsx, ViewMenu.tsx): floating on the canvas, outside the world,
+ * The chrome's clusters (chrome/Corners.tsx, ViewMenu.tsx): floating on the canvas, outside the world,
  * each a pill of `chrome` with a 1 px border and one static shadow; no blur behind them.
  */
 .cluster {
@@ -2563,161 +2563,6 @@ body,
 .rail .search .flyout {
   left: 46px;
   top: 44px;
-}
-
-.project-cluster {
-  left: 12px;
-  top: 12px;
-  height: 38px;
-  padding-right: 6px;
-}
-
-.workspace-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.workspace-tabs.cluster {
-  top: 12px;
-  left: 50%;
-  height: 38px;
-  padding: 3px;
-  transform: translateX(-50%);
-}
-
-.workspace-tab {
-  height: 30px;
-  padding: 0 13px;
-  border-radius: 999px;
-  color: var(--sr-t3);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    background var(--sr-quick),
-    color var(--sr-quick);
-}
-
-.workspace-tab:hover:not(:disabled) {
-  color: var(--sr-t1);
-  background: oklch(0.975 0.014 85 / 0.06);
-}
-
-.workspace-tab.active {
-  background: var(--sr-s3);
-  color: var(--sr-t1);
-  font-weight: 600;
-}
-
-.workspace-tab:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.project-name {
-  max-width: 20em;
-  overflow: hidden;
-  padding: 0 6px;
-  color: var(--sr-t1);
-  font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Room round the save dot, so its tip comes up without aiming at 8 px. */
-.save-dot {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-}
-
-.project-cluster input.rename {
-  width: 14em;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 8px;
-  outline: none;
-  background: var(--sr-field);
-  color: var(--sr-t1);
-  font-size: 13px;
-}
-
-.project-cluster > .flyout {
-  left: 0;
-  top: calc(100% + 8px);
-}
-
-.people-cluster {
-  right: 12px;
-  top: 12px;
-  min-height: 38px;
-  gap: 10px;
-  padding: 3px 12px;
-}
-
-/* The cluster is the surface: a pill in it is only what it holds, not a second floating card. */
-.people-cluster .billing-pill {
-  padding-block: 0;
-  background: none;
-  backdrop-filter: none;
-  box-shadow: none;
-}
-
-/* Where the library is, beside the way back, in the project's words. */
-.library-title {
-  margin: 0;
-  padding: 0 6px;
-  color: var(--sr-t1);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.presence {
-  position: relative;
-  display: flex;
-  padding-left: 6px;
-}
-
-.presence .person {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-left: -6px;
-  border: 2px solid var(--sr-chrome);
-  border-radius: 50%;
-  background: oklch(var(--sr-line-lit) var(--hue));
-  color: var(--sr-star-ink);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.presence .person.more {
-  background: var(--sr-chip);
-  color: var(--sr-t2);
-}
-
-.spend {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.spend .ui-stat {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.spend .ui-meter-track {
-  width: 64px;
-  height: 3px;
 }
 
 /* The zoom pill in the bottom-right corner, under the minimap; its view menu opens above it, at its right edge. */
@@ -4454,30 +4299,6 @@ p.start-words {
     translate: calc(-50% - 140px) 0;
     max-width: min(420px, calc(100vw - 456px));
   }
-}
-
-/* The way back to the canvas, in words, where the project's name stands. */
-.focus-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px 0 6px;
-  border-radius: 999px;
-  color: var(--sr-t1);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.focus-back:hover {
-  background: var(--sr-chip);
-}
-
-.focus-back kbd {
-  color: var(--sr-t4);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 400;
 }
 
 .focus-groups button {
