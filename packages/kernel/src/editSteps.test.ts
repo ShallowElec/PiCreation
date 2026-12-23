@@ -322,6 +322,20 @@ describe('EditSteps.check', () => {
     ])
   })
 
+  it('checks a step after one that is up to date from what that made, though that one cannot run any more', async () => {
+    const plan = vi.fn(([call]: unknown[]) => ({ output: (call as StepCall).input, calls: [] }))
+    const made = new Map([['one', { asset: 'made.png', kind: 'image' as const, width: 2048, height: 768 }]])
+    const gone = step('one', {}, 'acme.gone:cut')
+    const checks = await editSteps({ 'cut.plan': plan }).check({ ...job([gone, step('two')]), made })
+    expect(checks.map((c) => c.cause)).toEqual(['fault', undefined])
+    expect((plan.mock.calls[0]![0][0] as StepCall).input).toEqual({
+      path: join(ROOT, 'made.png'),
+      kind: 'image',
+      width: 2048,
+      height: 768,
+    })
+  })
+
   it('gives as costs the backends’ estimates of the plan’s engine calls, each variant counted', async () => {
     const calls = [
       { task: 'segment', width: 1024, height: 768 },

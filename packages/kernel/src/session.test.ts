@@ -2112,6 +2112,18 @@ describe('Session', () => {
       expect(await session.estimate(id, 'steps', undefined)).toEqual([])
     })
 
+    it('checks steps on from what those that are up to date made', async () => {
+      const steps = stepsOf()
+      const check = vi.fn(steps.check)
+      const { session, id, run, image } = await edited([step('a'), step('b')], {}, { ...backends, steps: { ...steps, check } })
+      await run()
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a'), step('b', FREE, { brightness: 1 })] } }, undefined)
+      await session.checkSteps(id, undefined)
+      expect([...(check.mock.lastCall![0].made ?? [])]).toEqual([
+        ['a', { asset: image()?.outputs['a']?.asset, kind: 'image', width: 96, height: 64 }],
+      ])
+    })
+
     it('leaves the steps whose outputs are current out of the estimate', async () => {
       const { session, id, run } = await edited([step('a', PAID), step('b', PAID)], { model: 'cloud' })
       await run()

@@ -678,7 +678,13 @@ export class Session {
       if (before === 0 && tool.after !== null) return []
       steps = [...steps.slice(0, before), { ...tool.step, on: true }]
     }
-    const job = this.#stepJob(node, p, base ? stepInput(base) : null, steps)
+    const made = new Map(
+      stepChain(p).flatMap(({ step, fresh, used }) => {
+        const input = fresh && used ? stepInput(used) : null
+        return input ? [[step.id, input] as const] : []
+      }),
+    )
+    const job = { ...this.#stepJob(node, p, base ? stepInput(base) : null, steps), made }
     return this.#backends.steps.check(account === undefined ? job : { ...job, account })
   }
 

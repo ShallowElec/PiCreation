@@ -65,6 +65,8 @@ export interface StepJob {
   /** Null while the picture has nothing to edit yet. */
   input: StepInput | null
   steps: ContributedStep[]
+  /** What each step that is up to date made, by its id: a check of the steps after it goes on from that, as their run would. */
+  made?: ReadonlyMap<string, StepInput>
   /** The picture's own description ('' for an imported one): what a redraw draws when the step says nothing. */
   description: string
   /** The picture's recipe: its model is tried first for each engine call, and the calls' sampling starts from it. */
@@ -258,12 +260,12 @@ export class EditSteps implements StepRuns {
   /**
    * What each step would do, in order: why it cannot run, the size it makes, what its engine calls cost and who runs
    * them. Each step is checked with the output of the one before it as its input, so a step after one that cannot
-   * work out its output says it waits for that.
+   * work out its output says it waits for that, unless that one is up to date (`StepJob.made`).
    */
   async check(job: StepJob): Promise<StepCheck[]> {
     let input: StepMedia | string = '图片还没有结果'
     try {
-      if (job.input) input = { ...this.#media(job.input), path: (await this.#d.assetPath(job.input.asset)) ?? '' }
+      if (job.input) input = await this.#stored(job.input)
     } catch (error) {
       // The picture they work on cannot be handed to any of them.
       return job.steps.map((step) => ({ id: step.id, blocker: messageOf(error), cause: 'fault', costs: [] }))
@@ -272,7 +274,8 @@ export class EditSteps implements StepRuns {
     for (const step of job.steps) {
       const { check, output } = await this.#check(step, input, job)
       checks.push(check)
-      if (step.on) input = output
+      const made = job.made?.get(step.id)
+      if (step.on) input = made ? await this.#stored(made).catch(messageOf) : output
     }
     return checks
   }
@@ -474,6 +477,11 @@ export class EditSteps implements StepRuns {
     const scope = this.#runs.get(run)
     if (!scope || scope.plugin !== plugin) throw new Error('这次编辑已经结束，或者不属于这个插件')
     return scope
+  }
+
+  /** `input` with where its file is; '' for one the project has no more. */
+  async #stored(input: StepInput): Promise<StepMedia> {
+    return { ...this.#media(input), path: (await this.#d.assetPath(input.asset)) ?? '' }
   }
 
   #media(input: StepInput): Omit<StepMedia, 'path'> {
