@@ -2249,6 +2249,13 @@ describe('Session', () => {
       expect(await session.estimate(id, 'steps', undefined)).toEqual([yuan(1)])
     })
 
+    it('tells what the system said of a step that cannot run as a page may show it', async () => {
+      const check = async () => [{ id: 'a', blocker: '插件出错', cause: 'fault' as const, detail: "open '/home/ann/mask.png'", costs: [] }]
+      const shown = (text: string) => text.replace('/home/ann/', '')
+      const { session, id } = await edited([step('a', PAID)], {}, { ...backends, steps: { ...stepsOf(), check }, shown })
+      expect(await session.checkSteps(id, undefined)).toMatchObject([{ blocker: '插件出错', detail: "open 'mask.png'" }])
+    })
+
     it('leaves the steps whose outputs are current out of the estimate', async () => {
       const { session, id, run } = await edited([step('a', PAID), step('b', PAID)], { model: 'cloud' })
       await run()

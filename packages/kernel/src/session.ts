@@ -780,14 +780,17 @@ export class Session {
 
   /**
    * What each of picture `node`'s edit steps would do as they are now for `account`, in order, each from the output the
-   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them.
+   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them. What
+   * the system said goes to a page, as a failed run's does (`shown`).
    */
   async checkSteps(node: string, account: string | undefined): Promise<StepCheck[]> {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return []
     const base = currentResult(p)
     const job = this.#stepJob(node, p, base ? stepInput(base) : null, p.steps)
-    return this.#backends.steps.check(account === undefined ? job : { ...job, account })
+    const checks = await this.#backends.steps.check(account === undefined ? job : { ...job, account })
+    const { shown = (text) => text } = this.#backends
+    return checks.map((check) => (check.detail === undefined ? check : { ...check, detail: shown(check.detail) }))
   }
 
   /**

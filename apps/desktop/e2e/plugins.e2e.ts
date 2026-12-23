@@ -78,11 +78,13 @@ test('the plugins section shows which plugins run and why one failed or was stop
     await expect(good).toContainText('运行中')
     const throws = window.locator('.plugin', { hasText: 'test.throws' })
     await expect(throws).toContainText('启动失败')
-    await expect(throws).toContainText('this plugin always fails')
     // A plugin has the app's rights, so one that writes outside its own folders runs.
     await expect(window.locator('.plugin', { hasText: 'test.outside' })).toContainText('运行中')
     await good.getByRole('switch').click()
     await expect(good).toContainText('已停用')
+    await throws.locator('.plugin-open').click()
+    await window.locator('.plugin-page').getByRole('button', { name: '详情', exact: true }).click()
+    await expect(window.locator('.plugin-page')).toContainText('this plugin always fails')
   } finally {
     await app.close()
   }

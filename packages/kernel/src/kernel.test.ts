@@ -511,9 +511,10 @@ it('logs what a plugin says, and says on the card what its run failed with, with
     if (!outcome.ok) throw new Error(outcome.message)
     await kernel.run([(outcome.result as { id: string }).id])
     const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.some((r) => r.state === 'failed'))
-    expect(runs).toMatchObject([{ message: 'cannot open a.png, token=••••' }])
+    expect(runs).toMatchObject([{ message: '操作未完成，请重试', detail: 'cannot open a.png, token=••••' }])
     const lines = (await kernel.logs()).entries.map((e) => e.message)
-    expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', '「灯塔」生成失败：cannot open a.png, token=••••']))
+    const failed = [expect.stringContaining('（cannot open a.png, token=••••'), '「灯塔」生成失败：操作未完成，请重试']
+    expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', ...failed]))
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
