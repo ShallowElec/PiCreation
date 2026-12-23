@@ -423,6 +423,25 @@ it.each<[string, (running: Asked, jobs: WorkerJobs, id: string) => Promise<void>
   expect(used).toEqual([{ account: 'alice', job: id, gpuSeconds: 2, model: 'm', ended: clock, status }])
 })
 
+it('keeps a known backend failure category with its worker job', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const ended = events(jobs, id)
+  running.fail(Object.assign(new Error('显存不够'), { code: 'out_of_memory' }))
+  await expect(ended).resolves.toContainEqual(expect.objectContaining({ type: 'failed', reason: '显存不够', code: 'out_of_memory' }))
+})
+
+it('does not send a plugin-specific backend failure category to a client', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const ended = events(jobs, id)
+  running.fail(Object.assign(new Error('引擎失败'), { code: 'internal_engine_detail' }))
+  await expect(ended).resolves.toContainEqual(expect.objectContaining({ type: 'failed', reason: '引擎失败' }))
+  expect((await ended).find((event) => event.type === 'failed')).not.toHaveProperty('code')
+})
+
 it('stops a running job that is cancelled, which ends as cancelled', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)

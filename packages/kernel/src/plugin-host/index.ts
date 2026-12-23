@@ -18,6 +18,7 @@ import type {
   GenerateRequest,
   Importer,
   JobState,
+  JobReference,
   Json,
   Library,
   ModelEntry,
@@ -38,6 +39,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
 import { useProxy } from '../download.ts'
+import { masked } from '../masked.ts'
 import { extract } from '../extract.ts'
 import { libraryEnv } from '../processes.ts'
 import { activatePlugin } from './activate.ts'
@@ -294,6 +296,10 @@ const componentsEnv = async (ids: ComponentId[]) => libraryEnv(await Promise.all
  */
 function backendTarget(target: string, backend: Backend): TargetHandler {
   return async (method, args, { signal, progress }) => {
+    if (method === 'queryCancellation') {
+      const [reference, credentials] = args as [JobReference, Credentials]
+      return backend.queryCancellation ? backend.queryCancellation(reference, credentials) : 'unknown'
+    }
     if (method === 'balance') {
       const [given] = args as [Credentials]
       return backend.balance ? backend.balance(given) : null
@@ -315,11 +321,18 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
       signal,
       credentials: given,
       progress: (value: Progress) => progress('progress', value),
-      submitted: (value: JobState) => progress('submitted', value),
+      sending: () => progress('sending', null),
+      submitted: (state: JobState, reference?: JobReference) =>
+        reference ? progress('tracked', { state, reference }) : progress('submitted', state),
+      cancelled: () => progress('cancelled', null),
     }
     if (method === 'generate') return backend.generate(request, job)
-    // A backend that cannot pick a job up again starts it afresh.
-    if (method === 'resume') return backend.resume ? backend.resume(request, state, job) : backend.generate(request, job)
+    if (method === 'resume') {
+      if (backend.resume) return backend.resume(request, state, job)
+      // A replacement plugin may no longer know how to collect a paid job. Reissuing it could charge twice.
+      if (backend.catalog().cloud) throw new Error('当前插件无法恢复已提交的任务。请先到平台查看原任务，避免重复计费。')
+      return backend.generate(request, job)
+    }
     throw unsupported(target, method)
   }
 }
@@ -607,14 +620,20 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
     send({ type: 'result', call, ok: true, value })
   } catch (error) {
     // The result carries only the message, which is for the person; the system's words under it are for the log.
+    // Cloud credentials are per invocation. A provider can echo their literal or URL-encoded value in any error.
+    const given = method === 'checkKey' || method === 'balance' ? args[0] : args[1]
+    const secrets =
+      target.startsWith('backend:') && given && typeof given === 'object'
+        ? Object.values(given).filter((value): value is string => typeof value === 'string')
+        : []
     const causes = causesOf(error)
     if (causes.length > 0) {
       const level = target.startsWith('backend:') && SHOWN_FAILURES.has(method) ? 'info' : 'warn'
       const failure = connectionFailure(causes)
       const said = failure ? `${failure.words}（${failure.code}）` : `${messageOf(error)}（${causes.map(messageOf).join(': ')}）`
-      send({ type: 'log', level, message: `${callWords(target, method)}失败：${said}` })
+      send({ type: 'log', level, message: `${callWords(target, method)}失败：${masked(said, secrets)}` })
     }
-    send({ type: 'result', call, ok: false, error: messageOf(error), ...detailsOf(error) })
+    send({ type: 'result', call, ok: false, error: masked(messageOf(error), secrets), ...detailsOf(error) })
   } finally {
     calls.delete(call)
   }

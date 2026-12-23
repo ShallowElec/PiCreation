@@ -669,6 +669,10 @@ function RecipeSections({
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   // A run refused for a model picked in 对比 flashes 对比, whose menu marks the model.
   const refused = useRefusedPick(store, id, others)
+  const tierFailed = useStore(store, (s) => {
+    const run = s.runs.get(id)
+    return run?.state === 'failed' && run.kind === 'generate' && run.code === 'incompatible_tier'
+  })
   const model = backend.models.find((m) => m.id === recipe.model)
   const offers = offersFor(backend, recipe.model)
   const taken = takes(backend, recipe)
@@ -762,6 +766,11 @@ function RecipeSections({
               {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
+        {tierFailed && !locked && recipe.tier === 'high' && model?.tiers.includes('reference') && (
+          <button className="link" onClick={() => set({ tier: 'reference' })}>
+            改为{tierName('reference', model)}质量
+          </button>
+        )}
         {lackedVae && vae}
         {model?.fixed && <Fixed fixed={model.fixed} />}
       </Section>

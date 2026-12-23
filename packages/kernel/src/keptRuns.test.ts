@@ -19,6 +19,28 @@ const recipe = defaultRecipe(
 )
 
 describe('KeptRuns.open', () => {
+  it('turns a cancellation interrupted by a crash into a warning without creating a runnable job', async () => {
+    const file = join(dir, 'runs.json')
+    const record = { version: 1, id: 'local', node: 'a', account: 'ann', index: 0, platform: '云平台', at: 10, status: 'cancelling' }
+    await writeFile(file, JSON.stringify([{ cancellation: record }]))
+    const kept = await KeptRuns.open(file, (error) => {
+      throw error
+    })
+    expect(kept.list()).toEqual([])
+    expect(kept.cancellations('ann')).toEqual([{ id: 'local', node: 'a', platform: '云平台', at: 10, status: 'unknown' }])
+  })
+
+  it('reads failures with and without a category from the same project', async () => {
+    const file = join(dir, 'runs.json')
+    const old = { node: 'a', kind: 'generate', message: '网络断开' }
+    const recent = { ...old, node: 'b', code: 'incompatible_tier', message: '请更改质量' }
+    await writeFile(file, JSON.stringify([{ failed: old }, { failed: recent }]))
+    const kept = await KeptRuns.open(file, (error) => {
+      throw error
+    })
+    expect(kept.failures()).toEqual([old, recent])
+  })
+
   it("keeps the readable runs of a file with a damaged one, a person's by account among them", async () => {
     const run = {
       job: { node: 'a', recipe, inputs: [] },

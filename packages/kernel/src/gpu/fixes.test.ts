@@ -154,6 +154,38 @@ describe('gpuRunner', () => {
     expect(seen).toEqual([[vram, machine]])
   })
 
+  it.each([{ cloud: true }, { cloud: false, machine: 'm-aaaaaaaaaa' }])(
+    'keeps a remote memory failure free of local GPU owners and actions at %j',
+    async (place) => {
+      const error = new PluginError('显存不足', DIFFUSERS, 'out_of_memory', [])
+      const runner = wrap({ generate: () => Promise.reject(error) }, place)
+      await expect(
+        runner.generate(
+          job,
+          hooks(() => undefined),
+        ),
+      ).rejects.toMatchObject({
+        code: 'out_of_memory',
+        message: '显存不足',
+        fixes: [{ action: { kind: 'recipe' } }],
+      })
+    },
+  )
+
+  it.each([
+    ['incompatible_tier', 'incompatible_tier'],
+    ['unknown plugin diagnostic', 'engine_error'],
+  ])('keeps the public category of %s on the run', async (code, expected) => {
+    const error = new PluginError('请更改质量', DIFFUSERS, code, [])
+    const runner = wrap({ generate: () => Promise.reject(error) }, { cloud: false })
+    await expect(
+      runner.generate(
+        job,
+        hooks(() => undefined),
+      ),
+    ).rejects.toMatchObject({ code: expected, message: error.message })
+  })
+
   it('fails a run whose plugin said why with the fixes for it, and passes any other failure on as it is', async () => {
     const failing = (error: Error) =>
       wrap({ generate: () => Promise.reject(error) }, { cloud: false }).generate(

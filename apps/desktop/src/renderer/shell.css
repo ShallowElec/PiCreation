@@ -2133,6 +2133,14 @@ input.number {
   grid-column: 1 / -1;
 }
 
+/* A platform cancellation is a warning, not a run: its explanation gets a full row rather than squeezing its status. */
+.flyout .run-cancellation-detail {
+  grid-column: 1 / -1;
+  color: var(--sr-t3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 /*
  * The meter's line kept while the run has no meter, as tall as its track (`.ui-meter-track`): a row whose run starts
  * grows by nothing, so the rows under it stay put.

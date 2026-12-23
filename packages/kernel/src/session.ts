@@ -17,7 +17,7 @@ import {
   type Outcome,
   type ProjectDocument,
 } from '@picreation/core'
-import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
+import type { Cancellation, History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
 import {
@@ -50,7 +50,7 @@ import { replacesOwn } from './shared/text'
 import { pathFree, pathFreeRecipe, refHash, renamedRecipe, type ChoiceKind, type CurrentIds } from './shared/models'
 import { callOf, shown, staleUpTo, type Link, type Output, type Step, type StepCallRecord, type StepCheck } from './shared/steps'
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
-import type { Job, Runner, TaskCall } from './backend'
+import type { Backends, Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
 import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { authorizer, type Grants } from './permissions'
@@ -59,14 +59,14 @@ import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import { undoTarget } from './undo'
-import type { KeptRun, KeptRuns } from './keptRuns'
+import type { KeptCancellation, KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
 import { unpaid, type Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, originAccount, RunFailure, RunQueue, type Lane, type Run, type RunOrigin } from './runs'
-import { accountOf, actorOf, isPerson } from './auth'
+import { accountOf, actorOf, isPerson, OWNER } from './auth'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
 import { KernelError } from './shared/rpc'
@@ -131,6 +131,7 @@ const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.accoun
  * kept, what a job would be sent as, and how a picture's recipe is written into its file.
  */
 export interface SessionBackends {
+  queryCancellation?: Backends['queryCancellation']
   runner(assetPath: (asset: string) => string | null): Runner
   /** The id a project names a model, LoRA, VAE or ControlNet by now, for one it may name it by from before; see Backends.current. */
   current: CurrentIds
@@ -165,6 +166,7 @@ export interface SessionBackends {
 export interface SessionEvents {
   update(update: Update): void
   runs(runs: RunState[]): void
+  cancellations?(): void
   /** The ledger recorded another cost of a model call or a tool, so what the project spent outside runs changed. */
   llmSpent(): void
   /** The ledger recorded another cost, of a run or anything else, so what the project has spent changed. */
@@ -206,6 +208,9 @@ export class Session {
   readonly #backends: SessionBackends
   readonly #runner: Runner
   readonly #kept: KeptRuns
+  readonly #reportCancellations: () => void
+  readonly #refreshing = new Map<string, Promise<void>>()
+  readonly #unsaved = new Map<string, { record: KeptCancellation; release(): void }>()
   /** Where a failed save of the kept runs is reported. */
   readonly #keepError: (error: unknown) => void
   /** A server's session, where several people spend in one project (`RunHooks.accountNeeded`). */
@@ -261,6 +266,7 @@ export class Session {
     })
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
+    this.#reportCancellations = open(() => events.cancellations?.())
     const report = throttleRuns(open(events.runs))
     this.runs = new RunQueue({
       accountNeeded,
@@ -286,6 +292,12 @@ export class Session {
       steps: (node) => {
         const p = readImage(this.bus.document.nodes[node])
         return p ? stepChain(p) : []
+      },
+      cancelWaiting: (node) => {
+        const kept = this.#kept.list().find((entry) => entry.job.node === node)
+        if (!kept?.lookup || this.#keeping) return
+        const watch = this.#watchCloud(AbortSignal.abort(), () => kept, kept.index, kept.lookup.platform)
+        watch.finish().catch(events.error)
       },
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
@@ -722,6 +734,96 @@ export class Session {
     return unusedFiles(files, used, Date.now())
   }
 
+  cancellations(account: string): Cancellation[] {
+    return this.#kept.cancellations(account).map((c) => (this.#unsaved.has(c.id) ? { ...c, status: 'unsaved' } : c))
+  }
+
+  async refreshCancellation(account: string, id: string): Promise<void> {
+    const record = this.#kept.pending(account, id)
+    if (!record?.lookup?.reference || this.#unsaved.has(id)) throw new KernelError('not-found', '没有这条待核实的任务')
+    const waiting = this.#refreshing.get(id)
+    if (waiting) return waiting
+    if (!this.#backends.queryCancellation) throw new KernelError('unavailable', '请到平台查看原任务')
+    const { backend, plugin } = record.lookup
+    const reference = record.lookup.reference
+    const query = this.#backends
+      .queryCancellation(backend, plugin, reference, account)
+      .then(async (status) => {
+        // Dismissal or a project switch while querying must not bring a warning back.
+        if (this.#closed || status === 'unknown' || this.#kept.pending(account, id) !== record) return
+        await this.#kept.cancel({ ...record, status })
+        this.#reportCancellations()
+      })
+      .finally(() => this.#refreshing.delete(id))
+    this.#refreshing.set(id, query)
+    return query
+  }
+
+  async dismissCancellation(account: string, id: string): Promise<void> {
+    if (this.#unsaved.has(id)) throw new KernelError('not-found', '没有这条待核实的任务')
+    await this.#kept.dismiss(account, id)
+    this.#reportCancellations()
+  }
+
+  async saveCancellation(account: string, id: string): Promise<void> {
+    const waiting = this.#unsaved.get(id)
+    if (!waiting || waiting.record.account !== account) throw new KernelError('not-found', '没有这条待保存的任务')
+    await this.#kept.cancel(waiting.record)
+    this.#unsaved.delete(id)
+    waiting.release()
+    this.#reportCancellations()
+  }
+
+  /** A cancellation belongs to one provider call, even for several pictures on the same node. */
+  #watchCloud(signal: AbortSignal, current: () => KeptRun, index: number, platform: string) {
+    let record: KeptCancellation | undefined
+    let confirmed = false
+    const cancel = () => {
+      // On shutdown a submitted job is still being collected on the next start.
+      if (this.#keeping) return
+      const kept = current()
+      record = {
+        ...(kept.lookup ? { lookup: kept.lookup } : {}),
+        version: 1,
+        id: randomUUID(),
+        account: kept.origin?.account ?? OWNER,
+        node: kept.job.node,
+        index,
+        platform,
+        at: Date.now(),
+        status: 'cancelling',
+      }
+      this.#kept.cancel(record).catch(this.#keepError)
+      this.#reportCancellations()
+    }
+    if (signal.aborted) cancel()
+    else signal.addEventListener('abort', cancel, { once: true })
+    return {
+      receipt: () => {
+        if (record) confirmed = true
+      },
+      finish: async () => {
+        signal.removeEventListener('abort', cancel)
+        if (!record) return
+        const unknown: KeptCancellation = { ...record, status: 'unknown' }
+        try {
+          if (confirmed) await this.#kept.dismiss(record.account, record.id, true)
+          else await this.#kept.cancel(unknown)
+        } catch (error) {
+          this.#keepError(error)
+          // Do not let the next job take this slot while the only file on disk could still resume this one.
+          const saved = Promise.withResolvers<void>()
+          this.#unsaved.set(record.id, { record: unknown, release: saved.resolve })
+          if (this.#closed) return
+          this.#reportCancellations()
+          await saved.promise
+          return
+        }
+        this.#reportCancellations()
+      },
+    }
+  }
+
   /** Cancels the runs, queued or running, that `account` started; a kept one is forgotten with it. */
   cancelAccount(account: string): void {
     for (const { node } of this.runs.states()) if (this.runs.origin(node)?.account === account) this.runs.cancel(node)
@@ -791,11 +893,15 @@ export class Session {
    * the next start; the plugins must be stopped first, so no backend hears a cancel.
    */
   async close(keepRuns = false): Promise<void> {
+    // Leave the session usable on a failed save so the person can free disk space and retry.
+    if (this.#unsaved.size) throw new KernelError('unavailable', '取消记录还未保存。请在队列中重新保存后再关闭项目。')
     this.#closed = true
     this.#keeping = keepRuns
     this.#unsubscribe()
     for (const run of this.runs.states()) this.runs.cancel(run.node)
     await this.runs.settled()
+    // A request still winding down above may have reported a write failure while closing.
+    for (const { record } of this.#unsaved.values()) await this.saveCancellation(record.account, record.id)
     await Promise.all([keepRuns ? undefined : this.#kept.forget(() => false), this.flush()])
   }
 
@@ -895,28 +1001,48 @@ export class Session {
       kept = { ...kept, sent: true }
       this.#keep(kept)
       const account = originAccount(kept.origin)
-      await this.#runner.generate(forRun(kept), {
-        signal,
-        progress,
-        preview,
-        from: { index: kept.index, ...(kept.state === undefined ? {} : { state: kept.state }) },
-        ...(account ? { account } : {}),
-        submitted: (index, state) => {
-          kept = { ...kept, index, state }
-          this.#keep(kept)
-        },
-        made: async (index, made) => {
-          const results = await this.#store(forRun(kept), made, Date.now(), Math.round(performance.now() - since))
-          since = performance.now()
-          const { job, origin } = kept
-          kept = { job, results: [...kept.results, ...results], index: index + 1, ...(origin ? { origin } : {}), sent: true }
-          this.#keep(kept)
-          // Charged as it is kept, so a restart that picks the run up neither charges these results again nor misses them.
-          this.#charge(origin, '生成', job.node, made.cost ? [made.cost] : [])
-          const spent = spentOn(kept.results)
-          if (spent) this.runs.spent(run, spent)
-        },
-      })
+      // A restored job is already running remotely, including while we wait for its backend to start.
+      let watch = kept.lookup ? this.#watchCloud(signal, () => kept, kept.index, kept.lookup.platform) : undefined
+      try {
+        await this.#runner.generate(forRun(kept), {
+          cloud: (index, platform) => {
+            watch ??= this.#watchCloud(signal, () => kept, index, platform)
+            return watch.receipt
+          },
+          signal,
+          progress,
+          preview,
+          from: {
+            index: kept.index,
+            ...(kept.state === undefined ? {} : { state: kept.state }),
+            ...(kept.lookup ? { provider: kept.lookup } : {}),
+          },
+          ...(account ? { account } : {}),
+          submitted: (index, state, lookup) => {
+            if (signal.aborted && watch) return
+            kept = { ...kept, index, state, ...(lookup ? { lookup } : {}) }
+            this.#keep(kept)
+          },
+          made: async (index, made) => {
+            if (watch) {
+              signal.throwIfAborted()
+              await watch.finish()
+              watch = undefined
+            }
+            const results = await this.#store(forRun(kept), made, Date.now(), Math.round(performance.now() - since))
+            since = performance.now()
+            const { job, origin } = kept
+            kept = { job, results: [...kept.results, ...results], index: index + 1, ...(origin ? { origin } : {}), sent: true }
+            this.#keep(kept)
+            // Charged as it is kept, so a restart that picks the run up neither charges these results again nor misses them.
+            this.#charge(origin, '生成', job.node, made.cost ? [made.cost] : [])
+            const spent = spentOn(kept.results)
+            if (spent) this.runs.spent(run, spent)
+          },
+        })
+      } finally {
+        await watch?.finish()
+      }
       if (!this.finishGeneration(kept, signal)) return
       const chain = this.#staleChain(kept.job.node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
@@ -1091,7 +1217,8 @@ export class Session {
       const failed = steps[at]
       if (!failed) throw error
       const message = error instanceof Error ? error.message : String(error)
-      throw new RunFailure(message, error instanceof RunFailure ? error.fixes : [], { id: failed.id, input: read, call: callOf(failed) })
+      const failure = error instanceof RunFailure ? error : undefined
+      throw new RunFailure(message, failure?.fixes ?? [], { id: failed.id, input: read, call: callOf(failed) }, failure?.code)
     }
   }
 

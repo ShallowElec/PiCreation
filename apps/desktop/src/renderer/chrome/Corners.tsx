@@ -103,6 +103,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const closeImported = useCallback(() => setImported(null), [])
   const quiet = useStore(store, quietSample)
   const runs = useStore(store, (s) => s.runs)
+  const cancellations = useStore(store, (s) => s.cancellations)
+  const pendingCancellations = cancellations.filter((cancellation) => !isCancellationResolved(cancellation.status))
+  const resolvedCancellations = cancellations.length - pendingCancellations.length
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   const home = useStore(store, (s) => s.home)
   const workspace = useStore(store, (s) => s.workspace)
@@ -265,11 +268,31 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: onlyLiked,
     },
     queue: {
-      label: active ? `队列：${queueText(running, active - running - paused, paused)}` : failed ? `队列：${failed} 项失败` : '队列',
+      label:
+        pendingCancellations.length || resolvedCancellations
+          ? `队列：${[
+              pendingCancellations.length && `${pendingCancellations.length} 项取消待确认`,
+              resolvedCancellations && `${resolvedCancellations} 项取消结果`,
+            ]
+              .filter(Boolean)
+              .join('，')}`
+          : active
+            ? `队列：${queueText(running, active - running - paused, paused)}`
+            : failed
+              ? `队列：${failed} 项失败`
+              : '队列',
       icon: <icon.Queue />,
       onClick: () => toggle('queue'),
       on: panel === 'queue',
-      ...(active ? { mark: String(active) } : failed ? { mark: '!' } : {}),
+      ...(pendingCancellations.length
+        ? { mark: String(pendingCancellations.length), bad: true }
+        : resolvedCancellations
+          ? { mark: String(resolvedCancellations) }
+          : active
+            ? { mark: String(active) }
+            : failed
+              ? { mark: '!' }
+              : {}),
     },
     importRecipes: {
       label: '导入参数…',
@@ -578,6 +601,7 @@ const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines
 /** `corner`: the ✦ row, which the queue keeps clear of as it grows. */
 function QueuePanel({ store, close, corner }: { store: Store; close: () => void; corner: Element | null }) {
   const runs = useStore(store, (s) => s.runs)
+  const cancellations = useStore(store, (s) => s.cancellations)
   const doc = useStore(store, (s) => s.doc)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
@@ -594,11 +618,12 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
   const { rows, held, hold } = useSteadyRows(list, (id) => readImage(doc.nodes[id])?.name)
   // A queue that empties while it shows has nothing left to show, so it closes, once the pointer has left its rows,
   // where a click would otherwise land on the canvas behind; one opened empty says it is.
-  const had = useRef(list.length > 0)
+  const hasRows = list.length > 0 || cancellations.length > 0
+  const had = useRef(hasRows)
   useEffect(() => {
-    if (list.length > 0) had.current = true
+    if (hasRows) had.current = true
     else if (had.current && !held) close()
-  }, [list.length, held, close])
+  }, [hasRows, held, close])
   return (
     // Its top stays where it opened: grown or shrunk from the foot it opens level with, the head would move under the
     // pointer as rows come, go or gain a meter.
@@ -625,7 +650,7 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
           </span>
         )}
       </div>
-      {rows.length === 0 && <p className="quiet">队列为空</p>}
+      {rows.length === 0 && cancellations.length === 0 && <p className="quiet">队列为空</p>}
       <div className="queue-rows" {...hold}>
         {rows.map(({ run: r, ended, name }) =>
           ended ? (
@@ -634,6 +659,9 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
             <QueueRow key={r.node} store={store} run={r} mayRun={mayRun} mayContinue={paused.some((h) => h.node === r.node)} show={show} />
           ),
         )}
+        {cancellations.map((cancellation) => (
+          <CancellationRow key={cancellation.id} store={store} cancellation={cancellation} mayRun={mayRun} />
+        ))}
       </div>
       {list.length > 0 && (
         <p className="library-facts spent">
@@ -646,6 +674,93 @@ function QueuePanel({ store, close, corner }: { store: Store; close: () => void;
         </p>
       )}
     </Flyout>
+  )
+}
+
+const isCancellationResolved = (status: Store['state']['cancellations'][number]['status']): boolean =>
+  status === 'completed' || status === 'failed' || status === 'cancelled'
+
+function cancellationTime(at: number): string {
+  const date = new Date(at)
+  const part = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())} ${part(date.getHours())}:${part(date.getMinutes())}:${part(date.getSeconds())}`
+}
+
+/** A platform job that stopped locally but still needs a person to verify or preserve its cancellation state. */
+function CancellationRow({
+  store,
+  cancellation,
+  mayRun,
+}: {
+  store: Store
+  cancellation: Store['state']['cancellations'][number]
+  mayRun: boolean
+}) {
+  const picture = readImage(useStore(store, (s) => s.doc.nodes[cancellation.node]))
+  const [checking, setChecking] = useState(false)
+  const [checkedAt, setCheckedAt] = useState<number | null>(null)
+  const status =
+    cancellation.status === 'completed'
+      ? { label: '平台任务已完成', tone: 'info' as const, detail: '已在平台完成，请到平台查看结果和费用。' }
+      : cancellation.status === 'failed'
+        ? { label: '平台任务失败', tone: 'danger' as const, detail: '平台任务失败，请到平台查看原因和费用。' }
+        : cancellation.status === 'cancelled'
+          ? { label: '已确认取消', tone: 'neutral' as const, detail: '平台已确认取消。' }
+          : cancellation.status === 'unknown'
+            ? {
+                label: '取消状态未知',
+                tone: 'danger' as const,
+                detail: '已停止等待，平台未确认是否取消，可能仍会计费。请前往平台查看，避免重复提交。移出列表不会取消平台任务。',
+              }
+            : cancellation.status === 'unsaved'
+              ? { label: '取消记录未保存', tone: 'warn' as const, detail: '取消状态尚未保存，请重新保存，避免重复提交。' }
+              : { label: '正在取消', tone: 'warn' as const, detail: '已请求平台取消，正在等待确认。' }
+  const refresh = async () => {
+    setChecking(true)
+    setCheckedAt(null)
+    try {
+      await api.refreshCancellation(cancellation.id)
+      setCheckedAt(cancellation.at)
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setChecking(false)
+    }
+  }
+  const canDismiss = cancellation.status === 'unknown' || isCancellationResolved(cancellation.status)
+  return (
+    <div className="run">
+      {picture ? <span className="run-gone">{picture.name || UNNAMED}</span> : <span className="run-gone">已删除的图片</span>}
+      <span className="run-state">
+        <Status tone={status.tone}>{status.label}</Status>
+        <Chip tip={`平台：${cancellation.platform}`}>{cancellation.platform}</Chip>
+        <Chip tip={`取消请求时间：${cancellationTime(cancellation.at)}`}>{cancellationTime(cancellation.at)}</Chip>
+      </span>
+      {mayRun && (
+        <span className="run-actions">
+          {cancellation.status === 'unknown' && cancellation.checkable && (
+            <button className="link" disabled={checking} onClick={() => void refresh()}>
+              查询平台
+            </button>
+          )}
+          {canDismiss && (
+            <button className="link" onClick={() => void api.dismissCancellation(cancellation.id).catch(act.failed)}>
+              移出列表
+            </button>
+          )}
+          {cancellation.status === 'unsaved' && (
+            <button className="link" onClick={() => void api.saveCancellation(cancellation.id).catch(act.failed)}>
+              重新保存
+            </button>
+          )}
+        </span>
+      )}
+      <span className="run-cancellation-detail">
+        {status.detail}
+        {checking && ' 正在查询平台。'}
+        {cancellation.status === 'unknown' && checkedAt === cancellation.at && ' 刚刚查询，平台仍未确认取消。'}
+      </span>
+    </div>
   )
 }
 

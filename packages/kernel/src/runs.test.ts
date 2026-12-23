@@ -167,6 +167,17 @@ describe('RunQueue', () => {
     expect(states()).toEqual([expect.objectContaining({ state: 'failed', kind })])
   })
 
+  it('keeps the category of a failed run on screen and across a restart without replaying its fixes', async () => {
+    const { runs, states, settle } = queue()
+    const free: Fix = { label: '释放显存', action: { kind: 'free', plugin: 'other' } }
+    runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free], undefined, 'out_of_memory')), LOCAL_LANE)
+    await settle()
+    expect(states()[0]).toMatchObject({ code: 'out_of_memory', fixes: [{ label: free.label }] })
+    const next = queue()
+    for (const failure of runs.failures()) next.runs.restore(failure)
+    expect(next.states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', code: 'out_of_memory' }])
+  })
+
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }

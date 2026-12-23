@@ -2,6 +2,7 @@
 import type { Broadcast, Invocation, ProjectDocument } from '@picreation/core'
 import type {
   BackendCatalog,
+  CancellationStatus,
   Capability,
   ComponentId,
   ContributionData,
@@ -205,6 +206,33 @@ export interface RunLane {
 /** Making a picture from its recipe, or running its edit steps. */
 export type RunKind = 'generate' | 'steps'
 
+/** Only the account that sent the request sees this warning. Its id is local, never the provider's job token. */
+export interface Cancellation {
+  id: string
+  node: string
+  platform: string
+  at: number
+  status: 'cancelling' | 'unsaved' | CancellationStatus
+  checkable?: true
+}
+
+/** Categories safe to keep with a failed run. A plugin's own diagnostic codes stay in its process logs. */
+export const RUN_FAILURE_CODES = [
+  'out_of_memory',
+  'incompatible_tier',
+  'cuda',
+  'no_gpu',
+  'model',
+  'lora',
+  'encode',
+  'io',
+  'exited',
+  'busy',
+  'invalid_argument',
+  'engine_error',
+] as const
+export type RunFailureCode = (typeof RUN_FAILURE_CODES)[number]
+
 /**
  * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
  * while it still holds: a generation while the picture is still made from what that run
@@ -258,6 +286,7 @@ export type RunState =
       state: 'failed'
       kind: RunKind
       message: string
+      code?: RunFailureCode
       fixes?: { label: string; machine?: string }[]
       step?: FailedStep
       interrupted?: true
@@ -714,6 +743,7 @@ export interface Session {
   saved: SaveState
   backend: BackendInfo
   runs: RunState[]
+  cancellations?: Cancellation[]
   /**
    * What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: on a
    * server, what the person the session is for spent so. No picture records it.
@@ -910,6 +940,7 @@ export const EVENTS = {
   update: project<Update>('view'),
   save: project<SaveState>('view'),
   runs: project<RunState[]>('view'),
+  cancellations: person<Cancellation[]>('view'),
   /**
    * What the open project's calls to language models and tools have cost, per currency, after another was recorded: on
    * a server, what the hearer spent so.

@@ -61,6 +61,9 @@ export const documentCalls = {
    * a server, someone else's stays held, as it spends their money.
    */
   continueRuns: call('run', nodeIds).returns(),
+  refreshCancellation: call('run', z.uuid()).returns(),
+  dismissCancellation: call('run', z.uuid()).returns(),
+  saveCancellation: call('run', z.uuid()).returns(),
   /**
    * Runs a picture's edit steps that are out of date, in order, up to the step id given or all of them, as one run of
    * that picture; `cancel` stops it. It asks past the budget as `run` does. With `free`, as an instant run of a step that

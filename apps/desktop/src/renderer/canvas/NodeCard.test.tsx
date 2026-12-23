@@ -609,6 +609,20 @@ it('a picture whose model takes no prompt runs from its run button without askin
   expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [], ran: [['n1']] })
 })
 
+it('tells a lost check apart from a refusal without printing the raw exception or disabling generation', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockRejectedValue(new Error('ECONNRESET /private/file'))
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: '海边的灯塔' } }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect(page.text()).toContain('未能预检')
+  expect(page.text()).not.toContain('无法生成')
+  expect(run?.['data-tip']).toBe('未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。')
+  await page.fire('click', 'card2d-run')
+  expect(actions.run).toHaveBeenCalledWith('n1')
+})
+
 it.each<[string, string, { warned: boolean; tip: string }]>([
   ['with no prompt is no refusal: it asks for one once pressed', ' ', { warned: false, tip: '再生成 1 张' }],
   ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', { warned: true, tip: '无法生成：输入「海」还没有图片' }],

@@ -1047,6 +1047,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     personal: (plugin) => !machineCredentials(plugin),
     agent: (account) => agent.shown(account),
     spent: (account) => spend.spent(account),
+    cancellations: (account) => session?.cancellations(account) ?? [],
     llmSpent: (account) => spend.outsideRuns(account),
   })
   const asks = new Ask({

@@ -326,7 +326,7 @@ export class WebUiBackend implements Backend {
     if (r.mask && !r.init) throw runError('修补需要先提供要重绘的图片', 'webui_missing_init')
     if (listed?.models.length && !listed.titles.has(r.model)) throw runError(`WebUI 中没有模型 ${r.model}`, 'webui_model_missing')
     if (r.sampler && listed?.samplers.length && !sampler) throw runError(`WebUI 中没有采样器 ${r.sampler}`, 'webui_sampler_missing')
-    // An older WebUI without this endpoint receives no scheduler and uses its own default; the kernel may retain a placeholder then.
+    // Older WebUI versions lack the scheduler endpoint and choose their own default when the field is absent.
     if (r.scheduler && listed?.schedulers.length && !scheduler)
       throw runError(`WebUI 中没有调度器 ${r.scheduler}`, 'webui_scheduler_missing')
     if (r.vae) {

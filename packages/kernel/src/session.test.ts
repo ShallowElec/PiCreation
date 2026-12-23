@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
@@ -440,6 +440,154 @@ describe('Session', () => {
     session.generate([a, b])
     expect(session.runs.states().map((r) => r.state)).toEqual(['running', state])
     await idle()
+  })
+
+  async function cancellingCloud(checkable = false, storageFailure = false) {
+    const end = Promise.withResolvers<void>()
+    let confirm: (() => void) | undefined
+    const calls: string[] = []
+    const using: SessionBackends = {
+      ...backends,
+      laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }),
+      runner: () => ({
+        generate: async (job, hooks) => {
+          calls.push(job.node)
+          confirm = hooks.cloud?.(0, '云平台')
+          hooks.submitted(
+            0,
+            { id: 'private-job-token' },
+            checkable
+              ? {
+                  backend: 'cloud',
+                  plugin: 'acme.cloud',
+                  platform: '云平台',
+                  reference: { operation: 'video', id: 'remote-1' },
+                }
+              : undefined,
+          )
+          await end.promise
+          hooks.submitted(0, { id: 'late-job-token' })
+          throw new Error('aborted')
+        },
+      }),
+    }
+    const errors: unknown[] = []
+    const { session, create, idle } = await open(APP_NODE_TYPES, using, false, (error) => errors.push(error))
+    const node = create(params({ model: 'cloud', count: 1 }))
+    session.runs.start([node], 'generate', { actor: 'user:ann', account: 'ann' })
+    if (storageFailure) {
+      await session.flush()
+      await rename(join(dir, 'runs.json'), join(dir, 'original'))
+      await mkdir(join(dir, 'runs.json'))
+    }
+    session.runs.cancel(node)
+    return { session, node, idle, calls, using, errors, end: () => end.resolve(), confirm: () => confirm?.() }
+  }
+
+  it('keeps an unconfirmed cancellation private and never resumes it after a restart', async () => {
+    const { session, node, calls, idle, using, end } = await cancellingCloud()
+    session.runs.cancel(node)
+    await session.flush()
+    const pending = session.cancellations('ann')
+    expect(pending).toEqual([{ id: expect.any(String), node, platform: '云平台', status: 'cancelling', at: expect.any(Number) }])
+    expect(session.cancellations('bob')).toEqual([])
+    const disk = await readFile(join(dir, 'runs.json'), 'utf8')
+    expect(disk).not.toMatch(/private-job-token|recipe/)
+    end()
+    await idle()
+    expect(session.runs.states()).toEqual([])
+    await session.close(true)
+    const next = await open(APP_NODE_TYPES, using)
+    next.session.resume()
+    expect(calls).toEqual([node])
+    expect(next.session.cancellations('ann')).toEqual([{ ...pending[0], status: 'unknown' }])
+    await expect(next.session.dismissCancellation('bob', pending[0]!.id)).rejects.toMatchObject({ code: 'not-found' })
+    await next.session.dismissCancellation('ann', pending[0]!.id)
+    expect(next.session.cancellations('ann')).toEqual([])
+    expect(JSON.parse(await readFile(join(dir, 'runs.json'), 'utf8'))).toEqual([])
+  })
+
+  it('rechecks only the original account’s job once and cannot turn a receipt into another generation', async () => {
+    const { session, calls, node, using, idle, end } = await cancellingCloud(true)
+    end()
+    await idle()
+    await session.close(true)
+    const answer = Promise.withResolvers<'completed'>()
+    const queryCancellation = vi.fn(() => answer.promise)
+    const next = await open(APP_NODE_TYPES, { ...using, queryCancellation })
+    next.session.resume()
+    const [record] = next.session.cancellations('ann')
+    expect(record).toMatchObject({ status: 'unknown', checkable: true })
+    expect(JSON.stringify(record)).not.toContain('remote-1')
+    const id = record!.id
+    await expect(next.session.refreshCancellation('bob', id)).rejects.toMatchObject({ code: 'not-found' })
+    const checking = [next.session.refreshCancellation('ann', id), next.session.refreshCancellation('ann', id)]
+    answer.resolve('completed')
+    await Promise.all(checking)
+    expect(queryCancellation.mock.calls).toEqual([['cloud', 'acme.cloud', { operation: 'video', id: 'remote-1' }, 'ann']])
+    expect(next.session.cancellations('ann')[0]).toMatchObject({ status: 'completed' })
+    await next.session.close(true)
+    const again = await open(APP_NODE_TYPES, using)
+    again.session.resume()
+    expect(again.session.cancellations('ann')[0]).toMatchObject({ status: 'completed' })
+    expect(calls).toEqual([node])
+  })
+
+  it.each(['queued', 'running'])('keeps a warning when a previously paid job is cancelled while %s before polling', async (place) => {
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+    const recipe = params({ model: 'cloud', count: 1 }).recipe!
+    const lookup = { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台', reference: { operation: 'video', id: 'remote-1' } }
+    if (place === 'queued')
+      await kept.set({ job: { node: 'first', recipe, inputs: [] }, index: 0, state: { id: 'busy' }, sent: true, results: [] })
+    await kept.set({ job: { node: 'paid', recipe, inputs: [] }, index: 0, state: { id: 'paid' }, lookup, sent: true, results: [] })
+    const { session, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      laneOf: () => ({ id: 'cloud:acme.cloud', slots: 1 }),
+      runner: () => ({
+        generate: async (_, hooks) => {
+          await Promise.resolve()
+          hooks.signal.throwIfAborted()
+        },
+      }),
+    })
+    session.resume()
+    expect(session.runs.states().find((r) => r.node === 'paid')?.state).toBe(place)
+    session.runs.cancel('paid')
+    await idle()
+    await session.flush()
+    expect(session.cancellations(OWNER)).toEqual([
+      expect.objectContaining({ node: 'paid', platform: '云平台', status: 'unknown', checkable: true }),
+    ])
+    expect((await KeptRuns.open(join(dir, 'runs.json'), () => undefined)).list()).toEqual([])
+  })
+
+  it('keeps a cloud slot until the failed cancellation write is repaired, including on close', async () => {
+    const { session, end, idle, errors } = await cancellingCloud(true, true)
+    end()
+    await expect.poll(() => session.cancellations('ann')[0]?.status).toBe('unsaved')
+    expect(errors.length).toBeGreaterThan(0)
+    expect(session.runs.states()[0]?.state).toBe('running')
+    await expect(session.close(true)).rejects.toThrow()
+    await rm(join(dir, 'runs.json'), { recursive: true })
+    await rename(join(dir, 'original'), join(dir, 'runs.json'))
+    await session.saveCancellation('ann', session.cancellations('ann')[0]!.id)
+    await idle()
+    await session.close(true)
+    const kept = await KeptRuns.open(join(dir, 'runs.json'), (error) => {
+      throw error
+    })
+    expect(kept.list()).toEqual([])
+    expect(kept.cancellations('ann')[0]?.status).toBe('unknown')
+  })
+
+  it('clears a cancellation only on an explicit terminal receipt for that request', async () => {
+    const { session, confirm, idle, end } = await cancellingCloud()
+    confirm()
+    end()
+    await idle()
+    await session.flush()
+    expect(session.cancellations('ann')).toEqual([])
+    expect(JSON.parse(await readFile(join(dir, 'runs.json'), 'utf8'))).toEqual([])
   })
 
   it('starts no run as it closes, not even a cloud one that waited for a picture of a run it cancels', async () => {

@@ -12,9 +12,18 @@ import { z } from 'zod'
 import type { JobState } from '@picreation/plugin-api'
 import type { Job } from './backend'
 import { writeAtomic } from './project'
-import { originSchema, type FailedRun, type RunOrigin } from './runs'
+import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
+import type { Cancellation } from './shared/api'
+import { KernelError } from './shared/rpc'
 import { failedStepSchema } from './shared/steps'
+
+const lookupSchema = z.object({
+  backend: z.string(),
+  plugin: z.string(),
+  platform: z.string(),
+  reference: z.object({ operation: z.string(), id: z.string() }).optional(),
+})
 
 export interface KeptRun {
   job: Job
@@ -22,6 +31,7 @@ export interface KeptRun {
   /** The request it is on, counting from 0. */
   index: number
   state?: JobState
+  lookup?: z.infer<typeof lookupSchema>
   origin?: RunOrigin
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
@@ -32,6 +42,7 @@ const keptSchema = z.object({
   results: z.array(resultSchema),
   index: z.int().min(0),
   state: z.json().optional(),
+  lookup: lookupSchema.optional(),
   origin: originSchema.optional(),
   sent: z.literal(true).optional(),
 })
@@ -40,25 +51,39 @@ const failedSchema = z.object({
   node: z.string(),
   kind: z.enum(['generate', 'steps']),
   message: z.string(),
+  code: failureCode.optional(),
   step: failedStepSchema.optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),
 }) satisfies z.ZodType<FailedRun>
 
-/** An entry of the file: a run, or a failure, which is told by its one key. */
-const entrySchema = z.union([keptSchema, z.object({ failed: failedSchema })])
+// A cancellation replaces the runnable job atomically. It cannot be replayed, even if a provider changed versions.
+const cancellationSchema = z.object({
+  version: z.literal(1),
+  id: z.string().min(1),
+  account: z.string().min(1),
+  node: z.string(),
+  platform: z.string(),
+  index: z.int().nonnegative(),
+  at: z.int().nonnegative(),
+  status: z.enum(['cancelling', 'unknown', 'cancelled', 'failed', 'completed']),
+  lookup: lookupSchema.optional(),
+})
+export type KeptCancellation = z.infer<typeof cancellationSchema>
+
+const entrySchema = z.union([keptSchema, z.object({ failed: failedSchema }), z.object({ cancellation: cancellationSchema })])
 
 export class KeptRuns {
   readonly #file: string
   /** By node: a node runs one thing at a time. */
   readonly #runs: Map<string, KeptRun>
-  #failures: FailedRun[]
+  #failures: FailedRun[] = []
+  readonly #cancellations = new Map<string, KeptCancellation>()
   #saving: Promise<void> = Promise.resolve()
 
-  private constructor(file: string, runs: KeptRun[], failures: FailedRun[]) {
+  private constructor(file: string) {
     this.#file = file
-    this.#runs = new Map(runs.map((r) => [r.job.node, r]))
-    this.#failures = failures
+    this.#runs = new Map()
   }
 
   /** The file in the data folder `dataDir` that keeps the runs of the project in `project`. */
@@ -91,25 +116,60 @@ export class KeptRuns {
       entries = JSON.parse(text)
     } catch (error) {
       damaged(error)
-      return new KeptRuns(file, [], [])
+      return new KeptRuns(file)
     }
     if (!Array.isArray(entries)) {
       damaged(new Error(`${file} holds no list of runs`))
-      return new KeptRuns(file, [], [])
+      return new KeptRuns(file)
     }
-    const runs: KeptRun[] = []
-    const failures: FailedRun[] = []
+    const kept = new KeptRuns(file)
     for (const entry of entries) {
       const read = entrySchema.safeParse(entry)
       if (!read.success) damaged(read.error)
-      else if ('failed' in read.data) failures.push(read.data.failed)
-      else runs.push(read.data)
+      else if ('failed' in read.data) kept.#failures.push(read.data.failed)
+      else if ('cancellation' in read.data) {
+        const record = read.data.cancellation
+        kept.#cancellations.set(record.id, record.status === 'cancelling' ? { ...record, status: 'unknown' } : record)
+      } else kept.#runs.set(read.data.job.node, read.data)
     }
-    return new KeptRuns(file, runs, failures)
+    return kept
   }
 
   list(): KeptRun[] {
     return [...this.#runs.values()]
+  }
+
+  cancellations(account: string): Cancellation[] {
+    return [...this.#cancellations.values()].flatMap(({ account: owner, id, node, platform, at, status, lookup }) =>
+      account === owner
+        ? [{ id, node, platform, at, status, ...(lookup?.reference && status === 'unknown' ? { checkable: true as const } : {}) }]
+        : [],
+    )
+  }
+
+  pending(account: string, id: string): KeptCancellation | undefined {
+    const record = this.#cancellations.get(id)
+    return record?.account === account && record.status === 'unknown' ? record : undefined
+  }
+
+  /** Only the first transition may take a job off the queue. The same node can later have another run. */
+  cancel(record: KeptCancellation): Promise<void> {
+    if (record.status === 'cancelling') this.#runs.delete(record.node)
+    this.#cancellations.set(record.id, record)
+    return this.#save()
+  }
+
+  async dismiss(account: string, id: string, confirmed = false): Promise<void> {
+    const record = this.#cancellations.get(id)
+    if (!record || record.account !== account || (!confirmed && record.status === 'cancelling'))
+      throw new KernelError('not-found', '没有这条待核实的任务')
+    this.#cancellations.delete(id)
+    try {
+      await this.#save()
+    } catch (error) {
+      this.#cancellations.set(id, confirmed ? { ...record, status: 'unknown' } : record)
+      throw error
+    }
   }
 
   /** The failed runs, as `fail` was last given them. */
@@ -144,7 +204,11 @@ export class KeptRuns {
 
   /** Saves one after another, so an older list never lands after a newer one. */
   #save(): Promise<void> {
-    const data = JSON.stringify([...this.list(), ...this.#failures.map((failed) => ({ failed }))])
+    const data = JSON.stringify([
+      ...this.list(),
+      ...this.#failures.map((failed) => ({ failed })),
+      ...[...this.#cancellations.values()].map((cancellation) => ({ cancellation })),
+    ])
     const saved = this.#saving.then(() => writeAtomic(this.#file, data))
     this.#saving = saved.catch(() => undefined)
     return saved

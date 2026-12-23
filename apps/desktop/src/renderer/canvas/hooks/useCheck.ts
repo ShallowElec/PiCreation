@@ -17,6 +17,8 @@ export interface ModelCheck {
   pick: act.ModelPick
   model: string
   result: CheckResult
+  /** The call failed before the backend could give a verdict. */
+  unavailable?: true
 }
 
 /**
@@ -45,29 +47,28 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const recipe = readImage(doc.nodes[id])?.recipe
   const key = recipe
     ? JSON.stringify([
+        id,
         recipe,
         others,
         inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
       ])
     : ''
-  const [result, setResult] = useState<ModelCheck[] | null>(null)
+  const [result, setResult] = useState<{ key: string; checks: ModelCheck[] } | null>(null)
   useEffect(() => {
     if (!key || !recipe) return
     let live = true
     const timer = setTimeout(() => {
       const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
       void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitChange(recipe, pick, backend) : undefined))).then((settled) => {
-        // A check that cannot be made says why, as its model's refusal, beside the others; the picture's own check
-        // alone says nothing, and the run itself reports what goes wrong.
-        const checks = settled.flatMap((s, i) => {
-          const pick = picks[i] ?? { model: '', tier: '' }
+        if (!live) return
+        const checks = settled.map((s, i): ModelCheck => {
+          const pick = picks[i]!
           const model = modelName(backend, library, { ...pick, refs: recipe.refs })
-          if (s.status === 'fulfilled') return [{ pick, model, result: s.value }]
-          const reason = s.reason instanceof Error ? s.reason.message : String(s.reason)
-          return picks.length > 1 ? [{ pick, model, result: { ok: false, reason } }] : []
+          if (s.status === 'fulfilled') return { pick, model, result: s.value }
+          return { pick, model, result: { ok: false }, unavailable: true }
         })
-        if (live) setResult(checks.length ? checks : null)
+        setResult({ key, checks })
       })
     }, CHECK_AFTER_MS)
     return () => {
@@ -76,7 +77,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key, id])
-  return result
+  return result?.key === key ? result.checks : null
 }
 
 /**

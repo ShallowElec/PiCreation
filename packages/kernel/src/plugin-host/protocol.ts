@@ -67,7 +67,7 @@ export interface Topics extends SharedState {
 export type TopicEvent = { [T in keyof Topics]: { type: 'event'; topic: T; payload: Topics[T] } }[keyof Topics]
 
 /** What an `invoke` reports while it runs: `submitted` carries the state of a job handed to a provider. */
-export type ProgressKind = 'progress' | 'submitted'
+export type ProgressKind = 'progress' | 'submitted' | 'cancelled' | 'sending' | 'tracked'
 
 /** kernel → host. */
 export type KernelMessage =

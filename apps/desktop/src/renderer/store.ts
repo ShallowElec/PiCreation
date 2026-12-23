@@ -68,6 +68,8 @@ export interface State {
   history: History
   backend: BackendInfo
   runs: ReadonlyMap<string, RunState>
+  /** Platform jobs whose cancellation still needs the person's attention. */
+  cancellations: NonNullable<Session['cancellations']>
   /** What the project's calls to language models have cost, which no picture records. */
   llmSpent: Cost[]
   /** What the project has spent, as the budget weighs it (`Events['spent']`). */
@@ -306,6 +308,7 @@ const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs
 /** The channels whose payload replaces part of the page's copy, and the part. A channel the page keeps is a row here. */
 const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   runs: (runs) => ({ runs: runMap(runs) }),
+  cancellations: (cancellations) => ({ cancellations }),
   llmSpent: (llmSpent) => ({ llmSpent }),
   spent: (spent) => ({ spent }),
   backend: (backend) => ({ backend }),
@@ -352,7 +355,12 @@ function applyBroadcast(doc: ProjectDocument, broadcast: Broadcast): ProjectDocu
   return tables as unknown as ProjectDocument
 }
 
-const fromSession = (session: Session) => ({ ...session, doc: session.document, runs: runMap(session.runs) })
+const fromSession = (session: Session) => ({
+  ...session,
+  doc: session.document,
+  runs: runMap(session.runs),
+  cancellations: session.cancellations ?? [],
+})
 
 /** The newest revision the page's own commands brought the document to, since the session was last taken. */
 let sent = 0

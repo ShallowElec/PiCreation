@@ -11,7 +11,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
-import type { BackendSummary, RunKind, RunLane, RunState } from './shared/api'
+import { RUN_FAILURE_CODES, type BackendSummary, type RunFailureCode, type RunKind, type RunLane, type RunState } from './shared/api'
 import { failedAt, type FailedStep, type Link } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -47,6 +47,8 @@ export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machi
   return LOCAL_LANE
 }
 
+export const failureCode = z.enum(RUN_FAILURE_CODES).catch('engine_error')
+
 /**
  * A run's failure with what the kernel can do about it (gpu/fixes.ts), and for a run of edit steps, the step it stopped
  * on; the queue offers the fixes with the message, and names the step.
@@ -55,11 +57,13 @@ export class RunFailure extends Error {
   override name = 'RunFailure'
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
+  readonly code: RunFailureCode | undefined
 
-  constructor(message: string, fixes: Fix[], step?: FailedStep) {
+  constructor(message: string, fixes: Fix[], step?: FailedStep, code?: string) {
     super(message)
     this.fixes = fixes
     this.step = step
+    this.code = code === undefined ? undefined : failureCode.parse(code)
   }
 }
 
@@ -99,6 +103,8 @@ export interface RunHooks {
    * of it in any lane, so it reads what they make.
    */
   reads?(node: string): string[]
+  /** A restored job may already be running at its provider while waiting here. */
+  cancelWaiting?(node: string): void
   changed(runs: RunState[]): void
   /**
    * What a generation of `node` is made from now, compared deeply (`madeFrom`): a failed generation keeps what it was
@@ -150,6 +156,7 @@ export interface FailedRun {
   node: string
   kind: RunKind
   message: string
+  code?: RunFailureCode
   step?: FailedStep
   from?: unknown
   interrupted?: true
@@ -243,12 +250,13 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, fixes, step, interrupted }] of this.#holding())
+    for (const [node, { kind, message, code, fixes, step, interrupted }] of this.#holding())
       states.push({
         node,
         state: 'failed',
         kind,
         message,
+        ...(code ? { code } : {}),
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
         ...(interrupted ? { interrupted } : {}),
@@ -349,10 +357,11 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, step, from, interrupted }]) => ({
+    return [...this.#failed].map(([node, { kind, message, code, step, from, interrupted }]) => ({
       node,
       kind,
       message,
+      ...(code ? { code } : {}),
       ...(step ? { step } : {}),
       ...(from === undefined ? {} : { from }),
       ...(interrupted ? { interrupted } : {}),
@@ -453,7 +462,10 @@ export class RunQueue {
   /** Stops a node's run, or takes it out of the queue, and forgets its failure. */
   cancel(node: string): void {
     const index = this.#waiting.findIndex((j) => j.node === node)
-    if (index >= 0) this.#waiting.splice(index, 1)
+    if (index >= 0) {
+      this.#waiting.splice(index, 1)
+      this.#hooks.cancelWaiting?.(node)
+    }
     this.#failed.delete(node)
     this.#runningOf(node)?.abort.abort(new Error('cancelled'))
     this.#changed()
@@ -518,6 +530,7 @@ export class RunQueue {
             message: error instanceof Error ? error.message : String(error),
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
+            ...(error instanceof RunFailure && error.code ? { code: error.code } : {}),
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
           })

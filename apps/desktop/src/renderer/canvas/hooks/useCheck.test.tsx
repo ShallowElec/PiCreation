@@ -77,6 +77,7 @@ it('checks a picture again on the backend its model is moved to, so the estimate
   await shown.settle(() => vi.advanceTimersByTime(400))
   expect(shown.text()).toContain('5 秒 免费')
   await shown.settle(() => store.set({ backend: offering({ sketch: 'cloud' }) }))
+  expect(shown.text()).toBe('—')
   await shown.settle(() => vi.advanceTimersByTime(400))
   expect(check).toHaveBeenCalledTimes(2)
   expect(shown.text()).toContain('20 秒 0.3')

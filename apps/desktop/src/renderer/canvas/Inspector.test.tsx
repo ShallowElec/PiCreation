@@ -2298,6 +2298,18 @@ const leveled = {
   runsOn: {},
 } as unknown as BackendInfo
 
+it('offers the supported reference tier after a quality conflict without resubmitting the run', async () => {
+  const store = storeWith([picture('n1', made({ model: 'base', tier: 'high' }))], [], leveled)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  store.set({
+    runs: new Map([['n1', { node: 'n1', state: 'failed', kind: 'generate', code: 'incompatible_tier', message: '当前模型不支持此质量' }]]),
+  })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('改为最高质量')
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'reference' } } }]])
+})
+
 /** 参数网格 of a Base picture at 高 with models across and 质量 down, 最高 picked too, its model menu open. */
 async function modelByQuality() {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 5 })

@@ -94,6 +94,108 @@ it.each([
   expect(page.said().find((name) => name.startsWith('整理'))).toMatch(/^整理画布/)
 })
 
+it.each([
+  ['cancelling', '正在取消', '已请求平台取消，正在等待确认。'],
+  ['unknown', '取消状态未知', '已停止等待，平台未确认是否取消，可能仍会计费。请前往平台查看，避免重复提交。移出列表不会取消平台任务。'],
+  ['unsaved', '取消记录未保存', '取消状态尚未保存，请重新保存，避免重复提交。'],
+] as const)('the queue keeps a %s platform cancellation visible after its node is gone', async (status, state, detail) => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const page = rail('canvas', {
+    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status }],
+    contributions: {
+      entries: [
+        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
+        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
+      ],
+    },
+  })
+  await page.click('队列：1 项取消待确认')
+  expect(page.text()).toContain(state)
+  expect(page.text()).toContain(detail)
+  expect(page.text()).toContain('Moss')
+})
+
+it('removes an unknown cancellation from the list without claiming to cancel the platform job', async () => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const dismiss = vi.spyOn(api, 'dismissCancellation').mockResolvedValue(undefined)
+  const page = rail('canvas', {
+    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status: 'unknown' }],
+    contributions: {
+      entries: [
+        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
+        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
+      ],
+    },
+  })
+  await page.click('队列：1 项取消待确认')
+  await page.click('移出列表')
+  expect(dismiss).toHaveBeenCalledWith('cancel-1')
+  expect(page.text()).toContain('移出列表不会取消平台任务。')
+})
+
+it('retries saving an unsaved cancellation record', async () => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const save = vi.spyOn(api, 'saveCancellation').mockResolvedValue(undefined)
+  const page = rail('canvas', {
+    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status: 'unsaved' }],
+    contributions: {
+      entries: [
+        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
+        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
+      ],
+    },
+  })
+  await page.click('队列：1 项取消待确认')
+  await page.click('重新保存')
+  expect(save).toHaveBeenCalledWith('cancel-1')
+})
+
+it.each([
+  ['completed', '平台任务已完成', '已在平台完成，请到平台查看结果和费用。'],
+  ['failed', '平台任务失败', '平台任务失败，请到平台查看原因和费用。'],
+  ['cancelled', '已确认取消', '平台已确认取消。'],
+] as const)('keeps a %s platform cancellation as a result that can be acknowledged', async (status, state, detail) => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const dismiss = vi.spyOn(api, 'dismissCancellation').mockResolvedValue(undefined)
+  const page = rail('canvas', {
+    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status }],
+    contributions: {
+      entries: [
+        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
+        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
+      ],
+    },
+  })
+  await page.click('队列：1 项取消结果')
+  expect(page.text()).toContain(state)
+  expect(page.text()).toContain(detail)
+  await page.click('移出列表')
+  expect(dismiss).toHaveBeenCalledWith('cancel-1')
+})
+
+it('queries a checkable unknown cancellation once and says when the platform still has not confirmed it', async () => {
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  let settle!: () => void
+  const pending = new Promise<void>((resolve) => (settle = resolve))
+  const refresh = vi.spyOn(api, 'refreshCancellation').mockReturnValue(pending)
+  const page = rail('canvas', {
+    cancellations: [{ id: 'cancel-1', node: 'deleted', platform: 'Moss', at: 1, status: 'unknown', checkable: true }],
+    contributions: {
+      entries: [
+        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
+        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
+      ],
+    },
+  })
+  await page.click('队列：1 项取消待确认')
+  await page.click('查询平台')
+  await page.click('查询平台')
+  expect(refresh).toHaveBeenCalledTimes(1)
+  settle()
+  await page.settle()
+  expect(page.text()).toContain('刚刚查询，平台仍未确认取消。')
+})
+
 it('a part of the canvas that failed to draw opens the log at the page’s lines, with 返回 to the canvas', async () => {
   let store: Store | undefined
   const page = rail('canvas', {}, (s) => {

@@ -38,7 +38,7 @@ import type { MachineCaller, MachineRecord } from './machine'
 import { Machines } from './machines'
 import { MachineModels } from './models'
 import { SshHome } from './ssh'
-import { LOCAL_LANE } from '../runs'
+import { LOCAL_LANE, RunFailure } from '../runs'
 
 const TOKEN = 'client-token'
 const MODEL = 'moss-image-sft'
@@ -1620,6 +1620,7 @@ type Liar = Awaited<ReturnType<typeof lyingWorker>>
 async function lyingWorker(
   outputs: unknown[],
   gpuSeconds = 1,
+  terminal?: Record<string, unknown>,
 ): Promise<{
   url: string
   fetched: string[]
@@ -1675,7 +1676,7 @@ async function lyingWorker(
       return res.write(':\n\n')
     }
     if (url.startsWith('/jobs/j-0000000000000000/events')) {
-      const done = {
+      const done = terminal ?? {
         seq: 0,
         at: 0,
         type: 'done',
@@ -1704,6 +1705,23 @@ async function lyingWorker(
     },
   }
 }
+
+it.each([
+  ['out_of_memory', 'out_of_memory'],
+  ['new_worker_code', 'engine_error'],
+])('keeps a worker failure with category %s readable without local GPU fixes', async (code, expected) => {
+  const c = await client()
+  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, gpuSeconds: 1 })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const error = await generate(c, job(1)).done.catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(RunFailure)
+    expect(error).toMatchObject({ message: '显存不足', code: expected, fixes: [] })
+  } finally {
+    await liar.close()
+  }
+})
 
 it('refuses what a worker made under a path of its own, writing nothing anywhere', async () => {
   const c = await client()

@@ -104,6 +104,8 @@ export class PluginError extends Error {
 
 /** How a caller of `invoke` hears of the call while it runs, and calls it off. */
 export interface InvokeOptions {
+  /** A cloud request can stop waiting on cancellation without releasing a local GPU lease. */
+  cloud?: boolean
   signal?: AbortSignal
   progress?(kind: ProgressKind, value: unknown): void
   /** How long the plugin has to answer before the call is cancelled and rejected: 60 s when left out, never when null. */
@@ -250,7 +252,7 @@ export class PluginHost {
     target: string,
     method: string,
     args: unknown[],
-    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, account }: InvokeOptions = {},
+    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, account, cloud }: InvokeOptions = {},
   ): Promise<unknown> {
     const call = nextCall++
     return new Promise((resolve, reject) => {
@@ -266,7 +268,10 @@ export class PluginHost {
       }
       // Ends what the plugin asks while answering, such as a question about a spend, once nobody waits for the answer.
       const over = new AbortController()
+      let cancellation: ReturnType<typeof setTimeout> | undefined
       const abort = () => {
+        // The same grace period as provider-kit, starting at the first cancel, never on a long-running generation.
+        if (cloud) cancellation = setTimeout(() => this.#pending.get(call)?.reject(signal?.reason as Error), 15_000)
         over.abort()
         this.#send({ type: 'cancel', call })
       }
@@ -283,6 +288,7 @@ export class PluginHost {
       const done =
         <T>(settle: (v: T) => void) =>
         (v: T) => {
+          clearTimeout(cancellation)
           clearTimeout(late)
           signal?.removeEventListener('abort', abort)
           over.abort()

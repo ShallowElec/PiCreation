@@ -82,6 +82,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           settings: (plugin) => parts.plugins.settingsOf(plugin),
           gpu: () => parts.gpuMonitor.state(),
         }),
+      queryCancellation: (backend, plugin, reference, account) => backends.queryCancellation(backend, plugin, reference, account),
       current: (kind, id) => backends.current(kind, id),
       starting: () => backends.starting(),
       check: (job, assetPath) => backends.check(job, assetPath),
@@ -133,6 +134,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         emit('runs', runs)
       },
       // As the owner sees them, which the person channel turns into each hearer's own (`personal.ts`).
+      cancellations: () => emit('cancellations', session.cancellations(OWNER)),
       llmSpent: () => emit('llmSpent', parts.spend.outsideRuns(OWNER, session)),
       spent: () => emit('spent', parts.spend.spent(OWNER, session)),
       save: (state) => emit('save', state),

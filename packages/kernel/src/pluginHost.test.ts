@@ -258,6 +258,9 @@ export function activate(context) {
       : new Promise((resolve) => {
       job.submitted({ id: 'j1' })
       job.progress({ fraction: 0.5 })
+      if (request.prompt === 'leak') throw new Error('平台返回 ' + job.credentials.key, { cause: new Error(encodeURIComponent(job.credentials.key)) })
+      if (request.prompt === 'hang') return
+      if (request.prompt === 'confirm') return job.signal.addEventListener('abort', () => { job.cancelled(); resolve({ outputs: [] }) })
       if (request.prompt !== 'wait') resolve({ outputs: [] })
       else job.signal.addEventListener('abort', () => { context.log('aborted'); resolve({ outputs: [] }) })
     }),
@@ -344,6 +347,47 @@ export function activate(context) {
       })
       await expect(running).rejects.toThrow()
       await expect.poll(() => said, { timeout: 10_000 }).toEqual(['aborted'])
+    })
+
+    it('masks the actual credential in a backend error and its logged causes before they leave the host', async () => {
+      const said: string[] = []
+      const host = await active(events({ log: (from, _, line) => from === 'test.c' && said.push(line) }))
+      const key = 'private/value'
+      await expect(host.invoke('backend:b', 'generate', [{ prompt: 'leak' }, { key }])).rejects.toThrow('平台返回 ••••')
+      expect(said.join(' ')).not.toContain('private')
+    })
+
+    it('delivers a terminal cancellation receipt before ending the aborted call', async () => {
+      const host = await active()
+      const abort = new AbortController()
+      const seen: string[] = []
+      const running = host.invoke('backend:b', 'generate', [{ prompt: 'confirm' }, {}], {
+        signal: abort.signal,
+        progress: (kind) => {
+          seen.push(kind)
+          abort.abort()
+        },
+      })
+      await expect(running).rejects.toThrow()
+      expect(seen).toContain('cancelled')
+    })
+
+    it('bounds the wait for a silent cloud plugin only after cancellation', async () => {
+      const host = await active()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const abort = new AbortController()
+      const running = host.invoke('backend:b', 'generate', [{ prompt: 'hang' }, {}], {
+        signal: abort.signal,
+        timeoutMs: null,
+        cloud: true,
+      })
+      vi.advanceTimersByTime(60000)
+      abort.abort()
+      const pending = () => Promise.race([running.catch(() => 'over'), Promise.resolve().then(() => 'pending')])
+      await vi.advanceTimersByTimeAsync(14999)
+      expect(await pending()).toBe('pending')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await pending()).toBe('over')
     })
 
     it('cancels a call the plugin leaves unanswered for 60 s, rejects it as unavailable and logs it under the plugin', async () => {

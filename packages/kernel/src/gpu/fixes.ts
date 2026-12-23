@@ -54,7 +54,7 @@ export interface FixContext {
   recipe: Recipe
   limits?: Limits
   settings: PluginSetting[]
-  gpu: GpuState
+  gpu?: GpuState
 }
 
 /** The message to show for `failure`, and the fixes for it in the order they are offered. */
@@ -62,7 +62,7 @@ export function fixesFor(failure: Failure, context: FixContext): { message: stri
   const own = failure.fixes.flatMap((f) => pluginFix(f, failure.plugin, context.settings))
   if (failure.code !== 'out_of_memory') return { message: failure.message, fixes: own }
   const { recipe, limits, gpu } = context
-  const free = gpu.holders
+  const free = (gpu?.holders ?? [])
     .filter((h) => h.plugin !== failure.plugin && h.bytes >= FREEABLE)
     .map((h): Fix => ({ label: `释放「${h.name}」占用的 ${gb(h.bytes)} 并重试`, action: { kind: 'free', plugin: h.plugin } }))
   const size = smallerSize(recipe, limits)
@@ -73,7 +73,7 @@ export function fixesFor(failure: Failure, context: FixContext): { message: stri
     ...(size ? [{ label: `改为 ${size.width}×${size.height} 后重试`, action: { kind: 'recipe', recipe: size } } satisfies Fix] : []),
     ...(duration ? [{ label: `缩短到 ${duration} 秒后重试`, action: { kind: 'recipe', recipe: { duration } } } satisfies Fix] : []),
   ]
-  const others = gpu.others.filter((o) => o.bytes !== undefined && o.bytes >= NAMED)
+  const others = (gpu?.others ?? []).filter((o) => o.bytes !== undefined && o.bytes >= NAMED)
   if (!others.length) return { message: failure.message, fixes }
   const held = others.reduce((sum, o) => sum + (o.bytes ?? 0), 0)
   const names = others.map((o) => o.name).join('、')
@@ -148,14 +148,14 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
         await runner.generate(job, { ...hooks, progress })
       } catch (error) {
         if (!(error instanceof PluginError)) throw error
-        const limits = deps.model(job.recipe.model, job.account)?.limits
+        const limits = place?.limits
         const { message, fixes } = fixesFor(error, {
           recipe: job.recipe,
           ...(limits ? { limits } : {}),
           settings: deps.settings(error.plugin),
-          gpu: deps.gpu(),
+          ...(local ? { gpu: deps.gpu() } : {}),
         })
-        throw new RunFailure(message, fixes)
+        throw new RunFailure(message, fixes, undefined, error.code)
       }
     },
   }

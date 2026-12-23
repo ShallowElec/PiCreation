@@ -1445,8 +1445,13 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
   const input = quiet ? null : cardInputIssue(backend, recipe, connectedSockets(doc, id))
-  const why = input || silent || quiet ? undefined : check?.find((c) => !c.result.ok)?.result.reason
-  const refusal = why === undefined ? undefined : `无法生成：${why}`
+  const answers = input || silent || quiet ? null : check
+  const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
+  const refusal = refused
+    ? { label: '无法生成', tip: `无法生成：${refused.result.reason || '引擎不支持当前参数，请检查模型设置。'}` }
+    : answers?.some((c) => c.unavailable)
+      ? { label: '未能预检', tip: '未能完成生成前检查，请检查引擎或平台连接。仍可尝试生成。' }
+      : undefined
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
   const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, recipe.count)
@@ -1563,8 +1568,8 @@ export function RunSummary({
         </span>
       ) : (
         refusal && (
-          <span className="card2d-warn" data-tip={refusal}>
-            无法生成
+          <span className="card2d-warn" data-tip={refusal.tip}>
+            {refusal.label}
           </span>
         )
       )}
@@ -1832,7 +1837,7 @@ function useRunGo(
   const label = runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated, unknownCost)
   const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
-  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal ? '无法生成' : undefined
+  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal?.label
   const text: RunText = blocked
     ? blockedText(label, blocked)
     : inputLabel
@@ -1872,7 +1877,7 @@ function RunButton({
   const declined = blocked?.fix === 'swap'
   // A run that stops at a step says where, as the edit view's 运行 N 个步骤 does, so its time is not taken for all of them.
   const stops = stop ? `；「${stop.name}」${stop.tip}` : ''
-  const tip = blocked?.reason ?? lacking ?? input ?? refusal ?? `${label}${estimateTip(estimated, unknownCost)}${stops} ${key('run')}`
+  const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${estimateTip(estimated, unknownCost)}${stops} ${key('run')}`
   if (busy) return null
   if (stopped) return <Stopped said={stopped} />
   return (
@@ -1886,7 +1891,9 @@ function RunButton({
         {label === '生成' ? <Generate /> : <Again />}
         {blocked?.fix !== 'choose' && !inputLabel && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || inputLabel || refusal) && <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? '无法生成')}</span>}
+        {(blocked || inputLabel || refusal) && (
+          <span className="card2d-warn">{blocked ? blocked.label : (inputLabel ?? refusal?.label)}</span>
+        )}
       </button>
       {needs && !lacksApart && (
         <ReadinessChip

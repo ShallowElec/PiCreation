@@ -26,7 +26,7 @@ import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
-import { RunFailure } from '../runs'
+import { failureCode, RunFailure } from '../runs'
 import type { BackendInfo, BackendModel, GpuState, Plugins, ServerInfo } from '../shared/api'
 import {
   AWAY,
@@ -304,7 +304,7 @@ const jobEvent = z.discriminatedUnion('type', [
     cost: z.object({ amount: z.number(), currency: z.string() }).optional(),
     gpuSeconds: z.number().nonnegative(),
   }),
-  z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string() }),
+  z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string(), code: failureCode.optional() }),
   z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
 ])
 /**
@@ -2017,7 +2017,10 @@ export class Machine {
               call.progress(progress)
             } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
-            else if (event.type === 'failed' || event.type === 'interrupted') throw new Error(event.reason)
+            else if (event.type === 'failed' || event.type === 'interrupted')
+              throw event.type === 'failed' && event.code
+                ? new RunFailure(event.reason, [], undefined, event.code)
+                : new Error(event.reason)
             // A job cancelled as the machine was taken away ends its run with the reason for that.
             else if (event.type === 'cancelled') throw new Error(this.#gone ?? '远程机器上的任务被取消了')
             // Only once it was handled: what was cut off in the middle is asked for again.
