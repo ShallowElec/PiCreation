@@ -75,12 +75,31 @@ it('keeps unused sound tracks collapsed while retaining picture, captions, dialo
 })
 
 it('shows populated audio tracks and lets the editor toggle subtitles separately from solo audio', async () => {
-  const sound = { ...cut.sounds[0]!, id: 'music', track: 'music' as const, source: { ...cut.sounds[0]!.source, name: '片尾曲' } }
+  const sound = { ...cut.sounds[0]!, id: 'music', track: 'music' as const, source: { ...cut.sounds[0]!.source!, name: '片尾曲' } }
   const { page, props } = render({ cut: { ...cut, sounds: [sound] } })
   expect(page.text()).toContain('片尾曲')
   expect(page.said()).not.toContain('T1 字幕 独奏')
   await page.click('隐藏预览字幕')
   expect(props.onChange).toHaveBeenCalledWith(expect.objectContaining({ muted: ['captions'] }))
+})
+
+it('leaves a file too large for the page to hold without a waveform', async () => {
+  vi.stubGlobal(
+    'AudioContext',
+    class {
+      decodeAudioData = async () => ({ sampleRate: 1, getChannelData: () => new Float32Array(9) })
+      close = async () => undefined
+    },
+  )
+  const labels = async (name: string, bytes: number) => {
+    const headers = new Headers({ 'content-length': `${bytes}` })
+    vi.stubGlobal('fetch', async () => ({ headers, arrayBuffer: async () => new ArrayBuffer(0) }))
+    const { page } = render({ audioUrl: () => name })
+    await page.settle()
+    return page.tagged('span').flatMap((span) => (span.class?.startsWith('film-wave') ? [span['aria-label']] : []))
+  }
+  expect(await labels('voice.wav', 2_000_000)).toEqual(['声音波形'])
+  expect(await labels('film.mp4', 2_000_000_000)).toEqual(['未读取波形'])
 })
 
 it('repairs an overflowing recording by moving it to the prior cut or extending the final picture', async () => {
@@ -89,6 +108,29 @@ it('repairs an overflowing recording by moving it to the prior cut or extending 
   await page.click('延长末镜')
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'moveSound', sound: 'voice', start: 0 })
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'fixOverflow', sound: 'voice', fix: 'extendPicture' })
+})
+
+it('draws what is left out with its clip as it draws the clip', () => {
+  const clips = [
+    { ...cut.clips[0]!, excluded: true },
+    { ...cut.clips[0]!, id: 'shot-2' },
+  ]
+  const sounds: Cut['sounds'] = [
+    { ...cut.sounds[0]!, start: ['shot-1', 20, 'picture'] },
+    { ...cut.sounds[0]!, id: 'later', start: ['shot-2', 20] },
+  ]
+  const captions: Cut['captions'] = [
+    { ...cut.captions[0]!, start: ['shot-1', 30] },
+    { ...cut.captions[0]!, id: 'over', start: ['shot-1', 100] },
+  ]
+  const { page } = render({ cut: { ...cut, clips, sounds, captions } })
+  const out = (name: string) =>
+    page.tagged('button').flatMap(({ class: names = '' }) => (names.includes(name) ? names.includes('excluded') : []))
+  expect(['film-video', 'film-sound', 'film-caption'].map(out)).toEqual([
+    [true, false],
+    [true, false],
+    [true, false],
+  ])
 })
 
 it('snaps within eight screen pixels to the playhead or a cut and keeps a 5.5s to 3s drag exact', () => {
@@ -123,6 +165,14 @@ it('reorders a picture across multiple clips and rolls an adjacent cut from its 
   await page.fire('pointerdown', 'film-handle', { clientX: 100, pointerId: 2 })
   await page.fire('pointerup', 'film-handle', { clientX: 100 + 10 * scale, pointerId: 2 })
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'roll', left: 'shot-1', frames: 10 })
+})
+
+it('makes the last picture longer from its end handle', async () => {
+  const { page, props } = render()
+  const scale = timelineFitScale(Math.max(cut.fps * 8, cut.sounds[0]!.frames), 960)
+  await page.fire('pointerdown', 'film-handle', { clientX: 100, pointerId: 1 })
+  await page.fire('pointerup', 'film-handle', { clientX: 100 + 10 * scale, pointerId: 1 })
+  expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'rippleTrim', clip: 'shot-1', frames: cut.clips[0]!.frames + 10 })
 })
 
 it('does not start a picture drag when the picture track is locked', async () => {

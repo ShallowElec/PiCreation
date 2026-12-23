@@ -10,6 +10,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
+import { ImportSummary } from './ImportSummary'
 import { ShotState } from './ShotState'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 
@@ -309,6 +310,7 @@ export function ScriptWorkspace({
               onChange={(event) => onChangeImported(event.target.value)}
             />
             <div className="story-import-actions">
+              <ImportSummary text={importedText} />
               <button type="button" className="story-btn sm" onClick={onToggleImport}>
                 取消
               </button>

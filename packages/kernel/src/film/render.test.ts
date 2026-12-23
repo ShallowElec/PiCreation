@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'v
 import { whiteOf } from '../label/testing'
 import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
-import type { Cut, FilmSource } from '../shared/timeline'
+import { playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { fakeFfmpeg } from './fakeFfmpeg'
 import { preflightCut, renderCut, renderedFrames, srtOf, type FilmRuntime } from './render'
 
@@ -55,7 +55,7 @@ describe('film render', () => {
     const frame = video(media('mp4', 'd'))
     const value = cut(frame, frame, sound(media('wav', 'b')))
     value.captions[0]!.text = '  '
-    value.sounds[0]!.source.duration = 1.5 - 0.00001
+    value.sounds[0]!.source!.duration = 1.5 - 0.00001
     const issues = await preflightCut(value, async () => '/approved/media')
     expect(issues.errors).toEqual([expect.objectContaining({ code: 'empty-caption', item: 'caption' })])
   })
@@ -67,7 +67,11 @@ describe('film render', () => {
     expect(renderedFrames(value)).toBe(48)
     expect(check.durationFrames).toBe(48)
     expect(check.errors).toContainEqual(expect.objectContaining({ code: 'caption-overflow' }))
-    expect(srtOf(cut(source, source, sound(media('wav', 'b'))))).toContain('00:00:00,250 --> 00:00:01,250')
+    expect(srtOf(playedCut(cut(source, source, sound(media('wav', 'b')))))).toContain('00:00:00,250 --> 00:00:01,250')
+    // What a split has parted is read as one line while it meets.
+    const halves = cut(source, source, sound(media('wav', 'b')))
+    halves.captions = [6, 18, 32].map((start, i) => ({ ...halves.captions[0]!, id: `half-${i}`, start, frames: 12 }))
+    expect(srtOf(playedCut(halves)).match(/.* --> .*/g)).toEqual(['00:00:00,250 --> 00:00:01,250', '00:00:01,333 --> 00:00:01,833'])
   })
 
   it('preflights missing assets, encoder availability, source windows and audio overflow', async () => {
@@ -335,6 +339,55 @@ describe('film render', () => {
     expect(mix).toMatch(/amix=.*,asetpts=N\/SR\/TB\[mix\]$/)
   })
 
+  /** What the last FFmpeg of an export of `value` mixes its sound from. */
+  const mixed = async (value: Cut, state?: Parameters<typeof fakeFfmpeg>[3]) => {
+    const { runtime, runs } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, state)
+    await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir: join(folder, 'mixed'), format: 'mp4', captions: 'none' })
+    const film = runs.find((args) => args.at(-1) === 'film.mp4')!
+    return film[film.indexOf('-filter_complex') + 1]!
+  }
+
+  it('plays a detached sound out of the file of its clip, at the speed of the clip, and leaves it out with the clip', async () => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, source)
+    Object.assign(value.clips[0]!, { inFrame: 6, speed: 0.5 })
+    const { source: _source, inFrame: _inFrame, ...sound } = value.sounds[0]!
+    value.sounds = [{ ...sound, start: ['a', 0, 'cut', 'own'], frames: 24, cutEnd: true }]
+    const heard =
+      'atrim=start=0.25:duration=0.5,asetpts=PTS-0.25/TB,aresample=async=1:first_pts=0,atempo=0.5,volume=0.4,afade=t=in:st=0:d=0.125,afade=t=out:st=0.875:d=0.125'
+    expect(await mixed(value)).toContain(heard)
+    value.clips[0]!.excluded = true
+    expect(await mixed(value)).not.toContain('volume=0.4')
+  })
+
+  it('goes on without a detached sound whose clip has been given a take without one, and says which', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    const { source: _source, inFrame: _inFrame, ...own } = value.sounds[0]!
+    value.sounds.push({ ...own, id: 'own', start: ['a', 0, 'cut', 'own'], frames: 24, volume: 0.7, track: 'effects' })
+    expect(await mixed(value)).toContain('volume=0.7')
+    const state = { [media('mp4', 'c')]: 'without a sound' } as const
+    const graph = await mixed(value, state)
+    expect(graph).toContain('volume=0.4')
+    expect(graph).not.toContain('volume=0.7')
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, state)
+    const check = await preflightCut(value, (asset) => asset, { runtime })
+    expect(check).toMatchObject({ errors: [], warnings: [{ code: 'sound-review', item: 'own' }] })
+    value.muted = ['effects']
+    expect((await preflightCut(value, (asset) => asset, { runtime })).warnings).toEqual([])
+  })
+
+  it('refuses a sound whose own file has no audio', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    await expect(mixed(value, { [media('wav', 'e')]: 'without a sound' })).rejects.toThrow('声音「录音」没有音频')
+  })
+
+  it.each([4 / 3, 1.5, 3])('plays a sound at %f times the speed no further than its file of two seconds goes', async (speed) => {
+    const source = video(media('mp4', 'c'))
+    const value = cut(source, source, sound(media('wav', 'd')))
+    value.sounds[0]!.speed = speed
+    expect(await mixed(value)).toContain('atrim=start=0:duration=2,')
+  })
+
   it('refuses a film whose sound ends before the last one of the cut does', async () => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
     const dir = join(folder, 'short')
@@ -356,10 +409,12 @@ describe('film render', () => {
     expect(voice).toContain('pan=stereo|c0=c0|c1=c0')
   })
 
-  it('exports a video up to where its last frame ends, though its file ends as that begins', async () => {
+  it('exports a video and its own sound up to where its last frame ends, though its file ends as that begins', async () => {
     const source = { ...video(media('mp4', 'c')), duration: 81 / 16 }
-    const value = { ...cut(source, source, sound(media('wav', 'd'))), fps: 60, sounds: [], captions: [] }
+    const value = { ...cut(source, source, source), fps: 60, captions: [] }
     value.clips = [{ ...value.clips[0]!, frames: 303 }]
+    const { source: _source, inFrame: _inFrame, ...own } = value.sounds[0]!
+    value.sounds = [{ ...own, start: ['a', 0, 'cut', 'own'], frames: 303, cutEnd: true }]
     const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
     const run: FilmRuntime['process']['run'] = (job) => {
       const slow = (line: string) => line.replace('"duration":"10"', '"duration":"5"').replace('60/1', '16/1')

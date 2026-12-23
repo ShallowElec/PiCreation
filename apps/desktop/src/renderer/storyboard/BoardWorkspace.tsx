@@ -14,6 +14,7 @@ import * as icon from '../icons'
 import type { Store } from '../store'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
+import { ImportSummary } from './ImportSummary'
 import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
 import { canMergeShots } from './shotEditing'
 import { ShotState } from './ShotState'
@@ -1020,6 +1021,7 @@ export function BoardWorkspace({
                 onChange={(event) => onChangeImported(event.target.value)}
               />
               <div className="story-import-actions">
+                <ImportSummary text={importedText} />
                 <button type="button" className="story-btn sm" onClick={onToggleImport}>
                   取消
                 </button>
