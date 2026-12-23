@@ -711,8 +711,12 @@ export class WorkerJobs {
     await this.#deps.store.sweep(referenced, now)
   }
 
-  /** Stops recording: the worker is stopping, and what is running is reported interrupted at the next start. */
-  close(): void {
+  /**
+   * Stops recording: the worker is stopping, and what is running is reported interrupted at the next start. Settles once
+   * nothing more is written to the journals.
+   */
+  async close(): Promise<void> {
     this.#closed = true
+    await Promise.all([...this.#jobs.values()].map((job) => job.writing))
   }
 }

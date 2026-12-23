@@ -35,7 +35,6 @@ import { Library } from './Library'
 import { Monitor } from './Monitor'
 import { elapsedFrames, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
-import { SaveProblem } from './ProjectTools'
 import { Timeline } from './Timeline'
 import { Versions } from './Versions'
 import './workspace.css'
@@ -469,8 +468,6 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
   return (
     <main className="film-workspace" aria-label="剪辑" onDragEnd={() => setDropTarget(undefined)}>
-      {/* Everything else about saving is the header's to say. */}
-      {editor.status === 'conflict' && <SaveProblem editor={editor} />}
       <div className="film-commandbar">
         <select aria-label="剪辑版本" value={cut.id} onChange={(e) => void changeEpisode({ ...episode, activeCut: e.target.value })}>
           {episode.cuts.map((c) => (

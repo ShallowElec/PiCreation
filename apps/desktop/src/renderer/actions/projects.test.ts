@@ -7,6 +7,7 @@ import { api } from '../bridge'
 import { browse } from '../chrome/FileBrowser'
 import { keepStart, keepUnsent, Store } from '../store'
 import { toast } from '../toast'
+import { register } from '../unsaved'
 import { hearExports, projects } from './projects'
 
 // A desktop window on a server, whose preload set the server's shell before the page's modules read it at import; the
@@ -123,6 +124,19 @@ it.each([
   await vi.runAllTimersAsync()
   expect(hidden).toEqual([true])
   expect(vi.mocked(api.forgetProject).mock.calls).toEqual([['/elsewhere/灯塔']])
+})
+
+it('saves what was typed here before another project opens, and again before a server’s page for it takes over', async () => {
+  const did: string[] = []
+  const forget = register({ left: () => '剧本：正在保存', save: () => Promise.resolve(did.push('saved') > 0) })
+  vi.mocked(api.openProject).mockImplementationOnce(() => {
+    did.push('opened')
+    return Promise.resolve({ navigate: '/p/fedcba9876543210/' })
+  })
+  vi.stubGlobal('location', { ...location, assign: (address: string) => did.push(address) })
+  await projects.open('/projects/harbor')
+  forget()
+  expect(did).toEqual(['saved', 'opened', 'saved', '/p/fedcba9876543210/'])
 })
 
 it.each([

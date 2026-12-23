@@ -107,8 +107,9 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
       return new KernelError('forbidden', `Not changed: ${outcome.message}`)
     case 'failed':
       return new KernelError('refused', `Not changed: ${outcome.message}`)
-    // The tools send only commands there are, and never undo or redo.
+    // The tools send only commands there are, without an id, and never undo or redo.
     case 'unknown_command':
+    case 'forgotten':
     case 'nothing_to_undo':
     case 'nothing_to_redo':
     case 'other_step':
