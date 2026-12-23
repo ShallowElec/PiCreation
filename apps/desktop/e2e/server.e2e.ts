@@ -164,12 +164,15 @@ test('the name of the server in the header leaves the episode beside it its room
     await expect(page).toHaveURL(HOME)
     await page.locator('button.header-project').click()
     await page.getByRole('button', { name: '新建剧集', exact: true }).click()
+    await page.getByLabel('剧集名称').fill('第二集 灯塔亮起的那个夜晚')
     await page.getByRole('button', { name: '创建', exact: true }).click()
     await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
     await expect(page.getByRole('main', { name: '剧本', exact: true })).toBeVisible()
     const chip = (await page.locator('.server-chip .ui-chip').boundingBox())!
     const episode = (await page.locator('.header-episode').boundingBox())!
     expect(chip.x + chip.width).toBeLessThanOrEqual(episode.x)
+    await expect(page.locator('button.header-project > span')).toBeVisible()
+    await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeVisible()
     await context.close()
   } finally {
     await server.stop()
