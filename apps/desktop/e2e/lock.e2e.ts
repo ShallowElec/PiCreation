@@ -1,6 +1,6 @@
 import { fork, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
@@ -48,4 +48,19 @@ test('a kernel names who may have its folder, and with --take-over opens the pro
   const { kernel, report } = await startKernel(home, ['--take-over', String(process.pid)])
   expect(report.type).toBe('ready')
   expect(readFileSync(locks[1], 'utf8')).toMatch(new RegExp(`^${kernel.pid}\\n`))
+})
+
+test("a server's kernel says apart what to do about a laptop's lock on its project, as members read why it did not start", async () => {
+  const home = newHome()
+  const project = join(home, 'projects', '海边')
+  mkdirSync(project, { recursive: true })
+  writeFileSync(join(project, 'project.json'), '{}')
+  const lock = join(project, '.lock')
+  writeFileSync(lock, '104\nlaptop-id\n0 kernel\n笔记本\n')
+  const served = ['--principal-header', '--people', join(home, 'people'), '--project', project, '--person-store', 'gateway']
+  expect((await startKernel(home, served)).report).toEqual({
+    type: 'failed',
+    message: '「笔记本」可能正在使用这个项目',
+    remedy: `确认它已经关闭这个项目后，删除 ${lock}`,
+  })
 })

@@ -383,7 +383,7 @@ export class Lifecycle {
       await kernels.alone(project.id, async () => {
         const at = join(this.#o.root, project.folder)
         await holdsProject(at)
-        const unlock = await lockProject(at, 'machine')
+        const unlock = await lockProject(at, 'home')
         try {
           const opened = await Project.open(at, basename(at), version, log)
           opened.name = name
@@ -474,7 +474,7 @@ export class Lifecycle {
     const at = join(root, project.folder)
     // Off the index before its kernel may start again, which it would do on a folder no longer there.
     const removed = await kernels.alone(project.id, async () => {
-      if (!(await deleteEmpty(at, 'machine'))) return false
+      if (!(await deleteEmpty(at, 'home'))) return false
       await projects.remove(project)
       return true
     })

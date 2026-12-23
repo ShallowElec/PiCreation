@@ -302,6 +302,13 @@ it('update asks nothing of a process that may be another program than the gatewa
   await expect(readFile(join(root, 'update.json'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+it('update leaves an install whose server another computer may run, as its disk may be shared', async () => {
+  await writeFile(join(root, LOCK), '104\nstudio-id\n0 server\nstudio\n')
+
+  await expect(update(await tarball('v2'), '--now')).rejects.toThrow(/无法确认「studio」上的服务器是否还在运行.*\.lock/)
+  expect(await versionIn('app')).toBe('// v1\n')
+})
+
 it.each([
   ['exits without answering', 'gone' as const, /没有换版本就退出了/],
   ['cannot put the release in place', 'error' as const, /无法换用这个版本.*disk full/],

@@ -873,7 +873,7 @@ export class Projects {
     if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
     this.refuseMoving(at)
     await holdsProject(at)
-    await refuseInUse(at, this.#o.gateway ? 'machine' : 'shared')
+    await refuseInUse(at, this.#o.gateway ? 'home' : 'shared')
     return Project.open(at, basename(at), app, (message) => this.#o.warn(message))
   }
 

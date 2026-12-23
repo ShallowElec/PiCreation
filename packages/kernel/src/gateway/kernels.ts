@@ -404,7 +404,7 @@ export class Kernels {
         for (const account of this.#o.cancelled()) this.#send(kernel, { type: 'cancelAccount', account })
       } else if (report.type === 'failed' && kernel.state.phase === 'starting') {
         clearTimeout(late)
-        this.#fail(kernel, report.message)
+        this.#fail(kernel, report.message, report.remedy)
       } else if (report.type === 'shares') {
         this.#o.shared(kernel.project, report.ids)
       } else if (report.type === 'busy') {

@@ -141,9 +141,9 @@ describe('the process a lock on a data folder names by pid and mark', () => {
 
   it('no longer holds it when it ran before the computer last started, whatever has its pid', async () => {
     const data = await lockedBy(join(dir, 'earlier start'), PID, here, `${booted()} kernel`)
-    await (
-      await lockDataFolder(data, 'home', { processes: made({ [PID]: '' }, false) })
-    )()
+    const unlock = await lockDataFolder(data, 'home', { processes: made({ [PID]: '' }, false) })
+    expect(await holder(data)).toBe(String(process.pid))
+    await unlock()
   })
 
   it.each([
@@ -188,9 +188,9 @@ describe('the process a lock on a data folder names by pid and mark', () => {
     vi.resetModules()
     try {
       const { lockDataFolder: lockInContainer } = await import('./lock')
-      await (
-        await lockInContainer(data, 'machine', { processes: made({ 1: 'init' }, true) })
-      )()
+      const unlock = await lockInContainer(data, 'machine', { processes: made({ 1: 'init' }, true) })
+      expect(await holder(data)).toBe(String(process.pid))
+      await unlock()
     } finally {
       container.is = false
     }
@@ -245,12 +245,21 @@ describe('the mark of a process', () => {
 })
 
 describe('the lock on a project', () => {
-  it('refuses a project another machine has open, by its name and the lock to remove, whatever runs here under its pid', async () => {
+  it('refuses a project another machine may have open, by its name and the lock to remove, whatever runs here under its pid', async () => {
     const project = await lockedBy(join(dir, 'on a share'), deadPid(), 'another-machine-id', booted(), 'studio-mac')
     await expect(lockProject(project)).rejects.toMatchObject({
       code: 'refused',
-      message: `「studio-mac」正在使用这个项目。确认它已经关闭这个项目后，删除 ${join(project, LOCK)}`,
+      message: `「studio-mac」可能正在使用这个项目。确认它已经关闭这个项目后，删除 ${join(project, LOCK)}`,
     })
+  })
+
+  it('refuses one a server keeps the same way, with the lock to remove apart from what its members read', async () => {
+    const project = await lockedBy(join(dir, 'on a server'), deadPid(), 'another-machine-id', booted(), 'laptop')
+    await expect(lockProject(project, 'home')).rejects.toMatchObject({
+      message: '「laptop」可能正在使用这个项目',
+      remedy: `确认它已经关闭这个项目后，删除 ${join(project, LOCK)}`,
+    })
+    expect(await holder(project)).not.toBe(String(process.pid))
   })
 
   it('takes over a lock this machine left under the name it had before it was renamed', async () => {
@@ -266,7 +275,8 @@ describe('the lock on a project', () => {
     await writeFile(join(busy, 'project.json'), '{}')
     const kernel = await createKernel({ dataDir: join(dir, 'kernel'), projectsDir: projects, version: '1.0.0' })
     try {
-      const refused = { code: 'refused', message: '另一个 PiCreation 正在使用这个项目' }
+      const remedy = `确认没有别的 PiCreation 在使用它后，删除 ${join(busy, LOCK)}`
+      const refused = { code: 'refused', message: `另一个 PiCreation 可能正在使用这个项目。${remedy}` }
       await expect(kernel.openProject(busy)).rejects.toMatchObject(refused)
       await expect(kernel.renameProject('新名字', busy)).rejects.toMatchObject(refused)
       await expect(kernel.trashProject(busy)).rejects.toMatchObject(refused)

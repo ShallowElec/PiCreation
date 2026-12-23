@@ -37,7 +37,7 @@ export function alive(pid: number): boolean {
 /** The mark of a process that ended and only waits for its parent to hear of it: no lock says this. */
 const ENDED = 'ended'
 
-/** The boot, which containers share with the computer they run on. */
+/** The boot, which containers share with the computer they run on, but for those of LXC and systemd-nspawn. */
 const linuxBoot = async () => (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim()
 
 /** The boot, which the clock does not change, and the tick after it at which the process started. */

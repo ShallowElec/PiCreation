@@ -54,7 +54,7 @@ import { updateCommand } from './gateway/update'
 import { basePath, serve, type Server } from './http'
 import { createKernel, type Busy, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
-import { Held, lockDataFolder } from './lock'
+import { Held, lockDataFolder, ProjectInUse } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
@@ -72,8 +72,8 @@ export type FolderHeld = { pid: number; sure: boolean; host?: string }
 /** What the kernel tells the shell that started it. */
 export type KernelReport =
   | { type: 'ready'; port: number }
-  /** With `held` when another kernel has the data folder. */
-  | { type: 'failed'; message: string; held?: FolderHeld }
+  /** With `held` when another kernel has the data folder, with `remedy` as `ProjectInUse` has it. */
+  | { type: 'failed'; message: string; held?: FolderHeld; remedy?: string }
   /** The proxy the user set, empty for none. */
   | { type: 'proxy'; proxy: string }
   /** Asks the keychain to encrypt text (`data`), answered in base64, or to decrypt base64 (`data`), answered as text. */
@@ -426,7 +426,8 @@ try {
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)
-  await report({ type: 'failed', message })
+  const remedy = error instanceof ProjectInUse ? error.remedy : undefined
+  await report({ type: 'failed', message, ...(remedy ? { remedy } : {}) })
   process.exit(1)
 }
 

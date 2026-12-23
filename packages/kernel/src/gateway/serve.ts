@@ -280,10 +280,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const run = options.run ?? execRun
   await mkdir(root, { recursive: true, mode: 0o700 })
   const lock = join(root, '.lock')
-  const unlock = await takeLock(lock).catch((error: unknown) => {
+  const unlock = await takeLock(lock, 'home').catch((error: unknown) => {
     if (!(error instanceof Held)) throw error
     const { sure, holder } = error
-    const using = `另一个 PiCreation 服务器（pid ${holder.pid}）${sure ? '正在' : '可能正在'}使用 ${root}`
+    const who = holder.elsewhere ? `「${holder.host}」上的 PiCreation 服务器` : `另一个 PiCreation 服务器（pid ${holder.pid}）`
+    const using = `${who}${sure ? '正在' : '可能正在'}使用 ${root}`
     throw new Error(sure ? using : `${using}。确认没有别的服务器在运行后，删除 ${lock}，再启动`, { cause: error })
   })
   try {

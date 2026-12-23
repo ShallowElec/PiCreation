@@ -7,11 +7,11 @@
  * running process of that pid holds unless the machine started since.
  *
  * The processes of another machine cannot be looked at from here. A project may sit in a folder machines share over a
- * network, so a lock on it from another machine is never taken over. What a server or worker keeps, a server's projects
- * included, is the machine's own, so a lock there naming another machine is one from before the container it runs in was
- * made anew, or its disk moved, and is judged as this machine's: nobody is there to be asked. A person's data folder is
- * in their home, which a network may share too, so there a lock from another machine holds until they say otherwise,
- * unless it names a container, which has no id but its name.
+ * network, so a lock on it from another machine is never taken over. A network may share the home a person's data folder
+ * is in as well, and a server's root with its projects, so there a lock from another machine holds until someone says
+ * otherwise, unless it names a container, which has no id but its name. What a worker keeps is the machine's own, and so
+ * is the data of a server's kernels once the server holds its root: a lock there naming another machine is one from
+ * before the container it runs in was made anew, or its disk moved, and is judged as this machine's.
  *
  * A container and the computer it runs on, or two containers one of which was given an id, see nothing of each other's
  * processes, though both can have the folder. Their marks tell that they run since the same start of one computer, so
@@ -295,8 +295,8 @@ export async function lockDataFolder(
 }
 
 /**
- * What keeps the lock on data folder `dataDir`, one a server keeps, as `lockDataFolder` would throw it; null when
- * nothing does. So a server can wait for a kernel it stopped to let go before starting another on the folder.
+ * What keeps the lock on data folder `dataDir`, one a server keeps in its root, as `lockDataFolder` would throw it; null
+ * when nothing does. So a server can wait for a kernel it stopped to let go before starting another on the folder.
  */
 export async function dataFolderHeld(dataDir: string): Promise<Held | null> {
   return heldBy(join(dataDir, LOCK), 'machine')
@@ -309,15 +309,25 @@ async function heldBy(lock: string, folder: Folder): Promise<Held | null> {
   return judged === 'gone' ? null : new Held(holder, judged === 'holds')
 }
 
-/**
- * Why the project whose lock is `lock` is in use by `holder`, in words for the person. Another machine's lock is never
- * taken over, so they are told which file to remove once that machine is done with it.
- */
-const inUse = (holder: Holder, lock: string) =>
-  holder.elsewhere ? `「${holder.host}」正在使用这个项目。确认它已经关闭这个项目后，删除 ${lock}` : '另一个 PiCreation 正在使用这个项目'
+/** Whose folder a project is in: `home` for one a server keeps, else `shared`. */
+export type ProjectFolder = Exclude<Folder, 'machine'>
 
-/** Whose folder a project is in: `machine` for one a server keeps, else `shared`. */
-export type ProjectFolder = Exclude<Folder, 'home'>
+/**
+ * Another kernel has the project open, or may have. Where that cannot be told the person is, and which lock to remove
+ * then: in the message, or for a project a server keeps in `remedy`, as its members read the message too.
+ */
+export class ProjectInUse extends KernelError {
+  readonly remedy: string | undefined
+
+  constructor({ holder, sure }: Held, lock: string, folder: ProjectFolder) {
+    const who = holder.elsewhere ? `「${holder.host}」` : '另一个 PiCreation '
+    const message = `${who}${sure ? '正在' : '可能正在'}使用这个项目`
+    const over = holder.elsewhere ? '它已经关闭这个项目' : '没有别的 PiCreation 在使用它'
+    const remedy = sure ? undefined : `确认${over}后，删除 ${lock}`
+    super('refused', remedy && folder === 'shared' ? `${message}。${remedy}` : message)
+    this.remedy = folder === 'shared' ? undefined : remedy
+  }
+}
 
 /**
  * Takes the lock on the project in `dir`, refusing while another kernel has it open. The folder has to be there: where
@@ -326,7 +336,7 @@ export type ProjectFolder = Exclude<Folder, 'home'>
 export async function lockProject(dir: string, folder: ProjectFolder = 'shared'): Promise<() => Promise<void>> {
   const lock = join(dir, LOCK)
   return take(lock, folder).catch((error: unknown) => {
-    if (error instanceof Held) throw new KernelError('refused', inUse(error.holder, lock))
+    if (error instanceof Held) throw new ProjectInUse(error, lock, folder)
     throw error
   })
 }
@@ -338,5 +348,5 @@ export async function lockProject(dir: string, folder: ProjectFolder = 'shared')
 export async function refuseInUse(dir: string, folder: ProjectFolder = 'shared'): Promise<void> {
   const lock = join(dir, LOCK)
   const held = await heldBy(lock, folder)
-  if (held) throw new KernelError('refused', inUse(held.holder, lock))
+  if (held) throw new ProjectInUse(held, lock, folder)
 }

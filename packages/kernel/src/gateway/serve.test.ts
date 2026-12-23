@@ -133,6 +133,12 @@ describe('the gateway', () => {
     await expect(start()).rejects.toThrow(`（pid ${process.ppid}）可能正在使用 ${root}。确认没有别的服务器在运行后，删除 ${lock}`)
   })
 
+  it('leaves a folder another computer may run a server on, as its disk may be shared, and names the lock to delete', async () => {
+    const lock = join(root, '.lock')
+    await writeFile(lock, '104\nstudio-id\n0 server\nstudio\n')
+    await expect(start()).rejects.toThrow(`「studio」上的 PiCreation 服务器可能正在使用 ${root}。确认没有别的服务器在运行后，删除 ${lock}`)
+  })
+
   it('makes the owner and an invite on its first start, and neither when started again', async () => {
     await stop(await start())
     const first = await readFile(join(root, OWNER_INVITE), 'utf8')
@@ -702,6 +708,19 @@ describe("a server's people and their projects", () => {
     await writeFile(join(dir, '.lock'), '1\nold-container\n0\nold-container\n')
     expect(await ask(url, ids[0]!, cookie, { op: 'rename', account: await ownerId(), dir, name: '海报' })).toEqual({ value: null })
     expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ name: '海报' })
+  })
+
+  it('neither renames nor deletes a project a laptop may have open on a folder both share', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    const account = await ownerId()
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'create', account })
+    const dir = await folderOf((value as { navigate: string }).navigate.split('/')[2]!)
+    await writeFile(join(dir, '.lock'), '104\nlaptop-id\n0 kernel\n笔记本\n')
+    const refused = { error: { code: 'refused', message: '「笔记本」可能正在使用这个项目' } }
+    expect(await ask(url, ids[0]!, cookie, { op: 'rename', account, dir, name: '海报' })).toEqual(refused)
+    expect(await ask(url, ids[0]!, cookie, { op: 'removeEmpty', account, dir })).toEqual(refused)
+    expect(existsSync(join(dir, 'project.json'))).toBe(true)
   })
 
   it("refuses to open a folder outside the person's own", async () => {
@@ -1960,6 +1979,24 @@ describe('sharing a project', () => {
     const theirs = await shown(cookie)
     expect(theirs).toContain(why)
     expect(theirs).not.toContain(root)
+  })
+
+  it('tells the server’s owner alone what a kernel that did not start says someone there can do about it', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    vi.stubEnv('FAKE_KERNEL_FAIL', '「笔记本」可能正在使用这个项目')
+    vi.stubEnv('FAKE_KERNEL_REMEDY', '删除 /srv/海边/.lock')
+    onTestFinished(() => void vi.unstubAllEnvs())
+    const shown = async (as: string) => (await get(url, `/p/${project}/`, as, PAGE)).text()
+    const failed = await vi.waitFor(async () => {
+      const page = await shown(owner)
+      if (!page.includes('无法打开项目')) throw new Error('still starting')
+      return page
+    }, 4_000)
+    expect(failed).toContain('「笔记本」可能正在使用这个项目。删除 /srv/海边/.lock')
+    const theirs = await shown(cookie)
+    expect(theirs).toContain('「笔记本」可能正在使用这个项目')
+    expect(theirs).not.toContain('/srv')
   })
 
   it('lets only the owner share a project, rename or trash it', async () => {
