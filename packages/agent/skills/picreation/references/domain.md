@@ -36,7 +36,7 @@ A line feeds the picture it leaves into the run of the picture it reaches, in on
 
 - reference (参考): the run takes the picture as a reference for subject or style. A picture can have many.
 - init (底图): the run redraws this picture. One per picture. The recipe's strength (重绘幅度), 0 to 1, is how far the redraw may move from it.
-- control (构图): the run follows this picture's layout. One per picture. With depth as the kind of control, a newly connected picture is read for its depth first; on the page the person can say that it is a depth map already. Control has its own strength (构图权重, 0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
+- control (构图): the run follows this picture's layout. One per picture. With depth as the kind of control, a newly connected picture is read for its depth first; for one that is a depth map already, give the line `layout: "map"`, as the person can on the page. Control has its own strength (构图权重, 0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
 - first (首帧) and last (尾帧): for a video, the frame it starts or ends on.
 - prompt (文本): from a text only, whose words join the picture's prompt. One per picture.
 

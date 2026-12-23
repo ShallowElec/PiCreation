@@ -585,6 +585,12 @@ describe('edit tools', () => {
     ['too many per run', 'edit_recipes', { items: ['p1'], count: 9 }, '图片参数无效'],
     ['a model there is not', 'create_pictures', { pictures: [{ prompt: '灯塔', model: 'nope' }] }, 'There is no model nope'],
     ['a line the model cannot take', 'connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] }, 'cannot feed p2 as control'],
+    [
+      'a layout on a line that has none',
+      'connect',
+      { links: [{ from: 'p2', to: 'p1', role: 'init', layout: 'map' }] },
+      'only control lines have a layout',
+    ],
     ['a strength on a line that has none', 'connect', { links: [{ from: 'p2', to: 'p1', role: 'reference', strength: 0.5 }] }, 'has none'],
     [
       'a step setting out of range',
@@ -709,6 +715,24 @@ describe('edit tools', () => {
     await call('connect', { links: [{ from: 'p1', to: 'p3', role: 'control' }] })
     expect(Object.values(doc().edges).map((e) => e.to.port)).toEqual(['control', 'control'])
     expect(pictureIds().map((id) => picture(id)?.recipe?.control.from)).toEqual([undefined, 'picture', 'picture'])
+  })
+
+  it('takes a layout for the depth map the agent says it is, as it makes the picture or by a line there', async () => {
+    const { call } = await setup()
+    const map = { from: 'p1', role: 'control', layout: 'map' }
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '雪' }] })
+    await call('create_pictures', { pictures: [{ prompt: '海浪', inputs: [map] }] })
+    const from = () => pictureIds().map((id) => picture(id)?.recipe?.control.from)
+    const made = from()
+    await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] })
+    const drawn = from()
+    const said = await call('connect', { links: [{ ...map, to: 'p2' }] })
+    expect({ made, drawn, said: said.text, after: from() }).toEqual({
+      made: [undefined, undefined, undefined],
+      drawn: [undefined, 'picture', undefined],
+      said: 'p1 feeds p2 as control, as a depth map.',
+      after: [undefined, undefined, undefined],
+    })
   })
 
   const clip = { model: 'clip', output: 'video' }

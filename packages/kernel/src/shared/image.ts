@@ -186,8 +186,14 @@ export type Recipe = z.infer<typeof recipeSchema>
 /** Whether a run of `recipe` follows the depth read from its layout input, rather than that input as it is. */
 export const readsDepth = ({ control }: Pick<Recipe, 'control'>): boolean => control.kind === 'depth' && control.from === 'picture'
 
-/** `recipe` once a line is drawn into its free layout port: what comes there is a picture, not a map. */
-export const withLayout = (recipe: Recipe): Recipe => ({ ...recipe, control: { ...recipe.control, from: 'picture' } })
+/**
+ * `recipe` with its layout input taken for `from`, as a line drawn into its free layout port is for a picture. One that
+ * does not say takes it for a map, so a recipe put back on that reads as it did before.
+ */
+export function withLayout(recipe: Recipe, from: 'picture' | 'map' = 'picture'): Recipe {
+  const { from: _was, ...control } = recipe.control
+  return { ...recipe, control: from === 'picture' ? { ...control, from } : control }
+}
 
 /** The recipe's fields by the names the inspector shows, so that a recipe that does not fit says where in those words. */
 export const RECIPE_TITLES = {

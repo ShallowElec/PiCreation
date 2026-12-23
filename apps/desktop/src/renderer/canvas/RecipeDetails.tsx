@@ -21,6 +21,7 @@ import {
   shownResult,
   stillOf,
   takes,
+  withLayout,
   type Recipe,
   type Result,
 } from '@picreation/kernel/shared/image'
@@ -451,11 +452,7 @@ function ControlFields({
   const adapter = controls.find((c) => c.id === recipe.control.adapter) ?? controls[0]
   const listed = byFamily(controls, family, all, adapter?.id)
   const change = (patch: Partial<Recipe['control']>) => set({ control: { ...recipe.control, ...patch } })
-  const takeFor = (from: 'picture' | 'map') => {
-    // A recipe that does not say takes it for a map, so one put back reads as it did before.
-    const { from: _from, ...control } = recipe.control
-    set({ control: from === 'picture' ? { ...control, from } : control })
-  }
+  const takeFor = (from: 'picture' | 'map') => set({ control: withLayout(recipe, from).control })
   return (
     <>
       {controls.length > 1 && (
