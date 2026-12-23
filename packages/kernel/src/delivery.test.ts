@@ -195,6 +195,8 @@ describe('exporting pictures', () => {
       const png = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#38c' } })
         .png()
         .toBuffer()
+      const source = 'http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia'
+      const elsewhere = await sharp(png).jpeg().withXmp(`<x:xmpmeta xmlns:x="adobe:ns:meta/">${source}</x:xmpmeta>`).toBuffer()
       const theirs = aiLabel('acme.cloud', 'theirs')
       const labelled = await kernel.importImage(await labelledPicture(png, theirs))
       const ids = [
@@ -204,6 +206,8 @@ describe('exporting pictures', () => {
         await picture('c', null),
         // Brought in with its settings, which another tool wrote into it.
         await card('d', recipe('雾中灯塔', 11), { asset: await kernel.importImage(png), width: 64, height: 48 }, { x: 0, y: 0 }, false),
+        // It says itself that a model made it, but not whose, which is not the app's to say.
+        await card('e', null, { asset: await kernel.importImage(elsewhere), width: 64, height: 48 }),
       ]
       const own = readImage((await kernel.session()).document.nodes[ids[0]!])!.results[0]!.asset
       const out = await folder()
@@ -212,6 +216,7 @@ describe('exporting pictures', () => {
       expect((await Promise.all(files.map(fileSays))).map((said) => said.label)).toEqual([
         aiLabel(APP, own.slice(0, 32)),
         theirs,
+        undefined,
         undefined,
         undefined,
       ])

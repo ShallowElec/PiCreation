@@ -25,7 +25,6 @@ import {
   type SheetOptions,
 } from './shared/delivery'
 import { fileSays, labelFile } from './label/file'
-import { madeIn } from './label/made'
 import { cornerMark, letters, MARK_HEIGHT } from './label/mark'
 import { loadSharp } from './loadSharp'
 import {
@@ -71,8 +70,6 @@ export interface Picture {
   request?: RequestDescription
   /** The AI label its file gets, when a model made it. */
   label?: string
-  /** For a video or sound a model made: the project holds no run that did, so it was brought in. */
-  imported?: true
 }
 
 /** How a result was made, as the document keeps it. */
@@ -143,7 +140,6 @@ export async function resolvePictures(
       // ComfyUI's graph is what another tool reopens from a picture; a platform's request body is of use to no reader of it.
       ...(described?.format === 'comfy-api' ? { request: described } : {}),
       ...(label === undefined ? {} : { label }),
-      ...(label === undefined || kind === 'image' || madeIn(doc, file.asset) ? {} : { imported: true as const }),
     })
   }
   return found
@@ -275,11 +271,10 @@ async function encode(p: Picture, o: Omit<ExportOptions, 'pictures' | 'naming'>,
 
 /**
  * A video's or sound's file. It has its AI label from when it was stored, unless that was before the app labelled what it
- * stores or it carries content credentials, which storing must not break; a copy for others gets the label here. One that
- * was brought in goes out as it came: it says itself that a model made it, and nothing else of the app is in it.
+ * stores or it carries content credentials, which storing must not break; a copy for others gets the label here.
  */
 async function media(p: Picture, by: Making): Promise<Uint8Array> {
-  if (p.label === undefined || p.imported || (await fileSays(p.path)).label !== undefined) return readFile(p.path)
+  if (p.label === undefined || (await fileSays(p.path)).label !== undefined) return readFile(p.path)
   const dir = await mkdtemp(join(by.temp, 'picreation-label-'))
   const copy = join(dir, 'copy')
   try {

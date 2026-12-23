@@ -74,7 +74,10 @@ function resolveAsset(s: Session) {
 /** The AI label of the film `id` of `cut`: the app's own, once a model made anything that is seen or heard in it. */
 async function filmLabel(s: Session, cut: Cut, id: string): Promise<string | undefined> {
   const used = [...cut.clips.filter((clip) => !clip.excluded), ...cut.sounds.filter((sound) => audible(cut, sound.track))]
-  const made = await s.labelOf(used.flatMap(({ source }) => source?.asset ?? []))
+  const made = await s.labelOf(
+    used.flatMap(({ source }) => source?.asset ?? []),
+    { film: true },
+  )
   return made === undefined ? undefined : aiLabel(APP, id)
 }
 
@@ -235,7 +238,7 @@ export function filmRoutes(
           const checked = await probe(tools, output, signal)
           if (!checked?.audio || Math.abs(checked.duration - duration) > 1 / 48000) throw new Error('原声时长不符')
           guard()
-          const asset = await session.project.putFile(output, await session.labelOf([clip.source!.asset]))
+          const asset = await session.project.putFile(output, await session.labelOf([clip.source!.asset], { film: true }))
           guard()
           return { asset, kind: 'audio', name: `${clip.name} 原声`, duration: checked.duration }
         })

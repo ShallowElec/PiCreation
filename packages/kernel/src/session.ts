@@ -1007,10 +1007,11 @@ export class Session {
 
   /**
    * The AI label of the first of `assets` a model made; undefined when none was, as with pictures brought in that do not
-   * say so. The file carries it itself, or gets a new one here: the document records who made it (`madeIn`), or else the
-   * file's own credentials say that a model did, as those of a video whose card is gone from the canvas.
+   * say so. The file carries it itself, or gets a new one here of who made it by the document (`madeIn`). For a `film`,
+   * which the app makes whoever made its parts, a model's part counts as well when only the file's own credentials tell of
+   * it, as those of a video whose card is gone from the canvas. Elsewhere the new label would name the app as their maker.
    */
-  async labelOf(assets: Iterable<string>): Promise<string | undefined> {
+  async labelOf(assets: Iterable<string>, { film = false } = {}): Promise<string | undefined> {
     for (const asset of assets) {
       const path = this.project.assetPath(asset)
       const said =
@@ -1021,7 +1022,7 @@ export class Session {
           throw error
         }))
       if (said && said.label !== undefined) return said.label
-      const made = madeIn(this.bus.document, asset) ?? (said && said.generated ? {} : undefined)
+      const made = madeIn(this.bus.document, asset) ?? (film && said && said.generated ? {} : undefined)
       if (made) return aiLabel(made.producer ?? this.#producer(made.backend), asset.slice(0, 32))
     }
     return undefined

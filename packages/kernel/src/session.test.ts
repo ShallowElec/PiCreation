@@ -1518,8 +1518,10 @@ describe('Session', () => {
 
     const edit = { id: 'a', on: true, kind: FREE, version: 1 }
     const by = (producer: string) => labelledPicture(picture(), aiLabel(producer, '7'))
+    const elsewhere = Buffer.concat([picture(), Buffer.from('digitalsourcetype/trainedAlgorithmicMedia')])
     it.each<[string, { read: Uint8Array; laidOver?: Uint8Array | string; producer?: string }, string | undefined]>([
       ['no label when nothing it read or did is a model’s', { read: picture() }, undefined],
+      ['no label when only what it read says that a model, elsewhere, made it', { read: elsewhere }, undefined],
       ['the label of who drew in it', { read: picture(), producer: 'picreation.fal' }, 'picreation.fal'],
       ['the label its input has, whoever drew in it since', { read: await by('other'), producer: 'picreation.fal' }, 'other'],
       ['the label of a picture its settings lay over it', { read: picture(), laidOver: await by('other') }, 'other'],
