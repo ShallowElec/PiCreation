@@ -309,7 +309,8 @@ function mergeWords(place: Place, base: string, mine: string, theirs: string, op
   for (const change of all) {
     const [from, to] = linesAt(base, change)
     const last = groups.at(-1)
-    if (last && (from < last.to || (options.touching && from === last.to))) {
+    // What both did stands once, though it only touches.
+    if (last && (from < last.to || equal(change, last.changes.at(-1)) || (options.touching && from === last.to))) {
       last.to = Math.max(last.to, to)
       last.changes.push(change)
     } else groups.push({ from, to, changes: [change] })
@@ -321,10 +322,22 @@ function mergeWords(place: Place, base: string, mine: string, theirs: string, op
       return change.start < before.end || (options.touching && change.start === before.end && their.has(change) !== their.has(before))
     })
   const does = (changes: Iterable<Stretch>, change: Stretch) => [...changes].some((one) => equal(one, change))
-  /** The moves of `changes`, and whether the others took the same line out and left it so, or put it elsewhere. */
-  const moves = (changes: readonly Stretch[], text: string, others: Iterable<Stretch>) =>
-    movesOf(base, text, changes).map((ends) => ({ ends, isContested: does(others, ends[0]) && !does(others, ends[1]) }))
-  const moved = [...moves(my, mine, their), ...moves([...their], theirs, my)]
+  /** Whether one of `changes` is about words in the lines `out` takes out, though it only touches them, as at their end. */
+  const writesIn = (changes: Iterable<Stretch>, out: Stretch) =>
+    [...changes].some((change) => {
+      const [from, to] = linesAt(base, change)
+      return !isLines(base, change) && out.start <= from && to <= out.end
+    })
+  /**
+   * The moves of `changes`, and whether the others took the same line out and left it so, put it elsewhere, or wrote in it
+   * where it was.
+   */
+  const moves = (changes: readonly Stretch[], text: string, others: readonly Stretch[]) =>
+    movesOf(base, text, changes).map((ends) => ({
+      ends,
+      isContested: does(others, ends[0]) ? !does(others, ends[1]) : writesIn(others, ends[0]),
+    }))
+  const moved = [...moves(my, mine, [...their]), ...moves([...their], theirs, my)]
   for (let i = 0; i < moved.length; i++) {
     const { ends, isContested } = moved[i]!
     const [first, last] = ends.map((change) => groups.findIndex(({ changes }) => changes.includes(change))).sort((a, b) => a - b)
