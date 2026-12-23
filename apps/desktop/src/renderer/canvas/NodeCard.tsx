@@ -30,7 +30,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
-import type { ShownPlaces } from '@picreation/kernel/shared/places'
+import type { ShownPlaces, ShownPrice } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
@@ -660,7 +660,9 @@ function PictureCardView(props: CardProps) {
       : run.kind === 'steps'
         ? (shown?: ShownPlaces) => void act.retrySteps(store, run, shown)
         : p.recipe && !ran
-          ? go
+          ? run.retry
+            ? () => void act.retryPicture(store, run)
+            : go
           : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
@@ -1025,7 +1027,7 @@ export function DraftCard({
   notMade?: NotMade | undefined
   change(update: (draft: Draft) => Draft): void
   /** Makes it, with `start` running it with its own model and each of `others`. */
-  create(start: boolean, others: ModelPick[]): void
+  create(start: boolean, others: ModelPick[], price?: ShownPrice): void
   cancel(): void
   leave(): void
   /** Takes what its 生成 button does while it shows, so Ctrl+Enter does it too with the keys elsewhere. */
@@ -1052,7 +1054,7 @@ export function DraftCard({
     recipe,
     inputs: draft.inputs.map((i) => i.role),
     change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
-    create: () => create(true, others),
+    create: (price) => create(true, others, price),
     runKey,
   })
   const spec = modelInputs(backend, recipe.model, recipe.output)

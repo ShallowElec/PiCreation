@@ -1,16 +1,18 @@
 import { fitChange, runnableModels, type Recipe, type Socket } from '@picreation/kernel/shared/image'
+import { priceOf, type ShownPrice } from '@picreation/kernel/shared/places'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { jump } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { cardInputIssue, draftBlocker, engineWay, startsFrom } from '../CardControls'
+import { declaredCost } from '../RecipeBar'
 
 /**
  * A new picture's `recipe` while it is written, on its card (DraftCard) or on the empty canvas (Starters): the model it
  * is given once one can run, what keeps it from being made, and what its 生成 button does, which `runKey` holds while
- * it shows, so Ctrl+Enter does it too with the keys elsewhere. `create` makes the picture; `inputs` are the roles it is
- * fed in. `picked` says that the person had picked its model before it showed here.
+ * it shows, so Ctrl+Enter does it too with the keys elsewhere. `create` makes the picture at the price the button shows
+ * (DraftGo); `inputs` are the roles it is fed in. `picked` says that the person had picked its model before it showed here.
  */
 export function useNewPicture({
   store,
@@ -26,7 +28,7 @@ export function useNewPicture({
   picked?: boolean | undefined
   inputs: readonly Socket[]
   change(update: (recipe: Recipe) => Recipe): void
-  create(): void
+  create(price: ShownPrice): void
   runKey?: RefObject<(() => void) | null> | undefined
 }) {
   const backend = useStore(store, (s) => s.backend)
@@ -64,7 +66,7 @@ export function useNewPicture({
         toast(issue)
         return
       }
-      create()
+      create(priceOf(recipe, recipe.count, declaredCost(backend, recipe)))
     } else if (blocked.fix === 'choose') choosing[1](true)
     else if (blocked.fix === 'swap' || starts) setMenu(true)
     // A workflow that waits for its server's owner has nothing for the person to do.

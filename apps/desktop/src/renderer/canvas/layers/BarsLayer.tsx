@@ -1,3 +1,4 @@
+import type { ShownPrice } from '@picreation/kernel/shared/places'
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
@@ -37,7 +38,7 @@ export function BarsLayer({
   drop: DropZones | null
   takes: string | null
   changeDraft(update: (d: Draft) => Draft): void
-  finishDraft(start: boolean, others: ModelPick[]): void
+  finishDraft(start: boolean, others: ModelPick[], price?: ShownPrice): void
   cancelDraft(): void
   /** Escape in its description: the draft is left as a press away from it leaves it. */
   leaveDraft(): void

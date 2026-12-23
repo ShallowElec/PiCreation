@@ -959,7 +959,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 : null
             }
             changeDraft={changeDraft}
-            finishDraft={(start, others) => void finishDraft(start, others)}
+            finishDraft={(start, others, price) => void finishDraft(start, others, price)}
             cancelDraft={dropDraft}
             leaveDraft={escapeDraft}
             draftRun={draftRun}
@@ -1101,9 +1101,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           // Emptied since, the canvas keeps the keys, for ⌘Z to bring back what went.
           fresh: !past.current.held,
           runKey: draftRun,
-          make: (recipe) => {
+          make: (recipe, price) => {
             startDraft(middle(), [], recipe)
-            void finishDraft(true)
+            void finishDraft(true, [], price)
           },
           wait: (prompt, ask) => {
             startDraft(middle(), [], act.newRecipe(store, prompt))

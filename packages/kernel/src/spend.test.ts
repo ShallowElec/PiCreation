@@ -429,6 +429,12 @@ describe('SpendGate', () => {
     expect(asked).toHaveLength(2)
   })
 
+  it('gives a grant for planned pictures without a budget too, as they go by that and not by a price of their own', async () => {
+    const { session } = project()
+    const { spend } = gate(session, null)
+    expect(await spend.run(user(['a'], { planned: [{ on: 'a', recipe: recipe(1) }] }))).toEqual({ grant: expect.any(String) })
+  })
+
   it.each([
     ['the budget', user, 1.5, (): Allowance | undefined => undefined],
     ['what an agent was allowed', agent, null, (): Allowance | undefined => allowance(1.5)],

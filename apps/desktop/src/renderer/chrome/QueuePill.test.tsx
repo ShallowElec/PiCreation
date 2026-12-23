@@ -9,6 +9,7 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { noteStepChecks } from '../canvas/stepState'
 import { makePicture } from '../film/assemble'
 import { Store, type Workspace } from '../store'
 import { newShot } from '../storyboard/draft'
@@ -286,6 +287,22 @@ it.each([
   expect([run.mock.calls, runSteps.mock.calls]).toEqual([[], [ran]])
 })
 
+it('重试 of a generation that stopped on its price pays that and no more in the queue row, though it has edit steps', async () => {
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const cost = { amount: 2.4, currency: 'USD' }
+  const failed = { node: 'n1', state: 'failed', kind: 'generate', message: '重试约 US$2.40', retry: { cost, places: {} } } as const
+  const page = queued(1, failed, (store) => {
+    const n1 = store.state.doc.nodes.n1!
+    const steps = [{ id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }]
+    store.set({ doc: { ...store.state.doc, nodes: { n1: { ...n1, params: { ...n1.params, steps } } } } })
+    noteStepChecks(store.state.contributions.entries, 'n1', '', [{ id: 's1', costs: [cost], shown: {} }], true)
+  })
+  await page.click('失败 1')
+  await page.click('重试 · US$2.40')
+  await page.settle()
+  expect(run.mock.calls).toEqual([[['n1'], { prices: { n1: { cost } } }]])
+})
+
 it.each<[string, string, string, OpenRequest[]]>([
   ['重试 · US$0.04', 'the queue row of steps that failed', '失败 1', []],
   [
@@ -337,6 +354,50 @@ it.each<[string, string, string, OpenRequest[]]>([
   vi.useRealTimers()
   expect(page.tagged('button').some((b) => String(b['aria-label']).startsWith(name)) || page.said().includes(name)).toBe(true)
 })
+
+it.each<[string, string, OpenRequest[]]>([
+  ['重试 · US$0.08', '失败 1', []],
+  ['重新生成 · US$0.08', '待确认 1', [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'unknown' }]],
+])(
+  '%s in the queue carries that, though dearer steps are in and it waits for what the picture costs',
+  async (name, header, openRequests) => {
+    vi.useFakeTimers()
+    const usd = (amount: number) => ({ amount, currency: 'USD' })
+    const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+    const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+    const checkSteps = vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [usd(0.04)], shown: {} }])
+    const request = openRequests[0]?.id
+    let store: Store | undefined
+    const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', ...(request && { request }) }, (s) => {
+      store = s
+      const n1 = s.state.doc.nodes.n1!
+      const steps = [{ id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }]
+      s.set({ doc: { ...s.state.doc, nodes: { n1: { ...n1, params: { ...n1.params, steps } } } }, openRequests })
+    })
+    await page.click(header)
+    await page.settle(() => vi.advanceTimersByTime(400))
+    check.mockReturnValue(new Promise(() => undefined))
+    checkSteps.mockResolvedValue([{ id: 's1', costs: [usd(0.4)], shown: {} }])
+    const model = {
+      id: 'm',
+      name: 'm',
+      backend: 'c',
+      tiers: [],
+      capabilities: [],
+      prices: [{ ...usd(0.4), tier: '', per: 'run' as const }],
+    }
+    await page.settle(() => store?.set({ backend: { ...store.state.backend, models: [model] } }))
+    await page.settle(() => vi.advanceTimersByTime(400))
+    vi.useRealTimers()
+    await page.click(name)
+    await page.settle()
+    const { shown, prices } = run.mock.lastCall?.[1] ?? {}
+    expect({ shown, prices }).toEqual({
+      shown: { n1: { s1: { places: {}, cost: [usd(0.04)] } } },
+      prices: { n1: { cost: usd(0.04) } },
+    })
+  },
+)
 
 it('a failed run’s queue row opens what the engine said in place behind 详情', async () => {
   const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', detail: 'CUDA out of memory' })

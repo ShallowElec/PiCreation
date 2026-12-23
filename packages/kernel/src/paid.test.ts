@@ -18,9 +18,9 @@ import { PaidRequests } from './paid'
 import { PluginError } from './pluginHost'
 import { PluginGone } from './runs'
 import type { Principal } from './shared/auth'
-import type { OpenRequest, Session } from './shared/api'
+import { leftOf, type OpenRequest, type Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
-import type { ShownPlaces } from './shared/places'
+import { priceOf, type ShownPlaces, type ShownPrice } from './shared/places'
 import { defaultSettings } from './shared/prefs'
 import { resultsOf } from './shared/steps'
 import { newPictureRecipe } from './shared/standing'
@@ -63,13 +63,13 @@ const FRESH = { ...platform }
  * The plugin of that platform. Its waits take a thousandth of their time, but for those of 14 s, which bound an answer:
  * no look at a job (`max`) waits that long. It sends for model S without a word, as a plugin made before `sending` was,
  * model U has no price, model Q answers with the picture itself, or its address, with no job to ask about,
- * and model M asks for an edit by the size of the picture.
+ * model M asks for an edit by the size of the picture, and the others `amount` each.
  */
-const plugin = (url: string) => `
+const plugin = (url: string, amount = 0.6) => `
 const { setTimeout } = globalThis
 globalThis.setTimeout = (fn, ms, ...args) => setTimeout(fn, ms >= 1000 && ms <= 30000 && ms !== 14000 ? ms / 1000 : ms, ...args)
 const make = (operation) => ({ operation })
-const price = [{ amount: 0.6 }]
+const price = [{ amount: ${amount} }]
 const silent = (cloud) => ({ ...cloud, generate: (r, job) => cloud.generate(r, r.model === 's' ? { ...job, sending: undefined } : job) })
 export const activate = (context) => context.backends.register(silent(context.providers.define({
   schemaVersion: 1, id: 'cloud', baseUrl: '${url}', auth: { header: 'x-key', value: 'k' }, currency: 'USD',
@@ -95,6 +95,9 @@ export const activate = (context) => context.backends.register(silent(context.pr
 let dir: string
 let server: Server
 let kernel: Kernel
+/** Writes the platform's plugin, which asks `amount` for a picture once its process starts. */
+const writePlugin = (amount?: number) =>
+  writeFile(join(dir, 'plugins', 'cloud', 'host.mjs'), plugin(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, amount))
 
 const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people' | 'gateway'> = {}) => {
   kernel = await createKernel({
@@ -166,8 +169,7 @@ beforeEach(async () => {
     contributes: { backends: [{ id: 'cloud', name: '云平台' }] },
   }
   await writeFile(join(dir, 'plugins', 'cloud', 'manifest.json'), JSON.stringify(manifest))
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  await writeFile(join(dir, 'plugins', 'cloud', 'host.mjs'), plugin(url))
+  await writePlugin()
   await start()
 })
 
@@ -179,6 +181,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+const usd = (amount: number) => ({ amount, currency: 'USD' })
 const soon = (check: () => Promise<void>) => vi.waitFor(check, { timeout: 15_000, interval: 20 })
 const open = async (): Promise<OpenRequest[]> => (await kernel.session()).openRequests ?? []
 const card = async (id: string) => readImage((await kernel.session()).document.nodes[id])!
@@ -221,7 +224,16 @@ const shownOf = (checks: StepCheck[]): ShownPlaces =>
 /** Runs the edit steps of card `id` as its page does, which shows their price first; `again` runs the one it has for more results. */
 const runSteps = async (id: string, again?: true) =>
   kernel.runSteps(id, again && 's', { ...(again ? { again } : {}), shown: shownOf(await kernel.checkSteps(id)) })
-const run = (thing: Thing, id: string) => (thing === 'step' ? runSteps(id) : kernel.run([id]))
+/** What the run button of card `id` says: what making each picture still to come costs, or nothing where that is not known. */
+const saidOf = async (id: string): Promise<ShownPrice> => {
+  const run = (await kernel.session()).runs.find((r) => r.node === id)
+  const { recipe } = await card(id)
+  return priceOf(recipe!, leftOf(run, recipe!.count), await kernel.check(id).catch(() => ({})))
+}
+/** Makes card `id` as its page does, which shows its price first. */
+const make = async (id: string, options: Parameters<Kernel['run']>[1] = {}) =>
+  kernel.run([id], { prices: { [id]: await saidOf(id) }, ...options })
+const run = (thing: Thing, id: string) => (thing === 'step' ? runSteps(id) : make(id))
 /** Orders `thing` by model `by` on a card of its own, and answers the card's id once the platform has the order. */
 async function ordered(thing: Thing, by?: string): Promise<string> {
   const id = await add(thing, 1, by)
@@ -283,7 +295,7 @@ async function asked(by?: string): Promise<{ id: string; answer: () => void }> {
   const { promise, resolve } = Promise.withResolvers<void>()
   platform.held = promise
   const id = await add('picture', 1, by)
-  await kernel.run([id])
+  await make(id)
   await soon(async () => expect(platform.orders).toBe(1))
   return { id, answer: resolve }
 }
@@ -522,7 +534,7 @@ describe('a job one person of a server lost at the platform', () => {
     const run = async (page: typeof ann) =>
       thing === 'step'
         ? page.call('runSteps', [id, null, { shown: shownOf((await page.call('checkSteps', [id])) as StepCheck[]) }])
-        : page.call('run', [[id]])
+        : page.call('run', [[id], { prices: { [id]: await saidOf(id) } }])
     await run(ann)
     await soon(async () => expect((await ann.seen()).runs[0]).toMatchObject({ phase: '生成中' }))
     platform.drops = Infinity
@@ -619,7 +631,7 @@ it('a job an older app wrote down without its price counts at what one costs onc
 
 it('a picture that came with the answer to its request and cannot be stored is paid for, and its card says so', async () => {
   const back = await noRoom()
-  await kernel.run([await add('picture', 1, 'Q')])
+  await make(await add('picture', 1, 'Q'))
   const message = expect.stringMatching(/^任务已完成并计费，但结果没有保存：/)
   await soon(async () => expect(await failure()).toMatchObject({ code: 'expired', message }))
   expect({ open: await open(), spent: (await kernel.session()).spent }).toEqual({ open: [], spent: [{ amount: 0.6, currency: 'USD' }] })
@@ -634,7 +646,7 @@ it.each([
   async (_, file, why) => {
     platform.file = file
     const id = await add('picture', 1, 'Q')
-    await kernel.run([id])
+    await make(id)
     const { id: request, unfetched } = await lost(id)
     expect({ unfetched, said: (await failure())?.message, spent: (await kernel.session()).spent }).toEqual({
       unfetched: true,
@@ -813,7 +825,7 @@ it.each<[string, string, Partial<typeof platform>, string, number, number | null
     await kernel.savePreferences({ ...(await kernel.session()).preferences, budget })
     const id = await add('picture', 4)
     Object.assign(platform, { says: 'completed', ...trouble })
-    await kernel.run([id])
+    await make(id)
     if (platform.stuck) {
       await vi.waitUntil(() => platform.orders === 3, { timeout: 15_000 })
       platform.drops = Infinity
@@ -823,7 +835,7 @@ it.each<[string, string, Partial<typeof platform>, string, number, number | null
     }
     await soon(async () => expect((await failure())?.message).toBe(message))
     // Nobody is at a page to say yes to more than the budget has left, which the pictures not made yet are.
-    await kernel.run([id])
+    await make(id)
     await soon(async () => expect((await kernel.session()).runs).toEqual([]))
     const { spent } = await kernel.session()
     expect({ orders: platform.orders, spent }).toEqual({ orders, spent: [{ amount: expect.closeTo(2.4), currency: 'USD' }] })
@@ -916,7 +928,7 @@ it.each<[string, (id: string) => Promise<void>, string, string, number]>([
     'whose request may have arrived',
     async (id) => {
       platform.drops = 1
-      await kernel.run([id])
+      await make(id)
     },
     'cannot be asked about',
     'unknown',
@@ -926,7 +938,7 @@ it.each<[string, (id: string) => Promise<void>, string, string, number]>([
     'whose job went on though called off',
     async (id) => {
       platform.takesCancel = false
-      await kernel.run([id])
+      await make(id)
       await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '生成中' }))
       await kernel.cancel(id)
     },
@@ -963,7 +975,7 @@ it('an agent runs the edit steps of a card whose picture may have been ordered, 
   const { recipe } = await card(await add('picture'))
   await kernel.execute({ command: 'node.setParams', args: { id, params: { name: '黄昏', recipe } } })
   platform.drops = 1
-  await kernel.run([id])
+  await make(id)
   await soon(async () => expect(await open()).toMatchObject([{ status: 'unknown', kind: 'generate' }]))
   await soon(async () => expect(await failure()).toBeDefined())
   const items = /p\d+(?= 「黄昏」)/.exec(JSON.stringify(await tool('find_items', {})))
@@ -986,7 +998,7 @@ describe('a run the person cancels', () => {
 
   it('before its request left leaves nothing, and nothing is ordered', async () => {
     const ids = [await ordered('picture'), await ordered('picture'), await add('picture')]
-    await kernel.run(ids.slice(2))
+    await make(ids[2]!)
     await kernel.cancel(ids[2]!)
     expect({ orders: platform.orders, ...(await left(ids[2]!)) }).toEqual({ orders: 2, results: 0, open: [], spent: [] })
   }, 60_000)
@@ -1003,7 +1015,7 @@ describe('a run the person cancels', () => {
         const answer = Promise.withResolvers<void>()
         const id = await add('picture')
         if (!sent) platform.held = answer.promise
-        await kernel.run([id])
+        await make(id)
         await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: sent ? '生成中' : '提交中' }))
         await soon(async () => expect(platform.orders).toBe(1))
         Object.assign(platform, set)
@@ -1026,7 +1038,7 @@ describe('a run the person cancels', () => {
     const id = await add('picture')
     const answer = Promise.withResolvers<void>()
     platform.held = answer.promise
-    await kernel.run([id])
+    await make(id)
     await soon(async () => expect(platform.orders).toBe(1))
     await kernel.cancel(id)
     server.closeAllConnections()
@@ -1083,11 +1095,11 @@ describe('a run the person cancels', () => {
   it('whose job the platform finished all the same gets its result when the person asks the platform, not shown in place of another', async () => {
     const id = await add('picture')
     platform.says = 'completed'
-    await kernel.run([id])
+    await make(id)
     await arrived('picture', id)
     platform.says = 'running'
     platform.takesCancel = false
-    await kernel.run([id])
+    await make(id)
     await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '生成中' }))
     await kernel.cancel(id)
     await over()
@@ -1117,7 +1129,7 @@ it.each<[string, string, number, number | undefined]>([
     await kernel.cancel(id)
     await soon(async () => expect((await open()).map((r) => [r.status, r.cost?.amount])).toEqual([['stopped', cost]]))
     // Nobody is at a page to say yes to going past it.
-    await expect(kernel.run([await add('picture')])).rejects.toThrow('未生成：需要确认花费')
+    await expect(make(await add('picture'))).rejects.toThrow('未生成：需要确认花费')
     await kernel.dismissRequest((await open())[0]!.id)
     await ordered('picture')
     expect(platform.orders).toBe(2)
@@ -1157,16 +1169,16 @@ it('running a picture again waits for the job it lost, whatever its last run cam
   platform.drops = Infinity
   await lost(id)
   Object.assign(platform, { drops: 0, says: 'completed' })
-  await kernel.run([id])
+  await make(id)
   await arrived('picture', id)
   platform.says = 'running'
-  await kernel.run([id])
+  await make(id)
   await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ phase: '生成中' }))
   platform.drops = Infinity
   await lost(id)
   Object.assign(platform, { drops: 0, says: 'completed' })
   await kernel.cancel(id)
-  await kernel.run([id], { anew: true })
+  await make(id, { anew: true })
   // The platform draws the same picture each time, which the card lists once, so what was paid tells of the third.
   await soon(async () => expect((await kernel.session()).spent).toEqual([{ amount: expect.closeTo(1.2), currency: 'USD' }]))
   expect({ orders: platform.orders, open: (await open()).map((r) => r.status) }).toEqual({ orders: 3, open: ['lost'] })
@@ -1183,7 +1195,8 @@ it('a run weighed at nothing, as it waits for a lost job, orders none when that 
   const principal: Principal = { id: 'owner', name: '我', kind: 'owner', scopes, createdAt: 0, expiresAt: null }
   const page = { principal, client: 'tab' }
   kernel.connect('tab', principal)
-  const pressed = kernel.dispatch('run', [[id, other]], page)
+  const prices = { [id]: await saidOf(id), [other]: await saidOf(other) }
+  const pressed = kernel.dispatch('run', [[id, other], { prices }], page)
   await soon(async () => expect((await kernel.session()).asks).toHaveLength(1))
   await kernel.reconnect(request)
   await arrived('picture', id)
@@ -1274,7 +1287,7 @@ it('keeps what a plugin that speaks no Chinese said of a request that may cost m
 it('says that a request whose answer never came may cost money, and orders it again only as the person asks', async () => {
   const id = await add('picture')
   platform.drops = 1
-  await kernel.run([id])
+  await make(id)
   const message = '不确定「云平台」是否收到了这次请求，可能会计费'
   await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'failed', message, interrupted: true }]))
   expect({ open: (await open()).map((r) => r.status), orders: platform.orders }).toEqual({ open: ['unknown'], orders: 1 })
@@ -1285,7 +1298,7 @@ it('orders nothing while it cannot be written down', async () => {
   const file = await runsFile()
   await rm(file, { force: true })
   await mkdir(join(file, 'in-the-way'), { recursive: true })
-  await kernel.run([id])
+  await make(id)
   await soon(async () => expect((await kernel.session()).runs[0]).toMatchObject({ state: 'failed' }))
   expect((await kernel.session()).runs[0]).toMatchObject({ message: '任务记录无法保存，请求没有发出：检查磁盘空间后重试' })
   expect(platform.orders).toBe(0)
@@ -1354,7 +1367,7 @@ it.each([
 const presses: Record<string, (id: string, shown: ShownPlaces | undefined) => Promise<unknown>> = {
   'the steps alone': (id, shown) => kernel.runSteps(id, null, shown && { shown }),
   'the steps up to one': (id, shown) => kernel.runSteps(id, 's', shown && { shown }),
-  'the picture with its steps': (id, shown) => kernel.run([id], shown && { shown: { [id]: shown } }),
+  'the picture with its steps': (id, shown) => make(id, shown && { shown: { [id]: shown } }),
 }
 it.each(Object.keys(presses).flatMap((press) => ['chosen for the step', 'the app takes for it'].map((model) => [press, model])))(
   'a press that runs %s, on a model %s, pays for a step only where its price was shown',
@@ -1517,7 +1530,61 @@ it('a run that makes the picture larger pays for its edit step at once where the
   }
   expect(await kernel.execute({ command: 'node.setParams', args: { id, params } })).toMatchObject({ ok: true })
   const checks = await kernel.checkSteps(id, { anew: true })
-  await kernel.run([id], { shown: { [id]: shownOf(checks) } })
+  await make(id, { shown: { [id]: shownOf(checks) } })
   await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
   expect({ asked: checks[0]?.costs, orders: platform.orders }).toEqual({ asked: [{ amount: 0.16, currency: 'USD' }], orders: 2 })
+}, 60_000)
+
+/** What the press on a picture said it costs, for one of model P at US$0.6 each, and what is changed before or after it. */
+it.each<[string, { said?: ShownPrice; count?: number; budget?: number; stops: [string, number] }]>([
+  ['whose 数量 was raised', { said: { cost: usd(0.6) }, count: 4, stops: ['重试约 US$2.40。运行前显示的是 US$0.60', 2.4] }],
+  ['whose price was not shown', { stops: ['重试约 US$0.60。运行前未显示价格', 0.6] }],
+  [
+    'that would be past the budget besides',
+    { said: { cost: usd(0.6) }, count: 4, budget: 1, stops: ['重试约 US$2.40。运行前显示的是 US$0.60', 2.4] },
+  ],
+])(
+  'a press on a picture %s orders nothing until it is pressed at the price it names',
+  async (_, { said, count = 1, budget, stops }) => {
+    platform.says = 'completed'
+    const id = await add('picture', count)
+    const { preferences } = await kernel.session()
+    if (budget) await kernel.savePreferences({ ...preferences, budget: usd(budget) })
+    await kernel.run([id], said && { prices: { [id]: said } })
+    await soon(async () => {
+      const [failed] = (await kernel.session()).runs
+      expect(failed).toMatchObject({ state: 'failed', kind: 'generate', message: stops[0], retry: { cost: usd(stops[1]) } })
+    })
+    expect(platform.orders).toBe(0)
+    await kernel.savePreferences({ ...preferences, budget: null })
+    await kernel.run([id], { prices: { [id]: { cost: usd(stops[1]) } } })
+    await soon(async () => expect((await kernel.session()).runs).toEqual([]))
+    expect(platform.orders).toBe(count)
+  },
+  60_000,
+)
+
+it('a picture pressed as its platform’s plugin stops waits for it, and orders nothing at the price it comes back with', async () => {
+  const [first, id] = [await add('picture'), await add('picture')]
+  await make(first)
+  await soon(async () => expect(platform.orders).toBe(1))
+  const said = await saidOf(id)
+  await writePlugin(5)
+  platform.crashes = 1
+  await soon(async () => expect((await kernel.session()).backend.models).toEqual([]))
+  await kernel.run([id], { prices: { [id]: said } })
+  await soon(async () => {
+    const run = (await kernel.session()).runs.find((r) => r.node === id)
+    expect(run).toMatchObject({ state: 'failed', message: '重试约 US$5.00。运行前显示的是 US$0.60', retry: { cost: usd(5) } })
+  })
+  expect(platform.orders).toBe(1)
+}, 60_000)
+
+it('the pictures of a grid, agreed to as one, start without a price of their own', async () => {
+  platform.says = 'completed'
+  const id = await add('picture')
+  const { recipe } = await card(id)
+  const { grant } = await kernel.run([], { planned: [{ on: id, recipe: recipe! }] })
+  await kernel.run([id], { grant: grant! })
+  await soon(async () => expect((await card(id)).results).toHaveLength(1))
 }, 60_000)

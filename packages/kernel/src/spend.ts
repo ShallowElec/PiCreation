@@ -17,7 +17,7 @@ import type { RunKind, RunState } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
 import { money, pastBudget, readImage, sumCosts, type Recipe } from './shared/image'
-import { givesWay, type ShownPlaces } from './shared/places'
+import { givesWay, type ShownPlaces, type ShownPrice } from './shared/places'
 import { KernelError } from './shared/rpc'
 import type { StepsRun } from './shared/steps'
 
@@ -70,6 +70,12 @@ export interface SpendRequest extends Spender, StepsRun {
    * of a run the person starts was not shown, so their steps go nowhere there that costs.
    */
   shown?: Record<string, ShownPlaces>
+  /**
+   * For a generation: what that page said making each of `nodes` costs, without its edit steps, by node. A run the person
+   * starts stops before each picture whose price was not shown, or is another by the time it is sent; those with a `grant`
+   * go by that.
+   */
+  prices?: Record<string, ShownPrice>
 }
 
 /**
@@ -126,9 +132,17 @@ export interface Spending {
   /**
    * What a run of `node` for `account` would cost, with `recipe` in place of its own when given, or of its edit steps
    * that `how` asks for; without `how`, what its run of them under way has still to make. The steps go where the person
-   * was `shown` they go.
+   * was `shown` they go; a picture that would stop as it costs more than the `price` they were shown costs nothing.
    */
-  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, how?: StepsRun, shown?: ShownPlaces): Promise<Cost[]>
+  estimate(
+    node: string,
+    kind: RunKind,
+    account: string | undefined,
+    recipe?: Recipe,
+    how?: StepsRun,
+    shown?: ShownPlaces,
+    price?: ShownPrice | null,
+  ): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
   /**
@@ -141,14 +155,20 @@ export interface Spending {
    * each at, by node, which its steps' engine calls use up of what its pictures did not, and `jobs` the jobs it weighed
    * (`job`), which are sent as they were. Those of `waiting` it weighed at nothing, as they wait for a job that was lost:
    * with that gone, nothing is ordered in its place. `anew` orders pictures whatever was lost. `shown`
-   * is where the person was told the steps go, by node.
+   * is where the person was told the steps go, by node, and `prices` what they were told each picture costs, for those
+   * held to that.
    */
   generate(
     nodes: string[],
     origin: RunOrigin,
     weighed: Map<string, Cost[]>,
     jobs: Map<string, Job | string>,
-    how: { waiting: ReadonlySet<string>; anew?: boolean; shown?: Record<string, ShownPlaces> },
+    how: {
+      waiting: ReadonlySet<string>
+      anew?: boolean
+      shown?: Record<string, ShownPlaces>
+      prices?: Record<string, ShownPrice | null>
+    },
   ): void
   /**
    * Runs `node`'s edit steps that `how` asks for, for `origin`; `weighed` is what the gate weighed them at, which their
@@ -317,14 +337,19 @@ export class SpendGate {
       else if (request.kind === 'steps')
         for (const [node, cost] of each) session.runSteps(node, origin, cost, request, shownOf(request, node))
       else {
-        const shown = [...each.keys()].flatMap((node) => {
-          const places = shownOf(request, node)
-          return places ? [[node, places] as const] : []
-        })
-        session.generate([...each.keys()], origin, each, jobs, {
+        const nodes = [...each.keys()]
+        const told = <T>(of: (request: SpendRequest, node: string) => T | undefined): Record<string, T> =>
+          Object.fromEntries(
+            nodes.flatMap((node) => {
+              const said = of(request, node)
+              return said === undefined ? [] : [[node, said]]
+            }),
+          )
+        session.generate(nodes, origin, each, jobs, {
           waiting,
           ...(request.anew ? { anew: true } : {}),
-          shown: Object.fromEntries(shown),
+          shown: told(shownOf),
+          prices: told(priceOf),
         })
       }
     })
@@ -380,7 +405,9 @@ export class SpendGate {
     const [own, more] = await Promise.all([
       Promise.all(
         fresh.map(async (node) =>
-          waiting.has(node) ? [] : session.estimate(node, kind, request.account, undefined, request, shownOf(request, node)),
+          waiting.has(node)
+            ? []
+            : session.estimate(node, kind, request.account, undefined, request, shownOf(request, node), priceOf(request, node)),
         ),
       ),
       Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),
@@ -403,8 +430,9 @@ export class SpendGate {
     const waits = waitsOf(session, request)
     const approved = (adds: Cost[], priced: Priced): Verdict => {
       start(adds, priced)
-      const { more } = priced
-      return more.length ? { ok: true, grant: this.#grant(request.actor, whose(request), more) } : { ok: true }
+      // Also of a set that was not weighed or is free: its pictures, once added, go by what the person agreed to here.
+      const planned = request.kind !== 'spend' && !!request.planned?.length
+      return planned ? { ok: true, grant: this.#grant(request.actor, whose(request), priced.more) } : { ok: true }
     }
     const weighed = await this.#inTurn(async () => {
       const w = await this.#weigh(session, request, allowance, waits)
@@ -580,6 +608,10 @@ const whose = (request: Spender): string => request.account ?? OWNER
 /** Where `request` said the steps of `node` go; nowhere for one of the person's that did not say, as they saw no place or price. */
 const shownOf = (request: SpendRequest, node: string): ShownPlaces | undefined =>
   request.shown?.[node] ?? (isPerson(request.actor) ? {} : undefined)
+
+/** What `request` said making `node` costs, to hold it to; null for one of the person's that said nothing. A grant tells what was agreed itself. */
+const priceOf = (request: SpendRequest, node: string): ShownPrice | null | undefined =>
+  request.prices?.[node] ?? (isPerson(request.actor) && request.grant === undefined ? null : undefined)
 
 /** The runs queued or running, each as the kind it is now, but for those that give way to `request` once it starts. */
 const goingStates = (session: Spending, request: SpendRequest | OutsideSpend) =>

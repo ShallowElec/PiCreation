@@ -873,14 +873,14 @@ function likelyCalls({ contribution, call }: Prepared): PlannedCall[] {
 const callCost = (c: PlannedCall, checked: Pick<CheckResult, 'cost'>): Cost[] =>
   checked.cost ? [{ ...checked.cost, amount: checked.cost.amount * (c.count ?? 1) }] : []
 
-/** How far past the price shown a step may come: a file is often made a little larger or longer than the step before it planned. */
+/** How far past the price shown a run may come: a file is often made a little larger or longer than the step before it planned. */
 const LEEWAY = 1.02
 
 /**
- * What changed where a step comes to `now`, more than the `told` its run was started at; undefined where it does not.
+ * What changed where a run comes to `now`, more than the `told` its run was started at; undefined where it does not.
  * `said` is what the person reads that it costs now.
  */
-function pastShown(now: Cost[], told: Cost[], said: Cost[]): CallCheck['dearer'] {
+export function pastShown(now: Cost[], told: Cost[], said: Cost[]): CallCheck['dearer'] {
   const agreed = told.map((c) => ({ ...c, amount: c.amount * LEEWAY }))
   // Sums of the same prices may differ in their last digits.
   if (!unpaid(now, agreed).some((c) => c.amount > 1e-9)) return undefined

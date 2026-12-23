@@ -1,4 +1,4 @@
-import type { CheckResult, Cost } from '@picreation/plugin-api'
+import type { Cost } from '@picreation/plugin-api'
 import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   fitChange,
@@ -10,7 +10,9 @@ import {
   runRecipe,
   stepChain,
   sumCosts,
+  type Recipe,
 } from '@picreation/kernel/shared/image'
+import { priceOf, type JobCheck, type ShownPlaces } from '@picreation/kernel/shared/places'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
@@ -21,11 +23,14 @@ import { useEditSteps } from '../../registry'
 import { lostJob, useStore, type Store } from '../../store'
 import { stateTip } from '../../ui/labels'
 import { useStepChecks } from '../EditLayer'
+import { offered, type SaidCost } from '../prices'
+import type { RunCost } from '../RecipeBar'
 import {
   blockerWords,
   checkStepsOnce,
   countSteps,
   noteStepChecks,
+  placesOf,
   runStepOf,
   stepChecksKey,
   stepName,
@@ -37,7 +42,7 @@ import {
 export interface ModelCheck {
   pick: act.ModelPick
   model: string
-  result: CheckResult
+  result: JobCheck
   /** The call failed before the backend could give a verdict; the result's reason says why where that is in words. */
   unavailable?: true
 }
@@ -68,6 +73,8 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const own = readImage(doc.nodes[id])?.recipe
+  // A run that stopped as it costs something other than was said: asked again, the button says what it costs now.
+  const stopped = useStore(store, (s) => offered(s.runs.get(id)))
   // As it runs, with the words of its shot or of a text: a check of another model is sent the whole recipe.
   const recipe = own && runRecipe(doc, id, own)
   const key = recipe
@@ -77,6 +84,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         others,
         inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
+        stopped,
       ])
     : ''
   const [result, setResult] = useState<{ key: string; checks: ModelCheck[] } | null>(null)
@@ -109,13 +117,23 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
 }
 
 /**
+ * What a button that makes picture of `recipe`, `count` of them, says it costs, where the backend checked it as `one` and
+ * its edit steps go to `steps`; `costs` is all the button names. A picture whose price is not known is told so only by a
+ * button that names no price at all (价格未知).
+ */
+export const saidCost = (recipe: Recipe, count: number, one: JobCheck, steps: ShownPlaces, costs: Cost[]): SaidCost => ({
+  ...((one.cost || one.rate || !costs.length) && { price: priceOf(recipe, count, one) }),
+  steps,
+})
+
+/**
  * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the
  * backends' checks summed, a picture's time and cost times how many it is still to make (`leftOf`), with what its edit
  * steps that the run comes to after take and cost (`stepsCost`). Null until they have answered, and when none is to be
  * made; a picture without a recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it
  * from running, and nor does one whose run only waits for a job that was lost (`lostJob`).
  */
-export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[] } | null {
+export function useEstimate(store: Store, ids: readonly string[]): RunCost | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const kinds = useEditSteps(store)
@@ -126,8 +144,10 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
   })
   const stepsKeys = useStore(store, (s) => JSON.stringify(recipes.map(({ id }) => stepsCostKey(s, id))))
   const left = useStore(store, (s) => recipes.map(({ id, recipe }) => leftOf(s.runs.get(id), recipe.count)).join())
+  const stopped = useStore(store, (s) => recipes.map(({ id }) => offered(s.runs.get(id))).join('\n'))
   const key = JSON.stringify([
     left,
+    stopped,
     recipes.map(({ id, recipe }) => [
       id,
       recipe,
@@ -136,7 +156,7 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
     ]),
     stepsKeys,
   ])
-  const [result, setResult] = useState<{ seconds?: number; costs: Cost[] } | null>(null)
+  const [result, setResult] = useState<RunCost | null>(null)
   useEffect(() => {
     if (!recipes.length) return
     let live = true
@@ -147,14 +167,19 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
         return at === null ? Promise.resolve(NO_STEPS) : stepsCost(store, id, at, kinds).catch(() => NO_STEPS)
       })
       void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
-        const fine = settled.flatMap((s, i) =>
-          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS }] : [],
-        )
+        const fine = recipes.flatMap(({ id, recipe }, i) => {
+          const check = settled[i]
+          if (check?.status !== 'fulfilled' || !check.value.ok) return []
+          return [{ ...check.value, id, recipe, one: check.value, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS }]
+        })
         const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
         const costs = sumCosts(
           fine.flatMap(({ cost, count, steps }) => [...(cost ? [{ ...cost, amount: cost.amount * count }] : []), ...steps.costs]),
         )
-        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs })
+        const said = Object.fromEntries(
+          fine.map(({ id, recipe, count, one, steps }) => [id, saidCost(recipe, count, one, steps.places, costs)]),
+        )
+        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, said })
       })
     }, CHECK_AFTER_MS)
     return () => {
@@ -188,33 +213,33 @@ export function useQueuedStepChecks(store: Store): void {
   }, [store, asked])
 }
 
-/** What a picture's run button runs of its edit steps after making it: what they take and cost, and where they stop. */
-export interface StepsEstimate {
-  costs: Cost[]
+/** What a picture's run button runs of its edit steps after making it: what they take and cost, where they go and where they stop. */
+export interface StepsEstimate extends StepsCount {
   seconds?: number
   /** The first step that cannot run, by its name, and why, as its card says it: the run stops there. */
   stop?: { name: string; tip: string }
 }
 
-const NO_STEPS: StepsEstimate = { costs: [] }
+const NO_STEPS: StepsEstimate = { costs: [], places: {} }
 
 /**
  * What picture `id`'s edit steps that are on would take and cost when its run button makes it again, which runs them
  * after it (`Session.generate`): what `checkSteps` says, up to the first that cannot run, as the kernel runs and weighs
  * them, and that step, where the run stops. They are checked from the picture the run makes; none while no step is on.
- * A check that fails adds nothing, as in the kernel's estimate: the run reports what goes wrong.
+ * A check that fails adds nothing, as in the kernel's estimate: the run reports what goes wrong. Null until they are
+ * checked as they are now.
  */
-export function useStepsCost(store: Store, id: string): StepsEstimate {
+export function useStepsCost(store: Store, id: string): StepsEstimate | null {
   const kinds = useEditSteps(store)
   const key = useStore(store, (s) => stepsCostKey(s, id))
-  const [estimate, setEstimate] = useState<StepsEstimate>(NO_STEPS)
+  const [result, setResult] = useState<{ key: string; estimate: StepsEstimate } | null>(null)
   useEffect(() => {
     if (key === null) return
     let live = true
     const timer = setTimeout(() => {
       void stepsCost(store, id, key, kinds).then(
-        (cost) => live && setEstimate(cost),
-        () => live && setEstimate(NO_STEPS),
+        (estimate) => live && setResult({ key, estimate }),
+        () => live && setResult({ key, estimate: NO_STEPS }),
       )
     }, CHECK_AFTER_MS)
     return () => {
@@ -222,7 +247,8 @@ export function useStepsCost(store: Store, id: string): StepsEstimate {
       clearTimeout(timer)
     }
   }, [store, id, key, kinds])
-  return key === null ? NO_STEPS : estimate
+  if (key === null) return NO_STEPS
+  return result?.key === key ? result.estimate : null
 }
 
 /**
@@ -254,8 +280,7 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   const run = checks.filter((c) => on.some((step) => step.id === c.id))
   const until = run.findIndex((c) => c.blocker !== undefined)
   const ran = until < 0 ? run : run.slice(0, until)
-  // What the run button says is what a press of it agrees to (`shownRun`): not to steps it leaves out, as the picture
-  // comes out the same or one before them cannot run, which run after all where that is no longer so.
+  // For the menu's 重新生成, which counts its steps from this (`cardActions`).
   noteStepChecks(entries, id, steps, ran, true)
   const timed = ran.flatMap((c) => c.seconds ?? [])
   const blocked = run[until]
@@ -263,6 +288,9 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
   return {
     costs: sumCosts(ran.flatMap((c) => c.costs)),
+    // Not the steps it leaves out, as the picture comes out the same or one before them cannot run: where that is no
+    // longer so and they run after all, the person was not told of them.
+    places: placesOf(ran),
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
     ...(words ? { stop: { name: stepName(kinds, kind), tip: words.tip } } : {}),
   }
@@ -270,12 +298,18 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
 
 /**
  * What running again what failed as `run` costs together, by currency, as the button that does it names (`againWords`):
- * the edit steps it goes through (`Failure.costs`), or, where making the picture failed, the picture and the steps after.
+ * the edit steps it goes through (`Failure.costs`), or, where making the picture failed, the picture and the steps after,
+ * with what of that its press sends (`said`), which is nothing where it names no price.
  */
-export function useAgainCosts(store: Store, run: RunState | undefined, failure: Failure | undefined): Cost[] | undefined {
+export function useAgainCosts(
+  store: Store,
+  run: RunState | undefined,
+  failure: Failure | undefined,
+): Pick<RunCost, 'costs' | 'said'> | undefined {
   const making = run?.kind === 'generate'
   const estimate = useEstimate(store, making ? [run.node] : [])
-  return making ? estimate?.costs : failure?.costs
+  if (!making) return failure && { costs: failure.costs, said: {} }
+  return estimate?.costs.length ? estimate : undefined
 }
 
 /**

@@ -68,6 +68,8 @@ test('makes a short video from a picture connected as its first frame, plays and
     await expect(clip.locator('.card2d-input-thumb')).toHaveAttribute('alt', '海边的灯塔')
     // Out of date: the card says it was changed, and the run key makes it again.
     await expect(clip.locator('.card2d-tag.warn')).toHaveText('已改动')
+    // Checked anew with its first frame; a run asked for before its price shows stops to name it.
+    await expect(inspector.locator('.run-estimate')).toHaveText(/¥1\.00/)
     await window.keyboard.press('Control+Enter')
     await expect(inspector.getByRole('button', { name: /^第 \d 段/ })).toHaveCount(2)
     await expect(clip.locator('.card2d-tag', { hasText: '¥' })).toHaveText('¥1.00')

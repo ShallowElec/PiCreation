@@ -1,13 +1,16 @@
 import type { BackendInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, PROMPT, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { pictureFootprint } from '@picreation/kernel/shared/layout'
-import type { NamedPlace, Offer } from '@picreation/kernel/shared/places'
+import type { NamedPlace, Offer, ShownPrice } from '@picreation/kernel/shared/places'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { TEXT } from '@picreation/kernel/shared/text'
+import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
+import { useDrawn, type SaidCosts } from '../canvas/prices'
 import { noteStepChecks, offerOf, stepChecksKey } from '../canvas/stepState'
+import { mount } from '../fakeDom'
 import { noteSending, Store } from '../store'
 import { toast } from '../toast'
 import {
@@ -15,6 +18,7 @@ import {
   createSweep,
   createVariant,
   pictureEdit,
+  retryPicture,
   retrySteps,
   run,
   runAnew,
@@ -27,8 +31,9 @@ vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast:
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
@@ -85,21 +90,6 @@ it('compared with several models, each picture’s recipe refers only to its own
   ])
 })
 
-it('a run of several pictures carries where the button said the edit steps of each go, of those it has counted', async () => {
-  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
-  const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
-  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [step], outputs: {} }
-  const nodes = Object.fromEntries(['p', 'q'].map((id) => [id, { id, type: IMAGE, position: { x: 0, y: 0 }, params }]))
-  const session = { document: { nodes, edges: {} }, rev: 1, runs: [], backend, contributions: { entries: [] }, plugins: { plugins: [] } }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
-  const sent = vi.spyOn(api, 'run').mockResolvedValue({})
-  const shown = { 'instruct-edit': null }
-  const key = stepChecksKey(readImage(store.state.doc.nodes['p'])!, store.state)
-  noteStepChecks(store.state.contributions.entries, 'p', key, [{ id: 's', costs: [], shown }], true)
-  await run(store, ['p', 'q'])
-  expect(sent.mock.lastCall).toEqual([['p', 'q'], { shown: { p: { s: { places: shown, cost: [] } } } }])
-})
-
 const instruct: Step = { id: 'a', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 const fal: NamedPlace = {
@@ -147,42 +137,87 @@ function instructed(made = false) {
 
 /** What a run carries of step `a` at fal for `count` pictures. */
 const carried = (count: number) => ({ a: { places: { 'instruct-edit': fal }, cost: [usd(0.04 * count)] } })
-/** Each button that makes the picture, by what it calls. */
-const makes: [string, (store: Store) => Promise<unknown>][] = [
-  ['生成', (store) => run(store, ['p'])],
-  ['重新生成', (store) => runAnew(store, 'p')],
-  ['生成 with models to compare', (store) => runWithModels(store, 'p', [])],
+/** What a button says that picture `p` costs, and its step `a` on as many pictures as `steps`. */
+const saying = (price: ShownPrice | undefined, steps = 0): SaidCosts => ({ p: { price, steps: steps ? carried(steps) : {} } })
+/** A control of the page that says `said`, which draws something else, or nothing, once called with that. */
+function drawing(store: Store, said: SaidCosts | null) {
+  const Button = ({ said }: { said: SaidCosts | null }) => (useDrawn(store, said), null)
+  const page = mount(createElement(Button, { said }))
+  return (now: SaidCosts | null) => page.show(createElement(Button, { said: now }))
+}
+
+/** Each button that makes the picture, by what it calls, and whether it runs the picture's own edit steps after. */
+const presses: [string, (store: Store) => Promise<unknown>, boolean][] = [
+  ['生成', (store) => run(store, ['p']), true],
+  ['生成 with models to compare', (store) => runWithModels(store, 'p', []), true],
+  ['变体', (store) => createVariant(store, 'p'), false],
 ]
-/**
- * What the page knew of the step by the press, for how many pictures: what it `checked` of it on the picture there is,
- * what the button `says`, which is of the picture to come, and what comes in `meanwhile`, as the press waits for a
- * change of the person's to be saved. What it costs by then is not asked again: the kernel holds the run to what it is
- * told was shown.
- */
-const moments: [string, { checked?: number; says?: number; meanwhile?: number }, number | null][] = [
-  ['no price of a step its button has not counted yet, though it was checked', { checked: 1 }, null],
-  ['the price its button says, with the picture to come larger', { checked: 1, says: 4 }, 4],
-  ['the price its button said at the press, though a higher one comes in as it waits', { says: 1, meanwhile: 4 }, 1],
-  ['no price where one comes in only as it waits', { meanwhile: 1 }, null],
-]
-it.each(makes.flatMap(([button, press]) => moments.map(([what, known, carries]) => ({ button, what, known, carries, press }))))(
-  '$button carries $what',
-  async ({ known: { checked, says, meanwhile }, carries, press }) => {
-    const { store, key, sent } = instructed()
-    const { entries } = store.state.contributions
-    if (checked) noteStepChecks(entries, 'p', key, [atFal(checked)])
-    if (says) noteStepChecks(entries, 'p', key, [atFal(says)], true)
-    // The pictures of other models, made beside it once it runs, are not added.
-    vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'declined', rev: 0 } as never)
+it.each(presses)(
+  '%s carries what the picture’s run button says as it is pressed, not what it says by the time a change is saved',
+  async (_, press, steps) => {
+    const { store, sent } = instructed()
+    vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'v', ids: ['v'] }, rev: 1 })
+    const redraw = drawing(store, saying({ cost: usd(0.3) }, 1))
     const saving = Promise.withResolvers<void>()
-    if (meanwhile) void noteSending(saving.promise)
+    void noteSending(saving.promise)
     const pressed = press(store)
-    if (meanwhile) noteStepChecks(entries, 'p', key, [atFal(meanwhile)], true)
+    redraw(saying({ cost: usd(0.9) }, 4))
     saving.resolve()
     await pressed
-    expect(sent.mock.calls.map(([, options]) => options?.shown?.['p'])).toEqual([carries === null ? undefined : carried(carries)])
+    const { shown, prices } = sent.mock.calls[0]?.[1] ?? {}
+    expect([Object.values(prices ?? {}), Object.values(shown ?? {})]).toEqual([[{ cost: usd(0.3) }], steps ? [carried(1)] : []])
   },
 )
+
+it.each(presses)(
+  '%s carries no price while the run button says none, though the steps were checked and it said one before',
+  async (_, press) => {
+    const { store, key, sent } = instructed()
+    noteStepChecks(store.state.contributions.entries, 'p', key, [atFal(1)], true)
+    vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'v', ids: ['v'] }, rev: 1 })
+    drawing(store, saying({ cost: usd(0.3) }, 1))(null)
+    await press(store)
+    const { shown, prices } = sent.mock.calls[0]?.[1] ?? {}
+    expect([prices, shown]).toEqual([undefined, undefined])
+  },
+)
+
+it('a run of several pictures carries what the button says of each, of those it names a price of', async () => {
+  const { store, sent } = instructed()
+  const { doc } = store.state
+  store.set({ doc: { ...doc, nodes: { ...doc.nodes, q: { ...doc.nodes['p']!, id: 'q' } } } })
+  drawing(store, saying({ cost: usd(0.3) }, 1))
+  await run(store, ['p', 'q'])
+  expect(sent.mock.lastCall).toEqual([['p', 'q'], { shown: { p: carried(1) }, prices: { p: { cost: usd(0.3) } } }])
+})
+
+it('a run carries what the control says that drew its price last, where two of the page say one', async () => {
+  const { store, sent } = instructed()
+  const inspector = drawing(store, saying({ cost: usd(0.3) }))
+  drawing(store, saying({ cost: usd(0.3) }))
+  inspector(saying({ cost: usd(0.2) }))
+  await run(store, ['p'])
+  expect(sent.mock.lastCall?.[1]?.prices).toEqual({ p: { cost: usd(0.2) } })
+})
+
+/** The failure of a run of picture `p` that stopped on its price, with `retry` what its 重试 names. */
+const stoppedAt = (retry: ShownPrice) => ({ ...stopped, kind: 'generate' as const, retry: { ...retry, places: {} } })
+const hourly = { rate: usd(2), card: { output: 'image' as const, model: 'a', tier: 'high', width: 64, height: 64, duration: 5, count: 1 } }
+it.each<[string, (store: Store) => Promise<unknown>, ShownPrice | undefined, boolean]>([
+  ['重试 of a run that stopped on its price', (s) => retryPicture(s, stoppedAt({ cost: usd(0.9) })), { cost: usd(0.9) }, false],
+  ['重试 of one charged by the time', (s) => retryPicture(s, stoppedAt({ cost: usd(0.9), hourly })), { cost: usd(0.9), hourly }, false],
+  ['重试 · 价格未知', (s) => retryPicture(s, stoppedAt({})), {}, false],
+  ['重试 of any other failure', (s) => retryPicture(s, { ...stopped, kind: 'generate' }), { cost: usd(0.3) }, true],
+  ['重试 of the queue', (s) => retryPicture(s, { ...stopped, kind: 'generate' }, saying({ cost: usd(0.2) }, 1)), { cost: usd(0.2) }, true],
+  ['重新生成 of ⋯ or the queue', (s) => runAnew(s, 'p', saying({ cost: usd(0.2) }, 1)['p']), { cost: usd(0.2) }, true],
+  ['重新生成 that names no price', (s) => runAnew(s, 'p', undefined), undefined, false],
+])('%s carries the price it names itself, and its edit steps only where that is of them too', async (_, press, price, steps) => {
+  const { store, sent } = instructed()
+  drawing(store, saying({ cost: usd(0.3) }, 1))
+  await press(store)
+  const { shown, prices } = sent.mock.lastCall?.[1] ?? {}
+  expect([prices?.['p'], shown?.['p']]).toEqual([price, steps ? carried(1) : undefined])
+})
 
 it('a 重试 that names the price of the step it stopped on carries that alone, not what was counted of those before it', async () => {
   const { store, steps } = instructed()

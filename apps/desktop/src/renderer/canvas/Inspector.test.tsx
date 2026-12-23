@@ -863,6 +863,33 @@ it.each<[string, string[], string, string | null, string[]]>([
   })
 })
 
+it('全部重新生成 of several pictures carries the price it says, though dearer ones of some steps are in and it waits for the rest', async () => {
+  vi.useFakeTimers()
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+  const checkSteps = vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [usd(0.04)], shown: {} }])
+  const steps = [{ id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }]
+  const stepped = (id: string) => ({ ...picture(id), params: { ...picture(id).params, steps } })
+  const store = storeWith([stepped('a'), stepped('b')], [], offered)
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const later = () => page.settle(() => vi.advanceTimersByTime(400))
+  await later()
+  check.mockReturnValue(new Promise(() => undefined))
+  checkSteps.mockResolvedValue([{ id: 's', costs: [usd(0.4)], shown: {} }])
+  const models = offered.models.map((m) => ({ ...m, prices: [{ ...usd(0.4), tier: '', per: 'run' as const }] }))
+  await page.settle(() => store.set({ backend: { ...offered, models } }))
+  await later()
+  vi.useRealTimers()
+  const said = page.text().includes('US$0.16')
+  store.set({ rev: 1 })
+  await page.click('全部重新生成')
+  await page.settle()
+  const each = <T,>(value: T) => ({ a: value, b: value })
+  const carried = { shown: each({ s: { places: {}, cost: [usd(0.04)] } }), prices: each({ cost: usd(0.04) }) }
+  expect({ said, run: run.mock.calls }).toEqual({ said: true, run: [[['a', 'b'], carried]] })
+})
+
 it.each<[string, Inspected]>([
   ['a grid’s frame', { kind: 'frame', id: 'f', name: '网格', members: ['a', 'b', 'c'] }],
   ['several pictures selected', { kind: 'pictures', ids: ['a', 'b', 'c'], label: '已选 3 张' }],

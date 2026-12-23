@@ -90,7 +90,8 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labe
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
-import { useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
+import { saidCost, useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
+import { useDrawn } from './prices'
 import type { NodeActions } from './ImageNode'
 import {
   engineAt,
@@ -124,6 +125,7 @@ import {
   waitLabel,
   waitTip,
   type Estimated,
+  type RunCost,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
 import { joinName, portName, templateJoin } from './wires'
@@ -1633,20 +1635,27 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
   const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
   // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
-  // costs both.
-  const estimated = making && {
-    ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
-    costs: sumCosts([...making.costs, ...steps.costs]),
+  // costs both, and says neither until both are known.
+  const own = check?.[0]?.result
+  let estimated: RunCost | null = null
+  if (making && own && steps) {
+    const costs = sumCosts([...making.costs, ...steps.costs])
+    estimated = {
+      ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
+      costs,
+      said: { [id]: saidCost(recipe, left, own, steps.places, costs) },
+    }
   }
   const models = [recipe.model, ...others.map((o) => o.model)]
   const rate = useServerRate(store, models)
   const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, models) && !rate
   // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
   const lost = useStore(store, (s) => lostJob(s, id))
+  useDrawn(store, lost ? null : estimated?.said)
   if (lost) {
     return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
   }
-  return { lost, blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost, stop: steps?.stop }
 }
 
 /**
@@ -1880,6 +1889,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
   // `runnableOf` reads the store as it is; the reads above draw the button again as what it reads changes.
   const { runnable, blocked } = runnableOf(store, ids)
   const estimated = useEstimate(store, runnable)
+  useDrawn(store, estimated?.said)
   const needing = useNeeding(store, ids, true)
   const key = useKeyOf(store)
   const { lacking, fills } = useLacking(
@@ -2397,7 +2407,9 @@ export function Failed({
   const failure = useFailure(store, id, run)
   const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
   const again = useStore(store, (s) => ordersAgain(s, run))
-  const costs = useAgainCosts(store, retry && run, failure)
+  const cost = useAgainCosts(store, retry && run, failure)
+  // One that names the price its run stopped on sends that (`act.retryPicture`).
+  useDrawn(store, run.retry ? null : cost?.said)
   // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
@@ -2419,7 +2431,7 @@ export function Failed({
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={() => retry(failure?.places)}>
-          {againWords(run, costs)}
+          {againWords(run, cost?.costs)}
         </button>
       )}
       {!shown && !run.detail && (

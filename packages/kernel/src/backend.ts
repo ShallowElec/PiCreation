@@ -66,7 +66,15 @@ import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields
 import { NEED_KIND, readiness } from './shared/readiness'
 import { worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
-import { dearerWords, type EngineWait, type NamedPlace, type NamedPlaces, type Offer, type StepPlaces } from './shared/places'
+import {
+  dearerWords,
+  type EngineWait,
+  type JobCheck,
+  type NamedPlace,
+  type NamedPlaces,
+  type Offer,
+  type StepPlaces,
+} from './shared/places'
 import { notApproved, pageElsewhere, unfitWhy } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import { plainPicture } from './codec'
@@ -179,6 +187,11 @@ export interface GenerateHooks {
    * request it was `sent` as, which is collected where it went.
    */
   from?: { index: number; state?: JobState; sent?: Pick<PaidRequest, 'request'> & { to: Platform } }
+  /**
+   * Request `index`, which costs money, is about to be sent for the first time: throws where whoever started the run did
+   * not agree to what `check` says that one of a recipe costs there now.
+   */
+  agreed?(index: number, check: (recipe: Recipe) => Promise<JobCheck>): Promise<void>
   /** Request `index` was handed to a machine or an engine that keeps its jobs; `state` finds it again. */
   submitted(index: number, state: JobState): void
   /** Follows request `index`, which may cost money at platform `to`; `request` is absent for the one `from` names. */
@@ -1602,14 +1615,25 @@ export class Backends {
     return engineLimits(catalog?.models.find((m) => m.id === now)?.limits)
   }
 
-  async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
+  async check(job: Job, assetPath: (asset: string) => string | null): Promise<JobCheck> {
     const asked = { ...job, recipe: this.currentRecipe(job.recipe) }
     const unfit = this.#unfit(asked.recipe, asked.account)
     if (unfit) return { ok: false, reason: unfit }
-    const { backend, catalog, calls, credentials } = this.#ready(asked.recipe, asked.account)
+    return this.#checkAt(this.#ready(asked.recipe, asked.account), asked, assetPath)
+  }
+
+  /** What backend `backend` says of `asked`, its recipe named as now. */
+  async #checkAt(
+    { backend, catalog, calls, credentials }: Ready,
+    asked: Job,
+    assetPath: (asset: string) => string | null,
+  ): Promise<JobCheck> {
     const issue = this.#inputIssue(catalog, asked)
     if (issue) return { ok: false, reason: issue }
-    return calls.check(backend, requestFor(asked, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
+    const answer = await calls.check(backend, requestFor(asked, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
+    const model = catalog.models.find((m) => m.id === asked.recipe.model)
+    const rate = answer.ok && model ? rateOf(model) : undefined
+    return rate ? { ...answer, rate } : answer
   }
 
   /**
@@ -2512,7 +2536,10 @@ export class Backends {
           on = await this.#holder(sent.to, asked.account, signal)
           // What it reads was sent with it.
           job = { ...asked, inputs: [] }
-        } else ({ on, job } = place ??= await this.#placed(asked, signal, state !== undefined))
+        } else {
+          ;({ on, job } = place ??= await this.#placed(asked, signal, state !== undefined))
+          if (state === undefined) await this.#agreed(i, on, job, assetPath, hooks)
+        }
       } catch (error) {
         throw collected ? collected.failed(error, error) : error
       }
@@ -2578,6 +2605,24 @@ export class Backends {
         await rm(dir, { recursive: true, force: true })
       }
     }
+  }
+
+  /**
+   * Has the run agree to what request `index` of `job` costs `on` its backend (`GenerateHooks.agreed`), where that costs
+   * money: by what it says now, as its plugin may have stopped and come back with other prices since the request before.
+   */
+  async #agreed(
+    index: number,
+    { backend, catalog }: Ready,
+    job: Job,
+    assetPath: (asset: string) => string | null,
+    { signal, agreed }: GenerateHooks,
+  ): Promise<void> {
+    await this.#settled(signal, () => this.#offering(job.recipe.model).includes(backend))
+    const paid = [catalog, this.#catalogOf(backend)].some(
+      ({ cloud, models }) => cloud || models.find((m) => m.id === job.recipe.model)?.prices?.length,
+    )
+    if (paid) await agreed?.(index, async (recipe) => this.#checkAt(this.#reach(backend, job.account), { ...job, recipe }, assetPath))
   }
 
   /** Where `asked` runs, once that is ready, with the job as it is sent there. */

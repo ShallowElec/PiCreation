@@ -1,8 +1,10 @@
+import type { NodeRecord } from '@picreation/core'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, BackendSummary, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import type { ShownPrice } from '@picreation/kernel/shared/places'
 import { chain } from '@picreation/kernel/shared/steps'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { useState } from 'react'
@@ -983,6 +985,17 @@ it.each([
   expect(declared(info, { nodes: {}, edges: {} }, recipe)?.costs).toEqual([{ amount, currency: 'CNY' }])
 })
 
+it('a new picture’s run button tells the price of the platform its model runs on, not of the first that offers it', () => {
+  const at = (backend: string, amount: number) => ({
+    ...model('m', backend),
+    prices: [{ tier: 'high', per: 'run', amount, currency: 'CNY' }],
+  })
+  const info = { ...reported(true), models: [at('local', 0.5), at('cloud', 0.2)], runsOn: { m: 'cloud' } } as unknown as BackendInfo
+  info.backends = info.backends.map(({ missing: _, ...b }) => b)
+  const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 2 }, info, '猫')
+  expect(declared(info, { nodes: {}, edges: {} }, recipe)?.costs).toEqual([{ amount: 0.4, currency: 'CNY' }])
+})
+
 /** A picture's edit steps `ids`, none run yet, each a 局部重绘, and how they are named. */
 const inpaints = (ids: string[]) => ({
   links: chain(
@@ -1075,38 +1088,74 @@ it('comparison checks every model’s required inputs and still lets an incompat
   expect(toggle).toHaveBeenCalledWith(pick)
 })
 
+/** A canvas of new pictures alone, which hands `see` what is written on it at each render. */
+function Drafts({ store, see }: { store: Store; see(now: DraftState): void }) {
+  const [selection, setSelection] = useState(NOTHING)
+  const drafting = useDraft({
+    store,
+    runs: new Map(),
+    byId: new Map(),
+    selection,
+    setSelection,
+    elsewhere: false,
+    compare: () => undefined,
+    pulse: () => undefined,
+  })
+  see(drafting)
+  const { draft, ghost } = drafting
+  return draft && ghost ? (
+    <DraftCard
+      store={store}
+      draft={draft}
+      rect={ghost}
+      change={drafting.changeDraft}
+      create={(start, others, price) => void drafting.finishDraft(start, others, price)}
+      cancel={drafting.cancelDraft}
+      leave={() => void drafting.leaveDraft()}
+    />
+  ) : null
+}
+
+it.each<[string, boolean, act.ModelPick[], Record<string, ShownPrice>]>([
+  ['pressed carries the price its button said', true, [], { a: { cost: { amount: 1, currency: 'CNY' } } }],
+  ['compared with another model carries it too', true, [{ model: 'other', tier: 'high' }], { a: { cost: { amount: 1, currency: 'CNY' } } }],
+  ['started by itself, as a model can run at last, carries none, which nobody agreed to', false, [], {}],
+])('a new picture %s', async (_, pressed, also, prices) => {
+  const store = firstRun()
+  store.set({ rev: 1 })
+  const priced = (id: string) => ({ ...model(id, 'local'), prices: [{ tier: 'high', per: 'run', amount: 0.5, currency: 'CNY' }] })
+  const info = { ...reported(true), models: [priced('sketch'), priced('other')] } as unknown as BackendInfo
+  const [waiting, able] = [{ ...reported(false), models: [] } as unknown as BackendInfo, info]
+  store.set({ backend: pressed ? able : waiting })
+  // The kernel makes the picture, which the page's copy then shows, and none of the other model's beside it.
+  vi.spyOn(api, 'execute').mockImplementation(async ({ command, args }) => {
+    if (command !== 'node.create') return { ok: false, code: 'declined', rev: 1 } as never
+    const { position, params } = args as Pick<NodeRecord, 'position' | 'params'>
+    store.set({ doc: { edges: {}, nodes: { a: { id: 'a', type: IMAGE, position, params } } } })
+    return { ok: true, rev: 1, result: { id: 'a' } }
+  })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  let drafting = {} as DraftState
+  const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
+  const recipe = { ...act.newRecipe(store, '雾中灯塔'), ...(pressed && { model: 'sketch', tier: 'high' }), count: 2 }
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], recipe))
+  await page.settle(() => drafting.changeDraft((d) => ({ ...d, also })))
+  if (pressed) await page.fire('click', 'card2d-run')
+  else {
+    await page.settle(() => awaitStart(store, { call: new Promise(() => undefined) }))
+    await page.settle(() => store.set({ backend: able }))
+  }
+  await page.settle()
+  expect(run.mock.calls.map(([ids, options]) => [ids, options?.prices ?? {}])).toEqual([[['a'], prices]])
+})
+
 it('a new picture run with a model picked in 对比 that needs the words it lacks flashes ⚙ and marks that model in 对比', async () => {
   const store = firstRun()
   const info = reported(true)
   // `wordless` takes only a size, as a workflow that marks no prompt does; `sketch`, picked in 对比, takes words.
   store.set({ backend: { ...info, models: [...info.models, { ...model('wordless', 'local'), takes: ['size'] }] } as BackendInfo })
   let drafting = {} as DraftState
-  const Canvas = () => {
-    const [selection, setSelection] = useState(NOTHING)
-    drafting = useDraft({
-      store,
-      runs: new Map(),
-      byId: new Map(),
-      selection,
-      setSelection,
-      elsewhere: false,
-      compare: () => undefined,
-      pulse: () => undefined,
-    })
-    const { draft, ghost } = drafting
-    return draft && ghost ? (
-      <DraftCard
-        store={store}
-        draft={draft}
-        rect={ghost}
-        change={drafting.changeDraft}
-        create={(start, others) => void drafting.finishDraft(start, others)}
-        cancel={drafting.cancelDraft}
-        leave={() => void drafting.leaveDraft()}
-      />
-    ) : null
-  }
-  const page = mount(<Canvas />)
+  const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
   await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), model: 'wordless', tier: 'high', prompt: '' }))
   await page.settle(() => drafting.changeDraft((d) => ({ ...d, also: [{ model: 'sketch', tier: 'high' }] })))
   await page.click('生成')

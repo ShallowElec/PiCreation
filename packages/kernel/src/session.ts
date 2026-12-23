@@ -73,7 +73,16 @@ import {
   type StepsRun,
   type Tool,
 } from './shared/steps'
-import { placesShown, type NamedPlaces, type RunPlaces, type ShownPlaces } from './shared/places'
+import {
+  dearerWords,
+  placesShown,
+  priceOf,
+  type JobCheck,
+  type NamedPlaces,
+  type RunPlaces,
+  type ShownPlaces,
+  type ShownPrice,
+} from './shared/places'
 import type { CheckResult, Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile, StepMade } from '@picreation/plugin-api'
 import { drawsAlike, type Backends, type Job, type Runner, type TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
@@ -86,7 +95,7 @@ import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { fileSays } from './label/file'
 import { madeIn } from './label/made'
 import { appCommands } from './commands'
-import { estimate, type Pricing } from './estimate'
+import { dearer, estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget, visitTurn } from './undo'
@@ -179,7 +188,7 @@ export interface SessionBackends {
   current: CurrentIds
   /** Whether a backend has yet to report, so an id `current` does not know may still be one it offers; see Backends.starting. */
   starting(): boolean
-  check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
+  check(job: Job, assetPath: (asset: string) => string | null): Promise<JobCheck>
   priced(job: Job): boolean
   /** Why a run of `recipe` for `account` would not start, so it is refused before it is queued; see Backends.blocked. */
   blocked(recipe: Recipe, account: string | undefined): string | null
@@ -277,12 +286,19 @@ export class Session {
   /**
    * What the budget gate weighed a run at, for a generation the job it weighed (`job`), and for a run of edit steps
    * which it was asked for (`how`), whether it only fetches what the steps were sent before (`#goOn`), and where the
-   * person was told the steps go (`shown`), by its node,
+   * person was told the steps go (`shown`) and what they were told the picture itself costs (`price`), by its node,
    * from when it is started until its job is made.
    */
   readonly #weighed = new Map<
     string,
-    { cost: Cost[]; how?: StepsRun; collects?: boolean; job?: Job | string; shown?: ShownPlaces | undefined }
+    {
+      cost: Cost[]
+      how?: StepsRun
+      collects?: boolean
+      job?: Job | string
+      shown?: ShownPlaces | undefined
+      price?: ShownPrice | null | undefined
+    }
   >()
   /**
    * What each run under way was asked for that makes a step again (`StepsRun.again`), by its node, until that step's
@@ -710,7 +726,8 @@ export class Session {
    * the cost was not weighed, so it is not sent, and the picture comes out of date. A picture runs after those of
    * `nodes` it uses (`upstreamFirst`). One with a job that was lost waits for that (`lostJob`) unless it is made `anew`,
    * and one of `waiting`, weighed at nothing as the wait for such a job, orders nothing when that is there no more.
-   * `shown` is where the person was told the edit steps go, by node (`runSteps`).
+   * `shown` is where the person was told the edit steps go, by node (`runSteps`), and `prices` what they were told each
+   * picture costs, null for nothing, for those held to that as each is sent (`dearer`).
    */
   generate(
     asked: string[],
@@ -721,7 +738,13 @@ export class Session {
       waiting = new Set(),
       anew = false,
       shown = {},
-    }: { waiting?: ReadonlySet<string>; anew?: boolean; shown?: Record<string, ShownPlaces> } = {},
+      prices = {},
+    }: {
+      waiting?: ReadonlySet<string>
+      anew?: boolean
+      shown?: Record<string, ShownPlaces>
+      prices?: Record<string, ShownPrice | null>
+    } = {},
   ): void {
     const account = origin?.account ?? OWNER
     const nodes = asked.filter((node) => {
@@ -732,7 +755,8 @@ export class Session {
     })
     for (const node of nodes) {
       const job = jobs.get(node)
-      this.#weighed.set(node, { cost: weighed.get(node) ?? [], ...(job === undefined ? {} : { job }), shown: shown?.[node] })
+      const cost = weighed.get(node) ?? []
+      this.#weighed.set(node, { cost, ...(job === undefined ? {} : { job }), shown: shown[node], price: prices[node] })
     }
     try {
       this.runs.start(upstreamFirst(this.bus.document, nodes), 'generate', origin)
@@ -767,7 +791,7 @@ export class Session {
    * Whether `node` would run for `account` as it is now, or with `recipe` instead of its own, by the backend's own
    * check, with their keys.
    */
-  check(node: string, account: string | undefined, recipe?: Recipe): Promise<CheckResult> {
+  check(node: string, account: string | undefined, recipe?: Recipe): Promise<JobCheck> {
     const job = this.job(node, account)
     if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
     return this.#backends.check(forAccount(recipe ? { ...job, recipe } : job, account), (asset) => this.project.assetPath(asset))
@@ -783,7 +807,8 @@ export class Session {
    * on a priced model of its own, whatever the recipe's. A check that fails adds nothing: the run itself reports what
    * goes wrong. Checked as a run for `account` would be, its steps going where the person was `shown` they go
    * (`runSteps`). What a step paid for or ordered before costs nothing more (`#ordered`); a run under way that only waits
-   * for a job costs what the job does.
+   * for a job costs what the job does. One that stops before it orders anything, as the picture does not cost the
+   * `price` shown, costs nothing.
    */
   async estimate(
     node: string,
@@ -792,6 +817,7 @@ export class Session {
     recipe?: Recipe,
     how = this.#again.get(node),
     shown?: ShownPlaces,
+    price?: ShownPrice | null,
   ): Promise<Cost[]> {
     if (kind === 'steps') {
       const costs = await this.#stepsCost(node, account, (links) => stepsToRun(links, how), shown)
@@ -805,7 +831,12 @@ export class Session {
     const job = this.job(node, account)
     if (typeof job === 'string') return []
     const { skip = 0 } = recipe ? {} : kept ? kept.job : job
-    const cost = await estimate(forAccount({ ...job, recipe: recipe ?? job.recipe, skip }, account), this.#pricing)
+    const asked = forAccount({ ...job, recipe: recipe ?? job.recipe, skip }, account)
+    if (price !== undefined && this.#pricing.priced(asked)) {
+      const stops = await dearer(asked, price, (r) => this.#pricing.check({ ...asked, recipe: r })).catch(() => null)
+      if (stops) return []
+    }
+    const cost = await estimate(asked, this.#pricing)
     const made = cost ? [cost] : []
     // A picture about to be added has no steps of its own.
     if (recipe) return made
@@ -1658,12 +1689,14 @@ export class Session {
     const blocked = this.#backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked
     const places = this.#namedFor(node, origin)
+    const told = this.#weighed.get(node)?.price
     const kept: KeptRun = {
       job,
       results: [],
       index: job.skip ?? 0,
       ...(origin ? { origin } : {}),
       ...(places ? { named: places.named } : {}),
+      ...(told === undefined ? {} : { told }),
     }
     this.#keep(kept)
     const run = this.#generate(kept, this.#weighed.get(node)?.cost, true, places?.quoted)
@@ -1724,7 +1757,7 @@ export class Session {
       kept = { ...kept, sent: true }
       this.#keep(kept)
       const account = originAccount(kept.origin)
-      const { index: first, state, origin } = kept
+      const { index: first, state, origin, told } = kept
       const sent = this.#sentOf(kept)
       let call: Followed | undefined
       /** How many of its results came after it was called off. */
@@ -1740,6 +1773,7 @@ export class Session {
             ...(sent?.to ? { sent: { to: sent.to, ...(sent.request ? { request: sent.request } : {}) } } : {}),
           },
           ...(account ? { account } : {}),
+          ...(told === undefined ? {} : { agreed: (index, check) => this.#agree(kept.job, index, told, check, signal) }),
           submitted: (index, state) => {
             kept = { ...kept, index, state }
             this.#keep(kept)
@@ -1771,6 +1805,7 @@ export class Session {
               index: index + 1,
               ...(origin ? { origin } : {}),
               ...(named ? { named } : {}),
+              ...(told === undefined ? {} : { told }),
               sent: true,
             }
             this.#keep(kept, call?.stored())
@@ -1784,12 +1819,12 @@ export class Session {
         if (kept.results.length && !this.finishGeneration(kept, kept.results.length - unseen)) throw error
         const { job, index: made } = kept
         if (!made || signal.aborted) throw error
-        const { fixes = [], code, request } = error as Partial<RunFailure>
+        const { fixes = [], code, request, retry } = error as Partial<RunFailure>
         const unit = unitOf(job)
-        // One still open at its platform did not fail.
-        const words = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : '失败'}`
+        // One still open at its platform did not fail, nor did one that was not sent for its price.
+        const words = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : retry ? '未生成' : '失败'}`
         const { message, detail } = worded(because(words, error), this.#accountNeeded)
-        throw new RunFailure(message, { fixes, code, detail, request, partial: { made, of: job.recipe.count } })
+        throw new RunFailure(message, { fixes, code, detail, request, retry, partial: { made, of: job.recipe.count } })
       } finally {
         const left = sent?.id ?? call?.id
         if (left !== undefined) this.#paid.unfollowed(left)
@@ -1814,6 +1849,24 @@ export class Session {
       )
     }
     return run
+  }
+
+  /**
+   * Stops a run before picture `index` of `job`, which costs something other than the person was `told` as `check` says
+   * now: it orders nothing more, and its 重试 names what those left cost.
+   */
+  async #agree(
+    job: Job,
+    index: number,
+    told: ShownPrice | null,
+    check: (recipe: Recipe) => Promise<JobCheck>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const now = await dearer(job, told, check)
+    signal.throwIfAborted()
+    if (!now) return
+    const price = priceOf(job.recipe, job.recipe.count - index, now.one)
+    throw new RunFailure(dearerWords(now, price.cost ? [price.cost] : []), { retry: { ...price, places: {} } })
   }
 
   /** Keeps a run as it is now, and lets go of the paid request `done`, whose results it has. */

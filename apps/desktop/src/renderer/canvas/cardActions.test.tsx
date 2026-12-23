@@ -113,10 +113,10 @@ it.each([
 })
 
 it('a picture whose run button waits for a job it lost can still be made anew from ⋯, at the price of it and its steps', async () => {
-  const calls: string[] = []
-  vi.spyOn(api, 'run').mockImplementation(async ([id], how) => (calls.push(`run ${id}${how?.anew ? ' anew' : ''}`), {}))
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
   const store = stepped('灯塔', true)
-  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', costs: [{ amount: 0.04, currency: 'USD' }] }], true)
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', costs: [usd(0.04)], shown: {} }], true)
   const m = {
     id: 'm',
     backend: 'c',
@@ -137,7 +137,8 @@ it('a picture whose run button waits for a job it lost can still be made anew fr
   await toolbar.settle()
   expect(anew()).toMatch(/^重新生成 约 US\$0\.64/)
   await toolbar.click(anew()!)
-  expect(calls).toEqual(['run p anew'])
+  const said = { shown: { p: { s: { places: {}, cost: [usd(0.04)] } } }, prices: { p: { cost: usd(0.6) } } }
+  expect(run.mock.calls).toEqual([[['p'], { anew: true, ...said }]])
 })
 
 it('a picture whose edit steps lost a job offers to wait for that alone', async () => {

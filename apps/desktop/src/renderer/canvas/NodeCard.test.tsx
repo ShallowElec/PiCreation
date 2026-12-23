@@ -2,8 +2,8 @@ import { thumbUrl, type EnvInfo, type OpenRequest, type PluginInfo, type RunStat
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
-import type { NamedPlace, Offer } from '@picreation/kernel/shared/places'
-import { callOf } from '@picreation/kernel/shared/steps'
+import type { JobCheck, NamedPlace, Offer } from '@picreation/kernel/shared/places'
+import { callOf, type StepCheck } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -894,10 +894,36 @@ it('a card’s run button agrees to no price of an edit step after one that cann
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   const said = page.text().includes('US$0.08')
+  await run(store, ['n1'])
   await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: { n1: at(false) } } }))
   await run(store, ['n1'])
   const agreed = started.mock.calls.map(([, options]) => Object.keys(options?.shown?.['n1'] ?? {}))
-  expect({ said, agreed }).toEqual({ said: true, agreed: [['s1']] })
+  expect({ said, agreed }).toEqual({ said: true, agreed: [['s1'], []] })
+})
+
+const never = <T,>() => new Promise<T>(() => undefined)
+it.each<[string, { words?: string; check?: () => Promise<JobCheck>; steps?: () => Promise<StepCheck[]> }]>([
+  ['the picture’s own check has not answered, though its steps’ have', { check: never }],
+  ['its steps’ checks have not answered, though the picture’s own has', { steps: never }],
+  ['its check could not be made', { check: async () => Promise.reject(new Error('fetch failed')) }],
+  ['it has no words yet, which Enter sends first', { words: '江上的渡轮' }],
+])('a card’s run button names no price, and a press of it carries none, while %s', async (_, { words, check, steps }) => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  vi.spyOn(api, 'check').mockImplementation(check ?? (async () => ({ ok: true, cost })))
+  vi.spyOn(api, 'checkSteps').mockImplementation(steps ?? (async () => [{ id: 's1', costs: [cost], shown: { 'instruct-edit': fal } }]))
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const prompt = words ? '' : recipe.prompt
+  const store = caughtUp(storeWith(picture({ recipe: { ...recipe, prompt }, results: [], steps: [step('s1')] })))
+  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  if (words) await page.type('描述你想要的画面，回车生成', words)
+  const said = page.text().includes('US$')
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  await page.settle()
+  expect({ said, started: started.mock.calls }).toEqual({ said: false, started: [[['n1']]] })
 })
 
 it.each<[string, number | null, boolean, string]>([
@@ -1143,6 +1169,17 @@ it('重试 of a failed generation on a card not selected names what the picture 
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   expect(page.said()).toContain('重试 · US$0.08')
+})
+
+it('重试 on a card not selected whose generation stopped on its price pays that and no more', async () => {
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const cost = { amount: 2.4, currency: 'USD' }
+  const failed = { ...failedAs('generate')[0]!, retry: { cost, places: {} } } as RunState
+  const page = mount(card(caughtUp(storeWith(picture(), [failed]))))
+  await page.settle()
+  await page.click('重试 · US$2.40')
+  await page.settle()
+  expect(run.mock.calls).toEqual([[['n1'], { prices: { n1: { cost } } }]])
 })
 
 const fal: NamedPlace = {

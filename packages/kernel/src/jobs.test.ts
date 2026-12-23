@@ -74,12 +74,15 @@ function keptJob(): Promise<string> {
   })
 }
 
+/** What the fake asks for a video, as the button that makes one says. */
+const PRICE = { cost: { amount: 0.5, currency: 'CNY' } }
+
 describe('long jobs', () => {
   it('picks up a video job after a restart and adds the video it made, with what it cost', { timeout: 20_000 }, async () => {
     const first = await start()
     const id = await video(first.kernel, first.backend)
     const queued = runs(first.kernel, (r) => r.some((s) => s.state === 'running' && s.phase === '排队中'))
-    await first.kernel.run([id])
+    await first.kernel.run([id], { prices: { [id]: PRICE } })
     await queued
     const job = await keptJob()
     await stop(first.kernel)
@@ -104,7 +107,7 @@ describe('long jobs', () => {
     const first = await start()
     const id = await video(first.kernel, first.backend)
     const running = runs(first.kernel, (r) => r.some((s) => s.state === 'running'))
-    await first.kernel.run([id])
+    await first.kernel.run([id], { prices: { [id]: PRICE } })
     await running
     const ended = runs(first.kernel, (r) => r.length === 0)
     await first.kernel.cancel(id)
@@ -151,7 +154,7 @@ describe('failures', () => {
     // A run picked up after the restart changes the runs before the failures are listed again.
     const long = await video(first.kernel, first.backend)
     const queued = runs(first.kernel, (r) => r.some((s) => s.state === 'running' && s.phase === '排队中'))
-    await first.kernel.run([long])
+    await first.kernel.run([long], { prices: { [long]: PRICE } })
     await queued
     await stop(first.kernel)
 

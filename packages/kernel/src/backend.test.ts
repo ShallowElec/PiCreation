@@ -31,6 +31,7 @@ import {
   requestFor,
   type BackendCalls,
   type Call,
+  type GenerateHooks,
   type Job,
   type PluginCredentials,
   type CallCheck,
@@ -1112,6 +1113,14 @@ describe('Backends', () => {
       ],
     ])('refuses a run whose model has a place but which lacks %s of the files its recipe names, naming the first', (_, refs, said) => {
       expect(places({ a: ['m'], b: [] }).backends.blocked(job([], { model: 'm', refs }).recipe, OWNER)).toBe(said)
+    })
+
+    it('checks a picture with the price of an hour where its model is charged by the time, for the button to carry', async () => {
+      const { backends } = places({ a: ['m'], b: [] })
+      const hour = { tier: 'high', per: 'hour' as const, amount: 2, currency: 'CNY' }
+      const catalog = catalogOf(['m'])
+      backends.catalog('a', { ...catalog, models: catalog.models.map((m) => ({ ...m, prices: [hour] })) })
+      expect(await backends.check(job([], { model: 'm' }), files)).toEqual({ ok: true, rate: { amount: 2, currency: 'CNY' } })
     })
 
     it.each<[string, Partial<Recipe>, string]>([
@@ -2590,6 +2599,124 @@ describe('a photo stored on its side', () => {
     const call = { task: 'segment', recipe, media: [join(dir, photoId)], params: { points: [{ x: 35, y: 5, include: true }] } }
     await backends.task({ ...call, width: 40, height: 20 }, join(dir, 'mask'), signal, () => {})
     expect(under).toEqual([0, 255, 0])
+  })
+})
+
+describe('agreeing to what each picture of a run costs, before it is sent', () => {
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  const catalog = (model: Partial<ModelChoice>, cloud?: true) => ({
+    ready: true,
+    ...(cloud ? { cloud } : {}),
+    models: [{ id: 'm', name: 'M', tiers: ['high'], ...model }],
+    capabilities: ['text-to-image' as const],
+    vaes: [],
+    loras: [],
+    samplers: [],
+    schedulers: [],
+    controls: [],
+  })
+  const at = (amount: number) => catalog({ prices: [{ tier: 'high', per: 'run' as const, ...usd(amount) }] }, true)
+  /**
+   * What a run of `count` pictures on a backend of `catalog`, from where `from` says, is told each costs as it is to
+   * agree to it, and which it sends, by index; `between` is called once the first is made, and `refuses` one of them.
+   */
+  const run = async (
+    catalog: BackendCatalog,
+    { from, between, refuses }: { from?: GenerateHooks['from']; between?: (b: Backends) => void; refuses?: number } = {},
+  ) => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    const [asked, sent]: [[number, number | undefined][], number[]] = [[], []]
+    const now = () => backends.info(OWNER).models[0]?.prices?.[0]
+    backends.attach([{ id: 'at', name: '平台', plugin: 'p', version: '1.0.0' }], {
+      check: async () => ({ ok: true, ...(now() ? { cost: usd(now()!.amount) } : {}) }),
+      generate: async (_: string, request: GenerateRequest) => ({
+        outputs: [{ kind: 'image', file: join(request.dir, 'out.png'), mime: 'image/png', width: 8, height: 8 }],
+      }),
+    } as unknown as BackendCalls)
+    backends.catalog('at', catalog)
+    const asking = job([], { model: 'm', count: 3 })
+    const ran = backends.runner(files).generate(asking, {
+      signal: new AbortController().signal,
+      progress: () => {},
+      preview: () => {},
+      submitted: () => {},
+      ...(from ? { from } : {}),
+      agreed: async (index, check) => {
+        asked.push([index, (await check(asking.recipe)).cost?.amount])
+        if (index === refuses) throw new Error('涨价')
+      },
+      made: async (index) => {
+        sent.push(index)
+        if (index === 0) between?.(backends)
+      },
+    })
+    return { ended: await ran.then(() => 'made', String), asked, sent }
+  }
+
+  it.each<[string, Parameters<typeof run>, Omit<Awaited<ReturnType<typeof run>>, 'ended'>]>([
+    [
+      'each on a platform with a price',
+      [at(1)],
+      {
+        asked: [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+        sent: [0, 1, 2],
+      },
+    ],
+    [
+      'each on a platform that names no price',
+      [catalog({}, true)],
+      {
+        asked: [
+          [0, undefined],
+          [1, undefined],
+          [2, undefined],
+        ],
+        sent: [0, 1, 2],
+      },
+    ],
+    ['none on an engine that costs nothing', [catalog({})], { asked: [], sent: [0, 1, 2] }],
+    ['none for the one sent before a restart', [at(1), { from: { index: 1, state: 'j' } }], { asked: [[2, 1]], sent: [1, 2] }],
+    [
+      'the others at what the plugin says that stopped and came back with another price',
+      [
+        at(1),
+        {
+          between: (b) => {
+            b.restarting('at')
+            setTimeout(() => b.catalog('at', at(5)))
+          },
+        },
+      ],
+      {
+        asked: [
+          [0, 1],
+          [1, 5],
+          [2, 5],
+        ],
+        sent: [0, 1, 2],
+      },
+    ],
+  ])('asks for %s', async (_, asked, expected) => {
+    expect(await run(...asked)).toEqual({ ended: 'made', ...expected })
+  })
+
+  it('sends nothing more once one is not agreed to', async () => {
+    expect(await run(at(1), { refuses: 1 })).toEqual({
+      ended: 'Error: 涨价',
+      asked: [
+        [0, 1],
+        [1, 1],
+      ],
+      sent: [0],
+    })
   })
 })
 

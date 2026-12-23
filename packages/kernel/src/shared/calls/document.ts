@@ -1,10 +1,10 @@
 /** Calls on the open project's document and its runs. */
 import type { Outcome } from '@picreation/core'
-import type { CheckResult, JobStatus } from '@picreation/plugin-api'
+import type { JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { PipelineInfo, Session } from '../api'
 import { recipeSchema } from '../image'
-import { shownSchema } from '../places'
+import { shownPriceSchema, shownSchema, type JobCheck } from '../places'
 import { toolSchema, type StepCheck } from '../steps'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
@@ -68,7 +68,8 @@ export const documentCalls = {
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
    * so a set declined is never added; the grant returned starts those, once added, without asking again. A picture with
    * a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew` orders another. `shown` is,
-   * by picture, where the page said its edit steps go, as `runSteps` takes it.
+   * by picture, where the page said its edit steps go, as `runSteps` takes it, and `prices` what it said making the
+   * picture itself costs: a run stops before a picture whose price is another by then, or was not shown, and names it.
    */
   run: call(
     'run',
@@ -79,6 +80,7 @@ export const documentCalls = {
         grant: z.string().optional(),
         anew: z.literal(true).optional(),
         shown: z.record(z.string(), shownSchema).optional(),
+        prices: z.record(z.string(), shownPriceSchema).optional(),
       })
       .optional(),
   ).returns<{ grant?: string }>(),
@@ -121,7 +123,7 @@ export const documentCalls = {
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.
    */
-  check: call('view', nodeId, recipeSchema.optional()).returns<CheckResult>(),
+  check: call('view', nodeId, recipeSchema.optional()).returns<JobCheck>(),
   /**
    * What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. With a
    * result's index, what made that result: the recipe and the input pictures it was made from.

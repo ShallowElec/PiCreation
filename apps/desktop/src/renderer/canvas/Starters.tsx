@@ -6,6 +6,7 @@
  * picture.
  */
 import { fitChange, takes, type Recipe } from '@picreation/kernel/shared/image'
+import type { ShownPrice } from '@picreation/kernel/shared/places'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../actions'
 import { StartWays, type StartAsk } from '../firstRun/paths'
@@ -25,8 +26,8 @@ export interface Starting {
   fresh: boolean
   /** Takes what 生成 does while it shows, for Ctrl+Enter with the keys elsewhere. */
   runKey: RefObject<(() => void) | null>
-  /** Makes the first picture with `recipe`, and runs it. */
-  make(recipe: Recipe): void
+  /** Makes the first picture with `recipe`, and runs it at the `price` its button shows. */
+  make(recipe: Recipe, price: ShownPrice): void
   /** Puts a new picture with the words so far on the canvas, which waits on the start asked for and then runs. */
   wait(prompt: string, ask: StartAsk): void
   script(): void
@@ -198,7 +199,7 @@ function Settings({
     picked,
     inputs: [],
     change,
-    create: () => !wordless && make(recipe),
+    create: (price) => !wordless && make(recipe, price),
     runKey,
   })
   const edit: act.RecipeEdit = {

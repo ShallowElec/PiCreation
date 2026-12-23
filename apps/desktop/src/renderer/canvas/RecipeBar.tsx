@@ -17,7 +17,7 @@ import {
 } from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { offerWords } from '@picreation/kernel/shared/places'
+import { offerWords, type JobCheck } from '@picreation/kernel/shared/places'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
   canMake,
@@ -56,6 +56,7 @@ import { holds, useStore, type State, type Store } from '../store'
 import { blockedTip, FETCHES_AGAIN, Stat, StateBadge, Unavailable, WAITS_AGAIN } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
+import type { SaidCosts } from './prices'
 import { CatalogInstall } from './MissingNode'
 import { engineAt, placeName, runBlocker } from './ModelPicker'
 import {
@@ -1038,6 +1039,11 @@ export interface Estimated {
   costs: Cost[]
 }
 
+/** The same of a run of pictures, as a button that starts it draws it, with what of that its press sends. */
+export interface RunCost extends Estimated {
+  said: SaidCosts
+}
+
 /**
  * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, on the backend
  * each runs on. A run of several makes each with a request of its own, one after another, so it takes and costs that
@@ -1201,11 +1207,23 @@ export function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe
   const model = info.models.find((m) => m.id === recipe.model)
   if (!model || runBlocker(info, recipe.model)) return null
   const seconds = timer(info, doc)(recipe)
-  const price = model.prices?.find((p) => p.tier === recipe.tier && units(p.per, recipe) !== undefined)
-  const amount = price && price.amount * (units(price.per, recipe) ?? 0) * recipe.count
+  const { cost } = declaredCost(info, recipe)
   return {
     ...(seconds === undefined ? {} : { seconds }),
-    costs: price && amount !== undefined ? [{ amount, currency: price.currency }] : [],
+    costs: cost ? [{ ...cost, amount: cost.amount * recipe.count }] : [],
+  }
+}
+
+/** What the backend that `recipe`'s model runs on declares that one picture or video of it costs, and an hour there. */
+export function declaredCost(info: BackendInfo, recipe: Recipe): Pick<JobCheck, 'cost' | 'rate'> {
+  // Several platforms may offer the model, each at its own price.
+  const at = placeOf(info, recipe.model)
+  const prices = info.models.find((m) => m.id === recipe.model && m.backend === at)?.prices?.filter((p) => p.tier === recipe.tier) ?? []
+  const price = prices.find((p) => units(p.per, recipe) !== undefined)
+  const hour = prices.find((p) => p.per === 'hour')
+  return {
+    ...(price && { cost: { amount: price.amount * (units(price.per, recipe) ?? 0), currency: price.currency } }),
+    ...(hour && { rate: { amount: hour.amount, currency: hour.currency } }),
   }
 }
 

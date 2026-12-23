@@ -931,6 +931,7 @@ it.each<[string, Setup]>([
   const costing = (amount: number) => [check({ shown: { 'instruct-edit': fal }, costs: [usd(amount)] })]
   const steps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const made = vi.spyOn(api, 'run').mockResolvedValue({})
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.6) })
   const { page, store, later } = await open({ ...setup, checks: costing(0.04) })
   const stored = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
   vi.spyOn(api, 'execute').mockReturnValue(stored.promise)
@@ -947,6 +948,16 @@ it.each<[string, Setup]>([
   await page.settle()
   const carried = [...steps.mock.calls.map(([, , how]) => how?.shown), ...made.mock.calls.map(([, how]) => how?.shown?.['p'])]
   expect(carried).toEqual([{ s: atFal([usd(0.04)]) }])
+})
+
+it('重新生成 on 原图 names no price while its edit steps are still checked, and carries none then, so that they stop at theirs', async () => {
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.6) })
+  const { page } = await open({ state: null, made: true, checks: 'asked' })
+  const said = page.text().includes('US$')
+  await page.click('重新生成')
+  await page.settle()
+  expect({ said, run: run.mock.calls }).toEqual({ said: false, run: [[['p']]] })
 })
 
 /** Steps `q`, `r`, `s` and `t`, each paid at fal, and what the check of `blocked` says keeps it from running. */

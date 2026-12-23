@@ -16,7 +16,7 @@ import type { Job } from './backend'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, readImage, recipeSchema, resultSchema, type Result } from './shared/image'
-import { offerSchema, runPlacesSchema, type RunPlaces } from './shared/places'
+import { offerSchema, runPlacesSchema, shownPriceSchema, type RunPlaces, type ShownPrice } from './shared/places'
 import { costSchema, failedStepSchema } from './shared/steps'
 
 export interface KeptRun {
@@ -32,6 +32,8 @@ export interface KeptRun {
   origin?: RunOrigin
   /** Where its edit steps may go and what they ask, as it was started (`TaskCall.named`). */
   named?: RunPlaces
+  /** What the person was shown that making its pictures costs, null for nothing, for a run held to that as it sends each. */
+  told?: ShownPrice | null
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
@@ -62,6 +64,7 @@ const keptSchema = z.object({
   state: z.json().optional(),
   origin: originSchema.optional(),
   named: runPlacesSchema.optional(),
+  told: shownPriceSchema.nullable().optional(),
   sent: z.literal(true).optional(),
 })
 

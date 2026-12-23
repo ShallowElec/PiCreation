@@ -1,12 +1,13 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage } from '@picreation/kernel/shared/image'
+import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { storyOf } from '../../storyboard/fakeStory'
 import { useStepChecks } from '../EditLayer'
-import { useCheck } from './useCheck'
+import { useCheck, useEstimate } from './useCheck'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -89,6 +90,24 @@ it('checks a picture again on the backend its model is moved to, so the estimate
   await shown.settle(() => vi.advanceTimersByTime(400))
   expect(check).toHaveBeenCalledTimes(2)
   expect(shown.text()).toContain('20 秒 0.3')
+})
+
+it.each<[string, (props: { store: Store }) => ReactNode]>([
+  ['its run button', ({ store }) => <p>{useCheck(store, 'p', [])?.[0]?.result.cost?.amount}</p>],
+  ['重试 on its card or in the queue', ({ store }) => <p>{useEstimate(store, ['p'])?.costs[0]?.amount}</p>],
+])('the price %s says is asked again once a run stops on another', async (_, Button) => {
+  vi.useFakeTimers()
+  const store = page(offering({ sketch: 'cloud' }))
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.3) })
+  const shown = mount(<Button store={store} />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  const before = shown.text()
+  check.mockResolvedValue({ ok: true, cost: usd(0.8) })
+  const retry = { cost: usd(0.9), places: {} }
+  await shown.settle(() => store.set({ runs: new Map([['p', { node: 'p', state: 'failed', kind: 'generate', message: '', retry }]]) }))
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect([before, shown.text()]).toEqual(['0.3', '0.8'])
 })
 
 it('checks a picture again once the place it runs at asks another price, so its button names what a press costs', async () => {

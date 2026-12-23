@@ -257,7 +257,7 @@ export function cardActions(
         group: 'make',
         about: ORDERS_AGAIN,
         icon: <icon.Again />,
-        run: () => void act.runAnew(store, first, after.places),
+        run: () => void act.runAnew(store, first, { price: cost[0] && { cost: cost[0] }, steps: after.places }),
       },
     // A job of its edit steps that was lost is waited for alone, as the edit view's button does.
     one &&

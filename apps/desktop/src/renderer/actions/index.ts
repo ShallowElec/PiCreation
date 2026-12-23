@@ -63,6 +63,7 @@ export {
   patchDraft,
   pictureEdit,
   picturesAt,
+  retryPicture,
   retrySteps,
   run,
   runAnew,

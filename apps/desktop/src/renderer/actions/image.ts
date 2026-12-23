@@ -50,7 +50,8 @@ import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, draftRect, nodeRect } from '../canvas/geometry'
-import { lastStepChecks, offerOf, placesOf } from '../canvas/stepState'
+import { drawnCost, type SaidCost, type SaidCosts } from '../canvas/prices'
+import { offerOf } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
 import { createdId, failed, send, setRecipe, setRecipes, tell } from './commands'
@@ -340,10 +341,12 @@ export function hearDrafts(store: Store): void {
 export const allRects = (store: Store) => [...cardRects(store.state.doc), ...store.state.making.map(draftRect)]
 
 /**
- * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. It takes the same
- * inputs, a text's words joining its prompt as they join the original's.
+ * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it, at what the
+ * original's run button says that costs, as 变体 names no price itself. It takes the same inputs, a text's words joining
+ * its prompt as they join the original's.
  */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
+  const price = drawnCost(store, id)?.price
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return null
@@ -362,7 +365,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     ...(p.textMode && { textMode: p.textMode }),
   }
   const created = await addPicture(at, params, sameInputs(store.state.doc, id, NEW))
-  if (created) await started(store, [created])
+  if (created) await started(store, [created], { said: price ? { [created]: { price, steps: {} } } : {} })
   return created
 }
 
@@ -376,20 +379,20 @@ export interface ModelPick {
 const stepped = (store: Store, ids: string[]) => ids.filter((id) => readImage(store.state.doc.nodes[id])?.steps.length)
 
 /** What the page showed as the person pressed, while a press that waited for their own change goes on (`afterChange`). */
-let atPress: Record<string, ShownPlaces> | undefined
+let atPress: SaidCosts | undefined
 
 /**
- * What the run buttons of pictures `ids` say the edit steps after each cost, and where those go, for a run to carry, so
- * that it pays for nothing the person was not told. Read at the press, before anything is waited for, as a price that
- * comes in later was not seen; none of a picture whose button has not counted its steps yet. The run checks the steps as
- * they are by then, and stops before one that costs more, naming its price.
+ * What the run buttons of pictures `ids` say now that running each costs, for a run to carry, so that it pays for nothing
+ * the person was not told. Read at the press, before anything is waited for, as a price that comes in later was not seen;
+ * none of a picture whose button names no price. The run checks the picture and the steps as they are by then, and stops
+ * before what costs more, naming its price.
  */
-const shownRun = (store: Store, ids: string[]): Record<string, ShownPlaces> =>
+const saidNow = (store: Store, ids: string[]): SaidCosts =>
   atPress ??
   Object.fromEntries(
-    stepped(store, ids).flatMap((id) => {
-      const places = placesOf(lastStepChecks(store.state.contributions.entries, id, true)?.checks.values() ?? [])
-      return Object.keys(places).length ? [[id, places]] : []
+    ids.flatMap((id) => {
+      const cost = drawnCost(store, id)
+      return cost ? [[id, cost]] : []
     }),
   )
 
@@ -398,9 +401,9 @@ const shownRun = (store: Store, ids: string[]): Record<string, ShownPlaces> =>
  * starts carries what the page shows now, not a price that comes in meanwhile.
  */
 export async function afterChange(store: Store, id: string, change: Promise<unknown>, press: () => void): Promise<void> {
-  const shown = shownRun(store, [id])
+  const said = saidNow(store, [id])
   await change
-  atPress = shown
+  atPress = said
   try {
     press()
   } finally {
@@ -408,34 +411,57 @@ export async function afterChange(store: Store, id: string, change: Promise<unkn
   }
 }
 
+/** How `started` starts pictures: as the kernel's `run` takes it, and what the button pressed `said` they cost. */
+type Starting = Omit<NonNullable<Parameters<typeof api.run>[1]>, 'shown' | 'prices'> & { said?: SaidCosts | undefined }
+
 /**
- * Starts the given pictures, with `options` as the kernel's `run` takes them, and what their buttons say of their edit
- * steps, which run after them, unless `shown` has that from the press; null, said in a toast, when the kernel did not
- * take them.
+ * Starts the given pictures, at what their run buttons say that they and the edit steps after them cost, unless `said`
+ * has that from the button pressed; null, said in a toast, when the kernel did not take them.
  */
-export async function started(store: Store, ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> {
-  const { shown = shownRun(store, ids), ...how } = options ?? {}
+export async function started(
+  store: Store,
+  ids: string[],
+  { said = saidNow(store, ids), ...how }: Starting = {},
+): Promise<{ grant?: string } | null> {
+  const costs = Object.entries(said)
+  const shown = Object.fromEntries(costs.flatMap(([id, { steps }]) => (Object.keys(steps).length ? [[id, steps]] : [])))
+  const prices = Object.fromEntries(costs.flatMap(([id, { price }]) => (price ? [[id, price]] : [])))
+  const carried = {
+    ...how,
+    ...(Object.keys(shown).length && { shown }),
+    ...(Object.keys(prices).length && { prices }),
+  }
   try {
     if (stepped(store, ids).length) await store.settled()
-    return await api.run(ids, Object.keys(shown).length ? { ...how, shown } : options && how)
+    return await (Object.keys(carried).length ? api.run(ids, carried) : api.run(ids))
   } catch (error) {
     failed(error)
     return null
   }
 }
 
-/** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
-export async function run(store: Store, ids: string[]): Promise<void> {
+/** Starts the given pictures, as `started` does; imported ones are skipped, since there is nothing to make. */
+export async function run(store: Store, ids: string[], said?: SaidCosts): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (runnable.length) await started(store, runnable)
+  if (runnable.length) await started(store, runnable, { said })
 }
 
 /**
- * Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. `shown` is what
- * the button said of its edit steps, for one that counts them itself.
+ * Makes the picture of failed run `run` again, at what the button pressed `said`. A 重试 that names the price the run
+ * stopped on, which is that of the picture alone, pays that and no more: its edit steps then stop at theirs.
  */
-export async function runAnew(store: Store, id: string, shown?: ShownPlaces): Promise<void> {
-  await started(store, [id], { anew: true, ...(shown && { shown: { [id]: shown } }) })
+export async function retryPicture(store: Store, { node, retry }: Extract<RunState, { state: 'failed' }>, said?: SaidCosts): Promise<void> {
+  if (!retry) return run(store, [node], said)
+  const { cost, hourly } = retry
+  await started(store, [node], { said: { [node]: { price: { ...(cost && { cost }), ...(hourly && { hourly }) }, steps: {} } } })
+}
+
+/**
+ * Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list, at what the
+ * button pressed `said` that it and its edit steps cost.
+ */
+export async function runAnew(store: Store, id: string, said: SaidCost | undefined): Promise<void> {
+  await started(store, [id], { anew: true, said: said ? { [id]: said } : {} })
 }
 
 /**
@@ -551,8 +577,7 @@ export async function applyFix(id: string, index: number): Promise<void> {
  * inputs. The budget weighs them all at once, before any is added: declined, none is. Returns all their ids, `id`
  * first, or none when the user declined past the budget or a run could not be started.
  */
-export async function runWithModels(store: Store, id: string, others: ModelPick[]): Promise<string[]> {
-  const shown = shownRun(store, [id])
+export async function runWithModels(store: Store, id: string, others: ModelPick[], said = saidNow(store, [id])): Promise<string[]> {
   // A picture just drafted, and the lines into it, may not have reached the page's copy yet.
   await store.caughtUp()
   const node = store.state.doc.nodes[id]
@@ -593,7 +618,7 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
     }
     return { key: `beside-${i}`, type: IMAGE, position, params }
   })
-  const first = await started(store, [id], { planned, shown })
+  const first = await started(store, [id], { planned, said })
   if (!first) return []
   const edges = nodes.flatMap(({ key }) => sameInputs(store.state.doc, id, key))
   const outcome = await send('canvas.paste', { nodes, edges })
