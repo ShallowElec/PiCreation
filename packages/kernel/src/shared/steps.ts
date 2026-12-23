@@ -185,8 +185,8 @@ export interface StepCheck {
    * a video step on a picture; `fault`, its plugin cannot answer, being missing, off or older than the step, or it, or
    * the check of its engine calls, failed; `missing`, the model its engine calls draw on, as the picture's own, is one no
    * engine or platform offers, which the picture's model is changed for, not the step; `waiting`, it lacks nothing
-   * itself but waits on a step before it that cannot run, which its blocker names; `starting`, the engine it runs on is
-   * coming up, after which it can.
+   * itself but waits on a step before it that cannot run, which its blocker names; `starting`, its plugin or the engine
+   * that makes its calls is still starting, or again after it crashed, so it can run in a moment.
    */
   cause?: StepCause
   output?: { width: number; height: number; duration?: number }

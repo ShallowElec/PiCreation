@@ -115,12 +115,16 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
   }
 })
 
-/** Opens 插件 from the ✦ row, at its tab `tab`, and answers the tab's panel. */
+/**
+ * Opens 插件 from the ✦ row, at its tab `tab`, and answers the tab's panel once the place has slid in: Playwright tries a
+ * click on what still moves again, with that scrolled to the place's bottom edge, which moves a list scrolled before.
+ */
 async function openPlugins(window: Page, tab: '已安装' | '插件目录' = '已安装') {
   await window.locator('.canvas').waitFor()
   await unfoldPlaces(window)
   await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
   await window.getByRole('tab', { name: tab }).click()
+  await expect.poll(() => window.getByRole('region', { name: '插件' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
   return window.getByRole('tabpanel', { name: tab })
 }
 

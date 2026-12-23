@@ -10,7 +10,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { BackendModel, Session } from '../api'
+import type { BackendModel, RunFailureCode, Session } from '../api'
 import { mediaKinds } from '../image'
 import type { DownloadStage } from '../models'
 import type { EngineState } from '../standing'
@@ -298,8 +298,8 @@ export type JobEvent = { seq: number; at: number } &
     /** A newer preview is at `GET /jobs/<job>/preview` while the job runs. */
     | { type: 'preview' }
     /** `gpuSeconds` is how long the job held the GPU, not how long it waited for it. */
-    | { type: 'done'; outputs: JobOutput[]; seed?: number; cost?: Cost; gpuSeconds: number }
-    | { type: 'failed'; reason: string; gpuSeconds: number }
+    | { type: 'done'; outputs: JobOutput[]; seed?: number; cost?: Cost; note?: string; gpuSeconds: number }
+    | { type: 'failed'; reason: string; code?: RunFailureCode; said?: string; gpuSeconds: number }
     | { type: 'cancelled'; gpuSeconds: number }
     /** It was running when the worker stopped. */
     | { type: 'interrupted'; reason: string }

@@ -192,6 +192,7 @@ function scene(doc: ProjectDocument, look: string | null = null, session: Partia
       rev: 0,
       runs: [],
       preferences: {},
+      plugins: { plugins: [] },
       contributions: { entries: [] },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },

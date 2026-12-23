@@ -35,11 +35,12 @@ export function OriginalPanel({ store, page, recipe }: { store: Store; page: Edi
   const said = useRunGo(store, node, recipe, made?.provenance, run, fresh, [])
   const ran = useRunReason(store, page, failureOf(page))
   const busy = isBusy(run)
-  const stop = said.blocked?.reason ?? said.input ?? said.refusal
+  const stop = said.blocked?.reason ?? said.input ?? said.refusal?.tip
   const reason = busy || stop === undefined ? ran : <Reason store={store} text={stop} />
   const go = () => void generate(store, node)
-  // One name before and after a run, as every bright button has; what it takes stands beside it, as the others have it.
-  const button = { ...said, label: p.results.length ? '重新生成' : '生成', estimate: null }
+  // One name before and after a run, as every bright button has, but for a job that was lost, which it waits for; what
+  // it takes stands beside it, as the others have it.
+  const button = { ...said, label: said.lost ? said.label : p.results.length ? '重新生成' : '生成', estimate: null }
   return (
     <PagePanel
       store={store}

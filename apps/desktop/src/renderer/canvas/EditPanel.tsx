@@ -9,9 +9,10 @@ import { stillOf } from '@picreation/kernel/shared/image'
 import { stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
 import * as act from '../actions'
+import { api } from '../bridge'
 import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
-import { holds, useStore, type Store } from '../store'
-import { blockedTip, Stat } from '../ui/labels'
+import { holds, lostStep, useStore, type Store } from '../store'
+import { blockedTip, ORDERS_AGAIN, Stat } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
@@ -23,7 +24,7 @@ import { useStepReason } from './EditReason'
 import type { EditPage } from './hooks/useEditPage'
 import { MissingStep } from './MissingNode'
 import { PictureResults } from './PictureResults'
-import { Estimate, useStepsPrice } from './RecipeBar'
+import { awayTip, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
 import { StepSettings, type Sides } from './StepForm'
 import { blockerWords, isBusy, stepName } from './stepState'
 
@@ -55,6 +56,9 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   // What the tool made before its press was undone comes back as it is, for nothing.
   const undone = !page.own && link.fresh && !pending
   const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
+  // A job one of them lost is waited for alone; those after it run once it is there, at the price the button then says.
+  const lost = useStore(store, (s) => (pending ? undefined : lostStep(s, page.node, toRun)))
+  const again = run?.state === 'failed' && run.kind === 'steps' && (run.code === 'expired' || run.request !== undefined)
   const priced = useStepsPrice(
     store,
     toRun.map((l) => checks.checks.get(l.step.id)),
@@ -63,7 +67,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
 
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
   const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
-  const why = c?.enabled && mayRun && !instant ? offWhy(c) : undefined
+  const why = c?.enabled && mayRun && !instant && !lost ? offWhy(c) : undefined
   const reason = useStepReason(store, page, step, settings, kinds, why)
 
   /** Why the button of a step of `c` would do nothing, or nothing new. */
@@ -101,7 +105,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       {busy ? (
         <Progress store={store} page={page} />
       ) : (
-        mayRun && !instant && c?.enabled && price && <Estimate estimate={price} {...price} />
+        mayRun && !instant && !lost && c?.enabled && price && <Estimate estimate={price} {...price} />
       )}
       {!busy && resized && (
         <Stat label="尺寸" mono>
@@ -116,14 +120,26 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     <Bright store={store} icon={<Check />} label="完成" keys="putToolAway" onPress={() => page.do.putAway()} />
   ) : (
     <StoppedOr store={store} id={page.node}>
-      <Bright
-        store={store}
-        icon={<Spark />}
-        label={c.data.verb ?? c.data.name}
-        off={why}
-        price={price}
-        onPress={() => void page.do.run().catch(act.failed)}
-      />
+      {lost ? (
+        <Bright
+          store={store}
+          icon={<Again />}
+          label={waitLabel(lost)}
+          about={waitTip(lost)}
+          off={lost.away && blockedTip('off', awayTip(lost))}
+          onPress={() => void api.reconnect(lost.id).catch(act.failed)}
+        />
+      ) : (
+        <Bright
+          store={store}
+          icon={<Spark />}
+          label={c.data.verb ?? c.data.name}
+          about={again && toRun.some((l) => l.step.id === run.step?.id) ? ORDERS_AGAIN : undefined}
+          off={why}
+          price={price}
+          onPress={() => void page.do.run().catch(act.failed)}
+        />
+      )}
     </StoppedOr>
   )
   const shown = reason || busy || action || (!busy && resized)

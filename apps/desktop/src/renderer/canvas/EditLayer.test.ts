@@ -1,7 +1,8 @@
-import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, PluginInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { callOf, chain, type Size, type Step } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
+import type { State } from '../store'
 import {
   availability,
   editable,
@@ -273,29 +274,30 @@ const generated = (model: string): ImageParams => {
   return p
 }
 
-/** The one backend, with only what a step's check reads of it and its downloads. */
+/** The one backend, with only what a step's check reads of it and its downloads, and where the step's plugin stands. */
 const backend = (
-  change: { ready?: boolean; missing?: string; problem?: string; downloading?: number; runsOn?: Record<string, string> } = {},
-): BackendInfo => {
-  const { ready = true, missing, problem, downloading = 0, runsOn = {} } = change
+  change: {
+    ready?: boolean
+    starting?: boolean
+    missing?: string
+    downloading?: number
+    runsOn?: Record<string, string>
+    plugin?: PluginInfo['state']
+  } = {},
+) => {
+  const { ready = true, starting, missing, downloading = 0, runsOn = {}, plugin = 'active' } = change
   const library = { items: [{ id: 'engine', progress: downloading }] }
-  return {
+  const info = {
     models: ready ? [{ id: 'm', backend: 'moss' }] : [],
     backends: [
-      {
-        id: 'moss',
-        name: 'Moss',
-        plugin: 'moss',
-        ready,
-        offers: {},
-        library,
-        ...(missing ? { missing } : {}),
-        ...(problem ? { problem } : {}),
-      },
+      { id: 'moss', name: 'Moss', plugin: 'moss', ready, offers: {}, library, ...(starting && { starting }), ...(missing && { missing }) },
     ],
     runsOn,
-  } as unknown as BackendInfo
+  }
+  return { backend: info, plugins: { plugins: [{ id: 'test.steps', state: plugin }] } } as unknown as Pick<State, 'backend' | 'plugins'>
 }
+
+const stepped = picture([{ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }])
 
 it.each<[string | undefined, string, number]>([
   [undefined, '1.png', 1],
@@ -324,10 +326,11 @@ it('a step a run failed on says so while its engine starts again', () => {
 it.each([
   ['the backend becomes ready', [generated('m'), backend({ ready: false })], [generated('m'), backend()]],
   [
-    'the engine that was starting cannot start',
+    'the backend gives up starting',
+    [generated('m'), backend({ ready: false, starting: true })],
     [generated('m'), backend({ ready: false })],
-    [generated('m'), backend({ ready: false, problem: '引擎无法启动' })],
   ],
+  ['the plugin of one of them is back after a crash', [stepped, backend({ plugin: 'crashed' })], [stepped, backend()]],
   ['a credential the backend needs is filled in', [generated('m'), backend({ missing: 'API 密钥' })], [generated('m'), backend()]],
   ['the picture’s model changes', [generated('m'), backend()], [generated('x'), backend()]],
   [

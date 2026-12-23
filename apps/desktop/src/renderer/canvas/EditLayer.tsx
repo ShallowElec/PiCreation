@@ -343,7 +343,7 @@ export function checkStepsOnce(store: Store, id: string, key: string): Promise<S
 export function useStepChecks(store: Store, id: string, p: ImageParams | null, kinds: StepKinds, tool?: HeldTool): StepChecks {
   const [state, setState] = useState(NOT_ASKED)
   const [asked, ask] = useReducer((n: number) => n + 1, 0)
-  const key = useStore(store, (s) => p && stepChecksKey(p, s.backend))
+  const key = useStore(store, (s) => p && stepChecksKey(p, s))
   useEffect(() => {
     if (key === null) {
       setState(NOT_ASKED)

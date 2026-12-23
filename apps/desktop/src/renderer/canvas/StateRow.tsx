@@ -13,7 +13,7 @@ import * as act from '../actions'
 import { Again, Back, Eye, More, Off, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
-import { holds, useStore, type Store } from '../store'
+import { holds, lostStep, useStore, type Store } from '../store'
 import { stateTip } from '../ui/labels'
 import { useStopped } from './CardControls'
 import { IconMenu, MenuAction } from './controls'
@@ -22,7 +22,7 @@ import { changedSince, recipeFieldOf } from './differences'
 import { frames, inputSize, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
 import type { StepDef } from './editPage'
 import { stepIcon } from './EditRail'
-import { aboutSeconds, priceText, priceTip, useStepsPrice } from './RecipeBar'
+import { aboutSeconds, priceText, priceTip, useStepsPrice, WaitAgain } from './RecipeBar'
 import { padRatio, type Sides } from './StepForm'
 import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
 
@@ -425,9 +425,10 @@ function StateCard({
 }
 
 /**
- * 全部更新: runs every step out of date, up to the first that cannot run, with what that takes and costs. While the picture
- * runs, and for a moment after its run was stopped, so that a second press of the stop starts nothing, it stands where it
- * stood before, off and as it read, so the cards beside it do not move.
+ * 全部更新: runs every step out of date, up to the first that cannot run, with what that takes and costs; while one of them
+ * has a job at its platform that was lost, it waits for that instead, as another would be paid for again. While the
+ * picture runs, and for a moment after its run was stopped, so that a second press of the stop starts nothing, it stands
+ * where it stood before, off and as it read, so the cards beside it do not move.
  */
 function UpdateAll({
   store,
@@ -451,6 +452,7 @@ function UpdateAll({
   const stopped = useStopped(store, id)
   const kinds = useEditSteps(store)
   const stale = staleSteps(links)
+  const lost = useStore(store, (s) => lostStep(s, id, stale))
   const stop = stale.findIndex((l) => checks.get(l.step.id)?.blocker)
   const price = useStepsPrice(
     store,
@@ -472,6 +474,7 @@ function UpdateAll({
   const read = useRef(now)
   if (!held) read.current = now
   if (!stands || !(due || held)) return null
+  if (lost && !held) return <WaitAgain lost={lost} look="states-update" />
   const said = read.current
   const blocked = held || stop < 0 ? undefined : blockerWords(checks.get(stale[stop]!.step.id))?.tip
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.

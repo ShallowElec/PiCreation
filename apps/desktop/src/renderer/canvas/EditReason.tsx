@@ -9,12 +9,12 @@ import { failedStep, sizeBlocker, stepsOf, type Step, type StepCheck } from '@pi
 import * as act from '../actions'
 import { SettingsText } from '../chrome/settings/sections'
 import { placeAt, jump } from '../places/places'
-import { holds, useStore, type Store } from '../store'
+import { holds, lostStep, useStore, type Store } from '../store'
 import { stateTip } from '../ui/labels'
 import { frames, staleBefore, taskBlocker, toolWaits, type StepKinds } from './EditLayer'
 import type { StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
-import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, type StepsPrice } from './RecipeBar'
+import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, WaitAgain, type StepsPrice } from './RecipeBar'
 import { Away, RunStatus, useAway } from './RunStatus'
 import { blockerWords, isBusy, stepName } from './stepState'
 
@@ -85,6 +85,7 @@ export function useStepReason(
   const { links } = frames(p)
   // A run makes what is out of date before it too, and one of those may be what cannot run.
   const stale = link ? staleBefore(links, link) : []
+  const waited = useStore(store, (s) => lostStep(s, node, stale))
   const price = useStepsPrice(
     store,
     stale.map((l) => checks.get(l.step.id)),
@@ -159,7 +160,12 @@ export function useStepReason(
   if (waits && last)
     return (
       <Reason store={store} text={waits}>
-        {mayRun && <Way label="更新前面的步骤" price={price} go={() => void act.runSteps(node, last.step.id)} />}
+        {mayRun &&
+          (waited ? (
+            <WaitAgain lost={waited} look="link" />
+          ) : (
+            <Way label="更新前面的步骤" price={price} go={() => void act.runSteps(node, last.step.id)} />
+          ))}
       </Reason>
     )
   if (ran)

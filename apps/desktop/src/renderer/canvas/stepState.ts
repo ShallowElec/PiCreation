@@ -2,9 +2,10 @@
  * How a picture's edit steps stand, in the words and tones every place that shows them uses: the row of states, the
  * page's panel, and a run's progress on the card and in the inspector.
  */
-import type { BackendInfo, Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
+import type { Contribution, RunKind, RunState } from '@picreation/kernel/shared/api'
 import { currentResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { isChanged, staleSteps, stepsOf, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
+import type { State } from '../store'
 import { BLOCKED, stateTip } from '../ui/labels'
 
 /** What a step of `kind` is called: as `kinds` name it, or, with its plugin gone and the name with it, that it is. */
@@ -49,7 +50,7 @@ const WHY_STALE: Record<string, string | undefined> = {
 
 /**
  * Whether a check's blocker is the step's own fault, which reads in the error colour at once: not a missing model, the
- * picture's to mend, nor a wait on a step before it or on an engine that is starting.
+ * picture's to mend, nor a wait on a step before it or on what is starting.
  */
 const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean => check?.cause === 'refused' || check?.cause === 'fault'
 
@@ -122,13 +123,19 @@ export interface RunStep {
 }
 
 /**
- * What run `run` of a picture whose steps are `links` is on: the step's name, as `kinds` name it, with its pass among
- * those the run goes through when there are several, the picture it made first counted as the first, 「局部重绘 2/3」,
- * and as the time left, the engine's for this step and what `checks` say the steps it comes to after take, a step they
- * do not time adding nothing. Without the engine's time it says none, as the rest is not the whole. While it makes the
- * picture and steps come after, the engine's phase with its pass, 「采样 1/3」, and the time of all of them, the steps up
- * to the first that cannot run, where the run stops; those it comes to are `queuedSteps`', by `same`. Undefined
- * otherwise, as for a picture with no step on.
+ * The phases in which an engine does not get on with its step, as the plugin API documents them (`Progress.phase`);
+ * one that waits its turn is `waiting`.
+ */
+const HOLDS = ['启动引擎', '加载模型', '连接中断，正在重连']
+
+/**
+ * What run `run` of a picture whose steps are `links` is on: the step's name, as `kinds` name it, or while its engine
+ * does not get on with it, why (`HOLDS`), with its pass among those the run goes through when there are several, the
+ * picture it made first counted as the first, 「局部重绘 2/3」, and as the time left, the engine's for this step and what
+ * `checks` say the steps it comes to after take, a step they do not time adding nothing. Without the engine's time it
+ * says none, as the rest is not the whole. While it makes the picture and steps come after, the engine's phase with its
+ * pass, 「采样 1/3」, and the time of all of them, the steps up to the first that cannot run, where the run stops; those it
+ * comes to are `queuedSteps`', by `same`. Undefined otherwise, as for a picture with no step on.
  */
 export function runStepOf(
   links: Link[],
@@ -154,7 +161,8 @@ export function runStepOf(
   const name = stepName(kinds, link.step.kind)
   const { index, count, base } = run.step
   const [pass, passes] = base ? [index + 2, count + 1] : [index + 1, count]
-  const text = passes > 1 ? `${name} ${pass}/${passes}` : name
+  const doing = HOLDS.find((phase) => phase === run.phase) ?? name
+  const text = passes > 1 ? `${doing} ${pass}/${passes}` : doing
   if (run.etaSeconds === undefined) return { text }
   return { text, etaSeconds: run.etaSeconds + time(queuedSteps(links, run, same)) }
 }
@@ -162,17 +170,22 @@ export function runStepOf(
 /**
  * What a check of picture `p`'s steps reads besides the plugins, as one string that changes when any of it does: the
  * steps, the picture they start from, its recipe (the model that redraws, the description), which backends can run
- * what and where each model runs, which say who runs a step, what it costs and whether it can run yet. Not the
+ * what and where each model runs, which say who runs a step, what it costs and whether it can run yet, and which of
+ * these and of the steps' own plugins are starting, so a check made meanwhile is made again once they are up. Not the
  * backend's downloads, which change often and none of that.
  */
-export function stepChecksKey(p: ImageParams, backend: BackendInfo): string {
-  // With what is wrong with each, as one that was starting may end with a problem and never be ready.
-  const backends = backend.backends.map((b) => [b.id, b.ready, b.missing ?? null, b.problem ?? null])
+export function stepChecksKey(p: ImageParams, { backend, plugins }: Pick<State, 'backend' | 'plugins'>): string {
+  const backends = backend.backends.map((b) => [b.id, b.ready, !!b.starting || b.busy !== undefined, b.missing ?? null])
+  const steps = stepsOf(p)
+  const starting = plugins.plugins
+    .filter((x) => (x.state === 'starting' || x.state === 'crashed') && steps.some((s) => s.kind.startsWith(`${x.id}:`)))
+    .map((x) => x.id)
   return JSON.stringify([
-    stepsOf(p),
+    steps,
     currentResult(p)?.asset ?? null,
     p.recipe ?? null,
     backends,
+    starting,
     backend.models.map((m) => m.id),
     backend.runsOn,
   ])

@@ -510,6 +510,14 @@ body,
   padding: 9px 12px 10px;
 }
 
+/* What the picture above did not follow of its request (`Made.note`), cut to a line. */
+.card2d-note {
+  overflow: hidden;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .card2d-line {
   display: flex;
   align-items: center;
@@ -1133,6 +1141,10 @@ body,
   text-overflow: ellipsis;
 }
 
+.card2d-reason.opens {
+  cursor: pointer;
+}
+
 .card2d-error .chip {
   order: 2;
   height: var(--over-chip);
@@ -1145,6 +1157,15 @@ body,
   order: 1;
   background: #ffffff10;
   color: var(--sr-t1);
+}
+
+/* Under the chips, over the whole band; on media too short for it, what is over the media scrolls. */
+.card2d-error .said-box {
+  order: 4;
+}
+
+.card2d-over:has(.said-box) {
+  overflow-y: auto;
 }
 
 /* The count of results, at the end of the chips, where the band covers its corner of the media. */

@@ -309,6 +309,11 @@ export async function run(store: Store, ids: string[]): Promise<void> {
   if (runnable.length) await started(runnable)
 }
 
+/** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */
+export async function runAnew(id: string): Promise<void> {
+  await started([id], { anew: true })
+}
+
 /**
  * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
  * like making a picture. `free`, as an instant run sends it, has the kernel run them only while they spend nothing;

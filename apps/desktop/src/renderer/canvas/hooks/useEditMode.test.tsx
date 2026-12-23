@@ -111,6 +111,7 @@ function canvas(
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
       backend: { models: [], backends: [] },
+      plugins: { plugins: [] },
     } as unknown as Session,
     { state: 'idle' },
   )

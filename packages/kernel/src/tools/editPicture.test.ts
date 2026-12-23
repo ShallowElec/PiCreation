@@ -36,6 +36,8 @@ const backends: SessionBackends = {
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
+  platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+  running: () => true,
   steps: {
     check: async (job) =>
       job.steps.map((s) =>
@@ -134,6 +136,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
       llmSpent: () => undefined,
       spent: () => undefined,
       save: () => undefined,
+      openRequests: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
     () => `id${++records}`,

@@ -1748,12 +1748,15 @@ describe('Backends', () => {
         {},
         '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
       ],
-      ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '正在启动引擎', true],
-    ])('a task is refused with a reason when %s', async (_, models, overrides, reason, starting = false) => {
+    ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
       const check = vi.fn()
-      const refused = { ok: false, reason, ...(starting ? { starting } : {}) }
-      expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual(refused)
+      expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })
       expect(check).not.toHaveBeenCalled()
+    })
+
+    it('a task that a backend still starting may take is refused as one to ask again', async () => {
+      const backends = tasks({ active: [r], local: [] }, { check: vi.fn() }, 'c')
+      expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '正在启动引擎', starting: true })
     })
 
     it('a task waits for the engine that can do it while that one is busy starting, and is told so rather than refused', async () => {
@@ -2363,6 +2366,33 @@ describe('each person’s keys and choices', () => {
     const call = (account: string): TaskCall => ({ task: 'remove-background', recipe, width: 64, height: 64, account })
     const [a, b] = [await backends.checkTask(call('a')), await backends.checkTask(call('b'))]
     expect([a.ok, b.ok]).toEqual([true, false])
+  })
+
+  it('never hands a job sent to a platform to a replacement of its plugin for the same model', async () => {
+    const { backends, sent } = server({ a: 'sk-a' }, [M])
+    const from = { index: 0, sent: { to: { backend: 'cloud', plugin: 'previous', platform: '云端' } } }
+    await expect(backends.runner(files).generate({ ...job([]), account: 'a' }, { ...hooks(), from })).rejects.toThrow(
+      '「云端」插件没有在运行',
+    )
+    expect(sent).toEqual([])
+  })
+
+  it.each<[string, { plugin: string; key?: string }, string, unknown[][]]>([
+    [
+      'asks the platform’s own plugin where a job stands, with the key of whose it is',
+      { plugin: 'c', key: 'sk-a' },
+      'completed',
+      [['cloud', { id: 'r1' }, { apiKey: 'sk-a' }]],
+    ],
+    ['asks no replacement of the plugin a job was sent by', { plugin: 'other', key: 'sk-a' }, 'unknown', []],
+    ['asks nothing without a key', { plugin: 'c' }, 'unknown', []],
+  ])('%s', async (_, { plugin, key }, status, asked) => {
+    const query = vi.fn(async () => 'completed' as const)
+    const { backends } = server(key ? { a: key } : {}, [M])
+    backends.attach([{ id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' }], { query } as unknown as BackendCalls)
+    backends.catalog('cloud', offering(true, [M]))
+    expect(await backends.query({ backend: 'cloud', plugin, platform: '云端' }, { id: 'r1' }, 'a')).toBe(status)
+    expect(query.mock.calls).toEqual(asked)
   })
 
   it.each([

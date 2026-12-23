@@ -1,4 +1,4 @@
-import type { Contribution, RunState, Session } from '@picreation/kernel/shared/api'
+import type { Contribution, OpenRequest, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
@@ -53,6 +53,8 @@ interface Setup {
   /** What the kernel answers, or that it has not yet. */
   checks?: StepCheck[] | Error | 'asked'
   run?: RunState
+  /** The jobs at their platforms that were lost. */
+  requests?: OpenRequest[]
   scopes?: string[]
   state?: string | null
   hand?: boolean
@@ -110,6 +112,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
       runs: more.run ? [more.run] : [],
+      openRequests: more.requests ?? [],
       backend: {
         models: more.models ?? [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: [] }],
         backends: [
@@ -629,6 +632,62 @@ it('says in the tip of a folded panel’s button what stands round it unfolded, 
   await page.settle(() => store.set({ inspectorFolded: true }))
   const said = '种子已固定，结果会一样\n预计约 8 秒，US$0.50'
   expect([button()!['aria-disabled'], button()!['data-tip'], button()!['aria-description']]).toEqual([true, said, said])
+})
+
+const lost = (more: Partial<OpenRequest> = {}): OpenRequest => ({
+  ...{ id: 'r1', title: '局部重绘', node: 'p', kind: 'steps', step: 's', platform: '云平台', at: 1, status: 'lost', reconnects: true },
+  ...more,
+})
+const LATER = [paint({ text: '金色' }), paint({ text: '银色' }, 't')]
+it.each<[string, string, Setup]>([
+  ['a step whose job was lost', '重新连接', { requests: [lost()] }],
+  ['a step whose job is done and paid for', '取回结果', { requests: [lost({ unfetched: true })] }],
+  ['a step after the one whose job was lost', '重新连接', { steps: LATER, state: 't', requests: [lost()] }],
+])('the button of %s waits for that with %s, and orders and prices nothing', async (_, word, setup) => {
+  const wait = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const { page, store, later, button } = await open({ checks: [check(PRICED), { ...check(PRICED), id: 't' }], ...setup })
+  expect([page.text().includes('预计花费'), JSON.stringify(button() ?? '').includes('US$')]).toEqual([false, false])
+  await page.click(word)
+  await later()
+  expect(wait).toHaveBeenCalledWith('r1')
+  expect(run).not.toHaveBeenCalled()
+  // Once it is let go of, the button orders again.
+  await page.settle(() => store.set({ openRequests: [] }))
+  expect(page.text()).not.toContain(word)
+})
+
+it('says why a lost job cannot be waited for while its platform’s plugin is off', async () => {
+  const { button } = await open({ checks: [check()], requests: [lost({ away: true })] })
+  expect(button()).toMatchObject({ 'aria-disabled': true, 'data-tip': '已停用：「云平台」插件没有在运行' })
+})
+
+it('names the button of 原图 by what it does for a job that was lost, at no price', async () => {
+  const { step: _step, ...making } = lost({ kind: 'generate' })
+  const { page } = await open({ state: null, made: true, requests: [making] })
+  expect([page.text().includes('重新连接'), page.text().includes('重新生成'), page.text().includes('预计花费')]).toEqual([
+    true,
+    false,
+    false,
+  ])
+})
+
+it.each<[string, object, boolean]>([
+  ['has nothing left of', { code: 'expired' }, true],
+  ['may have charged for', { request: 'r1' }, true],
+  ['never had', {}, false],
+])('says that a press pays again for what the platform %s', async (_, how, again) => {
+  const step = { id: 's', input: asset('a'), call: callOf(paint({ text: '金色' })) }
+  const { button } = await open({ checks: [check(PRICED)], run: failed({ step, ...how }) })
+  expect(String(button()!['data-tip']).includes('提交新的任务，会再次计费')).toBe(again)
+})
+
+it('has the row of states wait for a lost job in place of 全部更新', async () => {
+  const wait = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined)
+  const { page } = await open({ steps: LATER, state: null, checks: [check(PRICED)], requests: [lost()] })
+  expect(page.text()).not.toContain('全部更新')
+  await page.click('重新连接')
+  expect(wait).toHaveBeenCalledWith('r1')
 })
 
 it('says what updating the steps before costs beside it', async () => {

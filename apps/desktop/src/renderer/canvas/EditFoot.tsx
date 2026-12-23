@@ -67,6 +67,7 @@ export function Bright({
   icon,
   label,
   keys = 'run',
+  about,
   off,
   price,
   onPress,
@@ -76,12 +77,14 @@ export function Bright({
   label: string
   /** The command whose keys press it too. */
   keys?: 'run' | 'putToolAway'
+  /** What a press does besides what its word says. */
+  about?: string | undefined
   off?: string | undefined
   price?: StepsPrice | null
   onPress(): void
 }) {
   const keyOf = useKeyOf(store)
-  const tip = [off ?? `${label} ${keyOf(keys)}`, price && priceTip(price)].filter(Boolean).join('\n')
+  const tip = [off ?? `${label} ${keyOf(keys)}`, off === undefined && about, price && priceTip(price)].filter(Boolean).join('\n')
   return (
     <button
       className="edit-action"
