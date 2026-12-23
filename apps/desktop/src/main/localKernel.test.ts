@@ -110,3 +110,10 @@ it('leaves the kernel running when the window came back to 本机 while it was a
   await Promise.all([settling, running])
   expect(did).toEqual([])
 })
+
+it('starts again after it was stopped for an update that could not be installed, whatever relies on it', async () => {
+  const { local, did } = kernel({ ...NOTHING, remote: true })
+  await local.stop()
+  await local.run()
+  expect(did).toEqual(['stop', 'start'])
+})
