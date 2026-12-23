@@ -359,15 +359,11 @@ export function MaskTool({
     const kept = waited.current && object.current
     waited.current = waits
     if (mode !== 'object' || waits) return
-    if (platform !== undefined) {
-      // A click kept for the engine here goes to no platform, which charges for each.
-      if (!kept) return
-      endObject(object, asked)
-      setPicked(null)
-    } else if (kept) void finding.current()
+    // Kept until what it needs was there, or until the person named a platform beside its price, which is their yes to it.
+    if (kept) void finding.current()
     // Looking at a picture takes an engine seconds and the mask of a click a tenth of one, so it looks before the first
     // click. If it cannot, that click says why. A platform would charge for the look.
-    else api.selectObject(source, []).catch(() => undefined)
+    else if (platform === undefined) api.selectObject(source, []).catch(() => undefined)
   }, [mode, waits, source, platform])
 
   /**
