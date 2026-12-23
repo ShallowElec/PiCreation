@@ -216,6 +216,8 @@ const MEMBER_SITES_CALLS = new Set(
 const JOIN = /^([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 /** How often idle project kernels are looked for. */
 const IDLE_SWEEP_MS = 60_000
+/** How long `close` waits for what is still being written, as on a network folder that no longer answers. */
+const CLOSE_WAIT_MS = 10_000
 /** Where a part's upload goes when whole: a project's pictures, its project files, or a plugin for the server's worker. */
 const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/media|\/projects\/import|\/plugin-archive)$/
 const TOO_LARGE_PICTURE = '图片超过 4 GB'
@@ -373,7 +375,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         ),
     })
     const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
-    /** What is written to people's folders and the index for a page or a kernel that may be gone before it is done. */
+    /** The requests being answered, and what is written for a page or a kernel that may be gone before it is done. */
     const writing = new Set<Promise<unknown>>()
     /** `work`, which `close` waits for. */
     const finished = <T>(work: Promise<T>): Promise<T> => {
@@ -1012,7 +1014,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (safe && pathname === '/') {
         const who = signedIn(req)
         if (!who) return notSignedIn(req, res, { href: '/join', text: '我已有账号' })
-        return finished(home(res, who.account, url.searchParams.has('joined')))
+        return home(res, who.account, url.searchParams.has('joined'))
       }
       const call = /^\/gateway\/rpc\/([^/]+)$/.exec(pathname)?.[1]
       if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {
@@ -1043,7 +1045,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     server.on('request', (req: IncomingMessage, res: ServerResponse) => {
-      handle(req, res).catch((error: unknown) => {
+      finished(handle(req, res)).catch((error: unknown) => {
         log(`${req.method} ${new URL(req.url ?? '/', 'http://gateway').pathname} failed: ${String(error)}`)
         const { code, message, detail } = told(error, true)
         if (!res.headersSent) json(res, STATUS[code], { error: message, code, detail })
@@ -1126,7 +1128,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         // After the kernels, whose runs it finishes no more and whose last calls it answers.
         await worker.close()
         // While the root is this gateway's alone.
-        await Promise.all([devices.close(), agentTokens.close(), Promise.allSettled(writing)])
+        let timer: NodeJS.Timeout | undefined
+        const late = new Promise<'late'>((resolve) => {
+          timer = setTimeout(() => resolve('late'), CLOSE_WAIT_MS)
+        })
+        const saved = Promise.all([devices.close(), agentTokens.close(), Promise.allSettled(writing)])
+        if ((await Promise.race([saved, late])) === 'late') log('stopped before everything was written: a file did not take it in time')
+        clearTimeout(timer)
         await unlock()
       },
     }

@@ -16,8 +16,8 @@ import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
 /** While set, what happens as the gateway next looks into a trash, before it knows what is there. */
 const trashing = vi.hoisted((): { meanwhile: (() => Promise<void>) | null } => ({ meanwhile: null }))
-/** While set, what the next write of a person's state waits for. */
-const saving = vi.hoisted((): { held: Promise<void> | null } => ({ held: null }))
+/** While set, what each write of the file named waits for, and how many do. */
+const saving = vi.hoisted((): { file: string; held: Promise<void> | null; waiting: number } => ({ file: '', held: null, waiting: 0 }))
 
 // A file or folder whose name ends in `.vanishing` is deleted just as the gateway looks at it, as a project's kernel
 // renames its temporary files and deletes others while the gateway walks a person's folder.
@@ -35,7 +35,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     lstat: (async (path: string, ...rest: []) => (await vanish(path), fs.lstat(path, ...rest))) as typeof fs.lstat,
     readdir: (async (path: string, ...rest: []) => (await vanish(path), fs.readdir(path, ...rest))) as typeof fs.readdir,
     writeFile: (async (path: string, ...rest: [string]) => {
-      if (String(path).includes('/prefs.json.')) await saving.held
+      if (saving.held && String(path).includes(`/${saving.file}.`)) {
+        saving.waiting++
+        await saving.held
+      }
       return fs.writeFile(path, ...rest)
     }) as typeof fs.writeFile,
   }
@@ -679,25 +682,62 @@ describe("a server's people and their projects", () => {
       .toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
   })
 
-  it('lets go of its folder only once the project whose page was opened last is remembered', async () => {
-    const { url, cookie, ids } = await serverWith(1)
+  /** Has the writes of `file` wait until what it answers is called. */
+  function holdWrites(file: string): () => void {
     const { promise, resolve } = Promise.withResolvers<void>()
+    Object.assign(saving, { file, held: promise, waiting: 0 })
     onTestFinished(() => {
       saving.held = null
       resolve()
     })
-    saving.held = promise
-    await opened(url, ids[0]!, cookie)
+    return resolve
+  }
+
+  it.each([
+    [
+      'the project whose page was opened last is remembered',
+      'prefs.json',
+      (url: string, cookie: string, id: string) => opened(url, id, cookie),
+      async (id: string) => {
+        const home = join(root, 'people', await ownerId())
+        const { lastProject } = JSON.parse(await readFile(join(home, 'prefs.json'), 'utf8')) as Person
+        return lastProject === join(home, 'projects', `项目${id}`)
+      },
+    ],
+    [
+      'the member a page invited is written down, though the page is gone',
+      'accounts.json',
+      async (url: string, cookie: string) => void callGateway(url, cookie, 'members.invite', '小红').catch(() => undefined),
+      async () => (await readFile(join(root, 'accounts.json'), 'utf8')).includes('小红'),
+    ],
+  ])('lets go of its folder only once %s', async (_, file, ask, written) => {
+    const { url, cookie, ids } = await serverWith(1)
+    const release = holdWrites(file)
+    await ask(url, cookie, ids[0]!)
+    await vi.waitFor(() => expect(saving.waiting).toBe(1))
     const { pid } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { pid: number }
     const closing = stop(running[0]!)
     // The worker is the last to go: from then on only the write is waited for.
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow('ESRCH'), { timeout: 4_000, interval: 50 })
     const held = existsSync(join(root, '.lock'))
-    resolve()
+    release()
     await closing
-    const home = join(root, 'people', await ownerId())
-    const { lastProject } = JSON.parse(await readFile(join(home, 'prefs.json'), 'utf8')) as Person
-    expect([held, lastProject]).toEqual([true, join(home, 'projects', `项目${ids[0]}`)])
+    expect([held, await written(ids[0]!)]).toEqual([true, true])
+  })
+
+  it('lets go of its folder though a write never ends, and logs it', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    holdWrites('prefs.json')
+    await opened(url, ids[0]!, cookie)
+    const { setTimeout } = globalThis
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) =>
+      setTimeout(fn, ms === 10_000 ? 10 : ms)) as typeof setTimeout)
+    onTestFinished(() => void vi.restoreAllMocks())
+    await stop(running[0]!)
+    expect([existsSync(join(root, '.lock')), logged.at(-1)]).toEqual([
+      false,
+      'stopped before everything was written: a file did not take it in time',
+    ])
   })
 
   it('sends the person on to the project whose page they opened last, after the gateway started again', async () => {
