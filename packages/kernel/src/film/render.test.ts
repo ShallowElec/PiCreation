@@ -67,6 +67,10 @@ describe('film render', () => {
     expect(check.durationFrames).toBe(48)
     expect(check.errors).toContainEqual(expect.objectContaining({ code: 'caption-overflow' }))
     expect(srtOf(playedCut(cut(source, source, sound(media('wav', 'b')))))).toContain('00:00:00,250 --> 00:00:01,250')
+    // What a split has parted is read as one line while it meets.
+    const halves = cut(source, source, sound(media('wav', 'b')))
+    halves.captions = [6, 18, 32].map((start, i) => ({ ...halves.captions[0]!, id: `half-${i}`, start, frames: 12 }))
+    expect(srtOf(playedCut(halves)).match(/.* --> .*/g)).toEqual(['00:00:00,250 --> 00:00:01,250', '00:00:01,333 --> 00:00:01,833'])
   })
 
   it('preflights missing assets, encoder availability, source windows and audio overflow', async () => {
@@ -334,7 +338,7 @@ describe('film render', () => {
     const value = cut(source, source, source)
     Object.assign(value.clips[0]!, { inFrame: 6, speed: 0.5 })
     const { source: _source, inFrame: _inFrame, ...sound } = value.sounds[0]!
-    value.sounds = [{ ...sound, start: ['a', 0, 'cut'], frames: 24, cutEnd: true }]
+    value.sounds = [{ ...sound, start: ['a', 0, 'cut', 'own'], frames: 24, cutEnd: true }]
     const heard =
       'atrim=start=0.25:duration=0.5,asetpts=PTS-0.25/TB,aresample=async=1:first_pts=0,atempo=0.5,volume=0.4,afade=t=in:st=0:d=0.125,afade=t=out:st=0.875:d=0.125'
     expect(await mixed(value)).toContain(heard)

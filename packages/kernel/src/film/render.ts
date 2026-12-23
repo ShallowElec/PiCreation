@@ -7,12 +7,14 @@ import { within } from '../processes'
 import {
   audible,
   cutSchema,
+  endOf,
   fadeFrames,
   fitsSource,
   pictureLength,
   playedCut,
   sourceEnd,
   type Cut,
+  type PlayedCaption,
   type PlayedClip,
   type PlayedCut,
   type PlayedSound,
@@ -330,8 +332,14 @@ export async function preflightCut(
 
 /** Escapes SRT syntax by making each cue a single block; FFmpeg reads this sidecar, never caption text in a filter. */
 export function srtOf(cut: PlayedCut): string {
-  return cut.captions
-    .filter((caption) => caption.frames > 0 && caption.text.trim())
+  const lines: PlayedCaption[] = []
+  for (const caption of cut.captions.filter(({ frames, text }) => frames > 0 && text.trim())) {
+    // The two halves of one that was split with its sound are read as one.
+    const before = lines.findLast((line) => endOf(line) === caption.start && line.text === caption.text)
+    if (before) before.frames += caption.frames
+    else lines.push({ ...caption })
+  }
+  return lines
     .map(
       (caption, index) =>
         `${index + 1}\n${srtTime(seconds(caption.start, cut.fps))} --> ${srtTime(seconds(caption.start + caption.frames, cut.fps))}\n${caption.text
