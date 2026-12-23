@@ -108,7 +108,7 @@ function masking() {
   }
   store.set({ contributions: { entries: [kind as unknown as Contribution] } })
   const upload = Promise.withResolvers<string>()
-  vi.spyOn(api, 'importImage').mockReturnValue(upload.promise)
+  vi.spyOn(api, 'storePicture').mockReturnValue(upload.promise)
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
   return { store, step, doc, upload, execute }
 }
@@ -192,6 +192,25 @@ it.each<[string, (upload: PromiseWithResolvers<string>) => void, string[]]>([
   expect(order).toEqual(done)
 })
 
+it('a mask whose upload is never answered is waited for only until the next stroke, whose mask the steps run with', async () => {
+  const { store, step, upload, execute } = masking()
+  execute.mockResolvedValue({ ok: true, rev: 0, result: null })
+  const says = vi.spyOn(toasts, 'toast')
+  const ran = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  vi.mocked(api.storePicture).mockImplementationOnce(
+    (_, over) => new Promise((_, reject) => over.addEventListener('abort', () => reject(over.reason as Error))),
+  )
+  const page = await stroke(store)
+  await page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.fire('pointerup', 'mask-tool', { button: 0, pointerId: 1 })
+  await page.settle(() => upload.resolve(mask))
+  await runSteps(store, 'p')
+  expect(commandsOf(execute)).toEqual([
+    { command: 'image.setSteps', args: { id: 'p', steps: [{ ...step, settings: { area: mask, count: 1 } }] } },
+  ])
+  expect([ran.mock.calls.length, says.mock.calls]).toEqual([1, []])
+})
+
 afterEach(() => vi.restoreAllMocks())
 
 /**
@@ -223,7 +242,7 @@ function brush(onMask: (mask: string) => void = none) {
   vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
     Object.assign(make(tag), tag === 'canvas' ? { getContext: () => context } : {}),
   )
-  vi.spyOn(api, 'importImage').mockResolvedValue(`${'c'.repeat(64)}.png`)
+  vi.spyOn(api, 'storePicture').mockResolvedValue(`${'c'.repeat(64)}.png`)
   const panel = createElement(MaskPanel, {
     description: undefined,
     mask: null,

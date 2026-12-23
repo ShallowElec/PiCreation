@@ -159,18 +159,34 @@ function endObject(object: RefObject<Selecting | null>, asked: RefObject<number>
   if (state.status) update({ status: null })
 }
 
-/** Stores what `canvas` shows in the project as a PNG; its asset id. */
-async function store(canvas: HTMLCanvasElement): Promise<string> {
+/** Stores what `canvas` shows in the project as a PNG, until `over`; its asset id. */
+async function store(canvas: HTMLCanvasElement, over: AbortSignal): Promise<string> {
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('遮罩保存失败，请重试')
-  return api.importImage(new Uint8Array(await blob.arrayBuffer()))
+  return api.storePicture(new Uint8Array(await blob.arrayBuffer()), over)
 }
 
-/** Puts the mask that `storing` ends with in its step with `use`: an edit not saved until then, which runs wait for. */
-const put = (storing: Promise<string>, use: (mask: string) => void) => endsInEdit('遮罩', storing.then(use)).catch(act.failed)
+/**
+ * Puts the mask that `storing` ends with in its step with `use`: an edit not saved until then, which runs wait for. The
+ * one before it, which `last` ends, is not waited for any longer: it would put back an older mask, or may never come.
+ */
+function put(last: RefObject<AbortController | null>, storing: (over: AbortSignal) => Promise<string>, use: (mask: string) => void) {
+  last.current?.abort()
+  last.current = new AbortController()
+  const { signal } = last.current
+  const stored = storing(signal).then(
+    (mask) => {
+      if (!signal.aborted) use(mask)
+    },
+    (error: unknown) => {
+      if (!signal.aborted) throw error
+    },
+  )
+  return endsInEdit('遮罩', stored).catch(act.failed)
+}
 
 /** Mask `mask` (null: nothing selected) of a `width` × `height` picture the other way round, stored as a new asset. */
-async function invert(mask: string | null, width: number, height: number): Promise<string> {
+async function invert(mask: string | null, width: number, height: number, over: AbortSignal): Promise<string> {
   const data = mask ? await pixelsOf(mask, width, height) : new Uint8ClampedArray(width * height * 4)
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -181,7 +197,7 @@ async function invert(mask: string | null, width: number, height: number): Promi
     out.data[i + 3] = 255
   }
   canvas.getContext('2d')!.putImageData(out, 0, 0)
-  return store(canvas)
+  return store(canvas, over)
 }
 
 /**
@@ -221,8 +237,8 @@ export function MaskTool({
    */
   const stored = useRef<string | null | undefined>(undefined)
   const drawn = useRef('')
-  /** Each store is numbered, so one that ends after a later one does not put back an older mask. */
-  const stores = useRef(0)
+  /** Takes back the upload of the mask stored last (`put`). */
+  const storing = useRef<AbortController | null>(null)
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
   const object = useRef<Selecting | null>(null)
   const asked = useRef(0)
@@ -268,12 +284,11 @@ export function MaskTool({
   const save = async () => {
     const el = canvas.current
     if (!el) return
-    const n = ++stores.current
-    await put(store(el), (asset) => {
-      if (n !== stores.current) return
+    const use = (asset: string) => {
       stored.current = asset
       latest.current(asset)
-    })
+    }
+    await put(storing, (over) => store(el, over), use)
   }
   const at = (e: React.PointerEvent): Point => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -472,6 +487,7 @@ export function MaskPanel({
   /** The `onChange` of the latest render: an inverted mask is stored after a wait, in which the step may change again. */
   const latest = useRef(onChange)
   latest.current = onChange
+  const storing = useRef<AbortController | null>(null)
   return (
     <>
       {description && <p className="quiet">{description}</p>}
@@ -515,7 +531,14 @@ export function MaskPanel({
         <IconButton
           label="反选"
           disabled={!input}
-          onClick={() => input && void put(invert(mask, input.width, input.height), (m) => latest.current(m))}
+          onClick={() => {
+            if (input)
+              void put(
+                storing,
+                (over) => invert(mask, input.width, input.height, over),
+                (m) => latest.current(m),
+              )
+          }}
         >
           <Invert />
         </IconButton>

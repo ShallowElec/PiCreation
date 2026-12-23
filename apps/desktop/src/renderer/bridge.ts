@@ -211,6 +211,8 @@ function heard(channel: string, data: string): void {
 
 /** How often the stream dropped. */
 let drops = 0
+/** Aborts as the stream drops the next time. */
+let line = new AbortController()
 
 /**
  * The stream opened: `start` settles, and a page that was offline is told it is back. What waited goes only once the page
@@ -233,6 +235,8 @@ let retry: ReturnType<typeof setTimeout> | undefined
  */
 function lost(): void {
   drops += 1
+  line.abort()
+  line = new AbortController()
   void tell('offline')
   gone ??= Promise.withResolvers()
   void standing().then((now) => {
@@ -378,20 +382,46 @@ async function inParts(path: string, body: Blob): Promise<Response> {
   return send(n, fetch)
 }
 
-/** Posts `body` to `path` under the page's base; on a server, one larger than a part goes in parts. */
-async function upload(path: 'assets' | 'media' | 'projects/import' | 'plugin-archive', body: Blob): Promise<unknown> {
+/**
+ * Posts `body` to `path` under the page's base, until `over` where it goes whole; on a server, one larger than a part
+ * goes in parts.
+ */
+async function upload(
+  path: 'assets' | 'media' | 'projects/import' | 'plugin-archive',
+  body: Blob,
+  over: AbortSignal | null = null,
+): Promise<unknown> {
   refuseStill()
   if (gone) await there()
-  const res = body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body })
+  const res =
+    body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body, signal: over })
   return answer(res)
 }
 
-type RendererApi = Api & { importMedia(file: Blob): Promise<string> }
+/**
+ * Stores the picture `bytes` made on the page, as a mask is, until `over`; its asset id. It waits for the kernel for as
+ * long as that is gone, and where the stream drops under it, it is sent anew: its own connection may be broken too, which
+ * nothing says, and would never bring an answer.
+ */
+async function storePicture(bytes: Uint8Array, over: AbortSignal): Promise<string> {
+  for (;;) {
+    while (gone) await there()
+    const cut = line.signal
+    try {
+      return ((await upload('assets', new Blob([bytes as Uint8Array<ArrayBuffer>]), AbortSignal.any([over, cut]))) as { id: string }).id
+    } catch (error) {
+      if (over.aborted || !cut.aborted || (error as Error).name !== 'AbortError') throw error
+    }
+  }
+}
+
+type RendererApi = Api & { importMedia(file: Blob): Promise<string>; storePicture: typeof storePicture }
 
 export const api: RendererApi = {
   ...(Object.fromEntries(RPC_CALLS.map((name) => [name, call(name)])) as Omit<RendererApi, 'importImage' | 'importMedia' | 'on'>),
   importImage: async (bytes) => ((await upload('assets', new Blob([bytes as Uint8Array<ArrayBuffer>]))) as { id: string }).id,
   importMedia: async (file) => ((await upload('media', file)) as { id: string }).id,
+  storePicture,
   on(channel, listener) {
     const set = listeners.get(channel) ?? new Set()
     listeners.set(channel, set)

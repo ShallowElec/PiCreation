@@ -196,6 +196,43 @@ it.each([
   expect(await waited).toBe(after)
 })
 
+it.each([
+  ['is sent anew once the kernel is back', false, 2],
+  ['is not sent again once a newer one took its place', true, 1],
+])('a mask the stream dropped under, whose upload is never answered, %s', async (_, isOld, sent) => {
+  const { bridge, opened, up } = await dropped(503, STARTING)
+  up()
+  await vi.advanceTimersByTimeAsync(1000)
+  opened.at(-1)?.['open']?.()
+  await vi.advanceTimersByTimeAsync(0)
+  let uploads = 0
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url !== 'assets') return Promise.resolve(Response.json({ protocol: PROTOCOL }))
+    if (++uploads > 1) return Promise.resolve(Response.json({ id: 'mask.png' }))
+    return new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error)))
+  })
+  const newer = new AbortController()
+  const stored = bridge.api.storePicture(new Uint8Array([1]), newer.signal).catch((error: Error) => error.name)
+  await vi.advanceTimersByTimeAsync(0)
+  if (isOld) newer.abort()
+  opened.at(-1)?.['error']?.()
+  await vi.advanceTimersByTimeAsync(1000)
+  opened.at(-1)?.['open']?.()
+  expect([await stored, uploads]).toEqual([isOld ? 'AbortError' : 'mask.png', sent])
+})
+
+it('sends a mask painted while the kernel was gone once that is back, however long it was gone', async () => {
+  const { bridge, asked, up } = await dropped(503, STARTING)
+  const uploads = () => asked.filter((call) => call.startsWith('assets ')).length
+  const stored = bridge.api.storePicture(new Uint8Array([1]), new AbortController().signal)
+  await vi.advanceTimersByTimeAsync(60_000)
+  const meanwhile = uploads()
+  up()
+  await vi.advanceTimersByTimeAsync(20_000)
+  await stored
+  expect([meanwhile, uploads()]).toEqual([0, 1])
+})
+
 it('opens the dropped event stream again at once when asked to, not after the wait', async () => {
   const { bridge, opened } = await dropped(503, STARTING)
   // The answer to why it dropped comes before the wait starts.
