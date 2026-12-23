@@ -43,6 +43,13 @@ it('checks pasted subtitle content before importing it and preserves multiline t
   )
 })
 
+it('says how many cues it leaves out', async () => {
+  const { page } = render()
+  await page.type('字幕内容', '1\n00:00:00,000 --> 00:00:01,000\n潮声\n\n2\n00:00:01,000 --> 00:00:02,000\n')
+  await page.click('检查字幕')
+  expect(page.text()).toContain('SRT · 1 条 · 跳过 1 条')
+})
+
 it('requires an explicit replace confirmation when captions already exist and lets the user cancel before changing them', async () => {
   const existing: Cut = { ...cut, captions: [{ id: 'old', start: 0, frames: 24, text: '旧字幕' }] }
   const { onChange, page } = render(existing)
@@ -65,7 +72,7 @@ it('shows locked and timing errors without modifying the cut', async () => {
   expect(locked.page.tagged('textarea')[0]).toEqual(expect.objectContaining({ disabled: '' }))
 
   const outOfRange = render()
-  await outOfRange.page.type('字幕内容', '1\n00:00:04,500 --> 00:00:05,500\n太晚')
+  await outOfRange.page.type('字幕内容', '1\n00:00:05,000 --> 00:00:06,000\n太晚')
   await outOfRange.page.click('检查字幕')
   expect(outOfRange.page.text()).toContain('超出画面时长')
   expect(outOfRange.onChange).not.toHaveBeenCalled()

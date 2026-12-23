@@ -311,6 +311,16 @@ it('returns from a completed file to the current preflight when export options c
   expect(page.text()).toContain('烧录 0 段')
 })
 
+it('counts the lines the caption file will have, one for the two halves of a line that was split', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  const spoken = episode()
+  spoken.cuts[0]!.captions = [0, 10, 30].map((start) => ({ id: `line-${start}`, start, frames: 10, text: '船来了' }))
+  const page = mount(<ExportDialog store={store} episode={spoken} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.type('字幕 烧录字幕', '')
+  await page.settle()
+  expect(page.text()).toContain('烧录 2 段')
+})
+
 it('closes the export dialog with Escape', async () => {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
   const onClose = vi.fn()
