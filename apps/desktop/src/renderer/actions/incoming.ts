@@ -3,6 +3,7 @@
  * each a card with the recipe it carries and nothing made yet.
  */
 import { IMAGE, nameFromPrompt, readImage, replacedLine, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { relabelled } from '@picreation/kernel/shared/aiLabel'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE } from '@picreation/kernel/shared/calls/assets'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
@@ -18,7 +19,10 @@ import { allRects, NODE_SIZE } from './image'
 /** The picture formats a project stores. */
 const IMPORTABLE = new Set(['image/png', 'image/jpeg', 'image/webp'])
 
-/** A picture as PNG bytes, by drawing it: for formats a project does not store, and for the system clipboard. */
+/**
+ * A picture as PNG bytes, by drawing it: for formats a project does not store, and for the system clipboard. Of what its
+ * file says, the AI label alone stays.
+ */
 export async function pngOf(blob: Blob): Promise<Uint8Array> {
   const bitmap = await createImageBitmap(blob)
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
@@ -26,7 +30,8 @@ export async function pngOf(blob: Blob): Promise<Uint8Array> {
   if (!context) throw new Error('无法读取这张图片')
   context.drawImage(bitmap, 0, 0)
   bitmap.close()
-  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
+  const bytes = async (b: Blob) => new Uint8Array(await b.arrayBuffer())
+  return relabelled(await bytes(await canvas.convertToBlob({ type: 'image/png' })), await bytes(blob))
 }
 
 /** Stores one picture brought in and returns its asset and the name its file or address suggests. */

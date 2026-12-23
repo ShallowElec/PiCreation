@@ -6,13 +6,15 @@ import { z } from 'zod'
 import type { Needs, Principal } from './auth'
 
 /** Why a call failed, from a closed set a client can act on; each stands for one HTTP status. */
-export type ErrorCode = 'invalid' | 'forbidden' | 'not-found' | 'conflict' | 'refused' | 'unavailable' | 'internal'
+export type ErrorCode = 'invalid' | 'forbidden' | 'not-found' | 'conflict' | 'folder-gone' | 'refused' | 'unavailable' | 'internal'
 
 export const STATUS: Record<ErrorCode, number> = {
   invalid: 400,
   forbidden: 403,
   'not-found': 404,
   conflict: 409,
+  // The projects folder a person chose is not there: they choose another, or bring its disk back.
+  'folder-gone': 410,
   refused: 422,
   unavailable: 503,
   internal: 500,
@@ -28,8 +30,8 @@ export const PAUSED_CODE = 'paused'
 export class KernelError extends Error {
   readonly code: ErrorCode
 
-  constructor(code: ErrorCode, message: string) {
-    super(message)
+  constructor(code: ErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'KernelError'
     this.code = code
   }

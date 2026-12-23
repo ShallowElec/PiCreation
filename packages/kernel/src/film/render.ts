@@ -1,12 +1,15 @@
 /** Local, deterministic FFmpeg export. The route resolves every asset before this boundary. */
-import { access, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
+import { cornerMark } from '../label/mark'
 import { loadSharp } from '../loadSharp'
+import { within } from '../processes'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
-import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
-import { untilStopped } from './jobs'
+import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
+import { ENDS_MS, untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
 
@@ -25,9 +28,15 @@ export interface RenderFilm {
   dir: string
   format: ExportFormat
   captions: CaptionExport
+  /** The AI label the film carries. */
+  label?: string | undefined
+  /** Shows 「AI 生成」 at its start. */
+  mark?: boolean
   signal?: CancelSignal
   /** Hears how far it is, from 0 to 1. */
   progress?: (value: number) => void
+  /** Rejects when the disk has no room for `bytes` more. */
+  room?: (bytes: number) => Promise<void>
 }
 
 interface BlackInterval {
@@ -35,7 +44,7 @@ interface BlackInterval {
   end: number
 }
 interface ExportWarning {
-  code: 'black' | 'silence' | 'duration-drift' | 'encoder'
+  code: 'black' | 'silence' | 'duration-drift' | 'encoder' | 'incomplete-media'
   message: string
   start?: number
   end?: number
@@ -112,62 +121,20 @@ export function renderedFrames(cut: Cut): number {
   return pictureLength(cut)
 }
 
-/** A video encoder at a visually clean constant quality; left to its defaults, most aim at a low bitrate instead. */
-interface VideoEncoder {
-  name: string
-  codec: FilmCodec
-  args: string[]
-  /** For one that only takes frames in the graphics card's memory: what opens the card, and the filter that puts them there. */
-  upload?: { device: string[]; filter: string }
-}
-
-/** In the order they are tried. The computer's own H.264 comes first: an FFmpeg under the LGPL, as the app's is, has no libx264. */
-const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
-  mp4: [
-    {
-      name: 'h264_nvenc',
-      codec: 'H.264',
-      args: ['-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-pix_fmt', 'yuv420p'],
-    },
-    { name: 'h264_qsv', codec: 'H.264', args: ['-global_quality', '20', '-pix_fmt', 'nv12'] },
-    {
-      name: 'h264_vaapi',
-      codec: 'H.264',
-      args: ['-rc_mode', 'CQP', '-qp', '20'],
-      upload: { device: ['-init_hw_device', 'vaapi=card', '-filter_hw_device', 'card'], filter: 'format=nv12,hwupload' },
-    },
-    {
-      name: 'h264_amf',
-      codec: 'H.264',
-      args: ['-quality', 'quality', '-rc', 'cqp', '-qp_i', '19', '-qp_p', '19', '-qp_b', '21', '-pix_fmt', 'yuv420p'],
-    },
-    { name: 'h264_mf', codec: 'H.264', args: ['-rate_control', 'quality', '-quality', '80', '-pix_fmt', 'nv12'] },
-    // Intel Macs have no constant quality, which FFmpeg refuses there.
-    { name: 'h264_videotoolbox', codec: 'H.264', args: ['-q:v', '65', '-pix_fmt', 'yuv420p'] },
-    { name: 'libx264', codec: 'H.264', args: ['-crf', '18', '-pix_fmt', 'yuv420p'] },
-    { name: 'libsvtav1', codec: 'AV1', args: ['-preset', '8', '-crf', '20', '-pix_fmt', 'yuv420p'] },
-  ],
-  webm: [
-    {
-      name: 'libvpx-vp9',
-      codec: 'VP9',
-      // Left alone, libvpx codes 1080p at a few frames a second, whatever the processor. Rows and tiles share the work out
-      // among the cores; its realtime mode is four times as fast again, for a larger file, not a worse picture.
-      args: [
-        ...['-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'],
-        ...['-deadline', 'realtime', '-cpu-used', '6', '-row-mt', '1', '-tile-columns', '6'],
-      ],
-    },
-  ],
-}
-
 /** Long enough for a card that is waking up; a driver that hangs answers never. */
 const TRIAL_MS = 20_000
 
+/**
+ * The encoders whose trial hung in the driver, by the list they are in, which is made anew when the FFmpeg in use changes.
+ * None is tried again: each trial would leave one more FFmpeg there, which not even a kill ends.
+ */
+const hung = new WeakMap<readonly string[], Set<VideoEncoder>>()
+
 /** Whether `encoder` works on this computer for a film like `cut`: that FFmpeg lists it says nothing of the card, its driver or its sizes. */
 async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, height, fps }: Cut): Promise<boolean> {
+  if (hung.get(runtime.encoders)?.has(encoder)) return false
   const picture = `color=s=${width}x${height}:r=${fps},${encoder.upload?.filter ?? 'format=yuv420p'}`
-  const ended = await runtime.process.run({
+  const trial = runtime.process.run({
     name: 'FFmpeg',
     command: runtime.ffmpeg,
     args: [
@@ -178,7 +145,9 @@ async function works(runtime: FilmRuntime, encoder: VideoEncoder, { width, heigh
     ],
     timeoutMs: TRIAL_MS,
   })
-  return ended.code === 0
+  if (await within(trial, TRIAL_MS + ENDS_MS)) return (await trial).code === 0
+  hung.set(runtime.encoders, (hung.get(runtime.encoders) ?? new Set<VideoEncoder>()).add(encoder))
+  return false
 }
 
 /** For how long an encoder that failed is passed over: a card that a model had filled is free again once the model goes. */
@@ -248,11 +217,11 @@ export async function preflightCut(
   if (!clips.length || !durationFrames) errors.push({ code: 'empty-picture', message: '没有可导出的画面' })
   const format = options?.format ?? 'mp4'
   const encoder = options?.runtime && (await videoEncoder(options.runtime, format, cut))
-  if (options?.runtime && !encoder) errors.push({ code: 'encoder', message: '本机没有可用的视频编码器' })
+  if (options?.runtime && !encoder) errors.push({ code: 'encoder', message: '没有可用的视频编码器' })
   if (format === 'mp4' && encoder?.codec === 'AV1')
-    warnings.push({ code: 'encoder', message: '本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
+    warnings.push({ code: 'encoder', message: '没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放' })
   if (options?.runtime && sounds.length && !audioEncoderFor(format, options.runtime.encoders)) {
-    errors.push({ code: 'encoder', message: '本机没有可用的音频编码器' })
+    errors.push({ code: 'encoder', message: '没有可用的音频编码器' })
   }
   if (options?.runtime && options.captions === 'burn' && srtOf(cut) && !(await drawsCaptions(options.runtime)))
     errors.push({ code: 'caption-burn', message: '当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」' })
@@ -347,7 +316,7 @@ async function run(
   options: { cwd?: string; signal?: CancelSignal; onLine?: (stream: 'stdout' | 'stderr', line: string) => void } = {},
 ): Promise<string[]> {
   const report: string[] = []
-  const ended = await runtime.process.run({
+  const running = runtime.process.run({
     name: 'FFmpeg',
     command: runtime.ffmpeg,
     args: ['-hide_banner', '-y', ...args],
@@ -357,6 +326,11 @@ async function run(
       if (stream === 'stderr') report.push(line)
       options.onLine?.(stream, line)
     },
+  })
+  const ended = await running.catch((error: unknown) => {
+    if (error instanceof KernelError) throw error
+    // It ran when its encoders were tried, so it has gone since, as when it is updated: no file is at fault.
+    throw Object.assign(new KernelError('unavailable', 'FFmpeg 无法启动，请重试'), { cause: error })
   })
   if (ended.code === 0) return report
   if (report.some((line) => line.includes('No space left on device'))) throw diskFull()
@@ -555,8 +529,17 @@ function partsOf(clips: ClipInput[]): Part[] {
   })
 }
 
-/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them. */
-function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, encoder: VideoEncoder): { read: ClipInput[]; graph: string } {
+/** For how many seconds a film shows 「AI 生成」, from its first frame on. GB 45438—2025 asks for two. */
+const MARK_SECONDS = 3
+
+/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them, with the film's captions or mark on it. */
+function pictureOf(
+  clips: ClipInput[],
+  part: Part,
+  cut: Cut,
+  encoder: VideoEncoder,
+  { burn, mark }: { burn: boolean; mark: boolean },
+): { read: ClipInput[]; graph: string } {
   // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
   const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
   const first = lead ? part.from - 1 : part.from
@@ -588,6 +571,12 @@ function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, enco
     } else graph.push(`[${label}][v${i}]concat=n=2:v=1:a=0,settb=1/${cut.fps},setpts=N[${next}]`)
     frames += clip.frames
     label = next
+  }
+  const marked = mark ? Math.round(MARK_SECONDS * cut.fps) - part.start : 0
+  if (marked > 0) {
+    // At the top right, as captions stand at the bottom.
+    graph.push(`movie=mark.png[mark]`, `[${label}][mark]overlay=W-w:0:enable='lt(n,${marked + (lead ? 1 : 0)})'[marked]`)
+    label = 'marked'
   }
   const finish = [
     ...(lead ? ['trim=start_frame=1', 'setpts=PTS-STARTPTS'] : []),
@@ -732,7 +721,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const choose = (failed?: VideoEncoder) => untilStopped(() => videoEncoder(options.runtime, options.format, cut, failed), options.signal)
   if (check.errors.length) throw new KernelError('invalid', check.errors.map((issue) => issue.message).join('；'))
   let encoder = await choose()
-  if (!encoder) throw new KernelError('unavailable', '本机没有可用的视频编码器')
+  if (!encoder) throw new KernelError('unavailable', '没有可用的视频编码器')
   await mkdir(options.dir, { recursive: true })
   const clips: ClipInput[] = []
   for (const clip of cut.clips.filter((value) => !value.excluded)) {
@@ -777,11 +766,13 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (options.captions !== 'none' && srt) await writeFile(captions, text, 'utf8')
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
-  if (layers.length && !audioEncoder) throw new KernelError('unavailable', '本机没有可用的音频编码器')
-  /** Runs FFmpeg in the export's folder, and answers how many frames it wrote. */
-  const ffmpeg = async (args: string[], progress?: (frames: number) => void): Promise<number> => {
+  if (layers.length && !audioEncoder) throw new KernelError('unavailable', '没有可用的音频编码器')
+  /** The clips and sounds whose file breaks off, as a WebM does whose recorder crashed: FFmpeg takes that for its end, and only says so. */
+  const incomplete = new Set<string>()
+  /** Runs FFmpeg in the export's folder on what `inputs` names in turn, and answers how many frames it wrote. */
+  const ffmpeg = async (args: string[], inputs: string[], progress?: (frames: number) => void): Promise<number> => {
     let frames = 0
-    await run(options.runtime, ['-loglevel', 'error', '-progress', 'pipe:1', ...args], {
+    const report = await run(options.runtime, ['-loglevel', 'error', '-progress', 'pipe:1', ...args], {
       cwd: options.dir,
       signal: options.signal,
       onLine(stream, line) {
@@ -791,27 +782,42 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
         progress?.(frames)
       },
     })
+    for (const line of report) {
+      // Which input it is of, FFmpeg says from 8.1 on.
+      const said = /^\[(?:in#(\d+)\/)?\S+ @ \w+\] File ended prematurely/.exec(line)
+      if (said) incomplete.add(inputs[Number(said[1])] ?? '部分素材')
+    }
     return frames
   }
   /** After a run of several files failed: each is read by itself, and the first that cannot be is named. */
   const unreadable = async (files: { what: string; args: string[]; frames?: number }[]): Promise<KernelError | undefined> => {
     for (const { what, args, frames = 0 } of files) {
-      const read = await ffmpeg([...args, '-f', 'null', '-']).catch(() => -1)
+      const read = await ffmpeg([...args, '-f', 'null', '-'], [what]).catch((error: unknown) => {
+        if (error instanceof KernelError) throw error
+        return -1
+      })
       if (options.signal?.aborted) return
       if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
     }
   }
+  if (options.mark)
+    await (
+      await loadSharp()
+    )(cornerMark(cut.width, cut.height, 'top'))
+      .png()
+      .toFile(join(options.dir, 'mark.png'))
   const parts = partsOf(clips)
   /** Encodes the film's picture with `by`; answers what to say when that failed although every clip can be read. */
   const encode = async (by: VideoEncoder): Promise<string | undefined> => {
     for (const [n, part] of parts.entries()) {
-      const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', by)
+      const { read, graph } = pictureOf(clips, part, cut, by, { burn: options.captions === 'burn' && srt !== '', mark: !!options.mark })
       const frames = await ffmpeg(
         [
           ...(by.upload?.device ?? []),
           ...read.flatMap((input) => inputOf(input, cut)),
           ...['-filter_complex', graph, '-map', '[picture]', '-c:v', by.name, ...by.args, `part-${n}.mp4`],
         ],
+        read.map(({ clip }) => clipNamed(clip)),
         (done) => options.progress?.(PICTURE * Math.min(1, (part.start + done) / check.durationFrames)),
       ).catch((error: unknown) => {
         if (options.signal?.aborted || error instanceof KernelError) throw error
@@ -837,8 +843,9 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     join(options.dir, 'parts.txt'),
     parts.map(({ frames }, n) => `file part-${n}.mp4\nduration ${number(seconds(frames, cut.fps))}\n`).join(''),
   )
-  const mix = (group: Layer[], args: string[]) =>
-    ffmpeg(args).catch(async (error: unknown) => {
+  /** Runs `args`, whose inputs from `first` on are the files of `group`. */
+  const mix = (group: Layer[], first: number, args: string[]) =>
+    ffmpeg(args, [...Array<string>(first).fill(''), ...group.map(({ what }) => what)]).catch(async (error: unknown) => {
       if (error instanceof KernelError) throw error
       throw (await unreadable(group.map(({ what, path }) => ({ what, args: ['-i', path, '-map', '0:a:0'] })))) ?? error
     })
@@ -849,21 +856,31 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const start = Math.min(...group.map((layer) => layer.start))
     const path = `sound-${n}.wav`
     // In floats, which keep what is louder than a file can hold until the last of the mix.
-    await mix(group, [...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
+    await mix(group, 0, [...files(group), '-filter_complex', mixOf(group, cut, 0, start), '-map', '[mix]', '-c:a', 'pcm_f32le', path])
     layers.push({ what: '声音', path, filters: [], start, end: Math.max(...group.map((layer) => layer.end)) })
   }
+  // The film is written beside its parts, and is as large as they are.
+  const sizes = await Promise.all(parts.map((_, n) => stat(join(options.dir, `part-${n}.mp4`))))
+  await options.room?.(sizes.reduce((sum, { size }) => sum + size, 0))
   const embedded = options.captions === 'embedded' && srt !== ''
-  await mix(layers, [
+  await mix(layers, 1, [
     ...['-f', 'concat', '-i', 'parts.txt', ...files(layers)],
     ...(embedded ? ['-i', captions] : []),
     ...['-map', '0:v', '-c:v', 'copy'],
     ...(layers.length ? ['-filter_complex', mixOf(layers, cut, 1), '-map', '[mix]', '-c:a', audioEncoder!] : ['-an']),
     ...(embedded ? ['-map', `${1 + layers.length}:0`, '-c:s', options.format === 'mp4' ? 'mov_text' : 'webvtt'] : []),
-    ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
+    // Those of a clip or a sound, with its names for them, are not the film's.
+    ...['-map_chapters', '-1'],
+    ...(options.format === 'mp4'
+      ? // An MP4 takes a key of no known meaning, as the label's is, only with the second flag.
+        ['-movflags', options.label === undefined ? '+faststart' : '+faststart+use_metadata_tags']
+      : // A WebM's tracks get random numbers otherwise, and the same film would never be the same file.
+        ['-fflags', '+bitexact']),
+    ...(options.label === undefined ? [] : ['-metadata', `AIGC=${options.label}`]),
     ...['-t', number(duration), `film.${options.format}`],
   ])
   options.progress?.((1 + PICTURE) / 2)
-  // Together they are as large as the film, which is copied into the project next.
+  // Together they are as large as the film, and looking through that takes a while.
   await Promise.all(parts.map((_, n) => rm(join(options.dir, `part-${n}.mp4`))))
   const output = join(options.dir, `film.${options.format}`)
   const inspection = await inspect(options.runtime, output, options.dir, options.signal)
@@ -875,6 +892,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (Math.abs(inspection.duration - duration) > 1 / cut.fps + 0.001) {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }
+  for (const what of incomplete) inspection.warnings.push({ code: 'incomplete-media', message: `${what}的文件不完整，请检查后再发布` })
   // The check before the export may have promised H.264.
   if (options.format === 'mp4' && encoder.codec === 'AV1')
     inspection.warnings.push({ code: 'encoder', message: '视频使用 AV1 编码，旧设备可能无法播放' })

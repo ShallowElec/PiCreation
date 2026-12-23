@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.steps-video",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "Apache-2.0",
   "name": "视频编辑",
   "description": "视频编辑步骤：修剪、补帧、放大、延长、音效和配音。",

@@ -196,6 +196,7 @@ describe('importing a picture that carries its recipe', () => {
         size: { kind: 'original' as const },
         naming: `{name}-${format}`,
         metadata: true,
+        mark: false,
       }
       await kernel.exportPictures(options, out, 'job')
       const exported = await readFile(join(out, `灯塔-${format}.${format === 'jpeg' ? 'jpg' : format}`))
@@ -232,6 +233,7 @@ describe('importing a picture that carries its recipe', () => {
       size: { kind: 'original' as const },
       naming: 'flow',
       metadata: true,
+      mark: false,
     }
     await kernel.exportPictures(options, join(dir, 'flow-out'), 'job')
     const info = await kernel.pictureInfo(await kernel.importImage(new Uint8Array(await readFile(join(dir, 'flow-out', 'flow.png')))))
@@ -310,6 +312,26 @@ describe('importing a picture ComfyUI made', () => {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
   })
+
+  it('kept in 素材库 instead, it tells what it was made with, and no engine gets its workflow before it is on the canvas', async () => {
+    const [prompt, workflow] = [ascii(await fixture('video_wan2_2_14B_i2v.api')), ascii(await fixture('video_wan2_2_14B_i2v'))]
+    const workflows = async () => {
+      const { backend, models } = await kernel.session()
+      return new Set(JSON.stringify([backend, models]).match(/workflow:[^"]+/g))
+    }
+    const before = await workflows()
+    const [png, path] = [await pngWith({ prompt, workflow }), join(dir, '海边.png')]
+    await writeFile(path, png)
+    const [added] = await kernel.addMaterials([{ path }])
+    const id = added && 'id' in added ? added.id : ''
+    await vi.waitFor(async () => expect((await kernel.openMaterials()).left).toBe(0), { timeout: 15_000 })
+    expect(await kernel.readMaterials([id])).toMatchObject([
+      { state: 'ready', made: { prompt: expect.stringMatching(/^The white dragon warrior/), from: 'ComfyUI 工作流' } },
+    ])
+    expect(await workflows()).toEqual(before)
+    await kernel.pictureInfo(await kernel.importImage(new Uint8Array(png)))
+    await vi.waitFor(async () => expect((await workflows()).size).toBe(before.size + 1))
+  }, 20_000)
 
   it.each([
     ['the workflow and the graph it saves', {}],

@@ -17,16 +17,23 @@ export interface GatewayAsks {
   patch: { ask: { account: string; patch: Partial<Person> }; answer: Person }
   /** Makes a new project of the person's; answers its address. */
   create: { ask: { account: string }; answer: { navigate: string } }
-  /** The project in folder `dir` of the person's, registered if it was not; answers its address. */
-  open: { ask: { account: string; dir: string }; answer: { navigate: string } }
   /**
-   * The folders of the projects the person may open, each `elsewhere` when it is not in their projects folder, so it
-   * cannot be trashed, only forgotten, and with `owner`'s name when it is another's shared with them.
+   * The project in folder `dir` of the person's, registered if it was not; answers its address. `missing` is the folder
+   * of the one the person says went there, whose entry leads there from then on (`Lifecycle`).
    */
-  list: { ask: { account: string }; answer: { dir: string; elsewhere?: true; owner?: string; role?: ProjectRole }[] }
+  open: { ask: { account: string; dir: string; missing?: string }; answer: { navigate: string } }
+  /**
+   * The folders and names of the projects the person may open, each `elsewhere` when it is not in their projects folder,
+   * so it cannot be trashed, only forgotten, with `owner`'s name when it is another's shared with them, and `shared`
+   * when it is theirs and they shared it.
+   */
+  list: {
+    ask: { account: string }
+    answer: { dir: string; name: string; elsewhere?: true; owner?: string; role?: ProjectRole; shared?: true }[]
+  }
   /** Renames the project in `dir`, another kernel's or none's. */
   rename: { ask: { account: string; dir: string; name: string }; answer: null }
-  /** The kernel's own project was renamed `name`. */
+  /** The kernel's own project is called `name`, as it opened or was renamed. */
   renamed: { ask: { name: string }; answer: null }
   /** Moves the project in `dir` to the trash, closing its pages first. */
   trash: { ask: { account: string; dir: string }; answer: { batch: string } }
@@ -56,6 +63,8 @@ export interface GatewayAsks {
   workerPut: { ask: { request: string; file: string; sha256: string; size: number }; answer: null }
   /** Has the gateway tell the kernel the worker's channels (`worker-event`) while `request`, an owner's event stream, is open. */
   workerFollow: { ask: { request: string }; answer: null }
+  /** Waits for the server's turn to export a film, which ends with the film job the kernel reports (`gateway/filmTurns.ts`). */
+  filmTurn: { ask: Record<never, never>; answer: null }
 }
 
 export type GatewayOp = keyof GatewayAsks
@@ -64,6 +73,8 @@ export type GatewayAnswer = GatewayAsks[GatewayOp]['answer']
 /** What a kernel asks of the server's worker through the gateway, which holds the admin's power over it alone. */
 export type WorkerAsk = Extract<GatewayAsk, { op: 'worker' | 'workerPut' | 'workerFollow' }>
 export const isWorkerAsk = (ask: GatewayAsk): ask is WorkerAsk => ask.op === 'worker' || ask.op === 'workerPut' || ask.op === 'workerFollow'
+/** What a kernel asks for a turn, which the part of the gateway that runs the kernels answers (`gateway/kernels.ts`). */
+export type TurnAsk = Extract<GatewayAsk, { op: 'filmTurn' }>
 /** Why the gateway or a kernel refused what it was asked; a type, not an interface, so it reads as JSON (`cli.test.ts`). */
 export type Refused = { code: ErrorCode; message: string }
 

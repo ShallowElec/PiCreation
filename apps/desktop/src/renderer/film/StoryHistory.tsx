@@ -14,7 +14,7 @@ type Confirm =
 
 const stamp = () => new Date().toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit', month: 'numeric', day: 'numeric' })
 const id = () => globalThis.crypto?.randomUUID?.() ?? `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`
-const sourceName = (by: string) => (by.startsWith('external:') ? '外部助手' : by)
+const sourceName = (by: string) => (by.startsWith('external:') ? '外部 Agent' : by)
 const external = (suggestion: StorySuggestion) => suggestion.by.startsWith('external:')
 const exactRange = (story: StoryDraft, suggestion: StorySuggestion) => {
   if (suggestion.anchor && story.script.slice(suggestion.anchor.start, suggestion.anchor.end) === suggestion.source)
@@ -300,7 +300,7 @@ export function StoryHistory({
           导入为候选
         </button>
         {suggestions.length === 0 ? (
-          <p className="story-history-empty">候选会在外部助手返回后出现在这里</p>
+          <p className="story-history-empty">候选会在外部 Agent 返回后出现在这里</p>
         ) : (
           <div className="story-history-candidates">
             {suggestions.map((item) => (

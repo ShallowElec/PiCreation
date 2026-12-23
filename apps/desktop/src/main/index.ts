@@ -35,17 +35,18 @@ import { cleanName } from '@picreation/kernel/shared/delivery'
 import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { MEDIA_ID } from '@picreation/kernel/shared/image'
 import { opensExternally } from '../shared/external'
-import { shellChannels, type AgentClient, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
+import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { mayLeave, savePage, unsavedDialog, type LeaveDeps } from './leaveGuard'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
+import { boundQuit } from './quitBound'
 import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
-import { installAgent, type AgentInstallPlan } from './agentInstall'
+import { saveSkill } from './agentInstall'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
@@ -131,6 +132,14 @@ const updates = new Updates(
   },
   rollbackKernel,
   () => theWindow.window,
+  {
+    ask: () => quitQuestion.ask(),
+    stop: () => {
+      hideWindows()
+      return localKernel.stop()
+    },
+    reopen: () => void openWindow(null).catch(cannotStart),
+  },
 )
 const proxies = trackSessions(app, () => session.defaultSession)
 
@@ -138,8 +147,8 @@ const proxies = trackSessions(app, () => session.defaultSession)
 const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
 /**
  * Where the kernel, its Node, the built-in plugins and the sample board are: in an installed app its resources folder
- * (scripts/runtime.mjs puts the kernel and Node there); run from source, the workspace beside this app, and the Node in
- * PICREATION_NODE or on the PATH.
+ * (scripts/runtime.mjs puts the kernel and Node there, and on macOS scripts/ffmpeg-mac.mjs an FFmpeg); run from source,
+ * the workspace beside this app, and the Node in PICREATION_NODE or on the PATH.
  */
 const workspace = (...path: string[]) => join(app.getAppPath(), '..', '..', ...path)
 const resources = (...path: string[]) => join(process.resourcesPath, ...path)
@@ -154,29 +163,6 @@ const nodeBinary = () =>
     ? resources('node', process.platform === 'win32' ? 'node.exe' : join('bin', 'node'))
     : (process.env['PICREATION_NODE'] ?? 'node')
 
-/** The setup dialog repeats the exact fixed targets, so page code cannot make the native prompt describe a different write. */
-async function confirmAgentInstall(plan: AgentInstallPlan): Promise<boolean> {
-  const client = plan.client === 'codex' ? 'Codex' : 'Claude Code'
-  const home = app.getPath('home')
-  const shown = (path: string) => `~${path.slice(home.length)}`
-  const detail = [
-    `将写入 ${shown(plan.config)}，添加 PiCreation 的 MCP 连接。`,
-    `将复制 ${plan.skillNames.length} 个 PiCreation 技能到 ${shown(plan.skills)}。`,
-    '不会启动 Agent，不会读取其他密钥，也不会覆盖已有的 PiCreation 配置或技能；遇到同名内容会停止并保留原样。',
-  ].join('\n\n')
-  const options = {
-    type: 'warning' as const,
-    message: `安装 PiCreation 到 ${client}？`,
-    detail,
-    buttons: ['安装', '取消'],
-    defaultId: 1,
-    cancelId: 1,
-    noLink: true,
-  }
-  const parent = theWindow.window
-  const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
-  return response === 0
-}
 // A Node outside the app cannot read inside app.asar, where electron-builder puts the page; it is unpacked beside it.
 const webRoot = () => join(import.meta.dirname, '../renderer').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
 
@@ -190,7 +176,7 @@ const older = (a: string, b: string) => {
 /** Refuses a Node the kernel cannot run on, with words for the user, before the kernel fails in some less clear way. */
 async function checkNode(node: string): Promise<void> {
   const minimum = kernelPackage.engines.node.match(/\d+(\.\d+)*/)?.[0] ?? '0'
-  const version = await promisify(execFile)(node, ['-p', 'process.versions.node']).then(
+  const version = await promisify(execFile)(node, ['-p', 'process.versions.node'], { windowsHide: true }).then(
     ({ stdout }) => stdout.trim(),
     () => {
       throw new Error(`找不到 Node（${node}）。PiCreation 需要 Node ${minimum} 或更高版本，可以用 PICREATION_NODE 指定它的路径。`)
@@ -253,6 +239,8 @@ async function startKernel(token: string, asked: number): Promise<number> {
     ...['--web', webRoot()],
     ...['--builtin-plugins', builtInPlugins()],
     ...['--sample-board', sampleBoard()],
+    // Only on macOS does the app come with one; elsewhere the kernel finds or downloads its own.
+    ...(app.isPackaged && process.platform === 'darwin' ? ['--ffmpeg', resources('ffmpeg')] : []),
     ...extra.flatMap((dir) => ['--plugins', dir]),
     // From the shell's own environment only: the page cannot set it, so a page cannot open installs to any folder.
     ...(process.env['PICREATION_ALLOW_UNLISTED_PLUGINS'] === '1' ? ['--allow-unlisted-plugins'] : []),
@@ -269,6 +257,9 @@ async function startKernel(token: string, asked: number): Promise<number> {
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
   const env = { ...process.env, PICREATION_TOKEN: token }
+  // Windows opens a console window for a console program whose parent has no console to share, which the app has not; what
+  // the kernel starts shares the kernel's. `fork` hands this on to `spawn`, though its types leave it out.
+  const hidden = { windowsHide: true }
   // Its output joins the app's own, so the kernel's and the plugins' logs are where the app's are.
   const child = fork(kernelEntry(), args, {
     execPath: node,
@@ -277,6 +268,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     // Not 'advanced': V8's structured clone format differs between Electron's V8 and the kernel's Node, and the kernel
     // could not read anything the shell sent, its shutdown and keychain answers included.
     serialization: 'json',
+    ...hidden,
   })
   kernel = child
   return new Promise((resolve, reject) => {
@@ -310,6 +302,20 @@ function stopKernel(): Promise<void> {
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   if (child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)
   return exited
+}
+
+/** Hides the windows while the kernel stops, as its last save can take a while and they would still send it edits. */
+function hideWindows(): void {
+  for (const open of BrowserWindow.getAllWindows()) open.hide()
+}
+
+/**
+ * Says why there is no kernel, and quits: without one there is nothing to show, and a window whose page did not load
+ * stays black.
+ */
+function cannotStart(error: unknown): void {
+  showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
+  app.quit()
 }
 
 /** How long quitting, or a window moved to a server, waits for the kernel to say what goes on. */
@@ -402,8 +408,14 @@ function handleShellRequests(): void {
     return picked.canceled ? [] : picked.filePaths
   }
   const which = (kind: unknown) => (kind === 'folder' ? 'openDirectory' : 'openFile')
-  // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
-  const access = security(admin, () => theWindow.window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
+  const access = security(
+    admin,
+    () => theWindow.window,
+    // A separate setup keeps to its folder here too, or trying it out would change the person's own agents.
+    { ...(home ? { home, env: {} } : { home: app.getPath('home'), env: process.env }), skillSource: builtInSkills() },
+    // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
+    app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined,
+  )
   const text = (value: unknown) => {
     if (typeof value !== 'string') throw new Error('expected a text')
     return value
@@ -423,6 +435,10 @@ function handleShellRequests(): void {
       if (!(await stat(path)).isDirectory()) return shell.showItemInFolder(path)
       const problem = await shell.openPath(path)
       if (problem) throw new Error(problem)
+    },
+    saveSkill: async (_event, skill: unknown) => {
+      const [folder] = await pick(['openDirectory', 'createDirectory'], '保存 Skill 到文件夹')
+      return folder === undefined ? { state: 'cancelled' } : saveSkill(builtInSkills(), text(skill), folder)
     },
     copyImage: async (_event, png: unknown, text: unknown, html: unknown) => {
       // A server's page from before the HTML was passed sends none: its picture and text still go.
@@ -451,10 +467,7 @@ function handleShellRequests(): void {
     updates: () => updates.state,
     configureUpdates: (_event, preferences: UpdatePreferences) => updates.configure(preferences),
     checkUpdates: () => updates.check(),
-    installUpdate: async () => {
-      // The installer starts ahead of the quitting that ends the app, too early for 取消 to leave everything as it was.
-      if (await mayLeave(beforeLeaving, '退出')) await updates.install()
-    },
+    installUpdate: () => updates.install(),
     previous: () => updates.previous(),
     rollback: () => updates.rollback(),
     resumeUpdates: () => updates.resume(),
@@ -470,18 +483,7 @@ function handleShellRequests(): void {
     setLanShare: (_event, enabled: boolean) => access.setLanShare(enabled),
     pair: (_event, request: Parameters<typeof access.pair>[0]) => access.pair(request),
     createToken: (_event, request: Parameters<typeof access.createToken>[0]) => access.createToken(request),
-    installAgent: (_event, asked: unknown) => {
-      const { client, token } = (asked ?? {}) as { client?: unknown; token?: unknown }
-      if ((client !== 'codex' && client !== 'claude-code') || typeof token !== 'string') throw new Error('expected an agent setup request')
-      return installAgent({
-        client: client as AgentClient,
-        token,
-        endpoint: `http://127.0.0.1:${local.listening}/mcp`,
-        home: app.getPath('home'),
-        skillSource: builtInSkills(),
-        confirm: confirmAgentInstall,
-      })
-    },
+    installAgent: (_event, request: Parameters<typeof access.installAgent>[0]) => access.installAgent(request),
     servers: () => servers.list.view(servers.problems),
     serverStatus: (_event, id: unknown) => servers.status(text(id)),
     chooseServer: async (_event, id: unknown) => void (await choose(id === null ? null : text(id))),
@@ -804,9 +806,13 @@ app.on('before-quit', (event) => {
   quitting = true
   if (!kernel) return
   event.preventDefault()
-  // The save can take a while; a window left open would send edits to a kernel that is stopping.
-  for (const open of BrowserWindow.getAllWindows()) open.hide()
-  kernel.once('exit', () => app.quit())
+  hideWindows()
+  kernel.once('exit', () => {
+    app.quit()
+    // A page hidden right after a click may never say that it may close: Chromium waits a second for it, but without end
+    // while a debugger is attached, such as Playwright's. Not at once, as a server's page sends its last edits there.
+    setTimeout(() => BrowserWindow.getAllWindows().forEach((open) => open.destroy()), 1000)
+  })
   // A kernel that already lost its channel is on its way out by itself.
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
 })
@@ -818,7 +824,8 @@ app.on('before-quit', (event) => {
 const proxying = app.isPackaged && process.argv.slice(1).find((arg) => !arg.startsWith('-')) === 'mcp'
 
 if (proxying) {
-  const proxy = spawn(nodeBinary(), [kernelEntry(), ...process.argv.slice(process.argv.indexOf('mcp'))], { stdio: 'inherit' })
+  const args = [kernelEntry(), ...process.argv.slice(process.argv.indexOf('mcp'))]
+  const proxy = spawn(nodeBinary(), args, { stdio: 'inherit', windowsHide: true })
   proxy.once('error', (error) => {
     console.error('[mcp] could not start the proxy:', error)
     app.exit(1)
@@ -833,6 +840,9 @@ if (proxying) {
   if (mark.failed) app.disableHardwareAcceleration()
   // Quitting before the window painted is no crash, as when the kernel could not start and the user was told why.
   app.on('will-quit', () => mark.done())
+  // Added only here, to come last: electron-updater installs an update in a `quit` listener of its own, which may take
+  // longer than the bound.
+  app.on('will-quit', () => app.once('quit', () => boundQuit(nodeBinary())))
   void app
     .whenReady()
     .then(async () => {
@@ -869,10 +879,5 @@ if (proxying) {
         await choose(current.id)
       } else await openWindow(current ?? null)
     })
-    .catch((error: unknown) => {
-      // Without a kernel there is nothing to show, and a window whose page did not load stays black: say why instead
-      // of running on like that.
-      showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
-      app.quit()
-    })
+    .catch(cannotStart)
 }

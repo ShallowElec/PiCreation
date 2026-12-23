@@ -19,6 +19,7 @@ const AUDIENCE: Record<Channel, Page | 'both'> = {
   pickPath: 'local',
   pickPaths: 'local',
   reveal: 'local',
+  saveSkill: 'local',
   copyImage: 'both',
   dragOut: 'local',
   updates: 'local',

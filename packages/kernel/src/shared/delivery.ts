@@ -30,8 +30,10 @@ export const exportSchema = z.strictObject({
   ]),
   /** A file name pattern: {name} the picture's name, {n} the running number, {seed} its seed, {date} today. */
   naming: z.string().trim().min(1).max(200),
-  /** Embed the recipe in the files; without it every file is written with no metadata at all. */
+  /** Embed the recipe in the files; without it a file has no metadata but the AI label of what a model made. */
   metadata: z.boolean(),
+  /** Show 「AI 生成」 on the pictures a model made; videos are copied without it. */
+  mark: z.boolean(),
 })
 export type ExportOptions = z.infer<typeof exportSchema>
 
@@ -78,6 +80,8 @@ export const sheetSchema = z.strictObject({
   tile: z.int().min(96).max(1024),
   background: z.enum(['dark', 'white']),
   format: z.enum(FORMATS),
+  /** Show 「AI 生成」 on the sheet, once, when a model made any of the pictures. */
+  mark: z.boolean(),
 })
 export type SheetOptions = z.infer<typeof sheetSchema>
 
@@ -87,6 +91,8 @@ export interface ExportResult {
   /** Bytes written, all files together. */
   bytes: number
   folder: string
+  /** How many of them go without the AI label they should have, since a file built as theirs is takes none. */
+  unlabelled?: number
 }
 
 /** How far an export to a folder is; `job` is the id the page gave the export. */

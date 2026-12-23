@@ -5,6 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { ProjectDocument } from '@picreation/core'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
@@ -12,15 +13,14 @@ import { migrate, type RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
-import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, writeAtomic } from './project'
+import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseFolderGone, refuseMissing, writeAtomic } from './project'
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
-import { TRASH_BATCH } from './shared/calls/project'
-import { activeCut, filmId, readFilm } from './shared/film'
+import { EXPORTING_NOW } from './shared/calls/bundle'
+import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
-import { miniatureOf } from './shared/miniature'
+import { filmSummary, miniatureOf } from './shared/miniature'
 import { KernelError } from './shared/rpc'
-import { pictureLength, type FilmSource } from './shared/timeline'
 import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
 
@@ -44,6 +44,9 @@ const MOVING_NAME = /^\.picreation-moving-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const LEFT_MS = 7 * 24 * 60 * 60 * 1000
 const RECENT_LIMIT = 50
 
+/** What the project in the folder `dir` is known by where its path is nobody's business. Moved, it has another. */
+export const projectKey = (dir: string): string => createHash('sha256').update(dir).digest('hex').slice(0, 16)
+
 type FileIdentity = { dev: string; ino: string }
 type MoveRecord = {
   id: string
@@ -64,10 +67,9 @@ export const ONLY_IN_FOLDER = '只能删除项目文件夹里的项目；其他�
 /** The projects `recent` names, opened last first, after `dir` was opened. */
 export const openedLast = (recent: string[], dir: string): string[] => [dir, ...recent.filter((d) => d !== dir)].slice(0, RECENT_LIMIT)
 
-/** What a project's files say, kept until its project.json changes. */
-type Contents = Pick<
+/** What a project's files say, kept until its project.json changes; its name only where that gives one. */
+type Contents = { name?: string } & Pick<
   ProjectSummary,
-  | 'name'
   | 'format'
   | 'app'
   | 'problem'
@@ -77,6 +79,7 @@ type Contents = Pick<
   | 'bounds'
   | 'layout'
   | 'cover'
+  | 'words'
   | 'shots'
   | 'duration'
   | 'episodes'
@@ -162,12 +165,20 @@ async function assetBytes(dir: string): Promise<number> {
   return sizes.reduce((sum, size) => sum + size, 0)
 }
 
-/** Refuses a folder without a project, which opening one would make there. */
-async function holdsProject(dir: string): Promise<void> {
-  await stat(join(dir, FILE)).catch((error: unknown) => {
-    if (gone(error)) throw new KernelError('not-found', '这个文件夹里没有项目')
-    throw error
-  })
+/** Whether the folder `dir` holds a project; opening one that does not makes one there. */
+export const hasProject = (dir: string): Promise<boolean> =>
+  stat(join(dir, FILE)).then(
+    () => true,
+    (error: unknown) => {
+      if (gone(error)) return false
+      throw error
+    },
+  )
+
+/** Refuses a folder that is not there or holds no project, which opening one would make there. */
+export async function holdsProject(dir: string): Promise<void> {
+  await refuseMissing(dir)
+  if (!(await hasProject(dir))) throw new KernelError('not-found', '这个文件夹里没有项目')
 }
 
 /** Whether `error` says a project stays where it is when projects move: it is no longer there, or a kernel has it open. */
@@ -225,50 +236,6 @@ async function copyAcross(from: string, to: string, warn: (message: string) => v
   )
 }
 
-/** The pictures of a project file in the current format: how many, the box around them and the miniature. */
-function miniature(file: RawProject): Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'> {
-  const document = file['document']
-  return miniatureOf(isObject(document) && isObject(document['nodes']) ? Object.values(document['nodes']) : [])
-}
-
-const still = (source: FilmSource): string | undefined => {
-  const asset = source.kind === 'image' ? source.asset : source.poster
-  return asset && isPictureAsset(asset) ? asset : undefined
-}
-
-/**
- * The deliberate take selection is the cover; timeline, render and canvas stills are progressively weaker fallbacks. Of
- * each episode's cuts the first counts, as which one is open is each person's own.
- */
-function filmSummary(
-  file: RawProject,
-  layout: ProjectSummary['layout'],
-): Pick<ProjectSummary, 'cover' | 'shots' | 'duration' | 'episodes'> {
-  const document = file['document']
-  if (!isObject(document) || !isObject(document['nodes'])) return {}
-  const nodes = document['nodes']
-  const { episodes } = readFilm(nodes).film
-  const written = episodes.filter((episode) => nodes[filmId('story', episode.id)])
-  const chosen = episodes.flatMap((episode) =>
-    episode.shots.flatMap((shot) => episode.takes.find((take) => take.id === shot.selected)?.source ?? []),
-  )
-  const cuts = episodes.map(activeCut)
-  const fromCuts = cuts.flatMap((cut) => cut.clips.flatMap((clip) => (!clip.excluded && clip.source ? [clip.source] : [])))
-  const fromExports = episodes.flatMap((episode) =>
-    episode.exports.filter((item) => item.cutId === episode.activeCut).flatMap((item) => item.stills.slice(0, 1)),
-  )
-  const canvasCover = layout.find((item) => item.thumb !== null)?.thumb
-  const cover = [...chosen, ...fromCuts, ...fromExports].map(still).find((asset) => asset !== undefined) ?? canvasCover
-  const playable = cuts.filter((cut) => cut.clips.some((clip) => !clip.excluded && clip.source !== undefined))
-  const duration = playable.reduce((seconds, cut) => seconds + pictureLength(cut) / cut.fps, 0)
-  return {
-    ...(written.length ? { shots: written.reduce((shots, episode) => shots + episode.story.shots.length, 0) } : {}),
-    ...(cover ? { cover } : {}),
-    ...(duration > 0 ? { duration } : {}),
-    ...(episodes.length > 1 ? { episodes: episodes.length } : {}),
-  }
-}
-
 export interface ProjectsOptions {
   workspace: Workspace
   /** A private, local-only record of same-volume renames that stopped before their related state followed. */
@@ -285,8 +252,9 @@ export interface ProjectsOptions {
   /** Closes the open project after its last save, so nothing saves it again; nothing is open afterwards. */
   close(): Promise<void>
   /**
-   * Hears that `relocate` moved the project in `from` whole to `to`, before the one it came from is deleted: what is
-   * kept about a project by its folder outside it, such as its share links, goes with it.
+   * Hears that the project in `from` is in `to` now: `relocate` moved it whole, and the one it came from is not deleted
+   * yet, or the person found it there (`locate`). What is kept about a project by its folder outside it, such as its
+   * share links, goes with it.
    */
   moved(from: string, to: string): Promise<void>
   warn(message: string): void
@@ -331,6 +299,9 @@ export class Projects {
   #refs = new Map<string, { mtime: number; refs: { kind: ChoiceKind; ref: string }[] }>()
   /** The folders of the projects `relocate` is moving, and of where each goes, which nothing is to open meanwhile. */
   readonly #moving = new Set<string>()
+  /** The folder of the project each export under way reads. */
+  #exports: string[] = []
+  #exportsHeard: (dirs: string[]) => void = () => undefined
 
   constructor(options: ProjectsOptions) {
     this.#o = options
@@ -430,7 +401,6 @@ export class Projects {
             )
             continue
           }
-          await this.#o.moved(record.from, record.to)
           await this.#follow(record.account, record.from, record.to)
           await this.#forgetMove(file)
         } finally {
@@ -471,6 +441,50 @@ export class Projects {
     return this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(this.#recent(account), at) })
   }
 
+  /** Keeps what the person's recent projects are called, by folder: as `read` now, else as they were before. */
+  async named(read: Record<string, string | undefined>, account: string): Promise<void> {
+    const { projectNames = {} } = this.#o.persons.get(account)
+    const names: Record<string, string> = {}
+    for (const dir of this.#recent(account)) {
+      const name = read[dir] ?? projectNames[dir]
+      if (name !== undefined) names[dir] = name
+    }
+    if (!isDeepStrictEqual(names, projectNames)) await this.#o.persons.patch(account, { projectNames: names })
+  }
+
+  /**
+   * A name for a project of the person's in `folder` that nothing there uses yet: `base`, `base 2`, … A name only a
+   * letter's case apart from one in use counts as used: the file systems macOS and Windows use by default, and exFAT
+   * drives, take the two for one name. So does that of a listed project whose folder is gone from there, or the new one
+   * would stand in its place on the list.
+   */
+  async freeName(base: string, folder: string, account: string): Promise<string> {
+    const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const listed = (await this.folders(account)).filter((dir) => dirname(dir) === resolve(folder)).map((dir) => basename(dir))
+    const taken = new Set([...names, ...listed].map((name) => name.toLowerCase()))
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? base : `${base} ${n}`
+      if (!taken.has(name.toLowerCase())) return name
+    }
+  }
+
+  /** Makes a new project of the person's in the projects folder, saved by app `version`, and answers its folder. */
+  async make(account: string, version: string): Promise<string> {
+    await refuseFolderGone(this.#projects, this.#o.workspace.own)
+    const name = await this.freeName(NEW_PROJECT, this.#projects, account)
+    const dir = join(this.#projects, name)
+    await Project.open(dir, name, version, (message) => this.#o.warn(message))
+    return dir
+  }
+
+  /** Whether the person's list has the project at `at`, resolved: one of those opened last, or one it last showed. */
+  isListed(at: string, account: string): boolean {
+    return this.#recent(account).includes(at) || [...this.#listed.values()].includes(at)
+  }
+
   /** Takes a project off the person's list, its folder left as it is: off their recent ones, or on a server off the gateway's index. */
   async forget(dir: string, account: string): Promise<void> {
     const at = resolve(dir)
@@ -504,8 +518,12 @@ export class Projects {
     const indexed = gateway ? await gateway.ask('list', { account }) : null
     const away = new Set(indexed?.filter((p) => p.elsewhere).map((p) => p.dir))
     const elsewhere = (dir: string) => (indexed ? away.has(dir) : !this.#inProjectsFolder(dir))
-    const shared = new Map(
-      indexed?.flatMap(({ dir, owner, role }) => (owner === undefined ? [] : [[dir, { owner, ...(role ? { role } : {}) }] as const])),
+    const names = indexed ? Object.fromEntries(indexed.map((p) => [p.dir, p.name])) : (this.#o.persons.get(account).projectNames ?? {})
+    const sharing = new Map(
+      indexed?.map(
+        ({ dir, owner, role, shared }) =>
+          [dir, { ...(owner === undefined ? {} : { owner }), ...(role ? { role } : {}), ...(shared ? { shared } : {}) }] as const,
+      ),
     )
     const dirs = new Set([
       ...(indexed ? indexed.map((p) => p.dir) : [...recent, ...(await this.#inFolder())]),
@@ -516,15 +534,16 @@ export class Projects {
       [...dirs].map(async (dir): Promise<ProjectSummary | null> => {
         const opened = recent.indexOf(dir)
         const about = {
-          key: createHash('sha256').update(dir).digest('hex').slice(0, 16),
+          key: projectKey(dir),
           dir,
           open: dir === open,
           ...(elsewhere(dir) ? { elsewhere: true as const } : {}),
-          ...shared.get(dir),
+          ...sharing.get(dir),
         }
         const blank = {
           ...about,
-          name: basename(dir),
+          // Its folder keeps the name the app gave it, whatever the person has called the project since.
+          name: names[dir] ?? basename(dir),
           modified: 0,
           format: 0,
           pictures: 0,
@@ -546,7 +565,10 @@ export class Projects {
           const kept = this.#read.get(dir)
           const contents = kept?.mtime === mtime ? kept.contents : await this.#contents(dir)
           read.set(dir, { mtime, contents })
-          return { ...about, ...contents, modified: mtime, ...(opened >= 0 ? { opened } : {}) }
+          // The folder's, as saving writes project.json anew each time.
+          const { birthtimeMs: created } = await stat(dir)
+          const name = contents.name ?? blank.name
+          return { ...about, ...contents, name, modified: mtime, created, ...(opened >= 0 ? { opened } : {}) }
         } catch (error) {
           // Not kept, so the next listing tries again. A folder in the projects folder that cannot be looked into may
           // be no project at all, and could not be trashed either, so only one opened before is shown.
@@ -559,6 +581,7 @@ export class Projects {
       }),
     )
     this.#read = read
+    if (!indexed) await this.named(Object.fromEntries([...read].map(([dir, { contents }]) => [dir, contents.name])), account)
     const listed = summaries.filter((s) => s !== null)
     this.#listed = new Map(listed.map((s) => [s.key, s.dir]))
     return listed.sort((a, b) => (a.opened ?? Infinity) - (b.opened ?? Infinity) || b.modified - a.modified)
@@ -611,9 +634,9 @@ export class Projects {
   /**
    * Moves the projects in `dirs` into `into`, each under its own folder name or one free there, and answers where each
    * went; the person's recent projects follow them, and `moved` hears of each. The open project, one another kernel has
-   * open, one already there, one already moving and one no longer where it was are left out of the answer. Each is
-   * locked from before it moves until it is gone from where it was, so no kernel opens it meanwhile: across disks a
-   * folder is copied and then deleted, which takes a while, and this kernel says why it does not open it
+   * open, one an export reads, one already there, one already moving and one no longer where it was are left out of the
+   * answer. Each is locked from before it moves until it is gone from where it was, so no kernel opens it meanwhile:
+   * across disks a folder is copied and then deleted, which takes a while, and this kernel says why it does not open it
    * (`refuseMoving`). Not on a server, whose gateway knows each person's projects by their folders.
    */
   async relocate(dirs: readonly string[], into: string, account: string): Promise<MovedProject[]> {
@@ -622,15 +645,16 @@ export class Projects {
     const moved: MovedProject[] = []
     for (const dir of dirs) {
       const from = resolve(dir)
-      if (this.isOpen(from) || dirname(from) === folder || this.#moving.has(from)) continue
+      if (this.isOpen(from) || dirname(from) === folder || this.#moving.has(from) || this.#exports.includes(from)) continue
       this.#moving.add(from)
       let to: string | undefined
       try {
         const unlock = await claim(from)
         if (!unlock) continue
         try {
+          await refuseFolderGone(folder, this.#o.workspace.own)
           await mkdir(folder, { recursive: true })
-          to = join(folder, await this.#o.workspace.freeName(basename(from), folder))
+          to = join(folder, await this.freeName(basename(from), folder, account))
           this.#moving.add(to)
           const sameVolume = (await stat(from)).dev === (await stat(folder)).dev
           const record = sameVolume ? await this.#recordMove(from, to, account) : null
@@ -646,7 +670,6 @@ export class Projects {
             // The lock went along with the folder, where nothing holds it.
             await rm(join(to, LOCK), { force: true })
             moved.push({ from, to })
-            await this.#o.moved(from, to)
             await this.#follow(account, from, to)
             if (record) await this.#forgetMove(record.file)
             continue
@@ -658,7 +681,6 @@ export class Projects {
           // file: the app stopping meanwhile leaves no half project where it was, only a folder `sweep` takes away. One
           // that cannot be set aside stays whole, and the error says why.
           moved.push({ from, to })
-          await this.#o.moved(from, to)
           await this.#follow(account, from, to)
           const holder = await movingHolder(dirname(from))
           const aside = join(holder, basename(from))
@@ -682,10 +704,32 @@ export class Projects {
     return moved
   }
 
-  /** Has the person's recent projects, and the one they opened last, lead to `to`, where the project in `from` went. */
-  #follow(account: string, from: string, to: string): Promise<void> {
+  /**
+   * The folder to open when the person says that the listed project in `gone`, which is not there any more, is in `to`
+   * now, both resolved: `to`, where all that is kept about the project follows it once the one there is seen to open.
+   * It is `gone` again when the project is back in it, as with its disk in once more. Another project of the list,
+   * picked by mistake, is opened as itself, and the gone one stays listed.
+   */
+  async locate(gone: string, to: string, account: string, app: string): Promise<string> {
+    if (await hasProject(gone)) return gone
+    if (this.#recent(account).includes(to)) return to
+    const { name } = await this.other(to, app)
+    const { projectNames = {} } = this.#o.persons.get(account)
+    // The projects folder lists whatever is in it. One never opened there that goes by the gone one's name is the gone
+    // one, its folder renamed by hand; any other is another project.
+    const another = (await this.#inFolder()).includes(to) && name !== (projectNames[gone] ?? basename(gone))
+    if (!another) await this.#follow(account, gone, to)
+    return to
+  }
+
+  /**
+   * Has all that is kept about the project in `from` go with it to `to`: what is kept by its folder (`moved`), its place
+   * among the person's recent projects, and that it is the one they opened last.
+   */
+  async #follow(account: string, from: string, to: string): Promise<void> {
+    await this.#o.moved(from, to)
     const { lastProject } = this.#o.persons.get(account)
-    return this.#o.persons.patch(account, {
+    await this.#o.persons.patch(account, {
       recentProjects: this.#recent(account).map((d) => (d === from ? to : d)),
       ...(lastProject === from ? { lastProject: to } : {}),
     })
@@ -736,17 +780,7 @@ export class Projects {
   /** The folders in `folder` that hold a project, as those of the projects folder are found; none when it is gone. */
   async projectsIn(folder: string): Promise<string[]> {
     const dirs = await this.#inFolder(resolve(folder))
-    const held = await Promise.all(
-      dirs.map((dir) =>
-        holdsProject(dir).then(
-          () => true,
-          (error: unknown) => {
-            if (error instanceof KernelError && error.code === 'not-found') return false
-            throw error
-          },
-        ),
-      ),
-    )
+    const held = await Promise.all(dirs.map(hasProject))
     return dirs.filter((_, i) => held[i])
   }
 
@@ -758,19 +792,21 @@ export class Projects {
   async #contents(dir: string): Promise<Contents> {
     const text = await readProjectFile(dir)
     let file: RawProject | undefined
-    let pictures: Pick<Contents, 'pictures' | 'videos' | 'bounds' | 'layout'>
+    let shown: Omit<Contents, 'name' | 'format' | 'app' | 'problem' | 'bytes'>
     try {
       file = JSON.parse(text) as RawProject
-      pictures = miniature(migrate(file))
+      const { document } = migrate(file)
+      const nodes = isObject(document) && isObject(document['nodes']) ? document['nodes'] : {}
+      shown = { ...miniatureOf(Object.values(nodes)), ...filmSummary(nodes) }
     } catch (error) {
-      return { ...this.#about(dir, file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
+      return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, bounds: NOWHERE, layout: [], problem: messageOf(error) }
     }
-    return { ...this.#about(dir, file), ...pictures, ...filmSummary(file, pictures.layout), bytes: await assetBytes(dir) }
+    return { ...this.#about(file), ...shown, bytes: await assetBytes(dir) }
   }
 
-  #about(dir: string, file: RawProject | undefined): Pick<Contents, 'name' | 'format' | 'app'> {
+  #about(file: RawProject | undefined): Pick<Contents, 'name' | 'format' | 'app'> {
     return {
-      name: typeof file?.['name'] === 'string' ? file['name'] : basename(dir),
+      ...(typeof file?.['name'] === 'string' ? { name: file['name'] } : {}),
       format: typeof file?.version === 'number' ? file.version : 0,
       ...(typeof file?.app === 'string' ? { app: file.app } : {}),
     }
@@ -805,6 +841,30 @@ export class Projects {
   }
 
   /**
+   * Has an export `read` the project in `dir`, open or not, which stays where it is until that ends: its pictures are
+   * read one after the other, up to the last.
+   */
+  async exporting<T>(dir: string, read: () => Promise<T>): Promise<T> {
+    const at = resolve(dir)
+    const now = (exports: string[]) => {
+      this.#exports = exports
+      this.#exportsHeard(exports)
+    }
+    now([...this.#exports, at])
+    try {
+      return await read()
+    } finally {
+      const own = this.#exports.indexOf(at)
+      now(this.#exports.filter((_, i) => i !== own))
+    }
+  }
+
+  /** Has `heard` told the folder of the project each export under way reads, whenever one begins or ends. */
+  onExports(heard: (dirs: string[]) => void): void {
+    this.#exportsHeard = heard
+  }
+
+  /**
    * The project in `dir`, not the open one, opened on its own to rename or export it: only the open project's session
    * writes that one's file. An older file is brought up to date, as opening it in the app would.
    */
@@ -824,13 +884,14 @@ export class Projects {
   }
 
   /**
-   * Moves a project in the projects folder to its trash. The open project stays, and so do one `relocate` is moving and
-   * a project elsewhere: that folder is the user's own, so it is only ever forgotten.
+   * Moves a project in the projects folder to its trash. The open project stays, and so do one `relocate` is moving, one
+   * an export reads and a project elsewhere: that folder is the user's own, so it is only ever forgotten.
    */
   async trash(dir: string, account: string): Promise<{ batch: string }> {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
     this.refuseMoving(at)
+    if (this.#exports.includes(at)) throw new KernelError('refused', EXPORTING_NOW)
     if (this.#o.gateway) return this.#o.gateway.ask('trash', { account, dir: at })
     if (!this.#inProjectsFolder(at)) throw new KernelError('refused', ONLY_IN_FOLDER)
     await holdsProject(at)
@@ -871,6 +932,7 @@ export class Projects {
       await this.#o.gateway.ask('restore', { account, batch })
       return
     }
+    await refuseFolderGone(this.#projects, this.#o.workspace.own)
     const name = TRASH_BATCH.exec(batch)?.[1]
     const from = join(this.#projects, TRASH, batch)
     const there =
@@ -883,7 +945,7 @@ export class Projects {
         },
       ))
     if (!there) throw new KernelError('not-found', '回收站里没有这个项目')
-    const dir = join(this.#projects, await this.#o.workspace.freeName(name))
+    const dir = join(this.#projects, await this.freeName(name, this.#projects, account))
     await rename(from, dir)
     const at = this.#trashedAt.get(batch)
     this.#trashedAt.delete(batch)

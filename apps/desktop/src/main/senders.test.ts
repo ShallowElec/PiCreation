@@ -27,6 +27,7 @@ const DESKTOP_ONLY = [
   'pair',
   'createToken',
   'installAgent',
+  'saveSkill',
   'updates',
   'installUpdate',
   'rollback',

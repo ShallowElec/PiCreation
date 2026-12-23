@@ -7,6 +7,7 @@ import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/share
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -588,6 +589,24 @@ it.each<[string, Error, unknown[]]>([
   vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
   failed(error)
   expect(vi.mocked(toast).mock.calls).toEqual([said])
+})
+
+it('a call refused as the projects folder is gone says so once however often it is asked, with 更改文件夹, which opens the setting', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.mocked(toast).mockReturnValueOnce(7)
+  const store = new Store({ runs: [], principal: { scopes: ['own'] } } as unknown as Session, { state: 'idle' })
+  logFrom(store)
+  const gone = new KernelError('folder-gone', '找不到项目文件夹「作品」')
+  failed(gone)
+  failed(gone)
+  const [said, , action] = vi.mocked(toast).mock.calls[1] ?? []
+  action?.run()
+  expect({ said, offered: action?.label, replaced: vi.mocked(dismiss).mock.calls, open: store.state.place }).toEqual({
+    said: '找不到项目文件夹「作品」',
+    offered: '更改文件夹',
+    replaced: [[7]],
+    open: { place: 'settings', section: 'general', setting: 'projects', from: { place: 'canvas' } },
+  })
 })
 
 /** A page whose token holds `scopes`, as `logPage` asks whether it may write the log. */

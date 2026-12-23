@@ -77,7 +77,7 @@ export const filmRecords = {
     warnings: z
       .array(
         z.strictObject({
-          code: z.enum(['black', 'silence', 'duration-drift', 'encoder']),
+          code: z.enum(['black', 'silence', 'duration-drift', 'encoder', 'incomplete-media']),
           message: z.string(),
           start: z.number().optional(),
           end: z.number().optional(),

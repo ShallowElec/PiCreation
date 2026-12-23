@@ -29,6 +29,7 @@ import { plain } from '../plain'
 import type { Net } from '../net/service'
 import type { Project } from '../project'
 import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
+import { aiLabel } from '../shared/aiLabel'
 import type { AskAnswer, AskField, AskRequest } from '../shared/ask'
 import { money } from '../shared/image'
 import { KernelError } from '../shared/rpc'
@@ -178,6 +179,9 @@ const failed = (text: string, spent?: Cost): ToolResult => ({
   isError: true,
   ...(spent ? { spent: { cost: [spent], estimated: true } } : {}),
 })
+
+/** The id of the plugin a draft becomes. */
+const pluginOf = (draft: ProviderDraft) => `agent.${draft.definition.id}`
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? (error.cause instanceof Error ? `${error.message} (${error.cause.message})` : error.message) : String(error)
@@ -406,7 +410,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
         }
         const [output] = made.outputs
         if (!output) return failed('The platform answered without a result.', answered ? cost : undefined)
-        const asset = await ctx.session.project.putFile(output.file)
+        const asset = await ctx.session.project.putFile(output.file, (id) => aiLabel(pluginOf(draft), id))
         tried.set(draft, credentials)
         const charged = made.cost ?? cost
         // provider-kit reports the estimate as the cost when the answer says none, so the same amount is an estimate.
@@ -452,7 +456,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       const draft = draftOf(id)
       const credentials = tried.get(draft)
       if (!credentials) return failed('Try the draft with trial_provider first: only a draft whose trial worked is installed.')
-      const plugin = `agent.${draft.definition.id}`
+      const plugin = pluginOf(draft)
       const installed = plugins.generated(plugin)
       let changes: string[] | undefined
       if (update) {
