@@ -125,6 +125,38 @@ it('a step kept on a model no longer offered can still pick the one model that c
   expect(onChange).toHaveBeenCalledWith({ model: 'birefnet' })
 })
 
+/** What the form of a step with `fields` set to `values` sends once `press` is done on it. */
+async function sent(fields: object, values: Record<string, unknown>, press: (page: ReturnType<typeof mount>) => Promise<void>) {
+  const onChange = vi.fn()
+  const step = { ...cutOut, data: { ...cutOut.data, settings: fields } } as typeof cutOut
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={step}
+      settings={values}
+      input={{ width: 400, height: 300, kind: 'image' }}
+      check={undefined}
+      models={offering}
+      {...typing}
+      onChange={onChange}
+    />,
+  )
+  await press(page)
+  return { page, changes: onChange.mock.calls.map(([patch]) => patch as object) }
+}
+
+it('a slider with 0 between its ends fills from there, and a double press takes it back there', async () => {
+  const tone = { type: 'number', title: '亮度', min: -1, max: 1, step: 0.05, format: 'signed' }
+  const { page, changes } = await sent({ brightness: tone }, { brightness: 0.5 }, async (page) => {
+    expect(page.styleOf('signed')).toMatchObject({ '--zero': 0.5, '--at': 0.75 })
+    await page.fire('dblclick', '亮度')
+  })
+  expect(changes).toEqual([{ brightness: 0 }])
+  expect(page.styleOf('signed')).toMatchObject({ '--at': 0.5 })
+  const plain = await sent({ strength: { ...tone, min: 0 } }, { strength: 0.5 }, (page) => page.fire('dblclick', '亮度'))
+  expect([plain.changes, plain.page.styleOf('signed')]).toEqual([[], undefined])
+})
+
 it.each([
   ['widens a square picture by the same on each side', 1024, 1024, [[{ pad: { left: 398, right: 398, top: 0, bottom: 0 } }]]],
   ['keeps a visible border around a picture 16:9 already', 1920, 1080, [[{ pad: { left: 480, right: 480, top: 270, bottom: 270 } }]]],

@@ -2,7 +2,7 @@
  * The small controls the recipe bar and the depth layers are made of. Each sends its value once the user is done with
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { ChevronDown, Off } from '../icons'
 import { isEnter } from '../keys'
 import { duration } from '../motion'
@@ -118,7 +118,8 @@ export function Text({
 /**
  * A slider with its value beside it, sent once the user lets go. The value is a field too, for a number copied from
  * elsewhere (`SliderValue`); `name` is what it is read out as. `scale` is how many of what `format` shows make one of
- * the value, as 100 for a percent, so a number is typed as it reads.
+ * the value, as 100 for a percent, so a number is typed as it reads. One with 0 between its ends fills from there, and
+ * goes back there with a double press.
  */
 export function Slider({
   value,
@@ -142,10 +143,22 @@ export function Slider({
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   const commit = () => draft !== value && onCommit(draft)
+  const share = (v: number) => (v - min) / (max - min)
+  const signed = min < 0 &&
+    max > 0 && {
+      className: 'signed',
+      style: { '--zero': share(0), '--at': share(draft) } as CSSProperties,
+      onDoubleClick: () => {
+        setDraft(0)
+        // Its first press may have moved the thumb, and sent that.
+        if (draft !== 0 || value !== 0) onCommit(0)
+      },
+    }
   return (
     <span className="slider">
       <input
         type="range"
+        {...signed}
         min={min}
         max={max}
         step={step}

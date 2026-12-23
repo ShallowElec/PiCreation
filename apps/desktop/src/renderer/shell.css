@@ -1138,6 +1138,46 @@ input.rename {
   accent-color: var(--sr-star);
 }
 
+/* One with 0 between its ends, whose own track would fill from the left end: it fills from 0, which a notch marks. It has
+   the browser's own measures, as the sliders beside it, and stays the browser's where the track cannot be drawn. The
+   thumb is 16 px wide, so its middle goes from 8 px in to 8 px before the other end. */
+@supports selector(::-webkit-slider-runnable-track) {
+  .slider input.signed {
+    --middle: calc(8px + var(--zero) * (100% - 16px));
+    --thumb: calc(8px + var(--at) * (100% - 16px));
+    --from: min(var(--middle), var(--thumb));
+    --to: max(var(--middle), var(--thumb));
+
+    appearance: none;
+    height: 16px;
+    margin: 2px;
+    background: linear-gradient(var(--sr-t3) 0 0) var(--middle) 50% / 2px 14px no-repeat;
+  }
+
+  .slider input.signed::-webkit-slider-runnable-track {
+    box-sizing: border-box;
+    height: 8px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background:
+      linear-gradient(to right, #3b3b3b var(--from), var(--sr-star) 0 var(--to), #3b3b3b 0) padding-box,
+      linear-gradient(to right, #858585 var(--from), var(--sr-star) 0 var(--to), #858585 0) padding-box border-box;
+  }
+
+  .slider input.signed::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--sr-star);
+  }
+
+  .slider input.signed:disabled {
+    opacity: 0.5;
+  }
+}
+
 .num {
   min-width: 2.6em;
   text-align: right;
