@@ -72,10 +72,11 @@ it('confirms the checked first-use diagnostic categories', async () => {
   expect(reported).toHaveBeenLastCalledWith({ action: 'consent', enabled: true, kernel: true, crash: true })
 })
 
-it('keeps GitHub feedback available without a configured destination', async () => {
+it('explains missing feedback settings and keeps GitHub available', async () => {
   reported.mockResolvedValueOnce({ configured: false, enabled: null, receipts: [] } satisfies FeedbackView)
   const page = mount(<FeedbackSettings store={owner()} />)
   await page.settle()
+  expect(page.text()).toContain('无法读取反馈设置')
   expect(page.text()).toContain('应用不会收集或发送诊断')
   expect(page.links().some((link) => link.href === 'https://github.com/ShallowElec/PiCreation/issues/new/choose')).toBe(true)
 })

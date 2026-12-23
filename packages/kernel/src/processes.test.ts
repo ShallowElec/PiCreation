@@ -148,7 +148,6 @@ describe('ProcessSupervisor', () => {
   })
 
   it('distinguishes a failed start and an unexpected exit from an intentional stop without sharing stderr', async () => {
-    vi.stubEnv('SHITFIND_PROJECT_KEY', 'pk_demo')
     const feedback = await Feedback.open(dir, '1.2.3')
     const sent: string[] = []
     vi.stubGlobal('fetch', async (_: string, init: RequestInit) => {

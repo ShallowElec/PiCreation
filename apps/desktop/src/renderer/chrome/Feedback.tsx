@@ -40,7 +40,7 @@ function useFeedback(active = true): [FeedbackView | null, (command: Parameters<
   return [view, call, unavailable]
 }
 
-/** The app-wide first choice. It waits for the existing welcome screen to end and is absent until an endpoint is configured. */
+/** The app-wide first choice. It waits for the existing welcome screen to end and requires readable feedback preferences. */
 export function FeedbackPrompt({ store }: { store: Store }) {
   const firstRun = useStore(store, (s) => s.firstRun)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
@@ -181,7 +181,7 @@ export function FeedbackSettings({ store }: { store: Store }) {
   }
   if (!view.configured)
     return (
-      <Group title="帮助与反馈" note="问题反馈尚未配置，应用不会收集或发送诊断。">
+      <Group title="帮助与反馈" note="无法读取反馈设置，应用不会收集或发送诊断。请重启 PiCreation 后重试。">
         <Row label="问题反馈" note="可通过 GitHub 提交问题和截图。">
           <a className="link" href={GITHUB} target="_blank" rel="noreferrer">
             在 GitHub 提交

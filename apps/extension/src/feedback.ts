@@ -76,7 +76,7 @@ export async function feedbackSettings(root: HTMLElement) {
     root.inert = true
     try {
       const view = await feedback(command)
-      if (!view.configured) return root.replaceChildren('反馈服务尚未配置。', github)
+      if (!view.configured) return root.replaceChildren('无法读取反馈设置，扩展不会收集或发送诊断。请重启 PiCreation 后重试。', github)
       draw(view)
       note.textContent = command.action === 'send' ? '已提交，感谢你的反馈。' : command.action === 'consent' ? '已保存诊断选择。' : ''
     } catch (error) {

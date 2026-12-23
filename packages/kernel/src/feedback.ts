@@ -2,12 +2,11 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseEnv } from 'node:util'
 import { totalmem } from 'node:os'
 import { z } from 'zod'
 import { accountOf } from './auth'
 import { Diagnostics, summary, type Surface } from './diagnostics'
-import { feedbackConfig, readFeedback, submitFeedback } from './feedbackHttp'
+import { feedbackProject, readFeedback, submitFeedback, type FeedbackProject } from './feedbackHttp'
 import type { SupervisedProcess } from './processes'
 import { machineVault, type SecretStore, type Secrets } from './secrets'
 import type { FeedbackCommand, FeedbackReceipt, FeedbackView } from './shared/calls/feedback'
@@ -33,9 +32,8 @@ type Profile = {
   draft?: Draft
   diagnostics?: Diagnostics
 }
-type Config = NonNullable<ReturnType<typeof feedbackConfig>>
 const denied = () => new KernelError('forbidden', '无法访问这条反馈。')
-const unavailable = () => new KernelError('unavailable', '反馈服务尚未配置，请通过 GitHub 反馈。')
+const unavailable = () => new KernelError('unavailable', '无法读取反馈设置，请重启 PiCreation 后重试或通过 GitHub 反馈。')
 
 /** Reject suspicious free text before preview. Silently editing a person's words would change their report. */
 function checkMessage(text: string) {
@@ -56,24 +54,9 @@ function systemInfo(source: Surface) {
   return { os: process.platform, arch: process.arch, ram_band: gb < 8 ? 'under-8gb' : gb < 16 ? '8-15gb' : gb < 32 ? '16-31gb' : '32gb+' }
 }
 
-async function configIn(dir: string) {
-  // A host override replaces the entire project. Never mix a key with another project's proof settings.
-  if (['SHITFIND_PROJECT_KEY', 'SHITFIND_ENDPOINT', 'SHITFIND_POW_DIFFICULTY'].some((name) => process.env[name] !== undefined))
-    return feedbackConfig(process.env)
-  try {
-    const file = join(dir, 'shitfind.env')
-    const info = await stat(file)
-    if (!info.isFile() || info.size > 1024) return
-    return feedbackConfig(parseEnv(await readFile(file, 'utf8')))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[feedback] cannot read local feedback configuration')
-    return
-  }
-}
-
 export class Feedback {
   readonly #version: string
-  readonly #config: Config | undefined
+  readonly #config: FeedbackProject | undefined
   readonly #vault: SecretStore
   readonly #crashFile: string
   readonly #profiles = new Map<string, Profile>()
@@ -82,24 +65,21 @@ export class Feedback {
   #kernelChoice: Permission | undefined
   #saved: Secrets = {}
   #saving = Promise.resolve()
-  private constructor(dir: string, version: string, config?: Config) {
+  private constructor(dir: string, version: string, config?: FeedbackProject) {
     this.#version = /^[a-zA-Z0-9_.+-]{1,64}$/.test(version) ? version : 'unknown'
     this.#config = config
     this.#vault = machineVault(join(dir, 'feedback.bin'))
     this.#crashFile = join(dir, 'last_crash.json')
   }
   static async open(dir: string, version: string): Promise<Feedback> {
-    const config = await configIn(dir)
-    const service = new Feedback(dir, version, config)
-    if (config) {
-      try {
-        service.#saved = await service.#vault.load()
-        if (service.#saved['kernel']?.['enabled'] === 'yes') service.#kernel = new Diagnostics(config, 'kernel', service.#version)
-      } catch {
-        // A lost vault must not turn permissions back on or prevent the application from starting.
-        console.warn('[feedback] cannot open local feedback preferences')
-        return new Feedback(dir, version)
-      }
+    const service = new Feedback(dir, version, feedbackProject)
+    try {
+      service.#saved = await service.#vault.load()
+      if (service.#saved['kernel']?.['enabled'] === 'yes') service.#kernel = new Diagnostics(feedbackProject, 'kernel', service.#version)
+    } catch {
+      // A lost vault must not turn permissions back on or prevent the application from starting.
+      console.warn('[feedback] cannot open local feedback preferences')
+      return new Feedback(dir, version)
     }
     return service
   }
@@ -156,7 +136,7 @@ export class Feedback {
     return this.#process(source, identity, mayManage, command)
   }
 
-  #profile(key: string, source: Surface, config: Config): Profile {
+  #profile(key: string, source: Surface, config: FeedbackProject): Profile {
     const cached = this.#profiles.get(key)
     if (cached) return cached
     const entry = this.#saved[key]
@@ -196,7 +176,7 @@ export class Feedback {
     }
   }
 
-  async #choose(key: string, p: Profile, source: Surface, config: Config, choice: Permission) {
+  async #choose(key: string, p: Profile, source: Surface, config: FeedbackProject, choice: Permission) {
     // A refusal takes effect immediately. A grant only takes effect after it is durable and still current.
     p.choice = choice
     if (choice.kernel !== undefined) this.#kernelChoice = choice
@@ -321,7 +301,7 @@ export class Feedback {
     }
   }
 
-  async #deliver(config: Config, key: string, p: Profile, draft: Draft) {
+  async #deliver(config: FeedbackProject, key: string, p: Profile, draft: Draft) {
     const id = await submitFeedback(config, draft.json, this.#closed.signal)
     if (p.draft === draft) delete p.draft
     p.receipts = [

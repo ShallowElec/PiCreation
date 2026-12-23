@@ -8,6 +8,7 @@ import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import type { ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
+import { feedbackProject } from './feedbackHttp'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
@@ -1568,10 +1569,9 @@ describe('a plugin command', () => {
 })
 
 function collectDiagnostics() {
-  vi.stubEnv('SHITFIND_PROJECT_KEY', 'pk_test')
   const reports: string[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
-    if (url !== 'https://shitfind.com/v1/feedback') throw new Error('unexpected request')
+    if (url !== `https://shitfind.com/v1/feedback/${feedbackProject.uuid}`) throw new Error('unexpected request')
     reports.push(String(init.body))
     return Response.json({ accepted: true, deduplicated: false, id: '019b0eee-4c51-7134-b004-82d41f60c394' }, { status: 202 })
   })

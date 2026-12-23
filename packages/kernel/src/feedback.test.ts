@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Feedback } from './feedback'
+import { feedbackProject, submitFeedback } from './feedbackHttp'
 import type { FeedbackCommand } from './shared/calls/feedback'
 import { ROLES, type Principal } from './shared/auth'
 
-const key = 'pk_demo'
+const projectPath = () => `/v1/feedback/${feedbackProject.uuid}`
 const id = '019b0eee-4c51-7134-b004-82d41f60c394'
 const received: { path: string; body: string; key?: string; nonce?: string }[] = []
 const codes: number[] = []
@@ -32,7 +33,7 @@ beforeEach(async () => {
       received.push({
         path,
         body: Buffer.concat(parts).toString(),
-        key: String(req.headers['x-project-key']),
+        key: req.headers['x-project-key'] as string | undefined,
         nonce: req.headers['x-pow-nonce'] as string | undefined,
       })
       const status = path.endsWith('/status')
@@ -51,18 +52,20 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
     const endpoint = new URL(url)
     expect(endpoint.origin).toBe('https://shitfind.com')
+    expect(endpoint.search + endpoint.hash).toBe('')
+    expect(init.redirect).toBe('error')
     return localFetch('http://127.0.0.1:' + at.port + endpoint.pathname, init)
   })
   close = () => {
     server.closeAllConnections()
     server.close()
   }
-  vi.stubEnv('SHITFIND_PROJECT_KEY', key)
   service = await Feedback.open(dir, '1.2.3')
 })
 afterEach(async () => {
   service.close()
   close()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   await rm(dir, { recursive: true, force: true })
@@ -87,8 +90,7 @@ it('requires consent per surface, expires old observations on withdrawal and fol
   })
   expect(folded.error).toMatchObject({ fingerprint: first.error.fingerprint, repeat_count: 2 })
   expect(folded.event_id).not.toBe(first.event_id)
-  expect(received[0]!.key).toBe(key)
-  expect(received[0]!.nonce).toBeUndefined()
+  expect(received.every((r) => r.path === projectPath() && r.key === undefined)).toBe(true)
   expect(received[0]!.body).not.toMatch(/ann|same-device|tracking_hash|logs_tail|incident|system/)
   await web(consent(false))
   await web(event)
@@ -113,7 +115,9 @@ it('submits only reviewed bytes and keeps private status credentials with the ac
   expect(received).toHaveLength(2)
   const updated = await web({ action: 'refresh', id })
   const lookup = received.at(-1)!
-  expect(lookup.path).toBe('/v1/feedback/status')
+  expect(received.map((r) => r.path)).toEqual([projectPath(), projectPath(), projectPath() + '/status'])
+  expect(received.every((r) => r.key === undefined)).toBe(true)
+  expect(lookup.nonce).toBeUndefined()
   const { token } = JSON.parse(lookup.body) as { token: string }
   expect(JSON.parse(preview!.json).tracking_hash).toBe(createHash('sha256').update(token).digest('hex'))
   expect(JSON.stringify([view, updated, preview])).not.toContain(token)
@@ -170,43 +174,47 @@ it('does not let a paired extension change the kernel or desktop settings', asyn
   expect((await service.desktop({ action: 'info' })).kernel).toBeNull()
 })
 
-it('never starts a collector when the deployment has no project key', async () => {
+it('makes feedback available without deployment secrets and waits for an explicit grant', async () => {
+  const info = await service.desktop({ action: 'info' })
+  expect(info).toMatchObject({ configured: true, enabled: null, kernel: null, crash: null })
+  expect(info.lease).toBeUndefined()
+  expect(service.kernel()).toBeUndefined()
+  expect(received).toHaveLength(0)
+  expect(feedbackProject.uuid).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+  expect(JSON.stringify(info)).not.toContain(feedbackProject.uuid)
+})
+
+it('keeps diagnostics disabled when saved choices cannot be read', async () => {
   service.close()
-  vi.stubEnv('SHITFIND_PROJECT_KEY', undefined)
+  await writeFile(join(dir, 'feedback.bin'), 'damaged')
   service = await Feedback.open(dir, '1.2.3')
   expect(await service.desktop({ action: 'info' })).toEqual({ configured: false, enabled: null, receipts: [] })
-  await expect(service.desktop({ action: 'consent', enabled: true, kernel: true })).rejects.toThrow('尚未配置')
+  await expect(service.desktop({ action: 'consent', enabled: true, kernel: true })).rejects.toThrow('无法读取反馈设置')
   expect(service.kernel()).toBeUndefined()
   expect(received).toHaveLength(0)
 })
 
-it('loads the local project without granting consent or exposing its key to the client', async () => {
+it.each(['file', 'environment'])('ignores legacy project settings from the %s when submitting reviewed bytes', async (source) => {
   service.close()
-  vi.stubEnv('SHITFIND_PROJECT_KEY', undefined)
-  await writeFile(
-    join(dir, 'shitfind.env'),
-    'SHITFIND_ENDPOINT=https://shitfind.com/v1/feedback\nSHITFIND_PROJECT_KEY=pk_file\nSHITFIND_POW_DIFFICULTY=0\n',
-  )
+  const legacy = {
+    SHITFIND_ENDPOINT: 'https://wrong.example/v1/feedback',
+    SHITFIND_PROJECT_KEY: 'pk_file',
+    SHITFIND_POW_DIFFICULTY: '12',
+  }
+  if (source === 'file')
+    await writeFile(
+      join(dir, 'shitfind.env'),
+      Object.entries(legacy)
+        .map((pair) => pair.join('='))
+        .join('\n'),
+    )
+  else for (const [name, value] of Object.entries(legacy)) vi.stubEnv(name, value)
   service = await Feedback.open(dir, '1.2.3')
-  const info = await service.desktop({ action: 'info' })
-  expect(info).toMatchObject({ configured: true, enabled: null, kernel: null, crash: null })
-  expect(JSON.stringify(info)).not.toContain('pk_file')
-  expect(received).toHaveLength(0)
   const { preview } = await web(draft)
   await web({ action: 'send', draft: preview!.draft })
-  expect(received[0]!.key).toBe('pk_file')
+  expect(received).toMatchObject([{ path: projectPath(), body: preview!.json, key: undefined }])
+  expect(received[0]!.body).not.toContain('pk_file')
 })
-
-it.each(['SHITFIND_ENDPOINT=https://wrong.example', 'SHITFIND_POW_DIFFICULTY=12'])(
-  'refuses invalid project settings in %s',
-  async (setting) => {
-    service.close()
-    vi.stubEnv('SHITFIND_PROJECT_KEY', undefined)
-    await writeFile(join(dir, 'shitfind.env'), 'SHITFIND_PROJECT_KEY=pk_file\n' + setting)
-    service = await Feedback.open(dir, '1.2.3')
-    expect((await web({ action: 'info' })).configured).toBe(false)
-  },
-)
 
 it('does not associate a late export failure with a replacement grant', async () => {
   const choose = (kernel: boolean) => service.desktop({ action: 'consent', enabled: false, kernel })
@@ -259,10 +267,7 @@ it('binds an extension failure to its pairing and sends no account or site infor
   expect(received).toHaveLength(1)
 })
 
-it('keeps the reviewed bytes for a manual retry and honours the configured proof difficulty', async () => {
-  service.close()
-  vi.stubEnv('SHITFIND_POW_DIFFICULTY', '14')
-  service = await Feedback.open(dir, '1.2.3')
+it('keeps the reviewed bytes for a manual retry and uses the project proof settings', async () => {
   const { preview } = await web(draft)
   const send = { action: 'send', draft: preview!.draft } as const
   codes.push(400)
@@ -270,13 +275,30 @@ it('keeps the reviewed bytes for a manual retry and honours the configured proof
   await web(send)
   expect(received.map((r) => r.body)).toEqual([preview!.json, preview!.json])
   for (const { body, nonce } of received) {
+    expect(nonce !== undefined).toBe(feedbackProject.difficulty > 0)
+    if (nonce === undefined) continue
     expect(nonce).toMatch(/^\d+:\d+$/)
     const proof = createHash('sha256')
-      .update(key + ':' + nonce + ':')
+      .update(feedbackProject.uuid + ':' + nonce + ':')
       .update(body)
       .digest()
-    expect(Math.clz32(proof.readUInt32BE())).toBeGreaterThanOrEqual(14)
+    expect(Math.clz32(proof.readUInt32BE())).toBeGreaterThanOrEqual(feedbackProject.difficulty)
   }
+})
+
+it('matches the Shitfind v16 proof vector for the exact submitted bytes and project UUID', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(30000000 * 60000)
+  const project = { uuid: '0198f2bd-4f61-8a71-9202-527200c2d386', difficulty: 14 } as const
+  const body = '{"message":"integration check","is_test":true}'
+  await submitFeedback(project, body, new AbortController().signal)
+  expect(received).toEqual([{ path: '/v1/feedback/' + project.uuid, body, key: undefined, nonce: '30000000:8789' }])
+})
+
+it('omits proof and project headers for a zero difficulty project', async () => {
+  const body = '{"message":"接入自检","is_test":true}'
+  await submitFeedback({ ...feedbackProject, difficulty: 0 }, body, new AbortController().signal)
+  expect(received).toEqual([{ path: projectPath(), body, key: undefined, nonce: undefined }])
 })
 
 it('aborts a throttled request and drops repeated failures on revocation', async () => {

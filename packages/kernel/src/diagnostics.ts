@@ -1,6 +1,6 @@
 /** Only fixed categories reach this boundary. No exception text, application logs or identifiers enter a report. */
 import { createHash, randomUUID } from 'node:crypto'
-import { DeliveryUnknown, submitFeedback, type feedbackConfig } from './feedbackHttp'
+import { DeliveryUnknown, submitFeedback, type FeedbackProject } from './feedbackHttp'
 
 const incidents = {
   save_failed: ['项目保存失败', 'save', 'response'],
@@ -24,7 +24,6 @@ const incidents = {
   main_gone: ['桌面程序意外停止', 'recover', 'recovery'],
 } as const
 type Kind = keyof typeof incidents
-type Config = NonNullable<ReturnType<typeof feedbackConfig>>
 export type Surface = 'desktop' | 'kernel' | 'web' | 'extension'
 type Observation = { kind: Kind; at: number; duration?: number }
 
@@ -48,9 +47,9 @@ export class Diagnostics {
   readonly #queue: string[] = []
   #sending = false
   readonly #pending = new Map<Kind, { count: number; observation: Observation; timer: NodeJS.Timeout }>()
-  readonly #config: Config
+  readonly #config: FeedbackProject
   readonly #context: { platform: string; app_version: string }
-  constructor(config: Config, platform: Surface, version: string) {
+  constructor(config: FeedbackProject, platform: Surface, version: string) {
     this.#config = config
     this.#context = { platform, app_version: version }
   }

@@ -4,7 +4,11 @@ import { setImmediate, setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { KernelError } from './shared/rpc'
 
-const endpoint = 'https://shitfind.com/v1/feedback'
+export type FeedbackProject = { readonly uuid: string; readonly difficulty: 0 | 14 | 16 | 18 }
+
+// The public submission address is shared by all clients. Only receipt tokens grant access to private replies.
+export const feedbackProject: FeedbackProject = { uuid: '0d681102-2738-852e-97c3-b21f3d338aa0', difficulty: 0 }
+
 const accepted = z.object({ accepted: z.literal(true), id: z.uuidv7(), deduplicated: z.boolean() })
 const status = z.object({
   id: z.uuidv7(),
@@ -12,22 +16,12 @@ const status = z.object({
   reply: z.string().refine((text) => Buffer.byteLength(text) <= 2048),
 })
 
-export function feedbackConfig(env: NodeJS.ProcessEnv) {
-  if (env['SHITFIND_ENDPOINT'] !== undefined && env['SHITFIND_ENDPOINT'] !== endpoint) return
-  const key = env['SHITFIND_PROJECT_KEY']
-  const difficulty = env['SHITFIND_POW_DIFFICULTY'] ?? '0'
-  return key && /^pk_[a-zA-Z0-9_-]{1,128}$/.test(key) && ['0', '14', '16', '18'].includes(difficulty)
-    ? { key, difficulty: Number(difficulty) }
-    : undefined
-}
-type Config = NonNullable<ReturnType<typeof feedbackConfig>>
-
 /** Yield between batches so a proof cannot monopolise the kernel or delay a withdrawal. */
-async function proof({ key, difficulty }: Config, body: string, signal: AbortSignal): Promise<string> {
+async function proof({ uuid, difficulty }: FeedbackProject, body: string, signal: AbortSignal): Promise<string> {
   const minute = Math.floor(Date.now() / 60000)
   for (let n = 0; ; n++) {
     if (n % 512 === 0) await setImmediate(undefined, { signal })
-    const hash = createHash('sha256').update(`${key}:${minute}:${n}:`).update(body).digest()
+    const hash = createHash('sha256').update(`${uuid}:${minute}:${n}:`).update(body).digest()
     if (Math.clz32(hash.readUInt32BE()) >= difficulty) return `${minute}:${n}`
   }
 }
@@ -51,13 +45,14 @@ const failures: Record<number, string> = {
   404: '暂时没有查到这条反馈，已保留上次的状态。',
 }
 
-async function post(config: Config, body: string, cancel: AbortSignal, reading: boolean): Promise<unknown> {
+async function post(config: FeedbackProject, body: string, cancel: AbortSignal, reading: boolean): Promise<unknown> {
   if (Buffer.byteLength(body) > 65536) throw new KernelError('invalid', failures[413]!)
+  const endpoint = `https://shitfind.com/v1/feedback/${config.uuid}`
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(8000)])
   const end = performance.now() + 8000
   try {
     for (let attempt = 0; ; attempt++) {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json', 'X-Project-Key': config.key }
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       if (!reading && config.difficulty) headers['X-PoW-Nonce'] = await proof(config, body, signal)
       signal.throwIfAborted()
       const answer = await fetch(endpoint + (reading ? '/status' : ''), { method: 'POST', redirect: 'error', headers, body, signal })
@@ -81,13 +76,13 @@ async function post(config: Config, body: string, cancel: AbortSignal, reading: 
   }
 }
 
-export async function submitFeedback(config: Config, json: string, signal: AbortSignal): Promise<string> {
+export async function submitFeedback(config: FeedbackProject, json: string, signal: AbortSignal): Promise<string> {
   const result = accepted.safeParse(await post(config, json, signal, false))
   if (!result.success) throw new KernelError('unavailable', '没有收到有效的反馈回执。')
   return result.data.id
 }
 
-export async function readFeedback(config: Config, id: string, token: string, signal: AbortSignal) {
+export async function readFeedback(config: FeedbackProject, id: string, token: string, signal: AbortSignal) {
   const result = status.safeParse(await post(config, JSON.stringify({ id, token }), signal, true))
   if (!result.success || result.data.id !== id) throw new KernelError('unavailable', '反馈状态无效，已保留上次的状态。')
   return result.data
