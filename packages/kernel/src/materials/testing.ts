@@ -61,6 +61,7 @@ export async function openLibrary(folder: string, options: Partial<ConstructorPa
     whole: isWhole,
     projects: () => Promise.resolve([]),
     made: (path) => Promise.resolve(made.get(nameOf(path)) ?? null),
+    dropped: () => Promise.resolve(),
     changed: () => {},
     warn: () => {},
     ...options,

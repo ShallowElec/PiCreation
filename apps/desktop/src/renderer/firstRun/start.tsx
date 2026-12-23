@@ -1,7 +1,6 @@
 /**
- * The ways to start where a picture was asked for while nothing can run: the menu a run button opens then (StartMenu),
- * holding the first-run map's ways, and how a start asked for there comes along on the new picture's card
- * (StartProgress).
+ * A start asked for where nothing can make a picture: the menu a run button opens then (StartMenu), and how the start
+ * comes along on the new picture's card (StartProgress).
  */
 import { runnableModels } from '@picreation/kernel/shared/image'
 import { engineState } from '@picreation/kernel/shared/standing'
@@ -11,13 +10,12 @@ import { useOwnStart, uses } from '../chrome/settings/Components'
 import { useStore, type Store } from '../store'
 import { stateTip, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { CloudPath, LocalPath, ServerPath, useLookup, type StartAsk } from './paths'
+import { COMING, StartWays, type StartAsk } from './paths'
 
 /**
- * The run button's menu while nothing at all can run: the cloud's keys and this machine's recommended start, as the
- * first-run map offers them, so the person starts where they asked instead of being sent to 引擎与平台; for a member
- * of a server, the server and what it runs in the machine's place. `started` hears a start asked for here, and the
- * menu closes.
+ * The run button's menu while nothing at all can run: the ways to start, as the empty canvas offers them, so the person
+ * starts where they asked instead of being sent to 引擎与平台. `started` hears a start asked for here, and the menu
+ * closes.
  */
 export function StartMenu({
   store,
@@ -33,7 +31,7 @@ export function StartMenu({
   return (
     <RunMenu anchor={anchor} shown={shown} menuClass="start-menu">
       {(close) => (
-        <Ways
+        <StartWays
           store={store}
           started={(ask) => {
             started?.(ask)
@@ -42,21 +40,6 @@ export function StartMenu({
         />
       )}
     </RunMenu>
-  )
-}
-
-/** StartMenu's ways, recommended as the map recommends them: this machine where a plan fits it, else the cloud. */
-function Ways({ store, started }: { store: Store; started(ask: StartAsk): void }) {
-  const member = useStore(store, (s) => s.server?.role === 'member')
-  const { lookup, recheck } = useLookup()
-  const known = lookup !== undefined && !(lookup instanceof Error)
-  const fits = known && lookup.plans.length > 0
-  return (
-    <div className="first-run-paths">
-      {member && <ServerPath store={store} />}
-      <CloudPath store={store} recommended={!member && known && !fits} />
-      {!member && <LocalPath store={store} lookup={lookup} recheck={recheck} recommended={fits} started={started} />}
-    </div>
   )
 }
 
@@ -77,9 +60,6 @@ export function awaitStart(store: Store, { call, ...start }: StartAsk): void {
   }
   void call.then(answered('taken'), answered('failed'))
 }
-
-/** The states of a download that has yet to come in. */
-const COMING: ReadonlySet<string> = new Set(['queued', 'running', 'verifying'])
 
 /**
  * How the start a new picture waits on (`State.awaitingStart`) comes along, in place of its empty picture: the

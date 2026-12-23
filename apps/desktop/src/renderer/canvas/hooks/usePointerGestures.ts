@@ -30,7 +30,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 export const UI =
-  'button, input, textarea, select, label, .prompt-full-preview, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
+  'button, input, textarea, select, label, .prompt-full-preview, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner, .start-ask'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -174,8 +174,9 @@ export function usePointerGestures(input: Gestures) {
     lastPointer.current = e.pointerType
     const target = e.target as Element
     if (target.closest(UI)) return
-    // A press on the first-run map's scroll bar, right of what it holds, drags the bar rather than the canvas.
-    if (target.closest('.first-run') === target && e.nativeEvent.offsetX >= target.clientWidth) return
+    // A press on the scroll bar of what an empty canvas starts with, right of what it holds, drags the bar rather than
+    // the canvas.
+    if (target.closest('.starters') === target && e.nativeEvent.offsetX >= target.clientWidth) return
     const touch = e.pointerType === 'touch'
     contextPress.current = !projects.shown && (e.button === 2 || (touch && e.isPrimary)) ? { at: local(e), t: e.timeStamp, touch } : null
     if (e.pointerType === 'touch') {
@@ -521,7 +522,9 @@ export function usePointerGestures(input: Gestures) {
     if (!holds(store.state, 'edit')) toast(ASK_TO_EDIT)
     else if (renamed) store.set({ renameNode: renamed })
     else if (id) enterEdit(id)
-    else startDraft(toWorld(view.camera, local(e)))
+    // A press leaves the new picture being written. One still there, as the kernel did not make it, stays as it is:
+    // another would take its place.
+    else if (!draftRef.current) startDraft(toWorld(view.camera, local(e)))
   }
 
   return {

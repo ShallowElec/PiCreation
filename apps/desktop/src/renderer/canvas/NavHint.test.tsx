@@ -20,6 +20,7 @@ const sessionOf = (wheel: 'zoom' | 'pan', scopes: Scope[]) =>
   ({
     document: { nodes: {}, edges: {} },
     runs: [],
+    project: { dir: '/a' },
     preferences: { wheel, navNoticed: false },
     principal: { scopes },
   }) as unknown as Session

@@ -227,6 +227,8 @@ export class Principals {
   /** The codes waiting to be typed, in memory only: a restart voids them. */
   readonly #pairings = new Map<string, Pairing>()
   #saving = Promise.resolve()
+  /** Settles when the last use noted is written, for which nobody waits but `close`. */
+  #noted = Promise.resolve()
 
   /** `file` keeps the tokens made; `warn` hears what costs nothing else: a failed write of when one was last used, a token dropped. */
   constructor(file: string, launchToken: string, warn: (message: string) => void) {
@@ -278,7 +280,7 @@ export class Principals {
     if (stored.expiresAt !== null && now >= stored.expiresAt) return null
     if (stored.lastUsedAt === undefined || now - stored.lastUsedAt >= TOUCH_MS) {
       stored.lastUsedAt = now
-      this.#save().catch((error: unknown) => this.#warn(`could not note when a token was last used: ${String(error)}`))
+      this.#noted = this.#save().catch((error: unknown) => this.#warn(`could not note when a token was last used: ${String(error)}`))
     }
     return shown(stored)
   }
@@ -377,6 +379,11 @@ export class Principals {
   onRevoke(listener: (id: string) => void): () => void {
     this.#revoked.add(listener)
     return () => this.#revoked.delete(listener)
+  }
+
+  /** Settles once nothing more is written to the file. */
+  close(): Promise<void> {
+    return this.#noted
   }
 
   #save(): Promise<void> {

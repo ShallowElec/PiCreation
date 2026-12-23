@@ -53,6 +53,7 @@ export function BoardWorkspace({
   hideNotes,
   filter,
   detailShotId,
+  firstShotId,
   rulerOpen,
   importOpen,
   importedText,
@@ -92,6 +93,8 @@ export function BoardWorkspace({
   hideNotes: boolean
   filter: BoardFilter
   detailShotId: string | null
+  /** The empty shot the board was begun with: its words take the keys as it comes. */
+  firstShotId?: string | undefined
   rulerOpen: boolean
   importOpen: boolean
   importedText: string
@@ -440,6 +443,7 @@ export function BoardWorkspace({
             <textarea
               className="shot-text-input"
               aria-label="画面"
+              autoFocus={shot.id === firstShotId && !shot.action}
               rows={2}
               readOnly={!editable}
               value={shot.action}

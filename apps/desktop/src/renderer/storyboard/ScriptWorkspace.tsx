@@ -34,6 +34,7 @@ export function ScriptWorkspace({
   mayEdit,
   locked,
   focus,
+  writing,
   showAnchors,
   litShotId,
   locateShotId,
@@ -74,6 +75,8 @@ export function ScriptWorkspace({
   mayEdit: boolean
   locked: boolean
   focus: boolean
+  /** It opens to be written in: the script has the caret, after the words already there. */
+  writing: boolean
   showAnchors: boolean
   litShotId: string | null
   locateShotId: string | null
@@ -167,6 +170,14 @@ export function ScriptWorkspace({
     editor.setSelectionRange?.(range.start, range.end)
     setSelection({ start: range.start, end: range.end, text: plan.script.slice(range.start, range.end) })
   }
+
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!writing || !editor) return
+    // Set first, as taking the keys brings the caret into sight.
+    editor.setSelectionRange(editor.textLength, editor.textLength)
+    editor.focus()
+  }, [writing])
 
   useEffect(() => {
     if (!locateShotId) return

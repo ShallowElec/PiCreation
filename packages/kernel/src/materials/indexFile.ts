@@ -6,6 +6,7 @@ import { existsSync, renameSync, rmSync } from 'node:fs'
 import { copyFile, rename, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backup, DatabaseSync, type SQLInputValue, type SQLOutputValue, type StatementSync } from 'node:sqlite'
+import { isFull, NO_ROOM } from '../diskFloor'
 import { isBroken } from '../materials-indexer/whole'
 import { KernelError } from '../shared/rpc'
 import { sortKey } from './text'
@@ -16,13 +17,10 @@ const COPY = 'index.backup.sqlite'
 const BROKEN = 'index.broken.sqlite'
 /** The index as it was before the app last upgraded it. */
 const BEFORE = 'index.before.sqlite'
-/** SQLite keeps the last writes and a lock beside the file. */
-const PARTS = ['', '-wal', '-shm']
+/** SQLite keeps the last writes and a lock beside the file, or what it is about to write over. */
+const PARTS = ['', '-wal', '-shm', '-journal']
 /** How many statements are kept ready: searches differ in their words and filters, so there is no end to theirs. */
 const PREPARED = 200
-
-/** What a person is told when the disk is full. */
-export const NO_ROOM = '磁盘空间不足，腾出空间后重试'
 
 /** What makes the tables, a step per version: an index of version n still needs the steps from n on. */
 export const VERSIONS: readonly string[] = [
@@ -385,12 +383,17 @@ export class MaterialsIndex {
     try {
       return work()
     } catch (error) {
-      if (isBroken(error) && this.#doubt !== 'failed') {
-        this.#doubt = 'failed'
-        this.#o.damaged()
+      // Said already, by a statement within this work.
+      if (error instanceof KernelError) throw error
+      if (isBroken(error)) {
+        if (this.#doubt !== 'failed') {
+          this.#doubt = 'failed'
+          this.#o.damaged()
+        }
+        throw new KernelError('unavailable', '素材库正在恢复，请稍候', { cause: error })
       }
-      // SQLITE_FULL. Nothing is wrong with what was to be written.
-      if ((((error as { errcode?: number }).errcode ?? 0) & 0xff) === 13) throw new KernelError('unavailable', NO_ROOM, { cause: error })
+      // Nothing is wrong with what was to be written.
+      if (isFull(error)) throw new KernelError('unavailable', NO_ROOM, { cause: error })
       throw error
     }
   }
@@ -446,9 +449,13 @@ export class MaterialsIndex {
   async copy(): Promise<boolean> {
     if (this.isDoubted) return false
     const next = join(this.#dir, `${COPY}.tmp`)
+    // Whoever makes it may be ended at any moment, and so may the kernel.
+    const clear = async () => {
+      for (const part of PARTS) await rm(next + part, { force: true })
+    }
     const began = new Date()
     try {
-      await rm(next, { force: true })
+      await clear()
       if (!(await this.#o.whole(join(this.#dir, INDEX), next))) {
         this.#doubt ??= 'unsure'
         return false
@@ -458,7 +465,7 @@ export class MaterialsIndex {
       await rename(next, join(this.#dir, COPY))
       return true
     } finally {
-      await rm(next, { force: true })
+      await clear()
     }
   }
 
