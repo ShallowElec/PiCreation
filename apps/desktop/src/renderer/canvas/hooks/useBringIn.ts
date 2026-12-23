@@ -10,7 +10,7 @@ import { toast } from '../../toast'
 import { ASK_TO_EDIT } from '../../ui/labels'
 import { toWorld, type Point, type Rect } from '../camera'
 import { bounds, bringInto, intersects, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
-import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
+import { EDITOR_TYPE, incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
 import type { View } from '../view'
 import type { useInputChoice } from '../InputChoice'
@@ -193,7 +193,8 @@ export function useBringIn(b: Bring): BringIn {
     e.preventDefault()
     const { items: dragged, types } = e.dataTransfer
     const files = [...dragged].filter((i) => i.kind === 'file').length
-    const model = types.includes(MODEL_TYPE)
+    const editor = types.includes(EDITOR_TYPE)
+    const model = editor || types.includes(MODEL_TYPE)
     const count = files || (model || ['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
     const world = toWorld(view.camera, local(e))
     const into = model ? null : socketUnder(world, e.clientX, e.clientY)
@@ -211,9 +212,10 @@ export function useBringIn(b: Bring): BringIn {
     if (model) {
       // Drag data is protected until drop, so use the new-picture dimensions that every model starts from here.
       const { width, height } = store.state.settings
-      const { rect, invalid } = modelDrop(world, { width, height })
+      const { rect, invalid: taken } = modelDrop(world, { width, height })
+      const invalid: Dropping['invalid'] = editor ? '只能编辑图片' : taken ? '已有卡片' : undefined
       if (invalid) e.dataTransfer.dropEffect = 'none'
-      const next = { rects: [rect], into: null, model: true, ...(invalid && { invalid: '已有卡片' as const }) }
+      const next = { rects: [rect], into: null, model: true, ...(invalid && { invalid }) }
       if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
       return
     }

@@ -429,6 +429,23 @@ body,
   color: var(--sr-err);
 }
 
+/* What a run waits for, cut to the picture's width, the whole of it in its tip, and under it what may be pressed instead. */
+.card2d-state.waits {
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+}
+
+.card2d-state.waits > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card2d-instead {
+  position: absolute;
+  left: 8px;
+  top: 36px;
+}
+
 /* At `compact` the badge is a dot in its state's colour, its words in its tip (RunDot), as a title row's warning is. */
 .card2d-state.dot {
   box-sizing: border-box;

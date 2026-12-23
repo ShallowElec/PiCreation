@@ -371,7 +371,7 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
     })
   return {
     ...info,
-    models: listed(info.models).map((m) => (m.lacking ? { ...m, lacking: m.lacking.map(told) } : m)),
+    models: listed(info.models).map((m) => ({ ...cut(m, 'unfit'), ...(m.lacking ? { lacking: m.lacking.map(told) } : {}) })),
     backends: info.backends.map((b) => ({
       ...cut(b, 'problem', 'busy'),
       ...(b.key && 'reason' in b.key ? { key: cut(b.key, 'reason') } : {}),

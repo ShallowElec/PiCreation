@@ -16,6 +16,7 @@ import type { ModelLibrary } from './modelLibrary'
 import { activatePlugin } from './plugin-host/activate'
 import { gpuClient } from './plugin-host/gpu'
 import { netClient } from './plugin-host/net'
+import { modelOffers } from './plugin-host/offers'
 import { processClient } from './plugin-host/process'
 import { pythonClient } from './plugin-host/python'
 import { pluginApi } from './pluginApi'
@@ -199,6 +200,8 @@ async function contractOf(plugin: FoundPlugin): Promise<Contract> {
         await request('models.register', entry)
       },
       classify: (rule) => notify('models.classify', rule),
+      header: async () => null,
+      offers: (list) => modelOffers(context, list),
     },
     downloads: {
       enqueue: async (wanted) => (await request('downloads.enqueue', 'download', wanted)) as string,

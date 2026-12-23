@@ -5,7 +5,7 @@ import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } f
 import { nothing, Starting } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
-import { lacksMemory, pluginEnvironment } from './processes'
+import { lacksMemory, pluginEnvironment, StartError } from './processes'
 import { jobRunsOn, PluginGone, Unwatched } from './runs'
 import { saidBy, shownSaid } from './said'
 import { STRUCK_REASON } from './shared/api'
@@ -512,15 +512,15 @@ export class PluginHost {
       (error: unknown) => {
         if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${messageOf(error)}`)
         this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${messageOf(error)}`)
-        // The facade's refusals are for the plugin's author.
-        const { message, detail: said } =
-          error instanceof PluginApiError ? { message: error.message, detail: detailOf(error) } : worded(error)
+        // These are for the plugin, which acts on them, and in words already.
+        const coded = error instanceof PluginApiError || error instanceof StartError
+        const { message, detail: said } = coded ? { message: error.message, detail: detailOf(error) } : worded(error)
         answer({
           type: 'reply',
           request,
           ok: false,
           error: message,
-          ...(error instanceof PluginApiError ? { code: error.code } : {}),
+          ...(coded ? { code: error.code } : {}),
           ...(said === undefined ? {} : { said }),
         })
       },

@@ -1,0 +1,74 @@
+Comfy-Org/Flux-2-Klein-4B/flux-2-klein-4b.safetensors	7751105712	16560	txt_in.weight 3072x7680 BF16 7703903232-7751089152
+Comfy-Org/Flux-2-Klein-4B/flux-2-klein-base-4b.safetensors	7751105712	16560	txt_in.weight 3072x7680 BF16 7703903232-7751089152
+Comfy-Org/Flux-2-Klein-4B/flux2-vae.safetensors	336211292	25800	encoder.quant_conv.weight 64x64x1x1 F32 336169108-336185492
+Comfy-Org/Flux-2-Klein-4B/qwen_3_4b.safetensors	8044982048	45856	model.norm.weight 2560 BF16 8044931072-8044936192
+Comfy-Org/Flux-2-Klein-4B/qwen_3_4b_fp4_flux2.safetensors	3848213998	114992	model.layers.9.self_attn.v_proj.weight 1024x1280 U8 3846788286-3848099006
+Comfy-Org/Qwen-Image-Edit/qwen_image_edit_2511_bf16.safetensors	40861031560	229384	txt_norm.weight 3584 BF16 40860795008-40860802176
+Comfy-Org/Qwen-Image-Edit/qwen_image_edit_2511_fp8mixed.safetensors	20533762817	595408	transformer_blocks.9.txt_mod.1.comfy_quant 63 U8 20533167346-20533167409
+Comfy-Org/Qwen-Image/qwen_2.5_vl_7b_fp8_scaled.safetensors	9384670680	152232	visual.merger.mlp.2.weight 3584x5120 F8_E4M3 9366168368-9384518448
+Comfy-Org/Qwen-Image/qwen_image_vae.safetensors	253806246	21184	encoder.middle.2.residual.6.weight 384x384x3x3x3 BF16 245822438-253785062
+Comfy-Org/z_image_turbo/ae.safetensors	335304388	25656	encoder.norm_out.weight 512 F32 335276684-335278732
+Comfy-Org/z_image_turbo/qwen_3_4b_fp8_mixed.safetensors	5631994051	87616	model.layers.9.self_attn.v_proj.comfy_quant 27 U8 5631906408-5631906435
+Kijai/WanVideo_comfy_GGUF/InfiniteTalk/Wan2_1-InfiniteTalk_Multi_Q4_K_M.gguf	1403374240	23200	blocks.9.norm_x.weight 5120 0 1403330560
+Kijai/WanVideo_comfy_GGUF/InfiniteTalk/Wan2_1-InfiniteTalk_Multi_Q6_K.gguf	2044273312	23200	blocks.9.norm_x.weight 5120 0 2044229632
+Kijai/WanVideo_comfy_GGUF/InfiniteTalk/Wan2_1-InfiniteTalk_Multi_Q8.gguf	2646330016	23200	blocks.9.norm_x.weight 5120 0 2646286336
+Kijai/WanVideo_comfy_GGUF/InfiniteTalk/Wan2_1-InfiniteTalk_Single_Q8.gguf	2646330016	23200	blocks.9.norm_x.weight 5120 0 2646286336
+QuantStack/Qwen-Image-GGUF/Qwen_Image-Q2_K.gguf	7062518304	147740	txt_norm.weight 3584 0 7062356224
+QuantStack/Qwen-Image-GGUF/Qwen_Image-Q3_K_M.gguf	9679567392	147740	txt_norm.weight 3584 0 9679405312
+QuantStack/Qwen-Image-GGUF/Qwen_Image-Q3_K_S.gguf	8952609312	147740	txt_norm.weight 3584 0 8952447232
+QuantStack/Qwen-Image-GGUF/Qwen_Image-Q4_0.gguf	11852773920	147740	txt_norm.weight 3584 0 11852611840
+QuantStack/Wan2.2-T2V-A14B-GGUF/HighNoise/Wan2.2-T2V-A14B-HighNoise-Q4_K_M.gguf	9650090496	67959	patch_embedding.weight 2x2x1x16x5120 0 9184614528	time_projection.1.weight 5120x30720 1 9335449728
+bartowski/Qwen2-VL-7B-Instruct-GGUF/Qwen2-VL-7B-Instruct-Q4_K_M.gguf	4683072672	5952664	blk.27.ffn_up.weight 3584x18944 12 4638928896
+bartowski/Qwen2-VL-7B-Instruct-GGUF/mmproj-Qwen2-VL-7B-Instruct-f16.gguf	1352635904	29771	v.position_embd.weight 10x10 0 1352605696
+black-forest-labs/FLUX.2-klein-4B/diffusion_pytorch_model.safetensors	7751109744	20592	x_embedder.weight 3072x128 BF16 7750302720-7751089152
+black-forest-labs/FLUX.2-small-decoder/full_encoder_small_decoder.safetensors	249519092	25696	encoder.quant_conv.weight 64x64x1x1 F32 249477012-249493396
+black-forest-labs/FLUX.2-small-decoder/small_decoder.safetensors	111801980	13040	up.3.upsample.conv.weight 384x384x3x3 F32 106480524-111788940
+calcuis/hunyuan-gguf/clip_l.safetensors	246144152	23192	text_model.final_layer_norm.weight 768 F16 246119424-246120960
+calcuis/hunyuan-gguf/hunyuan-video-t2v-720p-q4_k_m.gguf	7883680512	59904	img_in.proj.weight 2x2x1x16x3072 0 4029681920	vector_in.out_layer.weight 3072x3072 30 7864746240
+calcuis/ltxv-gguf/ltx-video-2b-v0.9-bf16.gguf	3935498752	53232	transformer_blocks.9.scale_shift_table 2048x6 0 3935396352
+calcuis/ltxv-gguf/ltx-video-2b-v0.9-f16.gguf	3935498752	53232	transformer_blocks.9.scale_shift_table 2048x6 0 3935396352
+calcuis/ltxv-gguf/ltx-video-2b-v0.9-f32.gguf	7693595104	53199	transformer_blocks.9.scale_shift_table 2048x6 0 7693492736
+calcuis/ltxv-gguf/ltx-video-2b-v0.9-q2_k.gguf	659702272	53232	transformer_blocks.9.scale_shift_table 2048x6 1 659624448
+calcuis/wan-gguf/clip_vision_h_fp16.safetensors	1264219396	63740	visual_projection.weight 1024x1280 F16 1261534216-1264155656
+calcuis/wan-gguf/clip_vision_h_fp8_e4m3fn.safetensors	632142537	65480	visual_projection.weight 1024x1280 F8_E4M3 630766337-632077057
+calcuis/wan-gguf/t5xxl_um_fp16.safetensors	11366399385	30400	spiece_model 4548313 U8 11361820672-11366368985
+city96/FLUX.1-dev-gguf/flux1-dev-F16.gguf	23802870944	54283	vector_in.out_layer.weight 3072x3072 1 23783942272
+city96/FLUX.1-dev-gguf/flux1-dev-Q2_K.gguf	4032341280	54283	vector_in.out_layer.weight 3072x3072 1 4013412608
+city96/FLUX.1-dev-gguf/flux1-dev-Q3_K_S.gguf	5234255136	54283	vector_in.out_layer.weight 3072x3072 1 5215326464
+city96/FLUX.1-dev-gguf/flux1-dev-Q4_0.gguf	6791167136	54283	vector_in.out_layer.weight 3072x3072 1 6772238464
+city96/FLUX.2-dev-gguf/flux2-dev-Q4_0.gguf	19299128288	21472	txt_in.weight 15360x6144 30 19110363136
+city96/HiDream-I1-Dev-gguf/hidream-i1-dev-BF16.gguf	34216560320	142765	x_embedder.proj.weight 64x2560 30 34216089856
+city96/HiDream-I1-Dev-gguf/hidream-i1-dev-Q2_K.gguf	6567249600	142765	x_embedder.proj.weight 64x2560 30 6566779136
+city96/HiDream-I1-Dev-gguf/hidream-i1-dev-Q3_K_M.gguf	8769996480	142765	x_embedder.proj.weight 64x2560 30 8769526016
+city96/HiDream-I1-Dev-gguf/hidream-i1-dev-Q3_K_S.gguf	8216872640	142765	x_embedder.proj.weight 64x2560 30 8216402176
+city96/HunyuanVideo-gguf/hunyuan-video-t2v-720p-Q4_K_M.gguf	7883680512	59904	img_in.proj.weight 2x2x1x16x3072 0 4029681920	vector_in.out_layer.weight 3072x3072 30 7864746240
+city96/LTX-Video-gguf/LTX-Video-VAE-BF16.safetensors	838411946	23368	per_channel_statistics.std-of-means 128 BF16 838388322-838388578
+city96/LTX-Video-gguf/ltx-video-2b-v0.9-F16.gguf	3935498752	53232	transformer_blocks.9.scale_shift_table 2048x6 0 3935396352
+city96/LTX-Video-gguf/ltx-video-2b-v0.9-F32.gguf	7693595104	53199	transformer_blocks.9.scale_shift_table 2048x6 0 7693492736
+city96/LTX-Video-gguf/ltx-video-2b-v0.9-Q3_K_M.gguf	1079439872	53232	transformer_blocks.9.scale_shift_table 2048x6 0 1079337472
+city96/Wan2.1-I2V-14B-480P-gguf/wan2.1-i2v-14b-480p-Q4_K_M.gguf	11341184384	82021	patch_embedding.weight 2x2x1x36x5120 0 10409958656	time_projection.1.weight 5120x30720 0 10711956736
+city96/Wan2.1-T2V-14B-gguf/wan2.1-t2v-14b-Q4_K_M.gguf	10124581504	67959	patch_embedding.weight 2x2x1x16x5120 0 9195008256	time_projection.1.weight 5120x30720 0 9495367936
+city96/stable-diffusion-3.5-large-gguf/sd3.5_large-F16.gguf	16292633312	71745	y_embedder.mlp.2.weight 2432x2432 1 16280732288
+city96/stable-diffusion-3.5-large-gguf/sd3.5_large-Q4_0.gguf	4772054752	71745	y_embedder.mlp.2.weight 2432x2432 1 4760153728
+city96/stable-diffusion-3.5-large-gguf/sd3.5_large-Q4_1.gguf	5272949472	71745	y_embedder.mlp.2.weight 2432x2432 1 5261048448
+city96/stable-diffusion-3.5-large-gguf/sd3.5_large-Q5_0.gguf	5773844192	71745	y_embedder.mlp.2.weight 2432x2432 1 5761943168
+leejet/FLUX.2-klein-4B-GGUF/flux-2-klein-4b-Q4_0.gguf	2460378560	10682	txt_in.weight 7680x3072 30 2413181952
+lightx2v/Qwen-Image-Edit-2511-Lightning/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors	849608296	260296	transformer_blocks.9.txt_mlp.net.2.lora_up.weight 3072x64 BF16 848954784-849348000
+lightx2v/Qwen-Image-Edit-2511-Lightning/qwen_image_edit_2511_fp8_e4m3fn_scaled_lightning_comfyui_4steps_v1.0.safetensors	20447469486	319504	txt_in.weight 3072x3584 F8_E4M3 20436139934-20447149982
+lllyasviel/FLUX.1-dev-gguf/flux1-dev-F16.gguf	23802870944	54283	vector_in.out_layer.weight 3072x3072 1 23783942272
+lllyasviel/FLUX.1-dev-gguf/flux1-dev-Q2_K.gguf	4032341280	54283	vector_in.out_layer.weight 3072x3072 1 4013412608
+lllyasviel/FLUX.1-dev-gguf/flux1-dev-Q3_K_S.gguf	5234255136	54283	vector_in.out_layer.weight 3072x3072 1 5215326464
+lllyasviel/FLUX.1-dev-gguf/flux1-dev-Q4_0.gguf	6791167136	54283	vector_in.out_layer.weight 3072x3072 1 6772238464
+samuelchristlie/Wan2.1-T2V-1.3B-GGUF/Wan2.1-T2V-1.3B-Q4_K_M.gguf	982716640	51159	patch_embedding.weight 2x2x1x16x1536 0 931092736	time_projection.1.weight 1536x9216 1 954353920
+second-state/stable-diffusion-v1-5-GGUF/stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf	1566768416	114177	model.diffusion_model.time_embed.2.weight 1280x1280 2 1565732608
+second-state/stable-diffusion-v1-5-GGUF/stable-diffusion-v1-5-pruned-emaonly-Q4_1.gguf	1591364896	114177	model.diffusion_model.time_embed.2.weight 1280x1280 3 1590226688
+second-state/stable-diffusion-v1-5-GGUF/stable-diffusion-v1-5-pruned-emaonly-Q5_0.gguf	1615967904	114177	model.diffusion_model.time_embed.2.weight 1280x1280 6 1614727296
+second-state/stable-diffusion-v1-5-GGUF/stable-diffusion-v1-5-pruned-emaonly-Q5_1.gguf	1640564256	114177	model.diffusion_model.time_embed.2.weight 1280x1280 7 1639221248
+unsloth/FLUX.2-klein-4B-GGUF/flux-2-klein-4b-Q4_K_M.gguf	2604311104	10803	txt_in.weight 7680x3072 30 2557114368
+unsloth/FLUX.2-klein-9B-GGUF/flux-2-klein-9b-Q4_0.gguf	5616228640	14617	txt_in.weight 12288x4096 30 5515550720
+unsloth/FLUX.2-klein-base-4B-GGUF/flux-2-klein-base-4b-Q4_0.gguf	2460394048	10803	txt_in.weight 7680x3072 30 2413197312
+unsloth/Qwen-Image-Edit-2509-GGUF/qwen-image-edit-2509-Q4_K_M.gguf	12842461728	147740	txt_norm.weight 3584 0 12842299648
+unsloth/Qwen-Image-Edit-2511-GGUF/qwen-image-edit-2511-Q4_K_M.gguf	12842830432	147795	__index_timestep_zero__ 0 0 12842682624
+unsloth/Qwen2.5-VL-7B-Instruct-GGUF/Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf	4683072384	5952378	blk.27.ffn_up.weight 3584x18944 12 4638928896
+unsloth/Qwen2.5-VL-7B-Instruct-GGUF/mmproj-F16.gguf	1354163040	30534	v.patch_embd.weight.1 14x14x3x1280 1 1352627200
+unsloth/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf	2497281312	5957386	blk.35.ffn_up.weight 2560x9728 12 2477315584

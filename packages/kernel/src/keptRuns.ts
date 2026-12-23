@@ -16,6 +16,7 @@ import type { Job } from './backend'
 import { writeAtomic } from './project'
 import { failureCode, originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, readImage, recipeSchema, resultSchema, type Result } from './shared/image'
+import { offerSchema, runPlacesSchema, type RunPlaces } from './shared/places'
 import { costSchema, failedStepSchema } from './shared/steps'
 
 export interface KeptRun {
@@ -29,6 +30,8 @@ export interface KeptRun {
    */
   state?: JobState
   origin?: RunOrigin
+  /** Where its edit steps may go and what they ask, as it was started (`TaskCall.named`). */
+  named?: RunPlaces
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
@@ -58,6 +61,7 @@ const keptSchema = z.object({
   index: z.int().min(0),
   state: z.json().optional(),
   origin: originSchema.optional(),
+  named: runPlacesSchema.optional(),
   sent: z.literal(true).optional(),
 })
 
@@ -146,6 +150,9 @@ const failedSchema = z.object({
   code: failureCode.optional(),
   detail: z.string().optional(),
   step: failedStepSchema.optional(),
+  until: z.string().optional(),
+  retry: offerSchema.optional(),
+  instead: offerSchema.optional(),
   lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),

@@ -30,6 +30,7 @@ import { embeddedPrompt } from './embedded'
 import { ownFfmpeg, workerFfmpeg } from './film/ffmpeg'
 import { FORMAT } from './formats'
 import { GpuArbiter } from './gpu/arbiter'
+import { runFailure } from './gpu/fixes'
 import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
@@ -858,6 +859,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     assetPath: handed,
     requests,
     spend: { run: (request, allowance) => spend.run(request, allowance) },
+    failure: (error) => runFailure(error, { settings: plugins.settingsOf(error.plugin), gpu: gpuMonitor.state() }),
   })
   const formats = new ImageFormats({
     contributions,

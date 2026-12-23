@@ -582,6 +582,8 @@ it.each([
           steps: { contribution: () => null, settingsProblem: () => null, check: async () => [], run: async () => undefined },
           task: () => Promise.reject(new Error('no task here')),
           checkTask: () => Promise.reject(new Error('no task here')),
+          named: () => ({}),
+          quoted: async (named) => named,
           newRecipe: () => job(2).recipe,
           provenance: () => undefined,
           used: () => undefined,

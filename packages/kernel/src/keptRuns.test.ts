@@ -62,6 +62,25 @@ describe('KeptRuns.open', () => {
       results: [],
       index: 0,
       origin: { actor: 'user:tok', account: 'ann', accountName: 'Ann' },
+      named: {
+        tasks: {},
+        shown: {
+          s: {
+            places: {
+              upscale: null,
+              'remove-background': {
+                backend: 'cloud',
+                name: '云端',
+                model: 'c',
+                tier: 'high',
+                card: { output: 'image', model: 'm', tier: 'high', width: 64, height: 64, duration: 5 },
+                paid: { cost: { amount: 0.04, currency: 'USD' } },
+              },
+            },
+            cost: [{ amount: 0.04, currency: 'USD' }],
+          },
+        },
+      },
     }
     const file = join(dir, 'runs.json')
     await writeFile(file, JSON.stringify([run, { job: { node: 'b' }, index: -1 }]))
@@ -77,7 +96,13 @@ describe('KeptRuns.move', () => {
       throw error
     }
     const run = { job: { node: 'a', recipe, inputs: [] }, results: [], index: 0 }
-    const failure = { node: 'b', kind: 'generate' as const, message: '显存不足', lane: { id: 'machine:m-aaaaaaaaaa', slots: 1 } }
+    const failure = {
+      node: 'b',
+      kind: 'generate' as const,
+      message: '显存不足',
+      lane: { id: 'machine:m-aaaaaaaaaa', slots: 1 },
+      retry: { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: {} },
+    }
     await mkdir(join(dir, 'runs'))
     const kept = await KeptRuns.open(KeptRuns.fileOf(dir, '/old/海报'), damaged)
     await kept.set(run)

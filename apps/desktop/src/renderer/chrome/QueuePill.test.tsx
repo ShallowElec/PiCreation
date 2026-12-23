@@ -50,6 +50,7 @@ function queue(cards: Record<string, object>, runs: RunState[], then: (store: St
     documentId: 'document',
     document: { nodes: Object.fromEntries(nodes.map((node) => [node.id, { ...node, position: { x: 0, y: 0 } }])), edges: {} },
     project: { name: '灯塔', dir: '/projects/lighthouse' },
+    rev: 0,
     runs,
     contributions: { entries: [] },
     plugins: { plugins: [] },
@@ -250,6 +251,24 @@ it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each na
     ['移除', '移除'],
   ])
   expect(page.text()).not.toMatch(/重试|移除/)
+})
+
+it.each([
+  ['重试', {}, ['n1']],
+  ['重试', { until: 's2' }, ['n1', 's2']],
+  [
+    '重试 · US$0.04',
+    { until: 's2', retry: { cost: { amount: 0.04, currency: 'USD' }, places: {} } },
+    ['n1', 's1', { shown: { s1: { places: {}, cost: [{ amount: 0.04, currency: 'USD' }] } } }],
+  ],
+])('%s in the queue row of steps that failed (%j) runs the steps alone, at a price only the one it is of', async (name, offers, ran) => {
+  const [run, runSteps] = [vi.spyOn(api, 'run').mockResolvedValue({}), vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)]
+  const step = { id: 's1', input: 'a', call: { kind: 'test.edit:crop', version: 1, settings: {} } }
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'steps', message: '「fal」已涨价', step, ...offers })
+  await page.click('失败 1')
+  await page.click(name)
+  await page.settle()
+  expect([run.mock.calls, runSteps.mock.calls]).toEqual([[], [ran]])
 })
 
 it('a failed run’s queue row opens what the engine said in place behind 详情', async () => {

@@ -497,7 +497,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
           return null
         }
         // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
-        if (start && !several && theirs() && !undone(id)) void act.started([id])
+        if (start && !several && theirs() && !undone(id)) void act.started(store, [id])
         return id
       }
       refusals.delete(d)

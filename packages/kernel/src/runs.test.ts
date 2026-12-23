@@ -1,6 +1,7 @@
 import type { Cost } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import type { RunState } from './shared/api'
+import type { NamedPlace } from './shared/places'
 import type { Fix } from './gpu/fixes'
 import { CLOUD_SLOTS, laneAt, LOCAL_LANE, RunFailure, RunQueue, type Lane, type Run } from './runs'
 import { callOf, chain, type Output, type Step } from './shared/steps'
@@ -8,6 +9,15 @@ import { callOf, chain, type Output, type Step } from './shared/steps'
 const cloudLane = laneAt({ plugin: 'acme.cloud', cloud: true })
 const machineLane = laneAt({ plugin: 'acme.engine', machine: 'm-1' })
 const yuan = (amount: number): Cost => ({ amount, currency: 'CNY' })
+/** Where a call goes on a platform, as a check names it. */
+const place: NamedPlace = {
+  backend: 'fal',
+  name: 'fal',
+  model: 'm',
+  tier: 'high',
+  card: { output: 'image', model: 'm', tier: 'high', width: 64, height: 64, duration: 5 },
+  paid: {},
+}
 
 /** Runs that finish or fail only when the test says so. */
 function controlled() {
@@ -175,6 +185,63 @@ describe('RunQueue', () => {
     expect(states()).toEqual([expect.objectContaining({ state: 'failed', kind })])
   })
 
+  it('lists what a failed run may do for money, by trying it again and besides, also after a restart', async () => {
+    const { runs, states, settle } = queue()
+    const retry = { cost: { amount: 0.04, currency: 'USD' }, places: {} }
+    const instead = { to: 'fal', places: {} }
+    runs.add('a', () => Promise.reject(new RunFailure('「fal」已涨价', { retry, instead })), LOCAL_LANE)
+    await settle()
+    const again = queue()
+    for (const failure of runs.failures()) again.runs.restore(failure)
+    const listed = [{ node: 'a', state: 'failed', kind: 'generate', message: '「fal」已涨价', retry, instead }]
+    expect([states(), again.states()]).toEqual([listed, listed])
+  })
+
+  it('a failed run of edit steps keeps how far it was asked to go, for its fix too, also after a restart', async () => {
+    const free: Fix = { label: '释放显存', action: { kind: 'free', plugin: 'other' } }
+    const job = () => () => Promise.reject(new RunFailure('显存不足', { fixes: [free] }))
+    const runs = new RunQueue({ job, lane: () => LOCAL_LANE, changed: () => {} })
+    runs.start(['a'], 'steps', undefined, undefined, 's1')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const again = queue()
+    for (const failure of runs.failures()) again.runs.restore(failure)
+    expect([runs.states(), again.states()]).toMatchObject([[{ state: 'failed', until: 's1' }], [{ state: 'failed', until: 's1' }]])
+    expect(runs.fix('a', 0)).toEqual({ kind: 'steps', until: 's1', fix: free })
+  })
+
+  it.each([
+    [
+      'ends for one that goes where it offers instead, which begins after it',
+      { s: { places: { 'instruct-edit': place }, cost: [] } },
+      'queued',
+      ['waits', 'ended', 'a'],
+    ],
+    ['goes on for any other press', { s: { places: { 'instruct-edit': null, upscale: place }, cost: [] } }, 'running', ['waits']],
+  ])('a run that waits for an engine %s', async (_, shown, state, order) => {
+    const began: string[] = []
+    const waits = { why: '正在等待引擎启动', instead: { to: 'fal', places: { 'instruct-edit': place } } }
+    const waiting: Run = (signal, progress) => {
+      began.push('waits')
+      progress({ fraction: 0, waits })
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () =>
+          setTimeout(() => {
+            began.push('ended')
+            reject(new Error('cancelled'))
+          }),
+        ),
+      )
+    }
+    const goes: Run = async () => void began.push('a')
+    // Two at once, as at a platform, so its lane alone does not hold the new one back.
+    const runs = new RunQueue({ job: () => goes, lane: () => ({ id: 'cloud:fal', slots: 2 }), changed: () => {} })
+    runs.add('a', waiting, { id: 'cloud:fal', slots: 2 })
+    runs.start(['a'], 'steps', undefined, shown)
+    expect(runs.states()).toEqual([expect.objectContaining({ node: 'a', state })])
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(began).toEqual(order)
+  })
+
   it('keeps the category of a failed run and what its engine said on screen and across a restart without replaying its fixes', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放显存', action: { kind: 'free', plugin: 'other' } }
@@ -212,7 +279,7 @@ describe('RunQueue', () => {
     runs.add('a', () => Promise.reject(new RunFailure('显存不足', { fixes: [free] })), LOCAL_LANE)
     await settle()
     expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label }] }])
-    expect(runs.fix('a', 0)).toBe(free)
+    expect(runs.fix('a', 0)).toEqual({ kind: 'generate', fix: free })
     runs.start(['a'])
     expect(runs.fix('a', 0)).toBeUndefined()
   })

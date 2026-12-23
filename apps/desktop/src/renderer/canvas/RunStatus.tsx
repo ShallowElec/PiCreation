@@ -7,20 +7,51 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
-import { money } from '@picreation/kernel/shared/image'
+import { money, readImage, stepChain } from '@picreation/kernel/shared/image'
+import { offerWords } from '@picreation/kernel/shared/places'
 import type { MouseEvent, ReactNode } from 'react'
+import * as act from '../actions'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import { jump } from '../places/places'
 import { Said } from '../said'
-import { orderedBy, useStore, type Store } from '../store'
+import { holds, lostJob, orderedBy, useStore, type Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { LATE, startsInText, type StatusLine } from './RecipeBar'
+import { offerOf, runningStep, type StepsOffer } from './stepState'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
+
+/**
+ * The button of `offer`, the place it goes and its price, which runs the steps of picture `id` there up to step `until`,
+ * which that is the price of. Nothing on a page that may not run.
+ */
+export function OfferButton({ store, id, offer, until }: { store: Store; id: string; offer: StepsOffer; until: string }) {
+  if (!useStore(store, (s) => holds(s, 'run'))) return null
+  return (
+    <button className="chip" onClick={() => void act.runSteps(store, id, until, { offer })}>
+      {offerWords(offer)}
+    </button>
+  )
+}
+
+/**
+ * What picture `id`'s run `run` may do at once, for money, while the step it is on waits for an engine to start, or once
+ * it gave up on it: that step elsewhere, and none after it. Nothing where no other place can, nor for a failure while a
+ * job of the steps can be waited for again, which costs nothing.
+ */
+export function Instead({ store, id, run }: { store: Store; id: string; run: RunState | undefined }) {
+  const offer = run?.state === 'running' ? run.waits?.instead : run?.state === 'failed' ? run.instead : undefined
+  const lost = useStore(store, (s) => (offer && run?.state === 'failed' ? lostJob(s, id, 'steps') : undefined))
+  if (!offer || lost) return null
+  // The step a run is on changes only as the run does, which draws this again.
+  const p = readImage(store.state.doc.nodes[id])
+  const step = run?.state === 'failed' ? run.step?.id : p ? runningStep(stepChain(p), run) : undefined
+  return step === undefined ? null : <OfferButton store={store} id={id} offer={offerOf(offer, step)} until={step} />
+}
 
 /** What a running picture says of the GPU's memory, or null: only a local run reports it, and only near full is it news. */
 export function vramLine(run: RunState | undefined): string | null {
@@ -30,7 +61,8 @@ export function vramLine(run: RunState | undefined): string | null {
 }
 
 /**
- * `status` in the class `className` gives it where it shows, with what `run` adds to it. The fixes show only with
+ * `status` in the class `className` gives it where it shows, with what `run` adds to it, such as where it may go
+ * instead of waiting for an engine (`Instead`). The fixes show only with
  * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none; a fix on a
  * remote machine, such as raising its cap, is the person's to make on its card, which it takes the page to, and one with
  * an address theirs to make in the browser, which it opens there. A settings path the status names is a link to that
@@ -116,7 +148,8 @@ export function RunStatus({
             {fix.label}
           </button>
         ))}
-      {run?.state === 'failed' && run.detail && <Said text={run.detail} />}
+      {run && <Instead store={store} id={run.node} run={run} />}
+      {run?.state === 'failed' && <Said text={run.detail} />}
     </div>
   )
 }

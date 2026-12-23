@@ -150,6 +150,16 @@ describe('ProcessSupervisor', () => {
     expect(program.state()).toBe('ready')
   })
 
+  it.each<[string, object, Partial<ProcessDeps>]>([
+    ['never-ran', {}, { net: { env: () => Promise.reject(new Error('下载失败：网络不可用')) } }],
+    ['never-ran', { command: '/no/such/program' }, {}],
+    ['timed-out', { ready: { line: 'never', timeoutMs: 1 } }, {}],
+    ['exited', { args: ['-e', 'process.exit(1)'], ready: { line: 'never' } }, {}],
+  ])('ready tells a start that failed as %s, for %o, and so it does while it waits to start again', async (code, spec, deps) => {
+    const program = start(deps).supervise(A, 'h', lines({ restart: { initialMs: 60_000 }, ...spec }))
+    for (let i = 0; i < 2; i++) await expect(program.ready()).rejects.toMatchObject({ code })
+  })
+
   it('a crash is retried only after the backoff, which doubles', async () => {
     let clock = 0
     const program = start({ now: () => clock }).supervise(

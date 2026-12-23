@@ -41,11 +41,13 @@ import { useProxy } from '../download.ts'
 import { masked } from '../masked.ts'
 import { extract } from '../extract.ts'
 import { catchFaults } from '../faults.ts'
+import { readHeader } from '../modelHeader.ts'
 import { libraryEnv } from '../processes.ts'
 import { because, messageOf, worded } from '../shared/reason.ts'
 import { activatePlugin } from './activate.ts'
 import { gpuClient } from './gpu.ts'
 import { netClient } from './net.ts'
+import { modelOffers, type OffersHost } from './offers.ts'
 import { processClient } from './process.ts'
 import { pythonClient } from './python.ts'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, StepRunScope, Topics } from './protocol.ts'
@@ -261,12 +263,13 @@ function receive<T extends keyof Topics>(topic: T, payload: Topics[T]): void {
   topics[topic](payload)
 }
 
-function modelsFor(): ModelLibrary {
-  return {
+function modelsFor(host: Omit<OffersHost, 'models'>): ModelLibrary {
+  const library: ModelLibrary = {
     get dir() {
       return modelsDir
     },
     list: () => models,
+    header: readHeader,
     find: ({ kind, architecture }) => {
       const kinds = kind === undefined ? null : [kind].flat()
       const families = architecture === undefined ? null : [architecture].flat()
@@ -282,7 +285,9 @@ function modelsFor(): ModelLibrary {
       await request('models.register', entry)
     },
     classify: (rule) => notify('models.classify', rule),
+    offers: (list) => modelOffers({ ...host, models: library }, list),
   }
+  return library
 }
 
 function downloadsFor(plugin: string): DownloadQueue {
@@ -471,11 +476,13 @@ function componentTarget(target: string, runtime: PluginRuntime): TargetHandler 
 function contextFor(plugin: HostedPlugin): PluginContext {
   settings = plugin.settings
   credentials = plugin.credentials
+  // Plugins in plain JavaScript are not held to the types, and the page counts only the levels it knows.
+  const log: PluginContext['log'] = (message, level) =>
+    send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' || level === 'debug' ? level : 'info' })
+  const downloads = downloadsFor(plugin.id)
   return {
     id: plugin.id,
-    // Plugins in plain JavaScript are not held to the types, and the page counts only the levels it knows.
-    log: (message, level) =>
-      send({ type: 'log', message: String(message), level: level === 'warn' || level === 'error' || level === 'debug' ? level : 'info' }),
+    log,
     dataDir: plugin.dataDir,
     components: {
       need,
@@ -490,8 +497,8 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     },
     gpu: gpu.service,
     python: python.service,
-    models: modelsFor(),
-    downloads: downloadsFor(plugin.id),
+    models: modelsFor({ dataDir: plugin.dataDir, downloads, log }),
+    downloads,
     net: net.service,
     archive: { extract: (archive, into) => extract(archive, into) },
     ask: async (question) => (await request('ask', question)) === true,

@@ -127,7 +127,18 @@ async function backend(env: Env, library: ModelEntry[] = [MODEL]): Promise<Backe
     log: () => {},
     settings: { get: (key) => settings[key], onChange: () => () => {} },
     backends: { register: (b) => (registered = b) },
-    models: { dir, list: () => library, find: () => [], onChange: () => () => {}, register: () => Promise.resolve(), classify: () => {} },
+    models: {
+      dir,
+      list: () => library,
+      find: () => [],
+      onChange: () => () => {},
+      register: () => Promise.resolve(),
+      classify: () => {},
+      header: async () => null,
+      offers: () => {
+        throw new Error('not used here')
+      },
+    },
     process: processes,
     gpu,
     components: {
