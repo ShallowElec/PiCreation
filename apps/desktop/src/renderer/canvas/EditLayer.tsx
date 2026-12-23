@@ -7,8 +7,9 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool as HeldTool } from '@picreation/kernel/shared/steps'
-import { reasonInWords } from '../actions/commands'
+import * as act from '../actions'
 import { api } from '../bridge'
 import { useStore, type Store } from '../store'
 import { stateBox, type Rect } from './camera'
@@ -295,7 +296,7 @@ const CHECK_AFTER_MS = 150
 export interface StepChecks {
   checks: ReadonlyMap<string, StepCheck>
   /** Why the check itself failed. */
-  problem?: string
+  problem?: Worded
   /** Asks again what a check that failed, or a plugin that could not answer it, was asked. */
   retry(): void
   /** The checks are of the steps as they are now: false until the first answer comes, and again while a change is checked. */
@@ -304,7 +305,7 @@ export interface StepChecks {
 
 const NONE: ReadonlyMap<string, StepCheck> = new Map()
 /** Nothing asked: one object, so setting it again draws nothing again. */
-const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: string; key: string | null } = { checks: NONE, key: null }
+const NOT_ASKED: { checks: ReadonlyMap<string, StepCheck>; problem?: Worded; key: string | null } = { checks: NONE, key: null }
 
 /**
  * What `checkSteps` says of picture `id`'s steps, by step id, checked again whenever what `stepChecksKey` covers or the
@@ -327,7 +328,7 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
       const answer = tool ? api.checkSteps(id, { tool }) : checkStepsOnce(store, id, key)
       answer.then(
         (list) => current && setState({ checks: new Map(list.map((c) => [c.id, c])), key }),
-        (error: unknown) => current && setState({ checks: new Map(), problem: reasonInWords(error), key }),
+        (error: unknown) => current && setState({ checks: new Map(), problem: act.wordsOf(error), key }),
       )
     }, CHECK_AFTER_MS)
     return () => {

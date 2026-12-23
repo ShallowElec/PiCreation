@@ -1,5 +1,7 @@
 /** Who holds what the window's project does not have yet, so that all of it can be saved before the page is gone. */
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { useSyncExternalStore } from 'react'
+import { wordsOf } from '../shared/failure'
 import { loadPage } from './reload'
 
 interface Unsaved {
@@ -50,12 +52,12 @@ interface File {
   name: string
   /** Where the edit puts the file: one at a time is stored anew for a place, the last. */
   place: string
-  /** Stores it and makes the edit; what it fails with says why, in words. */
+  /** Stores it and makes the edit. */
   store(): Promise<unknown>
 }
 /** The files being stored, and by their places those that could not be, each with why: these wait to be stored again. */
 const storing = new Map<Promise<unknown>, File>()
-const unstored = new Map<string, File & { why: string }>()
+const unstored = new Map<string, { file: File; why: Worded }>()
 
 /** Has `file`, which `work` stores, count as an edit not saved until it is made. */
 export async function endsInEdit(file: File, work = file.store()): Promise<void> {
@@ -64,7 +66,7 @@ export async function endsInEdit(file: File, work = file.store()): Promise<void>
   try {
     await work
   } catch (error) {
-    unstored.set(file.place, { ...file, why: (error as Error).message })
+    unstored.set(file.place, { file, why: wordsOf(error) })
   } finally {
     storing.delete(work)
     changed()
@@ -86,31 +88,34 @@ export function dropFiles(): number {
 export const isStoring = (place: string): boolean => [...storing.values()].some((file) => file.place === place)
 export const useIsStoring = (place: string): boolean => useSyncExternalStore(subscribe, () => isStoring(place))
 /** Why the file for `place` could not be stored; undefined where none waits to be. */
-export const useUnstored = (place: string): string | undefined => useSyncExternalStore(subscribe, () => unstored.get(place)?.why)
+export const useUnstored = (place: string): Worded | undefined => useSyncExternalStore(subscribe, () => unstored.get(place)?.why)
 /** Waits for the files being stored for `place` by now, not for later ones, as one of them may wait here; whether none is left out. */
 export async function stored(place: string): Promise<boolean> {
   await Promise.allSettled([...storing].flatMap(([work, file]) => (file.place === place ? [work] : [])))
   return !unstored.has(place)
 }
 
-const says = ({ name, why }: File & { why: string }) => `${name}：${why}`
+const says = ({ file: { name }, why }: { file: File; why: Worded }): Worded => ({ ...why, message: `${name}：${why.message}` })
 /** The files not in the project, by what they are an edit of, each with why. */
-export const leftFiles = (): string[] => [
-  ...[...storing.values()].map(({ name }) => `${name}：正在保存`),
+export const leftFiles = (): Worded[] => [
+  ...[...storing.values()].map(({ name }) => ({ message: `${name}：正在保存` })),
   ...[...unstored.values()].map(says),
 ]
 
 const entries = (withWindow: boolean) => [...kept].filter((entry) => withWindow || !entry.isOfWindow)
 
 /** The edits of the project that are not saved, each with why, and what is the window's own when `withWindow`. */
-export const left = (withWindow = false): string[] => [...leftFiles(), ...entries(withWindow).flatMap((entry) => entry.left() ?? [])]
+export const left = (withWindow = false): string[] => [
+  ...leftFiles().map(({ message }) => message),
+  ...entries(withWindow).flatMap((entry) => entry.left() ?? []),
+]
 
 /** The first edits a save did not get into the project, with why; undefined while there are none, as while saving goes on. */
 export const useFailedSave = (): string | undefined =>
   useSyncExternalStore(subscribe, () => {
-    const [file] = unstored.values()
+    const [lost] = unstored.values()
     const entry = entries(false).find((entry) => entry.hasFailed?.())
-    return entry ? entry.left() : file && says(file)
+    return entry ? entry.left() : lost && says(lost).message
   })
 
 /** All words that are not saved, as plain text. */
@@ -129,13 +134,13 @@ export async function saveAll(withWindow = false): Promise<string[]> {
   const waits = new Set(entries(withWindow))
   const again = [...unstored.values()]
   unstored.clear()
-  for (const file of again) void endsInEdit(file)
+  for (const { file } of again) void endsInEdit(file)
   const save = async () => {
     while (storing.size) await Promise.allSettled(storing.keys())
     for (const entry of [...waits]) if (entry.left() === undefined || (await entry.save())) waits.delete(entry)
   }
   await inTime(save())
-  return [...leftFiles(), ...[...waits].flatMap((entry) => entry.left() ?? [])]
+  return [...leftFiles().map(({ message }) => message), ...[...waits].flatMap((entry) => entry.left() ?? [])]
 }
 
 /** Sends what the field someone is in holds: many do so only as they are left. It gets the keys back, as the page may stay. */

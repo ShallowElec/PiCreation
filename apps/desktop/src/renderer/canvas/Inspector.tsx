@@ -39,11 +39,12 @@ import {
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { currentValues, fieldPatch, fieldsProblem, listedModel, type FieldValue } from '@picreation/kernel/shared/modelFields'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import type { ModelPick } from '../actions'
-import { ColabLeft, useColab } from '../chrome/settings/Machines'
+import { ColabLeft, Problem, useColab } from '../chrome/settings/Machines'
 import { ChevronDown, Close, Copy, Film, Frame, Models, Picture, Plugin } from '../icons'
 import { bestTier, lacksTier, modelTitle, toTier, vaeName } from '../labels'
 import { jump, placeAt } from '../places/places'
@@ -411,7 +412,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
   const [asset, setAsset] = useState<string | null>(null)
   const [preview, setPreview] = useState<{ id: string; asset: string; prompt: string; seed: number } | null>(null)
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const choices = useMemo(() => {
     const linked = currentInputs(doc, id).flatMap((input) => (input.asset && isPictureAsset(input.asset) ? [input.asset] : []))
     const shown = Object.keys(doc.nodes).flatMap((node) => {
@@ -433,7 +434,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
       .colabPreview(id, asset)
       .then(
         (next) => setPreview(next),
-        (reason: unknown) => setError(act.reason(reason)),
+        (reason: unknown) => setError(act.wordsOf(reason)),
       )
       .finally(() => setSending(false))
   }
@@ -449,7 +450,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
         },
         (reason: unknown) => {
           setPreview(null)
-          setError(act.reason(reason))
+          setError(act.wordsOf(reason))
         },
       )
       .finally(() => setSending(false))
@@ -506,7 +507,7 @@ function ColabRun({ store, id, run }: { store: Store; id: string; run: ReturnTyp
             </select>
           ) : null}
           {!asset && <p className="quiet">先在项目中选择一张图片。</p>}
-          {error && <p className="engine-problem bad">{error}</p>}
+          <Problem why={error} />
           {colab?.unread && <p className="engine-problem bad">{colab.unread}</p>}
           {colab?.pending.map((gpu) => (
             <ColabLeft key={gpu.id} gpu={gpu} onStatus={setColab} />

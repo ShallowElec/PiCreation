@@ -7,6 +7,7 @@ import './home/home.css'
 import { chineseIssues } from '@picreation/plugin-api/issues'
 import { StrictMode, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { wordsOf } from '../shared/failure'
 import { logFrom } from './actions/commands'
 import { hearDrafts } from './actions/image'
 import { hearExports, importedReport } from './actions/projects'
@@ -99,7 +100,7 @@ if (!root) throw new Error('index.html has no #root element')
 const imported = importedReport()
 const store = await connect({ imported: imported !== null }).catch((error: unknown) => {
   // Nothing to show without the kernel; the page says why instead of staying blank.
-  createRoot(root).render(<StartFailed reason={error instanceof Error ? error.message : String(error)} />)
+  createRoot(root).render(<StartFailed why={wordsOf(error)} />)
   throw error
 })
 // The sample board opens to be looked at: what its pictures lack waits until one of them is run.

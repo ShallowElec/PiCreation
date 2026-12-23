@@ -24,7 +24,6 @@ import type {
 } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { STARTING, type BackendCalls, type Backends, type Call } from '../backend'
-import { DISK_FULL, NO_ROOM } from '../diskFloor'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
 import { failureCode, RunFailure } from '../runs'
@@ -66,6 +65,7 @@ import {
   type ModelsState,
   type NetSettings,
 } from '../shared/models'
+import { DISK_FULL, inWords, messageOf, NO_ROOM, saying } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { Spend, Spender } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
@@ -313,7 +313,7 @@ const jobEvent = z.discriminatedUnion('type', [
     type: z.enum(['failed', 'interrupted']),
     reason: z.string(),
     code: failureCode.optional(),
-    said: z.string().optional(),
+    detail: z.string().optional(),
   }),
   z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
 ])
@@ -979,8 +979,8 @@ export class Machine {
       } catch (error) {
         if (signal.aborted) return
         if (!(error instanceof Unreachable)) {
-          const reason = error instanceof Error ? error.message : String(error)
-          this.#log(`failed: ${reason}`)
+          const reason = inWords(error) ?? '无法连接这台机器'
+          this.#log(`failed: ${messageOf(error)}`)
           if (this.#loop?.signal === signal) await this.stop({ state: 'failed', reason })
           return
         }
@@ -1134,7 +1134,7 @@ export class Machine {
         this.#log('the connection went as its worker was shutting the machine down: stopped')
         return 'stopped'
       }
-      this.#log(`the connection went: ${error.message}`)
+      this.#log(`the connection went: ${messageOf(error)}`)
       return 'lost'
     } finally {
       this.#letGo(client)
@@ -1152,8 +1152,8 @@ export class Machine {
       await update.updates.upload()
     } catch (error) {
       if (this.#update !== update || error instanceof Unreachable) return
-      const reason = `无法把新版本传到远程机器：${error instanceof Error ? error.message : String(error)}`
-      this.#d.log(`machine ${this.id}: ${reason}`)
+      const reason = saying('无法把新版本传到远程机器', error)
+      this.#log(`could not send it the new version: ${messageOf(error)}`)
       if (update.incompatible) await this.stop({ state: 'failed', reason })
       return
     }
@@ -1191,8 +1191,8 @@ export class Machine {
       if (!(error instanceof Unreachable)) {
         // Such as a worker built before it could list every client's jobs. One of another protocol would hold new runs
         // for ever, so the machine fails, saying why, and they are refused; one of this protocol runs on, asked again.
-        const reason = `无法确认远程机器上没有任务，没有更新它：${error instanceof Error ? error.message : String(error)}`
-        this.#d.log(`machine ${this.id}: ${reason}`)
+        const reason = saying('无法确认远程机器上没有任务，没有更新它', error)
+        this.#log(`could not read its jobs, so it is not updated: ${messageOf(error)}`)
         if (update.incompatible) {
           await this.stop({ state: 'failed', reason })
           return
@@ -1696,7 +1696,8 @@ export class Machine {
       run().then(
         () => ended(set('done', size, { ended: Date.now() })),
         (error: unknown) => {
-          const problem = error instanceof Error ? error.message : String(error)
+          const problem = inWords(error) ?? '上传失败，请重试'
+          if (!abort.signal.aborted) this.#log(`could not send it a model: ${messageOf(error)}`)
           ended(abort.signal.aborted ? set('cancelled', upload.group.bytes) : set('failed', upload.group.bytes, { problem }))
         },
       )
@@ -2055,8 +2056,8 @@ export class Machine {
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
             else if (event.type === 'failed' || event.type === 'interrupted') {
               const reason = event.reason === NO_ROOM ? this.#diskFull() : event.reason
-              throw event.type === 'failed' && (event.code || event.said)
-                ? new RunFailure(reason, { code: event.code, said: event.said })
+              throw event.type === 'failed' && (event.code || event.detail)
+                ? new RunFailure(reason, { code: event.code, detail: event.detail })
                 : new Error(reason)
             } else if (event.type === 'cancelled') {
               // A job cancelled as the machine was taken away ends its run with the reason for that.

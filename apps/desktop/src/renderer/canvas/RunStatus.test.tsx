@@ -137,7 +137,7 @@ it.each(Object.keys(PLACES))('the %s opens what the engine said in place behind 
   vi.stubGlobal('navigator', { clipboard: { writeText } })
   const said = 'Traceback:\n  ValueError: no'
   const store = storeWith(['view'])
-  store.set({ runs: new Map([['n', { ...FAILED, said }]]) })
+  store.set({ runs: new Map([['n', { ...FAILED, detail: said }]]) })
   const page = mount(PLACES[place]!(store))
   expect(page.text()).not.toContain(said)
   await page.click('详情')

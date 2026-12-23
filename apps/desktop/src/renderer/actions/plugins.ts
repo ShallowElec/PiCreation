@@ -10,7 +10,8 @@ import { repairPrompt, type Failing } from '../agent/repair'
 import { api } from '../bridge'
 import { holds, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { allSaved, failed, reason } from './commands'
+import { wordsOf } from '../../shared/failure'
+import { allSaved, failed } from './commands'
 
 /** How long the notice of a plugin turned on or off offers 撤销. */
 const UNDO_MS = 8000
@@ -58,7 +59,7 @@ export function enablePlugin(store: Store, p: Pick<PluginInfo, 'id' | 'name'>, o
 }
 
 /** Whether the catalog can provide a missing plugin, and why not when it cannot. */
-export type CatalogOffer = { installable: true } | { installable: false; why: string }
+export type CatalogOffer = { installable: true } | { installable: false; why: string; detail?: string }
 
 /**
  * What `catalog` offers for plugin `id`. An installed or blocked version is not offered: the kernel would refuse to
@@ -82,7 +83,8 @@ export async function catalogOffer(id: string): Promise<CatalogOffer> {
   try {
     return offerOf(await asking, id)
   } catch (error) {
-    return { installable: false, why: reason(error) }
+    const { message: why, ...said } = wordsOf(error)
+    return { installable: false, why, ...said }
   }
 }
 

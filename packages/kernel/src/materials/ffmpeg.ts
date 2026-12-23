@@ -5,11 +5,11 @@
 import { rm, stat } from 'node:fs/promises'
 import { dirname, extname, join } from 'node:path'
 import type { MediaKind } from '@picreation/plugin-api'
-import { NO_ROOM } from '../diskFloor'
 import { rightsInTags } from '../materials-indexer/rights'
 import type { IndexerRequest } from '../materialsIndexer'
 import { newer, type Found } from '../runtimes'
 import { MATERIAL_FORMATS } from '../shared/materials'
+import { NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import type { FileFacts, MaterialsIndexer } from './materials'
 

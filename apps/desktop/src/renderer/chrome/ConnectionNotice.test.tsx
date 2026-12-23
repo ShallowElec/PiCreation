@@ -74,7 +74,7 @@ it.each([
 it('a page that could not start says why and loads again on 重试', async () => {
   const reload = vi.fn()
   vi.stubGlobal('location', { reload })
-  const page = mount(<StartFailed reason="页面版本过旧，请刷新" />)
+  const page = mount(<StartFailed why={{ message: '页面版本过旧，请刷新' }} />)
   expect(page.text()).toContain('页面版本过旧')
   await page.click('重试')
   expect(reload).toHaveBeenCalledOnce()

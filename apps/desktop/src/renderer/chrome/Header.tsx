@@ -9,10 +9,11 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import { activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { money } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { inWords } from '@picreation/kernel/shared/reason'
 import type { Cost } from '@picreation/plugin-api'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
-import { send, systemError } from '../actions/commands'
+import { send, tell } from '../actions/commands'
 import { randomId } from '../bridge'
 import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
@@ -29,7 +30,7 @@ import { useKeymap, useKeyOf, useWhenContext } from '../registry'
 import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { saveAll, useFailedSave } from '../unsaved'
+import { leftFiles, saveAll, useFailedSave } from '../unsaved'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -364,14 +365,18 @@ function FailedSave({ store, editor }: { store: Store; editor: FilmEditor }) {
           onClick={() => {
             const issue = document.querySelector<HTMLElement>('.film-save-issue')
             if (issue) issue.focus()
-            else void saveAll()
+            else
+              void saveAll().then(() => {
+                const [left] = leftFiles()
+                if (left) tell(left)
+              })
           }}
         >
           <Status tone="danger">未保存</Status>
         </button>
       </span>
     )
-  const why = systemError(saved.reason) ?? saved.reason
+  const why = inWords(saved.reason) ?? saved.reason
   const retry = async () => {
     setTrying(true)
     // Changing nothing, the kernel still writes a file it could not write before.

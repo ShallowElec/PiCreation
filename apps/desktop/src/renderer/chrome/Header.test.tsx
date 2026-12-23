@@ -11,7 +11,7 @@ import { mount } from '../fakeDom'
 import { gateway } from '../gateway'
 import { holdModal } from '../modal'
 import { Store, type Workspace } from '../store'
-import { register } from '../unsaved'
+import { endsInEdit, register } from '../unsaved'
 import { DeliveryHost } from './ExportCard'
 import { Header, presenceLabel, VIEW_ONLY } from './Header'
 
@@ -338,6 +338,17 @@ it('saves again what no notice is about, as what was typed on a picture’s page
   await shown.click('未保存')
   release()
   expect(save).toHaveBeenCalledOnce()
+})
+
+it('says why, and what the system said of it, where a mask stored again from there fails again', async () => {
+  const tell = vi.spyOn(commands, 'tell').mockReturnValue()
+  const detail = "ENOSPC: no space left on device, open 'x'"
+  const shown = mount(<Header store={page()} />)
+  await shown.settle(() => void endsInEdit({ name: '局部重绘', place: 'p', store: () => Promise.reject(new Error(detail)) }))
+  vi.spyOn(document, 'querySelector').mockReturnValue(null)
+  await shown.click('未保存')
+  await shown.settle()
+  expect(tell.mock.calls).toEqual([[{ message: '局部重绘：磁盘空间不足，腾出空间后重试', detail }]])
 })
 
 it('writes a project’s file again on 重试', async () => {

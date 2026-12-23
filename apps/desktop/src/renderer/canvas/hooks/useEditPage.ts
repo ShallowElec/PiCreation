@@ -1,5 +1,6 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { readImage, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { resultsOf, type Step, type Tool } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
 import { useEffect, useMemo, useRef } from 'react'
@@ -152,7 +153,7 @@ async function runFree(store: Store, id: string, step: string): Promise<void> {
 async function upToDate(id: string, step: string, tool?: Tool): Promise<Settings> {
   const checks = await (tool ? api.checkSteps(id, { tool }) : api.checkSteps(id))
   const check = checks.find((c) => c.id === step)
-  if (!check?.settings) throw new Error(check?.blocker ?? '插件没有更新这一步的设置')
+  if (!check?.settings) throw new KernelError('unavailable', check?.blocker ?? '插件没有更新这一步的设置', { detail: check?.detail })
   return check.settings as Settings
 }
 
@@ -244,12 +245,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         change(settings)
       },
       once(work, again) {
-        const inWords = (work: Promise<unknown>) =>
-          work.catch((error: unknown) => {
-            throw new Error(act.reasonInWords(error), { cause: error })
-          })
-        const name = stepName(latest.current.kinds, kind ?? '')
-        void endsInEdit({ name, place: file, store: () => inWords(again()) }, inWords(work))
+        void endsInEdit({ name: stepName(latest.current.kinds, kind ?? ''), place: file, store: again }, work)
       },
     }
   }, [store, id, step, kind, after, field, file])

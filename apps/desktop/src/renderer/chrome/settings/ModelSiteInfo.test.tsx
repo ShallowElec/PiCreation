@@ -71,7 +71,7 @@ it('shows the update badge from models state', () => {
 
 /** The update's outcome as the row shows it: queued, or the ids of the files listed to pick from. */
 const outcome = (updated: Awaited<ReturnType<typeof act.sites.update>>) =>
-  'queued' in updated ? 'queued' : 'offer' in updated ? updated.offer.files.map((f) => f.id) : updated.problem
+  'queued' in updated ? 'queued' : 'offer' in updated ? updated.offer.files.map((f) => f.id) : updated.problem.message
 
 it.each<[string, SiteOffer['files'], 'queued' | string[], string[][]]>([
   ['queues the one file of the model’s type and kind', OFFER.files, 'queued', [['f1']]],
@@ -106,7 +106,7 @@ it('adopts an identified card only after confirming', async () => {
 
   const found = await act.sites.identify(mine)
   expect(identifyModel).toHaveBeenCalledWith(mine.id)
-  if (!('offer' in found)) throw new Error(found.problem)
+  if (!('offer' in found)) throw new Error(found.problem.message)
   const onAdopt = () => void act.sites.adopt(mine, found.offer)
   const onReject = vi.fn()
   const shown = Identified({ offer: found.offer, onAdopt, onReject }) as ReactElement

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MachineServeStep, ServerTls, SshTransportConfig } from '../shared/calls/machines'
 import { start, status, type Remote } from '../ssh/bootstrap'
-import { run, type Connection } from '../ssh/command'
+import { run, SshError, type Connection } from '../ssh/command'
 import { alive, fakeMachine } from '../ssh/testMachine'
 import { Unreachable } from './client'
 import type { MachineRecord } from './machine'
@@ -229,6 +229,26 @@ describe.skipIf(process.platform !== 'linux')('opening a machine to several peop
     expect(steps.at(-1)).toMatchObject({ step: 'start', state: 'failed' })
   })
 
+  it('tells and logs why a step failed, with the machine’s own words', async () => {
+    const said = "mkdir: cannot create directory '/data': Permission denied"
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const refuses: Remote = { upload: remote.upload.bind(remote), sh: () => Promise.reject(new SshError('other', 1, said)) }
+
+    await expect(serving(machineOf({}), refuses).open('m-test000000', { port: 47610, tls: { mode: 'self-signed' } })).rejects.toThrow(
+      '没有权限写入这台机器上的「/data」',
+    )
+
+    expect(steps.at(-1)).toEqual({
+      machine: 'm-test000000',
+      step: 'bundle',
+      state: 'failed',
+      error: '没有权限写入这台机器上的「/data」',
+      detail: said,
+    })
+    expect(warned.mock.calls).toEqual([[expect.stringContaining(said)]])
+    warned.mockRestore()
+  })
+
   it('stops a server whose start lost its session before the worker runs again as before', async () => {
     await release(FAKE_RUN)
     const machine = machineOf({ billed: true, rate: { amount: 2, currency: 'CNY' } })
@@ -275,7 +295,10 @@ describe.skipIf(process.platform !== 'linux')('opening a machine to several peop
     await killStarted()
     await writeFile(join(data, 'server', 'run.sh'), '#!/bin/sh\necho "openssl: not found" >&2\nexit 1\n', { mode: 0o755 })
 
-    await expect(reconnect(machine)).rejects.toThrow(/openssl: not found/)
+    await expect(reconnect(machine)).rejects.toMatchObject({
+      message: '连不上远程机器',
+      cause: { message: expect.stringContaining('openssl: not found') as unknown },
+    })
 
     expect(await gatewayJson()).toEqual({ haltAllowed: true, rate: billed.rate, cap: billed.cap })
   })

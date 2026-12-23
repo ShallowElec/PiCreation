@@ -94,6 +94,7 @@ const machine = {
     {
       id: 'acme.cloud',
       dir: '/srv/plugins/acme.cloud',
+      detail: "Cannot find module '/srv/plugins/acme.cloud/host.mjs'",
       settings: [{ plugin: 'acme.cloud', key: 'cache', type: 'file', title: '缓存', value: '/srv/cache' }],
       processes: [{ name: 'proxy', state: 'running', pid: 4242, port: 8188 }],
       repair: { docs: 'https://acme.example/docs', errors: ['Incorrect API key provided: sk-own***wner'] },

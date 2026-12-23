@@ -2412,7 +2412,7 @@ export function Failed({
           {againWords(run, failure?.costs)}
         </button>
       )}
-      {!shown && !run.said && (
+      {!shown && !run.detail && (
         <button className="chip" onClick={details}>
           详情
         </button>

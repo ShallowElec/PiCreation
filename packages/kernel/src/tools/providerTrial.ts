@@ -32,7 +32,9 @@ import { PROPOSE_PROVIDER_TITLE } from '../shared/agent'
 import { aiLabel } from '../shared/aiLabel'
 import type { AskAnswer, AskField, AskRequest } from '../shared/ask'
 import { money } from '../shared/image'
+import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
+import { withoutPaths } from '../withoutPaths'
 import { handle } from './handles'
 import { downscale } from './picture'
 import type { Drafts, ProviderDraft } from './provider'
@@ -186,9 +188,6 @@ const failed = (text: string, spent?: Cost): ToolResult => ({
 
 /** The id of the plugin a draft becomes. */
 const pluginOf = (draft: ProviderDraft) => `agent.${draft.definition.id}`
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? (error.cause instanceof Error ? `${error.message} (${error.cause.message})` : error.message) : String(error)
 
 /** The ask fields of the credentials a trial needs, by `credentials.<name>`. An optional secret is left out. */
 function credentialFields({ credentials }: ProviderDraft): Record<string, AskField> {
@@ -406,7 +405,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           const why =
             error instanceof DOMException && error.name === 'TimeoutError'
               ? `it did not finish in ${TRIAL_MS / 60_000} min`
-              : masked(messageOf(error), Object.values(credentials))
+              : withoutPaths(masked(messageOf(error), Object.values(credentials)), [])
           // Once the platform took a request it may have charged for it, so what the trial was estimated at counts.
           return failed(
             `The trial of ${asked} failed: ${why}. Fix the definition with draft_provider and try the new draft.`,

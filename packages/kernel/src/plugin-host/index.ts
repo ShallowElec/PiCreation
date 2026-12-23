@@ -43,6 +43,7 @@ import { extract } from '../extract.ts'
 import { catchFaults } from '../faults.ts'
 import { readHeader } from '../modelHeader.ts'
 import { libraryEnv } from '../processes.ts'
+import { because, messageOf, worded } from '../shared/reason.ts'
 import { activatePlugin } from './activate.ts'
 import { gpuClient } from './gpu.ts'
 import { netClient } from './net.ts'
@@ -89,15 +90,21 @@ let downloads: DownloadInfo[] = []
 const progressListeners = new Map<string, Set<(download: DownloadInfo) => void>>()
 const waiting = new Map<string, { resolve(): void; reject(error: Error): void }[]>()
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-/** What a plugin's error says besides its message (plugin-api's RunError), so it crosses to the kernel with it. */
-function detailsOf(error: unknown, secrets: string[]): { code?: string; fixes?: unknown[]; said?: string } {
-  if (!(error instanceof Error)) return {}
-  const { code, fixes, said } = error as Error & { code?: unknown; fixes?: unknown; said?: unknown }
+/**
+ * What a plugin's error says, so it crosses to the kernel with it. One of the contract's (plugin-api's RunError) has its
+ * sentence for the person and what the engine said; any other, as the system's, whose codes are in capitals, is put into
+ * words here, where what lies behind it is known, and its own are `noted` in the log by this process (`invoke`).
+ */
+function failureOf(error: unknown, secrets: string[]): Omit<Extract<HostMessage, { type: 'result'; ok: false }>, 'type' | 'call' | 'ok'> {
+  const { code, fixes, said } = (error instanceof Error ? error : {}) as { code?: unknown; fixes?: unknown; said?: unknown }
+  const isRunError = typeof said === 'string' || (typeof code === 'string' && !/^[A-Z]/.test(code))
+  const { message, detail } = isRunError ? { message: (error as Error).message, detail: said } : worded(error)
   return {
+    error: masked(message, secrets),
     ...(typeof code === 'string' ? { code } : {}),
     ...(Array.isArray(fixes) ? { fixes } : {}),
-    ...(typeof said === 'string' ? { said: masked(said, secrets) } : {}),
+    ...(typeof detail === 'string' ? { said: masked(detail, secrets) } : {}),
+    ...(!isRunError && detail !== undefined ? { noted: true } : {}),
   }
 }
 /**
@@ -647,14 +654,16 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
       target.startsWith('backend:') && given && typeof given === 'object'
         ? Object.values(given).filter((value): value is string => typeof value === 'string')
         : []
+    const failed = failureOf(error, secrets)
     const causes = causesOf(error)
-    if (causes.length > 0) {
+    if (causes.length > 0 || failed.noted) {
       const level = target.startsWith('backend:') && SHOWN_FAILURES.has(method) ? 'info' : 'warn'
       const failure = connectionFailure(causes)
-      const said = failure ? `${failure.words}（${failure.code}）` : `${messageOf(error)}（${causes.map(messageOf).join(': ')}）`
-      send({ type: 'log', level, message: `${callWords(target, method)}失败：${masked(said, secrets)}` })
+      const under = failed.noted ? failed.said : masked(messageOf(causes[0]), secrets)
+      const why = failure ? `${failure.words}（${failure.code}）` : `${failed.error}（${under}）`
+      send({ type: 'log', level, message: [`${callWords(target, method)}失败`, why].join('：') })
     }
-    send({ type: 'result', call, ok: false, error: masked(messageOf(error), secrets), ...detailsOf(error, secrets) })
+    send({ type: 'result', call, ok: false, ...failed })
   } finally {
     calls.delete(call)
   }
@@ -700,7 +709,10 @@ function init(plugin: HostedPlugin, shared: SharedState): void {
         unregistered: plugin.backends.flatMap((b) => (targets.has(`backend:${b.id}`) ? [] : [b.id])),
       })
     },
-    (error: unknown) => send({ type: 'status', state: 'failed', reason: messageOf(error) }),
+    (error: unknown) => {
+      const { message: reason, ...rest } = worded(because('插件启动失败', error))
+      send({ type: 'status', state: 'failed', reason, ...rest })
+    },
   )
 }
 

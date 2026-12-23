@@ -425,7 +425,7 @@ function QueueRow({
           </icon.IconButton>
         </span>
       )}
-      {r.state === 'failed' && r.said && <Said text={r.said} />}
+      {r.state === 'failed' && r.detail && <Said text={r.detail} />}
       {r.state === 'running' && !waiting(r) ? <Meter value={r.progress} progress /> : <span className="run-room" aria-hidden="true" />}
     </div>
   )

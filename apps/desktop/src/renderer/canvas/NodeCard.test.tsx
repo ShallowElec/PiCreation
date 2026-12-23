@@ -1185,7 +1185,7 @@ it.each<[string, string | undefined, (page: ReturnType<typeof mount>) => Promise
   actions.select.mockClear()
   const store = storeWith(
     picture(),
-    failedAs('generate').map((run) => ({ ...run, ...(said && { said }) })),
+    failedAs('generate').map((run) => ({ ...run, ...(said && { detail: said }) })),
   )
   store.set({ inspectorFolded: true, foldedSections: ['状态', '模型'] })
   const page = mount(card(store))
@@ -2536,7 +2536,7 @@ it('a new picture keeps the start asked for while the connection is lost, and is
 
 it('a new picture whose source is deleted says so on its card, with 断开', async () => {
   const disconnect = vi.fn()
-  const page = mount(drafted(storeWith(picture({ recipe })), { notMade: { said: '参考「海边」已删除', disconnect } }))
+  const page = mount(drafted(storeWith(picture({ recipe })), { notMade: { message: '参考「海边」已删除', disconnect } }))
   await page.settle()
   await page.click('断开')
   expect(disconnect).toHaveBeenCalledOnce()
@@ -2544,9 +2544,14 @@ it('a new picture whose source is deleted says so on its card, with 断开', asy
 
 it('a new picture the kernel did not make says why on its card, with 重试', async () => {
   const retry = vi.fn()
-  const page = mount(drafted(storeWith(picture({ recipe })), { notMade: { said: '操作未完成，请重试', detail: 'Failed to fetch', retry } }))
+  const page = mount(
+    drafted(storeWith(picture({ recipe })), { notMade: { message: '操作未完成，请重试', detail: 'Failed to fetch', retry } }),
+  )
   await page.settle()
-  expect(page.tagged('span').find((s) => s.class === 'card2d-reason')?.['data-tip']).toBe('操作未完成，请重试（Failed to fetch）')
+  expect(page.tagged('span').find((s) => s.class === 'card2d-reason')?.['data-tip']).toBe('操作未完成，请重试')
+  expect(page.text()).not.toContain('Failed to fetch')
+  await page.click('详情')
+  expect(page.text()).toContain('Failed to fetch')
   await page.click('重试')
   expect(retry).toHaveBeenCalledOnce()
 })

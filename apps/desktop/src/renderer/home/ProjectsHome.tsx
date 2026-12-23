@@ -8,6 +8,7 @@ import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { filmUnderWay } from '@picreation/kernel/shared/filmExport'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../actions'
 import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
@@ -20,6 +21,7 @@ import { CollaborationButton, useHosting } from '../collaboration/Collaboration'
 import { useFilm } from '../film/project'
 import { useOpenSample, useSample } from '../firstRun/sample'
 import * as icon from '../icons'
+import { Said } from '../said'
 import { pickPath } from '../shell'
 import { holds, startWritten, useStore, type Store, type ToRemove } from '../store'
 import { toast } from '../toast'
@@ -114,7 +116,7 @@ export function ProjectsHome({ store }: { store: Store }) {
   const serverName = server?.name
 
   const [summaries, setSummaries] = useState<ProjectSummary[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const organizationKey = useMemo(
     () => homeOrganizationKey({ id: principal.id, account: principal.account }, serverName ? { name: serverName } : undefined),
     [principal.account, principal.id, serverName],
@@ -169,7 +171,7 @@ export function ProjectsHome({ store }: { store: Store }) {
       (list) => setSummaries(list),
       (err: unknown) => {
         console.warn('[home] could not list the projects:', err)
-        setError(act.reasonInWords(err))
+        setError(act.wordsOf(err))
       },
     )
   }, [])
@@ -493,10 +495,11 @@ export function ProjectsHome({ store }: { store: Store }) {
           </header>
 
           {error && !summaries ? (
-            <Empty title="无法读取项目列表" text={error}>
+            <Empty title="无法读取项目列表" text={error.message}>
               <button type="button" className="pill" onClick={refresh}>
                 重试
               </button>
+              <Said text={error.detail} />
             </Empty>
           ) : reading ? (
             <p className="home-loading">正在读取项目…</p>

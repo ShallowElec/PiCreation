@@ -6,8 +6,8 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import { OWNER, type JobList, type QueuedJob } from '@picreation/kernel/shared/calls/worker'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
-import { reason } from '../../actions/commands'
 import { Close, IconButton } from '../../icons'
 import { modelTitle } from '../../labels'
 import { useStore, type Store } from '../../store'
@@ -23,14 +23,14 @@ export function Queue({ store }: { store: Store }) {
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const me = useStore(store, (s) => s.principal.account)
-  const [list, setList] = useState<JobList | string | null>(null)
+  const [list, setList] = useState<JobList | { failed: Worded } | null>(null)
   // The job whose cancelling is being asked about: someone else's, running, whose work so far is lost with it.
   const [asking, setAsking] = useState<string | null>(null)
   const read = useCallback(
     () =>
       onWorker('jobsList').then(
         (read) => setList(read),
-        (error: unknown) => setList(reason(error)),
+        (error: unknown) => setList({ failed: act.wordsOf(error) }),
       ),
     [],
   )
@@ -40,9 +40,9 @@ export function Queue({ store }: { store: Store }) {
     return () => clearInterval(timer)
   }, [read])
   if (list === null) return <p className="settings-text">正在读取队列…</p>
-  if (typeof list === 'string')
+  if ('failed' in list)
     return (
-      <Foot text={`无法读取队列：${list}`} bad>
+      <Foot text={`无法读取队列：${list.failed.message}`} detail={list.failed.detail} bad>
         <button className="link" onClick={() => void read()}>
           重试
         </button>

@@ -24,6 +24,16 @@ it('carries a page’s call to a plugin to the kernel’s pluginCall', async () 
   expect(fetch.mock.calls[0]?.[1].body).toBe('["test.ui","add",[2,3]]')
 })
 
+it('fails a call with the kernel’s sentence, and what the system said beside it', async () => {
+  const answer = {
+    error: '无法移动项目：这个位置只能读，不能写入',
+    code: 'unavailable',
+    detail: "EROFS: read-only file system, rename '/a'",
+  }
+  vi.stubGlobal('fetch', () => Promise.resolve(Response.json(answer, { status: 503 })))
+  await expect(api.session()).rejects.toMatchObject({ message: answer.error, code: answer.code, detail: answer.detail })
+})
+
 /** Where a page served at `/p/x/` sends `address`: the browser resolves it against the page's base. */
 const underBase = (address: string) => new URL(address, 'http://kernel/p/x/').pathname
 

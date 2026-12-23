@@ -1,6 +1,7 @@
 import type { Contribution, OpenRequest, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import type { NamedPlace } from '@picreation/kernel/shared/places'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -240,6 +241,56 @@ it.each([
   expect(page.said()).toContain(way)
 })
 
+const detail = "EACCES: permission denied, open 'mask.png'"
+const fault = { blocker: '插件没有响应', cause: 'fault' as const, detail }
+it.each([
+  ['a check that failed', { checks: new KernelError('unavailable', '项目没有响应', { detail }) }],
+  ['what keeps the step from running', { checks: [check(fault)] }],
+  [
+    'what keeps a step before it from running',
+    { steps: [paint({ text: '一' }, 'first'), paint({ text: '二' })], checks: [{ id: 'first', costs: [], ...fault }, check()] },
+  ],
+  ['a run that failed on it', { checks: [check()], run: failed({ detail }) }],
+  [
+    'a run that failed on a step before it',
+    {
+      steps: [paint({ text: '一' }, 'first'), paint({ text: '二' })],
+      checks: [{ id: 'first', costs: [] }, check()],
+      run: failed({ detail, step: { id: 'first', input: asset('a'), call: callOf(paint({ text: '一' }, 'first')) } }),
+    },
+  ],
+] satisfies [string, Setup][])('keeps behind 详情 what the system said of %s', async (_, setup) => {
+  const { page } = await open(setup)
+  expect(page.text()).not.toContain(detail)
+  await page.click('详情')
+  expect(page.text()).toContain(detail)
+})
+
+it('keeps behind 详情 what the system said of a stroke that is lost', async () => {
+  const { page, end } = await stroking()
+  await end(new KernelError('unavailable', '无法保存选区', { detail }))
+  expect(page.text()).toContain('没有保存：无法保存选区')
+  expect(page.text()).not.toContain(detail)
+  await page.click('详情')
+  expect(page.text()).toContain(detail)
+})
+
+it('keeps behind 详情 what the system said of an object that could not be found', async () => {
+  vi.spyOn(api, 'selectObject').mockRejectedValue(new KernelError('unavailable', '无法选择对象', { detail }))
+  const models = [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['segment'] }]
+  const { page, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, models })
+  await page.click('选择对象')
+  const tool = mount(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
+  await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.settle()
+  expect(page.text()).toContain('无法选择对象')
+  expect(page.text()).not.toContain(detail)
+  await page.click('详情')
+  expect(page.text()).toContain(detail)
+  // The way to mark outlives the page.
+  await page.click('画笔')
+})
+
 it.each([
   ['the words it needs are missing', { steps: [paint({ text: '' })] }, '还没有提示词'],
   ['its engine is starting', { checks: [check({ blocker: '正在启动引擎', cause: 'starting' as const })] }, '正在启动引擎…'],
@@ -314,7 +365,7 @@ it.each([
   const { page, at, end } = await stroking()
   await end(new Error("ENOSPC: no space left on device, open 'x'"))
   await page.click('反选')
-  expect([page.text().includes('没有保存：磁盘空间不足'), left()]).toEqual([true, ['局部重绘：磁盘空间不足']])
+  expect([page.text().includes('没有保存：磁盘空间不足'), left()]).toEqual([true, ['局部重绘：磁盘空间不足，腾出空间后重试']])
   expect(invertMask).not.toHaveBeenCalled()
   await press(page)
   expect([page.text().includes('没有保存'), left(), at()!.link?.step.settings['mask']]).toEqual([false, [], asset('e')])
