@@ -35,6 +35,8 @@ export interface AppEnd {
   ask(): Promise<boolean>
   /** Hides the windows and stops the kernel; resolves after its last save, once it exited. */
   stop(): Promise<void>
+  /** Lets another start of the app open, as the updated one may before this one has ended. */
+  makeWay(): void
   /** Starts the kernel again, with the window. */
   reopen(): void
 }
@@ -62,6 +64,7 @@ export class Updates {
   // Until the page passes the user's preferences, the app does not look by itself.
   #preferences: UpdatePreferences = { updateChannel: 'stable', autoUpdate: false }
   #timer: NodeJS.Timeout | undefined
+  #installing = false
 
   constructor(changed: (state: UpdateState) => void, kernel: RollbackKernel, window: () => BrowserWindow | null, end: AppEnd) {
     this.#changed = changed
@@ -104,6 +107,11 @@ export class Updates {
     return this.#state
   }
 
+  /** Whether the app is ending for the installer, its windows hidden: a start in that time is not to be answered. */
+  get installing(): boolean {
+    return this.#installing
+  }
+
   /** Follows the user's channel and whether to look by itself; looks now when it may. */
   configure(preferences: UpdatePreferences): void {
     if (this.#state.state === 'unsupported') return
@@ -133,8 +141,14 @@ export class Updates {
       this.#pin = rollback.version
     }
     // An installer that cannot start does not quit the app.
-    autoUpdater.once('error', () => this.#end.reopen())
+    autoUpdater.once('error', () => {
+      this.#installing = false
+      this.#end.reopen()
+    })
+    this.#installing = true
     await this.#end.stop()
+    // Not sooner: a start while the kernel stops would wait for it and open this version as the installer runs.
+    this.#end.makeWay()
     autoUpdater.quitAndInstall()
   }
 

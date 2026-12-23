@@ -52,6 +52,9 @@ jobs:
       - name: SSH agent and askpass with Windows OpenSSH
         if: runner.os == 'Windows'
         run: pnpm test:unit packages/kernel/src/ssh/agent.test.ts packages/kernel/src/ssh/askpass.test.ts
+      # What tells a running process from an earlier one of its pid is another thing on each system.
+      - name: Marks of processes
+        run: pnpm test:unit packages/kernel/src/processMark.test.ts
       # On Windows another program watches the app end than elsewhere.
       - name: Bound on the app's end
         run: pnpm test:unit apps/desktop/src/main/quitBound.test.ts
