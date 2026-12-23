@@ -35,23 +35,26 @@ export function reviewPlace(cut: Clips, frame: number): Place {
 
 /**
  * The clip that has the picture, or comes nearest to it, and how many frames into it that is; none while no clip of its
- * shot plays. A version that has come since shows the same second. Where its shot was joined to another, whose clips do not
- * have the picture, it is as far into the clip it names, else at the end of the last. What is of no shot is known by its file.
+ * shot plays. While the clip it names plays its file, that tells which shot this is by now. A version that has come since
+ * shows the same second. Where its shot was joined to another, whose clips do not have the picture, it is as far into the
+ * clip it names, else at the end of the last. What is of no shot is known by its file.
  */
 function find(cut: Clips, episode: Shots, { id, shot: of, file, time, second }: Picture): { clip: PlayedClip; at: number } | undefined {
-  const shot = of === undefined ? undefined : shotNow(episode, of).id
+  const clips = playing(cut)
+  const itself = clips.find((clip) => clip.id === id && file !== undefined && clip.source?.asset === file)
+  const shot = itself ? itself.shotId : of === undefined ? undefined : shotNow(episode, of).id
   const isOwn = (clip: FilmClip) =>
     shot === undefined ? clip.id === id || (file !== undefined && !clip.shotId && clip.source?.asset === file) : clip.shotId === shot
-  const own = playing(cut).filter(isOwn)
+  const own = clips.filter(isOwn)
   const same = own.filter(({ source }) => source?.asset === file)
-  const clips = same.length ? same : own
+  const among = same.length ? same : own
   const isOther = shot !== of && !same.length
-  const named = clips.findIndex((clip) => clip.id === id)
-  const before = clips.slice(0, named < 0 ? (isOther ? clips.length : 0) : named)
+  const named = among.findIndex((clip) => clip.id === id)
+  const before = among.slice(0, named < 0 ? (isOther ? among.length : 0) : named)
   // The rest of a still that was split is in the clips after it.
   let into = before.reduce((frames, clip) => frames + clip.frames, Math.round(time * cut.fps))
   let nearest: { clip: PlayedClip; at: number; off: number } | undefined
-  for (const clip of clips) {
+  for (const clip of among) {
     const frame = second !== undefined && !isOther && clip.source?.kind === 'video' ? second * cut.fps : undefined
     const asked = frame === undefined ? into : Math.round((frame - clip.inFrame) / clip.speed)
     const at = Math.min(Math.max(asked, 0), clip.frames - 1)

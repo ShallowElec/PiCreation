@@ -17,9 +17,9 @@ const act = (film: Film, ...actions: EditAction[]) => {
 const says = (film: Film, shots: StoryShot[]) => film.edit({ story: { ...film.episode().story, shots } })
 const follow = (film: Film) => film.edit({ cuts: film.episode().cuts.map(followAgain) })
 /** A comment at the frame `frame` of the first cut, and where it is from then on. */
-const comment = (film: Film, frame: number) => {
+const comment = (film: Film, frame: number, account?: string) => {
   const review = { id: 'note', cutId: 'cut-1', created: 1, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
-  film.edit({ reviews: [{ ...review, ...reviewPlace(film.cut(), frame) }] })
+  film.edit({ reviews: [{ ...review, ...reviewPlace(film.cut(), frame) }] }, account)
   return () => reviewFrame(film.episode().reviews[0]!, film.cut(), film.episode())
 }
 /** What is on the screen at the frame `frame` of `cut`: the clip, its shot, the file and which frame of that. */
@@ -150,6 +150,16 @@ describe('a comment', () => {
     expect(seen(film.cut(), at())).toEqual({ id: 's2', shotId: 's1', file: file('2', 'mp4'), at: 60 })
   })
 
+  it('made on the clip of a joined shot stays on that once the join is undone', () => {
+    const film = four()
+    const edits = { a: joining(film, 's1'), b: edited(film, { cuts: [storedCut(editCut(film.cut(), noise))] }) }
+    for (const who of ['a', 'b'] as const) film.run('film.save', edits[who], who)
+    const at = comment(film, 72 + 60, 'c')
+    expect(seen(film.cut(), at())).toMatchObject({ id: 's2', shotId: 's1' })
+    film.undo()
+    expect(seen(film.cut(), at())).toEqual({ id: 's2', shotId: 's2', file: file('2', 'mp4'), at: 60 })
+  })
+
   it.each(orders)('made by somebody else, saved %s its shot was joined, is at the end of the clip that came to', (_, order) => {
     const film = four()
     const note = { id: 'note', cutId: 'cut-1', created: 1, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
@@ -204,25 +214,35 @@ const numbers = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
 
-it('has a comment on the picture it was made on after any edits in any order, for as long as the film shows that', () => {
+it('has every shot and a comment on their pictures after any edits of two people in any order, for as long as those are there', () => {
   const did = new Set<string>()
   /** The edits after which the comment was somewhere else. */
   const wrong: string[] = []
+  /** The edits after which a shot was without its picture, and nobody was told that something stayed as it is. */
+  const lost: string[] = []
   for (let seed = 1; seed <= 60; seed++) {
     const random = numbers(seed)
     const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)]!
     const film = four()
     const length = () => playedCut(film.cut()).clips.reduce((sum, { frames }) => sum + frames, 0)
-    const at = comment(film, Math.floor(random() * length()))
+    const at = comment(film, Math.floor(random() * length()), 'c')
     /** The picture the comment is on, and the shot it is of. */
     const on = seen(film.cut(), at())!
-    let shot = on.shotId
+    /** The shots that were joined to another when they left the storyboard, with that. */
+    const joinedTo = new Map<string, string>()
+    const there = (id: string) => film.episode().story.shots.some((shot) => shot.id === id)
+    const shotNow = (id: string): string => (there(id) || !joinedTo.has(id) ? id : shotNow(joinedTo.get(id)!))
+    const cards = new Map(['s1', 's2', 's3', 's4'].map((id) => [id, film.shows(id)?.card]))
     let last = at()
     const steps: string[] = []
     for (let step = 1; step <= 12; step++) {
       const { clips } = film.cut()
       if (!clips.length) break
       const { shots } = film.episode().story
+      const who = pick(['a', 'b'])
+      /** How many values an undo said others have changed since. */
+      let kept = 0
+      let joins = false
       const clip = pick(clips)
       const some = 1 + Math.floor(random() * (clip.frames - 1))
       const edits: Record<string, () => EditAction | undefined> = {
@@ -233,12 +253,18 @@ it('has a comment on the picture it was made on after any edits in any order, fo
         delete: () => (clips.length > 1 ? { type: 'rippleDelete', clip: clip.id } : undefined),
         speed: () => ({ type: 'setSpeed', clip: clip.id, speed: pick([0.5, 1, 1.5, 2]) }),
       }
+      const travels = (command: 'undo' | 'redo') => {
+        const outcome = film[command](who)
+        if (!outcome.ok) return
+        const { label, kept: stayed } = outcome.result as { label: string; kept: number }
+        kept = stayed
+        joins = label === '合并镜头'
+      }
       const commands: Record<string, () => unknown> = {
         join: () => {
           const index = Math.floor(random() * (shots.length - 1))
-          if (shots.length === 1) return
-          film.run('shot.join', { shot: shots[index]!.id })
-          if (shot === shots[index + 1]!.id) shot = shots[index]!.id
+          if (shots.length > 1) film.run('shot.join', { shot: shots[index]!.id }, who)
+          joins = true
         },
         // Somebody else's edit of the cut, made before the join and saved after it, unless both wrote the same.
         joinBeside: () => {
@@ -246,19 +272,32 @@ it('has a comment on the picture it was made on after any edits in any order, fo
           const cut = storedCut(orAsItIs(film.cut(), pick(Object.values(edits))() ?? { type: 'setSpeed', clip: clip.id, speed: 2 }))
           const late = edited(film, { cuts: [cut] })
           commands['join']!()
-          if (late.put.every(({ id }) => film.bus.document.nodes[id] === nodes[id])) film.run('film.save', late, 'b')
+          if (late.put.every(({ id }) => film.bus.document.nodes[id] === nodes[id])) film.run('film.save', late, who === 'a' ? 'b' : 'a')
         },
-        deleteShot: () => shots.length > 1 && film.run('shot.delete', { shots: [pick(shots).id] }),
-        follow: () => follow(film),
+        deleteShot: () => shots.length > 1 && film.run('shot.delete', { shots: [pick(shots).id] }, who),
+        follow: () => film.edit({ cuts: film.episode().cuts.map(followAgain) }, who),
+        undo: () => travels('undo'),
+        redo: () => travels('redo'),
       }
-      const name = pick([...Object.keys(edits), ...Object.keys(commands)])
+      const name = pick([...Object.keys(edits), ...Object.keys(commands), 'undo', 'redo'])
       const edit = edits[name]?.()
       const before = film.bus.document
-      if (edit) film.editCut((cut) => orAsItIs(cut, edit))
+      if (edit) film.editCut((cut) => orAsItIs(cut, edit), who)
       else commands[name]?.()
       if (film.bus.document === before) continue
       did.add(name)
-      steps.push(name)
+      steps.push(`${who} ${name}${kept ? ` (${kept})` : ''}`)
+      for (const { id } of film.episode().story.shots) {
+        const [had, card] = [cards.get(id), film.shows(id)?.card]
+        if (had && had !== card && !kept) lost.push(`${seed}: ${steps.join(', ')}: ${id} shows ${card}`)
+        cards.set(id, card)
+      }
+      for (const [i, { id }] of shots.entries()) {
+        if (there(id)) continue
+        if (joins && i > 0) joinedTo.set(id, shots[i - 1]!.id)
+        else joinedTo.delete(id)
+      }
+      const shot = shotNow(on.shotId!)
       const cut = film.cut()
       const all = Array.from({ length: length() }, (_, frame) => seen(cut, frame)!)
       const pictures = all.filter((picture) => (on.file ? picture.file === on.file : !picture.file && picture.shotId === shot))
@@ -270,10 +309,10 @@ it('has a comment on the picture it was made on after any edits in any order, fo
         : // Its shot may have another picture, as after a join. Without the shot it stays where it was.
           all.some(({ shotId }) => shotId === shot)
           ? now?.shotId === shot
-          : at() === last
-      if (!isRight) wrong.push(`${seed}: ${steps.join(', ')}`)
+          : ['undo', 'redo'].includes(name) || at() === last
+      if (!isRight && !kept) wrong.push(`${seed}: ${steps.join(', ')}`)
       last = at()
     }
   }
-  expect([wrong, did.size]).toEqual([[], 10])
+  expect([lost, wrong, did.size]).toEqual([[], [], 12])
 })
