@@ -422,16 +422,23 @@ describe('taskSetup', () => {
 
   const ready = engine([selects({ state: 'installed' })], { ready: true })
   const offered = { id: 'm', name: 'M', backend: 'onnx', tiers: [], capabilities: ['segment'] } as BackendInfo['models'][number]
+  /** An engine that offers `items`, beside another backend, ready, standing as `how` says, that lists a model for `task`. */
+  const beside = (how: Partial<BackendSummary>, items: LibraryItem[], task = 'segment'): Omit<BackendInfo, 'runsOn'> => ({
+    models: [{ ...offered, backend: 'other', capabilities: [task] }],
+    backends: [{ id: 'other', name: 'other', plugin: 'o', ready: true, offers, ...how }, ...engine(items).backends],
+  })
+
+  it.each<[string, Partial<BackendSummary>]>([
+    ['a platform with its key, as that charges', { cloud: true }],
+    ['a machine paid for by the time, which runs only what is sent there', { machine: 'gpu-box', billed: true }],
+  ])('a small tool still offers the setup of the engine here beside %s', (_, how) => {
+    expect(taskSetup(['segment'], beside(how, [selects()]), [python('absent')], [uv()])).toMatchObject({ state: 'missing' })
+  })
+
   it.each<[string, readonly string[], Omit<BackendInfo, 'runsOn'>]>([
     ['the engine does it', ['segment'], { ...ready, models: [offered] }],
-    [
-      'a platform with its key does it',
-      ['segment'],
-      {
-        models: [{ ...offered, backend: 'fal' }],
-        backends: [{ id: 'fal', name: 'fal', plugin: 'f', ready: true, cloud: true, offers }, ...engine([selects()]).backends],
-      },
-    ],
+    ['a platform does it that no engine here offers', ['segment'], beside({ cloud: true }, [])],
+    ['a platform does it, for a task that is no small tool', ['upscale'], beside({ cloud: true }, [item('upscale', 9)], 'upscale')],
     ['the backends are still starting', ['segment'], { ...engine([selects()]), starting: true }],
     ['the engine does not run on this machine', ['segment'], engine([], { library: { items: [selects()], unsupported: '需要 macOS' } })],
     ['the engine is on a remote machine, which is set up from its own card', ['segment'], engine([selects()], { machine: 'gpu-box' })],

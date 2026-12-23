@@ -8,7 +8,14 @@
  */
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
-import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import {
+  capabilityVerb,
+  thumbUrl,
+  type BackendInfo,
+  type BackendSummary,
+  type Contribution,
+  type RunState,
+} from '@picreation/kernel/shared/api'
 import {
   currentResult,
   freshness,
@@ -22,7 +29,7 @@ import {
   sumCosts,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
-import { engineForTask } from '@picreation/kernel/shared/standing'
+import { backendsFor, engineForTask, keyReason } from '@picreation/kernel/shared/standing'
 import {
   chain,
   failedStep,
@@ -53,7 +60,8 @@ import { CropFrame, type Crop } from './CropTool'
 import { FirstUse, useTaskSetup } from './FirstUse'
 import { underWay } from './gesture'
 import { MissingStep } from './MissingNode'
-import { MaskTint, MaskTool, OBJECT_TASKS, useMaskTool } from './MaskTool'
+import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
+import { OBJECT_TASKS, useObjectPlatform } from './objectPlace'
 import { phaseOf, SwapModel } from './RecipeBar'
 import { StepSettings, type Sides, type StepInputSize } from './StepForm'
 import {
@@ -84,25 +92,37 @@ const pluginOf = (kind: string): string => kind.slice(0, kind.indexOf(':'))
 type Backends = Pick<BackendInfo, 'starting' | 'models' | 'backends'>
 
 /**
- * Why engine task `task` cannot run yet: no model a ready backend of `backend` lists offers it. A backend that offers
- * it but lacks a credential says which, a platform only where no engine here could be set up for it. The words are the
- * kernel's, which a step's blocker shows once it is added. Undefined when one can, when such an engine is there and the
- * page `mayInstall` it, as the tool then offers that itself (FirstUse.tsx), or while it is not known: until every
- * backend has reported, the one that can may be missing.
+ * Why engine task `task` cannot run yet: no backend of `backend` can do it by itself (`backendsFor`). One that offers it
+ * but lacks a credential or had its key refused says so, a platform only where no engine here could be set up for it.
+ * The words are the kernel's, which a step's blocker shows once it is added. Undefined when one can, when such an engine
+ * is there and the page `mayInstall` it, as the tool then offers that itself (FirstUse.tsx), or while it is not known:
+ * until every backend has reported, the one that can may be missing.
  */
 export function taskBlocker(task: string, backend: Backends, mayInstall: boolean): string | undefined {
   if (backend.starting) return undefined
-  // Of the ready backends that offer the task, one that cannot run lacks a credential.
-  const offering = backend.models.flatMap((m) =>
-    m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && b.ready) : [],
-  )
   const engine = engineForTask(backend, task)
-  if (offering.some((b) => !b.missing) || (engine && mayInstall)) return undefined
+  if (backendsFor(backend, task).length || (engine && mayInstall)) return undefined
   const verb = capabilityVerb(task)
-  const locked = offering.find((b) => !b.cloud || !engine)
-  return locked
-    ? `「${locked.name}」能${verb}：先在「引擎与平台」中填写「${locked.name}」的${locked.missing}`
-    : `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
+  const offers = (b: BackendSummary) => backend.models.some((m) => m.backend === b.id && m.capabilities.includes(task))
+  const locked = backend.backends.find((b) => b.ready && offers(b) && keyReason(b) && (!b.cloud || !engine))
+  if (!locked) return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
+  const key = locked.missing ? `填写「${locked.name}」的${locked.missing}` : `更换「${locked.name}」的密钥`
+  return `「${locked.name}」能${verb}：先在「引擎与平台」中${key}`
+}
+
+/**
+ * The engine tasks of `step`, of kind `kind`, that this computer may still have to be set up for: none once a platform's
+ * model was chosen for the step, which stays the one it runs on.
+ */
+export function needsHere(
+  kind: Contribution<'editSteps'> | undefined,
+  step: Step,
+  backend: Pick<BackendInfo, 'models' | 'backends'>,
+): readonly string[] {
+  if (!kind) return NONE
+  const fields = Object.entries(kind.data.settings).flatMap(([key, f]) => (f.type === 'model' ? [step.settings[key]] : []))
+  const platforms = new Set(backend.backends.flatMap((b) => (b.cloud ? [b.id] : [])))
+  return backend.models.some((m) => fields.includes(m.id) && platforms.has(m.backend)) ? NONE : kind.data.needs
 }
 
 /**
@@ -1378,7 +1398,7 @@ function StepPanel({
   // model nothing offers is not the step's: the picture's model is changed for one that runs (SwapModel).
   const missing = check?.cause === 'missing'
   // What the step still has to fetch stands at the top of the panel (FirstUse), so its foot does not say it again.
-  const needs = kind?.data.needs ?? NONE
+  const needs = needsHere(kind, step, models)
   const offered = useTaskSetup(store, needs) !== undefined && check?.cause === 'uninstalled'
   const bad = tool ? tool.bad : failed !== undefined || failingCause(check) || (!check?.blocker && !!problem)
   // Up to date or turned off, the step asks nothing of the person: its word is no warning.
@@ -1631,7 +1651,8 @@ export function EditTool({
 }) {
   const doc = useStore(store, (s) => s.doc)
   const kinds = useEditSteps(store)
-  const waits = useTaskSetup(store, OBJECT_TASKS) !== undefined
+  const platform = useObjectPlatform(store)
+  const setup = useTaskSetup(store, OBJECT_TASKS)
   const p = readImage(doc.nodes[id])
   const s = p?.steps.find((x) => x.id === step)
   const tool = s && toolOf(kinds, s.kind)
@@ -1656,7 +1677,8 @@ export function EditTool({
           width={frame.width}
           height={frame.height}
           source={input?.asset ?? frame.asset}
-          waits={waits}
+          waits={!platform?.chosen && setup !== undefined}
+          platform={platform?.chosen ? platform.model : undefined}
           mask={typeof value === 'string' ? value : null}
           onMask={set}
         />

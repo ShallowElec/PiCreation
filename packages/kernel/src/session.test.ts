@@ -2168,11 +2168,11 @@ describe('Session', () => {
     })
   })
 
-  it("selecting an object stores the segment task's output as a gray mask the picture's size", async () => {
-    let asked: { media?: string[]; points?: JobState } = {}
+  it("selecting an object, on the model the person chose, stores the segment task's output as a gray mask the picture's size", async () => {
+    let asked: { model?: string | undefined; media?: string[]; points?: JobState } = {}
     // The backend answers at half size, in colour, its left half white and its right half white but transparent.
     const segment: SessionBackends['task'] = async (call, out) => {
-      asked = { ...(call.media ? { media: call.media } : {}), ...(call.params ? { points: call.params['points'] } : {}) }
+      asked = { model: call.model, media: call.media ?? [], points: call.params?.['points'] ?? null }
       const file = join(out, 'mask.png')
       const rgba = Buffer.alloc(20 * 15 * 4, 255)
       for (let y = 0; y < 15; y++) for (let x = 10; x < 20; x++) rgba[(y * 20 + x) * 4 + 3] = 0
@@ -2191,8 +2191,10 @@ describe('Session', () => {
       ],
       (spend) => spend.spend(),
       undefined,
+      'cloud:fal:sam',
     )
     expect(asked).toEqual({
+      model: 'cloud:fal:sam',
       media: [session.project.assetPath(asset)],
       points: [
         { x: 10, y: 15, include: true },

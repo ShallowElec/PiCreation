@@ -172,7 +172,7 @@ const removal = {
 /** Backends `fal` and `local`, with model `m` of `fal` able to do `task`; `starting` while one has not reported yet. */
 const offering = (
   task: string,
-  fal: { missing?: string; cloud?: boolean } = {},
+  fal: Partial<BackendInfo['backends'][number]> = {},
   starting = false,
 ): Pick<BackendInfo, 'starting' | 'models' | 'backends'> =>
   ({
@@ -193,6 +193,16 @@ it.each([
     'its backend lacks a credential',
     offering('remove-background', { missing: 'API 密钥' }),
     '「fal」能抠图：先在「引擎与平台」中填写「fal」的API 密钥',
+  ],
+  [
+    'its platform refused the key',
+    offering('remove-background', { cloud: true, key: { state: 'invalid', reason: '401' } }),
+    '「fal」能抠图：先在「引擎与平台」中更换「fal」的密钥',
+  ],
+  [
+    'only a machine paid for by the time offers it, which runs what is sent there alone',
+    offering('remove-background', { machine: 'm-a', billed: true }),
+    '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台',
   ],
 ])('a step whose task no ready backend offers is marked unavailable with the kernel’s reason: %s', (_, backends, reason) => {
   expect(availability([removal], backends, true).get('test.bg:remove')).toBe(reason)
@@ -377,7 +387,8 @@ async function timeline(
       : {}
   const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps, outputs, ...over }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const session = { document, rev: 0, runs, backend: { models: [], backends: [] }, principal: { scopes: ['view', 'edit', 'run'] } }
+  const backend = { models: [], backends: [], runsOn: {} }
+  const session = { document, rev: 0, runs, backend, principal: { scopes: ['view', 'edit', 'run'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   // A kind of step for what the picture is, as a video's steps are for videos.
   const media = [mediaOf(params as ImageParams)]
@@ -859,21 +870,28 @@ it('a step whose model nothing offers, with nothing that can generate, says 未�
   })
 })
 
-it.each<[string, Scope[], object]>([
+it.each<[string, Scope[], string, object]>([
   [
     'the panel offers to download it, and its foot does not say why once more',
     ['view', 'edit', 'run', 'admin'],
+    '',
     { offered: true, said: 0 },
   ],
-  ['a server’s member, who may not, reads why, as no error', ['view', 'edit', 'run'], { offered: false, said: 1 }],
-])('a step whose engine is still to install: %s', async (_, scopes, shown) => {
-  const page = await timeline([{ id: 's', costs: [], blocker: '没有能抠图的模型', cause: 'uninstalled' }], [], 's')
+  ['a server’s member, who may not, reads why, as no error', ['view', 'edit', 'run'], '', { offered: false, said: 1 }],
+  ['one kept on a platform’s model offers no download', ['view', 'edit', 'run', 'admin'], 'cloud:fal:c', { offered: false, said: 1 }],
+])('a step whose engine is still to install: %s', async (_, scopes, model, shown) => {
+  const field = { model: { type: 'model', title: '模型', task: 'remove-background' } }
+  const page = await timeline([{ id: 's', costs: [], blocker: '没有能抠图的模型', cause: 'uninstalled' }], [], 's', field, false, {
+    steps: [{ ...xStep('s'), settings: { model } }],
+  })
   const [kind] = page.store.state.contributions.entries as Contribution<'editSteps'>[]
+  const fal = { id: 'fal', name: 'fal', plugin: 'f', ready: true, cloud: true }
+  const models = [{ id: 'cloud:fal:c', name: 'C', backend: 'fal', tiers: [], capabilities: ['remove-background'] }]
   await page.settle(() =>
     page.store.set({
       principal: { ...page.store.state.principal, scopes },
       contributions: { entries: [{ ...kind!, data: { ...kind!.data, needs: ['remove-background'] } }] },
-      backend: { models: [], backends: [uninstalled('remove-background')], runsOn: {} } as unknown as BackendInfo,
+      backend: { models, backends: [uninstalled('remove-background'), fal], runsOn: {} } as unknown as BackendInfo,
       envs: [],
       components: [],
     }),

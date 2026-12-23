@@ -401,11 +401,9 @@ function DepthMap({ store, photo }: { store: Store; photo: Result | Output }) {
         <span className="bad" role="alert">
           {read.problem}
         </span>
-        <div className="first-use-row">
-          <button className="pill primary" onClick={() => setTries((n) => n + 1)}>
-            重试
-          </button>
-        </div>
+        <button className="pill primary" onClick={() => setTries((n) => n + 1)}>
+          重试
+        </button>
       </div>
     )
   return (

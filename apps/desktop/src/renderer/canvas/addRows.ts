@@ -24,7 +24,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { APP, typeOf } from '@picreation/kernel/shared/nodeTypes'
 import { videoBlocker } from '@picreation/kernel/shared/standing'
-import { capabilityTags, priceText, runSeconds } from '../labels'
+import { capabilityTags, pricesText, runSeconds } from '../labels'
 import { chordText, type KeyBinding } from '../keymap'
 import { availability } from './EditLayer'
 import { search } from './search'
@@ -326,13 +326,6 @@ function modelFacts(s: Project, m: BackendModel, at = placeOf(s.backend, m.id)):
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
   const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
   const prices = where ? (here.prices ?? []) : []
-  const lowest = prices.reduce((min, p) => (min && min.amount <= p.amount ? min : p), prices[0])
-  const priceLabel = () => {
-    if (!lowest) return where && !where.cloud && !where.billed ? '免费' : '价格未知'
-    if (prices.every((p) => !p.amount)) return '免费'
-    if (prices.some((p) => p.per !== lowest.per || p.currency !== lowest.currency)) return '按档位计费'
-    return priceText(lowest) + (prices.some((p) => p.amount > lowest.amount) ? '起' : '')
-  }
   const seconds = runSeconds(here, results)
   return {
     // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
@@ -340,7 +333,7 @@ function modelFacts(s: Project, m: BackendModel, at = placeOf(s.backend, m.id)):
     about: {
       tags: capabilityTags(here.capabilities),
       place: where?.name ?? '第一次用时选择',
-      cost: priceLabel(),
+      cost: !prices.length && where && !where.cloud && !where.billed ? '免费' : pricesText(prices),
       ...(seconds === undefined ? {} : { seconds }),
     },
   }

@@ -203,6 +203,15 @@ const PER: Record<Price['per'], string> = { run: '次', second: '秒', megapixel
 /** A model's price as the user reads it: US$0.04/次, ¥0.99/秒. */
 export const priceText = (price: Price): string => `${money(price)}/${PER[price.per]}`
 
+/** What a platform's model costs as its `prices` tell: the lowest, 起 where some are higher; 价格未知 with none. */
+export function pricesText(prices: readonly Price[] = []): string {
+  const lowest = prices.reduce((min, p) => (min && min.amount <= p.amount ? min : p), prices[0])
+  if (!lowest) return '价格未知'
+  if (prices.every((p) => !p.amount)) return '免费'
+  if (prices.some((p) => p.per !== lowest.per || p.currency !== lowest.currency)) return '按档位计费'
+  return priceText(lowest) + (prices.some((p) => p.amount > lowest.amount) ? '起' : '')
+}
+
 /** `verb` before a credential's title, spaced as Chinese text spaces a Latin word: 需要 API 密钥, 粘贴访问令牌. */
 const before = (verb: string, title: string): string => `${verb}${/^[A-Za-z0-9]/.test(title) ? ' ' : ''}${title}`
 

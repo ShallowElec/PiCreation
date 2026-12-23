@@ -93,9 +93,9 @@ export const documentCalls = {
    * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
    * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size. With no points it has
    * the engine look at the picture before the first click, where one of this machine would answer for nothing, and there
-   * is no mask.
+   * is no mask. A model's id has that one select, as a platform's does only when the person chose it (`SMALL_TOOLS`).
    */
-  selectObject: call('edit', z.string(), z.array(objectPoint).max(64)).returns<string | null>(),
+  selectObject: call('edit', z.string(), z.array(objectPoint).max(64), z.string().optional()).returns<string | null>(),
   /**
    * The depth map of the project's picture `asset`, gray, the nearest white, as the id of an asset: what a layout input
    * that is a photo is followed by. An engine reads it the first time it is asked for; refused, with what is lacking,

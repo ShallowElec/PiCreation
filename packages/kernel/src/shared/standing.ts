@@ -306,6 +306,12 @@ export function localStart(backends: readonly BackendSummary[], envs: Envs, mach
   return alone
 }
 
+/**
+ * The engine tasks of the small tools, which an engine without a GPU does on any computer. The app takes a platform for
+ * one by itself only where no engine of this computer could do it, installed or not, since a platform charges.
+ */
+export const SMALL_TOOLS: ReadonlySet<string> = new Set(['segment', 'remove-background', 'erase', 'depth'])
+
 const downloaded = (i: LibraryItem) => i.state === 'installed' || i.state === 'update'
 
 /**
@@ -330,6 +336,15 @@ export function engineForTask(
   return undefined
 }
 
+/**
+ * The backends that can do engine task `task` now where the person chose no model for it: ready, with a key that was not
+ * refused where they want one, and on no machine paid for by the time, which runs only what is sent there.
+ */
+export function backendsFor(info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] {
+  const offering = new Set(info.models.flatMap((m) => (m.capabilities.includes(task) ? [m.backend] : [])))
+  return info.backends.filter((b) => offering.has(b.id) && b.ready && !b.billed && !keyReason(b))
+}
+
 /** What an engine of this machine still has to fetch before it can do a task (`taskSetup`), with sizes in bytes. */
 export interface TaskSetup {
   /**
@@ -352,8 +367,9 @@ export interface TaskSetup {
 /**
  * What the page's own machine lacks to do engine tasks `tasks`: for each that nothing ready does, the model of the
  * engine that can be set up for it (`engineForTask`), the Python environment it runs on and, for one still to be
- * built, uv. Undefined when each can be done, when one can be neither done nor set up here, and until every backend
- * has reported, as the one that does it may be missing. Sizes are those known by now: uv's comes with the look for
+ * built, uv. A platform ready for a small tool (`SMALL_TOOLS`) does not count where that engine is there. Undefined when
+ * each can be done, when one can be neither done nor set up here, and until every backend has reported, as the one that
+ * does it may be missing. Sizes are those known by now: uv's comes with the look for
  * newer versions, and nothing tells Python's, which an environment brings where the machine has no suitable one.
  */
 export function taskSetup(
@@ -363,9 +379,11 @@ export function taskSetup(
   components: readonly ComponentInfo[],
 ): TaskSetup | undefined {
   if (info.starting) return undefined
-  const able = new Set(info.backends.filter((b) => b.ready && !b.missing).map((b) => b.id))
-  const undone = tasks.filter((task) => !info.models.some((m) => able.has(m.backend) && m.capabilities.includes(task)))
-  const engines = undone.flatMap((task) => engineForTask(info, task) ?? [])
+  const undone = tasks.flatMap((task) => {
+    const engine = engineForTask(info, task)
+    return backendsFor(info, task).some((b) => !b.cloud || !engine || !SMALL_TOOLS.has(task)) ? [] : [engine]
+  })
+  const engines = undone.flatMap((engine) => engine ?? [])
   if (!undone.length || engines.length < undone.length) return undefined
   const models = engines
     .filter(({ model }, i) => !downloaded(model) && engines.findIndex((e) => e.model === model) === i)

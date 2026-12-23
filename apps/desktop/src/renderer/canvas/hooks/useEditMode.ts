@@ -37,6 +37,7 @@ import {
   insertStep,
   masking,
   moveStep,
+  needsHere,
   newStep,
   padOf,
   railBlocker,
@@ -59,7 +60,8 @@ import {
   writable,
 } from '../geometry'
 import type { NodeActions } from '../ImageNode'
-import { chooseMaskMode, OBJECT_TASKS, useMaskTool } from '../MaskTool'
+import { chooseMaskMode, useMaskTool } from '../MaskTool'
+import { OBJECT_TASKS, objectPlatform } from '../objectPlace'
 import type { Picture } from '../layers/NodesLayer'
 import type { View } from '../view'
 import type { DraftState } from './useDraft'
@@ -375,7 +377,8 @@ export function useEditMode(m: EditMode) {
     const step = editing && readImage(s.doc.nodes[editing.node])?.steps.find((x) => x.id === editing.step)
     if (!step) return false
     const selecting = mode === 'object' && s.tool === 'edit' && chosenTool === 'mask'
-    return [steps.get(step.kind)?.data.needs ?? [], selecting ? OBJECT_TASKS : []].some((t) => setupOf(s, t)?.state === 'missing')
+    const needs = [needsHere(steps.get(step.kind), step, s.backend), selecting && !objectPlatform(s)?.chosen ? OBJECT_TASKS : []]
+    return needs.some((t) => setupOf(s, t)?.state === 'missing')
   })
   useEffect(() => {
     if (lacking) store.set({ inspectorFolded: false })

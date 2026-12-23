@@ -60,7 +60,7 @@ import {
 import { currentValues, droppedWords, fieldsProblem } from './shared/modelFields'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
-import { modelForTask, notApproved, ownMachine, pageElsewhere } from './shared/standing'
+import { modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS } from './shared/standing'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
@@ -1791,7 +1791,7 @@ export class Backends {
    * can on a ready local backend, in the order `PREFERS` gives the task, then on a ready cloud one. A string says why
    * there is none: what a backend able to do it lacks, that backends are still starting, or that none offers it, which
    * it says too of a platform that lacks its key where an engine here could be set up for it (`#installable`). A `free`
-   * call passes the platforms over.
+   * call passes the platforms over, as does a small tool where this computer could do it.
    */
   #choose(asked: TaskCall): { ready: Ready; model: ModelChoice } | string {
     const call = this.#currentCall(asked)
@@ -1830,20 +1830,33 @@ export class Backends {
       [this.#placeOf(call.recipe.model, call.account), call.recipe.model],
       ...[...local, ...where(true)].map((d): [string] => [d.id]),
     ]
+    // A small tool is free on this computer. Where an engine here could do it, what keeps that engine from it is said, be
+    // it not installed, out of date or still looked at, and no picture goes to a platform that charges until the person
+    // chooses it; before every engine has told what it can do, one may. A server's people cannot install one there.
+    const kept =
+      SMALL_TOOLS.has(call.task) &&
+      this.#unnamed !== undefined &&
+      (this.starting() || this.#installable(call.task) || local.some((d) => ownMachine(d) && able(d.id)))
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
     let blocked: string | undefined
+    let passed = false
     for (const [backend, id] of tries) {
       const model = able(backend, id)
       if (backend === undefined || !model) continue
       const cloud = this.#catalogs.get(backend)?.cloud
       if (cloud && call.free) continue
       const ready = this.#usable(backend, call.account)
+      if (cloud && kept) {
+        passed ||= typeof ready !== 'string'
+        continue
+      }
       if (typeof ready !== 'string') return { ready, model }
       if (cloud && this.#installable(call.task)) continue
       blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
     }
     if (blocked) return blocked
     if (this.starting()) return '引擎启动中，稍后重试'
+    if (passed) return `没有能${verb}的引擎：在「引擎与平台」中安装，或选择平台的模型`
     return `没有能${verb}的模型：在「引擎与平台」中安装引擎${call.free ? '' : '或启用平台'}`
   }
 

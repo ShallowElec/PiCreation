@@ -113,6 +113,32 @@ it('where a step’s model runs is a chip of its own, whose menu tells the kerne
   expect(runOn).toHaveBeenCalledWith('rmbg', 'cloud')
 })
 
+it('a small tool’s one model, a platform’s, is chosen from the menu where an engine here could do it, as nothing else takes it', async () => {
+  const onChange = vi.fn()
+  const item = { id: 'b', kind: 'model', name: 'BiRefNet', state: 'available', capabilities: ['remove-background'] }
+  const engine = { id: 'local', name: '本机', plugin: 'l', ready: false, library: { items: [item] } }
+  const models = {
+    ...offering,
+    models: [cutter('cloud:cloud:c', 'BiRefNet v2', 'cloud')],
+    backends: [engine, offering.backends[1]],
+  } as unknown as BackendInfo
+  const page = mount(
+    <StepSettings
+      store={store(models)}
+      step={cutOut}
+      settings={{ model: '' }}
+      input={null}
+      check={undefined}
+      models={models}
+      cannotSelect={undefined}
+      onChange={onChange}
+    />,
+  )
+  await page.click('自动')
+  await page.click('BiRefNet v2')
+  expect(onChange.mock.calls).toEqual([[{ model: 'cloud:cloud:c' }]])
+})
+
 it('a step kept on a model no longer offered can still pick the one model that can do it', async () => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [] } as never)
   const onChange = vi.fn()

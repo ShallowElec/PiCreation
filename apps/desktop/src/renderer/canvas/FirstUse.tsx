@@ -29,10 +29,23 @@ export function useTaskSetup(store: Store, tasks: readonly string[]): TaskSetup 
 
 /**
  * The card for the tool that needs `tasks`; nothing once it needs no setup. `name` is the tool's, where the place does
- * not say it; `onCancel` puts the tool down, where it can be. Nothing here stops with the card: a download goes on when
- * the place it stands in closes, and shows as far as it has got when it opens again.
+ * not say it; `onCancel` puts the tool down, where it can be. `elsewhere` is a platform that could do it instead, where
+ * the place has no 模型 field to choose it in. Nothing here stops with the card: a download goes on when the place it
+ * stands in closes, and shows as far as it has got when it opens again.
  */
-export function FirstUse({ store, tasks, name, onCancel }: { store: Store; tasks: readonly string[]; name?: string; onCancel?(): void }) {
+export function FirstUse({
+  store,
+  tasks,
+  name,
+  elsewhere,
+  onCancel,
+}: {
+  store: Store
+  tasks: readonly string[]
+  name?: string
+  elsewhere?: { name: string; price: string; onUse(): void } | undefined
+  onCancel?(): void
+}) {
   const setup = useTaskSetup(store, tasks)
   /**
    * The last press of 下载, until the kernel says how it goes: what was lacking then, and why the kernel refused, if it
@@ -69,7 +82,7 @@ export function FirstUse({ store, tasks, name, onCancel }: { store: Store; tasks
     <div className="first-use" role="group" aria-label={name ?? title}>
       {name && <strong>{name}</strong>}
       {coming ? (
-        <div className="first-use-row">
+        <>
           <Meter
             progress
             label="下载中"
@@ -80,7 +93,7 @@ export function FirstUse({ store, tasks, name, onCancel }: { store: Store; tasks
           <IconButton small label="取消" disabled={setup.state !== 'coming'} onClick={stop}>
             <Close size={16} />
           </IconButton>
-        </div>
+        </>
       ) : (
         <>
           {problem === undefined ? (
@@ -93,16 +106,20 @@ export function FirstUse({ store, tasks, name, onCancel }: { store: Store; tasks
               {problem}
             </span>
           )}
-          <div className="first-use-row">
-            <button className="pill primary" onClick={start}>
-              {problem === undefined ? verb : '重试'}
+          <button className="pill primary" onClick={start}>
+            {problem === undefined ? verb : '重试'}
+          </button>
+          {elsewhere && (
+            <button className="link" onClick={elsewhere.onUse}>
+              用 {elsewhere.name}
+              <span className="quiet-inline">{elsewhere.price}</span>
             </button>
-            {onCancel && (
-              <button className="link quiet-link" onClick={onCancel}>
-                取消
-              </button>
-            )}
-          </div>
+          )}
+          {onCancel && (
+            <IconButton small label="取消" onClick={onCancel}>
+              <Close size={16} />
+            </IconButton>
+          )}
         </>
       )}
     </div>

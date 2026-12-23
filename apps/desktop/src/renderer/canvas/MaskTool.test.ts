@@ -1,4 +1,4 @@
-import type { Contribution, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { createElement, Fragment } from 'react'
@@ -11,11 +11,14 @@ import { cancelGesture } from './gesture'
 import { chooseMaskMode, MaskPanel, MaskTool, mergeObject, polygonMask, resizeBrush } from './MaskTool'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
-// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. Where a chip's menu
+// opens is measured against the window.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('innerWidth', 1920)
+  vi.stubGlobal('innerHeight', 1080)
 })
 
 const path = (...xy: number[]) => Array.from({ length: xy.length / 2 }, (_, i) => ({ x: xy[2 * i]!, y: xy[2 * i + 1]! }))
@@ -198,12 +201,8 @@ function brush(onMask: (mask: string) => void = none) {
     onMode: none,
     onChange: none,
   })
-  /** Draws both, with what finds objects still being fetched when `waits`. */
-  const show = (waits: boolean) => {
-    const tool = createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', waits, mask: null, onMask })
-    page.show(createElement(Fragment, null, panel, tool))
-  }
-  show(false)
+  const tool = createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', waits: false, mask: null, onMask })
+  page.show(createElement(Fragment, null, panel, tool))
   const pointer = (type: string, id: number, at: number, altKey = false) =>
     page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })
   /** Turns the panel's 减选 to `on`, whatever an earlier test left it at. */
@@ -211,28 +210,104 @@ function brush(onMask: (mask: string) => void = none) {
     const pressed = String(page.tagged('button').find((b) => b['aria-label'] === '减选')?.['aria-pressed']) === 'true'
     if (pressed !== on) await page.click('减选')
   }
-  return { page, show, strokes, restored, pointer, erase }
+  return { page, strokes, restored, pointer, erase }
+}
+
+/** A mask step of a 4×4 picture, in a session with nothing that runs. */
+function masking(settings: Step['settings'] = { area: null }) {
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings }
+  const picture = { asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }
+  const params = { name: 'p', recipe: null, results: [picture], current: 0, size: 260, steps: [step] }
+  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, principal: { scopes: [] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const data = { name: 'x', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: { area: { type: 'mask', title: '' } } }
+  const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }
+  store.set({ contributions: { entries: [kind as unknown as Contribution] } })
+  const tool = (inHand: boolean) =>
+    createElement(EditTool, { store, id: 'p', step: 's', rect: { x: 0, y: 0, w: 4, h: 4 }, frame: picture, inHand })
+  return { store, picture, tool }
+}
+
+/**
+ * 选择对象 in hand on that picture, beside its panel, as the app's owner sees them: the engine here has its model (184 MB)
+ * still to fetch until `stand` says it is ready; with `platform`, fal can select too. `asked` is what looked for objects.
+ */
+async function objects(platform = false) {
+  const { page, pointer } = brush()
+  const { store, picture, tool } = masking()
+  const model = (backend: string, id: string) => ({ id, name: id, backend, tiers: [], capabilities: ['segment'] })
+  const stand = (ready: boolean) => {
+    const item = { id: 'sam', kind: 'model', name: 'SAM', size: 184e6, state: ready ? 'installed' : 'available', capabilities: ['segment'] }
+    const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'p', ready, library: { items: [item] } }
+    const fal = { id: 'fal', name: 'fal', plugin: 'f', ready: true, cloud: true }
+    const backend = {
+      models: [...(ready ? [model('onnx', 'sam')] : []), ...(platform ? [model('fal', 'cloud:fal:sam')] : [])],
+      backends: [engine, ...(platform ? [fal] : [])],
+      runsOn: {},
+    }
+    store.set({ backend: backend as unknown as BackendInfo })
+  }
+  store.set({ principal: { scopes: ['admin'] } as unknown as Session['principal'], envs: [], components: [] })
+  store.set({ preferences: { objectModel: '' } as Session['preferences'] })
+  stand(false)
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const select = vi.spyOn(api, 'selectObject').mockReturnValue(new Promise(() => undefined))
+  const asked = () => select.mock.calls.map(([, points, ...on]) => [points.length, ...on])
+  const panel = createElement(MaskPanel, {
+    store,
+    description: undefined,
+    mask: null,
+    input: picture,
+    cannotSelect: undefined,
+    inHand: true,
+    onMode: none,
+    onChange: none,
+  })
+  page.show(createElement(Fragment, null, panel, tool(true)))
+  await page.click('选择对象')
+  return { page, store, pointer, asked, stand: (ready: boolean) => page.settle(() => stand(ready)) }
 }
 
 it('the picture is looked at before the first click, once 选择对象 is in hand and what it needs is there', async () => {
-  const select = vi.spyOn(api, 'selectObject').mockResolvedValue(null)
-  const { page, show } = brush()
-  show(true)
-  await page.click('选择对象')
-  const early = select.mock.calls.length
-  show(false)
-  expect({ early, asked: select.mock.calls }).toEqual({ early: 0, asked: [['a', []]] })
+  const { asked, stand } = await objects()
+  const early = asked()
+  await stand(true)
+  expect({ early, then: asked() }).toEqual({ early: [], then: [[0]] })
 })
 
 it('an object clicked while what finds it is still being fetched is looked for once that is there', async () => {
-  const select = vi.spyOn(api, 'selectObject').mockReturnValue(new Promise(() => undefined))
-  const { page, show, pointer } = brush()
-  show(true)
-  await page.click('选择对象')
+  const { pointer, asked, stand } = await objects()
   await pointer('pointerdown', 1, 2)
-  const early = select.mock.calls.length
-  show(false)
-  expect({ early, asked: select.mock.calls }).toEqual({ early: 0, asked: [['a', [{ x: 0.5, y: 0.5, include: true }]]] })
+  const early = asked()
+  await stand(true)
+  expect({ early, then: asked() }).toEqual({ early: [], then: [[1]] })
+})
+
+it('a platform ready to select is offered in the card with its price, and looks for objects only once it is chosen there', async () => {
+  const { page, store, pointer, asked } = await objects(true)
+  await pointer('pointerdown', 1, 2)
+  const before = { asked: asked(), card: page.text().includes('首次使用需下载 184 MB下载用 fal价格未知') }
+  await page.click('用 fal价格未知')
+  const { objectModel } = store.state.preferences
+  expect({ before, objectModel, asked: asked(), card: page.text().includes('首次使用') }).toEqual({
+    before: { asked: [], card: true },
+    objectModel: 'cloud:fal:sam',
+    asked: [[1, 'cloud:fal:sam']],
+    card: false,
+  })
+})
+
+it('while a platform selects, the end of the row says so and leads back to this computer', async () => {
+  const { page, pointer, asked, stand } = await objects(true)
+  await page.click('用 fal价格未知')
+  await page.click('运行于：fal')
+  const list = page.text().includes('本机需下载 184 MB')
+  await page.click('本机需下载 184 MB')
+  await pointer('pointerdown', 1, 2)
+  const back = { asked: asked(), card: page.text().includes('首次使用需下载 184 MB') }
+  await stand(true)
+  expect({ list, back, then: asked() }).toEqual({ list: true, back: { asked: [], card: true }, then: [[1]] })
 })
 
 it('a press without a drag paints a disc as wide as the brush', async () => {
@@ -290,17 +365,7 @@ it('[ and ] size the brush a step at a time, within its sizes', async () => {
 
 it('a mask step whose tool is put down still shows its mask, faintly, and offers nothing to draw with', () => {
   const mask = `${'b'.repeat(64)}.png`
-  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area: mask } }
-  const picture = { asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }
-  const params = { name: 'p', recipe: null, results: [picture], current: 0, size: 260, steps: [step] }
-  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] }, principal: { scopes: [] } }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
-  const data = { name: 'x', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: { area: { type: 'mask', title: '' } } }
-  const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }
-  store.set({ contributions: { entries: [kind as unknown as Contribution] } })
-  const rect = { x: 0, y: 0, w: 4, h: 4 }
-  const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect, frame: picture, inHand: false }))
+  const page = mount(masking({ area: mask }).tool(false))
   expect({
     tint: page
       .tagged('img')

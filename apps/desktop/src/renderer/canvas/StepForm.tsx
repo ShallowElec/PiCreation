@@ -7,6 +7,7 @@
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
+import { engineForTask, SMALL_TOOLS } from '@picreation/kernel/shared/standing'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { Models } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
@@ -204,16 +205,19 @@ function StepField({
       const able = taskRows(models, f.task)
       const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : '自动'
       const at = id ? placeOf(models, id) : undefined
+      const only = able[0]?.model
+      // A small tool runs on a platform only where that is chosen here, once an engine here could do it.
+      const asked = !!only && placeName(models, only.backend).cloud && SMALL_TOOLS.has(f.task) && !!engineForTask(models, f.task)
       // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that
       // is no longer offered keeps the menu, to go to the one that can run it or back to 自动.
-      const fixed = able.length <= 1 && (id === '' || id === able[0]?.model.id)
+      const fixed = able.length <= 1 && (id === '' || id === only?.id) && !asked
       // 自动 says the model it comes to only on hover, the one place the panel names it.
       const tip = id === '' && resolved ? `${f.title}：自动（${resolved}）` : `${f.title}：${name}`
       return (
         <>
           <Field label={f.title}>
             {fixed ? (
-              <Badge icon={<Models />}>{id ? name : (able[0]?.model.name ?? name)}</Badge>
+              <Badge icon={<Models />}>{id ? name : (only?.name ?? name)}</Badge>
             ) : (
               <Chip label={name} title={tip} wide>
                 {(close) => <TaskModelChoice store={store} task={f.task} model={id} pick={onChange} close={close} />}

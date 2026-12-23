@@ -6397,8 +6397,9 @@ input.frame-name {
 /* What a tool still needs on this machine (FirstUse.tsx): how much it downloads, then how far that has got. */
 .first-use {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
   padding: 12px 14px;
   border-radius: 10px;
   background: var(--sr-s2);
@@ -6407,23 +6408,30 @@ input.frame-name {
   line-height: 1.5;
 }
 
+/* The tool's name and why a download stopped each take a line of their own; the rest shares one where it fits. */
+.first-use :is(strong, .bad) {
+  flex-basis: 100%;
+}
+
 .first-use strong {
   color: var(--sr-t1);
 }
 
-.first-use-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
+.first-use .ui-meter {
+  flex: 1;
 }
 
-.first-use-row .ui-meter {
-  flex: 1;
+.first-use .icon-button {
+  margin-left: auto;
 }
 
 .step-body .link {
   color: var(--sr-star);
   font-size: 12.5px;
+}
+
+.step-body .first-use .link {
+  color: var(--sr-t2);
 }
 
 /* A row of chips, such as an extension's presets. */

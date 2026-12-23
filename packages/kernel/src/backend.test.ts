@@ -1664,17 +1664,21 @@ describe('Backends', () => {
 
     /**
      * Three backends, the cloud one declared first, reached through `calls`; those given models are ready and offer them,
-     * the others are still starting. The plugin of `keyless` has no API key yet.
+     * the others are still starting. The plugin of `keyless` has no API key yet. A server's have `unnamed` null.
      */
     function tasks(
       models: { active?: ModelChoice[]; local?: ModelChoice[]; cloud?: ModelChoice[] },
       calls: Partial<BackendCalls>,
       keyless?: string,
+      unnamed: string | null = OWNER,
     ) {
       const backends = new Backends(
         (plugin) => (plugin === keyless ? { fields: [], values: {}, missing: 'API 密钥' } : { fields: [], values: {} }),
         () => undefined,
         requests,
+        undefined,
+        undefined,
+        unnamed,
       )
       backends.attach(
         [
@@ -1748,11 +1752,46 @@ describe('Backends', () => {
       ['a model without a level counts as an ordinary one', 'segment', undefined, 'turbo', 'B'],
       ['equal models keep the order they are declared in', 'segment', 'turbo', 'low', 'A'],
       ['erasing goes to the first declared', 'erase', 'turbo', 'high', 'A'],
-    ] as const)('%s, and no platform is asked', async (_, task, first, second, expected) => {
+    ] as const)('%s, before any platform', async (_, task, first, second, expected) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
       const models = { active: [r, at(task, 'a', first)], local: [at(task, 'b', second)], cloud: [at(task, 'c', 'reference')] }
       expect(await tasks(models, { check }).checkTask(call({ task }))).toMatchObject({ runs: { model: expected } })
       expect(check).toHaveBeenCalledOnce()
+    })
+
+    /**
+     * A platform that can do `task`, its key given, beside this computer's engine, not ready, which `lists` a model for
+     * it, `offers` to download one, or has not told yet.
+     */
+    const besidePlatform = (task: Capability, here: 'lists' | 'offers' | 'starts', unnamed?: string | null) => {
+      const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
+      const cloud = [{ ...cut('c'), capabilities: [task] }]
+      const backends = tasks({ active: [r], cloud, ...(here === 'starts' ? {} : { local: [] }) }, { check }, undefined, unnamed)
+      const listed = here === 'lists' ? [{ ...cut('l'), capabilities: [task] }] : []
+      if (here !== 'starts') {
+        backends.catalog('local', { ...backends.reported('local')!, ready: false, problem: '运行环境需要更新', models: listed })
+        backends.library('local', { items: [{ id: 'l', kind: 'model', name: 'L', state: 'available', capabilities: [task] }] })
+      }
+      return { backends, check }
+    }
+
+    it.each([
+      ['is out of date', 'lists', { reason: '「本机」能抠图：运行环境需要更新', uninstalled: true }],
+      ['is not installed', 'offers', { reason: '没有能抠图的引擎：在「引擎与平台」中安装，或选择平台的模型', uninstalled: true }],
+      ['has not told what it does yet', 'starts', { reason: '引擎启动中，稍后重试' }],
+    ] as const)('a small tool goes to no platform by itself while the engine here %s', async (_, here, refused) => {
+      const { backends, check } = besidePlatform('remove-background', here)
+      expect(await backends.checkTask(call())).toEqual({ ok: false, ...refused })
+      expect(check).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['a small tool whose step names the platform’s model', 'lists', OWNER, { task: 'erase', model: 'cloud:cloud:c' }],
+      ['a small tool of a server’s people, who install nothing there', 'offers', null, { task: 'erase' }],
+      ['any other task', 'starts', OWNER, { task: 'instruct-edit' }],
+    ] as const)('a platform still does %s, whatever an engine here could do', async (_, here, unnamed, asked) => {
+      const { backends } = besidePlatform(asked.task, here, unnamed)
+      expect(await backends.checkTask(call({ ...asked, account: 'a' }))).toEqual({ ok: true, runs: { model: 'C', backend: '云端' } })
     })
 
     it('a task stays on this computer where a remote machine has a better model for it', async () => {
@@ -2321,7 +2360,7 @@ describe('each person’s keys and choices', () => {
       requests,
       undefined,
       () => 'notify',
-      undefined,
+      null,
     )
     backends.attach(
       [
@@ -2386,7 +2425,7 @@ describe('each person’s keys and choices', () => {
       () => ({ fields: [], values: {} }),
       () => undefined,
       requests,
-      null,
+      undefined,
       () => 'notify',
       undefined,
     )

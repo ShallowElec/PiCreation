@@ -27,11 +27,9 @@ import type { Store } from '../store'
 import { Field, Slider } from './controls'
 import { FirstUse } from './FirstUse'
 import { underWay } from './gesture'
+import { OBJECT_TASKS, ObjectPlace, selectOn, useObjectPlatform } from './objectPlace'
 
 export type MaskMode = 'brush' | 'lasso' | 'object'
-
-/** The engine tasks 选择对象 needs. */
-export const OBJECT_TASKS = ['segment'] as const
 
 interface Point {
   x: number
@@ -188,7 +186,8 @@ async function invert(mask: string | null, width: number, height: number): Promi
 /**
  * The mask on the picture, in world units over its box (`style`): `width` × `height` are the picture's pixels, which
  * the mask has too; `source` is the picture the step reads, where an object is looked for. What looks for it may still
- * have to be fetched (`waits`, see FirstUse.tsx): objects are clicked all the same, and found once it is there.
+ * have to be fetched (`waits`, see FirstUse.tsx): objects are clicked all the same, and found once it is there. With
+ * `platform`, that platform's model looks for it, as the person chose (objectPlace.tsx).
  */
 export function MaskTool({
   style,
@@ -196,6 +195,7 @@ export function MaskTool({
   height,
   source,
   waits,
+  platform,
   mask,
   onMask,
 }: {
@@ -204,6 +204,7 @@ export function MaskTool({
   height: number
   source: string
   waits: boolean
+  platform?: string | undefined
   mask: string | null
   onMask(mask: string): void
 }) {
@@ -337,7 +338,7 @@ export function MaskTool({
     const n = ++asked.current
     update({ status: { text: '正在分析图片…', bad: false } })
     try {
-      const selected = await api.selectObject(source, now.points)
+      const selected = await api.selectObject(source, now.points, ...(platform === undefined ? [] : [platform]))
       const found = selected && (await pixelsOf(selected, width, height))
       if (n !== asked.current || !found) return
       ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
@@ -360,9 +361,9 @@ export function MaskTool({
     if (mode !== 'object' || waits) return
     if (kept) void finding.current()
     // Looking at a picture takes an engine seconds and the mask of a click a tenth of one, so it looks before the first
-    // click. If it cannot, that click says why.
-    else api.selectObject(source, []).catch(() => undefined)
-  }, [mode, waits, source])
+    // click. If it cannot, that click says why. A platform would charge for the look.
+    else if (platform === undefined) api.selectObject(source, []).catch(() => undefined)
+  }, [mode, waits, source, platform])
 
   /**
    * Ends the stroke or the lasso being drawn. What the brush painted shows already, so it is stored either way; a lasso
@@ -496,6 +497,7 @@ export function MaskPanel({
   onChange(mask: string | null): void
 }) {
   const { mode, erase } = useMaskTool()
+  const platform = useObjectPlatform(store)
   /** The `onChange` of the latest render: an inverted mask is stored after a wait, in which the step may change again. */
   const latest = useRef(onChange)
   latest.current = onChange
@@ -532,9 +534,18 @@ export function MaskPanel({
         >
           <Eraser />
         </button>
+        {mode === 'object' && platform?.chosen && <ObjectPlace store={store} platform={platform} />}
       </div>
       {mode === 'brush' && <BrushSize />}
-      {mode === 'object' && <FirstUse store={store} tasks={OBJECT_TASKS} name="选择对象" onCancel={() => chooseMaskMode('brush')} />}
+      {mode === 'object' && !platform?.chosen && (
+        <FirstUse
+          store={store}
+          tasks={OBJECT_TASKS}
+          name="选择对象"
+          elsewhere={platform && { ...platform, onUse: () => selectOn(store, platform.model) }}
+          onCancel={() => chooseMaskMode('brush')}
+        />
+      )}
       {/* Greyed rather than gone, so the panel does not shift as there comes to be something to act on. */}
       <div className="mask-modes" role="group" aria-label="整个选区">
         <IconButton label="清除选区" disabled={mask === null} onClick={() => onChange(null)}>
