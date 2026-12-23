@@ -37,7 +37,8 @@ async function real(path: string): Promise<string> {
   return join(above, basename(path))
 }
 
-const inside = (folder: string, path: string) => {
+/** Whether `path` is `folder` or in it, both as the file system resolves them. */
+export const inside = (folder: string, path: string): boolean => {
   const rest = relative(folder, path)
   return rest === '' || (rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest))
 }

@@ -119,21 +119,11 @@ const WAN: Limits = {
   durations: [1, 2, 3, 4, 5],
 }
 
-const IMAGE_CAPABILITIES: Capability[] = ['text-to-image', 'image-to-image', 'inpaint']
-
 /** The library's families of the models this backend runs, by the ids ComfyUI-GGUF's headers use too. */
 const FAMILIES: Record<string, Family> = {
-  sd1: {
-    name: 'SD 1.5',
-    kind: 'image',
-    option: '--model',
-    parts: [],
-    grid: 8,
-    encoder: 'cond_stage_model.',
-    capabilities: IMAGE_CAPABILITIES,
-  },
-  sdxl: { name: 'SDXL', kind: 'image', option: '--model', parts: [], grid: 8, encoder: 'conditioner.', capabilities: IMAGE_CAPABILITIES },
-  sd3: { name: 'SD 3', kind: 'image', option: '--model', parts: [], grid: 16, encoder: 'text_encoders.', capabilities: IMAGE_CAPABILITIES },
+  sd1: { name: 'SD 1.5', kind: 'image', option: '--model', parts: [], grid: 8, encoder: 'cond_stage_model.' },
+  sdxl: { name: 'SDXL', kind: 'image', option: '--model', parts: [], grid: 8, encoder: 'conditioner.' },
+  sd3: { name: 'SD 3', kind: 'image', option: '--model', parts: [], grid: 16, encoder: 'text_encoders.' },
   flux: {
     name: 'Flux',
     kind: 'image',
@@ -141,7 +131,6 @@ const FAMILIES: Record<string, Family> = {
     parts: [CLIP_L, T5XXL, FLUX_VAE],
     grid: 16,
     distilled: true,
-    capabilities: IMAGE_CAPABILITIES,
     variant: fluxVariant,
   },
   wan: {
@@ -156,7 +145,7 @@ const FAMILIES: Record<string, Family> = {
   },
 }
 
-const UNKNOWN_GGUF: Family = { name: 'GGUF', kind: 'image', option: '--model', parts: [], grid: 8, capabilities: IMAGE_CAPABILITIES }
+const UNKNOWN_GGUF: Family = { name: 'GGUF', kind: 'image', option: '--model', parts: [], grid: 8 }
 
 /** The families a GGUF file's name gives away, when its header names none. */
 const GGUF_NAMES: [RegExp, string][] = [

@@ -5,5 +5,8 @@
 import type sharp from 'sharp'
 
 export async function loadSharp(): Promise<typeof sharp> {
-  return (await import('sharp')).default
+  const { default: loaded } = await import('sharp')
+  // It would answer for a file that was written over with what it was before.
+  loaded.cache(false)
+  return loaded
 }

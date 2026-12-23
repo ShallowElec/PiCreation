@@ -620,11 +620,13 @@ export const keepFolds = (store: Store, storage: DeviceStorage): void =>
     Array.isArray(kept) && kept.every((name) => typeof name === 'string') ? kept : undefined,
   )
 
-/** Keeps the episode and cuts open on this device for each project: by its folder, or by its name at a page not told that. */
-export function keepOpened(store: Store, storage: DeviceStorage): void {
-  const { dir, owner, name } = store.state.project
-  keep(store, storage, `picreation.opened:${dir || JSON.stringify([owner, name])}`, 'opened', (kept) => openedSchema.safeParse(kept).data)
-}
+/** Under which name a device keeps `what` of the open project: by its folder, or by its name at a page not told that. */
+export const projectKey = (what: string, { project: { dir, owner, name } }: Pick<State, 'project'>): string =>
+  `picreation.${what}:${dir || JSON.stringify([owner, name])}`
+
+/** Keeps the episode and cuts open on this device for each project. */
+export const keepOpened = (store: Store, storage: DeviceStorage): void =>
+  keep(store, storage, projectKey('opened', store.state), 'opened', (kept) => openedSchema.safeParse(kept).data)
 
 /**
  * Whether what the sample board's pictures lack waits to be told: on the page that opened it, until a card of it is

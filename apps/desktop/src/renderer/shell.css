@@ -3526,7 +3526,8 @@ input.number {
 }
 
 /* A setting a search chose stays lit until another section or search is chosen. */
-.pref[data-found] {
+.pref[data-found],
+.library-item[data-found] {
   border-radius: 12px;
   background: oklch(0.86 0.12 85 / 0.09);
 }
