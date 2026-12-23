@@ -217,6 +217,9 @@ async function prepared(setup: Setup = {}) {
       onChange: () => () => {},
       register: async () => {},
       classify: () => {},
+      offers: () => {
+        throw new Error('not used here')
+      },
     },
   }
   managed = new Managed(services, setup)

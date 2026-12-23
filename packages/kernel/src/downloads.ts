@@ -268,6 +268,7 @@ export class Downloads {
         id: item.id,
         name: item.name,
         owner: item.owner,
+        ...(item.group ? { group: item.group.id } : {}),
         file: item.file,
         state: item.state,
         priority: item.priority,

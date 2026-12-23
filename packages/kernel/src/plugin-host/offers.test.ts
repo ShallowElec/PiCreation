@@ -1,0 +1,191 @@
+import { createHash } from 'node:crypto'
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { DownloadInfo, Library, ModelEntry, ModelOffer, OfferedFile } from '@picreation/plugin-api'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Downloads, within } from '../downloads'
+import type { Net } from '../net/service'
+import { modelOffers } from './offers'
+
+let dir: string
+let close: () => Promise<void>
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-offers-'))
+})
+afterEach(async () => {
+  await close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+/** A file of as many bytes as `size`, its own name over and over. */
+const bytesOf = (name: string, size: number) => name.repeat(size).slice(0, size)
+const part = (name: string, size: number, rest: Partial<OfferedFile> = {}): OfferedFile => ({
+  urls: [`https://models.example/${name}`],
+  file: `editor/${name}`,
+  into: 'models',
+  name,
+  size,
+  sha256: createHash('sha256').update(bytesOf(name, size)).digest('hex'),
+  ...rest,
+})
+const offer = (id: string, ...files: OfferedFile[]): ModelOffer => ({ id, name: id, files })
+const EDITOR = offer('model:editor', part('model', 60), part('encoder', 30), part('vae', 10))
+
+/**
+ * `offers` over the app's own download queue kept in `dir`, and a model library that lists what the queue finished
+ * after `library`. The network holds every file until `deliver` or `fail` lets it go.
+ */
+async function open(offers: ModelOffer[], library: Partial<ModelEntry>[] = []) {
+  const models = join(dir, 'models')
+  let listed = [...library] as ModelEntry[]
+  const heard = new Set<(d: DownloadInfo) => void>()
+  const asked: string[] = []
+  const going = new Map<string, (error?: Error) => void>()
+  const net: Pick<Net, 'download'> = {
+    download: async ({ urls, target }, signal, progress) => {
+      signal.throwIfAborted()
+      const name = urls[0]!.split('/').at(-1)!
+      asked.push(name)
+      const { promise, resolve, reject } = Promise.withResolvers<void>()
+      going.set(name, (error) => (error ? reject(error) : resolve()))
+      signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
+      await promise
+      const size = offers.flatMap((o) => o.files).find((f) => f.name === name)!.size
+      await writeFile(target, bytesOf(name, size))
+      progress({ bytes: size, total: size })
+      return { url: urls[0]! }
+    },
+  }
+  const queue = new Downloads(
+    join(dir, 'downloads.json'),
+    {
+      changed: (list) => list.forEach((d) => heard.forEach((listener) => listener(d))),
+      finished: async ({ file }) => {
+        listed = [...listed, { path: file, copies: [] } as unknown as ModelEntry]
+      },
+      deleted: (file) => (listed = listed.filter((m) => m.path !== file)),
+      error: (message) => {
+        throw new Error(message)
+      },
+    },
+    net,
+  )
+  close = () => queue.close()
+  queue.limit(9)
+  await queue.load()
+  const lib = modelOffers(
+    {
+      dataDir: join(dir, 'data'),
+      log: () => {},
+      models: { dir: models, list: () => listed, onChange: () => () => {} },
+      downloads: {
+        enqueue: async ({ file, into, ...request }) => queue.add('test', { ...request, file: within(join(dir, into), file) }),
+        list: () => queue.list(),
+        onProgress: (listener) => {
+          heard.add(listener)
+          return () => heard.delete(listener)
+        },
+        cancel: (id) => void queue.cancel(id),
+      },
+    },
+    () => offers,
+  )
+  const settle = async (name: string, error?: Error) => {
+    await vi.waitFor(() => expect(going.has(name)).toBe(true))
+    going.get(name)!(error)
+    going.delete(name)
+    const ended = error ? 'failed' : 'done'
+    await vi.waitFor(() => expect(queue.list().find((d) => d.name === name)?.state).toBe(ended))
+  }
+  return { lib, asked, queue, deliver: (name: string) => settle(name), fail: (name: string, why: string) => settle(name, new Error(why)) }
+}
+
+const item = (lib: Library, id = EDITOR.id) => lib.state().items.find((i) => i.id === id)
+const there = (name: string) =>
+  access(join(dir, 'models', 'editor', name)).then(
+    () => true,
+    () => false,
+  )
+
+it('offers a model of several files with their size together, and is installed once all of them are there', async () => {
+  const { lib, asked, deliver } = await open([EDITOR])
+  expect(lib.state().items).toEqual([{ id: 'model:editor', name: 'model:editor', kind: 'model', state: 'available', size: 100 }])
+  lib.download(EDITOR.id)
+  await deliver('encoder')
+  await deliver('vae')
+  expect(asked.sort()).toEqual(['encoder', 'model', 'vae'])
+  expect(item(lib)).toMatchObject({ state: 'downloading', size: 100, progress: { fraction: 0.4 } })
+  await deliver('model')
+  expect(item(lib)).toMatchObject({ state: 'installed', size: 100 })
+})
+
+it.each<[string, ModelOffer, Partial<ModelEntry>[]]>([
+  ['by its hash, wherever it is', EDITOR, [{ path: '/elsewhere/qwen', copies: [], sha256: EDITOR.files[1]!.sha256 }]],
+  ['by the plugin’s word', offer(EDITOR.id, EDITOR.files[0]!, { ...EDITOR.files[1]!, has: () => true }, EDITOR.files[2]!), []],
+])('neither counts nor fetches a file known to be there %s', async (_, editor, library) => {
+  const { lib, asked, deliver } = await open([editor], library)
+  expect(item(lib)).toMatchObject({ state: 'available', size: 70 })
+  lib.download(editor.id)
+  await deliver('vae')
+  expect(item(lib)).toMatchObject({ size: 70, progress: { fraction: 10 / 70 } })
+  await deliver('model')
+  expect(asked).not.toContain('encoder')
+  expect(item(lib)).toMatchObject({ state: 'installed' })
+})
+
+it('says why a file failed once the others are in, and then fetches that one alone', async () => {
+  const { lib, asked, deliver, fail } = await open([EDITOR])
+  lib.download(EDITOR.id)
+  await fail('vae', '磁盘空间不足')
+  expect(item(lib)).toMatchObject({ state: 'downloading' })
+  await deliver('model')
+  await deliver('encoder')
+  expect(item(lib)).toMatchObject({ state: 'failed', problem: '磁盘空间不足', size: 10 })
+  asked.length = 0
+  lib.download(EDITOR.id)
+  await deliver('vae')
+  expect(asked).toEqual(['vae'])
+  expect(item(lib)).toMatchObject({ state: 'installed' })
+})
+
+it('deletes what it fetched when cancelled, and offers it whole again', async () => {
+  const { lib, deliver } = await open([EDITOR])
+  lib.download(EDITOR.id)
+  await deliver('encoder')
+  lib.cancel(EDITOR.id)
+  await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'available', size: 100 }))
+  expect(await there('encoder')).toBe(false)
+})
+
+it('goes on with a download after a restart, still as one', async () => {
+  const before = await open([EDITOR])
+  before.lib.download(EDITOR.id)
+  await before.deliver('encoder')
+  await before.queue.close()
+  const { lib } = await open([EDITOR], [{ path: join(dir, 'models', 'editor', 'encoder'), copies: [] }])
+  expect(item(lib)).toMatchObject({ state: 'downloading', size: 100, progress: { fraction: 0.3 } })
+  lib.cancel(EDITOR.id)
+  await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'available', size: 100 }))
+  expect(await there('encoder')).toBe(false)
+})
+
+it('leaves a file two models share to the one still wanted when the other is cancelled', async () => {
+  const camera = offer('model:camera', part('camera', 80), EDITOR.files[2]!)
+  const { lib, deliver } = await open([EDITOR, camera])
+  lib.download(EDITOR.id)
+  await deliver('vae')
+  expect(item(lib, camera.id)).toMatchObject({ state: 'available', size: 80 })
+  lib.download(camera.id)
+  await deliver('camera')
+  lib.cancel(EDITOR.id)
+  await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'available', size: 90 }))
+  expect(await there('vae')).toBe(true)
+  expect(item(lib, camera.id)).toMatchObject({ state: 'installed' })
+})
+
+it('says why a download the queue refuses did not start', async () => {
+  const { lib } = await open([offer(EDITOR.id, part('model', 60, { file: '../model' }))])
+  lib.download(EDITOR.id)
+  await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'failed', problem: expect.stringContaining('outside its folder') }))
+})

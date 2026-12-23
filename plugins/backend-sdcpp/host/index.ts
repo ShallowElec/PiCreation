@@ -28,7 +28,7 @@ import { Engines, supervise, type Server } from './engine.ts'
 import { readHeader, type Header } from './header.ts'
 import { GIB, holds, inUse, neededFor, roomOn, tooLittle, WORKING, type Room } from './memory.ts'
 import { choicesFrom, wantsHeader, type Found, type Model } from './models.ts'
-import { Offers, withOffers } from './offers.ts'
+import { withOffers } from './offers.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Extras, type Submission } from './request.ts'
 
 const NO_ENGINE = '未安装引擎：在「引擎与平台」中安装推荐版本'
@@ -119,13 +119,7 @@ class SdcppBackend implements Backend {
       engineChanged: () => this.restart(),
       log: (message, level) => context.log(message, level),
     })
-    const offers = new Offers({
-      downloads: context.downloads,
-      models: context.models,
-      devices: () => context.gpu.devices(),
-      log: (message, level) => context.log(message, level),
-    })
-    this.library = withOffers(this.#engines, offers)
+    this.library = withOffers(this.#engines, context)
   }
 
   /** Works out the models from the library, reading the headers of files not read before or changed since. */

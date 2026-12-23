@@ -16,6 +16,7 @@ import type {
 import { type Classified, classifyFile, familyOrder } from './classify'
 import { GpuArbiter, type Lease } from './gpu/arbiter'
 import { jsonLines } from './plugin-host/process'
+export { modelOffers } from './plugin-host/offers'
 import { processSpecSchema, ProcessSupervisor, runSpecSchema } from './processes'
 
 const OWNER = { id: 'test', env: [] }

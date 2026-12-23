@@ -76,8 +76,10 @@ export type {
   ModelFormat,
   ModelKind,
   ModelLibrary,
+  ModelOffer,
   ModelQuery,
   ModelSource,
+  OfferedFile,
 } from './models'
 export type { DocumentEdge, DocumentNode, DocumentSnapshot, LogLevel, PluginContext, PluginModule } from './plugin'
 export type { JsonEvent, JsonLineClient, ProcessService, ProcessSpec, ProcessState, RunSpec, Supervised } from './process'

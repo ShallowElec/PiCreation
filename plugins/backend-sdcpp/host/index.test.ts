@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { localGpu, localProcesses, type LocalGpu } from '@picreation/kernel/testing'
+import { localGpu, localProcesses, modelOffers, type LocalGpu } from '@picreation/kernel/testing'
 import type {
   Backend,
   BackendCatalog,
@@ -130,12 +130,17 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}, de
   const gpu = localGpu(devices)
   const programs = new Map<Supervised, string>()
   let registered: Backend | null = null
-  activate({
+  const context: PluginContext = {
     dataDir: root,
     log: () => {},
     backends: { register: (b: Backend) => (registered = b) },
     gpu,
-    models: { list: () => library, onChange: () => () => {} },
+    models: {
+      dir: root,
+      list: () => library,
+      onChange: () => () => {},
+      offers: (list: Parameters<PluginContext['models']['offers']>[0]) => modelOffers(context, list),
+    },
     components: { need: async (id: string) => (id === 'ffmpeg' ? join(root, 'ffmpeg') : Promise.reject(new Error(id))) },
     downloads: { list: () => [], onProgress: () => () => {} },
     process: {
@@ -153,7 +158,8 @@ async function setUp(build: string, library: ModelEntry[], fake: object = {}, de
         }
       },
     },
-  } as unknown as PluginContext)
+  } as unknown as PluginContext
+  activate(context)
   const backend = registered! as Backend
   const told = [backend.catalog()]
   backend.onCatalog(() => told.push(backend.catalog()))

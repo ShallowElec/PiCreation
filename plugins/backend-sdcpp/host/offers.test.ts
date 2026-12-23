@@ -1,50 +1,44 @@
 import { join } from 'node:path'
+import { modelOffers } from '@picreation/kernel/testing'
 import { expect, it } from 'vitest'
-import type { DownloadInfo, DownloadRequest, GpuDevice, Library, ModelEntry } from '@picreation/plugin-api'
-import { OFFERS, Offers, withOffers } from './offers.ts'
+import type { DownloadInfo, DownloadRequest, GpuDevice, Library, ModelLibrary, PluginContext } from '@picreation/plugin-api'
+import { withOffers } from './offers.ts'
 
 const DIR = '/data/models'
 
-/**
- * The plugin's library over no engine builds, on a machine with `devices`, with a model library holding `entries` and a
- * queue that keeps what it is asked.
- */
-function library(entries: Partial<ModelEntry>[] = [], devices: GpuDevice[] = []) {
+/** The plugin's library over no engine builds, on a machine with `devices` and a queue that keeps what it is asked. */
+function library(devices: GpuDevice[] = []) {
   const asked: DownloadRequest[] = []
-  const downloads: DownloadInfo[] = []
-  const offers = new Offers({
-    downloads: {
-      enqueue: async (request) => {
-        asked.push(request)
-        downloads.push({
-          id: 'd1',
-          name: request.name,
-          owner: 'sdcpp',
-          file: join(DIR, request.file),
-          state: 'running',
-          priority: 0,
-          bytes: 0,
-        })
-        return 'd1'
-      },
-      finished: async () => undefined,
-      list: () => downloads,
-      onProgress: () => () => {},
-      cancel: () => {},
+  const queue: DownloadInfo[] = []
+  const models = { dir: DIR, list: () => [], onChange: () => () => {} }
+  const downloads = {
+    enqueue: async (request: DownloadRequest) => {
+      asked.push(request)
+      queue.push({
+        ...request,
+        id: 'd1',
+        owner: 'sdcpp',
+        file: join(DIR, request.file),
+        group: request.group!.id,
+        state: 'running',
+        priority: 0,
+        bytes: 0,
+      })
+      return 'd1'
     },
-    models: {
-      dir: DIR,
-      list: () => entries as ModelEntry[],
-      find: () => [],
-      onChange: () => () => {},
-      register: async () => {},
-      classify: () => {},
-    },
-    devices: () => Promise.resolve(devices),
+    list: () => queue,
+    onProgress: () => () => {},
+    cancel: () => {},
+  }
+  const context = {
     log: () => {},
-  })
+    gpu: { devices: () => Promise.resolve(devices) },
+    models: {
+      offers: (list: Parameters<ModelLibrary['offers']>[0]) => modelOffers({ dataDir: '/data', log: () => {}, models, downloads }, list),
+    },
+  } as unknown as PluginContext
   const engines = { state: () => ({ items: [] }), onChange: () => () => {} } as unknown as Library
-  return { lib: withOffers(engines, offers), asked }
+  return { lib: withOffers(engines, context), asked }
 }
 
 const RTX: GpuDevice = {
@@ -64,30 +58,20 @@ it.each([
   ['does not recommend', 'beside an NVIDIA GPU with the 6 GB a starter plan needs', [{ ...RTX, totalBytes: 6070 * 2 ** 20 }], false],
   ['does not recommend', 'beside an NVIDIA GPU with more memory of its own', [RTX], false],
 ])('%s its model to start with on a machine %s', async (_, _machine, devices: GpuDevice[], recommended) => {
-  const { lib } = library([], devices)
+  const { lib } = library(devices)
   await Promise.resolve()
   expect(lib.state().items[0]?.recommended ?? false).toBe(recommended)
 })
 
-it('offers a model to download into the model library, pinned to its revision and checked by its SHA-256', async () => {
+it('downloads Stable Diffusion 1.5 into the model library as the family it is, which its file does not say there', async () => {
   const { lib, asked } = library()
-  await Promise.resolve()
-  const [sd15] = OFFERS
-  expect(lib.state().items).toEqual([expect.objectContaining({ id: sd15!.id, kind: 'model', state: 'available', recommended: true })])
-  lib.download(sd15!.id)
-  await Promise.resolve()
+  lib.download('model:sd15-q8')
   expect(asked).toEqual([
     expect.objectContaining({
-      urls: [`https://huggingface.co/${sd15!.repo}/resolve/${sd15!.revision}/${sd15!.file}`],
+      urls: [expect.stringMatching(/^https:\/\/huggingface\.co\/second-state\/.+\/resolve\/[0-9a-f]{40}\/.+-Q8_0\.gguf$/)],
       into: 'models',
-      sha256: sd15!.sha256,
       model: expect.objectContaining({ kind: 'model', architecture: 'sd1' }),
     }),
   ])
   expect(lib.state().items[0]).toMatchObject({ state: 'downloading' })
-})
-
-it('lists a recommended model as installed once the model library has its bytes, wherever they are', () => {
-  const { lib } = library([{ path: '/elsewhere/sd15.gguf', copies: [], sha256: OFFERS[0]!.sha256 }])
-  expect(lib.state().items[0]).toMatchObject({ state: 'installed' })
 })
