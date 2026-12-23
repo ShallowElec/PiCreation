@@ -12,7 +12,7 @@ import { EditSteps, type ContributedStep, type EditStepsDeps, type StepInput, ty
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
-import type { RunOrigin } from './runs'
+import type { Aside, RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
@@ -689,6 +689,66 @@ describe('EditSteps.run', () => {
     }
     await steps.run(job([step('s')]), hooks).catch(() => undefined)
     expect(asked).toHaveLength(asks)
+  })
+
+  /** What a step's plugin does, by engine calls `cut` and what the kernel gives it, the first call having `begun`. */
+  type Doing = (cut: () => Promise<unknown>, options: InvokeOptions, begun: Promise<void>) => Promise<unknown>
+  /** A step whose plugin does `run`, for an agent that may spend nothing, whose questions get `answer`; and what happened, in order. */
+  function asking(answer: 'accept' | 'decline', run: Doing) {
+    const did: string[] = []
+    const begun = Promise.withResolvers<void>()
+    const { gate } = budgeted(null, answer)
+    const task = async () => {
+      did.push('call')
+      begun.resolve()
+      await new Promise((resolve) => setImmediate(resolve))
+      did.push('made')
+      return { outputs: [] }
+    }
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args, options) => {
+          await run(() => steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {}), options!, begun.promise)
+          return doubles(args)
+        },
+      },
+      { task, checkTask: async () => ({ ok: true, cost: usd(0.5) }) },
+      gate,
+    )
+    const aside: Aside = async (ask) => {
+      did.push('aside')
+      const answered = await ask()
+      did.push('back')
+      return answered
+    }
+    const hooks = {
+      signal: new AbortController().signal,
+      progress: () => {},
+      store: storing(),
+      aside,
+      origin: { actor: 'agent:a' as const },
+    }
+    const done = steps.run(job([step('s')]), { ...hooks, weighed: { cost: [usd(0.5)], unpriced: [] } }).then(
+      () => 'done',
+      (error: Error) => error.message,
+    )
+    return done.then((outcome) => ({ outcome, did }))
+  }
+  const spend = { kind: 'spend' as const, title: '配音', estimate: async () => [usd(1)], spend: async () => [usd(1)] }
+
+  it.each<[string, Doing, string[]]>([
+    ['an engine call past what it was weighed at', (cut) => Promise.all([cut(), cut()]), ['call', 'made']],
+    ['its plugin’s own spend', (cut, { spend: pay }, begun) => Promise.all([cut(), begun.then(() => pay!(spend))]), []],
+    ['its plugin’s question', (cut, { aside }, begun) => Promise.all([cut(), begun.then(() => aside!(async () => 1))]), []],
+  ])('stands aside to ask about %s once no engine works for the run', async (_, run, after) => {
+    expect(await asking('accept', run)).toEqual({ outcome: 'done', did: ['call', 'made', 'aside', 'back', ...after] })
+  })
+
+  it('ends a run whose question got a no, though its plugin would go on without', async () => {
+    const run = async (cut: () => Promise<unknown>) => {
+      for (let i = 0; i < 3; i++) await cut().catch(() => undefined)
+    }
+    expect(await asking('decline', run)).toEqual({ outcome: refused, did: ['call', 'made', 'aside'] })
   })
 
   it.each<[string, (steps: EditSteps, run: string) => Promise<unknown>, object]>([

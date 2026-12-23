@@ -13,6 +13,7 @@ import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
 import { PluginError, PluginHost, type HostEvents } from './pluginHost'
 import { STRUCK_REASON } from './shared/api'
+import type { Aside } from './runs'
 import type { AskAnswer } from './shared/ask'
 import { DEFAULT_NET } from './shared/prefs'
 import { NOTHING, SpendGate, type Spending } from './spend'
@@ -478,6 +479,26 @@ export function activate(context) {
     await expect.poll(() => said, { timeout: 10_000 }).toContain('未生成配音：已取消花费确认')
     expect(said).not.toContain('spent')
     expect(entries).toEqual([])
+  })
+
+  it('asks what a plugin asks while it answers a call the way that call says, as a run in the queue stands aside', async () => {
+    const source = `export function activate(context) {
+  context.commands.register('dub', () => context.ask({ title: '继续？', accept: '继续' }))
+}`
+    const ask = async (): Promise<AskAnswer> => ({ action: 'accept', values: {} })
+    const api = pluginApi({ ask, name: () => 'C' } as Partial<PluginApiServices> as PluginApiServices)
+    const caller = { id: 'test.c', actor: 'plugin:test.c' as const }
+    const on = events({ api: (_, method, args, _call, during) => api.call({ ...caller, ...during }, method, args) })
+    const host = await start(source, on, { commands: ['dub'] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const stood: unknown[] = []
+    const aside: Aside = async (question) => {
+      const answer = await question()
+      stood.push(answer)
+      return answer
+    }
+    expect(await host.invoke('command:dub', 'run', [{}], { aside })).toBe(true)
+    expect(stood).toEqual([{ action: 'accept', values: {} }])
   })
 
   describe('edit steps', () => {

@@ -42,7 +42,7 @@ import { Grants } from './permissions'
 import { Project } from './project'
 import { Session } from './session'
 import { Ask } from './ask'
-import type { AskRequest } from './shared/ask'
+import type { AskAnswer, AskRequest } from './shared/ask'
 import { NOTHING, SpendGate, type Estimate, type Spend, type SpendOptions } from './spend'
 import { OWNER } from './auth'
 import { bindCalls } from './routes'
@@ -1161,6 +1161,27 @@ describe('Session', () => {
     ] as const)('%s', async (_, actor, cap, now, answer, asked, why) => {
       expect(await returned(actor, cap, now, answer)).toEqual({ asked, made: why === undefined ? 1 : 0, why })
     })
+  })
+
+  it('makes the person’s picture behind an agent’s whose price went up while the question about that is open', async () => {
+    let price = 0.25
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      check: async () => ({ ok: true, cost: yuan(price) }),
+      listed: (job) => listed(job, yuan(price)),
+      priceable: async () => void (session.runs.states().length && (price = 0.5)),
+    })
+    const [agents, own] = [create(params({ count: 1, model: 'cloud' })), create(params({ count: 1 }))]
+    const made = (id: string) => readImage(session.bus.document.nodes[id])?.results.length
+    const answer = Promise.withResolvers<AskAnswer>()
+    const spend = new SpendGate({ session: () => session, budget: () => null, ask: () => answer.promise, warn: (m) => expect.fail(m) })
+    await spend.run({ actor: 'agent:a', kind: 'generate', nodes: [agents] }, { cap: yuan(0.3), used: () => [] })
+    await spend.run({ actor: 'user', kind: 'generate', nodes: [own] })
+    await vi.waitFor(() => expect(made(own)).toBe(1))
+    expect(made(agents)).toBe(0)
+    answer.resolve({ action: 'accept', values: {} })
+    await idle()
+    expect(made(agents)).toBe(1)
   })
 
   describe('through the spend gate', () => {

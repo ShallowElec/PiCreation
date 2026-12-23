@@ -21,6 +21,7 @@ import type { Topics } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { processSpecSchema, runSpecSchema, type ProcessSupervisor } from './processes'
 import { unready, type PythonEnvs } from './pythonEnvs'
+import type { Aside } from './runs'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { absolutePath, KernelError } from './shared/rpc'
@@ -41,6 +42,8 @@ export interface PluginCaller {
   turn?: string
   /** Who pays for what the plugin spends while answering that call; the plugin itself when left out. */
   payer?: Payer
+  /** How its questions are asked while answering that call, for one a run in the queue makes. */
+  aside?: Aside
   /**
    * The person (`accountOf`) that call is for: its questions go to them, and what the plugin spends on its own is
    * weighed on their budget. A server's kernel refuses both for a call that names nobody.
@@ -322,13 +325,15 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
           timeoutMs: z.int().positive().optional(),
         }),
       ]),
-      run: async ({ id, account }, [question]) => {
+      run: async ({ id, account, aside }, [question]) => {
         const own = asking.get(id) ?? new Set<AbortController>()
         const abort = new AbortController()
         asking.set(id, own.add(abort))
         try {
           const origin = { kind: 'plugin' as const, label: s.name(id) }
-          const answer = await s.ask({ ...question, origin, scope: 'admin', ...(account === undefined ? {} : { account }) }, abort.signal)
+          const by = account === undefined ? {} : { account }
+          const ask = () => s.ask({ ...question, origin, scope: 'admin', ...by }, abort.signal)
+          const answer = await (aside ? aside(ask) : ask())
           return answer.action === 'accept'
         } finally {
           own.delete(abort)

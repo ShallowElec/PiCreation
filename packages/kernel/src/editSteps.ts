@@ -36,7 +36,7 @@ import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import { maskBox, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
-import { originAccount, type RunOrigin } from './runs'
+import { originAccount, type Aside, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
 import {
   costSchema,
@@ -94,6 +94,8 @@ export interface StepHooks {
    * weighed, as a run of the person's with no budget is not.
    */
   weighed?: Estimate
+  /** How the run asks the person, so that its question holds up no other run; left out where none waits behind it. */
+  aside?: Aside
   progress(progress: RunProgress): void
   /**
    * Keeps what `step` made from the asset `input`, before its files are deleted, and answers what the next step reads.
@@ -253,6 +255,23 @@ interface RunScope {
   /** What is left of what the run was weighed at, shared by its steps: what its engine calls cost past it is weighed again. */
   room: Estimate
   origin: RunOrigin
+  /** Settles once the engine calls and questions so far have ended. */
+  before: Promise<unknown>
+  /** Asks the person (`StepHooks.aside`); a no ends the run. */
+  aside: Aside
+}
+
+/**
+ * Does `work` once `scope`'s engine calls and questions so far have ended, so that no engine works for a run that stands
+ * aside for an answer (`Aside`).
+ */
+function inTurn<T>(scope: RunScope, work: () => Promise<T>): Promise<T> {
+  const done = scope.before.then(() => {
+    scope.signal.throwIfAborted()
+    return work()
+  })
+  scope.before = done.catch(() => undefined)
+  return done
 }
 
 export class EditSteps implements StepRuns {
@@ -340,7 +359,18 @@ export class EditSteps implements StepRuns {
         name: prepared.contribution.name,
         room,
         origin: hooks.origin,
+        before: Promise.resolve(),
+        aside: async (ask) => {
+          try {
+            return await (hooks.aside ? hooks.aside(ask) : ask())
+          } catch (error) {
+            // It has no place in the queue to go on in, whatever the plugin makes of the refusal.
+            ended.abort(error)
+            throw error
+          }
+        },
       }
+      const aside: Aside = (ask) => inTurn(scope, () => scope.aside(ask))
       this.#runs.set(run, scope)
       const ran = { ...step, version: prepared.version, settings: prepared.settings }
       let stored = false
@@ -353,11 +383,18 @@ export class EditSteps implements StepRuns {
           // What the step spends on its plugin's own platform is the run's starter's, as its engine calls are, and so are
           // the questions it asks.
           ...(scope.origin.account === undefined ? {} : { account: scope.origin.account }),
+          aside,
           spend: ({ signal, ...spend }) => {
             scope.producer ??= scope.plugin
-            return this.#d.spend.run({ ...scope.origin, ...spend, signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal })
+            return this.#d.spend.run({
+              ...scope.origin,
+              ...spend,
+              aside,
+              signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal,
+            })
           },
         })
+        scope.signal.throwIfAborted()
         const valid = validMade(made, dir)
         stored = true
         input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid), scope.producer)
@@ -465,6 +502,11 @@ export class EditSteps implements StepRuns {
     return made
   }
 
+  /** Makes engine call `call` of a run by `work`, once its calls and questions before that have ended (`#pay`). */
+  #paid<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
+    return inTurn(scope, () => this.#pay(scope, call, work))
+  }
+
   /**
    * Makes engine call `call` of a run by `work`, through the budget gate as the run's starter's. The call is checked as
    * it is made, not as its plan said, since the plugin is not trusted to keep to the plan; what it costs is taken out of
@@ -474,10 +516,10 @@ export class EditSteps implements StepRuns {
    * person with no budget is held to nothing, and only once who would run it has started, outside the gate, where the
    * wait would hold up every other request. What it cost the run records, as for any of its calls.
    */
-  async #paid<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
+  async #pay<T>(scope: RunScope, call: PlannedCall, work: () => Promise<T>): Promise<T> {
     let done: { value: T } | undefined
     let unknown: Unpriced[] = []
-    const { recipe, input, origin, signal } = scope
+    const { recipe, input, origin, signal, aside } = scope
     const by = origin.account === undefined ? {} : { account: origin.account }
     const asked = REDRAWS.has(call.task)
       ? { recipe: call.model ? { ...recipe, model: call.model } : recipe, ...by }
@@ -488,6 +530,7 @@ export class EditSteps implements StepRuns {
       kind: 'spend',
       title: `${scope.name}调用估算之外的模型`,
       signal,
+      aside,
       estimate: async () => {
         const checked = await this.#price(call, recipe, origin.account, runFiles(scope), input.kind)
         if (!checked.ok) throw new Error(checked.reason ?? CANNOT_RUN)

@@ -161,11 +161,16 @@ it('keeps a zoomed-out card’s title visible while its menu renames it', async 
   expect(page.tagged('input').some((a) => a.class === 'rename')).toBe(true)
 })
 
-it.each<[string, RunState, string]>([
-  ['waits', { node: 'n1', state: 'queued', kind: 'generate' }, '排队中：第 1 位'],
+const waits: RunState = { node: 'n1', state: 'queued', kind: 'generate' }
+const asks: RunState = { node: 'n2', state: 'running', kind: 'generate', progress: 0, phase: '等待确认', asking: true }
+
+it.each<[string, RunState, string, RunState?]>([
+  ['waits', waits, '排队中：第 1 位'],
+  ['waits behind one that asks the person, which holds up none,', waits, '排队中：第 1 位', asks],
+  ['asks the person', { ...asks, node: 'n1' }, '等待确认'],
   ['runs', { node: 'n1', state: 'running', kind: 'generate', progress: 0.9, phase: '采样' }, '采样 90%'],
-])('a card at compact whose run %s shows a dot saying so in its tip, as its words would be a few px tall', async (_, run, says) => {
-  const page = mount(card(storeWith(picture(), [run]), { tier: 'compact' }))
+])('a card at compact whose run %s shows a dot saying so in its tip, as its words would be a few px tall', async (_, run, says, first) => {
+  const page = mount(card(storeWith(picture(), [...(first ? [first] : []), run]), { tier: 'compact' }))
   await page.settle()
   const badge = page.tagged('span').find((a) => a.class?.startsWith('card2d-state'))
   expect({ tip: badge?.['data-tip'], words: page.text().includes(says) }).toEqual({ tip: says, words: false })

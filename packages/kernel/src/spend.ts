@@ -12,7 +12,7 @@ import type { AskVia } from './ask'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
 import type { Ledger } from './ledger'
-import type { RunOrigin } from './runs'
+import type { Aside, RunOrigin } from './runs'
 import type { RunKind, RunState, TaskPlace } from './shared/api'
 import type { AskAnswer, AskOrigin, AskRequest } from './shared/ask'
 import { onColab } from './shared/calls/colab'
@@ -104,6 +104,8 @@ export interface OutsideSpend extends Spender {
    * come: what it would be estimated at now holds this already.
    */
   more?: { node: string; weighed: Cost[] }
+  /** For one made by a run under way: how the person is asked about it, so that the question holds up no other run. */
+  aside?: Aside
   /**
    * Does it, once approved, and answers what it cost, which the ledger records: undefined when that is not known, for
    * the estimate, and none when something else records it, as a run records its own engine calls.
@@ -129,9 +131,7 @@ export interface Allowance {
  * What nobody can weigh is not free: a run that waited may cost more than was known when it was asked for, as when its
  * platform was starting again.
  */
-export type WeighMore = (node: string, weighed: Estimate, past: Estimate, signal: AbortSignal) => Promise<unknown>
-
-type Verdict = { ok: true; grant?: string } | { ok: false; reason: string }
+export type WeighMore = (node: string, weighed: Estimate, past: Estimate, signal: AbortSignal, aside: Aside) => Promise<unknown>
 
 /** What the gate reads of the open project, and how it starts runs there; the session is one. */
 export interface Spending {
@@ -348,7 +348,7 @@ export class SpendGate {
       ...(account === undefined ? {} : { account }),
       ...(accountName === undefined ? {} : { accountName }),
     }
-    const more: WeighMore = (node, weighed, past, signal) =>
+    const more: WeighMore = (node, weighed, past, signal, aside) =>
       this.run(
         {
           ...origin,
@@ -357,6 +357,7 @@ export class SpendGate {
           targets: [node],
           signal,
           more: { node, weighed: weighed.cost },
+          aside,
           estimate: async () => past.cost,
           unpriced: () => past.unpriced,
           // The run itself records what it costs.
@@ -366,7 +367,7 @@ export class SpendGate {
       )
     if (request.kind !== 'spend') await this.#priceable(session, request)
     let outside: Promise<void> | undefined
-    const verdict = await this.#approve(session, request, allowance, (adds, { each, jobs }) => {
+    const granted = await this.#approve(session, request, allowance, (adds, { each, jobs }) => {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
@@ -374,9 +375,8 @@ export class SpendGate {
       else if (request.kind === 'steps') for (const [node, cost] of each) session.runSteps(node, origin, cost, request.until, request.free)
       else session.generate([...each.keys()], origin, each, jobs, isPerson(actor) ? undefined : more)
     })
-    if (!verdict.ok) throw new KernelError('refused', verdict.reason)
     await outside
-    return verdict.grant === undefined ? {} : { grant: verdict.grant }
+    return granted
   }
 
   /**
@@ -444,17 +444,18 @@ export class SpendGate {
    * Weighs `request` and calls `start` the moment it may run. Requests are weighed one after another, each once the one
    * before has started or holds its cost while the person is asked: weighed side by side, two runs could each fit in
    * room left for one. The question is asked outside that order, so a person slow to answer holds up no other run.
+   * Refuses with the reason; answers the grant for its planned pictures.
    */
   async #approve(
     session: Spending,
     request: SpendRequest | OutsideSpend,
     allowance: Allowance | undefined,
     start: (adds: Cost[], priced: Priced) => void,
-  ): Promise<Verdict> {
-    const approved = (adds: Cost[], priced: Priced): Verdict => {
+  ): Promise<{ grant?: string }> {
+    const approved = (adds: Cost[], priced: Priced) => {
       start(adds, priced)
       const { more } = priced
-      return more.cost.length || more.unpriced.length ? { ok: true, grant: this.#grant(request.actor, whose(request), more) } : { ok: true }
+      return more.cost.length || more.unpriced.length ? { grant: this.#grant(request.actor, whose(request), more) } : {}
     }
     const weighed = await this.#inTurn(async () => {
       const w = await this.#weigh(session, request, allowance)
@@ -462,12 +463,14 @@ export class SpendGate {
       this.#asking.add(w.hold)
       return w
     })
-    if ('ok' in weighed) return weighed
+    if (!('hold' in weighed)) return weighed
+    const ask = async () => {
+      const { action } = await this.#options.ask(weighed.ask, request.signal, request.via)
+      if (action !== 'accept') throw new KernelError('refused', `未${verbOf(request)}：${REFUSED[action]}`)
+    }
     try {
-      const answer = await this.#options.ask(weighed.ask, request.signal, request.via)
-      return answer.action === 'accept'
-        ? approved(weighed.hold.cost, weighed)
-        : { ok: false, reason: `未${verbOf(request)}：${REFUSED[answer.action]}` }
+      await (request.kind === 'spend' && request.aside ? request.aside(ask) : ask())
+      return approved(weighed.hold.cost, weighed)
     } finally {
       this.#asking.delete(weighed.hold)
     }

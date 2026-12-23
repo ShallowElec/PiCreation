@@ -117,6 +117,7 @@ import {
   useQueuePlace,
   useRefusedPick,
   waiting,
+  waitText,
 } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
@@ -267,7 +268,7 @@ function RunBadge({
   if (waiting(run))
     return (
       <span className="card2d-state">
-        排队中
+        {waitText(run)}
         {queue && (
           <span className="card2d-eta" data-tip={`排队位置：${queue.position}`}>
             第 {queue.position} 位
@@ -323,7 +324,7 @@ function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
           ? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`
-          : `排队中${queue ? `：第 ${queue.position} 位` : ''}`
+          : `${waitText(run)}${queue ? `：第 ${queue.position} 位` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }
 

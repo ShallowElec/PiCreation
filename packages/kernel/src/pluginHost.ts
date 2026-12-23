@@ -6,6 +6,7 @@ import { nothing } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { pluginEnvironment } from './processes'
+import type { Aside } from './runs'
 import { FAILED_REASON, STRUCK_REASON } from './shared/api'
 import { KernelError } from './shared/rpc'
 
@@ -67,7 +68,7 @@ export interface HostEvents {
     method: string,
     args: unknown[],
     call?: number,
-    during?: Pick<PluginCaller, 'payer' | 'account' | 'signal'>,
+    during?: Pick<PluginCaller, 'payer' | 'aside' | 'account' | 'signal'>,
   ): Promise<unknown>
   /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
   emit(plugin: string, topic: unknown, payload: unknown): void
@@ -115,6 +116,8 @@ export interface InvokeOptions {
    * whose every priced spend is asked about.
    */
   spend?: Payer
+  /** How the plugin asks the person while it answers the call, for one a run in the queue makes. */
+  aside?: Aside
   /**
    * The person (`accountOf`) the call is for, whom what the plugin asks while it answers goes to; a server's kernel asks
    * nobody for a call that names none.
@@ -137,6 +140,7 @@ interface Pending {
   reject(error: Error): void
   progress?: InvokeOptions['progress']
   spend?: Payer
+  aside?: Aside
   account?: string
   /** Aborts once the call is answered, cancelled or out of time. */
   over: AbortSignal
@@ -254,7 +258,7 @@ export class PluginHost {
     target: string,
     method: string,
     args: unknown[],
-    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, account }: InvokeOptions = {},
+    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, aside, account }: InvokeOptions = {},
   ): Promise<unknown> {
     const call = nextCall++
     return new Promise((resolve, reject) => {
@@ -301,6 +305,7 @@ export class PluginHost {
         reject: done(reject),
         ...(progress ? { progress } : {}),
         ...(spend ? { spend } : {}),
+        ...(aside ? { aside } : {}),
         ...(account === undefined ? {} : { account }),
         over: over.signal,
       })
@@ -422,6 +427,7 @@ export class PluginHost {
     const during = pending && {
       signal: pending.over,
       ...(pending.spend ? { payer: pending.spend } : {}),
+      ...(pending.aside ? { aside: pending.aside } : {}),
       ...(pending.account === undefined ? {} : { account: pending.account }),
     }
     this.#events.api(this.#plugin.id, method, args, pending ? call : undefined, during).then(

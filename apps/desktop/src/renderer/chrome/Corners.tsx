@@ -28,7 +28,7 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
-import { madeCount, phaseOf, useQueuePlace, waiting } from '../canvas/RecipeBar'
+import { madeCount, phaseOf, useQueuePlace, waiting, waitText } from '../canvas/RecipeBar'
 import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
@@ -693,7 +693,7 @@ function QueueRow({
         ? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`
         : isPaused(r)
           ? '已暂停'
-          : '排队中'
+          : waitText(r)
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const retry = r.state === 'failed' && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.

@@ -86,7 +86,7 @@ import { beyond, NOTHING, together, unpaid, type Estimate, type Making, type Spe
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
-import { LOCAL_LANE, originAccount, RunFailure, RunQueue, type Lane, type Run, type RunOrigin } from './runs'
+import { LOCAL_LANE, originAccount, RunFailure, RunQueue, type Aside, type Lane, type Run, type RunOrigin } from './runs'
 import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
@@ -1016,7 +1016,7 @@ export class Session {
   #generate(start: KeptRun, weighed = NOTHING, fresh = false, more?: WeighMore): Run {
     let kept = start
     const { making, steps }: NonNullable<Estimate['generation']> = weighed.generation ?? { making: NOTHING, steps: NOTHING }
-    const run: Run = async (signal, progress, preview) => {
+    const run: Run = async (signal, progress, preview, aside) => {
       // A run ahead of it in the queue may have made a new picture it uses, so each input takes what its source shows
       // now. Its recipe and its lines stay as queued: the budget gate weighed them and the queue checked their roles, and
       // a line or an edit changed while it waited leaves its result out of date (runs.ts).
@@ -1051,7 +1051,7 @@ export class Session {
         // a server's does with every picture it ends, and a check can fail; neither is a reason to ask again.
         if (!equal(this.#backends.listed(job), making.at)) {
           const { past } = beyond(making, await this.#makingCost(job))
-          if (past.cost.length || past.unpriced.length) await more(job.node, weighed, past, signal)
+          if (past.cost.length || past.unpriced.length) await more(job.node, weighed, past, signal, aside)
         }
       }
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
@@ -1089,7 +1089,7 @@ export class Session {
       const left = { ...steps, cost: sumCosts([...steps.cost, ...unpaid(making.cost, paid)]) }
       // The picture it made was the run's first pass, which its progress through the steps counts.
       const counted: typeof progress = (p) => progress(p.step ? { ...p, step: { ...p.step, base: true } } : p)
-      await this.#runChain(kept.job.node, kept.origin, chain, left, false, signal, counted)
+      await this.#runChain(kept.job.node, kept.origin, chain, left, false, signal, counted, aside)
     }
     return run
   }
@@ -1205,7 +1205,7 @@ export class Session {
     const { at: weighed = NOTHING, until, free = false } = this.#weighed.get(node) ?? {}
     const chain = this.#staleChain(node, until)
     if (typeof chain === 'string') return chain
-    return (signal, progress) => this.#runChain(node, origin, chain, weighed, free, signal, progress)
+    return (signal, progress, _preview, aside) => this.#runChain(node, origin, chain, weighed, free, signal, progress, aside)
   }
 
   /**
@@ -1232,6 +1232,7 @@ export class Session {
     free: boolean,
     signal: AbortSignal,
     progress: Parameters<Run>[1],
+    aside: Aside,
   ): Promise<void> {
     // An output records the step as the picture keeps it, so a step whose settings its plugin migrated to run stays current.
     const saved = new Map(steps.map((s) => [s.id, s]))
@@ -1262,6 +1263,7 @@ export class Session {
           // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
           origin: origin ?? { actor: 'user' },
           weighed,
+          aside,
           store: async (step, made, from, spent, producer) => {
             // A step the engine made spent its cost, even one whose output comes too late to be kept.
             charge(step, spent)

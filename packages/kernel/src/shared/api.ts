@@ -237,7 +237,8 @@ export type RunState =
    * its first pass. `overdue` says it has taken longer than its model usually does, so it tells no time left. `preview` counts the previews so far; the newest is at
    * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
    * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
-   * `lane` is as for a queued run.
+   * `lane` is as for a queued run. `asking` says it waits for the person to answer a question, such as what it costs, and
+   * holds up no run meanwhile.
    */
   | {
       node: string
@@ -253,6 +254,7 @@ export type RunState =
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
       lane?: RunLane
+      asking?: true
     }
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what

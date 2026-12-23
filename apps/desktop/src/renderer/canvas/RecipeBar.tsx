@@ -817,12 +817,15 @@ export interface StatusLine {
 }
 
 /**
- * Whether `run` waits rather than makes: in the app's queue, or handed to a platform that queues it, which says so in
- * the phase the plugin API documents (`Progress.phase`). A waiting run shows no share done and no time left, since
+ * Whether `run` waits rather than makes: in the app's queue, for the person's answer (`RunState.asking`), or handed to a
+ * platform that queues it, which says so in the phase the plugin API documents (`Progress.phase`). A waiting run shows no share done and no time left, since
  * the share is the app's estimate from the model's usual time, which has not started.
  */
 export const waiting = (run: RunState | undefined): boolean =>
-  run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
+  run?.state === 'queued' || (run?.state === 'running' && (!!run.asking || run.phase === '排队中'))
+
+/** What a run that waits (`waiting`) says: that it is queued, or as the kernel puts it, that it wants an answer. */
+export const waitText = (run: RunState | undefined): string => (run?.state === 'running' && run.phase) || '排队中'
 
 /** What a run held after a restart (`RunState.paused`) says: why it waits, and that it goes on only once let go. */
 export const PAUSED = '已暂停：上次关闭时还在排队，继续后才会生成'
@@ -859,7 +862,7 @@ export function statusOf(
   failed?: string,
   step?: RunStep,
 ): StatusLine | null {
-  if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
+  if (run?.state === 'running' && waiting(run)) return { text: waitText(run), bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const left = (step ?? run).etaSeconds
     const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : overdue(run, left) ? { late: true as const } : {}
@@ -893,8 +896,8 @@ function queuePlaces(runs: ReadonlyMap<string, RunState>, took: (run: RunState) 
   /** Per lane, how many runs came so far, and when each of its slots frees up, while that is known. */
   const lanes = new Map<string | undefined, { position: number; ends: number[] | undefined }>()
   for (const r of runs.values()) {
-    // A held run waits for the person, not for its turn, and no run waits for it (`RunState.paused`).
-    if (r.state !== 'running' && (r.state !== 'queued' || r.paused)) continue
+    // One that waits for the person, not for its turn, has no place, and no run waits for it.
+    if (r.state === 'failed' || (r.state === 'queued' ? r.paused : r.asking)) continue
     const lane = lanes.get(r.lane?.id) ?? { position: 0, ends: [] }
     lanes.set(r.lane?.id, lane)
     const position = ++lane.position
