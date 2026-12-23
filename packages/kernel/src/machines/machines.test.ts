@@ -1073,13 +1073,16 @@ it('charges what a session ended owing once the next kernel connects the machine
     first.full = true
     await first.machines.disconnect(machine.id)
     await first.machines.settings(machine.id, { rate: { amount: 12, currency: 'CNY' } })
-    await first.close()
-    const again = await client(first.folder)
+    // The kernel crashes: the next starts on what the file held then, not after `close`.
+    const crashed = await mkdtemp(join(dir, 'client-'))
+    await writeFile(join(crashed, 'machines.json'), await readFile(join(first.folder, 'machines.json')))
+    vaults.set(crashed, vaults.get(first.folder) ?? {})
+    const again = await client(crashed)
     await reaches(again, machine.id, 'connected')
     await vi.waitFor(() => expect(again.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(6, 1)]), WAIT)
     // Not once more by the kernel after it.
     await again.close()
-    const { machines } = JSON.parse(await readFile(join(first.folder, 'machines.json'), 'utf8')) as { machines: MachineRecord[] }
+    const { machines } = JSON.parse(await readFile(join(crashed, 'machines.json'), 'utf8')) as { machines: MachineRecord[] }
     expect(machines[0]?.owed).toBeUndefined()
   } finally {
     vi.useRealTimers()

@@ -15,13 +15,14 @@ export function keep(dir: string, child: ChildProcess, log: Log): void {
   const { pid } = child
   if (process.platform === 'win32' || pid === undefined) return
   const file = join(dir, String(pid))
-  const kept = (async () => {
-    const mark = await system.mark(pid)
-    await mkdir(dir, { recursive: true })
-    await writeFile(file, mark)
-  })()
   const failed = (error: unknown) => log(`could not keep which ssh processes run: ${String(error)}`)
-  kept.catch(failed)
+  const kept = system
+    .mark(pid)
+    .then(async (mark) => {
+      await mkdir(dir, { recursive: true })
+      await writeFile(file, mark)
+    })
+    .catch(failed)
   child.once('exit', () => {
     kept.then(() => rm(file, { force: true })).catch(failed)
   })
