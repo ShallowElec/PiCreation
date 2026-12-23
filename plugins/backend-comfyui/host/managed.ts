@@ -627,14 +627,16 @@ export class Managed implements Library {
    * that it ended; undefined for one that still runs or was stopped on request.
    */
   async ended(): Promise<string | undefined> {
-    const program = this.#server?.program
+    const server = this.#server
+    const program = server?.program
     if (program?.state() === 'ready')
       await new Promise<void>((resolve) => {
         const done = () => (clearTimeout(timer), off(), resolve())
         const timer = setTimeout(done, ENDED_MS)
         const off = program.onExit(done)
       })
-    return this.#down?.message
+    // Another release that went down before says nothing of this one.
+    return this.#down?.tag === server?.tag ? this.#down?.message : undefined
   }
 
   #wentDown(tag: string, message: string): void {

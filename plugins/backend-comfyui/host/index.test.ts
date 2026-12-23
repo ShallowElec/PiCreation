@@ -750,7 +750,10 @@ describe('the ComfyUI backend', () => {
 
   it('takes a cancelled run off the queue and interrupts it, and no one else’s', async () => {
     const cancel = new AbortController()
-    fake.play = ({ prompt, client }) => fake.send(client, { type: 'execution_start', data: { prompt_id: prompt } })
+    fake.play = ({ prompt, client }) => {
+      fake.queue.queue_running = [[1, prompt]]
+      fake.send(client, { type: 'execution_start', data: { prompt_id: prompt } })
+    }
     const backend = await backendOn(fake.url)
     const { context } = job(cancel.signal)
     const running = { ...context, progress: (p: Progress) => p.phase === '生成中' && cancel.abort(new Error('cancelled')) }

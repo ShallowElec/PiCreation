@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Progress } from '@picreation/plugin-api'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Comfy, type Follow } from './client.ts'
@@ -29,6 +30,10 @@ class Socket {
     for (const listener of this.#listeners.get(type) ?? []) listener(Object.assign(new Event(type), { data }))
   }
 }
+
+/** A `fetch` that nothing answers, until it is given up. */
+const unanswered = (_: string, { signal }: RequestInit = {}) =>
+  new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason as Error)))
 
 describe('the ComfyUI client', () => {
   it('keeps what a server that fails said beside its own sentence', async () => {
@@ -71,6 +76,53 @@ describe('the ComfyUI client', () => {
     const run = new Comfy('http://comfy.test', () => {}).run({}, { signal: new AbortController().signal, progress: () => {} }, () => {})
     Socket.latest!.send('close')
     await expect(run).rejects.toThrow('无法连接到 http://comfy.test 上的 ComfyUI')
+    vi.unstubAllGlobals()
+  })
+
+  it('says that it cannot reach a server that does not answer in time', async () => {
+    vi.stubGlobal('fetch', unanswered)
+    await expect(new Comfy('http://comfy.test', () => {}).json('/queue', undefined, AbortSignal.timeout(1))).rejects.toThrow(
+      '无法连接到 http://comfy.test 上的 ComfyUI',
+    )
+    vi.unstubAllGlobals()
+  })
+
+  const FILE = fileURLToPath(import.meta.url)
+  const queued = { prompt: 'p-1', client: 'c-1' }
+  it.each<[string, (comfy: Comfy, follow: Follow) => Promise<unknown>]>([
+    ['/upload/image', (comfy, { signal }) => comfy.upload(FILE, signal)],
+    ['/prompt', (comfy, follow) => comfy.run({}, follow, () => {})],
+    ['/history/p-1', (comfy, follow) => comfy.resume(queued, follow)],
+    ['/queue', (comfy, follow) => comfy.resume(queued, follow)],
+    ['/view', (comfy, follow) => comfy.download({ filename: 'a.png', subfolder: '', type: 'output' }, join(tmpdir(), 'a.png'), follow)],
+  ])('ends at once when it is cancelled while %s is unanswered', async (silent, work) => {
+    vi.stubGlobal('WebSocket', Socket)
+    Socket.latest = undefined
+    const asked: string[] = []
+    vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
+      const { pathname } = new URL(url)
+      asked.push(pathname)
+      return pathname === silent && !cancelled.signal.aborted ? unanswered(url, init) : Promise.resolve(Response.json({}))
+    })
+    const cancelled = new AbortController()
+    const reason = new Error('cancelled')
+    const ended = work(new Comfy('http://comfy.test', () => {}), { signal: cancelled.signal, progress: () => {} })
+    Socket.latest?.send('open')
+    await vi.waitFor(() => expect(asked).toContain(silent))
+    cancelled.abort(reason)
+    await expect(ended).rejects.toBe(reason)
+    vi.unstubAllGlobals()
+  })
+
+  it('calls a workflow it picks up again off when it is cancelled before its websocket opens', async () => {
+    vi.stubGlobal('WebSocket', Socket)
+    const running = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ queue_running: [[0, 'p-1']], queue_pending: [] }))
+    vi.stubGlobal('fetch', running)
+    const cancelled = new AbortController()
+    const ended = new Comfy('http://comfy.test', () => {}).resume(queued, { signal: cancelled.signal, progress: () => {} })
+    cancelled.abort(new Error('cancelled'))
+    await expect(ended).rejects.toThrow('cancelled')
+    await vi.waitFor(() => expect(running.mock.calls.at(-1)?.[0]).toBe('http://comfy.test/interrupt'))
     vi.unstubAllGlobals()
   })
 
@@ -210,7 +262,8 @@ describe('the ComfyUI client', () => {
     it('ends at once when it is cancelled, and calls the workflow off', async () => {
       const cancel = new AbortController()
       const reason = new Error('cancelled')
-      const { posted, ended } = await lost(cancel.signal)
+      const { posted, network, ended } = await lost(cancel.signal)
+      network.get = running
       cancel.abort(reason)
       await vi.advanceTimersByTimeAsync(0)
       expect(ended()).toBe(reason)
@@ -218,6 +271,16 @@ describe('the ComfyUI client', () => {
         ['/queue', { delete: ['p-1'] }],
         ['/interrupt', { prompt_id: 'p-1' }],
       ])
+    })
+
+    // An older ComfyUI stops whatever runs, whichever id it is given.
+    it('interrupts nothing when another workflow runs by the time it is called off', async () => {
+      const cancel = new AbortController()
+      const { posted, network } = await lost(cancel.signal)
+      network.get = () => Response.json({ queue_running: [[0, 'p-2']], queue_pending: [] })
+      cancel.abort(new Error('cancelled'))
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(posted).toEqual([['/queue', { delete: ['p-1'] }]])
     })
 
     it('calls the workflow off once the network is back, when it is cancelled before', async () => {
@@ -228,6 +291,7 @@ describe('the ComfyUI client', () => {
       await vi.advanceTimersByTimeAsync(10_000)
       expect(posted).toEqual([])
       network.post = () => {}
+      network.get = running
       await vi.advanceTimersByTimeAsync(2_000)
       expect(posted.map(([path]) => path)).toEqual(['/queue', '/interrupt'])
     })

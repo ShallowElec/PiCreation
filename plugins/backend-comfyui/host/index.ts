@@ -1174,12 +1174,13 @@ export class ComfyBackend implements Backend {
       images = kept && !gone ? await comfy.resume(kept, follow) : null
       if (!images) {
         comfy = this.#comfy(address.url)
+        const upload = (file: string) => comfy.upload(file, job.signal)
         const graph = await this.#graph(r, seed, async ({ init, mask, firstFrame, lastFrame, references }) => ({
-          ...(init ? { image: await comfy.upload(init.path) } : {}),
-          ...(mask ? { mask: await comfy.upload(mask) } : {}),
-          ...(firstFrame ? { first: await comfy.upload(firstFrame) } : {}),
-          ...(lastFrame ? { last: await comfy.upload(lastFrame) } : {}),
-          ...(references?.length ? { references: await Promise.all(references.map((file) => comfy.upload(file))) } : {}),
+          ...(init ? { image: await upload(init.path) } : {}),
+          ...(mask ? { mask: await upload(mask) } : {}),
+          ...(firstFrame ? { first: await upload(firstFrame) } : {}),
+          ...(lastFrame ? { last: await upload(lastFrame) } : {}),
+          ...(references?.length ? { references: await Promise.all(references.map(upload)) } : {}),
         }))
         images = await comfy.run(graph, follow, (queued) =>
           job.submitted({ ...queued, server: address.url, managed: address.managed, seed }),
