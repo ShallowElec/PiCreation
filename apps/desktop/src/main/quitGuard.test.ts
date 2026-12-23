@@ -197,9 +197,9 @@ it.each<[QuitAnswer, boolean, string[]]>([
 })
 
 it('stays open, saying why, when a machine could not be told to shut down', async () => {
-  const { quits, failed } = await quit([BILLING], 'shutdown', new Error('连接中断'))
+  const { quits, failed } = await quit([BILLING], 'shutdown', new Error('fetch failed', { cause: new Error('ECONNREFUSED') }))
   expect(quits).toBe(false)
-  expect(failed).toEqual(['远程机器关机失败：连接中断'])
+  expect(failed).toEqual(['远程机器关机失败：对方拒绝连接，服务可能没有运行\n\nfetch failed: ECONNREFUSED'])
 })
 
 it.each<[QuitAnswer, boolean, string[]]>([
@@ -292,7 +292,7 @@ it.each<[string, ServerLoad | Error, string]>([
     { online: ['小林', '阿青'], running: 1, queued: 2 },
     '「A6000 租用」上 小林、阿青 在线，1 个任务在运行，2 个任务在排队',
   ],
-  ['that it cannot tell who', new Error('连接中断'), '「A6000 租用」：无法读取使用情况（连接中断）'],
+  ['that it cannot tell who', new Error('连接中断'), '无法读取「A6000 租用」的使用情况：连接中断'],
 ])('names %s on a server before shutting it down, and leaves it on when the person cancels', async (_, load, said) => {
   const { quits, confirms, shut } = await quit([SERVER], 'shutdown', undefined, { load })
 

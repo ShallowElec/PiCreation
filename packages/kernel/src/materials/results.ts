@@ -14,6 +14,7 @@ import { projectKey } from '../projects'
 import type { ProjectSummary } from '../shared/api'
 import { kindOf, ran, readImage, type Recipe, type Result } from '../shared/image'
 import type { ProjectCard } from '../shared/materials'
+import { messageOf } from '../shared/reason'
 import { dropUnused, enterFile, type FileBytes } from './entries'
 import type { MaterialsIndex } from './indexFile'
 import { folded, keptOf } from './text'
@@ -56,7 +57,6 @@ interface ProjectResultsOptions {
   warn(message: string): void
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isGone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
 /** What the runs of a project made, as its cards tell of it, of that whose files are there. */

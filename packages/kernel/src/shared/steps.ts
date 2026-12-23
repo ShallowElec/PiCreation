@@ -184,6 +184,8 @@ export interface StepCheck {
   id: string
   /** Why it cannot run, in words for the user. */
   blocker?: string
+  /** What the system or the plugin said of a `fault`, for 「详情」. */
+  detail?: string
   /**
    * What kind of blocker it is, when it is not something the step still lacks, which setting it mends: `refused`, its
    * model or the app cannot do what the step asks as it is set, such as a picture too large for the engine's memory or
@@ -323,10 +325,10 @@ export function failedAt(links: Link[], failed: FailedStep | undefined): Link | 
  * The step picture's failed run `run` stopped at, and why (`failedAt`). Undefined while the picture's last run did not
  * fail on its steps, as when a generation failed.
  */
-export function failedStep(links: Link[], run: RunState | undefined): { step: string; message: string } | undefined {
+export function failedStep(links: Link[], run: RunState | undefined): { step: string; message: string; detail?: string } | undefined {
   if (run?.state !== 'failed' || run.kind !== 'steps') return undefined
   const link = failedAt(links, run.step)
-  return link && { step: link.step.id, message: run.message }
+  return link && { step: link.step.id, message: run.message, ...(run.detail === undefined ? {} : { detail: run.detail }) }
 }
 
 /** Which of a picture's steps a run is asked for, and how it runs them. */

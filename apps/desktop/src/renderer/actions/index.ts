@@ -18,8 +18,6 @@ export {
   move,
   paste,
   putStep,
-  reason,
-  reasonInWords,
   redo,
   removable,
   remove,
@@ -41,8 +39,8 @@ export {
   tidy,
   undo,
   undoTurn,
-  type Refusal,
 } from './commands'
+export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
   afterChange,

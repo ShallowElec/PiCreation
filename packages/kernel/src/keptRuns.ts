@@ -148,7 +148,7 @@ const failedSchema = z.object({
   kind: z.enum(['generate', 'steps']),
   message: z.string(),
   code: failureCode.optional(),
-  said: z.string().optional(),
+  detail: z.string().optional(),
   step: failedStepSchema.optional(),
   until: z.string().optional(),
   retry: offerSchema.optional(),

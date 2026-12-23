@@ -89,7 +89,7 @@ export function readManifest(json: unknown): ManifestResult {
   if (!parsed.success) return { ok: false, reason: explainIssues(parsed.error) }
   const range = parsed.data.engines['@picreation/plugin-api']
   if (!satisfiesCaret(range, API_VERSION)) {
-    return { ok: false, reason: `needs plugin-api ${range}, this app has ${API_VERSION}` }
+    return { ok: false, reason: `需要插件接口 ${range}，当前应用是 ${API_VERSION}` }
   }
   return { ok: true, manifest: parsed.data }
 }

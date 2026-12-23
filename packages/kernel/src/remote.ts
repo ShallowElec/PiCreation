@@ -11,6 +11,7 @@ import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 import { remoteSettingsSchema, type RemoteSettings, type RemoteState, type TlsFiles } from './shared/admin'
+import { because } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
 export interface Listener {
@@ -188,11 +189,9 @@ export class Remote {
           // The old address is served again, so what is served stays what the file says.
           if (open) await this.#open(previous)
           if (error instanceof KernelError) throw error
-          // Node's own words name the system call, which tells the owner nothing they can act on.
           if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE')
             throw new KernelError('refused', `端口 ${next.port} 已被占用：先关闭占用它的程序，再试一次`)
-          const why = error instanceof Error ? error.message : String(error)
-          throw new KernelError('refused', `无法在 ${next.host}:${next.port} 上提供访问：${why}`)
+          throw because(`无法在 ${next.host}:${next.port} 上提供访问`, error, 'refused')
         }
       }
       this.#settings = next

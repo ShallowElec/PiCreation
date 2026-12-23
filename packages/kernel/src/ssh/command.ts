@@ -44,14 +44,30 @@ export interface Connection {
  */
 export type SshFailure = 'temporary' | 'auth' | 'hostKey' | 'other'
 
+/** What ssh, or a program on the machine, prints for an error of the system, by the code that has words (`inWords`). */
+const CODES: [string, RegExp][] = [
+  ['ECONNREFUSED', /Connection refused/i],
+  ['ETIMEDOUT', /timed out|not responding/i],
+  // ssh's own words, curl's, wget's and the C library's.
+  ['ENOTFOUND', /Could not resolve host|unable to resolve host|name resolution/i],
+  ['EHOSTUNREACH', /No route to host|Network is unreachable/i],
+  ['ECONNRESET', /Connection reset|Connection closed|closed by remote host|Broken pipe/i],
+  ['ENOSPC', /No space left on device|Disk quota exceeded/i],
+  ['EROFS', /Read-only file system/i],
+  // Of a file, not of a login, which lists in brackets what it takes.
+  ['EACCES', /Permission denied(?! \()/i],
+]
+
 export class SshError extends Error {
   readonly kind: SshFailure
   readonly stderr: string
+  readonly code: string | undefined
   constructor(kind: SshFailure, code: number, stderr: string) {
     super(stderr.trim().split('\n').at(-1) || `exited with ${code}`)
     this.name = 'SshError'
     this.kind = kind
     this.stderr = stderr
+    this.code = CODES.find(([, pattern]) => pattern.test(kind === 'other' ? this.message : stderr))?.[0]
   }
 }
 

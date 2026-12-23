@@ -41,6 +41,7 @@ import { frameAroundCards } from '@picreation/kernel/shared/tidy'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
@@ -52,7 +53,7 @@ import { besides, draftRect, nodeRect } from '../canvas/geometry'
 import { lastStepChecks, offerOf, placesOf } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { createdId, failed, send, setRecipe, setRecipes, tell, type Refusal } from './commands'
+import { createdId, failed, send, setRecipe, setRecipes, tell } from './commands'
 
 export { NODE_SIZE }
 
@@ -246,7 +247,7 @@ async function addPicture(
   lines: PastedLine[],
   use = false,
   ask?: string,
-  refused?: (why: Refusal) => void,
+  refused?: (why: Worded) => void,
 ): Promise<string | null> {
   const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, undefined, refused)
   if (!lines.length && params.shotId === undefined) return createdId(await add('node.create', { type: IMAGE, position, params }))
@@ -266,7 +267,7 @@ async function addPicture(
 export async function createPicture(
   store: Store,
   draft: Draft,
-  { whole = false, refused }: { whole?: boolean; refused?: (why: Refusal) => void } = {},
+  { whole = false, refused }: { whole?: boolean; refused?: (why: Worded) => void } = {},
 ): Promise<string | null> {
   const { recipe, inputs, feeds } = draft
   const { doc, backend } = store.state
@@ -301,13 +302,13 @@ export async function createPicture(
     return null
   }
   const lacks = [goneInputs(doc, draft), ...inputs.map(({ from, role }) => (doc.nodes[from] ? draw(from, NEW, role) : undefined))]
-  for (const said of lacks) {
-    if (!said) continue
+  for (const message of lacks) {
+    if (!message) continue
     if (whole) {
-      ;(refused ?? tell)({ said })
+      ;(refused ?? tell)({ message })
       return null
     }
-    toast(said)
+    toast(message)
   }
   // The line to a card deleted by now goes with that card, as every line of it does.
   const blocker = feeds && doc.nodes[feeds.node] && draw(NEW, feeds.node, feeds.role)

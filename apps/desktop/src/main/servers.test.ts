@@ -4,6 +4,7 @@ import { basename, join } from 'node:path'
 import type { WebContents } from 'electron'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
+import { worded } from '@picreation/kernel/shared/reason'
 import { GESTURE_MS, takeGesture, watchGestures } from './pasteGate'
 import { Servers, type DownloadMarks, type Tunnels } from './servers'
 
@@ -606,6 +607,19 @@ it.each([
   })
   expect(Object.keys(sent).some((name) => name.toLowerCase() === 'x-picreation-shell')).toBe(kept)
   expect(sent.Authorization).toBe(`Bearer ${TOKEN}`)
+})
+
+it('says in words why a server cannot be reached, as it is added and in its row, with what the system said beside them', async () => {
+  const { servers, id } = await sshServer()
+  net.served = {}
+  const detail = 'net::ERR_CERT_AUTHORITY_INVALID'
+
+  await servers.unreachable(servers.list.get(id)!, new Error(detail))
+  const added = await servers.add('http://127.0.0.1:5000 123456').catch(worded)
+
+  const why = '证书无效，请检查系统时间或代理设置'
+  expect(servers.list.view(servers.problems).servers[0]?.problem).toEqual({ kind: 'unreachable', message: `无法连接：${why}`, detail })
+  expect(added).toEqual({ message: `无法连接 http://127.0.0.1:5000：${why}`, detail })
 })
 
 it('asks to join a server as 桌面版 and its system, not under the computer’s name, which is often its user’s', async () => {

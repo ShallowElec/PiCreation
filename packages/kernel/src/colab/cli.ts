@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import type { RunProgress } from '../backend'
 import { pluginEnvironment } from '../processes'
 import type { ColabHeld, ColabPending } from '../shared/calls/colab'
+import { inWords, worded } from '../shared/reason'
 import { colabSd15Recipe, colabSd15Task } from './recipe'
 
 const VERSION = '0.8.1'
@@ -116,8 +117,8 @@ const REFUSED = new Set<ColabFailure>(['login', 'busy', 'full', 'quota'])
 const failedAs = (failure: ColabFailure, error: unknown) => error instanceof ColabCommandError && error.failure === failure
 /** What to say of a GPU that may still be there: what kept that from being told, if the person can change it, and where to look. */
 const unclear = (error?: unknown) => {
-  const known = error instanceof Error && !failedAs('failed', error)
-  return `${known ? `${error.message}。` : ''}无法确认是否已释放，请在 Colab 的「管理会话」中查看`
+  const known = failedAs('failed', error) ? undefined : inWords(error)
+  return `${known ? `${known}。` : ''}无法确认是否已释放，请在 Colab 的「管理会话」中查看`
 }
 
 export interface ColabCliOptions {
@@ -198,7 +199,7 @@ export class ColabCli {
       checked = await this.#run(['version'], 15_000, signal)
     } catch (error) {
       signal?.throwIfAborted()
-      return { available: false, authorization: 'unknown', reason: (error as Error).message }
+      return { available: false, authorization: 'unknown', reason: worded(error).message }
     }
     const version = /^Version:\s*(\S+)$/m.exec(checked.stdout)?.[1]
     if (!version) return { available: false, authorization: 'unknown', reason: '无法读取 Google Colab CLI 版本' }

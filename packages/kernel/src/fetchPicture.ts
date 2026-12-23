@@ -6,6 +6,7 @@
 import { loadSharp } from './loadSharp'
 import { relabelled } from './shared/aiLabel'
 import { statusProblem } from './shared/http'
+import { saying } from './shared/reason'
 
 export interface FetchLimits {
   /** The most bytes taken; a larger picture is refused, by its Content-Length or as it arrives. */
@@ -43,7 +44,7 @@ export async function fetchPicture(url: string, limits: FetchLimits = FETCH_LIMI
     throw error
   }
   const response = await fetch(address, { redirect: 'follow', signal }).catch((error: unknown) =>
-    timedOut(new Error(`图片下载失败：${String((error as Error).cause ?? error)}`)),
+    timedOut(new Error(saying('图片下载失败', error), { cause: error })),
   )
   if (!response.ok || !response.body) throw new Error(`图片下载失败：${statusProblem(address.host, response.status)}`)
   const type = response.headers.get('content-type') ?? ''

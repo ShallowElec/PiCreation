@@ -7,8 +7,8 @@ import { mkdir, rename, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { LogLevel } from '@picreation/plugin-api'
 import { appendWhole } from './append'
-import { isFull, NO_ROOM } from './diskFloor'
 import { onceAMinute } from './faults'
+import { isFull, messageOf, NO_ROOM } from './shared/reason'
 import type { LogBatch, LogEntry, LogState } from './shared/api'
 
 export interface LogOptions {
@@ -70,7 +70,7 @@ export class Logs {
    * a full disk, which fails every write there is, once for them all until nothing has failed for it for a minute.
    */
   failed(what: string, error: unknown): void {
-    const said = `${what}: ${error instanceof Error ? error.message : String(error)}`
+    const said = `${what}: ${messageOf(error)}`
     if (isFull(error))
       this.#once(NO_ROOM, (more) => {
         if (more === 0) this.add('kernel', 'error', `${NO_ROOM} (${said})`)

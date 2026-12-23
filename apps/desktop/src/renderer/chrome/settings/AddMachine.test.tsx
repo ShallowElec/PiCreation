@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineInstallStep, MachineProbe } from '@picreation/kernel/shared/calls/machines'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
@@ -253,21 +254,40 @@ async function installing() {
     heard.add(listener)
     return () => heard.delete(listener)
   }) as typeof api.on)
-  let finish = (_: MachineInfo) => undefined as void
-  const install = vi.spyOn(api, 'machineInstall').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+  const { promise, resolve: finish, reject: fail } = Promise.withResolvers<MachineInfo>()
+  const install = vi.spyOn(api, 'machineInstall').mockReturnValue(promise)
   const { shown, trust, done } = adding()
   await shown.type('例如：A6000 租用', '机房')
   await trust('hunter2')
   await shown.click('安装')
   const tell = (part: Omit<MachineInstallStep, 'draft'>) => shown.settle(() => heard.forEach((h) => h({ draft: DRAFT, ...part })))
   const progress = () => Number(shown.tagged('span').find((s) => s.role === 'progressbar')?.['aria-valuenow'])
-  return { shown, install, tell, progress, done, finish: (machine: MachineInfo) => finish(machine) }
+  return { shown, install, tell, progress, done, finish, fail }
 }
 
 it('installs with idle shutdown on after the minutes shown, as 检查 shows it switched on unless turned off', async () => {
   const { shown, install } = await installing()
   expect(install).toHaveBeenCalledExactlyOnceWith(DRAFT, { dataDir: '/workspace/picreation', idleMinutes: 15, idleShutdown: true })
   expect(String(shown.tagged('button').find((b) => b['aria-label'] === '空闲关机')?.['aria-checked'])).toBe('true')
+})
+
+it.each([
+  [
+    'the kernel’s sentence',
+    new KernelError('refused', '没有权限写入这台机器上的「/data」', {
+      detail: 'mkdir: cannot create directory ‘/data’: Permission denied',
+    }),
+    '没有权限写入这台机器上的「/data」',
+    'mkdir: cannot create directory ‘/data’: Permission denied',
+  ],
+  ['that it did not go through', new TypeError('Failed to fetch'), '操作未完成，请重试', 'Failed to fetch'],
+])('a machine that could not be added says %s, with what the system said behind 详情', async (_, error, sentence, said) => {
+  const { shown, fail } = await installing()
+  await shown.settle(() => fail(error))
+  expect(shown.text()).toContain(sentence)
+  expect(shown.text()).not.toContain(said)
+  await shown.click('详情')
+  expect(shown.text()).toContain(said)
 })
 
 it('fills the install’s parts as the kernel tells them, then shows the machine 完成', async () => {

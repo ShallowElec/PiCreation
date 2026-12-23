@@ -19,7 +19,7 @@ import { referencedAssets } from './assetUsage'
 import { extract } from './extract'
 import { LEDGER } from './ledger'
 import { FORMAT, type RawProject } from './formats'
-import { parseProjectFile, sourceProblem } from './project'
+import { parseProjectFile, sourceProblem, unusable } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
 import { cleanName } from './shared/delivery'
 import { pathFreeChanges, type StepFields } from './shared/exported'
@@ -338,7 +338,7 @@ async function unpackChecked(archive: string, into: string, only: (path: string,
   } catch (error) {
     // A system call's error, such as a full disk, is not the bundle's.
     if (error instanceof KernelError || (error instanceof Error && 'syscall' in error)) throw error
-    throw refused(error instanceof Error ? error.message : String(error))
+    throw unusable(error)
   }
 }
 
@@ -380,7 +380,7 @@ export async function unpackBundle(
       file = parseProjectFile(JSON.parse(text) as RawProject)
     } catch (error) {
       // Nothing but the bundle's contents can make these fail, a newer format among them.
-      throw refused(error instanceof Error ? error.message : String(error))
+      throw unusable(error)
     }
     await rm(join(temp, MANIFEST))
     const asked = cleanName(manifest.name)

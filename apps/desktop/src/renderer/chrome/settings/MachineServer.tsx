@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react'
 import type { MachineInfo, MachineServeStep, ServerOpened, ServerTls } from '@picreation/kernel/shared/calls/machines'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Servers } from '../../../shared/shell'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -125,7 +126,7 @@ export function MachineServer({ m }: { m: MachineInfo }) {
       setOwner({ opened, signedIn: null, error: null })
       await redeem(manage, opened).then(
         (id) => setOwner({ opened, signedIn: id, error: null }),
-        (error: unknown) => setOwner({ opened, signedIn: null, error: act.reason(error) }),
+        (error: unknown) => setOwner({ opened, signedIn: null, error: act.wordsOf(error) }),
       )
     }, act.failed)
   const update = () => {
@@ -188,7 +189,7 @@ function OpenToPeople({
   const [mode, setMode] = useState<ServerTls['mode']>('self-signed')
   const [publicUrl, setPublicUrl] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const [opened, setOpened] = useState<ServerOpened | null>(null)
   const [signedIn, setSignedIn] = useState<string | null>(null)
   // A billed machine's server shuts it down by its billing as it is now, which cannot change after: the person says so first.
@@ -206,7 +207,7 @@ function OpenToPeople({
         setOpened(answer)
         if (servers) setSignedIn(await redeem(servers, answer))
       })
-      .catch((e: unknown) => setError(act.reason(e)))
+      .catch((e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setBusy(false))
   }
   if (opened) return <Opened opened={opened} signedIn={signedIn} error={error} onClose={onClose} />
@@ -257,7 +258,7 @@ function OpenToPeople({
         </div>
       )}
       {(busy || error) && <Progress steps={steps} order={['bundle', 'start']} />}
-      <Problem text={error} />
+      <Problem why={error} />
       <div className="add-actions">
         <button className="pill" disabled={busy} onClick={onClose}>
           取消
@@ -275,7 +276,7 @@ function OpenToPeople({
 interface SignIn {
   opened: ServerOpened
   signedIn: string | null
-  error: string | null
+  error: Worded | null
 }
 
 /**
@@ -300,7 +301,7 @@ function Opened({ opened, signedIn, error, onClose }: SignIn & { onClose(): void
           </Stat>
         )}
       </span>
-      <Problem text={error} />
+      <Problem why={error} />
       {!signedIn && (
         <span className="machine-invite">
           <Stat label="所有者的邀请" code>

@@ -9,6 +9,7 @@ import { body, TooLarge } from '../http'
 import { ROLES, type Principal } from '../shared/auth'
 import { GATEWAY_CALLS, GATEWAY_EVENTS, type GatewayCall, type GatewayChannel, type GatewayEvents } from '../shared/gateway'
 import { KernelError, parseArgs, STATUS, type ArgsOut, type ErrorCode, type ResultOf } from '../shared/rpc'
+import { told } from '../told'
 import type { Account } from './accounts'
 import type { Device } from './devices'
 
@@ -39,7 +40,7 @@ const KEEPALIVE_MS = 25_000
 
 const answer = (res: ServerResponse, status: number, value: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value ?? null))
-const failed = (res: ServerResponse, code: ErrorCode, error: string) => answer(res, STATUS[code], { error, code })
+const failed = (res: ServerResponse, code: ErrorCode, error: string, detail?: string) => answer(res, STATUS[code], { error, code, detail })
 
 /** `caller` as the kernel's scope checks take a token's holder: with their role's scopes. */
 export const holder = ({ device, account }: Caller): Principal => ({
@@ -69,8 +70,9 @@ export async function gatewayCall(name: string, req: IncomingMessage, res: Serve
     const handler = handlers[call] as (...args: unknown[]) => unknown
     answer(res, 200, await handler(...args, caller))
   } catch (error) {
-    if (error instanceof KernelError) return failed(res, error.code, error.message)
-    throw error
+    if (!(error instanceof KernelError)) throw error
+    const { code, message, detail } = told(error, true, caller.account.role === 'owner')
+    failed(res, code, message, detail)
   }
 }
 

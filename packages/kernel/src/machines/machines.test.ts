@@ -469,7 +469,10 @@ describe.each<[string, () => Promise<Client>, string]>([
     vi.spyOn(worker, 'dispatch').mockImplementation((name, args, ctx) =>
       name === 'jobsSubmit' ? Promise.reject(full) : dispatch(name, args, ctx),
     )
-    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toMatchObject({
+      message: said,
+      detail: full.message,
+    })
   })
 
   it('is told as a job fails for it', async () => {
@@ -877,6 +880,7 @@ it.each([
     await reaches(c, machine.id, 'failed')
     expect(c.logs).toEqual([expect.stringContaining(`machine 机房 (${machine.id}): failed: `)])
     for (const part of [...hidden, new URL(relay.url).hostname]) expect(c.logs[0]).not.toContain(part)
+    expect(c.machines.machine(machine.id).info().state).toEqual({ state: 'failed', reason: '无法连接这台机器' })
   } finally {
     await new Promise((resolve) => refusing.close(resolve))
   }
@@ -1887,13 +1891,13 @@ it.each([
   ['new_worker_code', 'engine_error'],
 ])('keeps a worker failure with category %s readable without local GPU fixes', async (code, expected) => {
   const c = await client()
-  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, said: 'CUDA oom', gpuSeconds: 1 })
+  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, detail: 'CUDA oom', gpuSeconds: 1 })
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
     await added(c)
     const error = await generate(c, job(1)).done.catch((error: unknown) => error)
     expect(error).toBeInstanceOf(RunFailure)
-    expect(error).toMatchObject({ message: '显存不足', code: expected, said: 'CUDA oom', fixes: [] })
+    expect(error).toMatchObject({ message: '显存不足', code: expected, detail: 'CUDA oom', fixes: [] })
   } finally {
     await liar.close()
   }

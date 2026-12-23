@@ -12,6 +12,7 @@ import type { Readable } from 'node:stream'
 import { z } from 'zod'
 import type { ComponentId, LogLevel, ProcessSpec, ProcessState, StartFailure } from '@picreation/plugin-api'
 import type { PluginProcess } from './shared/api'
+import { because, worded } from './shared/reason.ts'
 
 /**
  * Never passed: the token is the kernel's, and lets whoever holds it act as the user over the kernel's API without a
@@ -303,8 +304,7 @@ async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string
 export const lacksMemory = (signal: unknown): boolean => signal === 'SIGKILL' && process.platform === 'linux'
 
 /** Why `name` ended by itself, for the user. */
-function endedText(name: string, { code, signal, error }: Outcome): string {
-  if (error) return `${name} 无法启动：${error.message}`
+function endedText(name: string, { code, signal }: Outcome): string {
   const why = signal ? `信号 ${signal}` : `代码 ${code}`
   return lacksMemory(signal) ? `${name} 意外退出，可能是内存不足（${why}）` : `${name} 已退出（${why}）`
 }
@@ -344,6 +344,17 @@ class Launcher {
     const components = spec.components ?? []
     if (components.length) env = libraryEnv(await Promise.all(components.map((id) => this.#deps.components.need(id))), env)
     return { ...env, ...spec.env }
+  }
+
+  /**
+   * Why the system could not do `what`, in words, and the lines below them as `withTail` takes them: its own words,
+   * which go to the log too.
+   */
+  unable(what: string, error: unknown): [message: string, said: string[]] {
+    const { message, detail } = worded(because(what, error))
+    if (detail === undefined) return [message, []]
+    this.log('warn', detail)
+    return [message, [detail]]
   }
 
   launch(spec: z.infer<typeof runSpecSchema>, args: string[], env: Env, line: (stream: Stream, line: string) => void): Launched {
@@ -480,7 +491,7 @@ export class SupervisedProcess {
     }
     const launched = this.#launched
     if (!launched || !running(launched)) throw new Error(`${this.name} 没有在运行`)
-    if (launched.stdinError) throw new Error(`${this.name} 不再接受输入：${launched.stdinError.message}`)
+    if (launched.stdinError) throw withTail(...this.#launcher.unable(`${this.name} 不再接受输入`, launched.stdinError))
     launched.child.stdin?.write(`${line}\n`)
   }
 
@@ -541,7 +552,7 @@ export class SupervisedProcess {
       this.#held = undefined
       if (stops !== this.#stops) throw error
       // A free port, the environment or a library could not be had.
-      throw this.#failed('never-ran', `${this.name} 无法启动：${error instanceof Error ? error.message : String(error)}`, [])
+      throw this.#failed('never-ran', ...this.#launcher.unable(`${this.name} 无法启动`, error))
     }
     this.#launched = launched
     for (const line of this.#held ?? []) launched.child.stdin?.write(`${line}\n`)
@@ -549,7 +560,8 @@ export class SupervisedProcess {
     const gone = launched.ended.then((outcome) => {
       if (launched.stopped) return this.#stopped()
       if (launched.ending !== undefined) return this.#failed('timed-out', launched.ending, launched.tail)
-      return this.#failed(outcome.error ? 'never-ran' : 'exited', endedText(this.name, outcome), launched.tail)
+      if (outcome.error) return this.#failed('never-ran', ...this.#launcher.unable(`${this.name} 无法启动`, outcome.error))
+      return this.#failed('exited', endedText(this.name, outcome), launched.tail)
     })
     const first = await Promise.race([this.#readiness(launched).then(() => null), gone])
     // Readiness also ends when the program does, or was to as its time was up; then why it ended is the answer.
@@ -700,7 +712,7 @@ export class ProcessSupervisor {
       entry.pid = launched.child.pid
       if (spec.timeoutMs !== undefined) timer = setTimeout(() => void stop(), spec.timeoutMs)
       const outcome = await launched.ended
-      if (outcome.error) throw new Error(endedText(spec.name, outcome))
+      if (outcome.error) throw withTail(...launcher.unable(`${spec.name} 无法启动`, outcome.error))
       return { code: outcome.code, tail: [...launched.tail] }
     } finally {
       clearTimeout(timer)

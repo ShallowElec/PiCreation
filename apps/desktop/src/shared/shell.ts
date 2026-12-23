@@ -19,7 +19,8 @@ export type UpdateState =
   | { state: 'downloading'; version: string; percent: number }
   /** Downloaded, waiting for the user to restart into it; `rollback` when it is the older version being gone back to. */
   | { state: 'ready'; version: string; rollback: boolean }
-  | { state: 'error'; message: string }
+  /** `message` says what failed, a check, a download or an install, and `detail` is what the system said of it. */
+  | { state: 'error'; message: string; detail?: string }
   /** Rolled back to `version`, which the app stays on, looking for nothing, until the user resumes updates. */
   | { state: 'pinned'; version: string }
 
@@ -112,7 +113,7 @@ type OnLeave = (save: () => Promise<string[]>) => void
  */
 export type ServerProblem =
   | { kind: 'certificate'; pinned: string; presented: string }
-  | { kind: 'unreachable'; message: string }
+  | { kind: 'unreachable'; message: string; detail?: string }
   | { kind: 'protocol'; message: string }
   | { kind: 'signed-out'; message: string }
 
