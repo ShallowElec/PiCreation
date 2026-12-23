@@ -38,6 +38,8 @@ const gap = /(?<=\S)[^\S\n]*\n\s*\n(?=(?:.*\n)?.*-->)|\n{2,}/u
 
 /** Italics, colours, places and karaoke times of SRT and WebVTT, none of which a caption has. */
 const formatting = /<\/?(?:[bciusv]|font|lang|ruby|rt)(?=[\s.>])[^>]*>|<\d[\d:.]*>|\{\\[^}]*\}/giu
+/** The characters WebVTT writes by name, since `<` and `&` begin something else in it. */
+const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' }
 /** The header of a WebVTT file goes on to an empty line, or to the first cue. */
 const vttHeader = /^WEBVTT(?!\S).*(?:\n(?!.*-->).*\S.*)*/u
 
@@ -53,17 +55,18 @@ function readTimestamp(value: string): number | undefined {
 }
 
 /** The cue that a block of lines holds, or what is wrong with it. */
-function cueFrom(lines: readonly string[]): SubtitleCue | string {
+function cueFrom(lines: readonly string[], vtt: boolean): SubtitleCue | string {
   const timeIndex = lines[0]?.includes('-->') ? 0 : 1
   const [, from = '', to = ''] = lines[timeIndex]?.match(/^(\S+)\s+-->\s+(\S+)(?:\s+.*)?$/u) ?? []
   const start = readTimestamp(from)
   const end = readTimestamp(to)
   if (start === undefined || end === undefined) return '时间格式不正确'
   if (start >= end) return '结束时间必须晚于开始时间'
-  const text = lines
+  const written = lines
     .slice(timeIndex + 1)
     .join('\n')
     .replace(formatting, '')
+  const text = vtt ? written.replace(/&(amp|lt|gt|nbsp|lrm|rlm);/gu, (_, name: string) => named[name]!) : written
   return text.trim() ? { start, end, text } : '没有字幕文字'
 }
 
@@ -76,7 +79,7 @@ export function parseSubtitles(value: string): ParsedSubtitles {
     .trimStart()
     .split(gap)
     .filter((block) => block.trim() && !(vtt && /^\s*(?:WEBVTT|NOTE|STYLE|REGION)(?!\S)/u.test(block)))
-    .map((block) => cueFrom(block.split('\n')))
+    .map((block) => cueFrom(block.split('\n'), vtt))
   const cues = read.filter((cue) => typeof cue !== 'string')
   if (!cues.length) throw new Error(typeof read[0] === 'string' ? `第 1 条${read[0]}` : '没有可导入的字幕')
   return { format: vtt ? 'vtt' : 'srt', cues, skipped: read.length - cues.length }

@@ -62,6 +62,14 @@ it.each([
   expect(parseSubtitles(`1\n00:00:00,000 --> 00:00:01,000\n${text}`).cues).toMatchObject([{ text: words }])
 })
 
+it.each([
+  ['WEBVTT\n\n', '>> 汤姆 & <i>杰瑞</i>'],
+  ['', '&gt;&gt; 汤姆 &amp; &lt;i&gt;杰瑞&lt;/i&gt;'],
+])('reads the characters that WebVTT writes by name, and leaves them in SRT: %j', (header, text) => {
+  const { cues } = parseSubtitles(`${header}00:00:01.000 --> 00:00:02.000\n&gt;&gt; 汤姆 &amp; &lt;i&gt;杰瑞&lt;/i&gt;`)
+  expect(cues).toMatchObject([{ text }])
+})
+
 it.each(['WEBVTT\n', 'WEBVTT - 潮声\nKind: captions\n', 'WEBVTT\n1\n', 'WEBVTT\n\nNOTE 初稿\n\n'])(
   'finds the first cue after the header %j',
   (header) => {
