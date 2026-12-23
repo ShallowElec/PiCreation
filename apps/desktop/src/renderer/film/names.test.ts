@@ -1,4 +1,5 @@
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
 import { emptyCut, type FilmClip } from '@picreation/kernel/shared/timeline'
 import { expect, it } from 'vitest'
 import { clashName, clashValue } from './names'
@@ -19,11 +20,18 @@ const clip: FilmClip = {
   transitionFrames: 0,
   volume: 1,
 }
+const { source: _, ...ofShot } = clip
 const { film } = readFilm({})
 const episode = {
   ...emptyEpisode('episode-1', '第 1 集'),
   story: { title: '', script: '海面很静。', shots: [shot('s1'), shot('s2', '7')] },
-  cuts: [{ ...emptyCut('cut-1', '预告片'), clips: [clip], captions: [{ id: 'k1', start: 0, frames: 12, text: '雾来了' }] }],
+  cuts: [
+    storedCut({
+      ...emptyCut('cut-1', '预告片'),
+      clips: [clip, { ...ofShot, id: 'c2', shotId: 's2', follows: true }],
+      captions: [{ id: 'k1', start: 0, frames: 12, text: '雾来了' }],
+    }),
+  ],
 }
 const nodesOf = (stored: Film) =>
   Object.fromEntries(filmEdit(film, stored, {}, 1).put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, params }]))
@@ -39,6 +47,7 @@ it.each<[string, path: string[], mine: unknown, theirs: unknown, [name: string, 
   [story, ['shots', 's1', 'imageIds'], ['a', 'b'], [], ['镜头 1 的参考图', '2 张', '0 张']],
   [cut, ['name'], '粗剪', '精剪', ['剪辑「预告片」的名称', '粗剪', '精剪']],
   [cut, ['clips', 'c1', 'frames'], 24, 36, ['剪辑「预告片」的片段「海面」的时长', '24 帧', '36 帧']],
+  [cut, ['clips', 'c2', 'trims', source.asset], 12, 30, ['剪辑「预告片」的片段「镜头 7」的源入', '12 帧', '30 帧']],
   [cut, ['clips', 'c1', 'volume'], 0.5, 0, ['剪辑「预告片」的片段「海面」的音量', '50%', '0%']],
   [cut, ['clips', 'c1', 'transition'], 'fade', 'dissolve', ['剪辑「预告片」的片段「海面」的转场', '淡入淡出', '叠化']],
   [cut, ['captions', 'k1', 'start'], ['c1', 5], ['c1', 9], ['剪辑「预告片」的字幕「雾来了」的开始', '5 帧', '9 帧']],
