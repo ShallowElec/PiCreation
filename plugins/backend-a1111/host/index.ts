@@ -363,10 +363,11 @@ export class WebUiBackend implements Backend {
   }
 
   /**
-   * Whether the ControlNet extension skipped a run it was asked to take part in: it returns the control map after the
-   * picture once it ran, and one that fails, as for a model of another family, only prints why while the run goes on. The
-   * WebUI may be set to return no control map (`control_net_no_detectmap`, which Forge ignores); then, or when it does not
-   * say, there is no telling.
+   * Whether the ControlNet extension skipped a run it was asked to take part in: AUTOMATIC1111's returns the control map
+   * after the picture once it ran, and when it fails, as for a model of another family, only prints why while the run
+   * goes on. There is no telling when the WebUI is set to return no control map (`control_net_no_detectmap`, which Forge
+   * ignores) or does not say, nor on Forge when it cannot load the adapter: it returns the map before it tries, and only
+   * prints that it failed.
    */
   async #skippedControl(server: Server, images: string[]): Promise<boolean> {
     if (images.length > 1) return false

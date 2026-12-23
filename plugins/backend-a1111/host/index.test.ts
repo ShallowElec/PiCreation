@@ -364,7 +364,8 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
   })
 
   it.each<[string, number, Handler | undefined, boolean]>([
-    ['nothing of one whose control map came back', 2, () => ({}), false],
+    // Forge returns it even when it could not load the adapter, which it does not tell.
+    ['nothing of one whose control map came back, used or not', 2, () => ({}), false],
     ['one that came back without its control map', 1, () => ({ sd_vae: 'Automatic' }), true],
     ['nothing where the WebUI is set to return no control map', 1, () => ({ control_net_no_detectmap: true }), false],
     ['nothing where the WebUI does not tell how it is set', 1, undefined, false],
