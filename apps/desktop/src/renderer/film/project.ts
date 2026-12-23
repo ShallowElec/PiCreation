@@ -205,6 +205,7 @@ class Writer {
     const anew = now.documentId !== before.documentId || signedIn
     if (anew && !sameProject(now.project, before.project) && this.edits.length) {
       this.edits.length = 0
+      letGo()
       toast('项目已切换，未保存的改动已丢弃')
     }
     if (anew) {
@@ -246,17 +247,23 @@ class Writer {
     return this.over.get(id) ?? partsOf(card, this.card(card)?.params ?? {})[id]
   }
 
-  /** Lets go of what waits of cards that are gone, whose words the person can still copy. */
+  /** Lets go of what waits of cards that are gone, which a toast says; its words the person can still copy. */
   private dropDeleted() {
     const words: string[] = []
+    let isLost = false
     for (const { flight, writes } of this.edits)
       for (const [id, { base, mine }] of writes) {
         const card = cardOf(id)
         if (!card || this.card(card)) continue
         writes.delete(id)
-        if (!flight?.stored) words.push(...writtenIn(this.seen.doc.nodes, id, base, mine))
+        if (flight?.stored || equal(base, mine)) continue
+        isLost = true
+        words.push(...writtenIn(this.seen.doc.nodes, id, base, mine))
       }
+    if (!isLost) return
+    letGo()
     if (words.length) toast('卡片已删除，未保存的文字可在详情中复制', GIVEN_UP_MS, undefined, words.join('\n\n'))
+    else toast('卡片已删除，未保存的改动已丢弃')
   }
 
   /** Has the cards show the edits made on them, which all of the page reads from its copy of the project. */
@@ -344,7 +351,11 @@ class Writer {
       const [on, mine] = [partsOf(id, now), partsOf(id, { ...now, ...params })]
       return Object.keys(mine).flatMap((part) => (equal(on[part], mine[part]) ? [] : [{ id: part, on: on[part], mine: mine[part] }]))
     })
-    return !made.length || this.take(made)
+    if (!made.length || this.take(made)) return true
+    // Written while they still might, as with the right taken away under their hands.
+    const words = made.flatMap(({ id, on, mine }) => writtenIn(nodes, id, on, mine))
+    toast('仅查看，未保存的改动已丢弃', GIVEN_UP_MS, undefined, words.join('\n\n') || undefined)
+    return false
   }
 
   /** Takes the records an edit made; whether it may. */

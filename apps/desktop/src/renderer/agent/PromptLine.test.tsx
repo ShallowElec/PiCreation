@@ -68,6 +68,17 @@ it('asks nothing of the agent, and keeps the words, while an edit it would not s
   expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
 })
 
+it('keeps what is typed while a prompt is on its way to the agent', async () => {
+  let taken!: (answer: { turn: string }) => void
+  vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise((resolve) => (taken = resolve)))
+  const { shown } = line()
+  await shown.type(FIELD, '雾中灯塔')
+  await shown.press(FIELD, 'Enter')
+  await shown.type(FIELD, '再画一张夜景')
+  await shown.settle(() => taken({ turn: 't2' }))
+  expect(shown.valueOf(FIELD)).toBe('再画一张夜景')
+})
+
 it.each<[string, Partial<Receipt>, string[]]>([
   ['a turn that changed nothing offers no undo', {}, []],
   ['a turn that made a picture can be undone', { counts: { created: 1, changed: 0, generated: 0 }, wrote: true }, ['撤销这一轮']],

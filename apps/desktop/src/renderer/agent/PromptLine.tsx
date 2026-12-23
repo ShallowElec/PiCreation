@@ -77,7 +77,10 @@ export function PromptLine({
 
   // Words on their way to the kernel: Enter again before it answers would send them twice.
   const [sending, setSending] = useState(false)
-  /** Sends `words`; `typed` ones were the field's, which then empties, where a receipt's 重试 leaves a draft alone. */
+  /**
+   * Sends `words`; `typed` ones were the field's, which then empties but for what is typed meanwhile, where a receipt's
+   * 重试 leaves a draft alone.
+   */
   const send = async (words: string, typed: boolean) => {
     if (!words || sending) return
     setSending(true)
@@ -89,7 +92,7 @@ export function PromptLine({
       const { turn } = await api.agentPrompt(words)
       if (before.current === sent) before.current = { ...sent, turn }
       store.set({ agentPrompts: [{ turn, text: words }, ...store.state.agentPrompts] })
-      if (typed) setDraft('')
+      if (typed) setDraft((now) => (now.trim() === words ? '' : now))
       setAt(-1)
     } catch (error) {
       act.failed(error)

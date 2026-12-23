@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createSweep } from '../actions/image'
 import { api } from '../bridge'
 import { commandsOf, mount } from '../fakeDom'
+import { leftOfCards } from '../film/project'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { CANVAS, placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
@@ -1699,6 +1700,7 @@ const STYLE = {
     { value: 'oil', title: '油画' },
   ],
 }
+const CAPTION = { type: 'text', title: '题字', placeholder: '写题字' }
 const GRAIN = { type: 'number', title: '颗粒', min: 0, max: 1, default: 0.2 }
 
 /** Picture `n1` in the inspector, whose recipe holds acme.style's 风格 as 水墨, with that plugin's fields `fields`. */
@@ -1743,7 +1745,7 @@ const flowing = {
       backend: 'local',
       fields: [
         { id: 'style', title: '风格', group: '画面', field: STYLE },
-        { id: 'caption', title: '题字', group: '画面', field: { type: 'text', title: '题字' } },
+        { id: 'caption', title: '题字', group: '画面', field: CAPTION },
         { id: 'duration', title: '时长', field: { type: 'number', title: '时长', min: 1, max: 10, integer: true, default: 4 } },
         { id: 'grain', title: '颗粒', field: { type: 'boolean', title: '颗粒' } },
       ],
@@ -1753,6 +1755,21 @@ const flowing = {
   backends: [{ id: 'local', name: '本机', plugin: 'acme.flow', ready: true }],
   runsOn: {},
 } as unknown as BackendInfo
+
+it.each<[string, string, Contribution[], Partial<Recipe>]>([
+  ['a plugin’s recipe field', 'acme.style', [styleField('caption', CAPTION, 1)], {}],
+  ['a model’s own field', 'acme.flow', [], { model: 'flow' }],
+])('words written in %s ask where someone else wrote others there meanwhile, and replace none', async (_, plugin, entries, recipe) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2 } as never)
+  const saying = (caption: string) => picture('n1', made({ ...recipe, plugins: { [plugin]: { caption } } }))
+  const store = storeWith([saying('春')], entries, flowing)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.type('写题字', '夏')
+  await page.settle(() => store.set({ doc: { nodes: { n1: saying('秋') }, edges: {} }, rev: 1 }))
+  await page.settle(() => page.show(null))
+  expect([execute.mock.calls, leftOfCards(store, ['n1'])]).toEqual([[], '「灯塔」：两边都改了'])
+})
 
 it.each<[string, Contribution[], BackendInfo, Partial<Recipe>, Partial<Recipe>]>([
   [

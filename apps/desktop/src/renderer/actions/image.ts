@@ -2,12 +2,13 @@
  * Adding pictures to make, from a draft, as a variant or with several models at once, and starting them. The kernel
  * weighs every run against the budget and asks this page past it; a run not agreed to is refused, and said in a toast.
  */
-import type { ProjectDocument } from '@picreation/core'
+import { equal, type ProjectDocument } from '@picreation/core'
 import {
   canMake,
   cardRects,
   connectBlocker,
   connectedSockets,
+  currentInputs,
   fitChange,
   fitRecipe,
   IMAGE,
@@ -23,6 +24,7 @@ import {
   runRecipe,
   sameShot,
   shotPrompt,
+  shownAsset,
   videoOf,
   type ImageParams,
   type Recipe,
@@ -37,7 +39,7 @@ import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
-import { NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
+import { NEW_TEXT_MODE, readText, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
@@ -239,7 +241,8 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
     void ready(
       store,
       inputs.map(({ from }) => from),
-      [params],
+      '生成',
+      params,
     ).then((may) => (may ? started([id]) : null))
   return id
 }
@@ -300,18 +303,38 @@ export interface ModelPick {
   tier: string
 }
 
+/** What card `id` is run with: its recipe with the words that feed it, the pictures it reads, and its edit steps. */
+function runsWith(doc: ProjectDocument, id: string) {
+  const p = readImage(doc.nodes[id])
+  if (!p?.recipe) return { steps: p?.steps }
+  // The project leaves these out of a recipe it saves where they say nothing, which is no change of it.
+  const { source, plugins = {}, modelFields = {}, ...recipe } = runRecipe(doc, id, p.recipe)
+  const file = source?.model === recipe.model ? source : undefined
+  return { recipe: { ...recipe, file, plugins, modelFields }, inputs: currentInputs(doc, id), steps: p.steps }
+}
+
 /**
- * Whether what cards `ids` are made with is saved, `made` as they are: what was set on them, and the words that feed
- * them. One without a prompt of its own is made with the words of its shot, so the film's edits are saved first.
- * Nothing starts, which a toast says, while some of it cannot be.
+ * Whether what cards `ids` are run with is saved: what was set on them, and the words that feed them. One without a
+ * prompt of its own is made with the words of its shot, so the film's edits are saved first. Nothing starts, which a
+ * toast says, while some of it cannot be, nor where someone else changed it meanwhile: nobody pays for what they have
+ * not seen. What the person sets while it waits is run too. Of a picture just made of `draft`, `ids` are what feeds it.
  */
-async function ready(
-  store: Store,
-  ids: readonly string[],
-  made: readonly (ImageParams | null)[] = ids.map((id) => readImage(store.state.doc.nodes[id])),
-): Promise<boolean> {
-  const isFilmed = made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim())
-  return (!isFilmed || (await allSaved('生成'))) && written(store, ids, '生成')
+export async function ready(store: Store, ids: readonly string[], then: '生成' | '运行' = '生成', draft?: ImageParams): Promise<boolean> {
+  const look = ({ doc }: State) => ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id)))
+  let [seen, shown, isChanged] = [store.state, look(store.state), false]
+  // What the person sets shows at once, on the project as the page has it; what others do comes with a later revision.
+  const stop = store.subscribe(() => {
+    if (store.state.doc === seen.doc) return
+    const now = look(store.state)
+    if (store.state.rev !== seen.rev && !equal(now, shown)) isChanged = true
+    ;[seen, shown] = [store.state, now]
+  })
+  const made = draft ? [draft] : ids.map((id) => readImage(store.state.doc.nodes[id]))
+  const isFilmed = then === '生成' && made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim())
+  const isSaved = (!isFilmed || (await allSaved(then))) && (await written(store, ids, then))
+  stop()
+  if (isSaved && isChanged) toast(`参数刚有变化，未${then}`)
+  return isSaved && !isChanged
 }
 
 /**
@@ -340,7 +363,7 @@ export async function runAnew(store: Store, id: string): Promise<void> {
  * like making a picture. `free`, as an instant run sends it, has the kernel run them only while they spend nothing.
  */
 export async function runSteps(store: Store, id: string, until?: string, options?: { free: true }): Promise<void> {
-  if (!(await written(store, [id], options ? undefined : '运行'))) return
+  if (!(await (options ? written(store, [id]) : ready(store, [id], '运行')))) return
   const sent = until === undefined ? api.runSteps(id) : options ? api.runSteps(id, until, options) : api.runSteps(id, until)
   await sent.catch(failed)
 }

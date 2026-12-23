@@ -572,10 +572,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       cannotSelect={taskBlocker('segment', backend)}
       failed={failed?.step === step ? failed.message : undefined}
       behind={behind}
-      onChange={(patch, was) => {
-        const having = (part: Partial<Step>) => p.steps.map((s) => (s.id === step ? { ...s, ...part } : s))
-        act.setSteps(store, id, having(patch), was && having(was))
-      }}
+      onChange={(patch, was) => act.setStep(store, id, step, () => patch, was)}
       onRemove={() =>
         act.setSteps(
           store,
@@ -797,7 +794,7 @@ function runBefore(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: 
  */
 export async function applyStep(store: Store, id: string, step: string): Promise<void> {
   if (!holds(store.state, 'run')) return
-  if (!(await act.written(store, [id], '运行'))) return
+  if (!(await act.ready(store, [id], '运行'))) return
   await store.settled()
   const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
   const p = readImage(store.state.doc.nodes[id])
@@ -964,12 +961,6 @@ function Timeline({
     act.setSteps(store, id, insertStep(p.steps, step, created))
     onStep(created.id)
   }
-  const change = (sid: string, patch: Partial<Step>) =>
-    act.setSteps(
-      store,
-      id,
-      p.steps.map((s) => (s.id === sid ? { ...s, ...patch } : s)),
-    )
   const move = (sid: string, by: -1 | 1) => {
     const next = moveStep(p.steps, sid, by)
     if (next) act.setSteps(store, id, next)
@@ -1089,7 +1080,7 @@ function Timeline({
           cannotSelect={taskBlocker('segment', backend)}
           failed={failed?.step === chosen.step.id ? failed.message : undefined}
           behind={behind}
-          onChange={(patch) => change(chosen.step.id, patch)}
+          onChange={(patch, was) => act.setStep(store, id, chosen.step.id, () => patch, was)}
           onRemove={() => remove(chosen.step.id)}
         />
       )}
@@ -1121,7 +1112,7 @@ function Timeline({
               onDragStart={startDrag(i)}
               shift={cardShift(drag, i)}
               lifted={drag?.from === i && !drag.dropped}
-              onToggle={() => void change(l.step.id, { on: !l.step.on })}
+              onToggle={() => act.setStep(store, id, l.step.id, ({ on }) => ({ on: !on }))}
               onMove={(by) => move(l.step.id, by)}
               onRemove={() => remove(l.step.id)}
               first={i === 0}
@@ -1287,7 +1278,7 @@ function StepCard({
  * lacked.
  */
 async function runUpTo(store: Store, id: string, step: string, blocked: boolean): Promise<void> {
-  if (!holds(store.state, 'run') || !(await act.written(store, [id], '运行'))) return
+  if (!holds(store.state, 'run') || !(await act.ready(store, [id], '运行'))) return
   if (blocked) {
     const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
     const p = readImage(store.state.doc.nodes[id])
@@ -1619,11 +1610,7 @@ export function EditTool({
   const input = frames(p).links.find((l) => l.step.id === s.id)?.in
   const value = s.settings[tool.key]
   const set = (v: unknown) =>
-    act.setSteps(
-      store,
-      id,
-      p.steps.map((x) => (x.id === s.id ? { ...x, settings: { ...x.settings, [tool.key]: v } as Step['settings'] } : x)),
-    )
+    act.setStep(store, id, s.id, ({ settings }) => ({ settings: { ...settings, [tool.key]: v } as Step['settings'] }))
   const style = { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } as CSSProperties
   if (!inHand) return tool.type === 'mask' && typeof value === 'string' ? <MaskTint style={style} mask={value} /> : null
   switch (tool.type) {

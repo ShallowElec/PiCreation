@@ -3,9 +3,11 @@ import { IMAGE } from '@picreation/kernel/shared/image'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { createElement, Fragment } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { runSteps } from '../actions'
 import { api } from '../bridge'
 import { commandsOf, mount } from '../fakeDom'
 import { Store } from '../store'
+import * as toasts from '../toast'
 import { EditBar, EditTool } from './EditLayer'
 import { cancelGesture } from './gesture'
 import { MaskPanel, MaskTool, mergeObject, polygonMask, resizeBrush } from './MaskTool'
@@ -53,17 +55,75 @@ it.each([
 
 const none = () => undefined
 
-it.each([
-  [
-    'a brush stroke’s mask',
-    async (store: Store, picture: string) => {
-      const frame = { asset: picture, width: 4, height: 4 }
-      const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect: { x: 0, y: 0, w: 4, h: 4 }, frame, inHand: true }))
-      await page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
-      await page.fire('pointerup', 'mask-tool', { button: 0, pointerId: 1 })
-      return page
+const picture = `${'a'.repeat(64)}.png`
+const mask = `${'b'.repeat(64)}.png`
+
+/**
+ * A page on picture `p` with step `s`, which takes a mask and a count, whose masks are in the project once `upload`
+ * says so; `doc` is the project with the step set to other settings, or without it.
+ */
+function masking() {
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area: null, count: 1 } } as Step
+  const doc = (settings?: Step['settings']) => ({
+    nodes: {
+      p: {
+        id: 'p',
+        type: IMAGE,
+        position: { x: 0, y: 0 },
+        params: {
+          name: 'p',
+          recipe: null,
+          results: [{ asset: picture, width: 4, height: 4 }],
+          current: 0,
+          size: 260,
+          steps: settings ? [{ ...step, settings }] : [],
+        },
+      },
     },
-  ],
+    edges: {},
+  })
+  const session = {
+    document: doc(step.settings),
+    rev: 0,
+    runs: [],
+    backend: { models: [], backends: [] },
+    plugins: { plugins: [] },
+    principal: { scopes: ['view', 'edit', 'run'] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const kind = {
+    kind: 'editSteps',
+    plugin: 'test.steps',
+    id: 'x',
+    enabled: true,
+    data: {
+      name: 'x',
+      hue: 0,
+      version: 1,
+      media: ['image'],
+      needs: [],
+      defaults: step.settings,
+      settings: { area: { type: 'mask', title: '' } },
+    },
+  }
+  store.set({ contributions: { entries: [kind as unknown as Contribution] } })
+  const upload = Promise.withResolvers<string>()
+  vi.spyOn(api, 'importImage').mockReturnValue(upload.promise)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  return { store, step, doc, upload, execute }
+}
+
+/** Paints one stroke on the picture of `masking`. */
+async function stroke(store: Store) {
+  const frame = { asset: picture, width: 4, height: 4 }
+  const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect: { x: 0, y: 0, w: 4, h: 4 }, frame, inHand: true }))
+  await page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.fire('pointerup', 'mask-tool', { button: 0, pointerId: 1 })
+  return page
+}
+
+it.each([
+  ['a brush stroke’s mask', stroke],
   [
     'the mask 反选 inverted',
     async (store: Store) => {
@@ -96,62 +156,40 @@ it.each([
     },
   ],
 ])('a setting of the step changed while %s is stored is kept when the mask arrives', async (_, start) => {
-  const picture = `${'a'.repeat(64)}.png`
-  const mask = `${'b'.repeat(64)}.png`
-  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area: null, count: 1 } } as Step
-  const doc = (settings: Step['settings']) => ({
-    nodes: {
-      p: {
-        id: 'p',
-        type: IMAGE,
-        position: { x: 0, y: 0 },
-        params: {
-          name: 'p',
-          recipe: null,
-          results: [{ asset: picture, width: 4, height: 4 }],
-          current: 0,
-          size: 260,
-          steps: [{ ...step, settings }],
-        },
-      },
-    },
-    edges: {},
-  })
-  const session = {
-    document: doc(step.settings),
-    rev: 0,
-    runs: [],
-    backend: { models: [], backends: [] },
-    plugins: { plugins: [] },
-    principal: { scopes: ['view', 'edit', 'run'] },
-  }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
-  const kind = {
-    kind: 'editSteps',
-    plugin: 'test.steps',
-    id: 'x',
-    enabled: true,
-    data: {
-      name: 'x',
-      hue: 0,
-      version: 1,
-      media: ['image'],
-      needs: [],
-      defaults: step.settings,
-      settings: { area: { type: 'mask', title: '' } },
-    },
-  }
-  store.set({ contributions: { entries: [kind as unknown as Contribution] } })
-  let stored: (asset: string) => void = () => undefined
-  vi.spyOn(api, 'importImage').mockReturnValue(new Promise((resolve) => (stored = resolve)))
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
-  const page = await start(store, picture)
+  const { store, step, doc, upload, execute } = masking()
+  const page = await start(store)
   // The kernel's word of another change to the step, made while the mask was on its way to the project.
   await page.settle(() => store.set({ doc: doc({ area: null, count: 4 }) }))
-  await page.settle(() => stored(mask))
+  await page.settle(() => upload.resolve(mask))
   expect(commandsOf(execute)).toEqual([
     { command: 'image.setSteps', args: { id: 'p', steps: [{ ...step, settings: { area: mask, count: 4 } }] } },
   ])
+})
+
+it('a mask that arrives once someone else removed its step does not bring the step back, and the page says so', async () => {
+  const says = vi.spyOn(toasts, 'toast')
+  const { store, doc, upload, execute } = masking()
+  const page = await stroke(store)
+  await page.settle(() => store.set({ doc: doc() }))
+  await page.settle(() => upload.resolve(mask))
+  expect([execute.mock.calls, says.mock.calls]).toEqual([[], [['步骤已删除，未保存的改动已丢弃']]])
+})
+
+it.each<[string, (upload: PromiseWithResolvers<string>) => void, string[]]>([
+  ['after the mask is in the step', (upload) => upload.resolve(mask), ['setSteps', 'runSteps']],
+  ['not at all when the mask cannot be stored', (upload) => upload.reject(new Error('磁盘已满')), []],
+])('steps asked to run while a mask is on its way run %s', async (_, end, done) => {
+  const { store, upload, execute } = masking()
+  const order: string[] = []
+  execute.mockImplementation(async () => (order.push('setSteps'), { ok: true, rev: 0, result: null }))
+  vi.spyOn(api, 'runSteps').mockImplementation(async () => void order.push('runSteps'))
+  const page = await stroke(store)
+  const running = runSteps(store, 'p')
+  await page.settle()
+  expect(order).toEqual([])
+  await page.settle(() => end(upload))
+  await running
+  expect(order).toEqual(done)
 })
 
 afterEach(() => vi.restoreAllMocks())

@@ -660,9 +660,11 @@ function RecipeSections({
   const offers = offersFor(backend, recipe.model)
   const taken = takes(backend, recipe)
   const fields = modelFieldsOf(backend, recipe)
-  const setField = (id: string, value: FieldValue) => {
+  const setField = (id: string, value: FieldValue, was?: FieldValue) => {
     const field = fields?.fields.find((f) => f.id === id)
-    if (fields && field) set(fieldPatch(recipe, fields.plugin, recipe.model, { id, title: field.field.title }, value))
+    if (!fields || !field) return
+    const having = (value: FieldValue) => fieldPatch(recipe, fields.plugin, recipe.model, { id, title: field.field.title }, value)
+    set(having(value), was === undefined ? undefined : having(was))
   }
   const outputs = outputsOf(backend, recipe)
   // A text that feeds the picture's prompt shows by its own, before or after it, or in its place.
@@ -853,7 +855,10 @@ function RecipeSections({
         <Section key={group.plugin} store={store} name={group.name} icon={<Plugin />} locked={locked}>
           <PluginFieldRows
             group={group}
-            set={(key, value) => set({ plugins: { ...recipe.plugins, [group.plugin]: { ...group.values, [key]: value } } })}
+            set={(key, value, was) => {
+              const having = (value: FieldValue) => ({ plugins: { ...recipe.plugins, [group.plugin]: { ...group.values, [key]: value } } })
+              set(having(value), was === undefined ? undefined : having(was))
+            }}
           />
         </Section>
       ))}

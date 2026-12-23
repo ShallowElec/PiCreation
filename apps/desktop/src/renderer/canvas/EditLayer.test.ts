@@ -5,7 +5,7 @@ import { callOf, type Size, type Step, type StepCheck } from '@picreation/kernel
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
 import { Store, type State } from '../store'
 import * as toasts from '../toast'
 import {
@@ -605,6 +605,20 @@ it('a step’s tools keep their places at either end of the timeline, a move tha
 it('a step that cannot run yet greys the run button, which says what the step lacks', async () => {
   const page = await timeline([{ id: 's', blocker: '还没有填写指令', costs: [] }], [])
   expect(page.said().filter((name) => name.startsWith('运行') || name.startsWith('待设置'))).toEqual(['待设置：还没有填写指令'])
+})
+
+it('what is written in a step’s panel joins what someone else wrote there meanwhile', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2, result: null })
+  const saying = (prompt: string) => [{ ...xStep('a'), settings: { prompt } }]
+  const fields = { prompt: { type: 'text', title: '指令', placeholder: '写指令' } }
+  const page = await timeline([{ id: 'a', costs: [] }], [], 'a', fields, false, { steps: saying('灯塔') })
+  await page.type('写指令', '灯塔，夜里')
+  const { doc } = page.store.state
+  const p = doc.nodes['p']!
+  const theirs = { ...doc, nodes: { p: { ...p, params: { ...p.params, steps: saying('雾中的灯塔') } } } }
+  await page.settle(() => page.store.set({ doc: theirs, rev: 1 }))
+  await page.settle(() => page.show(null))
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setSteps', args: { id: 'p', steps: saying('雾中的灯塔，夜里') } }])
 })
 
 const failedOnSteps: RunState = { node: 'p', state: 'failed', kind: 'steps', message: '还没有填写指令' }

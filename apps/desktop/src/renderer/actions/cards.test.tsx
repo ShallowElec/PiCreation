@@ -204,6 +204,30 @@ it.each([
   expect(called).toHaveBeenCalledOnce()
 })
 
+it.each<[string, (page: ReturnType<typeof open>) => unknown, number, string[]]>([
+  ['someone else sets its model', (page) => page.theirs({ model: 'dear' }), 0, ['参数刚有变化，未生成']],
+  ['someone else sets how many it makes', (page) => page.theirs({ count: 4 }), 0, ['参数刚有变化，未生成']],
+  [
+    'someone else writes the text that feeds it',
+    (page) => page.others('node.setParams', { id: 't', params: { text: '油画' } }),
+    0,
+    ['参数刚有变化，未生成'],
+  ],
+  ['someone else names it', (page) => page.others('node.setParams', { id: 'p', params: { name: '封面' } }), 1, []],
+  ['the person sets how many it makes', ({ store }) => act(() => setRecipe(store, 'p', { count: 4 })), 1, []],
+])('where %s while a run waits for what was written, it starts as often as said', async (_, change, runs, says) => {
+  const page = open()
+  const ran = vi.spyOn(api, 'run').mockResolvedValue({})
+  const release = page.hold()
+  page.write('灯塔灭了')
+  const running = run(page.store, ['p'])
+  await page.pass()
+  change(page)
+  await release()
+  await running
+  expect([page.kept().prompt, ran.mock.calls.length, told()]).toEqual(['灯塔灭了', runs, says])
+})
+
 it('hands over the words not saved yet of a card someone else deletes', async () => {
   const page = open()
   page.disconnect()
@@ -213,6 +237,24 @@ it('hands over the words not saved yet of a card someone else deletes', async ()
   await page.pass()
   expect(page.editor().status).toBe('saved')
   expect(vi.mocked(toast).mock.lastCall?.[3]).toContain('灯塔灭了')
+})
+
+it('says that a number not saved yet of a card someone else deletes is dropped', async () => {
+  const page = open()
+  page.disconnect()
+  setRecipe(page.store, 'p', { count: 4 })
+  page.others('node.delete', 'p')
+  page.connect()
+  await page.pass()
+  expect([page.editor().status, told()]).toEqual(['saved', ['卡片已删除，未保存的改动已丢弃']])
+})
+
+it('hands over the words left in a field once the right to edit is taken away', () => {
+  const page = open()
+  act(() => page.store.set({ principal: { ...page.store.state.principal, scopes: ['view'] } }))
+  page.write('灯塔灭了')
+  expect(page.shown().prompt).toBe(PROMPT)
+  expect(vi.mocked(toast).mock.lastCall).toMatchObject(['仅查看，未保存的改动已丢弃', 10_000, undefined, '「灯塔亮了」的提示词\n灯塔灭了'])
 })
 
 it('goes on with what waits after 重新打开 loads the page anew', async () => {

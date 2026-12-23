@@ -44,10 +44,27 @@ export const letGo = (): void => void lost++
 /** How many were let go of so far. */
 export const lostSoFar = (): number => lost
 
+/** What ends with an edit of the project, as the upload of a mask does, each with what it is an edit of. */
+const coming = new Map<Promise<unknown>, string>()
+/** Has `work`, which ends with an edit of `name`, count as an edit not saved until then; let go of where it fails. */
+export async function endsInEdit(name: string, work: Promise<unknown>): Promise<void> {
+  coming.set(work, name)
+  try {
+    await work
+  } catch (error) {
+    letGo()
+    throw error
+  } finally {
+    coming.delete(work)
+  }
+}
+/** Those edits that are still to come, as a message says it. */
+export const leftToCome = (): string[] => [...coming.values()].map((name) => `${name}：正在保存`)
+
 const entries = (withWindow: boolean) => [...kept].filter((entry) => withWindow || !entry.isOfWindow)
 
 /** The edits of the project that are not saved, each with why, and what is the window's own when `withWindow`. */
-export const left = (withWindow = false): string[] => entries(withWindow).flatMap((entry) => entry.left() ?? [])
+export const left = (withWindow = false): string[] => [...leftToCome(), ...entries(withWindow).flatMap((entry) => entry.left() ?? [])]
 
 /** The first edits a save did not get into the project, with why; undefined while there are none, as while saving goes on. */
 export const useFailedSave = (): string | undefined =>
@@ -71,11 +88,14 @@ export const inTime = (work: Promise<unknown> | null) => Promise.race([work, new
  */
 export async function saveAll(withWindow = false): Promise<string[]> {
   const waits = new Set(entries(withWindow))
+  const works = [...coming.keys()]
   const save = async () => {
+    if (works.length) await Promise.allSettled(works)
     for (const entry of [...waits]) if (entry.left() === undefined || (await entry.save())) waits.delete(entry)
   }
   await inTime(save())
-  return [...waits].flatMap((entry) => entry.left() ?? [])
+  const unsaved = [...waits].flatMap((entry) => entry.left() ?? [])
+  return works.some((work) => coming.has(work)) ? [...leftToCome(), ...unsaved] : unsaved
 }
 
 /** Sends what the field someone is in holds: many do so only as they are left. It gets the keys back, as the page may stay. */

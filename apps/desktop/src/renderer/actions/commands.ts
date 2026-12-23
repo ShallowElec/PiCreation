@@ -33,7 +33,7 @@ import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
-import { lostSoFar, saveAll } from '../unsaved'
+import { leftToCome, letGo, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { explain, STEP_BY_STEP } from './refusal'
 
@@ -417,6 +417,21 @@ export function setSteps(store: Store, id: string, steps: Step[], was?: Step[]):
   if (readImage(store.state.doc.nodes[id])) changeCards(store, [{ id, params: { steps }, was: was && { steps: was } }])
 }
 
+/**
+ * Changes step `step` of picture `id` as it is by now, `was` being what the person began on (`setSteps`). One removed
+ * since does not come back, which a toast says.
+ */
+export function setStep(store: Store, id: string, step: string, change: (now: Step) => Partial<Step>, was?: Partial<Step>): void {
+  const steps = readImage(store.state.doc.nodes[id])?.steps
+  if (!steps?.some((s) => s.id === step)) {
+    letGo()
+    toast('步骤已删除，未保存的改动已丢弃')
+    return
+  }
+  const having = (part: (now: Step) => Partial<Step>) => steps.map((s) => (s.id === step ? { ...s, ...part(s) } : s))
+  setSteps(store, id, having(change), was && having(() => was))
+}
+
 /** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
 export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
 
@@ -617,8 +632,9 @@ export async function allSaved(then: Then): Promise<boolean> {
  */
 export async function written(store: Store, ids: readonly string[], then?: Then): Promise<boolean> {
   const lost = lostSoFar()
-  if (leftOfCards(store, ids)) await saveAll()
-  const left = leftOfCards(store, ids)
+  const leftNow = () => leftToCome()[0] ?? leftOfCards(store, ids)
+  if (leftNow()) await saveAll()
+  const left = leftNow()
   if (left && then) toast(`${left}，未${then}`)
   return !left && lostSoFar() === lost
 }

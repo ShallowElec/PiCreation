@@ -23,6 +23,7 @@ import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { Eraser, IconButton, Invert, Lasso, ObjectSelect, Pencil, Trash } from '../icons'
 import { chordText } from '../keymap'
+import { endsInEdit } from '../unsaved'
 import { Field, Slider } from './controls'
 import { underWay } from './gesture'
 
@@ -158,15 +159,18 @@ function endObject(object: RefObject<Selecting | null>, asked: RefObject<number>
   if (state.status) update({ status: null })
 }
 
-/** Stores what `canvas` shows in the project as a PNG; its asset id, or nothing when that failed, which a toast says. */
-async function store(canvas: HTMLCanvasElement): Promise<string | void> {
+/** Stores what `canvas` shows in the project as a PNG; its asset id. */
+async function store(canvas: HTMLCanvasElement): Promise<string> {
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-  if (!blob) return undefined
-  return api.importImage(new Uint8Array(await blob.arrayBuffer())).catch(act.failed)
+  if (!blob) throw new Error('遮罩保存失败，请重试')
+  return api.importImage(new Uint8Array(await blob.arrayBuffer()))
 }
 
+/** Puts the mask that `storing` ends with in its step with `use`: an edit not saved until then, which runs wait for. */
+const put = (storing: Promise<string>, use: (mask: string) => void) => endsInEdit('遮罩', storing.then(use)).catch(act.failed)
+
 /** Mask `mask` (null: nothing selected) of a `width` × `height` picture the other way round, stored as a new asset. */
-async function invert(mask: string | null, width: number, height: number): Promise<string | void> {
+async function invert(mask: string | null, width: number, height: number): Promise<string> {
   const data = mask ? await pixelsOf(mask, width, height) : new Uint8ClampedArray(width * height * 4)
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -265,10 +269,11 @@ export function MaskTool({
     const el = canvas.current
     if (!el) return
     const n = ++stores.current
-    const asset = await store(el)
-    if (!asset || n !== stores.current) return
-    stored.current = asset
-    latest.current(asset)
+    await put(store(el), (asset) => {
+      if (n !== stores.current) return
+      stored.current = asset
+      latest.current(asset)
+    })
   }
   const at = (e: React.PointerEvent): Point => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -510,12 +515,7 @@ export function MaskPanel({
         <IconButton
           label="反选"
           disabled={!input}
-          onClick={() =>
-            input &&
-            void invert(mask, input.width, input.height)
-              .then((m) => m && latest.current(m))
-              .catch(act.failed)
-          }
+          onClick={() => input && void put(invert(mask, input.width, input.height), (m) => latest.current(m))}
         >
           <Invert />
         </IconButton>
