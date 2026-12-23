@@ -8,6 +8,7 @@ import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import type { ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
@@ -782,6 +783,55 @@ it('has what 素材库 keeps of a project lead to where it was moved, at the nex
     await kernel.close()
     kernel = await open()
     expect(await leads()).toEqual([first, second].map((at) => join(bigger, basename(at))))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('hands a photo on upright to an edit step, and once it is deleted for good keeps nothing it made of it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const read = { id: 'read', name: '读取', hue: 10, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} }
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.reads',
+    version: '0.1.0',
+    name: 'Reads',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { editSteps: [read] },
+  }
+  // It says which file it would read as why it cannot run.
+  const host = `export function activate(context) {
+    const plan = ({ input }) => ({ blocker: input.path, output: { width: input.width, height: input.height }, calls: [] })
+    context.editSteps.register('read', { plan, run: async () => ({ outputs: [] }) })
+  }`
+  await mkdir(join(dir, 'plugins/reads'), { recursive: true })
+  await writeFile(join(dir, 'plugins/reads/manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'plugins/reads/host.mjs'), host)
+  const dataDir = join(dir, 'data')
+  const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), pluginDirs: [join(dir, 'plugins')], version: '1.2.3' })
+  try {
+    await sessionOnce(kernel, 'plugins', ({ plugins }) => plugins.plugins.some((p) => p.id === 'test.reads' && p.state === 'active'))
+    const path = join(dir, '灯塔.jpg')
+    await photo(6).jpeg().toFile(path)
+    const asset = await kernel.importImage(new Uint8Array(await readFile(path)))
+    const steps = [{ id: 'a', on: true, kind: 'test.reads:read', version: 1, settings: {} }]
+    const params = { name: '灯塔', recipe: null, results: [{ asset, width: 40, height: 20 }], current: 0, size: 100, steps, outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const [check] = await kernel.checkSteps((outcome as { result: { id: string } }).result.id)
+    expect(await lies(check!.blocker!)).toEqual(UPRIGHT)
+
+    const [hash] = asset.split('.') as [string]
+    const [added] = await kernel.addMaterials([{ path }])
+    const { id } = added as { id: string }
+    for (const width of [1024, 512, 256] as const) {
+      expect(await kernel.materialThumbnail(hash, width)).not.toBeNull()
+      expect(await kernel.thumbnail(asset, width)).not.toBeNull()
+    }
+    await kernel.deleteMaterials([id])
+    await kernel.emptyMaterials([id])
+    expect((await readdir(dataDir, { recursive: true })).filter((name) => name.includes(hash))).toEqual([])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

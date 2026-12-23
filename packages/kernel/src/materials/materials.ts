@@ -107,6 +107,8 @@ interface MaterialsOptions {
   projects(): Promise<ListedProject[]>
   /** What the picture at `path`, of media type `type`, was made with, as its file says; null when it does not. */
   made?(path: string, type: string): Promise<MaterialDetail['made'] | null>
+  /** Deletes what the app keeps elsewhere that it made from the files `hashes`, which nothing here points to any more. */
+  dropped(hashes: string[]): Promise<void>
   /** Hears that the library changed, which `state` then tells. */
   changed(): void
   warn(message: string): void
@@ -177,8 +179,8 @@ export class Materials {
         this.read(false)
       },
       dropped: (hashes: string[]) =>
-        void this.#serially(() => this.#dropSmall(hashes)).catch((error: unknown) =>
-          options.warn(`could not delete small pictures of the library: ${messageOf(error)}`),
+        void this.#serially(() => this.#dropMade(hashes)).catch((error: unknown) =>
+          options.warn(`could not delete what was made from files of the library: ${messageOf(error)}`),
         ),
       warn: options.warn,
     }
@@ -775,16 +777,18 @@ export class Materials {
           for (const file of files) relate(index, file)
           return dropUnused(index, files)
         })
-        await this.#dropSmall(unused)
+        await this.#dropMade(unused)
       } finally {
         this.#forgetting.clear()
       }
     }
   }
 
-  /** Deletes the small pictures of files that nothing points to any more. */
-  async #dropSmall(hashes: string[]): Promise<void> {
+  /** Deletes what was made from files that nothing points to any more. */
+  async #dropMade(hashes: string[]): Promise<void> {
+    if (!hashes.length) return
     for (const hash of hashes) for (const width of THUMB_WIDTHS) await rm(this.#small(hash, width), { force: true })
+    await this.#o.dropped(hashes)
   }
 
   /**

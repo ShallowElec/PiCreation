@@ -68,7 +68,7 @@ import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
 import { ProcessSupervisor, runSpecSchema } from './processes'
 import { PrefsStore } from './prefs'
-import { PROJECT_FILE } from './project'
+import { namesIn, PROJECT_FILE } from './project'
 import { Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
@@ -144,7 +144,7 @@ import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
-import type { ThumbWidth } from './shared/thumbs'
+import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
 import { uprightCopies } from './upright'
 import { Dispatcher, Plans, startTask } from './tools/dispatcher'
@@ -618,7 +618,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
   const health = new ProviderHealth(() => emit('plugins', plugins.info()))
-  const upright = uprightCopies(join(dataDir, 'upright'))
+  const [thumbDir, uprightDir] = [join(dataDir, 'thumbs'), join(dataDir, 'upright')]
+  const upright = uprightCopies(uprightDir)
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
@@ -803,6 +804,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const readers = contributions.list('importers', { enabled: true }).filter((importer) => importer.data.keeps === false)
       await Promise.all(readers.map((importer) => plugins.settled(importer.plugin)))
       return embeddedPrompt(formats, file, type)
+    },
+    // A picture that is in a project as well has them made again when they are next asked for.
+    dropped: async (hashes) => {
+      const gone = new Set(hashes)
+      for (const folder of [...THUMB_WIDTHS.map((width) => join(thumbDir, String(width))), uprightDir])
+        for (const name of await namesIn(folder)) if (gone.has(name.slice(0, 64))) await rm(join(folder, name), { force: true })
     },
     changed: () => materialsNews.changed(),
     warn: (message) => logs.add('kernel', 'warn', message),
@@ -1246,7 +1253,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     LAN_SHARE,
   )
   const prepared = new PreparedDownloads(base)
-  const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
+  const thumbnailAt = thumbnails(thumbDir)
   registerReadTools(tools, {
     views,
     backends: (account) => backends.info(account),

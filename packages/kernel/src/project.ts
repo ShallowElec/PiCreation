@@ -153,7 +153,7 @@ const exists = (path: string) =>
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
 /** The names in a folder; none when it is not there. */
-const namesIn = (dir: string) =>
+export const namesIn = (dir: string) =>
   readdir(dir).catch((error: unknown) => {
     if (gone(error)) return []
     throw error
