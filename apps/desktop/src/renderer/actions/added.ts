@@ -3,6 +3,9 @@
  * there, so that its field takes what is typed next (`actions/text.ts` asks the kernel for them).
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import { cardRects } from '@picreation/kernel/shared/image'
+import { draftRect } from '../canvas/geometry'
+import type { Store } from '../store'
 import type { Refusal } from './commands'
 
 export interface Added {
@@ -29,6 +32,16 @@ export function withAdded(doc: ProjectDocument, added: readonly Added[]): Projec
   })
   return nodes.length ? { ...doc, nodes: { ...doc.nodes, ...Object.fromEntries(nodes) } } : doc
 }
+
+/**
+ * Where the cards on the canvas are (`cardRects`), with those of what is being added, made or brought in, so new ones can
+ * be placed clear of them.
+ */
+export const allRects = ({ state: { doc, added, making, arriving } }: Store) => [
+  ...cardRects(withAdded(doc, added)),
+  ...making.map(draftRect),
+  ...arriving.map((a) => a.rect),
+]
 
 /** What the card of node `id` is told by on this page, whichever way the node came to be. */
 export const cardKey = (added: readonly Added[], id: string): string => added.find((a) => a.id === id)?.key ?? id

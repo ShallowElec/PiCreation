@@ -12,6 +12,7 @@ import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
+import { draftRect } from '../canvas/geometry'
 import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
 import { register } from '../unsaved'
@@ -291,6 +292,20 @@ it.each([
     },
   )
   expect(vi.mocked(toast).mock.calls).toEqual(said)
+})
+
+it('pasted cards land clear of a card still being made there', async () => {
+  vi.spyOn(api, 'adoptAssets').mockResolvedValue([])
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  execute.mockClear()
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  const { params } = picture('灯塔')
+  const making = { at: { x: 0, y: 0 }, recipe: (params as ImageParams).recipe!, inputs: [] }
+  store.set({ contributions: { entries: [] }, backend: { models: [], backends: [] } as unknown as BackendInfo, making: [making] })
+  const copied = { kind: 'picreation/pictures' as const, nodes: [{ key: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }], edges: [] }
+  await paste(store, copied, { x: 0, y: 0 })
+  const [{ position }] = (execute.mock.calls[0]![0].args as { nodes: [NodeRecord] }).nodes
+  expect(intersects({ ...position, w: 256, h: 256 }, draftRect(making))).toBe(false)
 })
 
 it('pasting a card whose workflow file is in no project sends it without that file', async () => {

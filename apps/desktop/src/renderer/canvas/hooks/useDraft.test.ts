@@ -784,6 +784,18 @@ it('Enter and Escape pressed again while a new picture is being made make no oth
   expect([prompts(), seen.drafting.making.map((d) => d.recipe.prompt)]).toEqual([['雾'], ['雾']])
 })
 
+it('a picture selected while a draft left by Escape is still being made stays selected', async () => {
+  const { answers } = answering()
+  const store = storeOf({ p })
+  const seen = {} as Seen
+  const page = mountDrafting(store, (now) => Object.assign(seen, now))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 900 }, [], act.newRecipe(store, '雾')))
+  await page.settle(() => void seen.drafting.leaveDraft())
+  await page.settle(() => seen.drafting.setSelection(new Set(['p'])))
+  await page.settle(() => answers[0]?.resolve({ ok: true, rev: store.state.rev, result: { id: 'a', ids: ['a'] } }))
+  expect([...seen.selection]).toEqual(['p'])
+})
+
 it('a new picture still being made shows on the canvas opened again, and another begun there lands clear of it', async () => {
   answering()
   const store = storeOf({})

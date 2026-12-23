@@ -55,6 +55,7 @@ import { hueOf } from '../chrome/Header'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'
+import { isTyping } from '../keys'
 import { modelTitle, tierName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
@@ -1073,6 +1074,9 @@ export function DraftCard({
   })
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
+  // It has the keys as it opens; not made, it takes them back unless another field has them by then.
+  const [takesKeys, setTakesKeys] = useState(!making)
+  useEffect(() => setTakesKeys(!making && !isTyping(document.activeElement)), [making])
   const setPrompt = (prompt: string) => edit.set({ prompt })
   const words = act.draftPrompt(doc, draft)
   const field = (
@@ -1081,7 +1085,7 @@ export function DraftCard({
       value={words}
       blank={act.draftPrompt(doc, { ...draft, recipe: { ...recipe, prompt: '' } })}
       placeholder="描述你想要的画面，回车生成"
-      focus={!making}
+      focus={takesKeys}
       onCommit={setPrompt}
       onDraft={fromText ? setPrompt : undefined}
       onSubmit={go}

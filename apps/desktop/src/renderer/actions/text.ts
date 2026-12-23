@@ -21,9 +21,8 @@ import type { Rect } from '../canvas/camera'
 import { clearSpot, seenIn } from '../canvas/geometry'
 import type { Store } from '../store'
 import { register } from '../unsaved'
-import { withAdded, type Added } from './added'
+import { allRects, withAdded, type Added } from './added'
 import { send, type Refusal } from './commands'
-import { allRects } from './image'
 
 /**
  * Adds an empty text with its middle at `at`, or the nearest place there where the room its words may grow into

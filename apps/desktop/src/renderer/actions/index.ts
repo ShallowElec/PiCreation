@@ -43,7 +43,6 @@ export {
 } from './commands'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
-  allRects,
   applyFix,
   askedForLess,
   cancelRuns,
@@ -89,7 +88,7 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { cardKey, named, withAdded, type Added } from './added'
+export { allRects, cardKey, named, withAdded, type Added } from './added'
 export { createNote, createText, dropAdded, latestText, setText, textFor, writeAdded } from './text'
 export { saveView } from './views'
 export {

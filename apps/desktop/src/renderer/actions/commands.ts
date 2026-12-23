@@ -1,7 +1,6 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
 import type { Actor, Outcome, Undone } from '@picreation/core'
 import {
-  cardRects,
   connectBlocker,
   isVideo,
   nameFromPrompt,
@@ -35,6 +34,7 @@ import { holds, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
+import { allRects } from './added'
 
 /**
  * The kernel's refusals of what a write leaves that are worded for the user, by their opening: a node's params, named
@@ -562,7 +562,7 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
   if (pictures) toast(`有 ${pictures} 张图在原来的项目里找不到了，粘贴过来会是空的`)
   const { doc, backend, contributions } = store.state
-  const there = settledIn(placed(withoutSources(copied, missing), at, cardRects(doc), view), doc)
+  const there = settledIn(placed(withoutSources(copied, missing), at, allRects(store), view), doc)
   const nodes = namedHere(there, backend, stepFieldsOf(contributions.entries))
   const outcome = await send('canvas.paste', { nodes, edges: copied.edges })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []

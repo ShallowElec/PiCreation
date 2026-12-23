@@ -13,8 +13,9 @@ import { bounds, nodeRect, placeAround } from '../canvas/geometry'
 import type { Source } from '../canvas/incoming'
 import type { Store } from '../store'
 import { toast } from '../toast'
+import { allRects } from './added'
 import { connect, send, worded, type Refusal } from './commands'
-import { allRects, NODE_SIZE } from './image'
+import { NODE_SIZE } from './image'
 
 /** The picture formats a project stores. */
 const IMPORTABLE = new Set(['image/png', 'image/jpeg', 'image/webp'])

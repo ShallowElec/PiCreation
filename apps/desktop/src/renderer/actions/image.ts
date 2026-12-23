@@ -5,7 +5,6 @@
 import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import {
   canMake,
-  cardRects,
   connectBlocker,
   connectedSockets,
   fitChange,
@@ -49,7 +48,7 @@ import type { DraggedModel } from '../canvas/incoming'
 import { besides, draftRect, nodeRect } from '../canvas/geometry'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { withAdded } from './added'
+import { allRects } from './added'
 import { createdId, failed, send, setRecipe, setRecipes, tell, type Refusal } from './commands'
 
 export { NODE_SIZE }
@@ -364,16 +363,6 @@ export function hearDrafts(store: Store): void {
     })
   }
 }
-
-/**
- * Where the cards on the canvas are (`cardRects`), with those of what is being added, made or brought in, so new ones can
- * be placed clear of them.
- */
-export const allRects = ({ state: { doc, added, making, arriving } }: Store) => [
-  ...cardRects(withAdded(doc, added)),
-  ...making.map(draftRect),
-  ...arriving.map((a) => a.rect),
-]
 
 /**
  * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. It takes the same

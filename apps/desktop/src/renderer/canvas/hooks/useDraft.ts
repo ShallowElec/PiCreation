@@ -808,8 +808,10 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         dropStart()
         return
       }
-      await finishDraft(false)
+      const left = finishDraft(false)
+      // At once, so that neither its picture is selected once made nor what the person selects meanwhile let go.
       select(NOTHING)
+      await left
     },
     startDraft,
     finishDraft,

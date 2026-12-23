@@ -19,6 +19,7 @@ import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('HTMLElement', class {})
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -2483,6 +2484,19 @@ it('a new picture the kernel did not make says why on its card, with 重试', as
   expect(page.tagged('span').find((s) => s.class === 'card2d-reason')?.['data-tip']).toBe('操作未完成，请重试（Failed to fetch）')
   await page.click('重试')
   expect(retry).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['takes the keys back', null, true],
+  ['leaves them to another field being typed in by then', 'TEXTAREA', false],
+])('a new picture the kernel did not make %s', async (_, tagName, takes) => {
+  const store = storeWith(picture({ recipe }))
+  const page = mount(drafted(store, { making: true }))
+  await page.settle()
+  Object.assign(document, { activeElement: tagName && Object.assign(new HTMLElement(), { tagName }) })
+  page.show(drafted(store, { notMade: { said: '操作未完成，请重试' } }))
+  await page.settle()
+  expect(page.focused() !== undefined).toBe(takes)
 })
 
 it('a draft card folds its submission preview inside 更多设置 without repeating unlinked prompts on the card face', async () => {
