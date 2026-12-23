@@ -821,7 +821,8 @@ it.each<[string, number | null, string]>([
 ])('a card whose edit step is current, with %s', async (_, seed, tip) => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20 }])
+  // On the picture it has, the steps after it are checked on what it made, which a new picture has it make again.
+  vi.spyOn(api, 'checkSteps').mockImplementation(async (_, options) => [{ id: 's1', costs: [], seconds: options?.anew ? 20 : 5 }])
   const fixed = { ...recipe, seed }
   const removed = step('s1')
   const output = { asset: `${'b'.repeat(64)}.png`, width: 512, height: 384, made: { input: ASSET, step: callOf(removed), seed: 1 } }

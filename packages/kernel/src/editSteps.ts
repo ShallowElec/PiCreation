@@ -68,6 +68,11 @@ export interface StepJob {
   /** Null while the picture has nothing to edit yet; without an `asset`, for a check, one still to be made (`pictureToCome`). */
   input: StepInput | Omit<StepInput, 'asset'> | null
   steps: ContributedStep[]
+  /**
+   * For a check, what those of them that are current made, by id: the next step reads that, which may be larger or longer
+   * than the step's plan says.
+   */
+  made?: Record<string, StepInput>
   /** The picture's own description ('' for an imported one): what a redraw draws when the step says nothing. */
   description: string
   /** The picture's recipe: its model is tried first for each engine call, and the calls' sampling starts from it. */
@@ -298,13 +303,13 @@ export class EditSteps implements StepRuns {
 
   /**
    * What each step would do, in order: why it cannot run, the size it makes, what its engine calls cost and who runs
-   * them. Each step is checked with the output of the one before it as its input, so a step after one that cannot
-   * work out its output says it waits for that.
+   * them. Each step is checked with the output of the one before it as its input, the one it made (`StepJob.made`) or
+   * plans, so a step after one that cannot work out its output says it waits for that.
    */
   async check(job: StepJob): Promise<StepCheck[]> {
     let input: StepMedia | string = '图片还没有结果'
     try {
-      if (job.input) input = { ...this.#media(job.input), path: ('asset' in job.input && (await this.#d.assetPath(job.input.asset))) || '' }
+      if (job.input) input = await this.#read(job.input)
     } catch (error) {
       // The picture they work on cannot be handed to any of them.
       return job.steps.map((step) => ({ id: step.id, blocker: messageOf(error), cause: 'fault', costs: [] }))
@@ -313,7 +318,8 @@ export class EditSteps implements StepRuns {
     for (const step of job.steps) {
       const { check, output } = await this.#check(step, input, job)
       checks.push(check)
-      if (step.on) input = output
+      const made = job.made?.[step.id]
+      if (step.on) input = made ? await this.#read(made) : output
     }
     return checks
   }
@@ -574,6 +580,11 @@ export class EditSteps implements StepRuns {
   #media(input: Omit<StepInput, 'asset'>): Omit<StepMedia, 'path'> {
     const { kind, width, height, duration, fps } = input
     return { kind, width, height, ...(duration === undefined ? {} : { duration }), ...(fps === undefined ? {} : { fps }) }
+  }
+
+  /** What a check's step reads: `input`, with its file where there is one yet. */
+  async #read(input: StepInput | Omit<StepInput, 'asset'>): Promise<StepMedia> {
+    return { ...this.#media(input), path: ('asset' in input && (await this.#d.assetPath(input.asset))) || '' }
   }
 
   /** One step's check, and what the next step reads: the output it plans, or why that is not known. */

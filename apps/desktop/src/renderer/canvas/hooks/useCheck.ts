@@ -236,7 +236,8 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   const on = p?.steps.filter((step) => step.on && !(same && fresh.has(step.id))) ?? []
   const { entries } = store.state.contributions
   const steps = key.slice(key.indexOf('\n') + 1)
-  const toCome = p && pictureToCome(p) ? true : undefined
+  // As the picture is, the checks read what steps made that ran on it, which a new picture has them make again.
+  const toCome = p && (pictureToCome(p) || (!same && fresh.size)) ? true : undefined
   const checks = await checkStepsOnce(store, id, steps, toCome)
   // What the run button says is what a press of it agrees to (`shownSteps`).
   if (!toCome) noteStepChecks(entries, id, steps, checks, true)

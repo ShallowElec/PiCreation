@@ -888,8 +888,15 @@ export class Session {
     if (!p) return []
     const base = currentResult(p)
     const job = this.#stepJob(node, p, (anew && pictureToCome(p)) ?? (base ? stepInput(base) : null), p.steps)
+    const made: Record<string, StepInput> = {}
+    // A run that makes the picture first makes what its steps made anew.
+    for (const { step, fresh, output } of anew ? [] : stepChain(p)) {
+      const file = fresh && output && stepInput(output)
+      if (file) made[step.id] = file
+    }
     return this.#backends.steps.check({
       ...job,
+      made,
       ...(account === undefined ? {} : { account }),
       ...(shown ? { named: agreed(p.steps, { tasks: {}, shown }) } : {}),
     })
