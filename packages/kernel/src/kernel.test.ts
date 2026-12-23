@@ -219,6 +219,29 @@ describe('opening another project while the changes to the open one cannot be sa
     expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
   })
 
+  it('removes the copy of a project that is imported when the changes made meanwhile cannot be saved', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    const { open } = Project
+    vi.spyOn(Project, 'open').mockImplementationOnce(async (...asked) => {
+      await blocked()
+      await write()
+      return open.apply(Project, asked)
+    })
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow(FOLDER)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+  })
+
+  it('keeps a project that is imported when it is open and only the list of recent ones cannot be written', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    vi.spyOn(Projects.prototype, 'opened').mockRejectedValueOnce(new Error('EACCES'))
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow('EACCES')
+    const { dir: imported } = (await kernel.session()).project
+    expect({ other: imported === other, files: await readdir(imported) }).toMatchObject({
+      other: false,
+      files: expect.arrayContaining(['project.json']) as unknown,
+    })
+  })
+
   it('saves them and opens it as the person has it tried again once there is room', async () => {
     await blocked()
     await write()
@@ -1517,6 +1540,17 @@ it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string
       return to
     },
   ],
+  [
+    'it was deleted, and restored beside a new one that has its name and none of that',
+    async (kernel, before) => {
+      const { batch } = await kernel.trashProject(before)
+      await kernel.newProject()
+      const { project, runs } = await kernel.session()
+      expect([project.dir, runs, await kernel.listShares()]).toEqual([before, [], []])
+      await kernel.restoreProject(batch)
+      return `${before} 3`
+    },
+  ],
 ])('takes the share links, the failures and what 素材库 keeps of a project along to the folder it is in now when %s', async (_, move) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const dataDir = join(dir, 'data')
@@ -1547,6 +1581,29 @@ it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string
     ])
     const [material] = await kernel.readMaterials([(added as { id: string }).id])
     expect(material?.sources[0]?.project?.key).toBe(await openKey())
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('deletes what is kept of a project along with it as it has been in the trash for 30 days', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const [dataDir, projectsDir] = [join(dir, 'data'), join(dir, 'projects')]
+  const at = join(projectsDir, '.trash', '海边-20200101000000')
+  const runs = KeptRuns.fileOf(dataDir, at)
+  const shares = async () => {
+    const kept = new Shares(join(dataDir, 'shares'), () => undefined)
+    await kept.load()
+    return kept
+  }
+  for (const folder of [at, dirname(runs)]) await mkdir(folder, { recursive: true })
+  await writeFile(runs, '[]')
+  await (await shares()).create(at, '作品', [])
+  const kernel = await createKernel({ dataDir, projectsDir, version: '1.2.3', fakeBackend: true })
+  try {
+    await kernel.listProjects()
+    expect([existsSync(at), existsSync(runs), (await shares()).list(at)]).toEqual([false, false, []])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

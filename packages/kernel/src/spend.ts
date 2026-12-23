@@ -69,7 +69,8 @@ export interface Spender {
  * itself makes sure, so it is not weighed, and nobody is asked.
  */
 export interface SpendRequest extends Spender, StepsRun {
-  kind: RunKind
+  /** `held` lets the held runs of `nodes` go on (`RunState.paused`), each weighed as it does at what is left of it. */
+  kind: RunKind | 'held'
   nodes: string[]
   /**
    * Pictures about to be added, weighed with `nodes` as one, so a set the person declines is never added. Approved,
@@ -174,15 +175,15 @@ export interface Spending {
   /** The request a generation of `node` for `account` would wait for in place of ordering another, at no cost. */
   lostJob(node: string, account: string | undefined): string | undefined
   /** Who else has paid for what a run of `kind` would make of `nodes` and can still fetch it, by name. */
-  othersJobs(nodes: string[], kind: RunKind, account: string | undefined): string[]
+  othersJobs(nodes: string[], kind: RunKind | 'held', account: string | undefined): string[]
   /**
    * What a run of `node` for `account` would cost, with `recipe` in place of its own when given, or of its edit steps
-   * that `how` asks for; without `how`, what its run of them under way has still to make. The steps go where the person
-   * was `shown` they go.
+   * that `how` asks for; without `how`, what its run of them under way has still to make. Of its `held` run, what is
+   * left of it, refused while its price is not known yet. The steps go where the person was `shown` they go.
    */
   estimate(
     node: string,
-    kind: RunKind,
+    kind: RunKind | 'held',
     account: string | undefined,
     recipe?: Recipe,
     how?: StepsRun,
@@ -221,6 +222,11 @@ export interface Spending {
    * this one. With `more`, one whose whole is weighed again is as it starts.
    */
   runSteps(node: string, origin: RunOrigin, weighed: Estimate, how: StepsRun, shown?: ShownPlaces, more?: WeighMore): void
+  /**
+   * Lets those of the held runs of `nodes` go that `account` started; `weighed` is what the gate weighed each at. With
+   * `more`, each is weighed again as it is sent.
+   */
+  continueRuns(nodes: string[], account: string | undefined, weighed: Map<string, Estimate>, more?: WeighMore): void
 }
 
 export interface SpendOptions {
@@ -243,7 +249,7 @@ export interface SpendOptions {
 /** How long a grant for planned pictures lasts: they are added and started right after the approval. */
 const GRANT_MS = 60_000
 
-const VERB: Record<RunKind, string> = { generate: '生成', steps: '运行' }
+const VERB: Record<SpendRequest['kind'], string> = { generate: '生成', steps: '运行', held: '继续' }
 const verbOf = (request: SpendRequest | OutsideSpend) => (request.kind === 'spend' ? request.title : VERB[request.kind])
 
 /** Why a run did not start, by how its question ended. */
@@ -415,6 +421,8 @@ export class SpendGate {
     if (this.#options.accountNeeded && request.account === undefined)
       throw new KernelError('unavailable', `未${verb}：没有指明花费记在谁名下`)
     const session = this.#options.session()
+    const held = request.kind === 'spend' ? undefined : heldByOthers(session, request)
+    if (held !== undefined) throw new KernelError('forbidden', `未${verb}：${held}`)
     const { actor, turn, account, accountName } = request
     const origin: RunOrigin = {
       actor,
@@ -451,6 +459,7 @@ export class SpendGate {
       const more = isPerson(actor) ? undefined : { whole: allowance !== undefined && !agreed, weigh }
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
+      else if (request.kind === 'held') session.continueRuns([...each.keys()], request.account, each, more)
       else if (request.kind === 'steps')
         for (const [node, cost] of each) session.runSteps(node, origin, cost, request, shownOf(request, node), more)
       else {
@@ -513,8 +522,8 @@ export class SpendGate {
     if (isPerson(request.actor) && !this.#options.budget(whose(request))) return
     const signal = request.signal ?? new AbortController().signal
     if (request.kind === 'spend') return request.priceable?.(signal)
-    // Edit steps wait as they come to each engine call, which is weighed then.
-    if (request.kind === 'steps') return
+    // Edit steps wait as they come to each engine call, which is weighed then, and a held run is refused meanwhile.
+    if (request.kind !== 'generate') return
     const { nodes, planned = [], account } = request
     const fresh = nodes.filter((node) => !waits.includes(node))
     const own = fresh.flatMap((node) => readImage(session.bus.document.nodes[node])?.recipe ?? [])
@@ -531,10 +540,8 @@ export class SpendGate {
       const cost = (await request.estimate()).filter((c) => c.amount > 0)
       return { ...notWeighed(), own: { cost, unpriced: request.unpriced?.() ?? [] } }
     }
-    const { nodes, kind, planned = [] } = request
-    // A picture already queued or running is not queued again, so it adds nothing; it counts once, as under way.
-    const going = goingStates(session, request).map((r) => r.node)
-    const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
+    const { kind, planned = [] } = request
+    const fresh = startsOf(session, request)
     // Taken in the same step as the estimates below read the document, so the jobs queued are the ones priced.
     const jobs = new Map(kind === 'generate' ? fresh.map((node) => [node, session.job(node, request.account)]) : [])
     const waiting = new Set([...asked, ...waitsOf(session, request)])
@@ -629,8 +636,9 @@ export class SpendGate {
     if (grant) return { ask: null, adds, each, more: NOTHING, jobs, waiting, agreed: grant.agreed }
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
     // approved but not added yet, or waiting on the person, and what a request whose end is not known may cost, such as
-    // one called off that its platform never said it cancelled. All are read in one step, before the estimates are awaited:
-    // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
+    // one called off that its platform never said it cancelled. All are read in one step with what is spent, before the
+    // estimates are awaited: a question answered meanwhile moves its cost from held to under way, and a run that ends
+    // moves its own to what is spent, so read apart they would be in neither or in both.
     // On a server, another person's runs and holds weigh on their budget, not this one's.
     const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
     const ofRun = request.kind === 'spend' ? request.more : undefined
@@ -651,6 +659,9 @@ export class SpendGate {
     const open = session.openCosts().filter((o) => theirs(o.origin?.account))
     const unsettled = open.flatMap((o) => o.cost ?? [])
     const unknown = open.filter((o) => !o.cost)
+    const spent = this.spent(account)
+    const rest = allowance && left(allowance)
+    const charged = goingNow.map((node) => session.charged(node))
     // Each run is weighed as the kind it is now: a generation that has stored its pictures and gone on to its edit steps
     // has only the steps still out of date to come, its pictures and the steps stored being spent already.
     const going =
@@ -664,16 +675,12 @@ export class SpendGate {
           )
         : []
     // What a run has made is in the ledger already, which `spent` reads. A generation's estimate still holds it, so only
-    // the rest is to come; a run of steps is estimated at the steps not stored yet, which is the rest. A generation whose
-    // platform has gone away meanwhile cannot be estimated, so it counts at what the queue last showed for it.
+    // the rest is to come; a run of steps is estimated at the steps not stored yet, which is the rest.
     const toCome = (i: number): Cost[] => {
-      const run = goingRuns[i]
       const cost = going[i]?.cost ?? []
-      if (!run || run.kind === 'steps') return cost
-      return unpaid(cost.length || !run.cost ? cost : [run.cost], session.charged(run.node))
+      return goingRuns[i]?.kind === 'steps' ? cost : unpaid(cost, charged[i] ?? [])
     }
     const under = [...goingNow.flatMap((_, i) => toCome(i)), ...held.flatMap((h) => h.cost)]
-    const spent = this.spent(account)
     const past = budget && pastBudget(budget, [...spent, ...under, ...unsettled], adds)
     // The person is asked about a price nobody knows, but not at every press once they chose that place for the task so:
     // that holds for one call at a time, while their budget is known not to be used up. Several, of one press or of one
@@ -691,7 +698,7 @@ export class SpendGate {
     ]
     // Whether an amount holds cannot be told while part of what counts against it has no price, so the person says.
     const doubt = !past && adds.length > 0 && budget && unknown.length > 0
-    const allowed = allowance && within(left(allowance), [...mine, ...adds])
+    const allowed = rest && within(rest, [...mine, ...adds])
     const unsure = allowed && unknown.some((o) => o.origin?.actor === request.actor)
     const may = !past && !doubt && !unagreed.length && (user || !adds.length || (allowed && !unsure))
     if (may && !others.length) return { ask: null, adds, each, more, jobs, waiting }
@@ -794,10 +801,50 @@ const whose = (request: Spender): string => request.account ?? OWNER
 const shownOf = (request: SpendRequest, node: string): ShownPlaces | undefined =>
   request.shown?.[node] ?? (isPerson(request.actor) ? {} : undefined)
 
-/** The runs queued or running, each as the kind it is now, but for those that give way to `request` once it starts. */
+/** Whose the held run `run` of a picture of `request` is: its own person's, who alone may let it go, or someone else's. */
+const heldOf = (session: Spending, request: SpendRequest, run: RunState): 'own' | 'theirs' | undefined => {
+  if (run.state !== 'queued' || !run.paused || !request.nodes.includes(run.node)) return undefined
+  return (session.runs.origin(run.node)?.account ?? OWNER) === whose(request) ? 'own' : 'theirs'
+}
+
+/** Whether `run` is a held one that `request` lets go on. */
+const isHeldOf = (session: Spending, request: SpendRequest | OutsideSpend, run: RunState) =>
+  request.kind === 'held' && heldOf(session, request, run) === 'own'
+
+/**
+ * Why `request` starts nothing, when that is for held runs of someone else's: whose they are, and what to do with those
+ * of one's own.
+ */
+const heldByOthers = (session: Spending, request: SpendRequest): string | undefined => {
+  const states = session.runs.states()
+  const theirs = states.filter((r) => heldOf(session, request, r) === 'theirs').map((r) => session.runs.origin(r.node))
+  if (!theirs.length || startsOf(session, request).length) return undefined
+  const names = [...new Set(theirs.map((o) => o?.accountName ?? o?.account ?? OWNER))].join('、')
+  const own = states.some((r) => heldOf(session, request, r) === 'own')
+  return `${names} 提交的任务已暂停，只有本人能继续${own ? '。你自己的任务也已暂停，请点「继续」' : ''}`
+}
+
+/**
+ * The runs queued or running, each as the kind it is now, but for those that give way to `request` once it starts and
+ * the held ones it lets go on.
+ */
 const goingStates = (session: Spending, request: SpendRequest | OutsideSpend) =>
   session.runs.states().flatMap((r) => {
-    if (r.state === 'failed') return []
+    if (r.state === 'failed' || isHeldOf(session, request, r)) return []
     const shown = request.kind === 'steps' && request.nodes.includes(r.node) ? shownOf(request, r.node) : undefined
     return r.state === 'queued' || !shown || !givesWay(r.waits, shown) ? [r] : []
   })
+
+/**
+ * The pictures `request` starts a run of, or lets go on. One already queued or running is not queued again, so it adds
+ * nothing; it counts once, as under way.
+ */
+const startsOf = (session: Spending, request: SpendRequest): string[] => {
+  if (request.kind === 'held')
+    return session.runs
+      .states()
+      .filter((r) => isHeldOf(session, request, r))
+      .map((r) => r.node)
+  const going = goingStates(session, request).map((r) => r.node)
+  return [...new Set(request.nodes)].filter((node) => !going.includes(node))
+}

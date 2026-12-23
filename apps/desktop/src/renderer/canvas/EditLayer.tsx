@@ -60,7 +60,7 @@ const NO_TASKS: readonly string[] = []
  * The engine tasks of a step of kind `kind`, set to `settings`, that an engine of this machine does for nothing: none
  * once a model that costs, such as a platform's, was chosen for the step, which stays the one it runs on.
  */
-export function needsHere(
+function needsHere(
   kind: Contribution<'editSteps'> | undefined,
   settings: Step['settings'],
   backend: Pick<BackendInfo, 'models' | 'backends' | 'runsOn'>,

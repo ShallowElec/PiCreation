@@ -397,7 +397,7 @@ export interface StepsRun {
   until?: string
   /** That step runs even when it is current, for more results of it. */
   again?: true
-  /** It spends nothing: it runs none of the steps once one of them calls an engine or costs anything. */
+  /** It spends nothing: it ends before the first of the steps that calls an engine or costs anything, or cannot run. */
   free?: true
 }
 

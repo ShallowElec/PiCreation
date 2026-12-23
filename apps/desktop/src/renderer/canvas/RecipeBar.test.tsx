@@ -966,6 +966,11 @@ it.each([
   expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase, ...asks }, 'fresh')).toEqual(line)
 })
 
+it('a run held after a restart says about what the rest of it costs', () => {
+  const cost = { amount: 1.2, currency: 'USD' }
+  expect(statusOf({ node: 'n1', state: 'queued', kind: 'generate', paused: true, cost }, 'fresh')).toMatchObject({ cost, bad: false })
+})
+
 it.each([
   ['generate', '生成中'],
   ['steps', '编辑中'],

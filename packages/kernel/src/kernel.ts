@@ -1323,8 +1323,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       if (session === closing) session = null
     },
     async moved(from, to) {
-      await shares.move(from, to)
+      if (to === null) {
+        await KeptRuns.drop(dataDir, from)
+        return shares.drop(from)
+      }
+      // The runs first, as they are only renamed, which a full disk still takes.
       await KeptRuns.move(dataDir, from, to)
+      await shares.move(from, to)
       if (hasMaterials) await materials.results.move(from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),

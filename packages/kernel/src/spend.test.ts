@@ -102,6 +102,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
       queued.push(`steps:${node}`)
       weighed.set(node, at)
     },
+    continueRuns: () => undefined,
   }
   return { session, queued, entries, weighed, unpriced, kinds, edit, open }
 }
@@ -674,18 +675,6 @@ describe('SpendGate', () => {
     expect(queued).toEqual(['a'])
   })
 
-  it('counts a run under way whose platform has gone away at the cost the queue shows for it', async () => {
-    const { session } = project()
-    const away: Spending = {
-      ...session,
-      runs: { ...session.runs, states: () => [{ node: 'a', state: 'queued', kind: 'generate', cost: yuan(1) }] },
-      estimate: async (node, ...rest) => (node === 'a' ? NOTHING : session.estimate(node, ...rest)),
-    }
-    const { spend, asked } = gate(away, 1.5)
-    await spend.run(user(['b']))
-    expect(asked).toMatchObject([{ title: '生成后会超出预算' }])
-  })
-
   it('counts what a run waiting on the person would spend against a run weighed meanwhile', async () => {
     const { session, queued } = project()
     const asked: AskRequest[] = []
@@ -710,6 +699,25 @@ describe('SpendGate', () => {
     await first
     expect(asked[1]).toMatchObject({ title: '生成后会超出预算' })
     expect(queued).toEqual(['a'])
+  })
+
+  it('counts a run that ends while another is weighed once', async () => {
+    const charged: Record<string, Cost[]> = {}
+    const { session, queued, entries } = project(['b'], 0, [], charged)
+    const ending: Spending = {
+      ...session,
+      estimate: async (node, ...rest) => {
+        const cost = await session.estimate(node, ...rest)
+        if (node === 'b') {
+          queued.splice(0)
+          entries.push({ kind: 'run', cost: cost.cost } as LedgerEntry)
+        }
+        return cost
+      },
+    }
+    const { spend, asked } = gate(ending, 1.5, 'decline')
+    await expect(spend.run(user(['a']))).rejects.toMatchObject({ code: 'refused' })
+    expect(asked[0]?.details).toMatchObject([{ total: [yuan(2)] }])
   })
 
   it('counts a run approved while a run weighed meanwhile is checking what is under way', async () => {
@@ -847,6 +855,59 @@ describe('SpendGate on a server', () => {
     return { spend, asked }
   }
   const person = (account: string, nodes: string[]): SpendRequest => ({ actor: `user:${account}`, account, kind: 'generate', nodes })
+  /** A project with a run held after a restart on a, that 小李 started, and one on b that `b` did; `going` are those let go. */
+  function heldRuns() {
+    const going: [string, Estimate][] = []
+    const people: Record<string, RunOrigin> = {
+      a: { actor: 'user:li', account: 'li', accountName: '小李' },
+      b: { actor: 'user:b', account: 'b' },
+    }
+    const session: Spending = {
+      ...project().session,
+      runs: {
+        states: () => Object.keys(people).map((node) => ({ node, state: 'queued', kind: 'generate', paused: true })),
+        origin: (node) => people[node],
+        agreed: () => undefined,
+      },
+      estimate: async () => ({ cost: [yuan(1)], unpriced: [] }),
+      continueRuns: (_nodes, _account, weighed) => void going.push(...weighed),
+    }
+    return { session, going }
+  }
+
+  it.each([
+    ['继续', 'held'],
+    ['生成', 'generate'],
+    ['运行', 'steps'],
+  ] as const)('refuses %s on a run held after a restart to anyone but who started it, whom it names', async (verb, kind) => {
+    const { session, going } = heldRuns()
+    const asked = serverGate(session, { b: 10 }).spend.run({ ...person('b', ['a']), kind })
+    await expect(asked).rejects.toMatchObject({ code: 'forbidden', message: `未${verb}：小李 提交的任务已暂停，只有本人能继续` })
+    expect(going).toEqual([])
+  })
+
+  it.each([
+    ['生成', 'generate'],
+    ['运行', 'steps'],
+  ] as const)('says whose a held run is and what to do with one’s own as %s would start neither', async (verb, kind) => {
+    const { spend } = serverGate(heldRuns().session, { b: 10 })
+    const message = `未${verb}：小李 提交的任务已暂停，只有本人能继续。你自己的任务也已暂停，请点「继续」`
+    await expect(spend.run({ ...person('b', ['a', 'b']), kind })).rejects.toMatchObject({ code: 'forbidden', message })
+  })
+
+  it('starts the pictures of a request that can start, though a run of another of them is held', async () => {
+    const { session } = heldRuns()
+    const started = vi.fn<Spending['generate']>()
+    await serverGate({ ...session, generate: started }, { b: 10 }).spend.run(person('b', ['a', 'b', 'c']))
+    expect(started.mock.calls.map(([nodes]) => nodes)).toEqual([['c']])
+  })
+
+  it('lets only the held runs of the person go that asks for them with those of others, and weighs no other', async () => {
+    const { session, going } = heldRuns()
+    const { spend, asked } = serverGate(session, { b: 1.5 })
+    await spend.run({ ...person('b', ['a', 'b']), kind: 'held' })
+    expect({ going, asked }).toEqual({ going: [['b', { cost: [yuan(1)], unpriced: [] }]], asked: [] })
+  })
   const spentBy = (account: string, amount: number): LedgerEntry => ({
     at: 0,
     actor: `user:${account}`,

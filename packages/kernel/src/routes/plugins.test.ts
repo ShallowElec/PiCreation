@@ -41,6 +41,7 @@ function serve(answer: AskAnswer['action']) {
     openCosts: () => [],
     generate: () => {},
     runSteps: () => {},
+    continueRuns: () => {},
   }
   const asked: AskRequest[] = []
   const spend = new SpendGate({
