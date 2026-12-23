@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, openCurrentProject, startOf, test } from './app'
+import { launch, newHome, openCurrentProject, startOf, test } from './app'
 
 test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
   const app = await launch()
@@ -53,10 +53,14 @@ test('a scene script becomes editable text shots, then unrun canvas cards that o
   }
 })
 
-/** Goes to the canvas, which has the page save what was typed first: until then it holds its window open. */
-async function leaveSaved(window: Page) {
-  await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '画布', exact: true }).click()
+/** Loads the project anew from its canvas, which opens once what was typed is saved, and opens its page `name` again. */
+async function reopen(window: Page, name: string) {
+  const views = window.getByRole('navigation', { name: '视图' })
+  await views.getByRole('button', { name: '画布', exact: true }).click()
   await expect(window.locator('.canvas')).toBeVisible()
+  await window.reload()
+  await openCurrentProject(window)
+  await views.getByRole('button', { name, exact: true }).click()
 }
 
 test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画面 takes and keeps what is typed next', async () => {
@@ -69,7 +73,8 @@ test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画�
     await expect(shots.getByLabel('画面')).toBeFocused()
     await window.keyboard.type('阿遥提着录音机跑向灯塔')
     await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
-    await leaveSaved(window)
+    await reopen(window, '分镜')
+    await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
   } finally {
     await app.close()
   }
@@ -108,7 +113,8 @@ test('写剧本 on an empty canvas opens 剧本, which takes what is typed next 
     await expect(script).toBeFocused()
     await window.keyboard.type('，夜')
     await expect(script).toHaveValue('海边灯塔，夜')
-    await leaveSaved(window)
+    await reopen(window, '剧本')
+    await expect(script).toHaveValue('海边灯塔，夜')
   } finally {
     await app.close()
   }
@@ -177,14 +183,60 @@ test('a selection stays in the project after reopening without placing anything 
   }
 })
 
-test('the app quits although what was typed in the script is not saved yet', async () => {
+test('what was typed right before the window closes is there after the next start', async () => {
+  const home = newHome()
+  const first = await launch(home)
+  const page = await first.firstWindow()
+  await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
+  await page.getByRole('main', { name: '剧本' }).getByLabel('剧本', { exact: true }).fill('阿遥跑向灯塔。')
+  await page.getByRole('main', { name: '剧本' }).getByRole('button', { name: '按行拆分', exact: true }).click()
+  await page.getByRole('main', { name: '分镜' }).getByRole('textbox', { name: '画面', exact: true }).fill('阿遥沿海堤跑向灯塔。')
+  // Playwright forgets the process once the app is closed.
+  const child = first.process()
+  await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close())
+  await expect.poll(() => child.exitCode).toBe(0)
+  await first.close()
+
+  const again = await launch(home)
+  try {
+    const window = await again.firstWindow()
+    await window.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '分镜', exact: true }).click()
+    const picture = window.getByRole('main', { name: '分镜' }).getByRole('textbox', { name: '画面', exact: true })
+    await expect(picture).toHaveValue('阿遥沿海堤跑向灯塔。')
+  } finally {
+    await again.close()
+  }
+})
+
+test('the app asks about what it could not save, and quits without it on 仍然退出 alone', async () => {
+  // The page tries for 4 s before it says what it could not save, once for each time.
+  test.slow()
   const app = await launch()
   const page = await app.firstWindow()
+  /** Answers the native questions from now on with button `response`. */
+  const answer = (response: number) =>
+    app.evaluate(({ dialog }, response) => {
+      const said = globalThis as { asked?: string[] }
+      dialog.showMessageBox = ((_: unknown, { message, detail, buttons }: Electron.MessageBoxOptions) => {
+        ;(said.asked ??= []).push([message, detail, ...buttons!].join(' '))
+        return Promise.resolve({ response, checkboxChecked: false })
+      }) as typeof dialog.showMessageBox
+    }, response)
   await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
-  // The save is never answered, so the page asks to stay open when the window closes.
+  // The save is never answered.
   await app.context().route('**/rpc/execute', () => undefined)
-  await page.getByRole('main', { name: '剧本' }).getByLabel('场景名称').fill('潮声')
-  // Playwright forgets the process once the app is closed.
+  const scene = page.getByRole('main', { name: '剧本' }).getByLabel('场景名称')
+  await scene.fill('潮声')
+
+  await answer(0)
+  await app.evaluate(({ app }) => app.quit())
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as { asked?: string[] }).asked), { timeout: 10_000 })
+    .toEqual([expect.stringMatching(/^还有未保存的改动 .*剧本.*：正在保存 取消 仍然退出$/)])
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true)
+  await expect(scene).toHaveValue('潮声')
+
+  await answer(1)
   const child = app.process()
   await app.close()
   await expect.poll(() => child.exitCode).toBe(0)

@@ -2,9 +2,9 @@ import type { Session } from '@picreation/kernel/shared/api'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
-import { Header } from '../chrome/Header'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { Header } from './Header'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
@@ -14,7 +14,7 @@ vi.hoisted(() => {
 })
 
 const sea: FilmSource = { asset: `${'a'.repeat(64)}.png`, kind: 'image', name: '海面' }
-vi.mock(import('./Library'), async (original) => ({
+vi.mock(import('../film/Library'), async (original) => ({
   ...(await original()),
   Library: ({ onUse }: { onUse(source: FilmSource): void }) => <button onClick={() => onUse(sea)}>使用</button>,
 }))

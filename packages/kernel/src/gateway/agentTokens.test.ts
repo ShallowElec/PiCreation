@@ -26,6 +26,8 @@ describe('agent tokens', () => {
     const loaded = new AgentTokens(join(dir, 'agent-tokens.json'), () => undefined)
     await loaded.load()
     expect(loaded.verify(token)).toMatchObject({ id: info.id, account: 'a', scopes: ['view', 'edit'] })
+    // `verify` notes when a token was used without anyone waiting for it.
+    await loaded.close()
   })
 
   it.each([
