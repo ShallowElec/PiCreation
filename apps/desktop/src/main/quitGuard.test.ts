@@ -201,6 +201,7 @@ it('logs each question before quitting and its answer, and that one closed by it
   const load = { online: ['小林'], running: 0, queued: 0 }
   const busy = await quit([SERVER], 'shutdown', undefined, { load, confirmed: false })
   expect(busy.logs).toEqual([
+    'asks the kernel what quitting would end',
     'asks 仍有机器在计费: A6000 租用 仍开着并在计费，关闭应用后它不会自己关机',
     'answered shutdown',
     'asks 服务器上有人在用: 「A6000 租用」上 小林 在线 关机后，他们没做完的工作会中断',

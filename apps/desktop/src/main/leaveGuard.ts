@@ -24,7 +24,7 @@ export function unsavedDialog(left: string | undefined, then: Then) {
 }
 
 export interface LeaveDeps {
-  /** Has the page save what it holds: resolves with what it could not, each with why, or with no list when it failed. */
+  /** Has the page save what it holds: resolves with what it could not, each with why, or with `failed`, why it did not get to it. */
   save(): Promise<unknown>
   /** Asks with `dialog`, whose first button leaves everything as it is: whether the second was picked. */
   confirm(dialog: Electron.MessageBoxOptions): Promise<boolean>
@@ -63,7 +63,17 @@ const lines = (said: unknown): string | undefined =>
         .join('\n')
     : undefined
 
-/** Has the page save what it holds; resolves with what it could not, empty when that is nothing, undefined when it does not say. */
+/** What the page `said` once it was to save, for the log: how much is left, or why it did not get to it. */
+const answer = (said: unknown): string => {
+  if (Array.isArray(said)) return `the page saved what it could, with ${said.length} left`
+  const { failed } = Object(said) as { failed?: unknown }
+  return `the page failed to save: ${withoutPaths(String(failed).slice(0, 200), []).replaceAll('\n', ' ')}`
+}
+
+/**
+ * Has the page save what it holds; resolves with what it could not, empty when that is nothing, undefined when it does
+ * not say. Each step is logged, as a quit that never ends tells nowhere else what it waits for.
+ */
 export async function savePage(d: LeaveDeps): Promise<string | undefined> {
   let late: ReturnType<typeof setTimeout> | undefined
   const silent = new Promise<undefined>((resolve) => {
@@ -72,8 +82,13 @@ export async function savePage(d: LeaveDeps): Promise<string | undefined> {
       resolve(undefined)
     }, SAVE_MS)
   })
+  d.log('asks the page to save')
+  const saved = d.save().then((said) => {
+    d.log(answer(said))
+    return lines(said)
+  })
   try {
-    return await Promise.race([d.save().then(lines), silent])
+    return await Promise.race([saved, silent])
   } finally {
     clearTimeout(late)
   }

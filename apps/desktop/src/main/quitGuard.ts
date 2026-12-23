@@ -161,6 +161,7 @@ type ColabDeps = Pick<QuitDeps, 'colab' | 'ask' | 'confirm' | 'release' | 'faile
  */
 export async function mayQuit(deps: QuitDeps): Promise<boolean> {
   const d = logged(deps)
+  d.log('asks the kernel what quitting would end')
   const unsaved = await d.unsaved().then(
     (why) => why && `项目：${why}`,
     (error: unknown) => cannotSay(d, 'whether the project is saved', isLate(error) && d.answered() ? undefined : null)(error),
