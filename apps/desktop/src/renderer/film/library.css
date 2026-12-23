@@ -7,6 +7,7 @@
   border-left: 1px solid oklch(0.975 0.014 85 / 0.09);
   color: var(--sr-t1, #f2ede5);
   font-size: 13px;
+  outline: none;
 }
 /* Managed, it takes the page under the header, and its end clears the star. */
 .film-library.expanded {

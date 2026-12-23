@@ -169,6 +169,11 @@ export interface State {
   focusClip?: string
   /** What the person opened or closed beside each page of a film (panels.ts); this device keeps it (`keepPanels`). */
   panels: Panels
+  /**
+   * What is typed beside the pages of a film and not sent yet, by what it is for (`useUnsent`), so that no key and no page
+   * that closes a panel takes it away. This window keeps it for when the project is opened again (`keepUnsent`).
+   */
+  unsent: Readonly<Record<string, unknown>>
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport } | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
@@ -435,6 +440,7 @@ export class Store {
       home: false,
       workspace: 'canvas',
       panels: {},
+      unsent: {},
       exportDialog: null,
       storyAt: null,
       firstShot: false,
@@ -576,7 +582,7 @@ export class Store {
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       this.set({
         ...fromSession(session),
-        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {} } : {}),
+        ...(changedPerson ? { background: { ...DEFAULT_BACKGROUND }, start: {}, unsent: {} } : {}),
         machines: null,
       })
       if (changedPerson)
@@ -687,18 +693,24 @@ export function shotAmong<T extends { id: string }>({ focusShot, workspace }: St
 /** Where a window keeps what was written on the empty canvas of the project in `dir`. */
 const startKey = (dir: string) => `picreation.start.${dir}`
 
+/** Where a window keeps what was typed and not sent beside the pages of `project`, by its `projectKey`. */
+const unsentKey = (project: string) => `picreation.unsent.${project}`
+
+type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+/** Whose what a window keeps is: on a server someone else may sign in here next. */
+const personOf = ({ principal }: State) => principal.account ?? principal.id
+
 /**
  * Takes what `storage` kept of what the person wrote on the open project's empty canvas (`State.start`), then keeps it
  * there as it changes, while it holds words: the page loads anew with each project it opens, and they are there again
  * when the person comes back to this one, as from the sample. A project without words is cleared away then, and a new
  * one may get its folder.
  */
-export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>): void {
+export function keepStart(store: Store, storage: VisitStorage): void {
   const key = startKey(store.state.project.dir)
-  /** Whose it is: on a server someone else may sign in here next. */
-  const person = () => store.state.principal.account ?? store.state.principal.id
   const { by, recipe, picked, offer } = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & { by?: string }
-  if (by === person()) {
+  if (by === personOf(store.state)) {
     // One an older version of the app wrote may not fit this one.
     const read = recipeSchema.safeParse(recipe)
     store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer } })
@@ -707,21 +719,34 @@ export function keepStart(store: Store, storage: Pick<Storage, 'getItem' | 'setI
   store.subscribe(() => {
     if (store.state.start === last) return
     last = store.state.start
-    if (startWritten(store.state)) storage.setItem(key, JSON.stringify({ ...last, by: person() }))
+    if (startWritten(store.state)) storage.setItem(key, JSON.stringify({ ...last, by: personOf(store.state) }))
+    else storage.removeItem(key)
+  })
+}
+
+/** Takes what `storage` kept of what the person typed beside the open project's pages, then keeps it there as it changes. */
+export function keepUnsent(store: Store, storage: VisitStorage): void {
+  const key = unsentKey(projectKey(store.state.project))
+  const { by, unsent } = JSON.parse(storage.getItem(key) ?? '{}') as { by?: string; unsent?: State['unsent'] }
+  if (by === personOf(store.state) && unsent) store.set({ unsent })
+  let last = store.state.unsent
+  store.subscribe(() => {
+    if (store.state.unsent === last) return
+    last = store.state.unsent
+    if (Object.keys(last).length) storage.setItem(key, JSON.stringify({ by: personOf(store.state), unsent: last }))
     else storage.removeItem(key)
   })
 }
 
 /**
- * Drops what this window keeps of the empty canvas of the project in `dir`, deleted since: a new one may get its folder.
- * What it returns puts it back, for 撤销.
+ * Drops the words this window keeps of the project in `dir`, deleted since: a new one may get its folder. What it returns
+ * puts them back, for 撤销.
  */
 export function dropStart(dir: string): () => void {
-  const key = startKey(dir)
-  const kept = sessionStorage.getItem(key)
-  sessionStorage.removeItem(key)
+  const kept = [startKey(dir), unsentKey(dir)].map((key) => [key, sessionStorage.getItem(key)] as const)
+  for (const [key] of kept) sessionStorage.removeItem(key)
   return () => {
-    if (kept !== null) sessionStorage.setItem(key, kept)
+    for (const [key, words] of kept) if (words !== null) sessionStorage.setItem(key, words)
   }
 }
 
@@ -810,6 +835,7 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   keepOpened(ready, localStorage)
   keepStart(ready, sessionStorage)
   keepShot(ready, sessionStorage)
+  keepUnsent(ready, sessionStorage)
   void restoreBackground(ready).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
   for (const update of early) ready.update(update)
   ready.set(earlySlices)

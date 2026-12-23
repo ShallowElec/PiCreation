@@ -858,7 +858,15 @@ export const RunButton = ({ label, small, blocked, onClick }: { label: string; s
   </IconButton>
 )
 
-export const CancelButton = ({ label = '取消', small, onClick }: { label?: string; small?: boolean; onClick(): void }) => (
+export const CancelButton = ({
+  label = '取消',
+  small,
+  onClick,
+}: {
+  label?: string
+  small?: boolean
+  onClick(event: MouseEvent<HTMLButtonElement>): void
+}) => (
   <IconButton label={label} small={small} onClick={onClick}>
     <Close size={16} />
   </IconButton>

@@ -62,8 +62,8 @@ function filmPage(workspace: 'script' | 'board' | 'edit') {
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ workspace, focusShot: 's1' })
   const page = mount(workspace === 'edit' ? <FilmWorkspace store={store} /> : <StoryEditor store={store} mode={workspace} />)
-  /** Presses `key` with the focus in what has class `at`, heard as in a browser until something stops it. */
-  const press = async (key: string, at: string) => {
+  /** Presses `key` with the focus in what has class `at`, a field with words when `inWords`, heard as in a browser until something stops it. */
+  const press = async (key: string, at: string, inWords = false) => {
     let stopped = false
     const stop = () => void (stopped = true)
     const event = { key, target: document.body, stopPropagation: stop, stopImmediatePropagation: stop, preventDefault: () => undefined }
@@ -71,7 +71,8 @@ function filmPage(workspace: 'script' | 'board' | 'edit') {
       page.settle(() => onWindow.filter((l) => l.type === 'keydown' && l.capture === capture).forEach((l) => stopped || l.listener(event)))
     await hear(true)
     const { target: _, ...onPage } = event
-    if (!stopped) await page.fire('keydown', at, onPage)
+    // Without a browser's input events React follows a textarea by events this DOM has none of; an input's it leaves alone.
+    if (!stopped) await page.fire('keydown', at, onPage, inWords ? { selectionStart: 1, nodeName: 'INPUT' } : {})
     if (!stopped) await page.tell('keydown', event)
     if (!stopped) await hear(false)
   }
@@ -137,6 +138,29 @@ it.each<['script' | 'board' | 'edit', string]>([
     seen.push(isOpen())
   }
   expect(seen).toEqual([false, true, false, true, false])
+})
+
+it.each<['script' | 'edit', string[], string, string, string]>([
+  ['script', ['版本与建议'], '导入候选草稿', 'side-panel', '版本与建议'],
+  ['edit', ['版本与审阅'], '审阅意见', 'side-panel', '版本与审阅'],
+  ['edit', ['剪辑设置'], '字幕内容', 'side-panel', '剪辑设置'],
+  ['edit', ['设定与素材', '设定'], '新设定名称', 'film-library', '素材与设定'],
+  ['edit', ['设定与素材'], '图片网址', 'film-library', '素材与设定'],
+])('on %s, what is typed beside the page after %j in %s outlives its panel, which Escape there only leaves first', async (...given) => {
+  const [workspace, opening, field, panel, name] = given
+  const { store, page, press, open } = filmPage(workspace)
+  // The button of 设定与素材 is the header's.
+  const start = async () => {
+    for (const button of opening) await (button === '设定与素材' ? page.settle(() => openPanel(store, 'left', true)) : page.click(button))
+  }
+  await start()
+  await page.type(field, '等潮水退去。')
+  await press('Escape', field, true)
+  expect([page.focused(), open().includes(name)]).toEqual([name, true])
+  await press('Escape', panel)
+  expect(open()).not.toContain(name)
+  await start()
+  expect(page.valueOf(field)).toBe('等潮水退去。')
 })
 
 it.each(['镜头 2 更多操作', '选片'])('a press on a row while %s is open closes that and selects the row', async (opened) => {

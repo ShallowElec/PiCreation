@@ -257,7 +257,11 @@ export function mount(first: ReactNode) {
       props.onChange({ type: 'change', target: found, currentTarget: found })
     })
   /** What the field read out by `name`, or else the one with `name` as its hint, shows, as the page last set it. */
-  const valueOf = (name: string) => String((field(name).found as { value?: unknown }).value ?? '')
+  const valueOf = (name: string) => {
+    // A textarea React just made has its words as its default, which in a browser is its value until that is set.
+    const { value, defaultValue } = field(name).found as { value?: unknown; defaultValue?: unknown }
+    return String(value ?? defaultValue ?? '')
+  }
   /**
    * Presses `key` in the field read out by `name`, or else the one with `name` as its hint, as `type` types: to its
    * handler. Resolves to whether the handler kept the key from its browser default, such as typing a new line.

@@ -6,7 +6,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { holdModal, ownsKeys } from './modal'
+import { escapes, holdModal, ownsKeys } from './modal'
 
 export interface Box {
   left: number
@@ -148,7 +148,7 @@ export function Popover({
     }
     const key = (e: KeyboardEvent) => {
       byKey.current = true
-      if (e.key !== 'Escape' || !ownsKeys(name)) return
+      if (!escapes(e) || !ownsKeys(name)) return
       // Also from the window's other listeners: the card around the menu may hear the key after this one, by when the
       // menu has closed and, its hold released between the two, Escape would seem the card's own.
       e.stopImmediatePropagation()

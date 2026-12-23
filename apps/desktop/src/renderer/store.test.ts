@@ -4,7 +4,7 @@ import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { api, client, start } from './bridge'
-import { chooseShot, connect, keepShot, keepStart, onPluginEvent, Store, type StartDraft } from './store'
+import { chooseShot, connect, keepShot, keepStart, keepUnsent, onPluginEvent, Store, type StartDraft } from './store'
 import { toast } from './toast'
 
 vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
@@ -135,6 +135,27 @@ it.each<[string, string | null | undefined, string, string | null | undefined]>(
   const left = load('/a')
   if (shot !== undefined) chooseShot(left, shot)
   expect(load(dir).state.focusShot).toBe(shown)
+})
+
+it.each<[string, [dir: string, account: string], object]>([
+  ['what was typed beside its pages and not sent', ['/a', 'ann'], { comment: '等潮水退去。' }],
+  ['none of another project', ['/b', 'ann'], {}],
+  ['none of another person', ['/a', 'bob'], {}],
+])('a project opened again in this window has %s', (_, [dir, account], shown) => {
+  const kept = new Map<string, string>()
+  const storage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
+  }
+  const load = (dir: string, account: string) => {
+    const session = { document: { nodes: {}, edges: {} }, rev: 0, runs: [], project: { name: '潮汐来信', dir }, principal: { account } }
+    const store = new Store(session as unknown as Session, { state: 'idle' })
+    keepUnsent(store, storage)
+    return store
+  }
+  load('/a', 'ann').set({ unsent: { comment: '等潮水退去。' } })
+  expect(load(dir, account).state.unsent).toEqual(shown)
 })
 
 it('a page someone else signs in to shows nothing of what was written on its empty canvas', async () => {

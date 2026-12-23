@@ -3,6 +3,8 @@ import type { Cut, FilmClip, SoundClip } from '@picreation/kernel/shared/timelin
 import { reviewFrame, type Episode, type Review } from '@picreation/kernel/shared/film'
 import { randomId } from '../bridge'
 import { SidePanel } from '../chrome/SidePanel'
+import { useUnsent } from '../panels'
+import type { Store } from '../store'
 import { timecode } from './assemble'
 import './versions.css'
 
@@ -96,7 +98,10 @@ const formatDate = (value: number) =>
   new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const reviewLabel: Record<Review['status'], string> = { open: '待修改', changed: '待复核', approved: '已通过' }
 
+const NO_NAMES: Readonly<Record<string, { name: string; language: string }>> = {}
+
 export function Versions({
+  store,
   episode,
   frame,
   author,
@@ -106,6 +111,7 @@ export function Versions({
   onReview,
   onClose,
 }: {
+  store: Store
   episode: Episode
   frame: number
   author: string
@@ -117,11 +123,12 @@ export function Versions({
   onClose(): void
 }) {
   const active = episode.cuts.find((cut) => cut.id === episode.activeCut)!
-  const [drafts, setDrafts] = useState<Record<string, { name: string; language: string }>>({})
+  /** The names typed for the cuts, by their ids. */
+  const [drafts, setDrafts] = useUnsent(store, `cut names ${episode.id}`, NO_NAMES)
   const [compareId, setCompareId] = useState(() => episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
   const [scope, setScope] = useState<ReviewScope>('current')
-  const [comment, setComment] = useState('')
-  const [assignee, setAssignee] = useState('')
+  const [comment, setComment] = useUnsent(store, `comment ${episode.id}`, '')
+  const [assignee, setAssignee] = useUnsent(store, `assignee ${episode.id}`, '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const draft = drafts[active.id] ?? { name: active.name, language: active.language ?? '' }
@@ -164,7 +171,10 @@ export function Versions({
     const trimmed = draft.name.trim()
     if (!trimmed) return setError('请输入版本名称')
     const copy: Cut = { ...active, id: randomId(), name: trimmed, ...(draft.language.trim() ? { language: draft.language.trim() } : {}) }
-    if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) setCompareId(active.id)
+    if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) {
+      clearDraft(active.id)
+      setCompareId(active.id)
+    }
   }
   const rename = async () => {
     const trimmed = draft.name.trim()

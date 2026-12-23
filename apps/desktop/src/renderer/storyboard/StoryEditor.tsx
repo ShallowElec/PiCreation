@@ -21,7 +21,7 @@ import { shotSettings } from '../film/shotMedia'
 import { StoryHistory } from '../film/StoryHistory'
 import * as icon from '../icons'
 import { goTo } from '../pages'
-import { openPanel, usePanel } from '../panels'
+import { openPanel, usePanel, useUnsent } from '../panels'
 import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { referenceChoices } from './apply'
@@ -181,7 +181,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const shotId = useStore(store, (s) => shotAmong(s, plan.shots)?.id ?? null)
   const [rulerOpen, setRulerOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
-  const [importedText, setImportedText] = useState('')
+  const [importedText, setImportedText] = useUnsent(store, 'shot table', '')
   const [localError, setLocalError] = useState('')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   // What the one page says or asks is not the other's.
@@ -191,7 +191,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setLocalError('')
     setPendingConfirm(null)
   }
-  const [busy, setBusy] = useState(false)
+  /** While the page sends an edit of its own, nothing in it takes a press or a key. */
+  const [sending, setBusy] = useState(false)
+  /** While 版本与建议 saves, the script takes no words, which it would write over, but keeps the keys. */
+  const [keeping, setKeeping] = useState(false)
+  const busy = sending || keeping
   const [requestAgents, setRequestAgents] = useState<StoryRequestAgent[] | null>(null)
   const [requestLoading, setRequestLoading] = useState(false)
   const [requestError, setRequestError] = useState('')
@@ -585,7 +589,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const drafts = episode.suggestions?.length ?? 0
   const tools =
     mode === 'script' ? (
-      <PanelButton className="story-btn sm" open={side} set={(open) => openPanel(store, 'right', open)}>
+      <PanelButton className="story-btn sm" side="right" open={side} set={(open) => openPanel(store, 'right', open)}>
         <icon.Clock />
         <span>版本与建议</span>
         {drafts > 0 && <b>{drafts}</b>}
@@ -649,7 +653,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         </div>
       )}
 
-      <div className="story-content" inert={busy} aria-busy={busy || undefined}>
+      <div className="story-content" inert={sending} aria-busy={busy || undefined}>
         {mode === 'script' ? (
           <ScriptWorkspace
             // Someone's undo can turn the page to another episode while a person types: the rest must not go into its script.
@@ -745,9 +749,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           <StoryHistory
             // What is being written there is of the episode it was opened at.
             key={`versions ${film.activeEpisode}`}
+            store={store}
             editor={records}
             story={plan}
-            readOnly={!mayEdit}
+            readOnly={!mayEdit || busy}
+            onSaving={setKeeping}
             onClose={() => openPanel(store, 'right', false)}
             onLocate={selectInScript}
           />

@@ -205,7 +205,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     openPanel(store, 'right', false)
   }
   /** What the button of a section of the panel at the right carries. */
-  const opens = (section: Panel) => ({ open: panel === section, set: (open: boolean) => (open ? show(section) : closeSide()) })
+  const opens = (section: Panel) => ({
+    side: 'right' as const,
+    open: panel === section,
+    set: (open: boolean) => (open ? show(section) : closeSide()),
+  })
   const saveAs = () => {
     if (readOnly) return
     const copy = { ...cut, id: randomId(), name: '剪辑 ' + (episode.cuts.length + 1) }
@@ -590,6 +594,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
         )}
         {panel === 'versions' && (
           <Versions
+            store={store}
             episode={episode}
             frame={frame}
             author={author}
@@ -656,7 +661,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                   onChange={(e) => update({ ...cut, captionSize: Number(e.target.value) })}
                 />
               </label>
-              {!readOnly && <ImportCaptions key={cut.id} cut={cut} onChange={update} />}
+              {!readOnly && <ImportCaptions key={cut.id} store={store} cut={cut} onChange={update} />}
               {cut.clips
                 .filter((c) => c.excluded)
                 .map((c) => (

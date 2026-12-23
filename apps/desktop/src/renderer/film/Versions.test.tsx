@@ -1,6 +1,8 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { Versions, compareCuts } from './Versions'
 import type { Episode } from '@picreation/kernel/shared/film'
 import type { Cut } from '@picreation/kernel/shared/timeline'
@@ -79,6 +81,7 @@ const episode: Episode = {
 
 const render = (over: Partial<ComponentProps<typeof Versions>> = {}) => {
   const props = {
+    store: new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' }),
     episode,
     frame: 12,
     author: '我',

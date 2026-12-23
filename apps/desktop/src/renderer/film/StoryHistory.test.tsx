@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import type { ComponentProps } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import type { Session } from '@picreation/kernel/shared/api'
@@ -72,16 +72,24 @@ const suggestion = {
   ],
 }
 const empty = openFilm(readFilm({}).film, { cuts: {} })
-const film = () => replaceEpisode(empty, { ...empty.episodes[0]!, suggestions: [suggestion] })
-/** The panel over an editor of the film `opened`, whose `onChange` gets each film it is changed to. */
+const film = () => replaceEpisode(empty, { ...empty.episodes[0]!, story, suggestions: [suggestion] })
+/** The panel over an editor of the film `opened`, whose `onChange` gets each film it is changed to, and which then has that. */
 const render = ({ film: opened = film(), ...over }: { film?: OpenFilm } & Partial<ComponentProps<typeof StoryHistory>> = {}) => {
   const onChange = vi.fn<(film: OpenFilm) => Promise<boolean>>().mockResolvedValue(true)
-  const onClose = vi.fn()
   const onLocate = vi.fn()
-  const change: FilmEditor['change'] = (next) => onChange(typeof next === 'function' ? next(opened) : next)
-  const editor = { film: opened, change } as FilmEditor
-  const props = { editor, story, readOnly: false, onClose, onLocate, ...over }
-  return { props, onChange, onClose, onLocate, page: mount(<StoryHistory {...props} />) }
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  function Panel() {
+    const [film, setFilm] = useState(opened)
+    const change: FilmEditor['change'] = async (next) => {
+      const changed = typeof next === 'function' ? next(film) : next
+      const done = await onChange(changed)
+      if (done) setFilm(changed)
+      return done
+    }
+    const props = { store, editor: { film, change } as FilmEditor, story, readOnly: false, onSaving: vi.fn(), onClose: vi.fn(), onLocate }
+    return <StoryHistory {...props} {...over} />
+  }
+  return { Panel, onChange, onLocate, page: mount(<Panel />) }
 }
 
 it('saves a named script snapshot including its shots', async () => {
@@ -132,6 +140,19 @@ it('appends selected candidate shots through a backup and removes the accepted c
   expect(episode?.story.shots[1]?.id).not.toBe('suggested')
 })
 
+it.each<[string, string[]]>([
+  ['保存', ['保存']],
+  ['追加', ['追加 1 镜']],
+  ['恢复', ['恢复', '确认']],
+])('%s keeps a version of the script the project has by then, not of the one last drawn', async (_, presses) => {
+  const opened = film()
+  opened.episodes[0]!.history = [{ id: 'old', name: '初稿', created: 1, story }]
+  const { onChange, page } = render({ film: opened, story: { ...story, script: `${story.script}旧` } })
+  await page.type('例如 第一版', '录音版')
+  for (const button of presses) await page.click(button)
+  expect(onChange.mock.calls[0]![0].episodes[0]!.history.at(-1)!.story).toEqual(story)
+})
+
 it('requires confirmation before accepting a candidate whose source no longer matches the script', async () => {
   const { onChange, page } = render({ story: { ...story, script: '阿遥独自走向灯塔。' } })
   expect(page.text()).toContain('原文已修改')
@@ -165,14 +186,14 @@ it('names external suggestions without exposing their token and keeps their sour
   const external = { ...suggestion, by: 'external:secret-token' }
   const proposed = film()
   proposed.episodes[0]!.suggestions = [external]
-  const { page, props } = render({ film: proposed })
+  const { page, Panel } = render({ film: proposed })
 
   expect(page.text()).toContain('外部助手')
   expect(page.text()).not.toContain('secret-token')
   expect(page.said()).toContain('定位')
   expect(page.said()).not.toContain('重新解析')
   await page.type('候选内容', '不应改写原文')
-  page.show(<StoryHistory {...props} />)
+  page.show(<Panel />)
   expect(page.valueOf('候选内容')).toBe(external.source)
 })
 
@@ -226,11 +247,17 @@ it('allows ignoring the selected proposal shot and disables actions when none ar
   expect(onChange).toHaveBeenCalledTimes(1)
 })
 
-/** 剧本 of an episode with one version kept, whose kernel stores what it is sent. */
+/** 剧本 of an episode with one version and one draft kept, whose kernel stores what it is sent once it is let (`answer`). */
 function scriptPage() {
   const told = (script: string) => ({ title: '', script, shots: [] })
   const kept = { id: 'v1', name: '第一版', created: 1, story: told('灯塔。') }
-  const film: Film = { ...readFilm({}).film, episodes: [{ ...emptyEpisode('one', '第 1 集'), story: told('灯塔亮了。'), history: [kept] }] }
+  const one = {
+    ...emptyEpisode('one', '第 1 集'),
+    story: told('灯塔亮了。'),
+    history: [kept],
+    suggestions: [{ ...suggestion, source: '灯塔' }],
+  }
+  const film: Film = { ...readFilm({}).film, episodes: [one] }
   const session = {
     documentId: 'document',
     document: { nodes: {}, edges: {} },
@@ -251,21 +278,34 @@ function scriptPage() {
   }
   write(filmEdit(readFilm({}).film, film, {}, 1))
   store.set({ workspace: 'script' })
-  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => write(args as FilmEdit))
-  return { store, stored: () => readFilm(store.state.doc.nodes).film.episodes[0]! }
+  const { promise: answered, resolve: answer } = Promise.withResolvers<void>()
+  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
+    await answered
+    return write(args as FilmEdit)
+  })
+  return { store, answer, stored: () => readFilm(store.state.doc.nodes).film.episodes[0]! }
 }
 
-it('restoring a version keeps what was typed beside the panel just before as a version of its own', async () => {
-  const { store, stored } = scriptPage()
+it.each<[string, string, string[], [script: string, shots: number]]>([
+  ['恢复, with words waiting to be saved', '灯塔亮了，船来了。', ['恢复', '确认'], ['灯塔。', 0]],
+  ['恢复, with none waiting', '灯塔亮了。', ['恢复', '确认'], ['灯塔。', 0]],
+  ['追加, with words waiting to be saved', '灯塔亮了，船来了。', ['追加 1 镜'], ['灯塔亮了，船来了。', 1]],
+  ['追加, with none waiting', '灯塔亮了。', ['追加 1 镜'], ['灯塔亮了。', 1]],
+])('takes no words in the script from the press on %s until that is saved, so none are lost', async (_, typed, presses, left) => {
+  const { store, answer, stored } = scriptPage()
   const page = mount(<StoryEditor store={store} mode="script" />)
-  await page.click('版本与建议')
-  await page.type('剧本', '灯塔亮了，船来了。')
-  await page.click('恢复')
-  await page.click('确认')
-  expect([stored().story.script, ...stored().history.map((version) => version.story.script)]).toEqual([
-    '灯塔。',
-    '灯塔。',
-    '灯塔亮了，船来了。',
-  ])
-  expect([page.valueOf('剧本'), page.tagged('div').filter((div) => div.role === 'alert')]).toEqual(['灯塔。', []])
+  // Its button counts the draft.
+  await page.click('版本与建议1')
+  await page.type('剧本', typed)
+  for (const button of presses) await page.click(button)
+  const readOnly = () => 'readOnly' in page.tagged('textarea').find((field) => field['aria-label'] === '剧本')!
+  expect([readOnly(), page.said().includes('正在保存')]).toEqual([true, true])
+  // A browser types nothing in a field that is read-only; a key pressed before it was may still be on its way.
+  await page.type('剧本', `${typed}潮水退去。`)
+  await page.settle(answer)
+  await page.settle()
+  const { story, history } = stored()
+  expect([story.script, story.shots.length, history.at(-1)?.story.script]).toEqual([...left, typed])
+  expect([page.valueOf('剧本'), readOnly(), page.said().includes('正在保存')]).toEqual([left[0], false, false])
+  expect(page.tagged('div').filter((div) => div.role === 'alert')).toEqual([])
 })

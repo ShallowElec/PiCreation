@@ -1,12 +1,12 @@
 /**
  * What is open beside a page of a film: at its left 设定与素材, what is brought in, and at its right what is selected.
  * Each page keeps its own. A window under 1200 px has room for one, so opening one there closes the other, and of two that
- * were open as it got narrower the right one stays.
+ * were open as it got narrower the right one stays. And what is typed there, which outlives the panel it is typed in.
  */
 import { isCramped, useCramped } from './narrow'
 import { useStore, type State, type Store } from './store'
 
-type Side = 'left' | 'right'
+export type Side = 'left' | 'right'
 
 /** Until the person closes it, 分镜 and 剪辑 show what is selected. */
 const opensWithRight = ({ workspace }: State) => workspace === 'board' || workspace === 'edit'
@@ -30,4 +30,18 @@ export function openPanel(store: Store, side: Side, open: boolean): void {
   const { state } = store
   const other = open && isCramped() ? { [side === 'left' ? 'right' : 'left']: false } : {}
   store.set({ panels: { ...state.panels, [state.workspace]: { ...asked(state), ...other, [side]: open } } })
+}
+
+/**
+ * What the person typed at `name`, as a comment or a scene pasted in, `none` until they do, and how to set it. The store
+ * has it, not the panel, which one key closes: it stays until it is sent, or the person takes it away.
+ */
+export function useUnsent<T>(store: Store, name: string, none: T): [T, (next: T | ((now: T) => T)) => void] {
+  const typed = useStore(store, (s) => (s.unsent[name] ?? none) as T)
+  const set = (next: T | ((now: T) => T)) => {
+    const { [name]: now = none, ...others } = store.state.unsent
+    const value = typeof next === 'function' ? (next as (now: T) => T)(now as T) : next
+    store.set({ unsent: value === none ? others : { ...others, [name]: value } })
+  }
+  return [typed, set]
 }

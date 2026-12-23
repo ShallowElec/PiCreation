@@ -1,5 +1,7 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { Store, type State } from '../store'
 import { canvasMedia, Library } from './Library'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
 
@@ -57,11 +59,16 @@ const film: OpenFilm = {
   ],
   entities: [],
 }
-const store = { state: { doc: { nodes: {} } } } as never
+/** A page's store that holds `state` besides what every one does. */
+const storeOf = ({ state }: { state: Partial<State> }) => {
+  const store = new Store({ document: { nodes: {}, edges: {} }, runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set(state)
+  return store
+}
 const render = (over: Partial<React.ComponentProps<typeof Library>> = {}) => {
   const onChange = vi.fn().mockResolvedValue(true)
   const props = {
-    store,
+    store: storeOf({ state: {} }),
     film,
     onChange,
     readOnly: false,
@@ -103,6 +110,21 @@ it('uses large visual cards with a contextual action while audio keeps a real li
   expect(page.text()).toContain('添加音频')
   await page.click('替换画面')
   expect(props.onUse).toHaveBeenCalledWith(mediaFilm.materials[0]!.source)
+})
+
+it('a material changed and not saved is as it was typed when the panel is opened again, until 取消', async () => {
+  const props = { store: storeOf({ state: {} }) }
+  const first = render(props).page
+  await first.click('展开管理器')
+  await first.click('编辑 防波堤')
+  await first.type('防波堤 名称', '夜晚防波堤')
+  first.show(null)
+  const { page } = render(props)
+  await page.click('展开管理器')
+  expect(page.valueOf('防波堤 名称')).toBe('夜晚防波堤')
+  await page.click('取消')
+  await page.click('编辑 防波堤')
+  expect(page.valueOf('防波堤 名称')).toBe('防波堤')
 })
 
 it('shows each unfiled canvas result once with its name, preview and canvas origin', async () => {
@@ -165,7 +187,7 @@ it('shows each unfiled canvas result once with its name, preview and canvas orig
     },
   } as never
   expect(canvasMedia(fromCanvas).map((source) => source.name)).toEqual(['海面', '重复海面', '渡轮', '已入库'])
-  const { onChange, edited, page } = render({ store: fromCanvas })
+  const { onChange, edited, page } = render({ store: storeOf(fromCanvas) })
   expect(page.said()).toEqual(expect.arrayContaining(['加入素材 海面']))
   expect(page.said()).toContain('加入素材 渡轮')
   expect(page.tagged('video')).toEqual(expect.arrayContaining([expect.objectContaining({ 'aria-label': '刷帧 渡轮' })]))

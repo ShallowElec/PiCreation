@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { activeEpisode, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import type { StorySuggestion } from '@picreation/kernel/shared/storySuggestions'
 import { SidePanel } from '../chrome/SidePanel'
 import { newShot } from '../storyboard/draft'
 import { readShots } from '../storyboard/plan'
+import { useUnsent } from '../panels'
+import type { Store } from '../store'
 import { saveAll } from '../unsaved'
 import type { FilmEditor } from './project'
 import './storyHistory.css'
@@ -59,43 +61,86 @@ const changedParagraphs = (before: string, after: string) => {
   })).filter((item) => item.before !== item.after)
 }
 
+const NO_DRAFTS: Readonly<Record<string, StorySuggestion>> = {}
+
+/** A button that saves. While it does (`busy`) it says so and keeps the focus, and the panel's others wait. */
+function SaveButton({ busy, disabled, children, ...button }: ComponentProps<'button'> & { busy: boolean }) {
+  return (
+    <button type="button" {...button} disabled={disabled && !busy} aria-busy={busy || undefined}>
+      {busy ? '正在保存' : children}
+    </button>
+  )
+}
+
 /**
  * The versions kept of the open episode's script, and the drafts to take shots from, in the side panel of 剧本. `story` is
  * the script as it stands on the page, which stays open to typing beside it: what is typed is saved before anything here
- * changes the episode, so neither writes over the other.
+ * changes the episode, and `onSaving` has the page take no more until that is done, so neither writes over the other.
  */
 export function StoryHistory({
+  store,
   editor,
   story,
   readOnly,
+  onSaving,
   onClose,
   onLocate,
 }: {
+  store: Store
   editor: FilmEditor
   story: StoryDraft
   readOnly: boolean
+  onSaving(saving: boolean): void
   onClose(): void
   onLocate(start: number, end: number): void
 }) {
   const episode = activeEpisode(editor.film)
   const suggestions = episode.suggestions ?? []
-  const [name, setName] = useState('')
+  const [name, setName] = useUnsent(store, `version name ${episode.id}`, '')
+  const [pasted, setPasted] = useUnsent(store, `pasted drafts ${episode.id}`, '')
+  /** The candidates as changed here, by id. */
+  const [drafts, setDrafts] = useUnsent(store, `candidates ${episode.id}`, NO_DRAFTS)
+  const edited = (item: StorySuggestion): StorySuggestion => drafts[item.id] ?? item
   const [active, setActive] = useState<string | null>(suggestions[0]?.id ?? null)
-  const [draft, setDraft] = useState<StorySuggestion | null>(null)
-  const [picked, setPicked] = useState<Set<string>>(() => new Set(suggestions[0]?.shots.map((shot) => shot.id)))
+  const [picked, setPicked] = useState<Set<string>>(
+    () => new Set(suggestions.slice(0, 1).flatMap((item) => edited(item).shots.map((shot) => shot.id))),
+  )
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [compare, setCompare] = useState<string | null>(null)
-  const [pasted, setPasted] = useState('')
   const [error, setError] = useState('')
-  const saved = suggestions.find((item) => item.id === active) ?? null
-  const selected = draft?.id === active && saved ? draft : saved
+  /** Which button's save is under way. */
+  const [saving, setSaving] = useState('')
+  const saved = suggestions.find((item) => item.id === active)
+  const selected = saved && edited(saved)
   const history = [...episode.history].sort((a, b) => b.created - a.created)
   const compared = history.find((item) => item.id === compare) ?? null
   const sourceRange = selected && exactRange(story, selected)
   const selectedShots = selected?.shots.filter((shot) => picked.has(shot.id)) ?? []
   const label = selected ? `${selected.title} · ${sourceName(selected.by)}` : '候选草稿'
+  const setDraft = (id: string, draft?: StorySuggestion) =>
+    setDrafts(({ [id]: _, ...others }) => (draft ? { ...others, [id]: draft } : others))
+  /** Changes the episode as it is once what was typed here is saved, though the page has turned to another by then. */
   const change = async (make: (episode: Episode) => Episode) =>
-    (await saveAll()).length === 0 && editor.change((film: OpenFilm) => replaceEpisode(film, make(activeEpisode(film))))
+    (await saveAll()).length === 0 &&
+    editor.change((film: OpenFilm) => {
+      const now = film.episodes.find(({ id }) => id === episode.id)
+      return now ? replaceEpisode(film, make(now)) : film
+    })
+  /** What makes a `SaveButton` do `task`. */
+  const saves = (button: string, task: () => Promise<unknown>) => ({
+    busy: saving === button,
+    onClick: async () => {
+      if (saving) return
+      setSaving(button)
+      onSaving(true)
+      try {
+        await task()
+      } finally {
+        setSaving('')
+        onSaving(false)
+      }
+    },
+  })
   const setSuggestions = (make: (list: readonly StorySuggestion[]) => StorySuggestion[]) =>
     change((current) => ({ ...current, suggestions: make(current.suggestions ?? []) }))
   const saveSnapshot = async () => {
@@ -103,45 +148,56 @@ export function StoryHistory({
     const trimmed = name.trim()
     if (!trimmed) return setError('请输入版本名称')
     setError('')
-    if (await change((current) => ({ ...current, history: [...current.history, backup(story, trimmed)] }))) setName('')
+    if (await change((current) => ({ ...current, history: [...current.history, backup(current.story, trimmed)] }))) setName('')
   }
   const restore = async (snapshot: (typeof history)[number]) => {
     if (readOnly) return
-    if (await change((current) => ({ ...current, story: snapshot.story, history: [...current.history, backup(story)] }))) setConfirm(null)
+    const done = await change((current) => ({
+      ...current,
+      story: snapshot.story,
+      history: [...current.history, backup(current.story)],
+    }))
+    if (done) setConfirm(null)
   }
-  const saveCandidate = async () => {
-    if (!draft) return
-    if (await setSuggestions((list) => list.map((item) => (item.id === draft.id ? draft : item)))) setDraft(null)
+  /** Shows `candidate`, all of its shots picked. */
+  const show = (candidate: StorySuggestion | undefined) => {
+    setActive(candidate?.id ?? null)
+    setPicked(new Set(candidate?.shots.map((shot) => shot.id)))
+  }
+  const saveCandidate = async (draft: StorySuggestion) => {
+    if (await setSuggestions((list) => list.map((item) => (item.id === draft.id ? draft : item)))) setDraft(draft.id)
   }
   const keepRemaining = (candidate: StorySuggestion, shots: readonly StoryShot[]) => {
     const used = new Set(shots.map((shot) => shot.id))
     return candidate.shots.filter((shot) => !used.has(shot.id))
   }
+  /** Of `candidate`, now saved as changed here, only the shots `remaining` are left; with none, the next is shown. */
+  const left = (candidate: StorySuggestion, remaining: readonly StoryShot[]) => {
+    setDraft(candidate.id)
+    show(remaining.length ? { ...candidate, shots: [...remaining] } : keepShots(suggestions, candidate, []).map(edited)[0])
+  }
   const apply = async (candidate: StorySuggestion, shots: StoryShot[], replace: boolean) => {
     if (readOnly || !shots.length) return setError('请至少选择一个镜头')
     const remaining = keepRemaining(candidate, shots)
-    const accepted = cloneShots(story, candidate, shots)
-    const done = await change((current) => ({
-      ...current,
-      story: { ...story, shots: replace ? accepted : [...story.shots, ...accepted] },
-      history: [...current.history, backup(story)],
-      suggestions: keepShots(current.suggestions ?? [], candidate, remaining),
-    }))
+    const done = await change((current) => {
+      const { story } = current
+      const accepted = cloneShots(story, candidate, shots)
+      return {
+        ...current,
+        story: { ...story, shots: replace ? accepted : [...story.shots, ...accepted] },
+        history: [...current.history, backup(story)],
+        suggestions: keepShots(current.suggestions ?? [], candidate, remaining),
+      }
+    })
     if (done) {
-      setActive(remaining.length ? candidate.id : (keepShots(suggestions, candidate, [])[0]?.id ?? null))
-      setDraft(remaining.length ? { ...candidate, shots: remaining } : null)
-      setPicked(new Set(remaining.map((shot) => shot.id)))
+      left(candidate, remaining)
       setConfirm(null)
     }
   }
   const ignoreShots = async (candidate: StorySuggestion, shots: readonly StoryShot[]) => {
     if (readOnly || !shots.length) return
     const remaining = keepRemaining(candidate, shots)
-    if (await setSuggestions((list) => keepShots(list, candidate, remaining))) {
-      setActive(remaining.length ? candidate.id : (keepShots(suggestions, candidate, [])[0]?.id ?? null))
-      setDraft(remaining.length ? { ...candidate, shots: remaining } : null)
-      setPicked(new Set(remaining.map((shot) => shot.id)))
-    }
+    if (await setSuggestions((list) => keepShots(list, candidate, remaining))) left(candidate, remaining)
   }
   const addPasted = async () => {
     if (readOnly || !pasted.trim()) return
@@ -161,7 +217,7 @@ export function StoryHistory({
         notes: '',
       }))
       if (await setSuggestions((list) => [...list, ...next])) {
-        setActive(next[0]?.id ?? null)
+        show(next[0])
         setPasted('')
         setError('')
       }
@@ -169,12 +225,9 @@ export function StoryHistory({
       setError(caught instanceof Error ? caught.message : '无法读取草稿')
     }
   }
-  const editing = selected && draft?.id === selected.id ? draft : selected
-  const updateDraft = (patch: Partial<StorySuggestion>) => setDraft({ ...(editing ?? selected!), ...patch })
-  const updateDraftShot = (shotId: string, patch: Partial<StoryShot>) => {
-    if (!editing) return
-    updateDraft({ shots: editing.shots.map((shot) => (shot.id === shotId ? { ...shot, ...patch } : shot)) })
-  }
+  const updateDraft = (patch: Partial<StorySuggestion>) => selected && setDraft(selected.id, { ...selected, ...patch })
+  const updateDraftShot = (shotId: string, patch: Partial<StoryShot>) =>
+    selected && updateDraft({ shots: selected.shots.map((shot) => (shot.id === shotId ? { ...shot, ...patch } : shot)) })
   const toggleShot = (shot: string) =>
     setPicked((current) => {
       const next = new Set(current)
@@ -183,22 +236,22 @@ export function StoryHistory({
       return next
     })
   const parseDraft = () => {
-    if (!editing) return
+    if (!selected) return
     try {
-      updateDraft({ shots: readShots(editing.source).map((shot) => newShot(shot)) })
+      updateDraft({ shots: readShots(selected.source).map((shot) => newShot(shot)) })
       setPicked(new Set())
       setError('')
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '无法读取草稿')
     }
   }
-  const settle = (asked: NonNullable<Confirm>) => {
+  const settle = async (asked: NonNullable<Confirm>) => {
     if (asked.kind === 'restore') {
       const snapshot = history.find((item) => item.id === asked.id)
-      if (snapshot) void restore(snapshot)
+      if (snapshot) await restore(snapshot)
     } else {
-      const candidate = selected?.id === asked.id ? selected : suggestions.find((item) => item.id === asked.id)
-      if (candidate) void apply(candidate, asked.shots, asked.kind === 'stale' ? asked.replace : true)
+      const candidate = suggestions.find((item) => item.id === asked.id)
+      if (candidate) await apply(edited(candidate), asked.shots, asked.kind === 'stale' ? asked.replace : true)
     }
   }
   // What it asks or could not do stands in the foot, in sight wherever the list above is scrolled to.
@@ -215,12 +268,12 @@ export function StoryHistory({
   )
   const action = confirm && (
     <div className="story-history-confirm">
-      <button type="button" onClick={() => setConfirm(null)}>
+      <button type="button" disabled={readOnly} onClick={() => setConfirm(null)}>
         取消
       </button>
-      <button type="button" className="primary" onClick={() => settle(confirm)}>
+      <SaveButton className="primary" disabled={readOnly} {...saves('confirm', () => settle(confirm))}>
         确认
-      </button>
+      </SaveButton>
     </div>
   )
   return (
@@ -236,9 +289,9 @@ export function StoryHistory({
               placeholder="例如 第一版"
               onChange={(event) => setName(event.target.value)}
             />
-            <button type="button" disabled={readOnly} onClick={() => void saveSnapshot()}>
+            <SaveButton disabled={readOnly} {...saves('version', saveSnapshot)}>
               保存
-            </button>
+            </SaveButton>
           </div>
           {history.length === 0 ? (
             <p className="story-history-empty">还没有保存版本</p>
@@ -318,9 +371,9 @@ export function StoryHistory({
             placeholder="粘贴剧本或分镜表。用 --- 分隔多份草稿。"
             onChange={(event) => setPasted(event.target.value)}
           />
-          <button type="button" className="story-history-import" disabled={readOnly || !pasted.trim()} onClick={() => void addPasted()}>
+          <SaveButton className="story-history-import" disabled={readOnly || !pasted.trim()} {...saves('import', addPasted)}>
             导入为候选
-          </button>
+          </SaveButton>
           {suggestions.length === 0 ? (
             <p className="story-history-empty">候选会在外部助手返回后出现在这里</p>
           ) : (
@@ -330,11 +383,7 @@ export function StoryHistory({
                   key={item.id}
                   type="button"
                   className={`story-history-candidate${item.id === selected?.id ? ' active' : ''}`}
-                  onClick={() => {
-                    setActive(item.id)
-                    setDraft(null)
-                    setPicked(new Set(item.shots.map((shot) => shot.id)))
-                  }}
+                  onClick={() => show(edited(item))}
                 >
                   <b>{item.title}</b>
                   <small>
@@ -345,17 +394,16 @@ export function StoryHistory({
             </div>
           )}
         </section>
-        {selected && editing && (
+        {selected && (
           <section className="story-history-detail" aria-label={label}>
             <div className="story-history-section-head">
               <strong>{label}</strong>
-              <button
-                type="button"
+              <SaveButton
                 disabled={readOnly || selectedShots.length === 0}
-                onClick={() => void ignoreShots(editing, selectedShots)}
+                {...saves('ignore', () => ignoreShots(selected, selectedShots))}
               >
                 忽略已选
-              </button>
+              </SaveButton>
             </div>
             <div className="story-history-source">
               <span>{sourceRange ? `原文 ${sourceRange.start + 1}–${sourceRange.end}` : '原文已修改'}</span>
@@ -369,7 +417,7 @@ export function StoryHistory({
               名称
               <input
                 aria-label="候选名称"
-                value={editing.title}
+                value={selected.title}
                 disabled={readOnly}
                 onChange={(event) => updateDraft({ title: event.target.value })}
               />
@@ -378,37 +426,49 @@ export function StoryHistory({
               说明
               <textarea
                 aria-label="候选说明"
-                value={editing.notes}
+                value={selected.notes}
                 disabled={readOnly}
                 onChange={(event) => updateDraft({ notes: event.target.value })}
               />
             </label>
             <label>
-              {external(editing) ? '原文' : '内容'}
+              {external(selected) ? '原文' : '内容'}
               <textarea
                 aria-label="候选内容"
-                value={editing.source}
+                value={selected.source}
                 disabled={readOnly}
-                readOnly={external(editing)}
+                readOnly={external(selected)}
                 onChange={(event) => {
-                  if (!external(editing)) updateDraft({ source: event.target.value })
+                  if (!external(selected)) updateDraft({ source: event.target.value })
                 }}
               />
             </label>
             <div className="story-history-actions">
-              {!external(editing) && (
+              {!external(selected) && (
                 <button type="button" disabled={readOnly} onClick={parseDraft}>
                   重新解析
                 </button>
               )}
-              {draft && (
-                <button type="button" disabled={readOnly} onClick={() => void saveCandidate()}>
-                  保存修改
-                </button>
+              {selected !== saved && (
+                <>
+                  <SaveButton disabled={readOnly} {...saves('candidate', () => saveCandidate(selected))}>
+                    保存修改
+                  </SaveButton>
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => {
+                      setDraft(saved.id)
+                      show(saved)
+                    }}
+                  >
+                    放弃修改
+                  </button>
+                </>
               )}
             </div>
             <div className="story-history-shots">
-              {editing.shots.map((shot, index) => (
+              {selected.shots.map((shot, index) => (
                 <article key={shot.id} className="story-history-shot">
                   <label className="story-history-shot-head">
                     <input
@@ -448,17 +508,15 @@ export function StoryHistory({
               ))}
             </div>
             <div className="story-history-apply">
-              <button
-                type="button"
+              <SaveButton
                 disabled={readOnly || selectedShots.length === 0}
-                onClick={() => {
-                  if (!selected || !selectedShots.length) return setError('请至少选择一个镜头')
+                {...saves('append', async () => {
                   if (!sourceRange) return setConfirm({ kind: 'stale', id: selected.id, shots: selectedShots, replace: false })
-                  void apply(selected, selectedShots, false)
-                }}
+                  await apply(selected, selectedShots, false)
+                })}
               >
                 追加 {selectedShots.length} 镜
-              </button>
+              </SaveButton>
               <button
                 type="button"
                 disabled={readOnly || selectedShots.length === 0}

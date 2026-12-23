@@ -425,6 +425,7 @@ function PeopleSide({ store, film }: { store: Store; film: OpenFilm }) {
       <ServerStatus store={store} />
       <QueuePill store={store} film={film} />
       <PanelButton
+        side="left"
         open={library}
         set={(open) => openPanel(store, 'left', open)}
         className="home-nav-btn"

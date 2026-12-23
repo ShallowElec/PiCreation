@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 import { IconMenu } from '../canvas/controls'
 import { CancelButton, ChevronDown, IconButton, More } from '../icons'
 import { closesOnEscape } from '../modal'
+import { focusOpener } from './PanelButton'
 import './sidePanel.css'
 
 interface Props {
@@ -42,8 +43,13 @@ export function SidePanel({ label, icon, name, menu, fold, close, foot, action, 
         {action}
       </aside>
     )
+  /** Closed by a key, it gives the focus back to its button; by the pointer, the page's keys go on. */
+  const shut = (byKey: boolean) => {
+    if (byKey) focusOpener('right')
+    close?.()
+  }
   return (
-    <aside className="side-panel" aria-label={label} onKeyDown={close && closesOnEscape(close)}>
+    <aside className="side-panel" aria-label={label} tabIndex={-1} onKeyDown={close && closesOnEscape(() => shut(true))}>
       <header>
         {icon}
         <h2>{name}</h2>
@@ -57,7 +63,8 @@ export function SidePanel({ label, icon, name, menu, fold, close, foot, action, 
             <ChevronDown />
           </IconButton>
         )}
-        {close && <CancelButton small label={`关闭${label}`} onClick={close} />}
+        {/* A press by a key counts no clicks. */}
+        {close && <CancelButton small label={`关闭${label}`} onClick={(e) => shut(e.detail === 0)} />}
       </header>
       <div className="side-body">{children}</div>
       {(foot || action) && (

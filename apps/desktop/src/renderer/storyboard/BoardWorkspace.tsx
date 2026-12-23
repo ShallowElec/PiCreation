@@ -384,6 +384,7 @@ export function BoardWorkspace({
   const renderDetailButton = (shot: StoryShot) => (
     <PanelButton
       className="story-btn xs quiet"
+      side="right"
       open={detailOpen && shot.id === detailShot?.id}
       set={(open) => (open ? showDetail(shot.id) : onDetail(false))}
     >
@@ -982,7 +983,14 @@ export function BoardWorkspace({
               )}
 
               {any && (
-                <PanelButton className="icon-button" open={detailOpen} set={onDetail} aria-label="镜头详情" data-tip="镜头详情">
+                <PanelButton
+                  className="icon-button"
+                  side="right"
+                  open={detailOpen}
+                  set={onDetail}
+                  aria-label="镜头详情"
+                  data-tip="镜头详情"
+                >
                   <icon.SidePanel />
                 </PanelButton>
               )}

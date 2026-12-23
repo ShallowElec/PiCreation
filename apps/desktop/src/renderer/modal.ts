@@ -4,6 +4,7 @@
  * them at a time. All but a menu cover the canvas: its keys rest, and pictures waiting to be compared stop waiting.
  */
 import { useEffect, useId, useRef, type KeyboardEvent as KeyEvent } from 'react'
+import { holdsWords } from './keys'
 
 interface Hold {
   readonly name: string
@@ -35,6 +36,9 @@ export const held = (): boolean => holds.length > 0
 
 /** Whether Escape is `name`'s: the last opened of the holds above the rest, or of all when none is. */
 export const ownsKeys = (name: string): boolean => (holds.findLast((h) => h.above) ?? holds.at(-1))?.name === name
+
+/** Escape, but for the one an input method takes to let go of the word being composed. */
+export const escapes = (e: Pick<KeyboardEvent, 'key' | 'isComposing'>): boolean => e.key === 'Escape' && !e.isComposing
 
 /** What keeps the window on the page shown, the last held first, each with what it says instead of leaving. */
 const stays: (() => void)[] = []
@@ -79,7 +83,7 @@ export function useEscapeBack(name: string, back: () => void, on = true): void {
     if (!on) return
     const release = holdModal(name)
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && ownsKeys(name)) latest.current()
+      if (escapes(e) && ownsKeys(name)) latest.current()
     }
     window.addEventListener('keydown', key)
     return () => {
@@ -108,7 +112,7 @@ export function useDismiss(inside: (target: Node) => boolean, close: () => void,
     // Heard on the document, which it reaches before the window the canvas hears its keys on, and after a field inside
     // that uses Escape itself and stops it.
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !ownsKeys(name)) return
+      if (!escapes(e) || !ownsKeys(name)) return
       e.stopPropagation()
       latest.current.close()
     }
@@ -122,10 +126,16 @@ export function useDismiss(inside: (target: Node) => boolean, close: () => void,
   }, [name, on])
 }
 
-/** For a panel beside a page: Escape with the focus in it, or on its button, closes it, once nothing is open over the page. */
-export const closesOnEscape = (close: () => void) => (e: KeyEvent) => {
-  if (e.key !== 'Escape' || e.nativeEvent.isComposing || held()) return
+/**
+ * For a panel beside a page, which can have the focus itself, and for its button: Escape closes it, with the focus in it
+ * or on that, once nothing is open over the page. From a field with words in it, the first only leaves the field.
+ */
+export const closesOnEscape = (close: () => void) => (e: KeyEvent<HTMLElement>) => {
+  if (!escapes(e.nativeEvent)) return
+  const writing = holdsWords(e.target)
+  if (!writing && held()) return
   // The canvas would let go of what is selected as well.
   e.stopPropagation()
-  close()
+  if (writing) e.currentTarget.focus({ preventScroll: true })
+  else close()
 }
