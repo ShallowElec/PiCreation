@@ -462,7 +462,10 @@ export class Store {
   #held: Update[] | null = null
   /** How often the page lost its connection: others may have changed anything since, which it hears of only once back. */
   cuts = 0
-  /** The revision the person's own newest change made, as told of it: one of any other revision may be someone else's. */
+  /**
+   * The revision of the newest change this copy was told of that is no one else's: the person's, or the app's own, as it
+   * stores what a run made or names a model anew.
+   */
   ownRev: number | null = null
 
   constructor(session: Session, updates: UpdateState) {
@@ -561,7 +564,7 @@ export class Store {
     const { broadcast, history } = update
     // Paused, the page hears of another project if of any.
     if (this.#state.paused || broadcast.rev <= this.#state.rev) return
-    if (broadcast.actor === actorOf(this.#state.principal)) this.ownRev = broadcast.rev
+    if (['system', actorOf(this.#state.principal)].includes(broadcast.actor)) this.ownRev = broadcast.rev
     this.set({
       doc: applyBroadcast(this.#state.doc, broadcast),
       rev: broadcast.rev,

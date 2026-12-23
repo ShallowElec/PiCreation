@@ -403,7 +403,7 @@ export function watchConnection(store: Store): () => boolean {
 export function watchChanges(store: Store, ids: readonly string[], draft?: Draft): { isChanged(): boolean; stop(): void } {
   const look = ({ doc }: State) => ids.map((id) => (draft ? (readText(doc.nodes[id])?.text ?? shownAsset(doc, id)) : runsWith(doc, id)))
   let [seen, shown, isChanged] = [store.state, look(store.state), false]
-  // What the person sets shows at once, on the project as the page has it, or comes with a revision of their own.
+  // What the person sets shows at once, on the project as the page has it, or comes with a revision nobody else made.
   const stop = store.subscribe(() => {
     const { doc, documentId, rev } = store.state
     if (doc === seen.doc) return
