@@ -549,6 +549,30 @@ it('picking another model drops the ref of a model dragged from the 模型库', 
   expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
 })
 
+const film = (id: string) => ({ ...model(id, 'local'), capabilities: ['image-to-video'] })
+
+/** A new video of a shot of 6 s, as 图生视频 begins one on `sketch`, but for what somebody `picked`, where `models` run. */
+function shotVideo(store: Store, models: object[], picked: Partial<Recipe> = {}) {
+  const params = { name: '镜头 1', shotId: 's1', recipe: null, results: [], current: 0, size: 320 }
+  const nodes = {
+    p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+    ...storyOf('s1', '船靠岸', { duration: '6s', held: true }),
+  }
+  store.set({ backend: { ...reported(true), models } as unknown as BackendInfo, doc: { nodes, edges: {} } })
+  const recipe = { ...act.newRecipe(store), model: 'sketch', output: 'video' as const, duration: 6, ...picked }
+  return drafting(store, { recipe, inputs: [{ from: 'p', role: 'first' }], moves: 'p' })
+}
+
+it('a new video of a shot begun before any model could run covers the shot on the one it is given', async () => {
+  const store = firstRun()
+  const { page, seen } = shotVideo(store, [])
+  await page.settle()
+  const models = [{ ...film('other'), limits: { durations: [5, 10] } }]
+  const settings = { ...store.state.settings, model: 'other' }
+  await page.settle(() => store.set({ settings, backend: { ...reported(true), models } as unknown as BackendInfo }))
+  expect(seen.draft?.recipe).toMatchObject({ model: 'other', output: 'video', duration: 10 })
+})
+
 it.each<[string, object, Partial<Recipe>, Partial<Recipe>]>([
   ['which makes only 5 or 10 s, covers the shot', { limits: { durations: [5, 10] } }, {}, { duration: 10 }],
   ['which makes any length, covers the shot', {}, {}, { duration: 6 }],
@@ -556,17 +580,7 @@ it.each<[string, object, Partial<Recipe>, Partial<Recipe>]>([
   ['keeps the size somebody picked', {}, { width: 512, height: 512 }, { width: 512, height: 512, duration: 6 }],
 ])('a new video of a shot of 6 s given another model %s', async (_, limits, picked, expected) => {
   noFavourites()
-  const store = firstRun()
-  const film = (id: string) => ({ ...model(id, 'local'), capabilities: ['image-to-video'] })
-  const backend = { ...reported(true), models: [film('sketch'), { ...film('other'), ...limits }] } as unknown as BackendInfo
-  const params = { name: '镜头 1', shotId: 's1', recipe: null, results: [], current: 0, size: 320 }
-  const nodes = {
-    p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
-    ...storyOf('s1', '船靠岸', { duration: '6s', held: true }),
-  }
-  store.set({ backend, doc: { nodes, edges: {} } })
-  const recipe = { ...act.newRecipe(store), model: 'sketch', output: 'video' as const, duration: 6, ...picked }
-  const { page, seen } = drafting(store, { recipe, inputs: [{ from: 'p', role: 'first' }], moves: 'p' })
+  const { page, seen } = shotVideo(firstRun(), [film('sketch'), { ...film('other'), ...limits }], picked)
   await page.settle()
   await page.click('sketch')
   await page.fire('click', 'other')

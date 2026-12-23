@@ -134,17 +134,22 @@ export const draftPrompt = (doc: ProjectDocument, d: Draft): string =>
   d.recipe.prompt.trim() ? d.recipe.prompt : (shotPrompt(doc, draftShows(doc, d).shotId, d.recipe.output) ?? d.recipe.prompt)
 
 /**
- * Draft `d` with `patch` over its recipe. On another model the size and the length of a card of a shot start from the shot
- * again, as that model may make others that are nearer it, but for one that somebody has set to something else.
+ * `next`, what a change made of `recipe`, for a card that starts with `startOf` its recipe (`shotRecipe`). On another model
+ * its size and its length start from its shot again, as that model may make others that are nearer it, but for one that
+ * somebody has set to something else.
  */
+export function startedAgain(recipe: Recipe, next: Recipe, startOf: (recipe: Recipe) => Recipe): Recipe {
+  if (next.model === recipe.model) return next
+  const [was, { width, height, duration }] = [startOf(recipe), startOf(next)]
+  const sized = was.width !== recipe.width || was.height !== recipe.height
+  const timed = was.duration !== recipe.duration
+  return { ...next, ...(!sized && { width, height }), ...(!timed && { duration }) }
+}
+
+/** Draft `d` with `patch` over its recipe. */
 export function patchDraft({ state: { doc, backend } }: Store, d: Draft, patch: Partial<Recipe>): Draft {
-  const next = { ...d, recipe: { ...d.recipe, ...patch } }
-  if (next.recipe.model === d.recipe.model) return next
-  const startOf = (draft: Draft) => shotRecipe(doc, draftShows(doc, draft).shotId, draft.recipe, backend)
-  const [was, { width, height, duration }] = [startOf(d), startOf(next)]
-  const sized = was.width !== d.recipe.width || was.height !== d.recipe.height
-  const timed = was.duration !== d.recipe.duration
-  return { ...next, recipe: { ...next.recipe, ...(!sized && { width, height }), ...(!timed && { duration }) } }
+  const startOf = (recipe: Recipe) => shotRecipe(doc, draftShows(doc, { ...d, recipe }).shotId, recipe, backend)
+  return { ...d, recipe: startedAgain(d.recipe, { ...d.recipe, ...patch }, startOf) }
 }
 
 /** How the text feeding draft `d` joins its own prompt (`Draft.textMode`); none for a line drawn before lines chose. */

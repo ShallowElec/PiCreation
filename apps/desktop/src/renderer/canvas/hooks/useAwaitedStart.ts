@@ -1,4 +1,5 @@
 import { fitChange, readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { useEffect } from 'react'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
@@ -21,10 +22,12 @@ export function useAwaitedStart(store: Store, run: (id: string) => void): void {
       await store.caughtUp()
       const p = readImage(store.state.doc.nodes[waiting])
       if (!p?.recipe || p.results.length > 0 || store.state.runs.has(waiting)) return
-      const { backend } = store.state
+      const { backend, doc } = store.state
       if (!p.recipe.refs.some((r) => r.kind === 'model') && !runnableModels(backend).some((m) => m.id === p.recipe?.model)) {
         const { model, tier } = act.newRecipe(store)
-        await act.setRecipes(store, [{ id: waiting, recipe: fitChange(p.recipe, { model, tier }, backend) }])
+        const fitted = fitChange(p.recipe, { model, tier }, backend)
+        const recipe = act.startedAgain(p.recipe, fitted, (r) => shotRecipe(doc, p.shotId, r, backend))
+        await act.setRecipes(store, [{ id: waiting, recipe }])
         await store.caughtUp()
       }
       run(waiting)

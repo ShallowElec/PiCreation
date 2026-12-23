@@ -59,6 +59,7 @@ export {
   run,
   runSteps,
   runWithModels,
+  startedAgain,
   stopRun,
   swapModel,
   type Draft,
