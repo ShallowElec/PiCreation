@@ -361,6 +361,21 @@ it('goes on asking a worker that still downloads its FFmpeg', async () => {
   expect(answers).toEqual([null, expect.objectContaining({ encoders: ENCODERS })])
 })
 
+it.each([
+  ['has none', null, null],
+  ['has one', { path: join(BIN, 'ffmpeg'), encoders: ENCODERS }, false],
+])('looks for a sound with no download while the worker %s', async (_, present, known) => {
+  const downloads = vi.mocked(Components.prototype.found).mockClear()
+  vi.spyOn(Components.prototype, 'present').mockResolvedValue(present)
+  vi.mocked(ProcessSupervisor.prototype.run).mockImplementation(async (_owner, _handle, _spec, onLine) => {
+    onLine('stdout', JSON.stringify({ format: { duration: '5' }, streams: [{ codec_type: 'video' }] }))
+    return { code: 0, tail: [] }
+  })
+  const { asset } = cut.clips[0]!.source!
+  expect(await kernel.dispatch('filmHasSound', [asset], { principal: ALICE })).toBe(known)
+  expect(downloads).not.toHaveBeenCalled()
+})
+
 it('has the worker say after a minute that it still downloads, before the request for its FFmpeg gives up', async () => {
   vi.mocked(Components.prototype.found).mockReturnValue(new Promise(() => undefined))
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
