@@ -581,12 +581,17 @@ export class Store {
     if (this.#state.agent === before) this.set({ agent })
   }
 
+  /** This copy lacks a change the page's own commands made, or may: the session asked for again is not in yet. */
+  get #behind(): boolean {
+    return this.#held !== null || this.#state.rev < sent
+  }
+
   /**
    * Resolves once this copy shows every change the page's own commands made: the kernel answers a command and
    * broadcasts its change separately, so the answer can come first.
    */
   caughtUp(): Promise<void> {
-    return this.#until(() => this.#state.rev >= sent)
+    return this.#until(() => !this.#behind)
   }
 
   /**
@@ -594,7 +599,7 @@ export class Store {
    * already does. A command refused or failed counts as answered, and leaves the document as it is.
    */
   settled(): Promise<void> | null {
-    if (unanswered.size === 0 && this.#state.rev >= sent) return null
+    if (unanswered.size === 0 && !this.#behind) return null
     return Promise.allSettled([...unanswered]).then(() => this.caughtUp())
   }
 
@@ -660,6 +665,8 @@ export class Store {
       if (this.#held === held) {
         this.#held = null
         for (const update of held) this.update(update)
+        // What waits for this copy to catch up looks again.
+        this.set({})
       }
     }
   }

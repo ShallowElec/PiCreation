@@ -14,6 +14,7 @@ import {
   keepShot,
   keepStart,
   keepUnsent,
+  noteSending,
   onPluginEvent,
   removeNext,
   Store,
@@ -270,6 +271,26 @@ it('a page someone else signs in to has nothing of how the first person started 
   await store.reload()
   const { start, awaitingStart, keptDraft, askedDraft } = store.state
   expect([start, awaitingStart, keptDraft, askedDraft]).toEqual([{}, null, null, null])
+})
+
+it('a page that takes the session again has caught up with its own commands only once that is in', async () => {
+  const { store, write } = page()
+  const again = Promise.withResolvers<Session>()
+  vi.spyOn(api, 'session').mockReturnValueOnce(again.promise)
+  await noteSending(Promise.resolve({ rev: 2 }))
+  const caughtUp = vi.fn()
+  void store.caughtUp().then(caughtUp)
+  const back = store.reload()
+  // Who else is on the project is told as the connection comes back, before the session is.
+  store.set({ clients: [] })
+  write(2, 'user', 'made')
+  await Promise.resolve()
+  const early = caughtUp.mock.calls.length
+  const { document, project, principal } = { document: { nodes: {}, edges: {} }, project: { dir: '/a' }, principal: { scopes: [] } }
+  again.resolve({ document, rev: 2, runs: [], project, principal } as unknown as Session)
+  await back
+  await Promise.resolve()
+  expect([early, caughtUp.mock.calls.length]).toEqual([0, 1])
 })
 
 it('misses no change where the connection comes back before the last ask for the session has failed', async () => {
