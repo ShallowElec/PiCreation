@@ -36,7 +36,7 @@ import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/mode
 import type { UpdateState } from '../shared/shell'
 import type { Draft } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
-import { api, client, followLeaving, onConnection, start } from './bridge'
+import { api, client, onConnection, start } from './bridge'
 import { followGateway } from './gateway'
 import { shouldStartOnHome } from './home/home'
 import { CANVAS, type Away, type Where } from './places/places'
@@ -598,7 +598,8 @@ export class Store {
    * another project open by now, the page loads anew with that one instead.
    */
   async reload(): Promise<void> {
-    this.#held = []
+    const held: Update[] = []
+    this.#held = held
     // The kernel may have restarted, its revisions counting from 0 again; the session taken now has whatever the page's
     // commands made before, and commands from here on count anew.
     sent = 0
@@ -619,9 +620,11 @@ export class Store {
       // Missed with the rest while the connection was lost.
       void this.takeAgent().catch((error: unknown) => console.error('[agent] could not read its state:', error))
     } finally {
-      const held = this.#held
-      this.#held = null
-      for (const update of held) this.update(update)
+      // Taken again meanwhile, as where the connection came back before this one's call failed, the later one holds them.
+      if (this.#held === held) {
+        this.#held = null
+        for (const update of held) this.update(update)
+      }
     }
   }
 }
@@ -824,7 +827,6 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
     store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
     if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
   })
-  followLeaving()
   await start()
   const [session, updates] = await Promise.all([api.session(), shell ? shell.updates() : ({ state: 'unsupported' } as const)])
   if (session.notice) toast(session.notice, 8000)

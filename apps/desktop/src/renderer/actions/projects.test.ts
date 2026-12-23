@@ -145,16 +145,15 @@ async function exportHarbor() {
   const bridge = await vi.importActual<typeof Bridge>('../bridge')
   const answer = Promise.withResolvers<Response>()
   vi.stubGlobal('fetch', () => answer.promise)
-  bridge.followLeaving()
   const exports = vi.mocked(api.exportProject).mockImplementationOnce(bridge.api.exportProject)
   void projects.export(harbor)
   await vi.waitFor(() => expect(exports).toHaveBeenCalledOnce())
-  // In the order Chrome has it: what the page asked for is cut off before the page hears that it goes.
+  // Chrome cuts off what the page asked for first. Then the page is gone, and what it was still to do with it.
   const goes = async () => {
-    window.dispatchEvent(new Event('beforeunload'))
+    vi.useFakeTimers()
     answer.reject(new TypeError('Failed to fetch'))
-    await new Promise((resolve) => setTimeout(resolve))
-    window.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(500)
+    vi.useRealTimers()
   }
   return { exports, goes }
 }

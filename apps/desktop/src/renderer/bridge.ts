@@ -31,23 +31,11 @@ export const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(1
 /** This tab, as the kernel tells its pages apart. */
 export const client = randomId()
 
-/** From when the browser says that the page is to be left until the page turns out to stay, which resolves it. */
-let leaving: PromiseWithResolvers<void> | null = null
-
 /**
- * Follows whether the page is being left, for its calls to know. It stays once it is shown again, or once the person
- * goes on in it, as after refusing to leave it.
+ * How long, in ms, a call without an answer waits before it fails. The browser cuts off the calls of a page that goes,
+ * mostly before it says `pagehide`, while the kernel goes on with them: that is no refusal, and the page is gone by then.
  */
-export function followLeaving(): void {
-  const stays = () => {
-    leaving?.resolve()
-    leaving = null
-  }
-  window.addEventListener('beforeunload', () => {
-    leaving ??= Promise.withResolvers()
-  })
-  for (const sign of ['pageshow', 'pointerdown', 'keydown']) window.addEventListener(sign, stays, true)
-}
+const GOING_MS = 1_000
 
 const call =
   (name: string) =>
@@ -63,9 +51,7 @@ const call =
         }),
       )
     } catch (error) {
-      // The browser cuts off the calls of a page that goes, mostly before it says `pagehide`, while the kernel goes on
-      // with them. That is no refusal, so a call without an answer does not settle unless the page stays.
-      if (!(error instanceof KernelError)) await leaving?.promise
+      if (!(error instanceof KernelError)) await new Promise((resolve) => setTimeout(resolve, GOING_MS))
       throw error
     }
   }

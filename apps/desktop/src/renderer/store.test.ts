@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Actor } from '@picreation/core'
 import type { AgentState, AgentTurn } from '@picreation/kernel/shared/agent'
 import { PROTOCOL, type Session } from '@picreation/kernel/shared/api'
@@ -170,6 +170,23 @@ it('a page someone else signs in to has nothing of how the first person started 
   expect([start, awaitingStart, keptDraft, askedDraft]).toEqual([{}, null, null, null])
 })
 
+it('misses no change where the connection comes back before the last ask for the session has failed', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { store, write } = page()
+  const again = Promise.withResolvers<Response>()
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockReturnValue(again.promise))
+  store.reload().catch(() => undefined)
+  await vi.advanceTimersByTimeAsync(500)
+  const back = store.reload()
+  await vi.advanceTimersByTimeAsync(500)
+  write(2, 'user', 'made since')
+  const nodes = { missed: { id: 'missed', type: 'image', position: { x: 0, y: 0 }, params: {} } }
+  again.resolve(Response.json({ document: { nodes, edges: {} }, rev: 1, runs: [], project: { dir: '/a' }, principal: { scopes: [] } }))
+  await back
+  expect(Object.keys(store.state.doc.nodes)).toEqual(['missed', 'made since'])
+})
+
 /** The page in one tab of a browser, loaded as often as `openOnce` is called. */
 function tab() {
   const sessionStorageMap = new Map<string, string>()
@@ -254,29 +271,6 @@ it('lands on home on fresh launch and enters canvas after project switch, toasti
   expect(otherSwitched.state.home).toBe(false)
   expect(sessionStorageMap.has('picreation.switchedBy')).toBe(false)
   expect(toast).toHaveBeenCalledWith('小林 打开了另一个项目')
-})
-
-it.each([
-  ['the page is shown again', 'pageshow'],
-  ['the person, who stayed, presses something in it', 'pointerdown'],
-  ['the person, who stayed, presses a key', 'keydown'],
-])('a call the browser cuts off as the page is left fails only once %s', async (_, sign) => {
-  const { openOnce } = tab()
-  const page = new EventTarget()
-  vi.stubGlobal('window', page)
-  await openOnce()
-  const cut = Promise.withResolvers<Response>()
-  vi.stubGlobal('fetch', () => cut.promise)
-  const told = vi.fn()
-  api.newProject().catch(told)
-  page.dispatchEvent(new Event('beforeunload'))
-  cut.reject(new TypeError('Failed to fetch'))
-  await new Promise((resolve) => setTimeout(resolve))
-  page.dispatchEvent(new Event('pagehide'))
-  expect(told).not.toHaveBeenCalled()
-
-  page.dispatchEvent(new Event(sign))
-  await vi.waitFor(() => expect(told).toHaveBeenCalledWith(new TypeError('Failed to fetch')))
 })
 
 it('loads anew where the connection comes back with another project open, which shows nothing written in the one before', async () => {
