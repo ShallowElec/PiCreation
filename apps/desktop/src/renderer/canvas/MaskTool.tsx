@@ -13,6 +13,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useIsStoring, useUnstored } from '../unsaved'
 import { underWay } from './gesture'
+import { maskPng } from './maskPng'
 import { useView, type View } from './view'
 
 export type MaskMode = 'brush' | 'lasso' | 'object'
@@ -82,7 +83,7 @@ export function resizeBrush(by: -1 | 1): void {
   sizeBrush(Math.round((state.size + by * BRUSH.step) / BRUSH.step) * BRUSH.step)
 }
 
-/** The objects being looked for, among them those dropped since, until the engine answers. */
+/** The objects being looked for. */
 let looking = 0
 /** Whether an object is being looked for, which the next act on the mask drops: only a mask being stored is waited for. */
 export const findsObject = (): boolean => looking > 0
@@ -156,22 +157,20 @@ interface Selecting {
 }
 
 /**
- * Ends the object being selected: later clicks start another, an answer still on its way is dropped (`asked` numbers
- * the requests, and only the last one's answer counts), and what it was doing leaves the panel's footer, which would
- * otherwise keep saying so, or show its failure under the next mask step.
+ * Ends the object being selected: later clicks start another, an answer still on its way is dropped (`asked`) and nothing
+ * waits for it any longer, and what it was doing leaves the panel's footer, which would otherwise keep saying so, or
+ * show its failure under the next mask step.
  */
-function endObject(object: RefObject<Selecting | null>, asked: RefObject<number>): void {
+function endObject(object: RefObject<Selecting | null>, asked: RefObject<AbortController | null>): void {
   object.current = null
-  asked.current++
+  asked.current?.abort()
   if (state.status) update({ status: null })
 }
 
-/** Stores what `canvas` shows in the project as a PNG, until `over`; its asset id. A failure is said in a toast, and passed on. */
-async function store(canvas: HTMLCanvasElement, over: AbortSignal): Promise<string> {
+/** Stores mask `pixels` in the project as a PNG, until `over`; its asset id. A failure is said in a toast, and passed on. */
+async function store(pixels: ImageData, over: AbortSignal): Promise<string> {
   try {
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
-    if (!blob) throw new Error('选区太大，没有保存')
-    return await api.storePicture(new Uint8Array(await blob.arrayBuffer()), over)
+    return await api.storePicture(await maskPng(pixels), over)
   } catch (error) {
     if (!over.aborted) act.failed(error)
     throw error
@@ -181,16 +180,12 @@ async function store(canvas: HTMLCanvasElement, over: AbortSignal): Promise<stri
 /** Mask `mask` (null: nothing selected) of a `width` × `height` picture the other way round, stored as a new asset. */
 export async function invertMask(mask: string | null, width: number, height: number): Promise<string> {
   const data = mask ? await pixelsOf(mask, width, height) : new Uint8ClampedArray(width * height * 4)
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
   const out = new ImageData(width, height)
   for (let i = 0; i < data.length; i += 4) {
     out.data.fill(255 - data[i]!, i, i + 3)
     out.data[i + 3] = 255
   }
-  canvas.getContext('2d')!.putImageData(out, 0, 0)
-  return store(canvas, new AbortController().signal)
+  return store(out, new AbortController().signal)
 }
 
 /**
@@ -238,11 +233,12 @@ export function MaskTool({
   const stored = useRef<string | null>(null)
   const drawn = useRef('')
   const [isStoring, isUnstored] = [useIsStoring(file), useUnstored(file) !== undefined]
-  /** Takes back the upload of the mask stored last: one ending after a later one would put back an older mask, or may never end. */
+  /** Takes back the upload under way, null while there is none: one ending after a later one would put back an older mask, or may never end. */
   const storing = useRef<AbortController | null>(null)
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
   const object = useRef<Selecting | null>(null)
-  const asked = useRef(0)
+  /** Takes back the last click's question to the engine: only the last one's answer counts. */
+  const asked = useRef<AbortController | null>(null)
   /**
    * The `onMask` of the latest render: it puts the mask into the step as the step is then, and a store may end after
    * another setting of the step changed, which an older one would put back.
@@ -257,8 +253,10 @@ export function MaskTool({
   // A mask from elsewhere (an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
   useLayoutEffect(() => {
     const size = `${width}×${height}`
-    // What is drawn here and not in the project yet stands: once it is stored, the person says whose mask is to.
-    if (size === drawn.current && (isStoring || isUnstored || mask === stored.current)) return
+    // What is drawn here and not in the project yet stands: once it is stored, the person says whose mask is to. An
+    // object still being looked for is not drawn.
+    const isDrawn = isUnstored || (isStoring && (!findsObject() || storing.current !== null))
+    if (size === drawn.current && (isDrawn || mask === stored.current)) return
     // 清除 was pressed meanwhile: what is still being stored would bring the mask back.
     storing.current?.abort()
     stored.current = mask
@@ -289,17 +287,19 @@ export function MaskTool({
   const save = async (el: HTMLCanvasElement | null) => {
     if (!el) return
     storing.current?.abort()
-    storing.current = new AbortController()
-    const { signal } = storing.current
+    const now = (storing.current = new AbortController())
+    const { signal } = now
     const seen = stored.current
     try {
-      const asset = await store(el, signal)
+      const asset = await store(el.getContext('2d')!.getImageData(0, 0, el.width, el.height), signal)
       if (signal.aborted) return
       stored.current = asset
       latest.current(asset, seen)
     } catch (error) {
       // A later store has all this one had, or a mask from elsewhere took its place.
       if (!signal.aborted) throw error
+    } finally {
+      if (storing.current === now) storing.current = null
     }
   }
   const at = (e: React.PointerEvent): Point => {
@@ -350,16 +350,19 @@ export function MaskTool({
     now.points = [...now.points, point]
     object.current = now
     setPicked({ points: now.points, erase: now.erase })
-    const n = ++asked.current
+    asked.current?.abort()
+    const { signal } = (asked.current = new AbortController())
+    const over = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)))
+    const find = async () => pixelsOf(await api.selectObject(source, now.points), width, height)
     update({ status: { text: '正在分析图片…', bad: false } })
     looking++
     try {
-      const found = await pixelsOf(await api.selectObject(source, now.points), width, height)
-      if (n !== asked.current) return
+      const found = await Promise.race([find(), over])
+      if (signal.aborted) return
       ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
       update({ status: null })
     } catch (error) {
-      if (n !== asked.current) return
+      if (signal.aborted) return
       // The object stays as its last answer drew it; a click that found nothing is not one of its points.
       now.points = now.points.filter((q) => q !== point)
       setPicked({ points: now.points, erase: now.erase })

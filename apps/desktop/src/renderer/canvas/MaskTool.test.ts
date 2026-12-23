@@ -2,8 +2,9 @@ import { createElement } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { endsInEdit, isStoring } from '../unsaved'
 import { cancelGesture } from './gesture'
-import { BRUSH, eraseMask, MaskTint, MaskTool, mergeObject, polygonMask, resizeBrush, sizeBrush } from './MaskTool'
+import { BRUSH, chooseMaskMode, eraseMask, MaskTint, MaskTool, mergeObject, polygonMask, resizeBrush, sizeBrush } from './MaskTool'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -75,7 +76,24 @@ it('does not bring back a mask cleared while its last stroke is being stored', a
   expect(onMask).not.toHaveBeenCalled()
 })
 
+it.each<[string, (tool: ReturnType<typeof brush>) => unknown]>([
+  ['another way to mark is chosen', ({ page }) => page.settle(() => chooseMaskMode('brush'))],
+  ['the mask is turned round', ({ show }) => show(`${'d'.repeat(64)}.png`)],
+  ['the tool is left', ({ page }) => page.show(null)],
+])('an object being looked for is no longer waited for once %s', async (_, givesUp) => {
+  vi.stubGlobal('Image', class {})
+  vi.spyOn(api, 'selectObject').mockReturnValue(new Promise(none))
+  chooseMaskMode('object')
+  const tool = brush(none, (work) => void endsInEdit({ name: '局部重绘', card: 'p', place: 'p/s/mask', store: () => work }, work))
+  await tool.pointer('pointerdown', 1, 2)
+  const before = isStoring('p/s/mask')
+  await givesUp(tool)
+  await tool.page.settle()
+  expect([before, isStoring('p/s/mask')]).toEqual([true, false])
+})
+
 afterEach(() => {
+  chooseMaskMode('brush')
   vi.restoreAllMocks()
   eraseMask(false)
   sizeBrush(0.06)
@@ -101,8 +119,8 @@ function brush(onMask: (mask: string) => void = none, onStoring: (file: Promise<
     arc: (x: number, y: number, radius: number) => strokes.push({ from: [x, y], to: [x, y], colour: context.fillStyle, radius }),
     fill: none,
     stroke: none,
-    getImageData: () => `read ${++reads}`,
-    putImageData: (pixels: string) => void restored.push(pixels),
+    getImageData: () => ({ name: `read ${++reads}`, data: new Uint8ClampedArray(64), width: 4, height: 4 }),
+    putImageData: ({ name }: { name: string }) => void restored.push(name),
     moveTo: (x: number, y: number) => strokes.push({ from: [x, y], to: [], colour: context.strokeStyle }),
     lineTo: (x: number, y: number) => void (strokes.at(-1)!.to = [x, y]),
   }
