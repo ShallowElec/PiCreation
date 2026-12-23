@@ -52,6 +52,8 @@ const PAGES: readonly [Workspace, string][] = [
 export function Header({ store }: { store: Store }) {
   const editor = useFilm(store)
   const page = useStore(store, (s) => s.workspace)
+  const people = useRef<HTMLDivElement>(null)
+  const tight = useTight(people, MOST_TIGHT)
   /** The page last pressed, which waits for this one to be saved. */
   const [going, setGoing] = useState<Workspace>()
   const turnTo = async (id: Workspace) => {
@@ -66,7 +68,7 @@ export function Header({ store }: { store: Store }) {
     <>
       <header className="frame-header">
         <h1 className="sr-only">{PAGES.find(([id]) => id === page)?.[1]}</h1>
-        <ProjectSide store={store} editor={editor} />
+        <ProjectSide store={store} editor={editor} away={tight} />
         <nav className="header-pages" aria-label="视图">
           {PAGES.map(([id, label]) => (
             <button
@@ -80,7 +82,7 @@ export function Header({ store }: { store: Store }) {
             </button>
           ))}
         </nav>
-        <PeopleSide store={store} film={editor.film} />
+        <PeopleSide store={store} film={editor.film} half={people} tight={tight > 0} />
       </header>
       <SaveProblem editor={editor} />
       {page !== 'edit' && <LibraryPanel store={store} editor={editor} />}
@@ -94,7 +96,8 @@ export const VIEW_ONLY = '不能清理这个项目的文件'
 /** The person's part on a server, as its 服务器 place names it. */
 export const SERVER_ROLE = { owner: '所有者', member: '成员' } as const
 
-function ProjectSide({ store, editor }: { store: Store; editor: FilmEditor }) {
+/** `away` is how far the right half steps back (`useTight`): what is not shown there is in the project's menu. */
+function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor; away: number }) {
   const project = useStore(store, (s) => s.project)
   // Renaming, exporting and cleaning a project are its owner's, as on the project page; on a server, renaming one
   // another person shared is theirs alone, and cleaning it up is for whoever may change it.
@@ -104,6 +107,12 @@ function ProjectSide({ store, editor }: { store: Store; editor: FilmEditor }) {
   const onCanvas = useStore(store, (s) => s.workspace === 'canvas')
   const [renaming, setRenaming] = useState(false)
   const keyOf = useKeyOf(store)
+  const there = usePeople(store)
+  const spent = useSpend(store)
+  const people = away >= PEOPLE_AWAY && there
+  const spend = away >= SPEND_AWAY && spent
+  const half = useRef<HTMLDivElement>(null)
+  useTight(half, 4)
   const { episodes } = editor.film
   const open = activeEpisode(editor.film)
   const listed = { dir: project.dir, name: project.name, open: true }
@@ -125,7 +134,7 @@ function ProjectSide({ store, editor }: { store: Store; editor: FilmEditor }) {
     />
   )
   return (
-    <div className="header-left">
+    <div className="header-left" ref={half}>
       {mayOwn && (
         <>
           <button
@@ -136,7 +145,7 @@ function ProjectSide({ store, editor }: { store: Store; editor: FilmEditor }) {
             onClick={() => void goTo(store, { home: true })}
           >
             <icon.Back />
-            项目
+            <span className="way-out">项目</span>
           </button>
           <span className="project-sep" aria-hidden="true">
             /
@@ -145,16 +154,24 @@ function ProjectSide({ store, editor }: { store: Store; editor: FilmEditor }) {
       )}
       {renaming ? (
         <RenameField name={project.name} label="项目名称" done={rename} />
-      ) : mayOwn || mayEdit ? (
+      ) : mayOwn || mayEdit || people || spend ? (
         <MenuButton
           look="home-nav-btn header-project"
           label={project.name}
           menuClass="flyout home-card-menu"
           align="left"
           menu={(close, button) => (
-            <ProjectMenu store={store} close={close} button={button} rename={() => setRenaming(true)}>
-              {mayEdit && newEpisode(close)}
-            </ProjectMenu>
+            <>
+              {(people || spend) && (
+                <div className="home-menu-facts">
+                  {people}
+                  {spend}
+                </div>
+              )}
+              <ProjectMenu store={store} close={close} button={button} rename={() => setRenaming(true)}>
+                {mayEdit && newEpisode(close)}
+              </ProjectMenu>
+            </>
           )}
         >
           <span>{project.name}</span>
@@ -167,7 +184,7 @@ function ProjectSide({ store, editor }: { store: Store; editor: FilmEditor }) {
       )}
       {/* Work, machines and money are the server's in a window on one, which looks as one at home would otherwise. */}
       {server && (
-        <span className="server-chip" data-tip={`这个窗口连着「${server.name}」`}>
+        <span className="server-chip" data-tip={`这个窗口连着「${server.name}」，你是${SERVER_ROLE[server.role]}`}>
           <Chip icon={<icon.Machine />}>
             <span className="server-name">{server.name}</span>
             <span className="quiet-inline">{SERVER_ROLE[server.role]}</span>
@@ -384,18 +401,19 @@ function FailedSave({ store }: { store: Store }) {
 }
 
 /**
- * How much of what `half` holds steps back for the rest to fit, as header.css draws it: 1 leaves the words beside an icon
- * out, 2 what else can be done without, 3 all of a machine that is billed but its cost and 保持开机. Measured, as who is here, what is billed and what runs come and go.
+ * How far what `half` of the bar holds steps back for the rest to fit, at most to level `most`; header.css draws it by the
+ * levels reached, as `data-tight` lists them. Measured, as who is here, what is billed and what runs come and go.
  */
-function useTight(half: RefObject<HTMLElement | null>): number {
+function useTight(half: RefObject<HTMLElement | null>, most: number): number {
   const [tight, setTight] = useState(0)
   useLayoutEffect(() => {
     const at = half.current
     if (!at) return
     const fit = () => {
       let level = 0
-      at.setAttribute('data-tight', '0')
-      while (level < 3 && at.scrollWidth > at.clientWidth) at.setAttribute('data-tight', String(++level))
+      let reached = ''
+      at.setAttribute('data-tight', reached)
+      while (level < most && at.scrollWidth > at.clientWidth) at.setAttribute('data-tight', (reached += ` ${++level}`))
       setTight(level)
     }
     fit()
@@ -407,32 +425,59 @@ function useTight(half: RefObject<HTMLElement | null>): number {
       size.disconnect()
       content.disconnect()
     }
-  }, [half])
+  }, [half, most])
   return tight
 }
 
-function PeopleSide({ store, film }: { store: Store; film: OpenFilm }) {
+/** The levels of the right half from which the people there, then the spend, are in the project's menu instead. */
+const PEOPLE_AWAY = 4
+const SPEND_AWAY = 5
+/** The last, for more than one machine in the app's smallest window. */
+const MOST_TIGHT = 6
+
+/** Who has the project open; null for the person alone. */
+function usePeople(store: Store): ReactNode {
   const clients = useStore(store, (s) => s.clients)
-  const project = useStore(store, (s) => s.project)
-  const mayOwn = useStore(store, (s) => holds(s, 'own'))
+  return clients.length > 1 ? <PresenceDots people={clients} label={presenceLabel(clients)} /> : null
+}
+
+/** What the project spent; null with nothing to say of it. */
+function useSpend(store: Store): ReactNode {
   const budget = useStore(store, (s) => s.preferences.budget)
   const spend = spendLook(useProjectSpent(store), budget)
-  const half = useRef<HTMLDivElement>(null)
-  const tight = useTight(half) > 0
+  return (
+    spend && (
+      <span className="spend" data-tip={spend.tip}>
+        <Stat label="本项目" mono>
+          {spend.text}
+        </Stat>
+        {spend.share !== null && <Meter segments={[{ value: spend.share, tone: spend.tone }]} />}
+      </span>
+    )
+  )
+}
+
+function PeopleSide({
+  store,
+  film,
+  half,
+  tight,
+}: {
+  store: Store
+  film: OpenFilm
+  half: RefObject<HTMLDivElement | null>
+  /** Whether what has an icon goes without its word. */
+  tight: boolean
+}) {
+  const project = useStore(store, (s) => s.project)
+  const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const library = usePanel(store, 'left')
   const lacking = film.entities.filter(lacksPicture).length
   return (
     <div className="header-right" ref={half}>
-      {clients.length > 1 && <PresenceDots people={clients} label={presenceLabel(clients)} />}
+      {usePeople(store)}
       {mayOwn && !project.owner && <CollaborationButton />}
-      {spend && (
-        <span className="spend" data-tip={spend.tip}>
-          <Stat label="本项目" mono>
-            {spend.text}
-          </Stat>
-          {spend.share !== null && <Meter segments={[{ value: spend.share, tone: spend.tone }]} />}
-        </span>
-      )}
+      {useSpend(store)}
       <BillingPills store={store} />
       <ServerStatus store={store} />
       <QueuePill store={store} film={film} />
@@ -502,6 +547,7 @@ function PresenceDots({ people, label }: { people: readonly Presence[]; label: s
         </span>
       ))}
       {more > 0 && <span className="person more">+{more}</span>}
+      <span className="person count">{people.length}</span>
     </span>
   )
 }

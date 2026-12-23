@@ -3,7 +3,7 @@ import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appCont
 import { filmId } from '@picreation/kernel/shared/film'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { ReactNode } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import * as act from '../actions'
 import * as commands from '../actions/commands'
 import { mount } from '../fakeDom'
@@ -234,7 +234,7 @@ it('names the server and the person’s part on it beside the project, in a wind
   store.set({ server: { name: '机房', role: 'member' } })
   const shown = mount(<Header store={store} />)
   const chip = shown.tagged('span').find((a) => a.class === 'server-chip')
-  expect([chip?.['data-tip'], shown.text().includes('机房成员')]).toEqual(['这个窗口连着「机房」', true])
+  expect([chip?.['data-tip'], shown.text().includes('机房成员')]).toEqual(['这个窗口连着「机房」，你是成员', true])
 })
 
 it.each([
@@ -346,6 +346,40 @@ it.each([
   const shown = mount(<Header store={page({ spent, budget: 50 })} />)
   expect(shown.text()).toContain(`¥${spent}`)
   expect(shown.tagged('span').map((a) => a.class)).toContain(`ui-meter-fill ${tone}`)
+})
+
+/** Lays the bar out: what is in a half of it fits once that steps back to `level`. */
+function fitsFrom(level: number) {
+  const node = Object.getPrototypeOf(document.body) as object
+  Object.defineProperties(node, {
+    clientWidth: { configurable: true, value: 1 },
+    scrollWidth: {
+      configurable: true,
+      get(this: { attrs: Record<string, string> }) {
+        return (this.attrs['data-tight']!.match(/\d/g)?.length ?? 0) < level ? 2 : 1
+      },
+    },
+  })
+  onTestFinished(() => ['clientWidth', 'scrollWidth'].forEach((width) => Reflect.deleteProperty(node, width)))
+}
+
+// The styles, which these tests go without, take them out of the bar at the same levels.
+it.each<[string, number, string[], string[]]>([
+  ['has neither while there is room', 0, OWNER, []],
+  ['has neither while the words and names stepping back make the room', 3, OWNER, []],
+  ['has the people first', 4, EDITOR, ['presence']],
+  ['then has the spend too', 5, OWNER, ['presence', 'spend']],
+  ['is there then for one who may only look, too', 6, ['view'], ['presence', 'spend']],
+])('of the people and the spend, the menu under the project’s name %s', async (_, level, scopes, moved) => {
+  fitsFrom(level)
+  const store = page({ spent: 32, scopes })
+  const there = { kind: 'person' as const, devices: [], selected: [], since: 1 }
+  store.set({ clients: ['小林', '小陈'].map((name) => ({ ...there, principalId: name, account: name, name })) })
+  const shown = mount(<Header store={store} />)
+  const facts = () => shown.tagged('span').flatMap((span) => (['presence', 'spend'].includes(span.class ?? '') ? [span.class!] : []))
+  const inBar = facts()
+  await shown.click('海边灯塔')
+  expect([inBar, facts().slice(0, -2)]).toEqual([['presence', 'spend'], moved])
 })
 
 it('shows no spend while nothing is spent and there is no budget', () => {

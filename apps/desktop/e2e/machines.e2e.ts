@@ -211,8 +211,15 @@ test('a machine paid for by the time shows a pill in the header with its cost an
     const pill = window.locator('.billing-pill', { hasText: '测试机' })
     await expect(pill).toContainText('¥0.')
     await expect(pill).toContainText('15 分钟')
+    // The app's smallest window has room for it too.
+    const size = (width: number, height: number) =>
+      app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), [width, height] as const)
+    await size(1024, 640)
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
     await pill.getByRole('button', { name: '保持开机 +15 分钟' }).click()
     await expect(pill).toContainText('30 分钟')
+    await size(1440, 900)
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1440)
 
     await pill.locator('.billing-pill-main').click()
     const place = window.getByRole('region', { name: '引擎与平台' })

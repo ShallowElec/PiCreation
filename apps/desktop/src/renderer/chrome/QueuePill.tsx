@@ -67,7 +67,7 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
         onClick={() => setOpen(!open)}
       >
         {going ? <Ring value={done} max={going} /> : <StatusDot tone={failed && !paused ? 'danger' : paused ? 'warn' : 'neutral'} />}
-        <span className={going ? 'wide-word' : undefined}>{word}</span>
+        <span className={going ? 'wide-word' : 'queue-word'}>{word}</span>
         {count && <span className="queue-count">{count}</span>}
         {failed > 0 && word !== '失败' && <CountBadge count={failed} tone="danger" />}
       </button>

@@ -136,3 +136,25 @@ test('a browser joins an account with a code from a signed-in device once that d
     await server.stop()
   }
 })
+
+test('the name of the server in the header leaves the episode beside it its room in a narrow window', async ({ browser }) => {
+  const server = await startServer()
+  try {
+    const context = await browser.newContext({ viewport: { width: 1024, height: 720 } })
+    const page = await context.newPage()
+    await page.goto(server.link)
+    await typeCode(page, server.code, '书房的电脑', '加入')
+    await expect(page).toHaveURL(HOME)
+    await page.locator('button.header-project').click()
+    await page.getByRole('button', { name: '新建剧集', exact: true }).click()
+    await page.getByRole('button', { name: '创建', exact: true }).click()
+    await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
+    await expect(page.getByRole('main', { name: '剧本', exact: true })).toBeVisible()
+    const chip = (await page.locator('.server-chip .ui-chip').boundingBox())!
+    const episode = (await page.locator('.header-episode').boundingBox())!
+    expect(chip.x + chip.width).toBeLessThanOrEqual(episode.x)
+    await context.close()
+  } finally {
+    await server.stop()
+  }
+})

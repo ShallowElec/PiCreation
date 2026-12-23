@@ -51,7 +51,7 @@
   animation: none;
 }
 
-/* ---- the project: with too little room its longer words shorten, the reason a save failed first, its name last ---- */
+/* ---- the project: with too little room its longer words shorten, the reason a save failed first, the episode last ---- */
 
 .header-left {
   display: flex;
@@ -77,7 +77,7 @@
 }
 
 .header-left > .home-menu-button:has(.header-episode) {
-  flex: 0 10 auto;
+  flex: 0 0.2 auto;
   min-width: 56px;
   max-width: 200px;
 }
@@ -85,7 +85,7 @@
 .header-left > .server-chip {
   flex: 0 40 auto;
   display: flex;
-  min-width: 62px;
+  min-width: 112px;
 }
 
 .header-left > .save-failed {
@@ -134,11 +134,30 @@ span.header-project > span {
 }
 
 .server-chip .ui-chip {
+  flex: 0 1 auto;
   min-width: 0;
 }
 
 .server-chip :is(svg, .quiet-inline) {
   flex: none;
+}
+
+/* Then a server says only its name, a save that failed takes the place of what is not the way out or the project's menu,
+   those two shrink to their icons, and nothing else stays. */
+.header-left[data-tight~='1'] .server-chip .quiet-inline,
+.header-left:is([data-tight~='2']:has(.save-failed), [data-tight~='4'])
+  > :is(.header-history, .server-chip, .home-menu-button:has(.header-episode)),
+.header-left[data-tight~='3'] :is(.project-sep, .way-out, button.header-project > span) {
+  display: none;
+}
+
+.header-left[data-tight~='1'] > .server-chip {
+  min-width: 72px;
+}
+
+.header-left[data-tight~='3'] > .home-menu-button:has(.header-project) {
+  flex: none;
+  min-width: 0;
 }
 
 .header-left input.rename {
@@ -210,7 +229,13 @@ span.header-project > span {
 
 /* ---- the people and the money, 设定与素材 and the agents ---- */
 
-/* It clips what does not fit, but for the rings round its buttons. `useTight` measures what runs over, to the right. */
+/*
+ * What steps back where there is too little room (`useTight` in Header.tsx): the words beside icons, then what a figure
+ * is of and a machine's longer name, then all of a machine but its cost and 保持开机, with the people as one number; then
+ * the people, and the spend, are in the project's menu; then the queue's word and the agents go, which ✦ leads to as
+ * well. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
+ * the minute stays in sight.
+ */
 .header-right {
   display: flex;
   align-items: center;
@@ -251,35 +276,45 @@ span.header-project > span {
   display: none;
 }
 
-.header-right:not([data-tight='0']) .wide-word {
+.header-right[data-tight~='1'] .wide-word {
   display: none;
 }
 
-.header-right:not([data-tight='0']) .tight-icon {
+.header-right[data-tight~='1'] .tight-icon {
   display: contents;
 }
 
-.header-right:is([data-tight='2'], [data-tight='3'])
-  :is(.spend .ui-meter-track, .billing-pill .ui-stat-label, .billing-pill .icon-button .ui-mono) {
+.header-right[data-tight~='2'] :is(.spend .ui-meter-track, .billing-pills .ui-stat-label, .billing-pills .icon-button .ui-mono) {
   display: none;
 }
 
-.header-right:is([data-tight='2'], [data-tight='3']) .billing-pill-main {
+.header-right[data-tight~='2'] .billing-pill-main {
   gap: 10px;
 }
 
-/* What still does not fit runs over to the left, where `useTight` would not see it. */
-.header-right[data-tight='3'] {
-  justify-content: flex-end;
+.header-right[data-tight~='2'] .billing-pills .ui-stat-value {
+  overflow: hidden;
+  max-width: 6em;
+  text-overflow: ellipsis;
 }
 
-.header-right[data-tight='3'] > :first-child {
-  margin-left: 0;
-}
-
-/* What a machine costs and the button that keeps it on are the last to go, so its tip says its name. */
-.header-right[data-tight='3'] .billing-pill-main .ui-stat:not(:has(> .ui-mono)) {
+.header-right[data-tight~='3'] :is(.billing-pills .ui-stat:not(:has(> .ui-mono)), .person:not(.count)),
+.header-right[data-tight~='4'] .presence,
+.header-right[data-tight~='5'] .spend,
+.header-right[data-tight~='6'] :is(.queue-word, .agents-button) {
   display: none;
+}
+
+.header-right[data-tight~='3'] .person.count {
+  display: grid;
+}
+
+.header-right[data-tight~='6'] .billing-pill-main {
+  gap: 4px;
+}
+
+.header-right[data-tight~='6'] :is(.billing-pill, .billing-more) {
+  padding: 0;
 }
 
 .queue-pill {
@@ -318,9 +353,13 @@ span.header-project > span {
   font-weight: 700;
 }
 
-.presence .person.more {
+.presence .person:is(.more, .count) {
   background: var(--sr-chip);
   color: var(--sr-t2);
+}
+
+.presence .person.count {
+  display: none;
 }
 
 .spend {
@@ -358,7 +397,7 @@ span.header-project > span {
   left: 300px;
 }
 
-#root:has(.library-side) :is(.rail, .focus-back) {
+#root:has(.library-side) :is(.rail, .focus-back, .mount-marks) {
   left: 312px;
 }
 
@@ -389,18 +428,9 @@ span.header-project > span {
   height: 15px;
 }
 
-@media (width < 1200px) {
-  .header-left .server-chip .quiet-inline,
-  .header-left:has(.save-failed) > :is(.header-history, .server-chip, .home-menu-button:has(.header-episode)) {
-    display: none;
-  }
-}
-
-/* Narrower than the app's own window gets, as a phone's browser is: the way out, the pages, and what opens a panel. */
+/* Narrower than the app's own window gets, as a phone's browser is. */
 @media (width < 1024px) {
-  .frame-header .spend,
-  .header-right .agents-button,
-  .header-left > :is(.project-sep, .header-project, .home-menu-button:has(.header-project)) {
+  .header-right .agents-button {
     display: none;
   }
 }
