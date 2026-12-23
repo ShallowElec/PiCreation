@@ -6,7 +6,7 @@
  */
 import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
 import { UPLOAD_PART, type SignedOutWhy } from '@picreation/kernel/shared/gateway'
-import { CLIENT_HEADER, KernelError, PAUSED_CODE, type ErrorCode } from '@picreation/kernel/shared/rpc'
+import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, type ErrorCode } from '@picreation/kernel/shared/rpc'
 
 /**
  * The kernel's `{ error, code }` as a KernelError, or a word on the status when it gave none. A server's answer that
@@ -37,9 +37,26 @@ export const client = randomId()
  */
 const GOING_MS = 1_000
 
+/** Whether the kernel has another project open while the page stays on its own (`standStill`). */
+let isStill = false
+
+/**
+ * Has the page make no more calls: the kernel has another project open, and most calls do not say which one they are for.
+ * Each is refused as one to a paused project is, and the page says it is paused, until it is loaded anew.
+ */
+export function standStill(): void {
+  isStill = true
+  tell('paused')
+}
+
+const refuseStill = () => {
+  if (isStill) throw new KernelError('unavailable', PAUSED)
+}
+
 const call =
   (name: string) =>
   async (...args: unknown[]): Promise<unknown> => {
+    refuseStill()
     // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
     while (args.length && args.at(-1) === undefined) args.pop()
     try {
@@ -60,7 +77,8 @@ const listeners = new Map<Channel, Set<(payload: never) => void>>()
 
 /**
  * How the page is joined to its kernel: `offline` while the event stream is lost and the page tries again, `paused`
- * once a server said the project's kernel has stopped, which only opening the page again starts, and `signedOut` once
+ * once a server said the project's kernel has stopped, which only opening the page again starts, or the kernel has
+ * another project open than the page (`standStill`), and `signedOut` once
  * the page's device was signed out, as by removing it in 我的设备, which only signing in again undoes.
  */
 export type Connection = 'online' | 'offline' | 'paused' | 'signedOut'
@@ -296,6 +314,7 @@ async function inParts(path: string, body: Blob): Promise<Response> {
 
 /** Posts `body` to `path` under the page's base; on a server, one larger than a part goes in parts. */
 async function upload(path: 'assets' | 'media' | 'projects/import' | 'plugin-archive', body: Blob): Promise<unknown> {
+  refuseStill()
   const res = body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body })
   return answer(res)
 }

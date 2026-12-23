@@ -6,7 +6,6 @@ import { createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
-import { LeaveQuestion } from './chrome/LeaveQuestion'
 import { mount } from './fakeDom'
 import { connect, keepStart, onPluginEvent, removeNext, Store, type AwaitedStart, type StartDraft } from './store'
 import { toast } from './toast'
@@ -192,8 +191,8 @@ it('misses no change where the connection comes back before the last ask for the
   expect(Object.keys(store.state.doc.nodes)).toEqual(['missed', 'made since'])
 })
 
-/** The page in one tab of a browser, loaded as often as `openOnce` is called. */
-function tab() {
+/** The page in one tab of a browser, loaded as often as `openOnce` is called, by `load` if given. */
+function tab(load = connect) {
   const sessionStorageMap = new Map<string, string>()
   const localStorageMap = new Map<string, string>()
   const reload = vi.fn()
@@ -244,7 +243,7 @@ function tab() {
   const lastSource = (): FakeSource | undefined => FakeSource.last
   const openOnce = async () => {
     FakeSource.last = undefined
-    const pending = connect()
+    const pending = load()
     await vi.waitFor(() => expect(lastSource()).toBeDefined())
     lastSource()?.fire('open')
     return pending
@@ -323,7 +322,15 @@ const SWITCHES: [string, (window: ReturnType<typeof tab>, page: Store) => unknow
 
 it.each(SWITCHES)('asks where %s while edits wait, which stay on a page that stands still on 取消', async (_, switched) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const window = tab()
+  // Its modules go on standing still, so it has its own.
+  vi.resetModules()
+  const [{ connect }, { send }, { register }, { LeaveQuestion }] = await Promise.all([
+    import('./store'),
+    import('./actions/commands'),
+    import('./unsaved'),
+    import('./chrome/LeaveQuestion'),
+  ])
+  const window = tab(connect)
   const store = await window.openOnce()
   onTestFinished(register({ left: () => '「第 1 集」的剧本：未连接', save: () => Promise.resolve(false) }))
   const question = mount(createElement(LeaveQuestion))
@@ -338,8 +345,12 @@ it.each(SWITCHES)('asks where %s while edits wait, which stay on a page that sta
   await question.click('取消')
   window.lastSource()?.fire('update', added(9, 'user', 'theirs'))
   expect([window.reload.mock.calls, store.state.paused, store.state.doc.nodes]).toEqual([[], true, {}])
+  // The project open now is another, which must not get what is done on this one's canvas.
+  const asks = vi.spyOn(globalThis, 'fetch')
+  expect(await send('node.add', {})).toMatchObject({ ok: false })
+  expect(asks).not.toHaveBeenCalled()
 
-  void switched(window, store)
+  window.lastSource()?.fire('project', { by: '小林', client: 'other-tab' })
   await asked()
   await question.click('放弃并打开')
   await vi.waitFor(() => expect(window.reload).toHaveBeenCalledOnce())

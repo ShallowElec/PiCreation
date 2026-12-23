@@ -36,7 +36,7 @@ import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/mode
 import type { UpdateState } from '../shared/shell'
 import type { Draft } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
-import { api, client, onConnection, start } from './bridge'
+import { api, client, onConnection, standStill, start } from './bridge'
 import { followGateway } from './gateway'
 import { shouldStartOnHome } from './home/home'
 import { CANVAS, type Away, type Where } from './places/places'
@@ -135,7 +135,7 @@ export interface State {
   clients: Presence[]
   /** False while the connection to the kernel is lost and the page tries again, and once it is paused. */
   online: boolean
-  /** True once a server said the project's kernel has stopped: the page must be opened again. */
+  /** True once a server said the project's kernel has stopped, or the page stands still (`standStill`): it must be opened again. */
   paused: boolean
   /** Why, once the kernel or server no longer signs the page's device in: only signing in again lets it back. */
   signedOut: SignedOutWhy | null
@@ -789,7 +789,7 @@ async function loadNext(by: string, home: boolean, store?: Store | null): Promis
   sessionStorage.setItem(ON_HOME, String(home))
   if (store) {
     leaveField()
-    if (left().length) store.set({ online: false, paused: true })
+    if (left().length) standStill()
     if (!(await giveUp(left(), '打开'))) return
   }
   loadPage()
