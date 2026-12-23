@@ -44,6 +44,8 @@ import { OWNER } from './auth'
 import { bindCalls } from './routes'
 import { runtimesRoutes } from './routes/runtimes'
 import { runtimesCalls } from './shared/calls/runtimes'
+import { fileSays } from './label/file'
+import { aiLabel, labelledPicture } from './shared/aiLabel'
 import { undoAsking } from './undo'
 import { ROLES, type Principal } from './shared/auth'
 import { laneAt, LOCAL_LANE } from './runs'
@@ -64,7 +66,9 @@ const llmCall = (amount: number): LedgerEntry => ({
   cost: [usd(amount)],
   estimated: true,
 })
-const picture = () => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, Math.random() * 255, Math.random() * 255)
+/** What a PNG starts with, its signature and its header chunk, which is as much of one as is looked at here. */
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...new Uint8Array(17)]
+const picture = () => Uint8Array.of(...PNG, Math.random() * 255, Math.random() * 255)
 
 /** Edit step kinds: one that costs ¥0.5 a run, as on a cloud model, one that cannot run, and one that is free. */
 const PAID = 'test.steps:upscale'
@@ -72,8 +76,8 @@ const BLOCKED = 'test.steps:paint'
 const FREE = 'test.steps:tone'
 const NAMES: Record<string, string> = { [PAID]: '放大', [BLOCKED]: '局部重绘', [FREE]: '调色' }
 
-/** What a run of `step` makes from `input`: one picture of the input's size, and what it spent. */
-type MakeStep = (step: Pick<Step, 'id' | 'kind'>, input: StepInput) => Promise<{ made: StepMade; spent: Cost[] }>
+/** What a run of `step` makes from `input`: one picture of the input's size, what it spent, and who drew in it. */
+type MakeStep = (step: Pick<Step, 'id' | 'kind'>, input: StepInput) => Promise<{ made: StepMade; spent: Cost[]; producer?: string }>
 const makeOne: MakeStep = async (step, input) => {
   const path = join(dir, `${step.id}-${edits.length}-${Math.random()}.png`)
   await writeFile(path, picture())
@@ -101,8 +105,8 @@ function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
       for (const step of job.steps.filter((s) => s.on)) {
         if (step.kind === BLOCKED) throw new Error('尚未涂抹需要重绘的区域')
         edits.push(`${step.id}<${input.asset}`)
-        const { made, spent } = await make(step, input)
-        input = await hooks.store(step, made, input.asset, spent)
+        const { made, spent, producer } = await make(step, input)
+        input = await hooks.store(step, made, input.asset, spent, producer)
       }
     },
   }
@@ -119,7 +123,7 @@ const backends: SessionBackends = {
       if (width * height > 4e6) throw new Error('显存不足')
       for (let i = hooks.from?.index ?? 0; i < count; i++) {
         const file = join(dir, `made-${i}.png`)
-        await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, i, Math.random() * 255))
+        await writeFile(file, Uint8Array.of(...PNG, i, Math.random() * 255))
         await hooks.made(i, {
           outputs: [{ kind: 'image', file, mime: 'image/png', width, height }],
           seed: (seed ?? 0) + i,
@@ -1068,7 +1072,7 @@ describe('Session', () => {
       runner: () => ({
         generate: async (job, hooks) => {
           const file = join(dir, 'same.png')
-          await writeFile(file, Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 1, 2))
+          await writeFile(file, Uint8Array.of(...PNG, 1, 2))
           await hooks.made(0, { outputs: [{ kind: 'image', file, mime: 'image/png', width: 96, height: 64 }], seed: 7 })
         },
       }),
@@ -1475,6 +1479,104 @@ describe('Session', () => {
       ['+8', true],
     ])
     expect(asked).toEqual(['image/png 灯塔 7', 'image/png 灯塔 8'])
+  })
+
+  describe('the AI label', async () => {
+    const FAL = { app: '0.1.0', backend: { id: 'fal', plugin: 'picreation.fal', version: '1.0.0' }, models: [] }
+    const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    /** Every model on backend `fal`, which is a platform's or, not `cloud`, an engine on this computer. */
+    const onFal = (cloud: boolean): SessionBackends => ({
+      ...backends,
+      provenance: () => FAL,
+      offering: () => ({ models: [], backends: [{ id: 'fal', offers, cloud }] }),
+    })
+    const producerOf = (label?: string) => label && (JSON.parse(label) as { ContentProducer: string }).ContentProducer
+    const fileOf = async (session: Session, asset = '') => producerOf((await fileSays(session.project.assetPath(asset)!)).label)
+    const size = { width: 96, height: 64 }
+
+    it.each([
+      ['the plugin of the platform that made it', true, 'picreation.fal'],
+      ['the app when no platform did', false, 'PiCreation'],
+    ])('names %s, in a video and in its poster', async (_, cloud, producer) => {
+      const { session, create, idle } = await open(APP_NODE_TYPES, {
+        ...onFal(cloud),
+        runner: () => ({
+          generate: async (_job, hooks) => {
+            const [file, poster] = [join(dir, 'made.mp4'), join(dir, 'made.png')]
+            await writeFile(file, '\0\0\0\x0cftypisom\0\0\0\x08moov')
+            await writeFile(poster, picture())
+            await hooks.made(0, { outputs: [{ kind: 'video', file, mime: 'video/mp4', ...size, duration: 5, fps: 24, poster }] })
+          },
+        }),
+      })
+      const id = create(params({ output: 'video', count: 1 }))
+      session.runs.start([id])
+      await idle()
+      const [made] = readImage(session.bus.document.nodes[id])!.results
+      expect([await fileOf(session, made?.asset), await fileOf(session, made?.poster)]).toEqual([producer, producer])
+    })
+
+    const edit = { id: 'a', on: true, kind: FREE, version: 1 }
+    const by = (producer: string) => labelledPicture(picture(), aiLabel(producer, '7'))
+    const elsewhere = Buffer.concat([picture(), Buffer.from('digitalsourcetype/trainedAlgorithmicMedia')])
+    it.each<[string, { read: Uint8Array; laidOver?: Uint8Array | string; producer?: string }, string | undefined]>([
+      ['no label when nothing it read or did is a model’s', { read: picture() }, undefined],
+      ['no label when only what it read says that a model, elsewhere, made it', { read: elsewhere }, undefined],
+      ['the label of who drew in it', { read: picture(), producer: 'picreation.fal' }, 'picreation.fal'],
+      ['the label its input has, whoever drew in it since', { read: await by('other'), producer: 'picreation.fal' }, 'other'],
+      ['the label of a picture its settings lay over it', { read: picture(), laidOver: await by('other') }, 'other'],
+      [
+        'the label of who drew in it, though a file its settings name is gone',
+        { read: picture(), laidOver: `${'f'.repeat(64)}.png`, producer: 'picreation.fal' },
+        'picreation.fal',
+      ],
+    ])('gives what an edit step makes %s', async (_, { read, laidOver, producer }, named) => {
+      const steps = stepsOf(async (s, input) => ({ ...(await makeOne(s, input)), ...(producer ? { producer } : {}) }))
+      const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+      const over = typeof laidOver === 'object' ? await session.project.putAsset(laidOver) : laidOver
+      const settings: Step['settings'] = over ? { over } : {}
+      const asset = await session.project.putAsset(read)
+      const id = create({ ...params(), recipe: null, results: [{ asset, ...size }], steps: [{ ...edit, settings }] })
+      session.runSteps(id)
+      await idle()
+      expect(await fileOf(session, readImage(session.bus.document.nodes[id])?.outputs['a']?.asset)).toBe(named)
+    })
+
+    it('is told by the project for a video whose signed credentials leave no place for one, by who drew in it', async () => {
+      const file = join(dir, 'signed.mp4')
+      const c2pa = Buffer.from('d8fec3d61b0e483c92975828877ec481', 'hex')
+      await writeFile(file, Buffer.concat([Buffer.from('\0\0\0\x0cftypisom\0\0\0\x08moov\0\0\0\x18uuid'), c2pa]))
+      const outputs: StepMade['outputs'] = [{ path: file, kind: 'video', ...size, duration: 1 }]
+      const steps = stepsOf(async () => ({ made: { outputs }, spent: [], producer: 'picreation.fal' }))
+      const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+      const asset = await session.project.putAsset(picture())
+      const id = create({ ...params(), recipe: null, results: [{ asset, ...size }], steps: [{ ...edit, settings: {} }] })
+      session.runSteps(id)
+      await idle()
+      const drawn = readImage(session.bus.document.nodes[id])!.outputs['a']!.asset
+      expect([await fileOf(session, drawn), producerOf(await session.labelOf([drawn]))]).toEqual([undefined, 'picreation.fal'])
+    })
+
+    const settings = { recipe: params().recipe, inputs: [], seed: 7 }
+    const [CUT_OUT, ADJUST] = ['picreation.step-background:remove-background', 'picreation.steps-basic:adjust']
+    const [UPSCALE, INSTRUCT] = ['picreation.steps-basic:upscale', 'picreation.step-instruct:instruct']
+    it.each<[string, { made?: object; kind: string; strength?: number }, string | undefined]>([
+      ['a cut-out of what a platform made', { made: { ...settings, provenance: FAL }, kind: CUT_OUT }, 'picreation.fal'],
+      ['a cut-out of a photo', { kind: CUT_OUT }, undefined],
+      ['a crop of a photo brought in with its settings', { made: settings, kind: ADJUST }, undefined],
+      ['a photo changed by words, with no seed told', { kind: INSTRUCT }, 'PiCreation'],
+      ['a photo enlarged with new detail', { kind: UPSCALE, strength: 0.3 }, 'PiCreation'],
+      ['a photo only enlarged', { kind: UPSCALE, strength: 0 }, undefined],
+    ])('is told by a project of format 5, whose files have none: %s', async (_, { made, kind, strength }, producer) => {
+      const [read, drawn] = [`${'a'.repeat(64)}.png`, `${'b'.repeat(64)}.png`]
+      const step = { kind, version: 1, settings: strength === undefined ? {} : { strength } }
+      const output = { asset: drawn, ...size, made: { input: read, step } }
+      const card = { ...params(), results: [{ asset: read, ...size, ...(made && { made }) }], outputs: { a: output } }
+      const document = { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params: card } }, edges: {} }
+      await writeFile(join(dir, 'project.json'), JSON.stringify({ version: 5, app: '0.1.1', name: 'p', document }))
+      const { session } = await open(APP_NODE_TYPES, onFal(true))
+      expect(producerOf(await session.labelOf([drawn]))).toBe(producer)
+    })
   })
 
   it('writes into a picture’s file each model by its hash or its file’s name, never by its path', async () => {

@@ -29,6 +29,7 @@ export {
   runPluginCommand,
   savePreferences,
   saveSettings,
+  setAiMark,
   setCurrent,
   setRecipe,
   setRecipes,

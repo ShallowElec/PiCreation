@@ -1,7 +1,8 @@
-import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { whiteOf } from '../label/testing'
 import { localProcesses } from '../testing'
 import { loadSharp } from '../loadSharp'
 import type { Cut, FilmSource } from '../shared/timeline'
@@ -537,6 +538,21 @@ describe('real FFmpeg export', () => {
     expect(read.join('\n').replaceAll('\u2060', '')).toContain('\n<music> C:\\new 1<2 & 3\n')
   })
 
+  it.each(['mp4', 'webm'] as const)('takes nothing into %s of what a clip’s file says of itself, such as its chapters', async (format) => {
+    const [about, private_] = [join(directory, 'about'), join(directory, 'private.mp4')]
+    await writeFile(about, ';FFMETADATA1\ntitle=录音\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=和妈妈的电话\n')
+    const inputs = ['-i', paths.get(a.asset)!, '-f', 'ffmetadata', '-i', about]
+    await make(['-loglevel', 'error', '-y', ...inputs, '-map', '0', '-map_metadata', '1', '-c', 'copy', private_])
+    const film = { cut: cut(a, b, voice), dir: join(directory, `private-${format}`), format, captions: 'none' } as const
+    const resolve = (asset: string) => (asset === a.asset ? private_ : paths.get(asset))
+    const { output } = await renderCut({ ...film, runtime: runtime(), resolve })
+    let said = ''
+    const args = ['-v', 'error', '-show_chapters', '-show_entries', 'stream=codec_type:format_tags', '-of', 'json', output]
+    await processes!.run({ name: 'ffprobe', command: 'ffprobe', args, onLine: (_, line) => (said += line) })
+    expect(JSON.parse(said)).toMatchObject({ chapters: [], streams: [{ codec_type: 'video' }, { codec_type: 'audio' }] })
+    expect(said).not.toMatch(/录音|电话/)
+  })
+
   it('gives an MP4 that opens on a picture the sound of the clip after it, up to the end', async () => {
     const still: FilmSource = { asset: `${'a'.repeat(64)}.png`, kind: 'image', name: '图片' }
     const path = join(directory, 'still.png')
@@ -722,6 +738,31 @@ describe('real FFmpeg export', () => {
     const [r, , b2] = await sharp(result.inspection.framesAt.middle).removeAlpha().raw().toBuffer()
     expect(Math.abs(r! - b2!)).toBeLessThan(40)
     expect(r).toBeGreaterThan(80)
+  })
+
+  it('shows 「AI 生成」 at the top right, away from the captions, through the first 3 s, also where the film is encoded apart', async () => {
+    const file = join(directory, 'grey.png')
+    await (
+      await loadSharp()
+    )({ create: { width: 64, height: 36, channels: 3, background: '#405060' } })
+      .png()
+      .toFile(file)
+    const timeline = cut({ asset: `${'8'.repeat(64)}.png`, kind: 'image', name: '画面' }, b, voice)
+    // Nine clips are encoded in halves; the second starts at frame 50 and opens on the dissolve.
+    const clips = Array.from({ length: 9 }, (_, i) => ({ ...timeline.clips[0]!, id: `${i}`, frames: 10 }))
+    clips[5] = { ...clips[5]!, transition: 'dissolve', transitionFrames: 4 }
+    Object.assign(timeline, { width: 1280, height: 720, clips, sounds: [], captions: [] })
+    const film = { cut: timeline, dir: join(directory, 'mark'), format: 'webm', captions: 'none', mark: true } as const
+    const { output } = await renderCut({ ...film, runtime: runtime(), resolve: () => file })
+    const frames = [0, 49, 50, 71, 72]
+    const select = `select='${frames.map((n) => `eq(n,${n})`).join('+')}'`
+    await make(['-loglevel', 'error', '-i', output, '-vf', select, '-fps_mode', 'passthrough', join(film.dir, 'frame-%d.png')])
+    const part = expect.closeTo(0.05, 2)
+    const mark = { high: part, right: part, top: part }
+    expect(await Promise.all(frames.map((_, i) => whiteOf(join(film.dir, `frame-${i + 1}.png`))))).toMatchObject([
+      ...Array<typeof mark>(4).fill(mark),
+      undefined,
+    ])
   })
 
   it('crops a padded edge out of an enlarged picture without changing its frame count', async () => {

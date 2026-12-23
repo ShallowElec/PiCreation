@@ -7,6 +7,7 @@ import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { fetchPicture } from './fetchPicture'
 import { createKernel, type Kernel } from './kernel'
+import { aiLabel, labelledPicture, pictureLabel } from './shared/aiLabel'
 
 let dir = ''
 let kernel: Kernel
@@ -14,6 +15,8 @@ let server: Server
 let base = ''
 let png: Buffer
 let gif: Buffer
+let avif: Buffer
+const label = aiLabel('acme.cloud', 'theirs')
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-fetch-'))
@@ -21,12 +24,17 @@ beforeAll(async () => {
   const pixels = sharp({ create: { width: 40, height: 30, channels: 3, background: '#80a040' } })
   png = await pixels.clone().png().toBuffer()
   gif = await pixels.clone().gif().toBuffer()
+  avif = await sharp(await labelledPicture(png, label))
+    .keepXmp()
+    .avif()
+    .toBuffer()
   server = createServer((req, res) => {
     // As a proxy, the server is asked for the whole address.
     if (req.url === '/cat.png' || req.url === 'http://pictures.invalid/cat.png')
       res.writeHead(200, { 'content-type': 'image/png' }).end(png)
     else if (req.url === '/moved') res.writeHead(302, { location: '/cat.png' }).end()
     else if (req.url === '/cat.gif') res.writeHead(200, { 'content-type': 'image/gif' }).end(gif)
+    else if (req.url === '/cat.avif') res.writeHead(200, { 'content-type': 'image/avif' }).end(avif)
     else if (req.url === '/page') res.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>')
     else if (req.url === '/huge') res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(60 * 2 ** 20) }).end()
     else if (req.url === '/stream') {
@@ -59,6 +67,10 @@ describe('importing a picture from an address', () => {
     const asset = await kernel.importUrl(`${base}/cat.gif`)
     expect(asset).toMatch(/\.png$/)
     expect(await kernel.pictureInfo(asset)).toMatchObject({ width: 40, height: 30 })
+  })
+
+  it('keeps the AI label of a picture it turns into a PNG', async () => {
+    expect(await pictureLabel(await fetchPicture(`${base}/cat.avif`))).toBe(label)
   })
 
   it.each([
