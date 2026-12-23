@@ -2,6 +2,7 @@
 import type { EdgeRecord, NodeRecord } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { card, file, recipe, result, setting, setup, shot, starts } from './fakeFilm'
+import { editCut } from './shared/editCut'
 import { emptyEpisode, filmEdit, filmId, readFilm, replaceEpisode } from './shared/film'
 import { IMAGE, OUT, readImage, runRecipe, type Offering, type Recipe, type Result } from './shared/image'
 import { shotLength, withLength } from './shared/shotLength'
@@ -416,6 +417,19 @@ describe('a video made of what a shot shows', () => {
       })
       expect(asked).toEqual([3, 3, 3])
       expect(lengthOf(film).seconds).toBeGreaterThan(3)
+    })
+
+    it('and, once somebody has edited the cut, as long as its clips play of one that is not trimmed yet', () => {
+      const film = setup([picture])
+      const asks = () => shotRecipe(film.bus.document, 's1', { ...recipe, output: 'video' }, offering()).duration
+      film.editCut((cut) => editCut(cut, { type: 'rippleTrim', clip: 's1', frames: 180 }))
+      film.editCut((cut) => editCut(cut, { type: 'split', clip: 's1', at: 60, nextId: 'half' }))
+      expect(asks()).toBe(8)
+      film.editCut((cut) => editCut(cut, { type: 'rippleDelete', clip: 'half' }))
+      make(film, { duration: 3 })
+      makes(film, 'new-1', '2', 49 / 16)
+      film.editCut((cut) => editCut(cut, { type: 'rippleTrim', clip: 's1', frames: 73 }))
+      expect(asks()).toBe(3)
     })
 
     it.each(['3s', '12s'])('unless somebody typed %s', (text) => {

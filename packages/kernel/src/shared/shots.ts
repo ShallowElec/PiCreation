@@ -154,9 +154,9 @@ export function askedSeconds(doc: ProjectDocument, shot: string, offering: Offer
   return asked(awaited(doc, shot), offering) ?? asked(showing, offering)
 }
 
-/** The shots that some card on the canvas is of, be it only a voice: without its shot it would be of none. */
-export const shotsWithCards = (nodes: Nodes): ReadonlySet<string> =>
-  new Set(Object.values(nodes).flatMap(({ params: { shotId } }) => (typeof shotId === 'string' ? [shotId] : [])))
+/** Every card of `shots`, its voices and sounds among them. */
+export const allCardsOf = (nodes: Nodes, shots: ReadonlySet<string>): NodeRecord[] =>
+  Object.values(nodes).filter(({ params: { shotId } }) => typeof shotId === 'string' && shots.has(shotId))
 
 /** The card of shot `shot` to go to on the canvas: the one that shows it, else the first that has yet to be made. */
 export const cardOfShot = (doc: ProjectDocument, shot: string): string | undefined =>

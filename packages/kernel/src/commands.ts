@@ -6,7 +6,7 @@ import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import { keptRecipe, PROMPT, readImage, storedTextMode, type Recipe } from './shared/image'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
-import { shotCommands, storeFilm, takeOver } from './shotCommands'
+import { latestSince, shotCommands, storeFilm, takeOver } from './shotCommands'
 
 /**
  * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
@@ -234,10 +234,6 @@ const connectText = defineCommand({
     return { id }
   },
 })
-
-/** The latest time a card of `document` came to its shot. The next one's is later, though the clock may have been set back. */
-const latestSince = (document: ProjectDocument): number =>
-  Object.values(document.nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
 
 /**
  * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted

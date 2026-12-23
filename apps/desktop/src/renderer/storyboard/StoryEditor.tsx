@@ -7,8 +7,10 @@ import type { ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
-import { shotLength, withLength } from '@picreation/kernel/shared/shotLength'
-import { shotShows, shotsWithCards, type Version } from '@picreation/kernel/shared/shots'
+import { clipsOf, shotRuns } from '@picreation/kernel/shared/followCut'
+import { canMergeShots } from '@picreation/kernel/shared/joinShots'
+import { readSeconds, shotLength, withLength } from '@picreation/kernel/shared/shotLength'
+import { allCardsOf, shotShows, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -32,7 +34,7 @@ import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorks
 import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, agentSelectionRequest, readShots } from './plan'
 import { ScriptWorkspace, type SelectionSpan, type StoryRequestAgent } from './ScriptWorkspace'
-import { canMergeShots, mergeShots, reorderShots, splitShot } from './shotEditing'
+import { reorderShots, splitShot } from './shotEditing'
 import './storyEditor.css'
 
 const THUMB_WIDTH: ThumbWidth = 512
@@ -151,7 +153,7 @@ export function ShotThumbImage({ src, alt, fallback }: { src: string; alt: strin
   return <img className="story-thumb-img" src={src} alt={alt} draggable={false} onError={() => setBroken(true)} />
 }
 
-const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
+const hasShotData = (shot: StoryShot): boolean =>
   Boolean(
     shot.number.trim() ||
     shot.action.trim() ||
@@ -163,8 +165,7 @@ const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
     shot.source.trim() ||
     shot.size?.trim() ||
     shot.camera?.trim() ||
-    shot.imageIds.length ||
-    linkedId,
+    shot.imageIds.length,
   )
 
 export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
@@ -266,7 +267,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     void leave(() => store.set({ home: true, library: false, workspace: 'canvas', storyAt: null, focusShot: shotId }))
   }
 
-  const lengthOf = (shot: StoryShot) => shotLength(doc, shot, backend)
+  const lengthOf = (shot: StoryShot) => ({ ...shotLength(doc, shot, backend), ...shotRuns(doc, shot, backend) })
 
   const locateOnCanvas = (nodeId: string) => {
     setPendingConfirm(null)
@@ -491,10 +492,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError(reason instanceof Error ? reason.message : '无法读取分镜表，请检查格式')
       return
     }
-    const commit = () => {
-      const created = parsed.map((shot) => newShot(shot))
-      change((prev) => ({ ...prev, shots: created }))
-      setLocalError('')
+    const commit = async () => {
+      if (!(await editShots('shot.replace', { episode: episode.id, shots: parsed.map((shot) => newShot(shot)) }))) return
       if (sourceKind === 'import') {
         setImportOpen(false)
         setImportedText('')
@@ -503,14 +502,14 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     }
     if (plan.shots.length > 0) {
       setPendingConfirm({
-        text: `${sourceKind === 'split' ? '按行拆分' : '导入分镜'}将替换现有 ${plan.shots.length} 个镜头，确认继续？`,
+        text: `${sourceKind === 'split' ? '按行拆分' : '导入分镜'}将替换现有 ${plan.shots.length} 个镜头${goesWith(plan.shots)}，确认继续？`,
         actionLabel: '确认替换',
         danger: true,
-        run: commit,
+        run: () => void commit(),
       })
       return
     }
-    commit()
+    void commit()
   }
 
   const extractSelection = (text: string, start: number, end: number, openBoard: boolean) => {
@@ -541,24 +540,31 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     change((prev) => ({ ...prev, shots: prev.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) }))
   }
 
-  const moveShot = (index: number, direction: -1 | 1) => {
-    if (!mayEdit || busy) return
-    change((prev) => {
-      const target = index + direction
-      if (target < 0 || target >= prev.shots.length) return prev
-      const next = [...prev.shots]
-      const moved = next[index]
-      const swapped = next[target]
-      if (!moved || !swapped) return prev
-      next[index] = swapped
-      next[target] = moved
-      return { ...prev, shots: next }
-    })
+  /**
+   * Has a command change a shot with its cards and its clips, once the page's own words are saved, so that undo takes both
+   * back in order. False when it was refused, or the page has not heard of it.
+   */
+  const editShots = async (command: `shot.${string}`, args: object): Promise<boolean> => {
+    if (!mayEdit || busy || !(await flush())) return false
+    setLocalError('')
+    const { documentId } = store.state
+    const outcome = await send(command, args)
+    return outcome.ok && store.received(documentId, outcome.rev)
+  }
+
+  const setLength = (id: string, text: string) => {
+    const shot = plan.shots.find((shot) => shot.id === id)
+    if (!shot || !lengthOf(shot).inCut) return editShot(id, (shot) => withLength(shot, text))
+    const seconds = text.trim() ? readSeconds(text) : null
+    if (seconds === undefined) return setLocalError(`无法识别时长「${text.trim()}」`)
+    void editShots('shot.setLength', { shot: id, seconds })
   }
 
   const reorderShot = (from: number, to: number) => {
-    if (!mayEdit || busy) return
-    change((prev) => ({ ...prev, shots: reorderShots(prev.shots, from, to) }))
+    const shot = plan.shots[from]
+    const order = reorderShots(plan.shots, from, to).map(({ id }) => id)
+    const at = shot ? order.indexOf(shot.id) : from
+    if (shot && at !== from) void editShots('shot.move', { shot: shot.id, after: order[at - 1] ?? null })
   }
 
   const splitBoardShot = (id: string, at: number) => {
@@ -586,31 +592,29 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError('没有下一镜可合并')
       return
     }
-    const checked = canMergeShots(current, next, shotsWithCards(doc.nodes))
+    const checked = canMergeShots(current, next)
     if (!checked.ok) {
       setLocalError(checked.reason)
       return
     }
-    change((prev) => {
-      const at = prev.shots.findIndex((shot) => shot.id === id)
-      const first = prev.shots[at]
-      const second = prev.shots[at + 1]
-      if (!first || !second) return prev
-      const check = canMergeShots(first, second, shotsWithCards(doc.nodes))
-      if (!check.ok) return prev
-      const shots = [...prev.shots]
-      shots.splice(at, 2, mergeShots(first, second))
-      return { ...prev, shots }
-    })
-    setLocalError('')
+    void editShots('shot.join', { shot: id })
+  }
+
+  /** What leaves the project with `shots` besides them, for the question before. */
+  const goesWith = (shots: readonly StoryShot[]) => {
+    const ids = new Set(shots.map(({ id }) => id))
+    const [cards, clips] = [allCardsOf(doc.nodes, ids).length, clipsOf(episode, ids)]
+    const gone = [...(cards ? [`${cards} 张卡片`] : []), ...(clips ? [`${clips} 个剪辑片段`] : [])]
+    return gone.length ? `，同时删除 ${gone.join('和 ')}` : ''
   }
 
   const removeShot = (shot: StoryShot, index: number) => {
     if (!mayEdit || busy) return
-    const doRemove = () => change((prev) => ({ ...prev, shots: prev.shots.filter((item) => item.id !== shot.id) }))
-    if (hasShotData(shot, linked(shot.id))) {
+    const doRemove = () => void editShots('shot.delete', { shots: [shot.id] })
+    const others = goesWith([shot])
+    if (others || hasShotData(shot)) {
       setPendingConfirm({
-        text: `删除镜头 ${shotDisplayNumber(shot, index)}？`,
+        text: `删除镜头 ${shotDisplayNumber(shot, index)}${others}？`,
         actionLabel: '删除',
         danger: true,
         run: doRemove,
@@ -620,10 +624,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     doRemove()
   }
 
-  /** Has the shot show one of its versions, once the page's own words are saved, so undo takes them back in order. */
-  const chooseVersion = async (shot: string, { card, result }: Version) => {
-    if (mayEdit && !busy && (await flush())) await send('shot.use', { shot, card, asset: result.asset })
-  }
+  const chooseVersion = (shot: string, { card, result }: Version) => editShots('shot.use', { shot, card, asset: result.asset })
 
   const locateShotInScript = (id: string) => {
     setShotAt(id)
@@ -828,8 +829,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onImportTable={() => replaceShotsFromText(importedText, 'import')}
             onAddShot={addBlankShot}
             onUpdateShot={(id, patch) => editShot(id, (shot) => ({ ...shot, ...patch }))}
-            onSetLength={(id, text) => editShot(id, (shot) => withLength(shot, text))}
-            onMoveShot={moveShot}
+            onSetLength={setLength}
+            onMoveShot={(index, direction) => reorderShot(index, index + direction)}
             onReorderShot={reorderShot}
             onSplitShot={splitBoardShot}
             onMergeShot={mergeBoardShot}

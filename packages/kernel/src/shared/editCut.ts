@@ -250,8 +250,12 @@ function put(
  * is at `others(n)`, or with its picture.
  */
 function withClip(cut: Cut, index: number, next: FilmClip, by: number, others?: (n: number) => number): Cut {
+  sourceWindow(cut, next, cut.clips[index]!)
+  return carrying(cut, index, next, by, others)
+}
+
+function carrying(cut: Cut, index: number, next: FilmClip, by: number, others?: (n: number) => number): Cut {
   const clip = cut.clips[index]!
-  sourceWindow(cut, next, clip)
   const slower = clip.speed / next.speed
   const grown = next.frames - clip.frames
   const place = others ?? ((n: number) => (n < clip.frames ? nearest(n * slower) : n + grown))
@@ -336,6 +340,70 @@ export function changedLock(before: Cut, after: Cut): Track | undefined {
   return before.locked.find((track) => !equal(was!(track), now!(track)))
 }
 
+export const lockText = (track: Track): string =>
+  track === 'picture' ? '画面轨已锁定' : track === 'captions' ? '字幕轨已锁定' : '声音轨已锁定'
+
+/** `cut` without the clips `gone` and what ends with them, as in a cut that leaves them out. What comes after closes up. */
+function withoutClips(cut: Cut, gone: ReadonlySet<string>): Cut {
+  // What the cut plays without them says what goes with them, and where the rest begins from now on.
+  const without = laidOut({ ...cut, clips: cut.clips.map((clip) => (gone.has(clip.id) ? { ...clip, excluded: true } : clip)) })
+  const on = ({ start }: { start: SoundClip['start'] }, ids: ReadonlySet<string>) => typeof start !== 'number' && ids.has(start[0])
+  const sounds = cut.sounds.flatMap((sound) => {
+    const laid = without.sounds.get(sound.id)
+    return !on(sound, gone) ? sound : laid?.played ? { ...sound, start: laid.start } : []
+  })
+  const lost = new Set([...gone, ...cut.sounds.map(({ id }) => id)])
+  for (const { id } of sounds) lost.delete(id)
+  const captions = cut.captions.flatMap((caption) => {
+    const laid = without.captions.get(caption.id)
+    if (!lost.has(caption.soundId ?? '') && !on(caption, lost)) return caption
+    return laid?.played ? { ...caption, start: laid.start } : []
+  })
+  return decided({ ...cut, clips: cut.clips.filter(({ id }) => !gone.has(id)), sounds, captions }, laidOut(cut))
+}
+
+/** What is said in a shot: the files its cards made of it, and its words. */
+export interface Said {
+  voices: ReadonlySet<string>
+  words: ReadonlySet<string>
+}
+
+/**
+ * `cut` without the clips of `shots`, and without what is said in them, wherever that lies. It is the same object when it has
+ * none of either.
+ */
+export function withoutShots(cut: Cut, shots: ReadonlySet<string>, { voices, words }: Said): Cut {
+  const clips = new Set(cut.clips.flatMap(({ id, shotId }) => (shotId !== undefined && shots.has(shotId) ? id : [])))
+  const sounds = new Set(cut.sounds.flatMap(({ id, source }) => (source && voices.has(source.asset) ? id : [])))
+  if (!clips.size && !sounds.size) return cut
+  const before = settled(cut)
+  const laid = laidOut(before)
+  const over = [...clips].map((id) => laid.clips.get(id)!)
+  const isSaid = ({ id, text, soundId = '', start }: Caption) => {
+    if (sounds.has(soundId) || (typeof start !== 'number' && sounds.has(start[0]))) return true
+    const at = laid.captions.get(id)?.drawn.start ?? -1
+    return words.has(text.trim()) && over.some((clip) => at >= clip.start && at < endOf(clip))
+  }
+  const silent = {
+    ...before,
+    sounds: before.sounds.filter(({ id }) => !sounds.has(id)),
+    captions: before.captions.filter((caption) => !isSaid(caption)),
+  }
+  return settled(withoutClips(silent, clips))
+}
+
+/**
+ * `cut` with the clip `id`, a shot's, `frames` long, as the storyboard says. Of a version too short for that it begins as much
+ * sooner as it can, and then holds the last picture, as in a cut that nobody has edited.
+ */
+export function withFrames(cut: Cut, id: string, frames: number): Cut {
+  const before = settled(cut)
+  const [clip, index] = item(before.clips, id, '画面片段')
+  const trims = trimsOf(clip, cut.fps)
+  const longer = { ...clip, ...(trims && { trims }), frames }
+  return settled(carrying(before, index, { ...longer, inFrame: inPointIn(longer, clip.source, cut.fps) }, 0))
+}
+
 /** Applies one non-destructive, frame-accurate editorial operation. */
 export function editCut(cut: Cut, action: EditAction): Cut {
   const before = settled(cut)
@@ -409,21 +477,8 @@ function applied(cut: Cut, action: EditAction): Cut {
     return moved({ ...cut, clips, sounds, captions }, clip.id, (n) => (n < at ? [clip.id, n] : [right.id, n - at]))
   }
   if (action.type === 'rippleDelete') {
-    const [clip, index] = item(cut.clips, action.clip, '画面片段')
-    // What the cut plays without the clip says what goes with it, and where the rest begins from now on.
-    const without = laidOut({ ...cut, clips: replaceAt(cut.clips, index, { ...clip, excluded: true }) })
-    const sounds = cut.sounds.flatMap((sound) => {
-      const laid = without.sounds.get(sound.id)
-      return after(sound, clip.id) === undefined ? sound : laid?.played ? { ...sound, start: laid.start } : []
-    })
-    const gone = new Set([clip.id, ...cut.sounds.map(({ id }) => id)])
-    for (const { id } of sounds) gone.delete(id)
-    const captions = cut.captions.flatMap((caption) => {
-      const laid = without.captions.get(caption.id)
-      if (!gone.has(caption.soundId ?? '') && (typeof caption.start === 'number' || !gone.has(caption.start[0]))) return caption
-      return laid?.played ? { ...caption, start: laid.start } : []
-    })
-    return decided({ ...cut, clips: cut.clips.filter((_, i) => i !== index), sounds, captions }, laidOut(cut))
+    const [clip] = item(cut.clips, action.clip, '画面片段')
+    return withoutClips(cut, new Set([clip.id]))
   }
   if (action.type === 'trimStart') {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')

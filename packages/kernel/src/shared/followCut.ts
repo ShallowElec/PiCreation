@@ -28,14 +28,14 @@ import {
  * Whether nobody has edited `cut` yet: its record holds nothing but the shots it took. Its name, its size and its frame rate
  * may be set all the same. Only the cut an episode starts with follows the storyboard; one saved beside it is a list of its own.
  */
-function unedited(cut: StoredCut): boolean {
+export function unedited(cut: StoredCut): boolean {
   if (cut.id !== FIRST_CUT) return false
   const { id, name, fps, width, height, board } = cut
   return equal(cut, { ...emptyCut(id, name), fps, width, height, ...(board && { board }), clips: boardClips(board ?? []) })
 }
 
 /** For how many frames `shot` is in a cut that takes it. As long as its video, it is not a frame longer that the file lacks. */
-function framesOf(doc: ProjectDocument, shot: StoryShot, offering: Offering, fps: number): number {
+export function framesOf(doc: ProjectDocument, shot: StoryShot, offering: Offering, fps: number): number {
   const { seconds } = shotLength(doc, shot, offering)
   const frames = Math.round(seconds * fps)
   const source = shotShows(doc, shot.id)?.source
@@ -93,6 +93,21 @@ export function boardOf({ story }: Pick<Episode, 'story'>, cut: Pick<Cut, 'board
     lacking: story.shots.filter(({ id }) => !taken.has(id)),
     gone: cut.clips.filter(({ shotId }) => shotId !== undefined && !there.has(shotId)),
   }
+}
+
+/**
+ * `cut` with the clips of `shot` where that stands in `order`, the storyboard's by now, and with what lies on them. One whose
+ * clips were in another order than `was`, the storyboard's until then, has its own, and keeps that.
+ */
+export function moveShot(cut: Cut, shot: string, was: readonly string[], order: readonly string[]): Cut {
+  const places = cut.clips.flatMap(({ shotId }) => (shotId === undefined || !was.includes(shotId) ? [] : was.indexOf(shotId)))
+  if (places.some((place, i) => place < (places[i - 1] ?? 0))) return cut
+  const move = <T>(items: readonly T[], of: (item: T) => string | undefined) => {
+    const [own, others] = [items.filter((item) => of(item) === shot), items.filter((item) => of(item) !== shot)]
+    return besideShots(others, own, of, shot, order)
+  }
+  const board = cut.board && move(cut.board, ({ id }) => id)
+  return settled({ ...cut, clips: move(cut.clips, ({ shotId }) => shotId), ...(board && { board }) })
 }
 
 /** `items` with `item` for the shot `shot` of `order`: behind those of the shot before it that has any, else ahead of the next's. */
@@ -165,6 +180,10 @@ export function clipsInCut(doc: ProjectDocument, id: string): readonly StoredCli
   }
   return clips ? (clips.get(id) ?? []) : undefined
 }
+
+/** How many clips of `shots` go with them from the cuts of `episode`: one nobody has edited holds none of its own. */
+export const clipsOf = ({ cuts }: Pick<Episode, 'cuts'>, shots: ReadonlySet<string>): number =>
+  cuts.flatMap((cut) => (unedited(cut) ? [] : cut.clips.filter(({ shotId }) => shotId !== undefined && shots.has(shotId)))).length
 
 /** How long a shot runs in the film, which is what the storyboard shows. */
 export interface ShotRuns {

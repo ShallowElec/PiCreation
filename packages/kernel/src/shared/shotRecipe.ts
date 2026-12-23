@@ -1,10 +1,11 @@
 /** What a new card of a shot of a film starts with, and which of its cards have another shape than the film. */
 import type { ProjectDocument } from '@picreation/core'
 import type { Episode } from './film'
+import { clipsInCut } from './followCut'
 import { shownResult, takes, USUAL_SIZES, type Offering, type Recipe } from './image'
 import { newVideoSeconds } from './shotLength'
-import { shotAt } from './shotPlaces'
-import { cardsOf } from './shots'
+import { shotAt, type ShotPlace } from './shotPlaces'
+import { askedSeconds, cardsOf, shotShows } from './shots'
 
 type Size = Pick<Recipe, 'width' | 'height'>
 
@@ -46,6 +47,20 @@ export function shapedRecipe(recipe: Recipe, cut: Size, offering: Offering): Rec
 }
 
 /**
+ * How long a new video of a shot has to be: as long as the shot, or, once somebody has edited the cut, as its clips there
+ * play of one that nobody has trimmed yet.
+ */
+function neededSeconds(doc: ProjectDocument, { episode, shot }: ShotPlace, offering: Offering): number {
+  const clips = clipsInCut(doc, shot.id)?.filter(({ source }) => !source)
+  if (!clips?.length) return newVideoSeconds(doc, shot, offering)
+  const last = Math.max(...clips.map(({ from = 0, frames, speed }) => from + frames * speed))
+  const seconds = Math.round((last / episode.cuts[0]!.fps) * 1000) / 1000
+  // A file is often a frame longer than was asked for. Where the last one is long enough, another of its length is as well.
+  const covers = seconds <= (shotShows(doc, shot.id)?.source.duration ?? 0)
+  return Math.min(seconds, covers ? (askedSeconds(doc, shot.id, offering) ?? Infinity) : Infinity)
+}
+
+/**
  * `recipe` as a new card of shot `shot` starts with it: in the shape of the first cut of its episode. A video is as long as
  * its model's shortest that covers the shot, or its longest when none does, since it is paid for by its length.
  */
@@ -54,7 +69,7 @@ export function shotRecipe(doc: ProjectDocument, shot: string | undefined, recip
   if (!place) return recipe
   const shaped = shapedRecipe(recipe, place.episode.cuts[0]!, offering)
   if (recipe.output !== 'video') return shaped
-  const seconds = newVideoSeconds(doc, place.shot, offering)
+  const seconds = neededSeconds(doc, place, offering)
   const lengths = offering.models.find(({ id }) => id === recipe.model)?.limits?.durations?.toSorted((a, b) => a - b)
   const duration = lengths?.find((length) => length >= seconds) ?? lengths?.at(-1) ?? Math.min(LONGEST, Math.ceil(seconds))
   return { ...shaped, duration }

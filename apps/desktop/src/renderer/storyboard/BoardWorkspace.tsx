@@ -5,8 +5,10 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
+import type { ShotRuns } from '@picreation/kernel/shared/followCut'
+import { canMergeShots } from '@picreation/kernel/shared/joinShots'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
-import { shotsWithCards, shotVersions, type Version } from '@picreation/kernel/shared/shots'
+import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
@@ -16,7 +18,6 @@ import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
 import { ImportSummary } from './ImportSummary'
 import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
-import { canMergeShots } from './shotEditing'
 import { ShotState } from './ShotState'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
@@ -25,6 +26,36 @@ export type BoardFilter = 'all' | 'missing' | 'linked'
 const LAYOUT_LABEL: Record<BoardLayout, string> = { read: '列表', grid: '网格', strip: '横排' }
 const SHOT_SIZES = ['大远景', '远景', '全景', '中远景', '中景', '中近景', '近景', '特写', '大特写']
 const CAM_MOVES = ['固定', '缓慢推镜', '拉镜', '缓慢摇镜', '跟拍', '手持']
+
+/**
+ * How long a shot runs in a cut somebody has edited. Another length trims its clip there, so it is taken once it is entered
+ * and not with every key. For several clips there is no one length to set.
+ */
+function CutLength({ runs: { seconds, clips }, readOnly, onSet }: { runs: ShotRuns; readOnly: boolean; onSet(text: string): void }) {
+  const [typed, setTyped] = useState<string>()
+  const severalId = useId()
+  const shown = lengthText(seconds)
+  const several = clips > 1
+  return (
+    <>
+      <input
+        aria-label="时长"
+        aria-describedby={several ? severalId : undefined}
+        readOnly={readOnly || several}
+        value={typed ?? shown}
+        onChange={(event) => setTyped(event.target.value)}
+        onBlur={() => {
+          setTyped(undefined)
+          if (typed !== undefined && typed.trim() !== shown) onSet(typed)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur()
+        }}
+      />
+      {several && <span id={severalId}>{`剪辑中有 ${clips} 个片段，请在剪辑中调整`}</span>}
+    </>
+  )
+}
 
 export function BoardWorkspace({
   store,
@@ -91,7 +122,7 @@ export function BoardWorkspace({
   importOpen: boolean
   importedText: string
   linked(shotId: string): string | undefined
-  lengthOf(shot: StoryShot): ShotLength
+  lengthOf(shot: StoryShot): ShotLength & ShotRuns
   onChangeLayout(layout: BoardLayout): void
   onToggleHideStills(): void
   onToggleHideNotes(): void
@@ -131,7 +162,6 @@ export function BoardWorkspace({
 
   const editable = mayEdit && !applying && !leaving
   const canReorder = editable && filter === 'all'
-  const withCards = shotsWithCards(doc.nodes)
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
   const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
@@ -229,7 +259,7 @@ export function BoardWorkspace({
     const num = shotDisplayNumber(shot, index)
     const caret = caretByShot[shot.id] ?? -1
     const next = plan.shots[index + 1]
-    const merge = next ? canMergeShots(shot, next, withCards) : { ok: false as const, reason: '没有下一镜可合并' }
+    const merge = next ? canMergeShots(shot, next) : { ok: false as const, reason: '没有下一镜可合并' }
     return (
       <div className="shot-menu-wrap">
         <button
@@ -328,7 +358,7 @@ export function BoardWorkspace({
     if (!mayEdit) return null
     const at = caretByShot[shot.id] ?? -1
     const next = plan.shots[index + 1]
-    const merge = next ? canMergeShots(shot, next, withCards) : { ok: false as const, reason: '没有下一镜可合并' }
+    const merge = next ? canMergeShots(shot, next) : { ok: false as const, reason: '没有下一镜可合并' }
     return (
       <div className="shot-edit-actions" aria-label={`镜头 ${shotDisplayNumber(shot, index)} 编辑操作`}>
         <button
@@ -641,16 +671,20 @@ export function BoardWorkspace({
             </label>
             <label className="detail-field">
               <span>时长</span>
-              <input
-                aria-label="时长"
-                aria-invalid={length.unread || undefined}
-                aria-describedby={length.unread ? unreadId : undefined}
-                placeholder={lengthText(length.seconds)}
-                readOnly={!mayEdit}
-                value={length.held || length.unread ? detailShot.duration : ''}
-                onChange={(event) => onSetLength(detailShot.id, event.target.value)}
-              />
-              {length.unread && <span id={unreadId}>{`无法识别，按 ${lengthText(length.seconds)} 计算`}</span>}
+              {length.inCut ? (
+                <CutLength key={detailShot.id} runs={length} readOnly={!mayEdit} onSet={(text) => onSetLength(detailShot.id, text)} />
+              ) : (
+                <input
+                  aria-label="时长"
+                  aria-invalid={length.unread || undefined}
+                  aria-describedby={length.unread ? unreadId : undefined}
+                  placeholder={lengthText(length.seconds)}
+                  readOnly={!mayEdit}
+                  value={length.held || length.unread ? detailShot.duration : ''}
+                  onChange={(event) => onSetLength(detailShot.id, event.target.value)}
+                />
+              )}
+              {length.unread && !length.inCut && <span id={unreadId}>{`无法识别，按 ${lengthText(length.seconds)} 计算`}</span>}
             </label>
             <label className="detail-field">
               <span>景别</span>
@@ -1103,7 +1137,7 @@ export function BoardWorkspace({
                   <div className="ruler-dock-body">
                     <div className="ruler-bar-track">
                       {plan.shots.map((shot, index) => {
-                        const { seconds } = lengthOf(shot)
+                        const { seconds, clips } = lengthOf(shot)
                         const nudge = (by: number) => onSetLength(shot.id, lengthText(Math.max(0.5, seconds + by)))
                         return (
                           <div
@@ -1121,6 +1155,7 @@ export function BoardWorkspace({
                                   type="button"
                                   className="story-btn xs"
                                   aria-label={`减少镜头 ${shotDisplayNumber(shot, index)} 时长`}
+                                  disabled={clips > 1}
                                   onClick={() => nudge(-0.5)}
                                 >
                                   −0.5
@@ -1129,6 +1164,7 @@ export function BoardWorkspace({
                                   type="button"
                                   className="story-btn xs"
                                   aria-label={`增加镜头 ${shotDisplayNumber(shot, index)} 时长`}
+                                  disabled={clips > 1}
                                   onClick={() => nudge(0.5)}
                                 >
                                   +0.5

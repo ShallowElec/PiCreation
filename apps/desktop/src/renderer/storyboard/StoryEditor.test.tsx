@@ -1,10 +1,13 @@
 import { thumbUrl, type Session } from '@picreation/kernel/shared/api'
 import { filmEdit, filmPlace, openFilm, readFilm, type Episode, type Film, type FilmEdit } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { useState, type ReactNode } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { api } from '../bridge'
+import { makePicture } from '../film/assemble'
 import { Store, useStore } from '../store'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
@@ -140,6 +143,8 @@ const takeSaves = (store: Store) =>
     store.set({ doc: { ...store.state.doc, nodes: { ...Object.fromEntries(kept), ...nodesOf(edit) } }, rev })
     return { ok: true, rev, result: null }
   })
+/** The project agrees to whatever the page has it do with whole shots, which the page then hears of by itself. */
+const takeCommands = () => vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 0, result: null })
 /** The first episode as the project of `store` has it. */
 const savedEpisode = (store: Store) => readFilm(store.state.doc.nodes).film.episodes[0]!
 
@@ -385,6 +390,12 @@ it('takes the field with the caret and the selection away when the page turns to
 
 it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inline confirmation before replacing shots', async () => {
   const store = storyStore()
+  const execute = takeCommands()
+  const replaced = (shot: Partial<StoryShot>) => {
+    const args = { episode: 'episode-1', shots: [expect.objectContaining(shot)] }
+    expect(execute).toHaveBeenCalledExactlyOnceWith({ command: 'shot.replace', args })
+    execute.mockClear()
+  }
   const shown = mount(<StoryEditor store={store} mode="script" />)
 
   await shown.type('剧本', '镜号\t声音\n\t潮声')
@@ -396,17 +407,18 @@ it('preserves copy-prompt fallback, split-by-line for sound-only shots, and inli
   await shown.type('剧本', '镜号\t声音\n3\t潮声')
   await shown.click('按行拆分')
   expect(store.state.workspace).toBe('board')
-  expect(draftHarness.latest?.shots).toEqual([expect.objectContaining({ number: '3', sound: '潮声', action: '' })])
+  replaced({ number: '3', sound: '潮声', action: '' })
 
   // Replacing existing shots via import asks for an inline confirmation before overwriting.
-  shown.show(<StoryEditor store={store} mode="board" />)
-  await shown.click('导入分镜')
-  await shown.type('粘贴分镜表', '镜号\t画面\n1\t灯塔远景')
-  await shown.click('确认导入')
-  expect(shown.text()).toContain('替换现有 1 个镜头')
-  expect(draftHarness.latest?.shots[0]?.sound).toBe('潮声')
-  await shown.click('确认替换')
-  expect(draftHarness.latest?.shots).toEqual([expect.objectContaining({ number: '1', action: '灯塔远景' })])
+  draftHarness.initial = { title: '', script: '', shots: [makeShot({ sound: '潮声' })] }
+  const board = mount(<StoryEditor store={store} mode="board" />)
+  await board.click('导入分镜')
+  await board.type('粘贴分镜表', '镜号\t画面\n1\t灯塔远景')
+  await board.click('确认导入')
+  expect(board.text()).toContain('替换现有 1 个镜头')
+  expect(execute).not.toHaveBeenCalled()
+  await board.click('确认替换')
+  replaced({ number: '1', action: '灯塔远景' })
 })
 
 it.each(['script', 'board'] as const)('says in the %s what an import takes and leaves out before it replaces a shot', async (mode) => {
@@ -450,8 +462,9 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   expect(shown.said()).toContain('收起')
 
   // Reorder shots via 后移镜头 on first card.
+  const execute = takeCommands()
   await shown.click('后移镜头')
-  expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s2', 's1'])
+  expect(execute).toHaveBeenLastCalledWith({ command: 'shot.move', args: { shot: 's1', after: 's2' } })
 
   // Open optional detail panel and delete with inline confirmation.
   await shown.click('详情')
@@ -459,7 +472,55 @@ it('supports list/grid/strip layouts, direct prose edits without requiring shot 
   await shown.click('删除镜头')
   expect(shown.text()).toContain('删除镜头 1？')
   await shown.click('删除')
-  expect(draftHarness.latest?.shots.map((s) => s.id)).toEqual(['s1'])
+  expect(execute).toHaveBeenLastCalledWith({ command: 'shot.delete', args: { shots: ['s1'] } })
+})
+
+describe('beside a cut somebody has edited', () => {
+  /** A board of two shots, opened at one, whose cut has the first in one clip of 2 s and the second in two. */
+  const edited = (focusShot = 's1') => {
+    const shots = ['s1', 's2'].map((id) => ({ ...makeShot({ duration: '5s' }), id }))
+    draftHarness.initial = { title: '', script: '', shots }
+    const clips = [
+      { id: 'a', frames: 48 },
+      { id: 'b', frames: 30 },
+      { id: 'c', frames: 42 },
+    ].map((clip, i) => ({ ...makePicture(24), ...clip, shotId: i ? 's2' : 's1' }))
+    const cuts = [storedCut({ ...emptyCut('cut-1'), clips })]
+    const { nodes } = savedStoryDocument('', '', { story: { title: '', script: '', shots }, cuts })
+    const store = storyStore({ document: { nodes: { ...nodes, one: pictureNode('one', '镜头 1', asset('a'), 's1') }, edges: {} } })
+    store.set({ workspace: 'board', focusShot })
+    return { execute: takeCommands(), shown: mount(<StoryEditor store={store} mode="board" />) }
+  }
+  const length = (shown: ReturnType<typeof mount>) => shown.tagged('input').find((input) => input['aria-label'] === '时长')
+
+  it('shows how long a shot runs there, and trims its clip once another length is entered', async () => {
+    const { execute, shown } = edited()
+    expect(shown.valueOf('时长')).toBe('2s')
+    await shown.type('时长', '0:03')
+    expect(execute).not.toHaveBeenCalled()
+    await shown.fire('focusout', '时长')
+    expect(execute).toHaveBeenLastCalledWith({ command: 'shot.setLength', args: { shot: 's1', seconds: 3 } })
+    await shown.type('时长', '')
+    await shown.fire('focusout', '时长')
+    expect(execute).toHaveBeenLastCalledWith({ command: 'shot.setLength', args: { shot: 's1', seconds: null } })
+    await shown.type('时长', '很短')
+    await shown.fire('focusout', '时长')
+    expect([execute.mock.calls.length, shown.valueOf('时长')]).toEqual([2, '2s'])
+    expect(shown.text()).toContain('无法识别时长「很短」')
+    expect(draftHarness.latest).toBe(draftHarness.initial)
+  })
+
+  it('sets no length for a shot with several clips there', () => {
+    const { shown } = edited('s2')
+    expect([shown.valueOf('时长'), length(shown)]).toEqual(['3s', expect.objectContaining({ readOnly: '' })])
+    expect(shown.text()).toContain('剪辑中有 2 个片段，请在剪辑中调整')
+  })
+
+  it('says what goes with a shot before it is deleted', async () => {
+    const { shown } = edited()
+    await shown.click('删除镜头')
+    expect(shown.text()).toContain('删除镜头 1，同时删除 1 张卡片和 1 个剪辑片段？')
+  })
 })
 
 it.each<[string, string[], string[], string | undefined]>([
