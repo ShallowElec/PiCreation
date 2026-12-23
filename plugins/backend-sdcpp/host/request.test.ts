@@ -69,6 +69,14 @@ describe('a request in sd-server terms', () => {
     })
   })
 
+  it('draws the size under the one asked for where the nearest on its grid has more pixels than the model draws', () => {
+    const klein = { ...FLUX, pixels: 2 ** 20 }
+    expect(submission(request({ width: 1000, height: 1048 }), klein, { seed: 1, preview: false })).toMatchObject({
+      width: 992,
+      height: 1040,
+    })
+  })
+
   it.each([
     [5, 16, 81],
     [2, 16, 33],

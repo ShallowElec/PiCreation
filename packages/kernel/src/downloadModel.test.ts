@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
 import type { LibraryEntry } from './shared/models'
 import { SITE_ANSWER_LIMIT, type SiteOffer } from './shared/sites'
+import { weights } from './testing'
 
 const SITE = 'https://hub.example'
 const PLUGIN = 'test.hub'
@@ -49,18 +50,21 @@ const rule = {
 
 /** The files of model 6, a diffusers folder. */
 const MEMBERS = ['model_index.json', 'unet/config.json', 'unet/diffusion_pytorch_model.safetensors']
+/** What the user already has of the model the site lists as 2. */
+const HAD = weights('the user already had')
 /** What each file served holds, by name. */
 const FILES: Record<string, string> = {
-  'pixel.safetensors': 'pixel art weights',
-  'taken.safetensors': 'the site’s weights',
-  'cookie.safetensors': 'weights a cookie unlocks',
-  'token.safetensors': 'weights a token unlocks',
-  'single.safetensors': 'the one file of its model',
-  'detail-a.safetensors': 'the first of two files',
-  'detail-b.safetensors': 'the second of two files',
+  'pixel.safetensors': weights('pixel art'),
+  'taken.safetensors': weights('the site’s'),
+  'cookie.safetensors': weights('a cookie unlocks'),
+  'token.safetensors': weights('a token unlocks'),
+  'single.safetensors': weights('the one file of its model'),
+  'cut.safetensors': weights('cut short once here'),
+  'detail-a.safetensors': weights('the first of two files'),
+  'detail-b.safetensors': weights('the second of two files'),
   'model_index.json': JSON.stringify({ _class_name: 'StableDiffusionXLPipeline' }),
   'unet/config.json': '{}',
-  'unet/diffusion_pytorch_model.safetensors': 'unet weights',
+  'unet/diffusion_pytorch_model.safetensors': weights('unet'),
 }
 /** Served only once this is resolved, so a test can see the library while a group is still downloading. */
 const held = new Map<string, Promise<void>>()
@@ -79,7 +83,7 @@ const pipeline = {
 /** The site's API answers, by model id. */
 const MODELS: Record<string, unknown> = {
   1: model('Pixel', 'pixel.safetensors'),
-  2: model('Pixel again', 'copy.safetensors', 'bytes the user already had'),
+  2: model('Pixel again', 'copy.safetensors', HAD),
   3: model('Taken', 'taken.safetensors'),
   4: model('Cookie', 'cookie.safetensors'),
   5: model('Token', 'token.safetensors'),
@@ -87,6 +91,7 @@ const MODELS: Record<string, unknown> = {
   7: pipeline,
   8: pipeline,
   9: model('Single', 'single.safetensors'),
+  11: model('Cut', 'cut.safetensors'),
   10: {
     ...model('Two files', 'detail-a.safetensors'),
     files: ['detail-a', 'detail-b'].map((n) => ({ name: `${n}.safetensors`, sha: sha(FILES[`${n}.safetensors`]!) })),
@@ -305,6 +310,32 @@ describe('downloadModel', () => {
     await expect(kernel.downloadModel(request(offer) as never)).rejects.toThrow(message)
   })
 
+  it('downloads a file cut short since again from where it came, signed in to its site, and keeps its card', async () => {
+    const path = join(models(), 'hub', '11', 'cut.safetensors')
+    const offer = await offerOf('11')
+    const whole = listed((m) => m.path === path)
+    await kernel.downloadModel({ offer: offer.id, files: [offer.files[0]!.id] })
+    const { card, source } = await whole
+    await truncate(path, 5)
+    const cut = listed((m) => m.path === path && m.size === 5)
+    await kernel.rescanModels()
+    await kernel.saveCredential(PLUGIN, 'token', 'secret')
+    seen.clear()
+    const again = listed((m) => m.path === path && m.size === FILES['cut.safetensors']!.length)
+    await kernel.downloadModelAgain((await cut).id)
+    expect(await again).toMatchObject({ card, source })
+    expect(seen.get('/files/cut.safetensors')).toMatchObject({ authorization: 'Bearer secret' })
+    await kernel.saveCredential(PLUGIN, 'token', '')
+  })
+
+  it('refuses to download a file again that it knows no address of', async () => {
+    await mkdir(join(models(), 'mine'), { recursive: true })
+    await writeFile(join(models(), 'mine', 'copied.safetensors'), weights('copied by hand'))
+    const copied = listed((m) => m.path === join(models(), 'mine', 'copied.safetensors'))
+    await kernel.rescanModels()
+    await expect(kernel.downloadModelAgain((await copied).id)).rejects.toThrow('不知道它的下载地址')
+  })
+
   it('refuses to overwrite a file already there', async () => {
     const own = join(models(), 'hub', '3', 'taken.safetensors')
     await mkdir(join(models(), 'hub', '3'), { recursive: true })
@@ -316,8 +347,8 @@ describe('downloadModel', () => {
 
   it('reports a file already in the library by hash instead of downloading it', async () => {
     await mkdir(join(models(), 'mine'), { recursive: true })
-    await writeFile(join(models(), 'mine', 'had.safetensors'), 'bytes the user already had')
-    const hashed = listed((m) => m.sha256 === sha('bytes the user already had'))
+    await writeFile(join(models(), 'mine', 'had.safetensors'), HAD)
+    const hashed = listed((m) => m.sha256 === sha(HAD))
     await kernel.rescanModels()
     const { id } = await hashed
     const offer = await offerOf('2')

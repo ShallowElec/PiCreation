@@ -60,7 +60,7 @@ body,
  * (comparing, editing, searching, liked only, in depth) treat it as they treat a picture.
  */
 .node.card2d,
-.card2d.draft-card {
+.card2d:is(.draft-card, .making-card) {
   --t: 1;
   box-sizing: border-box;
   transform-style: flat;
@@ -86,9 +86,9 @@ body,
 
 /*
  * A new picture's card (DraftCard) is not a `.node` yet: placed as one, it stays over the cards around it, and its
- * chips' menus open past its edge, as a hovered card's do.
+ * chips' menus open past its edge, as a hovered card's do. So it is while the kernel is asked for it.
  */
-.card2d.draft-card {
+.card2d:is(.draft-card, .making-card) {
   position: absolute;
   left: 0;
   top: 0;
@@ -409,8 +409,41 @@ body,
   background: var(--sr-star);
 }
 
+/* Over the card's box rather than in its media, it stands where a run's state does. */
+.card2d-state.making {
+  left: 9px;
+  top: 9px;
+}
+
+/* Nothing counts how far it is, so its dot breathes, as the star does while something is under way. */
+.card2d-state.making::before {
+  animation: mark-breathe 1.8s ease-in-out infinite;
+}
+
+:root[data-motion='off'] .card2d-state.making::before,
+:root.gpu-busy .card2d-state.making::before {
+  animation: none;
+}
+
 .card2d-state.failed {
   color: var(--sr-err);
+}
+
+/* What a run waits for, cut to the picture's width, the whole of it in its tip, and under it what may be pressed instead. */
+.card2d-state.waits {
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+}
+
+.card2d-state.waits > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card2d-instead {
+  position: absolute;
+  left: 8px;
+  top: 36px;
 }
 
 /* At `compact` the badge is a dot in its state's colour, its words in its tip (RunDot), as a title row's warning is. */

@@ -2,7 +2,7 @@
  * Adding pictures to make, from a draft, as a variant or with several models at once, and starting them. The kernel
  * weighs every run against the budget and asks this page past it; a run not agreed to is refused, and said in a toast.
  */
-import type { ProjectDocument } from '@picreation/core'
+import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import {
   canMake,
   cardRects,
@@ -13,22 +13,27 @@ import {
   IMAGE,
   inputEdges,
   inputIssue,
+  keptRecipe,
   nameFromPrompt,
   OUT,
   PROMPT,
   promptSource,
   readImage,
   replacedLine,
+  roleName,
   runnableModels,
   runRecipe,
   sameShot,
   shotPrompt,
+  storedTextMode,
+  takes,
   videoOf,
   type ImageParams,
   type Recipe,
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
@@ -42,10 +47,11 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
-import { besides, nodeRect } from '../canvas/geometry'
+import { besides, draftRect, nodeRect } from '../canvas/geometry'
+import { lastStepChecks, offerOf, placesOf, type StepsOffer } from '../canvas/stepState'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { createdId, failed, send, setRecipe, setRecipes } from './commands'
+import { createdId, failed, send, setRecipe, setRecipes, tell, type Refusal } from './commands'
 
 export { NODE_SIZE }
 
@@ -121,6 +127,57 @@ export interface Draft {
   textMode?: TextMode | null
   /** It began with the words written on the empty canvas (`State.start`), which go once it is made, whatever its own are by then. */
   fromStart?: boolean
+  /**
+   * What the kernel was asked for it under, so that asked again, as where the answer was lost, it makes no second picture.
+   * One written otherwise since has none, as it is another.
+   */
+  ask?: string
+}
+
+/**
+ * The words typed into draft `d` for another model before one that takes no prompt was picked, which nothing shows: they
+ * are not its own, as they would name the picture and go out with it.
+ */
+export const hiddenWords = ({ backend }: Pick<State, 'backend'>, { recipe, inputs }: Draft): string =>
+  inputs.some((i) => i.role === PROMPT) || takes(backend, recipe).prompt || !recipe.prompt.trim() ? '' : recipe.prompt
+
+/** The pictures that stand just where draft `d` is. */
+export function picturesAt(doc: ProjectDocument, d: Draft): NodeRecord[] {
+  const { x, y } = draftRect(d)
+  return Object.values(doc.nodes).filter((node) => node.position.x === x && node.position.y === y && readImage(node))
+}
+
+/** `recipe` to tell it from another by, whatever way the kernel keeps it: less the file it finds for the model, and empty sets. */
+const plain = ({ source: _source, plugins = {}, modelFields = {}, ...recipe }: Recipe) => ({ ...recipe, plugins, modelFields })
+
+/**
+ * The picture the kernel made of draft `d`, once the project has it: the one that stands just where the draft was, with its
+ * recipe and its lines. One made of it before it was written otherwise is not it, as a run of that one would cost what is
+ * no longer asked for.
+ */
+export function draftPicture({ doc, backend }: Pick<State, 'doc' | 'backend'>, d: Draft): NodeRecord | undefined {
+  const line = (from: string, port: string, mode?: TextMode) => [from, port, port === PROMPT && mode].join(' ')
+  const recipe = hiddenWords({ backend }, d) ? { ...d.recipe, prompt: '' } : d.recipe
+  const lines = d.inputs.filter((i) => doc.nodes[i.from]).map((i) => line(i.from, i.role, draftTextMode(d)))
+  return picturesAt(doc, d).find((node) => {
+    const made = readImage(node)?.recipe
+    const into = Object.values(doc.edges).filter((e) => e.to.node === node.id)
+    return (
+      made &&
+      equal(plain(made), plain(keptRecipe(doc, node.id, recipe))) &&
+      equal(into.map((e) => line(e.from.node, e.to.port, storedTextMode(node))).sort(), lines.sort())
+    )
+  })
+}
+
+/** Which cards that feed draft `d` are deleted, in words, by the `names` they are known to have had; undefined when none is. */
+export function goneInputs(doc: ProjectDocument, d: Draft, names?: ReadonlyMap<string, string>): string | undefined {
+  const gone = d.inputs.flatMap(({ from, role }) => {
+    if (doc.nodes[from]) return []
+    const name = names?.get(from)
+    return [`${role === PROMPT ? '提示词片段' : roleName[role]}${name ? `「${name}」` : ''}`]
+  })
+  return gone.length ? `${gone.join('、')}已删除` : undefined
 }
 
 /**
@@ -180,16 +237,19 @@ const sameInputs = (doc: ProjectDocument, id: string, key: string): PastedLine[]
  * Adds a picture with `lines`, which call it `NEW`, as one step, so undo never leaves it on the canvas without them; its
  * id, or null when it was refused. A video its shot shows from now on (`use`) takes the shot over in the same step. A
  * picture of no shot without lines is no paste, and the undo button does not call it one; one of a shot is, as the paste
- * is what tells when it came to it.
+ * is what tells when it came to it. `ask` names it, and `refused` is told why not, as in `send`.
  */
 async function addPicture(
   position: { x: number; y: number },
   params: ImageParams,
   lines: PastedLine[],
   use = false,
+  ask?: string,
+  refused?: (why: Refusal) => void,
 ): Promise<string | null> {
-  if (!lines.length && params.shotId === undefined) return createdId(await send('node.create', { type: IMAGE, position, params }))
-  const outcome = await send('canvas.paste', {
+  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, refused)
+  if (!lines.length && params.shotId === undefined) return createdId(await add('node.create', { type: IMAGE, position, params }))
+  const outcome = await add('canvas.paste', {
     nodes: [{ key: NEW, type: IMAGE, position, params }],
     edges: lines,
     ...(use && { use: [NEW] }),
@@ -197,14 +257,22 @@ async function addPicture(
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }
 
-/** Where the top-left corner of the picture made of a draft goes. */
-const cornerOf = ({ at, recipe }: Draft) => ({ x: at.x - NODE_SIZE / 2, y: at.y - (NODE_SIZE * recipe.height) / recipe.width / 2 })
-
-/** Adds the drafted picture with its lines, less those it cannot have, which a toast says why, and starts making it when `start`. */
-export async function createPicture(store: Store, draft: Draft, start: boolean): Promise<string | null> {
+/**
+ * Adds the drafted picture with its lines; its id, or null when it was not added, which a toast says why, or `refused`.
+ * One made when it was asked for before, whose answer was lost, is not made again. Less the inputs it cannot have, which a
+ * toast says why too, unless `whole`: one to run is refused then, as it would cost what was not asked for.
+ */
+export async function createPicture(
+  store: Store,
+  draft: Draft,
+  { whole = false, refused }: { whole?: boolean; refused?: (why: Refusal) => void } = {},
+): Promise<string | null> {
   const { recipe, inputs, feeds } = draft
   const { doc, backend } = store.state
-  const position = cornerOf(draft)
+  const standing = draft.ask && draftPicture(store.state, draft)
+  if (standing) return standing.id
+  const { x, y } = draftRect(draft)
+  const position = { x, y }
   const params: ImageParams = {
     name: nameFromPrompt(recipe.prompt),
     recipe,
@@ -218,9 +286,10 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   // Each line is checked as one drawn by hand is (`connect`), on the canvas with the picture and the lines before it.
   let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, [NEW]: { id: NEW, type: IMAGE, position, params } } }
   const lines: PastedLine[] = []
-  const draw = (from: string, to: string, role: Socket) => {
+  /** Why the line cannot be drawn, or null with it drawn. */
+  const draw = (from: string, to: string, role: Socket): string | null => {
     const blocker = connectBlocker(ahead, from, to, role, backend)
-    if (blocker) return toast(blocker)
+    if (blocker) return blocker
     const id = `${NEW}-${lines.length}`
     const fromPort = role === PROMPT ? TEXT_OUT : OUT
     ahead = { ...ahead, edges: { ...ahead.edges, [id]: { id, from: { node: from, port: fromPort }, to: { node: to, port: role } } } }
@@ -228,37 +297,45 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
     const replace = replacedLine(doc, to, role)?.id
     const mode = role === PROMPT ? draftTextMode(draft) : undefined
     lines.push({ from, to, port: role, fromPort, ...(replace && { replace }), ...(mode && { mode }) })
+    return null
   }
-  for (const { from, role } of inputs) draw(from, NEW, role)
-  if (feeds) draw(NEW, feeds.node, feeds.role)
+  const lacks = [goneInputs(doc, draft), ...inputs.map(({ from, role }) => (doc.nodes[from] ? draw(from, NEW, role) : undefined))]
+  for (const said of lacks) {
+    if (!said) continue
+    if (whole) {
+      ;(refused ?? tell)({ said })
+      return null
+    }
+    toast(said)
+  }
+  // The line to a card deleted by now goes with that card, as every line of it does.
+  const blocker = feeds && doc.nodes[feeds.node] && draw(NEW, feeds.node, feeds.role)
+  if (blocker) toast(blocker)
   const use = draft.moves !== undefined && takesOver(doc, recipe.output, inputs, draft.moves)
-  const id = await addPicture(position, params, lines, use)
-  // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
-  if (id && start) void started([id])
-  return id
+  return addPicture(position, params, lines, use, draft.ask, refused)
 }
 
 /**
- * Goes on with the new picture the page before this one asked for (`State.askedDraft`), as the answer went with that
- * page: one the kernel made is on the canvas, where the draft was, and waits on the draft's start in its place. One it
- * did not make is the canvas's to go on with.
+ * Goes on with the new pictures the page before this one asked for, as the answers went with that page: one the kernel
+ * made is on the canvas, where the draft was, and waits on the draft's start in its place. One it did not make is the
+ * canvas's to go on with.
  */
-export function hearDraft(store: Store): void {
-  const { askedDraft: asked, awaitingStart, doc } = store.state
-  if (!asked) return
-  const { x, y } = cornerOf(asked)
-  const made = Object.values(doc.nodes).find((node) => readImage(node) && node.position.x === x && node.position.y === y)
-  if (!made) return
-  store.set({
-    askedDraft: null,
-    // Used, what was written on the empty canvas goes; words its model takes none of were left out of the picture.
-    ...(asked.fromStart && readImage(made)?.recipe?.prompt === asked.recipe.prompt && { start: {} }),
-    ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: made.id } }),
-  })
+export function hearDrafts(store: Store): void {
+  for (const d of store.state.drafts) {
+    const { drafts, awaitingStart } = store.state
+    const made = d.ask && draftPicture(store.state, d)
+    if (!made) continue
+    store.set({
+      drafts: drafts.filter((other) => other !== d),
+      // Used, what was written on the empty canvas goes; words its model takes none of were left out of the picture.
+      ...(d.fromStart && readImage(made)?.recipe?.prompt === d.recipe.prompt && { start: {} }),
+      ...(awaitingStart?.picture === '' && { awaitingStart: { ...awaitingStart, picture: made.id } }),
+    })
+  }
 }
 
-/** Where the cards on the canvas are, so new ones can be placed clear of them (`cardRects`). */
-export const allRects = (store: Store) => cardRects(store.state.doc)
+/** Where the cards on the canvas are, and those being made, so new ones can be placed clear of them (`cardRects`). */
+export const allRects = (store: Store) => [...cardRects(store.state.doc), ...store.state.making.map(draftRect)]
 
 /**
  * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. It takes the same
@@ -283,7 +360,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     ...(p.textMode && { textMode: p.textMode }),
   }
   const created = await addPicture(at, params, sameInputs(store.state.doc, id, NEW))
-  if (created) await started([created])
+  if (created) await started(store, [created])
   return created
 }
 
@@ -294,34 +371,76 @@ export interface ModelPick {
 }
 
 /**
- * Starts the given pictures, with `options` as the kernel's `run` takes them; null, said in a toast, when the kernel
- * did not take them.
+ * Where the page last showed picture `id`'s edit steps go and what each costs, for a run of them to carry, so that it
+ * costs no more than the person saw: with `anew`, for a run that makes the picture first, as that run's button said it;
+ * for the `offer` they pressed, as that says. Its settings may have changed since, the words typed last coming in as
+ * they press, say: the run checks the steps as they are then, and stops before one that costs more, naming its price.
  */
-const started = (ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> =>
-  api.run(ids, options).catch((error: unknown) => {
+export async function shownSteps(
+  store: Store,
+  id: string,
+  { offer, anew }: { offer?: StepsOffer; anew?: true } = {},
+): Promise<ShownPlaces> {
+  await store.settled()
+  const last = lastStepChecks(store.state.contributions.entries, id, anew)
+  return { ...placesOf(last?.checks.values() ?? []), ...offer?.places }
+}
+
+/**
+ * Starts the given pictures, with `options` as the kernel's `run` takes them, and what the page showed of their edit
+ * steps, which run after them; null, said in a toast, when the kernel did not take them.
+ */
+export async function started(store: Store, ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> {
+  const stepped = ids.filter((id) => readImage(store.state.doc.nodes[id])?.steps.length)
+  try {
+    const shown = await Promise.all(stepped.map(async (id) => [id, await shownSteps(store, id, { anew: true })] as const))
+    const places = shown.filter(([, steps]) => Object.keys(steps).length)
+    return await api.run(ids, places.length ? { ...options, shown: Object.fromEntries(places) } : options)
+  } catch (error) {
     failed(error)
     return null
-  })
+  }
+}
 
 /** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
 export async function run(store: Store, ids: string[]): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (runnable.length) await started(runnable)
+  if (runnable.length) await started(store, runnable)
 }
 
 /** Makes picture `id` anew though a job of it that was lost may be done, which stays in the queue's list. */
-export async function runAnew(id: string): Promise<void> {
-  await started([id], { anew: true })
+export async function runAnew(store: Store, id: string): Promise<void> {
+  await started(store, [id], { anew: true })
 }
 
 /**
  * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
- * like making a picture. `free`, as an instant run sends it, has the kernel run them only while they spend nothing.
+ * like making a picture. It carries where the page showed they go and what they ask there (`shownSteps`): `shown`, for a
+ * caller that checked them itself since, and the `offer` the person pressed. `free`, as an instant run sends it, has the
+ * kernel run them only while they spend nothing.
  */
-export async function runSteps(id: string, until?: string, options?: { free: true }): Promise<void> {
-  const sent = until === undefined ? api.runSteps(id) : options ? api.runSteps(id, until, options) : api.runSteps(id, until)
-  await sent.catch(failed)
+export async function runSteps(
+  store: Store,
+  id: string,
+  until?: string,
+  { free, shown, offer }: { free?: true; shown?: ShownPlaces; offer?: StepsOffer } = {},
+): Promise<void> {
+  try {
+    const places = free ? {} : (shown ?? (await shownSteps(store, id, offer && { offer })))
+    const options = { ...(free && { free }), ...(Object.keys(places).length && { shown: places }) }
+    if (Object.keys(options).length) await api.runSteps(id, until ?? null, options)
+    else await (until === undefined ? api.runSteps(id) : api.runSteps(id, until))
+  } catch (error) {
+    failed(error)
+  }
 }
+
+/**
+ * Runs the edit steps again that failed run `run` stopped in: up to the one it was asked to go up to, or where its
+ * button names a price (`RunState.retry`), which is of the step it stopped on, up to that.
+ */
+export const retrySteps = (store: Store, { node, step, until, retry }: Extract<RunState, { state: 'failed' }>): Promise<void> =>
+  retry && step ? runSteps(store, node, step.id, { offer: offerOf(retry, step.id) }) : runSteps(store, node, until)
 
 /**
  * Cancels `runs`, those that wait first, once the kernel has them all out of the queue the ones under way: a run that
@@ -434,13 +553,13 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
     }
     return { key: `beside-${i}`, type: IMAGE, position, params }
   })
-  const first = await started([id], { planned })
+  const first = await started(store, [id], { planned })
   if (!first) return []
   const edges = nodes.flatMap(({ key }) => sameInputs(store.state.doc, id, key))
   const outcome = await send('canvas.paste', { nodes, edges })
   if (!outcome.ok) return [id]
   const ids = (outcome.result as { ids: string[] }).ids
-  return (await started(ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
+  return (await started(store, ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
 }
 
 /** The room between the cards of a sweep's cells, all each draws included (`pictureFootprint`), in world units. */
@@ -515,7 +634,7 @@ export async function createSweep(
   // Told before the cells are added, so that the budget weighs only what starts.
   const going = placed.map(({ cell }) => !cell.blocked && runs(cell.recipe))
   const planned = placed.filter((_, i) => going[i]).map(({ cell }) => ({ on: id, recipe: cell.recipe }))
-  const granted = planned.length ? await started([], { planned }) : {}
+  const granted = planned.length ? await started(store, [], { planned }) : {}
   if (!granted) return null
   const pictures = placed.map(({ id: key, type, position, params }) => ({
     key,
@@ -532,6 +651,6 @@ export async function createSweep(
   const [frame, ...ids] = (outcome.result as { ids: string[] }).ids
   if (!frame) return null
   const starts = ids.filter((_, i) => going[i])
-  if (starts.length) await started(starts, granted.grant ? { grant: granted.grant } : undefined)
+  if (starts.length) await started(store, starts, granted.grant ? { grant: granted.grant } : undefined)
   return { frame, box: { ...at, w, h } }
 }

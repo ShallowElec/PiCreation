@@ -5,18 +5,20 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Cost, EditStepContribution, Made, StepCall, StepMade } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
-import { ModelMissing, Starting } from './backend'
+import { ModelMissing, Starting, type RunProgress } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepHooks, type StepInput, type StepInvoke } from './editSteps'
+import { runFailure } from './gpu/fixes'
 import type { StepRunScope } from './plugin-host/protocol'
-import type { InvokeOptions } from './pluginHost'
+import { PluginError, type InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
-import type { RunOrigin } from './runs'
+import { PluginGone, RunFailure, Unwatched, type RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
-import { STRUCK_REASON } from './shared/api'
+import { STRUCK_REASON, type GpuState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
+import type { Offer } from './shared/places'
 import { SpendGate, type Spending } from './spend'
 import type { StepCause } from './shared/steps'
 
@@ -68,6 +70,14 @@ const CLIP: EditStepContribution = {
   needs: [],
   settings: {},
   defaults: {},
+}
+
+/** ComfyUI holds 3 GB of the graphics card's memory. */
+const GPU: GpuState = {
+  devices: [],
+  holders: [{ plugin: 'picreation.backend-comfyui', name: 'ComfyUI', bytes: 3 * 2 ** 30, busy: false }],
+  others: [],
+  pressure: 'high',
 }
 
 type Handler = (args: unknown[], options?: InvokeOptions) => unknown
@@ -159,8 +169,11 @@ function editSteps(
     assetPath,
     requests,
     spend,
+    failure: (error) => runFailure(error, { settings: [], gpu: GPU }),
   })
 }
+
+const onFal: Offer = { to: 'fal', cost: { amount: 0.04, currency: 'USD' }, places: {} }
 
 const step = (id: string, settings: Record<string, unknown> = {}, kind = `${PLUGIN}:cut`): ContributedStep => ({
   id,
@@ -361,6 +374,25 @@ describe('EditSteps.check', () => {
     expect(checkTask.mock.calls.map(([call]) => call.task)).toEqual(['segment', 'remove-background'])
   })
 
+  const dollars = (amount: number): Cost => ({ amount, currency: 'USD' })
+  it.each<[string, { cost: Cost; then?: Cost }, Cost[], string | undefined]>([
+    ['comes to what was shown goes on', { cost: dollars(0.04) }, [dollars(0.08)], undefined],
+    ['comes to more than was shown is stopped', { cost: dollars(0.04) }, [dollars(0.04)], '重试约 US$0.08。运行前显示的是 US$0.04'],
+    ['costs money and was shown no price is stopped', { cost: dollars(0.04) }, [], '重试约 US$0.08。运行前未显示价格'],
+    [
+      'goes to a server that expects to charge more at the same rate goes on',
+      { cost: dollars(0.06), then: dollars(0.04) },
+      [dollars(0.08)],
+      undefined,
+    ],
+  ])('a run’s step of two pictures that %s by its own check', async (_, price, cost, blocker) => {
+    const calls = [{ task: 'remove-background', width: 1024, height: 768, count: 2 }]
+    const checkTask = async () => ({ ok: true, ...price })
+    const steps = editSteps({ 'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls }) }, { checkTask })
+    const [check] = await steps.check({ ...job([step('s')]), named: { s: { places: {}, cost } } })
+    expect([check?.blocker, check?.retry?.cost]).toEqual([blocker, blocker && dollars(0.08)])
+  })
+
   it('gives as its time the backends’ estimates of the plan’s engine calls, one after another, each variant counted', async () => {
     const calls = [{ task: 'inpaint', masked: true, width: 8, height: 6, count: 3 }]
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true, seconds: 20 }))
@@ -380,8 +412,8 @@ describe('EditSteps.check', () => {
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
     const plan = () => ({ output: { width: 8, height: 6 }, calls: [{ ...call, width: 8, height: 6 }] })
     await editSteps({ 'cut.plan': plan }, { checkRedraw }).check(job([step('s')]))
-    const [recipeUsed, , size, mask, maskedUsed] = checkRedraw.mock.calls[0] ?? []
-    expect([recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
+    const [recipeUsed, , size, mask, maskedUsed, going] = checkRedraw.mock.calls[0] ?? []
+    expect([going?.model ?? recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
   })
 
   it('checks a plan’s redraw through a mask painted at another size as drawn at the size of the call', async () => {
@@ -442,6 +474,7 @@ describe('EditSteps.run', () => {
       signal: new AbortController().signal,
       pay,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store,
     })
@@ -466,6 +499,7 @@ describe('EditSteps.run', () => {
       signal: new AbortController().signal,
       pay,
       origin: PERSON,
+      named: {},
       progress: (p) => reported.push(p),
       store: storing(),
     })
@@ -486,6 +520,7 @@ describe('EditSteps.run', () => {
       signal: new AbortController().signal,
       pay,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store: storing(),
     })
@@ -500,6 +535,7 @@ describe('EditSteps.run', () => {
       signal: new AbortController().signal,
       pay,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store,
     })
@@ -524,6 +560,7 @@ describe('EditSteps.run', () => {
       signal: new AbortController().signal,
       pay,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store,
     })
@@ -548,7 +585,14 @@ describe('EditSteps.run', () => {
       { 'cut.run': ([, scope]) => steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}) },
       { task },
     )
-    const running = steps.run(job([step('s')]), { signal: abort.signal, pay, progress: () => {}, store: storing(), origin: PERSON })
+    const running = steps.run(job([step('s')]), {
+      signal: abort.signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
     await vi.waitFor(() => expect(task).toHaveBeenCalled())
     abort.abort(new Error('已取消'))
     await expect(running).rejects.toThrow('已取消')
@@ -575,8 +619,175 @@ describe('EditSteps.run', () => {
       },
       { task },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), origin: PERSON })
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
     expect(engineSignal?.aborted).toBe(true)
+  })
+
+  it.each([
+    ['what its one engine call costs elsewhere', 1, { retry: onFal, instead: onFal }, onFal],
+    ['no price for one of its several engine calls, whose sum it is not', 2, { retry: { to: 'fal', places: {} } }, undefined],
+  ])('offers for a step %s', async (_, calls, offers, waiting) => {
+    const said: RunProgress[] = []
+    const task = vi.fn((_call: unknown, _dir: string, _signal: AbortSignal, progress: (p: RunProgress) => void) => {
+      progress({ fraction: 0, waits: { why: '正在等待引擎启动', instead: onFal } })
+      return Promise.reject(new RunFailure('「fal」已涨价', { retry: onFal, instead: onFal }))
+    })
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({
+          output: { width: 4, height: 4 },
+          calls: Array(calls).fill({ task: 'remove-background', width: 4, height: 4 }),
+        }),
+        'cut.run': ([, scope]) => steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}),
+      },
+      { task },
+    )
+    const failed = await steps
+      .run(job([step('s')]), {
+        signal: new AbortController().signal,
+        pay,
+        progress: (p) => said.push(p),
+        store: storing(),
+        origin: PERSON,
+        named: {},
+      })
+      .catch(({ retry, instead }: RunFailure) => ({ ...(retry && { retry }), ...(instead && { instead }) }))
+    expect(failed).toEqual(offers)
+    expect(said.flatMap((p) => p.waits ?? [])).toEqual([{ why: '正在等待引擎启动', ...(waiting && { instead: waiting }) }])
+  })
+
+  it.each<[string, (error: Error) => string, object]>([
+    [
+      'the engine call’s own failure and what can be done about it, when its plugin passes the words on',
+      (error) => error.message,
+      { message: '显存不足', fixes: [{ label: '释放「ComfyUI」占用的 3.0 GB 并重试' }] },
+    ],
+    ['the words of its plugin, when it has its own', (error) => `抠图失败（${error.message}）`, { message: '抠图失败（显存不足）' }],
+  ])('fails a run whose engine call ran out of memory with %s', async (_, words, failure) => {
+    const full = new PluginError('显存不足', 'picreation.backend-sdcpp', 'out_of_memory', [])
+    const steps: EditSteps = editSteps(
+      {
+        // A plugin's process hears of a call that failed in words alone.
+        'cut.run': async ([, scope]) => {
+          const call = steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {})
+          return call.catch((error: Error) => Promise.reject(new Error(words(error))))
+        },
+      },
+      { task: () => Promise.reject(full) },
+    )
+    const running = steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
+    await expect(running).rejects.toMatchObject(failure)
+  })
+
+  it.each([
+    ['at a platform, with what became of that', true, '任务可能已经完成并计费'],
+    ['on an engine here, without waiting for that to stop', false, '插件已停止'],
+  ])('ends a run whose plugin goes during a call %s', async (_, paid, message) => {
+    const calling = Promise.withResolvers<void>()
+    const task: EditStepsDeps['backends']['task'] = async (_call, _dir, signal, _progress, pay) => {
+      if (paid) await pay!({ backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' }, {} as never, async () => undefined)
+      calling.resolve()
+      await new Promise((stopped) => signal.addEventListener('abort', stopped))
+      // The platform's plugin has yet to hear of it, and an engine finishes what it is at.
+      await new Promise((ended) => paid && setImmediate(ended))
+      throw new RunFailure('任务可能已经完成并计费', { request: 'r1' })
+    }
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => {})
+          await calling.promise
+          throw new PluginGone('插件已停止')
+        },
+      },
+      { task },
+    )
+    const hooks = {
+      signal: new AbortController().signal,
+      pay: () => async () => ({}) as never,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow(message)
+  })
+
+  it.each([
+    ['orders nothing for a step whose plugin is gone', new PluginGone('插件已停止'), false, 0],
+    ['calls off the job of a run the person cancels', new Error('已取消'), true, 1],
+  ])('%s while its picture is being written', async (_, why, cancelled, times) => {
+    const abort = new AbortController()
+    const writing = Promise.withResolvers<void>()
+    const written = Promise.withResolvers<void>()
+    const task: EditStepsDeps['backends']['task'] = async (_call, _dir, signal, _progress, pay) => {
+      writing.resolve()
+      await new Promise((stopped) => signal.addEventListener('abort', stopped))
+      await pay!({ backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' }, {} as never, async () => undefined).finally(
+        written.resolve,
+      )
+      throw why
+    }
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => {})
+          await writing.promise
+          if (cancelled) abort.abort(why)
+          throw why
+        },
+      },
+      { task },
+    )
+    const follow = vi.fn(async () => ({}) as never)
+    const hooks = { signal: abort.signal, pay: () => follow, progress: () => {}, store: storing(), origin: PERSON, named: {} }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow(why)
+    await written.promise
+    expect(follow).toHaveBeenCalledTimes(times)
+  })
+
+  it('ends a run whose plugin is gone without the answer of its platform, once the person goes on without that', async () => {
+    const abort = new AbortController()
+    const ordered = Promise.withResolvers<void>()
+    const task: EditStepsDeps['backends']['task'] = async (_call, _dir, signal, _progress, pay) => {
+      await pay!({ backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' }, {} as never, async () => undefined)
+      signal.addEventListener('abort', () => setImmediate(() => abort.abort(new Unwatched(true))))
+      ordered.resolve()
+      return new Promise<never>(() => {})
+    }
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => {})
+          await ordered.promise
+          throw new PluginGone('插件已停止')
+        },
+      },
+      { task },
+    )
+    const hooks = {
+      signal: abort.signal,
+      pay: () => async () => ({}) as never,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow('插件已停止')
   })
 
   const usd = (amount: number) => ({ amount, currency: 'USD' })
@@ -597,7 +808,7 @@ describe('EditSteps.run', () => {
       },
       { task },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, pay, progress: () => {}, store, origin: PERSON })
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, pay, progress: () => {}, store, origin: PERSON, named: {} })
     expect(store.mock.calls[0]?.[3]).toEqual([usd(amount)])
   })
 
@@ -637,7 +848,15 @@ describe('EditSteps.run', () => {
       { task, checkTask },
       gate,
     )
-    const hooks = { signal: new AbortController().signal, pay, progress: () => {}, store, origin: { actor }, weighed: [...weighed] }
+    const hooks = {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store,
+      origin: { actor },
+      named: {},
+      weighed: [...weighed],
+    }
     expect(
       await steps.run(job([step('s')]), hooks).then(
         () => 'done',
@@ -672,6 +891,7 @@ describe('EditSteps.run', () => {
       progress: () => {},
       store: storing(),
       origin: { actor },
+      named: {},
     })
     expect(
       await ran.then(
@@ -712,7 +932,7 @@ describe('EditSteps.run', () => {
         producer: ({ task, model }) => `${task} on ${model ?? 'any'}`,
       },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store, origin: PERSON, pay })
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store, origin: PERSON, named: {}, pay })
     expect(store.mock.calls.map((call) => call[4])).toEqual([producer])
   })
 
@@ -749,7 +969,14 @@ describe('EditSteps.run', () => {
       },
       { redraw, task },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), origin: PERSON })
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
     const refused = '编辑步骤只能使用它的输入、它设置里的文件和它自己文件夹里的文件'
     expect(outcomes).toEqual(Array(3).fill(allowed ? 'taken' : refused))
     expect([redraw.mock.calls.length, task.mock.calls.length]).toEqual(allowed ? [1, 1] : [0, 0])
@@ -770,9 +997,16 @@ describe('EditSteps.run', () => {
       },
       { redraw },
     )
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), origin: PERSON })
-    const [recipeUsed, , spec] = redraw.mock.calls[0] ?? []
-    expect([recipeUsed?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
+    const [, , going, spec] = redraw.mock.calls[0] ?? []
+    expect([going?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
     expect(found).toEqual({ inFolder: true, width: 8, read: 8 })
   })
 
@@ -809,8 +1043,48 @@ describe('EditSteps.run', () => {
       },
     )
     const origin: RunOrigin = { actor: 'user:carol', account: 'carol', accountName: '丙' }
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), origin })
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin,
+      named: {},
+    })
     expect(accounts).toEqual([{ id: 'carol', name: '丙' }])
+  })
+
+  it('makes its engine tasks, redraws and instruction edits where the checks of the run named as it was started', async () => {
+    const { output, model, tier, width, height, duration } = recipe
+    const card = { output, model, tier, width, height, duration }
+    const places = { 'remove-background': { backend: 'local', name: '本机', model: 'l', tier: 'high', card } }
+    const went: unknown[] = []
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const [call, { run }] = args as [StepCall, StepRunScope]
+          await steps.engine(PLUGIN, run, 'remove-background', {})
+          const ask = { input: call.input.path, prompt: '海', strength: 0.5, seed: 3 }
+          for (const more of [{}, { mode: 'instruct' as const }, { model: 'x' }]) await steps.redraw(PLUGIN, run, { ...ask, ...more })
+          return doubles(args)
+        },
+      },
+      {
+        task: async (call) => (went.push(call.named), { outputs: [] }),
+        redraw: async (...args) => (went.push(args[2]), []),
+        instruct: async (...args) => (went.push({ model: args[2], named: args[3] }), []),
+      },
+    )
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: { s: places, other: {} },
+    })
+    // The last is on a model its step names, which the person chose.
+    expect(went).toEqual([places, { named: places }, { named: places }, { model: 'x', named: places }])
   })
 
   it.each([
@@ -828,7 +1102,14 @@ describe('EditSteps.run', () => {
         return doubles(args)
       },
     })
-    await steps.run(job([step('s')]), { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), origin: PERSON })
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
     expect(said).toBe(outcome)
   })
 
@@ -839,6 +1120,7 @@ describe('EditSteps.run', () => {
       signal: new AbortController().signal,
       pay,
       origin: PERSON,
+      named: {},
       progress: () => {},
       store,
     })
@@ -857,7 +1139,7 @@ describe('EditSteps.run', () => {
     const clip = { asset: 'clip.mp4', kind: 'video' as const, ...video, duration: 4 }
     await editSteps({ 'clip.plan': () => ({ output: { ...video, duration: 2 }, calls: [] }), 'clip.run': run }).run(
       { ...job([{ id: 'c', on: true, kind: `${PLUGIN}:clip`, version: 2, settings: {} }]), input: clip },
-      { signal: new AbortController().signal, pay, progress: () => {}, store, origin: PERSON },
+      { signal: new AbortController().signal, pay, progress: () => {}, store, origin: PERSON, named: {} },
     )
     expect((run.mock.calls[0]?.[0][0] as StepCall).input).toEqual({ path: join(ROOT, 'clip.mp4'), kind: 'video', ...video, duration: 4 })
     expect(store.mock.calls[0]?.[1].outputs).toEqual([

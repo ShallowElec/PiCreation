@@ -19,7 +19,8 @@ interface Segment {
 /**
  * The device's memory in parts that add up to its total: each holder in turn, the other programs (what is used beyond
  * the holders), and the rest free. The parts are cut at the total, since the figures come from separate looks and a
- * holder's own word can run ahead of the driver's.
+ * holder's own word can run ahead of the driver's. The holders alone where no driver says what is in use, as for an AMD
+ * card under Windows.
  */
 function segmentsOf(device: Device, holders: GpuState['holders'], othersBytes: number): Segment[] {
   let left = device.totalBytes
@@ -29,6 +30,7 @@ function segmentsOf(device: Device, holders: GpuState['holders'], othersBytes: n
     return taken
   }
   const ours = holders.map((h): Segment => ({ key: h.plugin, label: h.name, bytes: take(h.bytes), kind: 'ours' }))
+  if (device.usedBytes === undefined && !othersBytes) return ours
   const held = device.totalBytes - left
   const others = take((device.usedBytes ?? held + othersBytes) - held)
   return [
@@ -72,35 +74,43 @@ const tone = (i: number) => ({ '--tone': i }) as CSSProperties
 
 /** One device's memory as a bar of its parts, and the parts in numbers under it. */
 function DeviceBar({ device, segments, high }: { device: Device; segments: Segment[]; high: boolean }) {
-  const used = device.totalBytes - (segments.at(-1)?.bytes ?? 0)
+  const free = segments.find((s) => s.kind === 'free')
   return (
     <div className="gpu-device">
       <div className="gpu-head">
         <span>{device.name}</span>
         <small className={high ? 'warn' : ''}>
-          已用 {gb(used)} / 共 {gb(device.totalBytes)}
+          {free && `已用 ${gb(device.totalBytes - free.bytes)} / `}共 {gb(device.totalBytes)}
         </small>
       </div>
-      <div
-        className={high ? 'gpu-bar high' : 'gpu-bar'}
-        role="img"
-        aria-label={segments.map((s) => `${s.label} ${gb(s.bytes)}`).join('，')}
-      >
-        {segments.map(
-          (s, i) =>
-            s.bytes > 0 && (
-              <span key={s.key} className={`gpu-part ${s.kind}`} style={{ width: `${(s.bytes / device.totalBytes) * 100}%`, ...tone(i) }} />
-            ),
-        )}
-      </div>
-      <ul className="gpu-legend">
-        {segments.map((s, i) => (
-          <li key={s.key}>
-            <span className={`gpu-swatch ${s.kind}`} style={tone(i)} />
-            {s.label} {gb(s.bytes)}
-          </li>
-        ))}
-      </ul>
+      {segments.length > 0 && (
+        <>
+          <div
+            className={high ? 'gpu-bar high' : 'gpu-bar'}
+            role="img"
+            aria-label={segments.map((s) => `${s.label} ${gb(s.bytes)}`).join('，')}
+          >
+            {segments.map(
+              (s, i) =>
+                s.bytes > 0 && (
+                  <span
+                    key={s.key}
+                    className={`gpu-part ${s.kind}`}
+                    style={{ width: `${(s.bytes / device.totalBytes) * 100}%`, ...tone(i) }}
+                  />
+                ),
+            )}
+          </div>
+          <ul className="gpu-legend">
+            {segments.map((s, i) => (
+              <li key={s.key}>
+                <span className={`gpu-swatch ${s.kind}`} style={tone(i)} />
+                {s.label} {gb(s.bytes)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   )
 }

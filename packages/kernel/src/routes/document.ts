@@ -157,8 +157,9 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         kind: 'steps',
         nodes: [node],
         client: ctx.client,
-        ...(until === undefined ? {} : { until }),
+        ...(until ? { until } : {}),
         ...(options?.free ? { free: true } : {}),
+        ...(options?.shown ? { shown: { [node]: options.shown } } : {}),
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
@@ -167,7 +168,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       const s = current()
       return backends.edit(s.runJob(node, accountOf(ctx.principal)), (asset) => s.project.assetPath(asset))
     },
-    checkSteps: (node, ctx) => current().checkSteps(node, accountOf(ctx.principal)),
+    checkSteps: (node, options, ctx) => current().checkSteps(node, accountOf(ctx.principal), options),
     // Each click selects on the model the app picks for the task, which may charge for it, so it is a spend of the person's.
     selectObject: (asset, points, ctx) =>
       current().selectObject(

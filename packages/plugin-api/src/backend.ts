@@ -25,7 +25,11 @@ export type MediaKind = 'image' | 'video' | 'audio'
  * click of an object selection asks `segment` again with all the object's points, and the app keeps nothing between
  * the requests, so a backend whose model encodes the picture first (as SAM does) keeps that per input file itself;
  * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
- * video sound that fits it; `text-to-speech` speaks the prompt.
+ * video sound that fits it; `text-to-speech` speaks the prompt; `camera-angle` shows what is in a picture from where
+ * `params` says the camera stands: `azimuth`, degrees round it from its front by way of its right side (90),
+ * `elevation`, degrees above its eye level (−30 to 60), and `distance`, 1 for a medium shot, 0.6 for a close-up and 1.8
+ * for a wide one; the pictures in `references` show what that picture hides. It makes a picture of the proportions
+ * asked for, at the size the model draws.
  */
 export type KnownCapability =
   | 'text-to-image'
@@ -43,6 +47,7 @@ export type KnownCapability =
   | 'remove-background'
   | 'segment'
   | 'instruct-edit'
+  | 'camera-angle'
   | 'video-interpolate'
   | 'video-upscale'
   | 'video-to-audio'
@@ -105,6 +110,8 @@ export interface Limits {
   pixels?: { native: number; max: number }
   /** The longest side it can draw, in pixels. */
   side?: number
+  /** Its widths and heights are multiples of this; 16 unless it says. */
+  grid?: number
 }
 
 /**
@@ -166,11 +173,18 @@ export interface ModelChoice extends Choice {
   /**
    * What it still needs before it can run, each a short phrase for the user such as 节点包 ComfyUI-KJNodes or 模型文件
    * umt5_xxl_fp8.safetensors. Absent or empty, nothing. The app counts each as a need on the cards that use the model,
-   * points to the 引擎与平台 for it, and runs nothing until it is gone. While it is not empty, `note` is no remark: the
+   * points to the 引擎与平台 for it, or to the 模型库 for a model that is a `file`, and runs nothing until it is gone. While it is not empty, `note` is no remark: the
    * app shows it as what is missing and where to get it, on each of those needs and as the whole reason a run is
    * refused, so a model that lists `lacking` words `note` that way, or leaves it out for the app's own words.
    */
   lacking?: string[]
+  /**
+   * Why this backend cannot run it here, whatever is downloaded, in one clause for the user such as 该模型需要 8 GB 显存 or
+   * a variant its engine does not know: the app shows it as 不支持 on the model and on the cards that use it, and refuses a
+   * run with it. Its `capabilities` are then none, so nothing picks it by itself, and another backend that offers it
+   * without this comes first.
+   */
+  unfit?: string
 }
 
 /**
@@ -216,6 +230,11 @@ export interface BackendCatalog {
   schedulers: string[]
   /** The control adapters `control` can use. */
   controls: ControlChoice[]
+  /**
+   * Its engine reads neither what is see-through in a picture nor the way a photo's EXIF turns it, so the app hands it
+   * every picture upright and laid on white, but for a mask, which is so already.
+   */
+  plainInputs?: true
   /**
    * The program that runs the models, such as ComfyUI v0.45.0, when the backend knows its version, and the address of
    * its own page, when it has one a browser opens.
@@ -310,7 +329,7 @@ export interface Made {
   outputs: Output[]
   /** The seed used, when the backend has one. */
   seed?: number
-  /** What the run cost. */
+  /** What the run cost. Left out by `resume` when the provider does not say it: the app goes by what the job was sent at. */
   cost?: Cost
   /**
    * How long it held the GPU, in seconds, waiting for it not counted, when the app measured it: a run on a remote
@@ -422,14 +441,16 @@ export interface PluginFix {
 /**
  * What a run may reject with to say more than its message: `code` names what went wrong, and for `out_of_memory` the
  * app adds fixes of its own (freeing what another of its runtimes holds on the GPU, a smaller size, a shorter video)
- * after the backend's `fixes`. `expired` is for a job the provider did, and charges for, but whose result it no longer
- * has: the app writes the cost down and waits for it no more. `unfetched` is for such a job whose result cannot be
- * fetched, though the provider does not say that it is gone: the app writes the cost down and keeps the job, to fetch it
- * when asked. `missing` is for a job the provider took and does not know any more: the app keeps it, as one that may be
- * charged for. `said` is what the engine or platform itself said, as it came: the message is one sentence for the person,
- * and the app shows this behind 「详情」 and writes it to the log, without the computer's paths and the user's keys. At
- * most its last 4,000 characters are kept; leave out what the request held, such as the prompt. Host code has no runtime
- * import of this package, so a backend assigns the fields to an Error:
+ * after the backend's `fixes`, and names the other programs that hold much of the GPU's memory. `memory_taken` is a run
+ * that did not start because too little was free for any size, so the app offers only to free memory. `expired` is for
+ * a job the provider did, and charges for, but whose result it no longer has: the app writes the cost down and waits
+ * for it no more. `unfetched` is for such a job whose result cannot be fetched, though the provider does not say that
+ * it is gone: the app writes the cost down and keeps the job, to fetch it when asked. `missing` is for a job the
+ * provider took and does not know any more: the app keeps it, as one that may be charged for. `said` is what the engine
+ * or platform itself said, as it came: the message is one sentence for the person, and the app shows this behind 「详情」
+ * and writes it to the log, without the computer's paths and the user's keys. At most its last 4,000 characters are
+ * kept; leave out what the request held, such as the prompt. Host code has no runtime import of this package, so a
+ * backend assigns the fields to an Error:
  * `Object.assign(new Error('显存不足'), { code: 'out_of_memory', fixes, said })`.
  */
 export interface RunError extends Error {

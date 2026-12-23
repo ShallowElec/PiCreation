@@ -51,6 +51,7 @@ import type { Input, Provenance, Recipe } from './image'
 import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
+import type { EngineWait, Offer } from './places'
 import type { FailedStep, Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
@@ -222,6 +223,8 @@ export interface OpenRequest {
   node?: string
   /** What it makes of its card; absent for one that is over, and for one beside the runs. */
   kind?: RunKind
+  /** The edit step it was sent for, by id. */
+  step?: string
   /** Who sent it, for the owner of a project they may not open any more, who sees to it in their place. */
   by?: string
   /** Its card or its edit step was deleted, so what it makes has no place until an undo brings that back. */
@@ -232,7 +235,10 @@ export interface OpenRequest {
   at: number
   status: 'unknown' | 'lost' | 'cancelling' | 'stopped' | 'completed' | 'made' | 'expired' | 'failed'
   cost?: Cost
-  /** Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it. */
+  /**
+   * Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it, or
+   * `checkRequest` one that was called off.
+   */
   unfetched?: true
   /** The platform took it and does not know it any more, so whether it was done, and what it cost, cannot be learnt. */
   missing?: true
@@ -260,6 +266,7 @@ export const RUN_FAILURE_CODES = [
   'expired',
   'unfetched',
   'out_of_memory',
+  'memory_taken',
   'incompatible_tier',
   'cuda',
   'no_gpu',
@@ -310,7 +317,8 @@ export type RunState =
    * its first pass. `overdue` says it has taken longer than its model usually does, so it tells no time left. `preview` counts the previews so far; the newest is at
    * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
    * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
-   * `lane` is as for a queued run.
+   * `lane` is as for a queued run. `waits` says the step it is on has not begun, as it waits for an engine to start,
+   * and what the person may press to go on at once for money.
    */
   | {
       node: string
@@ -326,13 +334,17 @@ export type RunState =
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
       lane?: RunLane
+      waits?: EngineWait
     }
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
    * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
    * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
-   * such as on a picture with nothing to edit.
+   * such as on a picture with nothing to edit; `until` the one it was asked to go up to, as running it again does, or
+   * without it all of them. `retry` is what the button that runs it again does where that is not the
+   * same once more, as it costs more than was shown (`offerWords`), and `instead` what may be pressed beside it, as the
+   * run waited for an engine that did not start (`EngineWait`).
    * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
    * `interrupted` says the run ended without its answer, as one the app was closed on, rather than that it failed: pages
    * show it apart from a failure, with `message` in the status form, and offer to make the picture again rather than to
@@ -349,6 +361,9 @@ export type RunState =
       said?: string
       fixes?: { label: string; machine?: string; url?: string }[]
       step?: FailedStep
+      until?: string
+      retry?: Offer
+      instead?: Offer
       lane?: RunLane
       interrupted?: true
       request?: string
