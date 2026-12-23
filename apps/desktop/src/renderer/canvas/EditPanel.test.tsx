@@ -640,10 +640,10 @@ const SEEDED = {
 
 /** The kernel's part for picture `p` of `store`: what is set of a tool is a draft of the person's until it is run. */
 function kernelOf(store: Store) {
-  const change = (step: Step, more: object = {}) => {
+  const change = (step: Step | null, more: object = {}) => {
     const { doc } = store.state
     const node = doc.nodes['p']!
-    store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: [step], ...more } } } } })
+    store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: step ? [step] : [], ...more } } } } })
   }
   const execute = vi.spyOn(api, 'execute').mockImplementation((sent) => {
     const { step, set } = sent.args as { step: Step; set?: string }
@@ -698,15 +698,31 @@ it('a press undone while it runs keeps the tool in hand, whose button brings wha
   expect([kernel.run.mock.calls.length, at()!.hand, at()!.at.card, kernel.step().draft]).toEqual([1, null, id, undefined])
 })
 
-it('goes on from what a tool was set to once another window of the person’s took its draft’s place', async () => {
+it('puts a tool away once another window of the person’s took its draft’s place, says so, and has its words when taken again', async () => {
   const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
   await page.settle(() => at()!.writer.set({ text: '金色' }))
-  await page.settle(() => kernel.change({ ...paint({ text: '' }, 'other'), on: false, draft: 'owner' }))
-  expect(at()!.link?.step.settings).toMatchObject({ text: '金色' })
+  await page.settle(() => kernel.change({ ...paint({}, 'other'), kind: 'test.steps:blur', on: false, draft: 'owner' }))
+  const note = '已在另一个窗口修改'
+  expect([at()!.hand, page.text().includes(note), kernel.step().id]).toEqual([null, true, 'other'])
+  await page.settle(() => at()!.do.take(KIND))
+  expect(page.text()).not.toContain(note)
   await page.settle(() => at()!.writer.set({ strength: 0.4 }))
-  expect(kernel.step()).toMatchObject({ id: at()!.hand!.id, settings: { text: '金色', strength: 0.4 } })
+  expect(kernel.step().settings).toMatchObject({ text: '金色', strength: 0.4 })
+})
+
+it('has a tool left and taken again empty once its words are undone', async () => {
+  const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.do.take(KIND))
+  await page.settle(() => at()!.writer.set({ text: '金色' }))
+  await page.settle(() => at()!.do.look(null))
+  await page.settle(() => at()!.do.take(KIND))
+  const words = () => at()!.link?.step.settings['text']
+  const before = words()
+  await page.settle(() => kernel.change(null))
+  expect([before, words()]).toEqual(['金色', ''])
 })
 
 /** Version 2 of the plugin, whose step has a model that of version 1 lacks, and what it makes of the words of one. */

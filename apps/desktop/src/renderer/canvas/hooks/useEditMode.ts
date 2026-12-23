@@ -11,7 +11,7 @@ import {
   runnableModels,
   shownResult,
 } from '@picreation/kernel/shared/image'
-import { stepsOf, type Step } from '@picreation/kernel/shared/steps'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import {
   useCallback,
   useEffect,
@@ -29,7 +29,7 @@ import { holds, personOf, useStore, type PictureAsked, type Store } from '../../
 import { fitInto, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
 import { availability, editable, padOf, type StepKinds } from '../EditLayer'
-import { editArea, handOf, inUse, maskIn, opensOn, toolsOf, type Place } from '../editPage'
+import { editArea, handOf, inUse, maskIn, opensOn, setOf, toolsOf, type Left, type Place } from '../editPage'
 import { besides, bounds, cardFootprint, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { moveStep } from '../StateRow'
@@ -76,7 +76,10 @@ export interface Editing extends Place {
   back: Camera
   focused: boolean
   from?: 'board' | 'edit'
-  had: ReadonlyMap<string, Step['settings']>
+  /** What each tool put away on this visit was set to, by its kind. */
+  had: ReadonlyMap<string, Left>
+  /** The tool in hand was put away for one the person set in another window. */
+  elsewhere?: boolean
 }
 
 export interface EditingState {
@@ -197,7 +200,7 @@ export function useEditMode(m: EditMode) {
         node,
         step,
         hand,
-        marking: !!(hand && c && maskIn(c, hand.start)),
+        marking: !!(hand && c && maskIn(c, setOf(p, who, hand))),
         held: false,
         peek: null,
         had: new Map(),

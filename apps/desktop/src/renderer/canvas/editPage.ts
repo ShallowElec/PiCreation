@@ -22,7 +22,7 @@ export interface Hand {
   kind: string
   id: string
   start: Settings
-  /** The version of its kind `start` is of, when not the present one: a draft left before its plugin was updated. */
+  /** The version of its kind `start` is of, when not the present one: of a draft left before its plugin was updated. */
   version?: number
   /** It was taken to change a step the picture has, by that step's 修改, not to make the next. */
   fix?: true
@@ -144,16 +144,16 @@ export interface Seen {
 }
 
 /**
- * What was `seen` of tool `hand` of person `who`, brought up to picture `p`. A person has one draft, so two windows of
- * theirs take turns at it: the one whose draft went keeps what it was set to. A draft with nothing in its place, neither
- * another nor a step that one became, was undone.
+ * What was `seen` of tool `hand` of person `who`, brought up to picture `p`. A person has one draft, so what they set of
+ * a tool in another window takes the place of this one's. A draft was undone when nothing took its place, neither another
+ * nor a step that one became, or one this page has seen before (`known`), which only an undo brings back.
  */
-export function seenOf(seen: Seen | null, p: ImageParams, who: string, hand: Hand | null): Seen | null {
+export function seenOf(seen: Seen | null, p: ImageParams, who: string, hand: Hand | null, known: ReadonlySet<string>): Seen | null {
   if (!hand || hasStep(p, hand.id)) return seen
   const draft = draftOf(p, who)?.step
   const steps = stepsOf(p).length
   if (draft?.id === hand.id) return seen?.draft === draft && seen.steps === steps && !seen.lost ? seen : { draft, steps, lost: false }
-  if (seen?.draft.id !== hand.id || seen.lost || (!draft && steps <= seen.steps)) return seen
+  if (seen?.draft.id !== hand.id || seen.lost || (draft ? known.has(draft.id) : steps <= seen.steps)) return seen
   return { ...seen, lost: true }
 }
 
@@ -186,7 +186,7 @@ export function maskIn(c: StepDef | undefined, settings: Settings): string | nul
 }
 
 /** `settings` of a step of `c` with `mask` as its mask, when it takes one. */
-export function withMask(c: StepDef, settings: Settings, mask: string | null): Settings {
+function withMask(c: StepDef, settings: Settings, mask: string | null): Settings {
   const tool = toolIn(c)
   return tool?.type === 'mask' ? { ...settings, [tool.key]: mask } : settings
 }
@@ -212,20 +212,30 @@ function carries(p: ImageParams, kinds: StepKinds, a: string | null, b: string |
   return !moves && !!one && !!other && !otherShape(one, other)
 }
 
-/** What a tool is set to before it has run, and the state it is held on or was left on. */
-export interface Tried {
-  kind: string
-  version: number
+/** What a tool was set to when it was last put away, and the state it was held on. */
+export interface Left {
   settings: Settings
   after: string | null
+}
+
+/** What a tool is set to before it has run, and the state it is held on or was left on. */
+export interface Tried extends Left {
+  kind: string
+  version: number
+}
+
+/** What the tool person `who` has in hand in picture `p` is set to: by its draft, else as it was taken. */
+export function setOf(p: ImageParams, who: string, hand: Hand): Settings {
+  const draft = draftOf(p, who)?.step
+  return draft?.id === hand.id ? draft.settings : hand.start
 }
 
 /**
  * Tool `c` as person `who` takes it in hand on state `step` of picture `p`. What it was set to there is still there. Else
  * it takes along what it was set to on another state; or, new, what it had last on this visit (`had`, by kind), or in
  * the picture, without the words and the part of the picture of that time. The mask of the tool that was in hand or left
- * (`tried`) goes with it to where it marks the same part. One that works at once starts plain each time: another 调整
- * as the last was set would apply that twice.
+ * (`tried`) goes with it to where it marks the same part; from one that marks none, its own of this visit is back there.
+ * One that works at once starts plain each time: another 调整 as the last was set would apply that twice.
  */
 export function handOf(
   p: ImageParams,
@@ -233,19 +243,23 @@ export function handOf(
   who: string,
   c: StepDef,
   step: string | null,
-  had: ReadonlyMap<string, Settings> = new Map(),
+  had: ReadonlyMap<string, Left> = new Map(),
   tried?: Tried,
 ): Hand {
   const kind = kindName(c)
   const draft = draftOf(p, who)
-  if (draft?.step.kind === kind && draft.after === step) {
-    const { id, version, settings } = draft.step
-    return { kind, id, start: settings, ...(version !== c.data.version && { version }) }
-  }
+  // Its settings are read from the draft (`setOf`), and are the defaults again once that is undone.
+  if (draft?.step.kind === kind && draft.after === step) return { kind, id: draft.step.id, start: c.data.defaults }
   const left = tried ?? (draft ? { ...draft.step, after: draft.after } : undefined)
   const last = stepsOf(p).findLast((s) => s.kind === kind && s.version === c.data.version)
-  const own = left?.kind === kind && left.version === c.data.version ? left.settings : (had.get(kind) ?? (last && kept(c, last.settings)))
-  const mask = left && carries(p, kinds, left.after, step) ? maskIn(kinds.get(left.kind), left.settings) : null
+  const before = had.get(kind)
+  const own =
+    left?.kind === kind && left.version === c.data.version ? left.settings : (before?.settings ?? (last && kept(c, last.settings)))
+  const other = left && kinds.get(left.kind)
+  const marked = [toolIn(other)?.type === 'mask' && { c: other, ...left! }, before && { c, ...before }]
+    .filter((m) => !!m)
+    .find((m) => carries(p, kinds, m.after, step))
+  const mask = marked ? maskIn(marked.c, marked.settings) : null
   return { kind, id: randomId(), start: withMask(c, (!atOnce(c) && own) || c.data.defaults, mask) }
 }
 

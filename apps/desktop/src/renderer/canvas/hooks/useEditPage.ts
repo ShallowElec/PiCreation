@@ -31,9 +31,9 @@ import {
   pageOf,
   sameResult,
   seenOf,
+  setOf,
   standing,
   toolsOf,
-  withMask,
   withTool,
   type Hand,
   type Page,
@@ -65,6 +65,8 @@ export interface EditPage extends Place {
   own: boolean
   /** A change to it runs by itself, for free. */
   instant: boolean
+  /** The tool in hand was put away for one the person set in another window, and nothing was taken or looked at since. */
+  elsewhere: boolean
   /** There is a state before the one the picture shows, to hold up against it. */
   comparable: boolean
   /** Held up to compare, the name of the state the picture shows; null while it is not. */
@@ -107,8 +109,8 @@ interface EditActs {
    * press was undone is there still (`outputs`), and comes back without a run.
    */
   run(): Promise<void>
-  /** Puts the tool in hand away and looks at what it made; false with none in hand. */
-  putAway(): boolean
+  /** Puts the tool in hand away and looks at what it made, or says that another window's took its place; false with none in hand. */
+  putAway(elsewhere?: boolean): boolean
 }
 
 /**
@@ -149,9 +151,16 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const who = useStore(store, personOf)
   const stood = useMemo(() => (editing && doc ? standing(doc, editing) : null), [editing, doc])
   const seen = useRef<Seen | null>(null)
-  if (doc && stood) seen.current = seenOf(seen.current, doc, who, stood.hand)
+  /** The drafts of the person's this page has seen, by their steps' ids. */
+  const known = useRef(new Set<string>())
+  if (doc && stood) {
+    seen.current = seenOf(seen.current, doc, who, stood.hand, known.current)
+    const draft = draftOf(doc, who)?.step.id
+    if (draft !== undefined) known.current.add(draft)
+  }
   const lost = seen.current?.lost && seen.current.draft.id === stood?.hand?.id ? seen.current.draft : undefined
-  // Without its draft, which another window of the person's took the place of, a tool goes on from what that was set to.
+  // Without its draft, which another window of the person's took the place of, a tool is what that was set to until it is
+  // put away, so that it is there again when it is taken once more.
   const place = useMemo(() => {
     if (!lost || !stood?.hand) return stood
     return { ...stood, hand: { ...stood.hand, start: lost.settings, version: lost.version } }
@@ -238,10 +247,10 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     }
     /** `e` with its tool put away, what that was set to noted for when it is taken in hand again on this visit. */
     const without = (e: Editing, { hand, step, link, c, own, writer }: EditPage): Editing => {
-      const next = { ...e, step, hand: null, marking: false, held: false, peek: null }
+      const next = { ...e, step, hand: null, marking: false, held: false, peek: null, elsewhere: false }
       if (!hand || !link || !c) return next
       const settings = { ...link.step.settings, ...writer.patch() }
-      const had = own ? kept(c, settings) : withMask(c, settings, null)
+      const had = { settings: own ? kept(c, settings) : settings, after: step }
       const noted = !hand.fix && link.step.version === c.data.version
       return { ...next, step: own ? hand.id : step, had: noted ? new Map(e.had).set(hand.kind, had) : e.had }
     }
@@ -257,7 +266,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           : undefined
       const free = without(e, page)
       const taken = handOf(doc, kinds, who, c, free.step, free.had, tried)
-      put({ ...free, focused: false, hand: taken, marking: maskIn(c, taken.start) !== null })
+      put({ ...free, focused: false, hand: taken, marking: maskIn(c, setOf(doc, who, taken)) !== null })
     }
     const look = (step: string | null) => {
       const { page } = latest.current
@@ -339,15 +348,19 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           pressed.delete(step)
         }
       },
-      putAway() {
+      putAway(elsewhere = false) {
         const { page } = latest.current
         const e = editingRef.current
         if (!e || !page?.hand) return false
-        put(without(e, page))
+        put({ ...without(e, page), elsewhere })
         return true
       },
     }
   }, [store, editingRef, setEditing])
+
+  useEffect(() => {
+    if (lost) acts.putAway(true)
+  }, [lost, acts])
 
   // Told by the store, not by what React draws: a quick run may begin and end between two of its renders.
   useEffect(() => {
@@ -392,6 +405,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     c,
     own,
     instant,
+    elsewhere: editing.elsewhere === true,
     comparable,
     held: heldName(p, look, kinds),
     checks,

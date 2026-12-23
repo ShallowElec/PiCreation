@@ -13,6 +13,7 @@ import { useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
 import { cancelLabel, useStopped } from './CardControls'
 import { mediaOf } from './EditLayer'
+import { Reason } from './EditReason'
 import { useRunStep } from './hooks/useCheck'
 import type { EditPage } from './hooks/useEditPage'
 import { aboutSeconds, LATE, priceTip, startsInText, statusOf, useQueuePlace, type StepsPrice } from './RecipeBar'
@@ -22,6 +23,7 @@ import './editPanel.css'
 export function PagePanel({
   store,
   page,
+  foot,
   ...parts
 }: {
   store: Store
@@ -40,6 +42,16 @@ export function PagePanel({
       label="编辑面板"
       icon={mediaOf(page.doc) === 'video' ? <Film /> : <Picture />}
       fold={{ folded, keys, set: (next) => store.set({ inspectorFolded: next }) }}
+      foot={
+        page.elsewhere ? (
+          <>
+            <Reason store={store} text="已在另一个窗口修改" />
+            {foot}
+          </>
+        ) : (
+          foot
+        )
+      }
       {...parts}
     />
   )

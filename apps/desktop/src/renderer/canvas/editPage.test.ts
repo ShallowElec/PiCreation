@@ -13,6 +13,7 @@ import {
   pageOf,
   railOf,
   seenOf,
+  setOf,
   sheetHeight,
   withTool,
   type Asked,
@@ -20,6 +21,7 @@ import {
   type Place,
   type Seen,
   type StepDef,
+  type Tried,
 } from './editPage'
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
@@ -169,6 +171,19 @@ it.each<[string, string | null, Partial<Step>, { width: number; height: number }
   expect(hand.start['area']).toBe(along ? png('m') : null)
 })
 
+it.each<[string, string, Tried['settings'], string | null, boolean]>([
+  ['is back after a tool that marks none', 'cut', {}, null, true],
+  ['stays gone once the tool between cleared it', 'instruct', { area: null }, null, false],
+  ['stays off a state cut from the picture it was marked on', 'cut', {}, 'one', false],
+])('a part marked with a tool earlier on this visit %s', (_, between, settings, on, back) => {
+  const cut = { ...made, kind: 'test.steps:cut' }
+  const p = { ...image([cut]), outputs: { one: { asset: png('b'), width: 16, height: 16, made: { input: png('a'), step: callOf(cut) } } } }
+  const had = new Map([['test.steps:redraw', { settings: { area: png('m'), text: '金色' }, after: null }]])
+  const tried = { kind: `test.steps:${between}`, version: 1, settings, after: null }
+  const hand = handOf(p, tools, 'me', tools.get('test.steps:redraw')!, on, had, tried)
+  expect(hand.start).toEqual({ area: back ? png('m') : null, text: '金色' })
+})
+
 const redraw = tools.get('test.steps:redraw')!
 const mine = (id: string, text: string, kind = redraw.id, more: Partial<Step> = {}): Step => ({
   id,
@@ -184,6 +199,11 @@ it.each<[string, Step[][], boolean]>([
   ['that one went on to be undone', [[mine('new', '金色')], [mine('other', '', 'blur')], []], true],
   ['another window pressed the button of its tool', [[mine('new', '金色')], [{ ...made, id: 'other' }]], true],
   ['its draft was undone', [[mine('new', '金色')], []], false],
+  [
+    'its draft was undone, which brought back that of the tool before it',
+    [[mine('old', '', 'blur')], [mine('new', '金色')], [mine('old', '', 'blur')]],
+    false,
+  ],
   ['its draft came back and was undone', [[mine('new', '金色')], [mine('other', '', 'blur')], [mine('new', '金')], []], false],
   [
     'its own button was pressed, and that and the words were undone',
@@ -191,7 +211,12 @@ it.each<[string, Step[][], boolean]>([
     false,
   ],
 ])('a tool in hand keeps what it was set to once %s: %#', (_, pictures, kept) => {
-  const seen = pictures.reduce<Seen | null>((seen, steps) => seenOf(seen, image(steps), 'me', held('redraw')), null)
+  const known = new Set<string>()
+  const seen = pictures.reduce<Seen | null>((seen, steps) => {
+    const now = seenOf(seen, image(steps), 'me', held('redraw'), known)
+    for (const { id, draft } of steps) if (draft) known.add(id)
+    return now
+  }, null)
   expect(seen?.lost && seen.draft.settings).toEqual(kept && { area: null, text: '金色' })
 })
 
@@ -199,11 +224,9 @@ it('takes a draft an older version of its plugin saved as that, and starts anoth
   const kinds = available({ ...redraw, data: { ...redraw.data, version: 2 } })
   const p = image([made, mine('old', '金色')])
   const [there, elsewhere] = ['one', null].map((step) => handOf(p, kinds, 'me', kinds.get('test.steps:redraw')!, step))
-  expect([there, elsewhere?.start, elsewhere?.version]).toEqual([
-    { kind: 'test.steps:redraw', id: 'old', start: { area: null, text: '金色' }, version: 1 },
-    { area: null },
-    undefined,
-  ])
+  expect([there?.id, setOf(p, 'me', there!), elsewhere?.start]).toEqual(['old', { area: null, text: '金色' }, { area: null }])
+  // The draft undone, nothing of it is left in the tool.
+  expect(setOf(image([made]), 'me', there!)).toEqual({ area: null })
   expect(withTool(p, { step: 'one', hand: there! }, kinds, 'me').steps.at(-1)).toMatchObject({ id: 'old', version: 1 })
 })
 
