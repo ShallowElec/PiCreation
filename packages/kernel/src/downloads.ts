@@ -448,7 +448,7 @@ export class Downloads {
   }
 
   /**
-   * Notes that the files `ids` were queued for the first run's starter plan `plan`, so the map tells the plan's download
+   * Notes that the files `ids` were queued for the first run's starter plan `plan`, so a page tells the plan's download
    * by the plan's id rather than by the page the site kit read, which need not be the address the plan names.
    */
   forStarter(ids: readonly string[], plan: string): void {

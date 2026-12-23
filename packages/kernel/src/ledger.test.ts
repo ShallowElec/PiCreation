@@ -65,6 +65,12 @@ describe('Ledger', () => {
     await ledger.saved()
   })
 
+  it('does not make the folder of a project that is gone again, and says the entry was not written', async () => {
+    const ledger = await Ledger.open(join(dir, 'projects', 'a', 'agent', 'ledger.jsonl'), (message) => warned.push(message))
+    await expect(ledger.add(entry({}))).rejects.toThrow('ENOENT')
+    expect(await readdir(dir)).toEqual([])
+  })
+
   it('drops the torn last line a crash left, so the next entry is read back whole', async () => {
     await mkdir(join(dir, 'agent'))
     await writeFile(file, `${JSON.stringify(entry({ cost: [yuan(1)] }))}\n{"at":2,"act`)

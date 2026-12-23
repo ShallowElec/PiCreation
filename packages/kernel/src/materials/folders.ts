@@ -148,6 +148,7 @@ export class LinkedFolders {
   }
 
   async open(): Promise<void> {
+    this.#closed = false
     this.#own = await realpath(this.#o.own)
   }
 

@@ -64,7 +64,7 @@ async function open(name: string): Promise<Kernel> {
       if (report.type !== 'ask') return
       const { id, ask } = report
       const say = (value: GatewayAnswer) => listeners.forEach((listener) => listener({ type: 'answer', id, value }))
-      if (ask.op !== 'filmTurn') return queueMicrotask(() => say(ask.op === 'person' ? {} : null))
+      if (ask.op !== 'filmTurn') return queueMicrotask(() => say(ask.op === 'person' ? {} : ask.op === 'list' ? [] : null))
       told.push('its turn?')
       void turn.then(() => say(null))
     },
@@ -128,7 +128,7 @@ async function exporting(of = kernel): Promise<{ job: FilmJob; ended: Promise<Fi
       resolve(job)
     })
   })
-  const job = (await of.dispatch('exportFilm', [await output(of)], { principal: ALICE })) as FilmJob
+  const job = (await of.dispatch('exportFilm', [{ ...(await output(of)), mark: false }], { principal: ALICE })) as FilmJob
   return { job, ended }
 }
 
@@ -185,10 +185,10 @@ it('exports with the FFmpeg of the server’s worker', async () => {
 
 it('names a disk below its floor among the check’s problems, and exports nothing', async () => {
   free = () => 0
-  const args = [await output()]
+  const request = await output()
   const errors = [{ code: 'room', message: '服务器磁盘空间不足' }]
-  expect(await kernel.dispatch('checkFilm', args, { principal: ALICE })).toMatchObject({ errors })
-  await expect(kernel.dispatch('exportFilm', args, { principal: ALICE })).rejects.toThrow('服务器磁盘空间不足')
+  expect(await kernel.dispatch('checkFilm', [request], { principal: ALICE })).toMatchObject({ errors })
+  await expect(kernel.dispatch('exportFilm', [{ ...request, mark: false }], { principal: ALICE })).rejects.toThrow('服务器磁盘空间不足')
 })
 
 it('does not put a film together that would leave the disk below its floor', async () => {
@@ -371,11 +371,14 @@ it('has the worker say after a minute that it still downloads, before the reques
   }
 })
 
-it.each(['checkFilm', 'exportFilm'])('names no folder when %s cannot read the server’s disk', async (call) => {
+it.each([
+  ['checkFilm', {}],
+  ['exportFilm', { mark: false }],
+])('names no folder when %s cannot read the server’s disk', async (call, also) => {
   free = () => {
     throw new Error(`ENOENT: no such file or directory, statfs '${dir}'`)
   }
-  await expect(kernel.dispatch(call, [await output()], { principal: ALICE })).rejects.toThrow('请检查媒体文件和 FFmpeg')
+  await expect(kernel.dispatch(call, [{ ...(await output()), ...also }], { principal: ALICE })).rejects.toThrow('请检查媒体文件和 FFmpeg')
 })
 
 it('says in the page’s words why a film cannot be checked, and logs no folder of the server’s', async () => {

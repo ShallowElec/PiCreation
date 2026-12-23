@@ -2,11 +2,13 @@
 import { access, mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CancelSignal, ProcessService } from '@picreation/plugin-api'
+import { cornerMark } from '../label/mark'
 import { loadSharp } from '../loadSharp'
 import { within } from '../processes'
 import { cutSchema, audible, fadeFrames, pictureLength, type Cut, type FilmClip, type SoundClip } from '../shared/timeline'
-import type { CaptionExport, ExportFormat, FilmCodec, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
 import { KernelError } from '../shared/rpc'
+import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
 export type ResolveFilmAsset = (asset: string) => string | undefined | Promise<string | undefined>
@@ -26,6 +28,10 @@ export interface RenderFilm {
   dir: string
   format: ExportFormat
   captions: CaptionExport
+  /** The AI label the film carries. */
+  label?: string | undefined
+  /** Shows 「AI 生成」 at its start. */
+  mark?: boolean
   signal?: CancelSignal
   /** Hears how far it is, from 0 to 1. */
   progress?: (value: number) => void
@@ -113,55 +119,6 @@ const dissolveFrames = (clip: FilmClip): number => (clip.transition === 'dissolv
 /** The cut's picture timing is authoritative: effects never silently shorten a clip. */
 export function renderedFrames(cut: Cut): number {
   return pictureLength(cut)
-}
-
-/** A video encoder at a visually clean constant quality; left to its defaults, most aim at a low bitrate instead. */
-interface VideoEncoder {
-  name: string
-  codec: FilmCodec
-  args: string[]
-  /** For one that only takes frames in the graphics card's memory: what opens the card, and the filter that puts them there. */
-  upload?: { device: string[]; filter: string }
-}
-
-/** In the order they are tried. The computer's own H.264 comes first: an FFmpeg under the LGPL, as the app's is, has no libx264. */
-const VIDEO_ENCODERS: Record<ExportFormat, VideoEncoder[]> = {
-  mp4: [
-    {
-      name: 'h264_nvenc',
-      codec: 'H.264',
-      args: ['-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '19', '-b:v', '0', '-pix_fmt', 'yuv420p'],
-    },
-    { name: 'h264_qsv', codec: 'H.264', args: ['-global_quality', '20', '-pix_fmt', 'nv12'] },
-    {
-      name: 'h264_vaapi',
-      codec: 'H.264',
-      args: ['-rc_mode', 'CQP', '-qp', '20'],
-      upload: { device: ['-init_hw_device', 'vaapi=card', '-filter_hw_device', 'card'], filter: 'format=nv12,hwupload' },
-    },
-    {
-      name: 'h264_amf',
-      codec: 'H.264',
-      args: ['-quality', 'quality', '-rc', 'cqp', '-qp_i', '19', '-qp_p', '19', '-qp_b', '21', '-pix_fmt', 'yuv420p'],
-    },
-    { name: 'h264_mf', codec: 'H.264', args: ['-rate_control', 'quality', '-quality', '80', '-pix_fmt', 'nv12'] },
-    // Intel Macs have no constant quality, which FFmpeg refuses there.
-    { name: 'h264_videotoolbox', codec: 'H.264', args: ['-q:v', '65', '-pix_fmt', 'yuv420p'] },
-    { name: 'libx264', codec: 'H.264', args: ['-crf', '18', '-pix_fmt', 'yuv420p'] },
-    { name: 'libsvtav1', codec: 'AV1', args: ['-preset', '8', '-crf', '20', '-pix_fmt', 'yuv420p'] },
-  ],
-  webm: [
-    {
-      name: 'libvpx-vp9',
-      codec: 'VP9',
-      // Left alone, libvpx codes 1080p at a few frames a second, whatever the processor. Rows and tiles share the work out
-      // among the cores; its realtime mode is four times as fast again, for a larger file, not a worse picture.
-      args: [
-        ...['-crf', '32', '-b:v', '0', '-pix_fmt', 'yuv420p'],
-        ...['-deadline', 'realtime', '-cpu-used', '6', '-row-mt', '1', '-tile-columns', '6'],
-      ],
-    },
-  ],
 }
 
 /** Long enough for a card that is waking up; a driver that hangs answers never. */
@@ -572,8 +529,17 @@ function partsOf(clips: ClipInput[]): Part[] {
   })
 }
 
-/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them. */
-function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, encoder: VideoEncoder): { read: ClipInput[]; graph: string } {
+/** For how many seconds a film shows 「AI 生成」, from its first frame on. GB 45438—2025 asks for two. */
+const MARK_SECONDS = 3
+
+/** The clips `part` reads, and the filters that make its picture, `[picture]`, of them, with the film's captions or mark on it. */
+function pictureOf(
+  clips: ClipInput[],
+  part: Part,
+  cut: Cut,
+  encoder: VideoEncoder,
+  { burn, mark }: { burn: boolean; mark: boolean },
+): { read: ClipInput[]; graph: string } {
   // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
   const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
   const first = lead ? part.from - 1 : part.from
@@ -605,6 +571,12 @@ function pictureOf(clips: ClipInput[], part: Part, cut: Cut, burn: boolean, enco
     } else graph.push(`[${label}][v${i}]concat=n=2:v=1:a=0,settb=1/${cut.fps},setpts=N[${next}]`)
     frames += clip.frames
     label = next
+  }
+  const marked = mark ? Math.round(MARK_SECONDS * cut.fps) - part.start : 0
+  if (marked > 0) {
+    // At the top right, as captions stand at the bottom.
+    graph.push(`movie=mark.png[mark]`, `[${label}][mark]overlay=W-w:0:enable='lt(n,${marked + (lead ? 1 : 0)})'[marked]`)
+    label = 'marked'
   }
   const finish = [
     ...(lead ? ['trim=start_frame=1', 'setpts=PTS-STARTPTS'] : []),
@@ -828,11 +800,17 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
       if (read < frames) return new KernelError('unavailable', `${what}无法读取`)
     }
   }
+  if (options.mark)
+    await (
+      await loadSharp()
+    )(cornerMark(cut.width, cut.height, 'top'))
+      .png()
+      .toFile(join(options.dir, 'mark.png'))
   const parts = partsOf(clips)
   /** Encodes the film's picture with `by`; answers what to say when that failed although every clip can be read. */
   const encode = async (by: VideoEncoder): Promise<string | undefined> => {
     for (const [n, part] of parts.entries()) {
-      const { read, graph } = pictureOf(clips, part, cut, options.captions === 'burn' && srt !== '', by)
+      const { read, graph } = pictureOf(clips, part, cut, by, { burn: options.captions === 'burn' && srt !== '', mark: !!options.mark })
       const frames = await ffmpeg(
         [
           ...(by.upload?.device ?? []),
@@ -891,7 +869,14 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     ...['-map', '0:v', '-c:v', 'copy'],
     ...(layers.length ? ['-filter_complex', mixOf(layers, cut, 1), '-map', '[mix]', '-c:a', audioEncoder!] : ['-an']),
     ...(embedded ? ['-map', `${1 + layers.length}:0`, '-c:s', options.format === 'mp4' ? 'mov_text' : 'webvtt'] : []),
-    ...(options.format === 'mp4' ? ['-movflags', '+faststart'] : []),
+    // Those of a clip or a sound, with its names for them, are not the film's.
+    ...['-map_chapters', '-1'],
+    ...(options.format === 'mp4'
+      ? // An MP4 takes a key of no known meaning, as the label's is, only with the second flag.
+        ['-movflags', options.label === undefined ? '+faststart' : '+faststart+use_metadata_tags']
+      : // A WebM's tracks get random numbers otherwise, and the same film would never be the same file.
+        ['-fflags', '+bitexact']),
+    ...(options.label === undefined ? [] : ['-metadata', `AIGC=${options.label}`]),
     ...['-t', number(duration), `film.${options.format}`],
   ])
   options.progress?.((1 + PICTURE) / 2)

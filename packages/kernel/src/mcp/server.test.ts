@@ -57,7 +57,7 @@ function setup(answer: (caller: CallerContext) => ToolResult = () => ({ text: 'd
       spent.push(actor)
       return [{ amount: 1, currency: 'CNY' }]
     },
-    assetPath: () => null,
+    assetPath: async () => null,
     skills: NO_SKILLS,
     warn: () => undefined,
   })

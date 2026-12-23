@@ -56,9 +56,10 @@ test('a layer of the world that fails leaves its mark on screen, where moving th
     await window.keyboard.press('Escape')
     const camera = () => window.locator('.world').evaluate((world: HTMLElement) => world.style.transform)
     const still = await camera()
-    await window.mouse.move(w / 2, h / 2)
+    // Beside the empty canvas's start panel, whose parts keep a press to themselves.
+    await window.mouse.move(w / 10, h / 2)
     await window.mouse.down({ button: 'right' })
-    await window.mouse.move(w / 2 + 200, h / 2 + 150, { steps: 4 })
+    await window.mouse.move(w / 10 + 200, h / 2 + 150, { steps: 4 })
     await window.mouse.up({ button: 'right' })
     await window.mouse.wheel(0, -100)
     await expect.poll(camera).not.toBe(still)

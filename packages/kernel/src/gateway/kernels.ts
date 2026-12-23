@@ -5,12 +5,12 @@
  * runs its pictures on the server's worker, as a client of its own (`KernelsOptions.workerArgs`).
  *
  * A kernel starts when the gateway opens its project, and the server holds at most `max` of them. A kernel is busy
- * while it reports runs, agent turns or film jobs under way (`KernelReport` `busy`), or while a page made a call that
- * changes something in the last 10 minutes: a page left open with its event stream alone is not. When the server is
- * full, the kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no such call
- * for `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its last save;
- * one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the gateway's close,
- * for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
+ * while it reports runs, agent turns, film jobs or exports under way (`KernelReport` `busy`), or while a page made a
+ * call that changes something in the last 10 minutes: a page left open with its event stream alone is not. When the
+ * server is full, the kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no
+ * such call for `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its
+ * last save; one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the
+ * gateway's close, for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
  *
  * Off Windows a kernel leads a process group of its own, which is killed once it has exited: one that was killed itself
  * leaves its programs running, its FFmpeg beside that of the project whose turn is next. Ctrl+C at the gateway's
@@ -101,7 +101,7 @@ interface Kernel {
   started: PromiseWithResolvers<void>
 }
 
-const underWay = ({ busy }: Kernel): boolean => busy.runs > 0 || busy.turns > 0 || busy.films > 0
+const underWay = ({ busy }: Kernel): boolean => busy.runs > 0 || busy.turns > 0 || busy.films > 0 || busy.exports.length > 0
 
 export class Kernels {
   readonly #o: KernelsOptions
@@ -139,7 +139,7 @@ export class Kernels {
       project,
       state: { phase: 'starting' },
       lastCall: this.#now(),
-      busy: { runs: 0, turns: 0, films: 0 },
+      busy: { runs: 0, turns: 0, films: 0, exports: [] },
       lastLine: '',
       exited: Promise.resolve(),
       waiting: new Map(),
@@ -245,6 +245,13 @@ export class Kernels {
       if (this.#stopping.get(project) === settled) this.#stopping.delete(project)
     })
     return done
+  }
+
+  /** Whether taking `project` away from `at`, its folder, would cut off an export: one of it, or one its kernel makes. */
+  exporting(project: string, at: string): boolean {
+    return [...this.#kernels.values()].some(({ project: { id }, busy }) =>
+      id === project ? busy.exports.length > 0 : busy.exports.includes(at),
+    )
   }
 
   /** How many film jobs the kernels have under way, which work this machine without the worker knowing. */

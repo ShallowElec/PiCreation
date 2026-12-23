@@ -71,7 +71,7 @@ async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?:
     runs: [],
     document: { nodes, edges: {} },
     project: { name: '海边', dir: '', ...(owner ? { owner } : {}) },
-    preferences: {},
+    preferences: { aiMark: false },
     principal: { scopes: ['view', 'own'] },
     plugins: { plugins: [] },
   }
@@ -350,6 +350,52 @@ it.each([
 
   await card.page.click(way)
   expect([saveDownload.mock.calls, card.page.text().includes('已保存灯塔.png')]).toEqual([[[path, again]], true])
+})
+
+it.each([
+  ['keeps it for the next time', ['view', 'own'], [[{ aiMark: true }]]],
+  ['keeps it while the page is open for someone with nothing of their own there', ['view'], []],
+] as const)('exports with 「AI 生成」 once AI 标识 is on, changes nothing in the project, and %s', async (_, scopes, saves) => {
+  const { page, store } = await exportCard()
+  await page.settle(() => store.set({ principal: { ...store.state.principal, scopes: [...scopes] } }))
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const execute = vi.spyOn(api, 'execute')
+  const prepare = vi.spyOn(api, 'prepareDownload').mockReturnValue(new Promise(() => undefined))
+  const on = () => page.tagged('button').find((b) => b.role === 'switch')?.['aria-checked']
+  expect(on()).toBe(false)
+  await page.click('AI 标识')
+  await page.click('下载')
+  expect(prepare).toHaveBeenCalledWith('zip', expect.objectContaining({ mark: true }))
+  await page.settle(() => openDelivery(store, 'sheet', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  expect([on(), save.mock.calls, execute.mock.calls]).toEqual([true, saves, []])
+})
+
+it('says that AI 标识 shows on pictures alone when a video is among what it exports', async () => {
+  const clip = picture('b', '海浪', `${'b'.repeat(64)}.mp4`)
+  Object.assign(clip.params.results[0]!, { kind: 'video' })
+  const { page, store } = await shareCard({ nodes: { a: picture('a', '灯塔'), b: clip } })
+  const { openDelivery } = await import('./ExportCard')
+  const tip = () => page.tagged('button').find((b) => b.role === 'switch')?.['data-tip']
+  await page.settle(() => openDelivery(store, 'export', { picks: [{ node: 'a' }] }))
+  const alone = tip()
+  await page.settle(() => openDelivery(store, 'export', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  expect([alone, tip()]).toEqual([undefined, '仅图片'])
+})
+
+it('says how many of the files it saved went without the AI label, and why, until AI 标识 changes', async () => {
+  const card = await shareCard({ shell: desktop(OFF) })
+  const folder = '/home/阿明/交付'
+  card.store.set({ preferences: { ...card.store.state.preferences, exportFolder: folder } })
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  vi.spyOn(api, 'exportPictures').mockResolvedValue({ files: 2, bytes: 2000, folder, unlabelled: 1 })
+  await card.page.settle(() => openDelivery(card.store, 'export', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  await card.page.click('保存到上次的文件夹')
+  const said = () => card.page.text().includes('1 个文件未写入 AI 标识：不支持的文件结构')
+  const before = said()
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  await card.page.click('AI 标识')
+  expect([before, said()]).toEqual([true, false])
 })
 
 it('says the sheet preview failed when it could not be made, rather than that it is coming', async () => {

@@ -198,8 +198,8 @@ const QWEN: ForCard = {
 }
 
 /**
- * The video memory of the smallest starter plan of the other engines, Diffusers' SD 1.5, below which the first-run map
- * has none to offer. Taken to the nearest whole GiB, as the map does, since a card sold as 6 GB reports a little less.
+ * The video memory of the smallest starter plan of the other engines, Diffusers' SD 1.5, below which the first run has
+ * none to offer. Taken to the nearest whole GiB, as the kernel does, since a card sold as 6 GB reports a little less.
  */
 const PLAN_GIB = 6
 

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { request, ServerResponse } from 'node:http'
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,12 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { FORMAT } from '../formats'
 import type { Busy } from '../kernel'
 import { takeLock } from '../lock'
+import { Shares } from '../shares'
+import type { Person } from '../workspace'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
+
+/** While set, what happens as the gateway next looks into a trash, before it knows what is there. */
+const trashing = vi.hoisted((): { meanwhile: (() => Promise<void>) | null } => ({ meanwhile: null }))
 
 // A file or folder whose name ends in `.vanishing` is deleted just as the gateway looks at it, as a project's kernel
 // renames its temporary files and deletes others while the gateway walks a person's folder.
@@ -18,6 +23,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof FsPromises>()
   const vanish = async (path: unknown) => {
     if (String(path).endsWith('.vanishing')) await fs.rm(String(path), { recursive: true })
+    const { meanwhile } = trashing
+    if (!meanwhile || !String(path).endsWith('.trash')) return
+    trashing.meanwhile = null
+    await meanwhile()
   }
   return {
     ...fs,
@@ -230,7 +239,10 @@ async function serverWith(count: number, maxProjects = 8, also: string[] = []): 
     return { id, name: `项目${id}`, owner, folder, members: [] }
   })
   await writeFile(join(root, 'projects.json'), JSON.stringify({ projects }))
-  await Promise.all(projects.map(({ folder }) => mkdir(join(root, folder), { recursive: true })))
+  for (const { folder, name } of projects) {
+    await mkdir(join(root, folder), { recursive: true })
+    await writeFile(join(root, folder, 'project.json'), JSON.stringify({ version: FORMAT, name, document: { nodes: {}, edges: {} } }))
+  }
   return { url: (await start({ maxProjects })).url, cookie, ids }
 }
 
@@ -262,7 +274,7 @@ async function reportBusy(url: string, id: string, cookie: string, busy: Partial
   const told = await fetch(new URL(`/p/${id}/busy`, url), {
     method: 'POST',
     headers: { cookie, 'x-picreation-client': 'tab-1' },
-    body: JSON.stringify({ runs: 0, turns: 0, films: 0, ...busy }),
+    body: JSON.stringify({ runs: 0, turns: 0, films: 0, exports: [], ...busy }),
   })
   expect(told.status).toBe(204)
 }
@@ -276,7 +288,7 @@ describe("the gateway's projects", () => {
     const { projects } = JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as { projects: { id: string; folder: string }[] }
     expect(projects).toHaveLength(1)
     expect(homes).toEqual([`/p/${projects[0]!.id}/`, `/p/${projects[0]!.id}/`])
-    expect(existsSync(join(root, projects[0]!.folder))).toBe(true)
+    expect(existsSync(join(root, projects[0]!.folder, 'project.json'))).toBe(true)
   })
 
   it('runs a kernel for each project, which the tabs of that project reach', async () => {
@@ -362,6 +374,7 @@ describe("the gateway's projects", () => {
   it.each([
     ['a run', { runs: 1 }],
     ['a film export', { films: 1 }],
+    ['the export of a project', { exports: ['/srv/海报'] }],
   ])('keeps a kernel up while it has %s under way', async (_, busy) => {
     const { url, cookie, ids } = await serverWith(2, 1)
     const [a, b] = ids as [string, string]
@@ -593,6 +606,43 @@ describe("a server's people and their projects", () => {
     expect((await get(again.url, '/', cookie)).headers.get('location')).toBe(`/p/${ids[0]}/`)
   })
 
+  it.each([
+    ['the one opened last is gone', [0], '', 2],
+    ['so is the newest', [0, 2], '', 1],
+    ['the folder of the one opened last holds no project', [0], 'project.json', 2],
+  ])('sends the person on to the newest of their projects that is there when %s', async (_, gone, what, to) => {
+    const { url, cookie, ids } = await serverWith(3)
+    await opened(url, ids[0]!, cookie)
+    const home = join(root, 'people', await ownerId())
+    await vi.waitFor(async () => expect(await readFile(join(home, 'prefs.json'), 'utf8')).toContain(`项目${ids[0]}`))
+    for (const i of gone) await rm(join(home, 'projects', `项目${ids[i]}`, what), { recursive: true })
+    expect((await get(url, '/', cookie)).headers.get('location')).toBe(`/p/${ids[to]}/`)
+  })
+
+  it('makes the person a new project when the folder of their only one is gone, beside its place', async () => {
+    const { url, cookie } = await serverWith(0, 8, ['projects/未命名项目'])
+    const projects = join(root, 'people', await ownerId(), 'projects')
+    await rm(join(projects, '未命名项目'), { recursive: true })
+    expect((await get(url, '/', cookie)).headers.get('location')).toMatch(/^\/p\/[0-9a-f]{16}\/$/)
+    expect(await readdir(projects)).toEqual(['未命名项目 2'])
+  })
+
+  it.each([
+    ['open a folder that is not there', { op: 'open' }, '没有', '', '找不到文件夹「没有」'],
+    ['open their project whose folder is gone', { op: 'open' }, 'projects/作品', '', '找不到文件夹「作品」'],
+    ['rename their project whose folder is gone', { op: 'rename', name: '海报' }, 'projects/作品', '', '找不到文件夹「作品」'],
+    ['open their project whose file is gone', { op: 'open' }, 'projects/作品', 'project.json', '这个文件夹里没有项目'],
+    ['rename their project whose file is gone', { op: 'rename', name: '海报' }, 'projects/作品', 'project.json', '这个文件夹里没有项目'],
+  ])('refuses to %s, and makes nothing there', async (_, asked, folder, what, message) => {
+    const { url, cookie, ids } = await serverWith(1, 8, ['projects/作品'])
+    await opened(url, ids[0]!, cookie)
+    const owner = await ownerId()
+    const dir = join(root, 'people', owner, folder)
+    await rm(join(dir, what), { recursive: true, force: true })
+    const { error } = await ask(url, ids[0]!, cookie, { ...asked, account: owner, dir })
+    expect([error, existsSync(join(dir, 'project.json'))]).toEqual([{ code: 'not-found', message }, false])
+  })
+
   it('makes a new project for a kernel, whose page opens a kernel of its own on it', async () => {
     const { url, cookie, ids } = await serverWith(1)
     await opened(url, ids[0]!, cookie)
@@ -601,6 +651,32 @@ describe("a server's people and their projects", () => {
     expect(id).not.toBe(ids[0])
     const { heard: there } = await opened(url, id, cookie)
     expect(there.project).toBe(join(root, 'people', await ownerId(), 'projects', '未命名项目'))
+  })
+
+  it.each([
+    ['make a new project', () => ({ op: 'create' })],
+    ['bring back a trashed one', (batch: string) => ({ op: 'restore', batch })],
+  ])('refuses to %s while the projects folder the person chose is gone, and does not make it', async (_, asked) => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    const account = await ownerId()
+    const home = join(root, 'people', account)
+    const { value } = await ask(url, a, cookie, { op: 'trash', account, dir: join(home, 'projects', `项目${b}`) })
+    await ask(url, a, cookie, { op: 'patch', account, patch: { projects: join(home, '作品') } })
+    const { error } = await ask(url, a, cookie, { ...asked((value as { batch: string }).batch), account })
+    expect([error, existsSync(join(home, '作品'))]).toEqual([{ code: 'folder-gone', message: '找不到项目文件夹「作品」' }, false])
+  })
+
+  it('sends a person whose projects folder is gone with all their projects to a new one in the app’s own folder', async () => {
+    const { url, cookie, ids } = await serverWith(0, 8, ['作品/海报'])
+    await opened(url, ids[0]!, cookie)
+    const account = await ownerId()
+    const home = join(root, 'people', account)
+    await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { projects: join(home, '作品') } })
+    await rm(join(home, '作品'), { recursive: true })
+    expect((await get(url, '/', cookie)).headers.get('location')).toMatch(/^\/p\/[0-9a-f]{16}\/$/)
+    expect([await readdir(join(home, 'projects')), existsSync(join(home, '作品'))]).toEqual([['未命名项目'], false])
   })
 
   it("refuses to open a folder outside the person's own", async () => {
@@ -634,6 +710,31 @@ describe("a server's people and their projects", () => {
     await ask(url, a, cookie, { op: 'restore', account: await ownerId(), batch: (value as { batch: string }).batch })
     expect(existsSync(join(projects, `项目${b}`))).toBe(true)
     await opened(url, b, cookie)
+  })
+
+  it.each<[string, string, number, boolean?]>([
+    ['trash', 'its own kernel', 1],
+    ['trash', 'its own kernel, from a moment after the ask,', 1, true],
+    ['trash', 'the kernel of another', 0],
+    ['forget', 'its own kernel', 1],
+  ])('refuses to %s a project while %s exports it, which stopping that or moving the folder would cut off', async (op, _, by, late) => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    await opened(url, b, cookie)
+    const account = await ownerId()
+    const dir = await realpath(join(root, 'people', account, 'projects', `项目${b}`))
+    const begins = async () => {
+      await reportBusy(url, ids[by]!, cookie, { exports: [dir] })
+      // A kernel's reports and asks reach the gateway in order.
+      await ask(url, ids[by]!, cookie, { op: 'person', account })
+    }
+    if (late) trashing.meanwhile = begins
+    else await begins()
+    const { error } = await ask(url, a, cookie, { op, account, dir })
+    expect([error, existsSync(dir), shutDown(b)]).toEqual([{ code: 'refused', message: '请等待导出完成' }, true, false])
+    // Still on the list, it opens as before.
+    expect((await get(url, `/p/${b}/`, cookie, PAGE)).status).toBe(200)
   })
 
   it('trashes a project asked to be trashed twice at once only once, and brings it back', async () => {
@@ -690,6 +791,7 @@ describe("a server's people and their projects", () => {
     const owner = await ownerId()
     const home = join(root, 'people', owner)
     const dir = join(home, ...(since === 'elsewhere' ? [] : ['projects']), '未命名项目')
+    if (since === 'elsewhere') await mkdir(dir)
     const { value } = await ask(
       url,
       a,
@@ -710,6 +812,50 @@ describe("a server's people and their projects", () => {
     expect([existsSync(dir), listed.includes(dir), (await get(url, `/p/${id}/`, cookie, PAGE)).status !== 404]).toEqual([kept, kept, kept])
   })
 
+  it('has a project follow its folder, with its address, its people, its share links and its place among theirs', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const red = await member(url, cookie, '小红')
+    const [owner, redId] = ((await accounts()) as { id: string }[]).map((person) => person.id) as [string, string]
+    await callGateway(url, cookie, 'projects.share', b, redId, 'edit')
+    const from = join(root, 'people', owner, 'projects', `项目${b}`)
+    const to = join(root, 'people', owner, '海边')
+    const kept = async () => {
+      const shares = new Shares(join(root, 'kernels', b, 'shares'), () => undefined)
+      await shares.load()
+      return shares
+    }
+    const picture = { name: '灯塔', asset: `${'a'.repeat(64)}.png`, width: 40, height: 30 }
+    const share = await (await kept()).create(from, '作品', [picture])
+    const recent = async () => (JSON.parse(await readFile(join(root, 'people', redId, 'prefs.json'), 'utf8')) as Person).recentProjects
+    await opened(url, b, red)
+    await vi.waitFor(async () => expect(await recent()).toEqual([from]))
+    await opened(url, a, cookie)
+    await rename(from, to)
+
+    const { value } = await ask(url, a, cookie, { op: 'open', account: owner, dir: to, missing: from })
+    expect(value).toEqual({ navigate: `/p/${b}/` })
+    expect(await readFile(join(root, 'kernels', b, 'shut-down'), 'utf8')).toBe('阿明 重新定位了这个项目')
+    expect((await opened(url, b, red)).heard.project).toBe(to)
+    expect((await kept()).list(to).map(({ id }) => id)).toEqual([share.id])
+    expect(await recent()).toEqual([to])
+  })
+
+  it.each([
+    ['opens another project of theirs, picked by mistake, as itself', 0, false, 0],
+    ['opens it where it was once it is back there', 1, true, 2],
+  ])('asked to open one whose folder is gone in another folder %s, and keeps both', async (_, given, back, to) => {
+    const { url, cookie, ids } = await serverWith(3)
+    await opened(url, ids[0]!, cookie)
+    const owner = await ownerId()
+    const at = (i: number) => join(root, 'people', owner, 'projects', `项目${ids[i]}`)
+    if (!back) await rm(at(2), { recursive: true })
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: at(given), missing: at(2) })
+    expect(value).toEqual({ navigate: `/p/${ids[to]}/` })
+    const listed = ((await ask(url, ids[0]!, cookie, { op: 'list', account: owner })).value as { dir: string }[]).map((p) => p.dir)
+    expect(listed).toEqual([at(0), at(1), at(2)])
+  })
+
   it('takes a project removed from the list off the index, leaving its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
@@ -717,7 +863,9 @@ describe("a server's people and their projects", () => {
     const owner = await ownerId()
     const projects = join(root, 'people', owner, 'projects')
     expect(await ask(url, a, cookie, { op: 'forget', account: owner, dir: join(projects, `项目${b}`) })).toEqual({ value: null })
-    expect(await ask(url, a, cookie, { op: 'list', account: owner })).toEqual({ value: [{ dir: join(projects, `项目${a}`) }] })
+    expect(await ask(url, a, cookie, { op: 'list', account: owner })).toEqual({
+      value: [{ dir: join(projects, `项目${a}`), name: `项目${a}` }],
+    })
     expect(existsSync(join(projects, `项目${b}`))).toBe(true)
   })
 
@@ -726,14 +874,17 @@ describe("a server's people and their projects", () => {
     await opened(url, ids[0]!, cookie)
     const owner = await ownerId()
     const home = join(root, 'people', owner)
+    await mkdir(join(home, '作品'))
     await ask(url, ids[0]!, cookie, { op: 'patch', account: owner, patch: { projects: join(home, '作品') } })
     await ask(url, ids[0]!, cookie, { op: 'create', account: owner })
+    await mkdir(join(home, '别处'))
     await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: join(home, '别处') })
     expect((await ask(url, ids[0]!, cookie, { op: 'list', account: owner })).value).toEqual([
-      { dir: join(home, 'projects', `项目${ids[0]}`), elsewhere: true },
-      { dir: join(home, '作品', '未命名项目') },
-      { dir: join(home, '别处'), elsewhere: true },
+      { dir: join(home, 'projects', `项目${ids[0]}`), name: `项目${ids[0]}`, elsewhere: true },
+      { dir: join(home, '作品', '未命名项目'), name: '未命名项目' },
+      { dir: join(home, '别处'), name: '别处', elsewhere: true },
     ])
+    expect(existsSync(join(home, '别处', 'project.json'))).toBe(true)
   })
 })
 
@@ -1664,16 +1815,20 @@ describe('sharing a project', () => {
   })
 
   it.each(['view', 'edit'] as const)(
-    "lists a project shared with someone to %s in their library with its owner's name and their role, whose folder they may read",
+    "lists a project shared with someone to %s in their library with its owner's name and their role, whose folder they may read, and in its owner's as shared",
     async (role) => {
-      const { url, owner, cookie, project, memberId } = await ownerAndMember()
+      const { url, owner, cookie, project, ownerId, memberId } = await ownerAndMember()
       await callGateway(url, owner, 'projects.share', project, memberId, role)
       const own = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]!
       const { heard: echo } = await opened(url, own, cookie)
       const folder = await folderOf(project)
       expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
       const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
-      expect(value).toContainEqual({ dir: folder, owner: '阿明', role })
+      expect(value).toContainEqual({ dir: folder, name: '未命名项目', owner: '阿明', role })
+      await opened(url, project, owner)
+      expect(await ask(url, project, owner, { op: 'list', account: ownerId })).toEqual({
+        value: [{ dir: folder, name: '未命名项目', shared: true }],
+      })
     },
   )
 

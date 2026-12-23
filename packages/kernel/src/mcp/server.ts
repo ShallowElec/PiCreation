@@ -40,8 +40,8 @@ export interface McpOptions {
   client(account: string): string | undefined
   /** What `actor` has spent in the open project, its runs under way included, which its allowance is weighed against. */
   spent(actor: Actor): Cost[]
-  /** The file of one of the open project's assets, which `picreation://asset/<id>` reads; null for anything else. */
-  assetPath(id: string): string | null
+  /** The file to hand on for one of the open project's assets, which `picreation://asset/<id>` reads; null for anything else. */
+  assetPath(id: string): Promise<string | null>
   /** The skills agents are offered, `skill://picreation/…` among them. */
   skills: Skills
   /** Hears a request the SDK refused or an error it met outside a call, for the log. */
