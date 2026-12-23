@@ -24,7 +24,11 @@ it('carries a page’s call to a plugin to the kernel’s pluginCall', async () 
 })
 
 it('fails a call with the kernel’s sentence, and what the system said beside it', async () => {
-  const answer = { error: '无法移动项目：这个位置只能读，不能写入', code: 'unavailable', detail: "EROFS: read-only file system, rename '/a'" }
+  const answer = {
+    error: '无法移动项目：这个位置只能读，不能写入',
+    code: 'unavailable',
+    detail: "EROFS: read-only file system, rename '/a'",
+  }
   vi.stubGlobal('fetch', () => Promise.resolve(Response.json(answer, { status: 503 })))
   await expect(api.session()).rejects.toMatchObject({ message: answer.error, code: answer.code, detail: answer.detail })
 })
