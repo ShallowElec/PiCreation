@@ -783,7 +783,6 @@ export const SECTION_ICON: Record<SectionIcon, () => ReactNode> = {
 }
 
 /** The two ways a picture's page shows it: flat, and in depth. */
-export const Flat = fine('M2.2 3.8h11.6v8.4H2.2z')
 export const Cube = fine('M8 1.9l5.3 3v6.2L8 14.1l-5.3-3V4.9zM2.7 4.9L8 8l5.3-3.1M8 8v6.1')
 
 /** The icons an edit step may name (plugin-api's STEP_ICONS), each the app's own. */

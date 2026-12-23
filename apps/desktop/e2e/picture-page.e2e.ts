@@ -12,7 +12,7 @@ const UNDER_WAY = /未运行|待更新|排队中|%/
 async function openFlat(window: Page, name: string) {
   await node(window, name).click()
   await window.keyboard.press('e')
-  await expect(pageOf(window).getByRole('radio', { name: '平面' })).toHaveAttribute('aria-checked', 'true')
+  await expect(pageOf(window).getByRole('button', { name: '3D 视图' })).toHaveAttribute('aria-pressed', 'false')
 }
 
 test.describe.configure({ mode: 'parallel' })
@@ -126,7 +126,7 @@ test('double-clicking media opens the picture page in 3D and its switch returns 
     await node(window, '灯塔').locator('.card2d-media').dblclick()
     const depth = window.locator('.focus-scene.open')
     await expect(depth).toHaveCount(1)
-    await pageOf(window).getByRole('radio', { name: '平面' }).click()
+    await pageOf(window).getByRole('button', { name: '3D 视图', pressed: true }).click()
     await expect(depth).toHaveCount(0)
     await expect(pageOf(window)).toBeVisible()
   } finally {

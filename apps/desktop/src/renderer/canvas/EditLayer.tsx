@@ -215,15 +215,21 @@ export function editFrame(p: ImageParams, look: EditLook, kinds: StepKinds, chec
   return input && (turn.rotate || turn.flip) ? { ...turnSize(input, turn), turn } : input
 }
 
-/** The name of the state the big picture shows while it is held up to compare (`editFrame`); null while it is not. */
+/**
+ * What the state is called that the big picture shows while it is held up to compare (`editFrame`); null while it is not.
+ * The one before is 上一步, with its name where that is not the name of the one it is held against.
+ */
 export function heldName(p: ImageParams, look: EditLook, kinds: StepKinds): string | null {
   if (!look.held || look.peek) return null
   const { links } = frames(p)
   const at = links.findIndex((l) => l.step.id === look.step)
   const link = links[at]
   if (!link) return null
-  const of = onInput(link, look, kinds) ? link : links.slice(0, at).findLast((l) => l.step.on)
-  return of ? stepName(kinds, of.step.kind) : '原图'
+  const after = stepName(kinds, link.step.kind)
+  if (onInput(link, look, kinds)) return after
+  const before = links.slice(0, at).findLast((l) => l.step.on)
+  const name = before ? stepName(kinds, before.step.kind) : '原图'
+  return name === after ? '上一步' : `上一步：${name}`
 }
 
 /** How step `link` turns the picture it crops. */

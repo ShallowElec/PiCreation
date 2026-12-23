@@ -2008,7 +2008,7 @@ test('with the 3D view off, Enter opens the picture page flat, without the way t
     await window.keyboard.press('Enter')
     await expect(editPage(window)).toBeVisible()
     await expect(window.locator('.focus-scene')).toHaveCount(0)
-    await expect(editPage(window).getByRole('radio', { name: '3D 视图' })).toHaveCount(0)
+    await expect(editPage(window).getByRole('button', { name: '3D 视图' })).toHaveCount(0)
     const original = editStates(window).locator('.state-card').filter({ hasText: '原图' })
     await original.locator('.state-open').click()
     // The scheduler is in 高级, under 更多参数: both start folded.

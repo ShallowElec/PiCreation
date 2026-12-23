@@ -408,15 +408,29 @@ it.each<[string, string, (page: Awaited<ReturnType<typeof open>>, at: number) =>
   const shown = () => [at()!.held, page.styleOf('edit-held') !== undefined]
   const release = (time: number) => page.settle(() => window.dispatchEvent(sent(up, time, more)))
   await press(opened, 1000)
-  expect(shown()).toEqual(['原图', true])
+  expect(shown()).toEqual(['上一步：原图', true])
   await release(1400)
   expect(shown()).toEqual([null, false])
   await press(opened, 2000)
   await release(2100)
-  expect(shown()).toEqual(['原图', true])
+  expect(shown()).toEqual(['上一步：原图', true])
   await press(opened, 3000)
   await release(3100)
   expect(shown()).toEqual([null, false])
+})
+
+it.each([true, false])('has one switch for the 3D view, which tells whether it is on (%s) and turns it', async (on) => {
+  const { store, at } = await open()
+  const toggle = vi.fn()
+  const head = mount(
+    <EditHead store={store} page={at()!} to="画布" exit={() => undefined} depth={{ on, toggle }}>
+      {null}
+    </EditHead>,
+  )
+  const switches = head.tagged('button').filter((b) => /3D|平面/.test(b['aria-label'] ?? ''))
+  expect(switches.map((b) => [b['aria-label'], b['aria-pressed']])).toEqual([['3D 视图', on]])
+  await head.click('3D 视图')
+  expect(toggle).toHaveBeenCalledOnce()
 })
 
 it('leaves who may only look the picture’s states, results and words, without a button, a menu or a field to change', async () => {
@@ -562,7 +576,7 @@ it('looks at what a tool made once its run ends, and the tool pressed again work
 it('keeps what is being made off the state held up to compare', async () => {
   const { page, at } = await open({ run: onStep, outputs: { s: ran(paint({ text: '金色' })) }, checks: [check()] })
   await page.settle(() => void at()!.do.compare(0))
-  expect([at()!.held, at()!.making]).toEqual(['原图', undefined])
+  expect([at()!.held, at()!.making]).toEqual(['上一步：原图', undefined])
 })
 
 it('names the state held up in the corner of the picture, though its page begins below the window’s top', () => {

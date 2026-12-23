@@ -538,7 +538,7 @@ test('a failed 补帧 keeps its reason in the page panel while the clip controls
     await panelOf(window).locator('[data-edit-action]').click()
     const why = '演示引擎只能读取它自己生成的视频'
     await expect(panelOf(window)).toContainText(why)
-    await pageOf(window).getByRole('radio', { name: '3D 视图' }).click()
+    await pageOf(window).getByRole('button', { name: '3D 视图' }).click()
     await atRest(window)
     const main = mainOf(window)
     const box = async (locator: Locator) => (await locator.boundingBox())!

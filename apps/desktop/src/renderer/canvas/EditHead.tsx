@@ -4,7 +4,7 @@
  */
 import type { CSSProperties, ReactNode } from 'react'
 import { Zoomed } from '../chrome/ViewMenu'
-import { Back, BeforeAfter, Cube, Flat, IconButton, Minus, Plus, Viewfinder } from '../icons'
+import { Back, BeforeAfter, Cube, IconButton, Minus, Plus, Viewfinder } from '../icons'
 import { useKeyOf } from '../registry'
 import type { Store } from '../store'
 import { zoomAt, type Point } from './camera'
@@ -64,23 +64,10 @@ export function EditHead({
           <span>对比</span>
         </button>
         {depth && (
-          <div className="edit-depth" role="radiogroup" aria-label="视图">
-            {[
-              { name: '平面', on: false, icon: <Flat /> },
-              { name: '3D 视图', on: true, icon: <Cube /> },
-            ].map(({ name, on, icon }) => (
-              <button
-                key={name}
-                role="radio"
-                aria-label={name}
-                aria-checked={depth.on === on}
-                data-tip={name}
-                onClick={() => depth.on !== on && depth.toggle()}
-              >
-                {icon}
-              </button>
-            ))}
-          </div>
+          <button className="edit-depth" aria-label="3D 视图" aria-pressed={depth.on} data-tip="3D 视图" onClick={depth.toggle}>
+            <Cube />
+            3D
+          </button>
         )}
       </div>
     </div>

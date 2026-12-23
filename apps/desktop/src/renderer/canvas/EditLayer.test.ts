@@ -239,12 +239,13 @@ it.each<[string, string, object, string | undefined, Size?]>([
 })
 
 it.each([
-  ['the step before it', true, 's1', false, 'inpaint'],
-  ['原图, for the first step', true, 's0', false, '原图'],
-  ['原图, past a step that is off', false, 's1', false, '原图'],
-  ['the step itself, whose tool in hand shows what it works on', true, 's1', true, 'adjust'],
-])('held up to compare, a step shows, by name, %s', (_, on, step, inHand, name) => {
-  const p = withSteps('inpaint', 'adjust')
+  ['the step before it, by name', ['inpaint', 'adjust'], true, 's1', false, '上一步：inpaint'],
+  ['the step before it, without a name both have', ['inpaint', 'inpaint'], true, 's1', false, '上一步'],
+  ['原图, for the first step', ['inpaint', 'adjust'], true, 's0', false, '上一步：原图'],
+  ['原图, past a step that is off', ['inpaint', 'adjust'], false, 's1', false, '上一步：原图'],
+  ['the step itself, whose tool in hand shows what it works on', ['inpaint', 'adjust'], true, 's1', true, 'adjust'],
+])('held up to compare, a step shows %s', (_, of, on, step, inHand, name) => {
+  const p = withSteps(...of)
   const steps = p.steps.map((s) => (s.id === 's0' ? { ...s, on } : s))
   const named = (held: boolean) => heldName({ ...p, steps }, { step, held, inHand }, kinds)
   expect([named(true), named(false)]).toEqual([name, null])

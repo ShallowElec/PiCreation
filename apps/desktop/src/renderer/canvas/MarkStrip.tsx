@@ -91,17 +91,21 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
             <Minus />
           </button>
           {mode === 'brush' && (
-            <label className="edit-size" data-tip={`大小 ${keyOf('brushSmaller')} ${keyOf('brushLarger')}`}>
-              <input
-                type="range"
-                aria-label="大小"
-                min={BRUSH.min}
-                max={BRUSH.max}
-                step={BRUSH.step}
-                value={size}
-                onChange={(e) => sizeBrush(Number(e.target.value))}
-              />
-            </label>
+            <>
+              {/* Beside the slider alone, ＋ and − would read as its ends. */}
+              <i />
+              <label className="edit-size" data-tip={`大小 ${keyOf('brushSmaller')} ${keyOf('brushLarger')}`}>
+                <input
+                  type="range"
+                  aria-label="大小"
+                  min={BRUSH.min}
+                  max={BRUSH.max}
+                  step={BRUSH.step}
+                  value={size}
+                  onChange={(e) => sizeBrush(Number(e.target.value))}
+                />
+              </label>
+            </>
           )}
           <i />
           <button className="word" disabled={mask === null} onClick={() => writer.wait(tool.key, inverted(), inverted)}>

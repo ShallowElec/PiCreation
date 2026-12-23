@@ -92,8 +92,18 @@
   white-space: nowrap;
 }
 
-:is(.edit-back, .edit-view > button:not(:disabled)):hover {
+:is(.edit-back, .edit-view > button:not(:disabled, [aria-pressed='true'])):hover {
   background: var(--sr-s3);
+}
+
+/* As the tools of the rail: quiet at rest, so that one pressed stands out, under the pointer that presses it too. */
+.edit-view > button {
+  color: var(--sr-t2);
+}
+
+.edit-view > button[aria-pressed='true'] {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
 }
 
 .edit-view > button:disabled {
@@ -104,10 +114,6 @@
   flex: none;
   width: 16px;
   height: 16px;
-}
-
-.edit-compare[aria-pressed='true'] {
-  background: var(--sr-s4);
 }
 
 /* Which state is held up, in the picture's corner; clear of the tools and of the row over it while that is off screen. */
@@ -122,28 +128,6 @@
   color: var(--sr-t1);
   font-size: 12px;
   pointer-events: none;
-}
-
-/* 平面 and 3D 视图, the page's two ways to show the picture. */
-.edit-depth {
-  display: flex;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--sr-s2);
-}
-
-.edit-depth > button {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 30px;
-  border-radius: 6px;
-  color: var(--sr-t3);
-}
-
-.edit-depth > button[aria-checked='true'] {
-  background: var(--sr-s4);
-  color: var(--sr-t1);
 }
 
 /* ---- the tools ---- */
@@ -362,11 +346,11 @@
     width: 56px;
   }
 
-  .edit-compare > span {
+  :is(.edit-compare > span, .edit-depth > svg) {
     display: none;
   }
 
-  .edit-compare {
+  .edit-view > button {
     padding: 0 10px;
   }
 }
