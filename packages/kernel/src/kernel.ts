@@ -1036,7 +1036,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       }
     : undefined
   const ssh = {
-    home: new SshHome(join(dataDir, 'ssh'), plugins.sshVault('key')),
+    home: new SshHome(join(dataDir, 'ssh'), plugins.sshVault('key'), (message) => logs.add('kernel', 'warn', message)),
     // A worker of the tests' makes pictures with the demo backend, as they do here.
     workerArgs: options.fakeBackend ? ['--fake-backend'] : [],
     ...(bundle ? { bundle } : {}),
@@ -1396,6 +1396,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     opened.pluginsChanged()
     opened.fillRefs(backends.info(OWNER), library.list())
     void carried.ensure()
+    void machines.settleOwed()
     await other?.close()
     if (unlock) await before?.unlock()
     await projects.opened(dir, account)
