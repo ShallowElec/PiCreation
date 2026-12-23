@@ -109,7 +109,7 @@
   flex-wrap: wrap;
 }
 
-.edit-reason .link {
+:is(.edit-reason, .mark-status) .link {
   color: var(--sr-t1);
   text-decoration: underline;
   text-underline-offset: 3px;

@@ -64,6 +64,11 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
               <span>
                 <SettingsText store={store} text={status.text} />
               </span>
+              {status.again && (
+                <button className="link" onClick={status.again}>
+                  重试
+                </button>
+              )}
               <Said text={status.detail} />
             </div>
           )}

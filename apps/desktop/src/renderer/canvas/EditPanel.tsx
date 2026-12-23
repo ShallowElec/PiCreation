@@ -49,9 +49,9 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const field = tool?.key
   // A stroke just let go is set once it is stored, and an object clicked once it is found: the button counts either as
   // there, and its press waits for it.
-  const [storing, finds] = [useIsStoring(page.file), useFindsObject()]
+  const marking = [useIsStoring(page.file), useFindsObject()].includes(true)
   const isSaving = useIsSaving(store, page.node)
-  const pending = storing || isSaving
+  const pending = marking || isSaving
   const { links } = frames(page.p)
   const check = checks.checks.get(step.id)
   // A step saved by an older version of its plugin shows as the plugin brings it up to date.
@@ -87,7 +87,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   function offWhy(c: StepDef): string | undefined {
     if (undone) return undefined
     if (!step.on) return blockedTip('off', '启用后才能运行')
-    const required = fieldBlocker(c.data, storing || finds ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+    const required = fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings)
     if (required) return required
     const needed = c.data.needs.map((task) => taskBlocker(task, backend)).find((word) => word !== undefined)
     if (needed !== undefined) return needed

@@ -504,10 +504,10 @@ it('keeps every stroke painted while the project’s answers to the strokes befo
  * The tool that marks a part, new or of the step `of`, drawn on the picture; `stroke` paints one and `files` stores the
  * masks of them, in order.
  */
-async function painting(of?: Step) {
+async function painting(of?: Step, more: Setup = {}) {
   vi.stubGlobal('Image', LoadedImage)
   const models = [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['segment'] }]
-  const opened = await open({ ...(of ? { steps: [of], hand: true } : { steps: [], state: null }), data: MARKED, models })
+  const opened = await open({ ...(of ? { steps: [of], hand: true } : { steps: [], state: null }), data: MARKED, models, ...more })
   const { page, store, at } = opened
   const files: PromiseWithResolvers<string>[] = []
   vi.spyOn(api, 'storePicture').mockImplementation((_, over) => {
@@ -567,8 +567,8 @@ it('waits for a mask whose upload is never answered only until the next stroke, 
 })
 
 /** The tool marking a part, whose mask is `c`, with an object clicked that the engine has not found yet: `found` finds it. */
-async function finding() {
-  const opened = await painting(paint({ mask: asset('c') }))
+async function finding(of = paint({ mask: asset('c') }), more: Setup = {}) {
+  const opened = await painting(of, more)
   const { page, tool } = opened
   const looking = Promise.withResolvers<string>()
   vi.spyOn(api, 'selectObject').mockReturnValue(looking.promise)
@@ -630,6 +630,48 @@ it('turns the mask round with a stroke painted after an object was given up that
     asset('f'),
     [],
   ])
+})
+
+it('turns the mask round with the object found first, still being stored, while a second is looked for', async () => {
+  vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
+  const { page, tool, files, found } = await finding()
+  await found()
+  await vi.waitFor(() => expect(files).toHaveLength(1))
+  vi.mocked(api.selectObject).mockReturnValue(new Promise(() => undefined))
+  await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.click('反选')
+  expect(invertMask).not.toHaveBeenCalled()
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  expect(vi.mocked(invertMask).mock.calls.map(([mask]) => mask)).toEqual([asset('d')])
+})
+
+const DONE = paint({ mask: asset('c'), seed: 7 })
+it.each<[string, Step, Setup]>([
+  ['has no mask yet', paint({ mask: null }), { checks: [check({ blocker: '在图上涂出要重绘的部分' })] }],
+  ['would come out the same', DONE, { checks: [check()], outputs: { s: ran(DONE) } }],
+])('leaves the button of a step that %s on while its object is being looked for', async (_, step, more) => {
+  const { button } = await finding(step, more)
+  expect(button()!['aria-disabled']).toBeUndefined()
+})
+
+it('offers to load a mask again that did not load', async () => {
+  const { page, kernel, redraw } = await painting(paint({ mask: null }))
+  let lost = true
+  vi.stubGlobal(
+    'Image',
+    class extends LoadedImage {
+      onerror = () => undefined
+      override set src(_: string) {
+        queueMicrotask(() => (lost ? this.onerror() : this.onload()))
+      }
+    },
+  )
+  await page.settle(() => kernel.change(paint({ mask: asset('e') })))
+  await page.settle(redraw)
+  expect(page.text()).toContain('选区加载失败')
+  lost = false
+  await page.click('重试')
+  expect(page.text()).not.toContain('选区加载失败')
 })
 
 it('runs a step pressed while its object is being looked for once that is found and stored, with it', async () => {

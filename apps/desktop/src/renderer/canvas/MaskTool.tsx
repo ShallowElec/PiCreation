@@ -33,7 +33,7 @@ interface MaskState {
   size: number
   sizing: boolean
   erase: boolean
-  status: { text: string; bad: boolean; detail?: string } | null
+  status: { text: string; bad: boolean; detail?: string; again?: () => void } | null
   /** What the last click asked the engine for: `over` gives it up. Nothing of it is on the mask yet, so nothing is unsaved. */
   search: { over: AbortController; done: Promise<void> } | null
 }
@@ -241,8 +241,9 @@ export function MaskTool({
    */
   const stored = useRef<string | null>(null)
   const drawn = useRef('')
-  /** A mask from elsewhere until it is drawn, or `failed` to load: a stroke painted before would be stored without it. */
-  const loading = useRef<{ failed: boolean } | null>(null)
+  /** A mask from elsewhere until it is drawn, and what loads it `again` once it failed: a stroke painted before would be stored without it. */
+  const loading = useRef<{ again: (() => void) | null } | null>(null)
+  const [isLoading, setLoading] = useState(false)
   const [isStoring, isUnstored] = [useIsStoring(file), useUnstored(file) !== undefined]
   /** Takes back the upload of the mask stored last: one ending after a later one would put back an older mask, or may never end. */
   const storing = useRef<AbortController | null>(null)
@@ -261,21 +262,31 @@ export function MaskTool({
 
   /** Draws mask `asset` once it has loaded, unless another is to be drawn by then. */
   const load = (asset: string) => {
-    const img = new Image()
-    const now = { failed: false }
+    const now: { again: (() => void) | null } = { again: null }
     loading.current = now
-    img.onload = () => {
-      const el = canvas.current
-      if (loading.current !== now || !el) return
-      loading.current = null
-      el.getContext('2d')?.drawImage(img, 0, 0, el.width, el.height)
+    const begin = () => {
+      const img = new Image()
+      setLoading(true)
+      img.onload = () => {
+        const el = canvas.current
+        if (loading.current !== now || !el) return
+        loading.current = null
+        setLoading(false)
+        el.getContext('2d')?.drawImage(img, 0, 0, el.width, el.height)
+      }
+      img.onerror = () => {
+        if (loading.current !== now || !canvas.current) return
+        now.again = () => {
+          now.again = null
+          dropSearch()
+          begin()
+        }
+        setLoading(false)
+        update({ status: { text: '选区加载失败', bad: true, again: now.again } })
+      }
+      img.src = assetUrl(asset)
     }
-    img.onerror = () => {
-      if (loading.current !== now || !canvas.current) return
-      now.failed = true
-      update({ status: { text: '选区加载失败，点按图片重试', bad: true } })
-    }
-    img.src = assetUrl(asset)
+    begin()
   }
   // A mask from elsewhere (an undo, 清除 or 反选) is drawn afresh, and ends the object being selected.
   useLayoutEffect(() => {
@@ -289,6 +300,7 @@ export function MaskTool({
     endObject(object)
     setPicked(null)
     loading.current = null
+    setLoading(false)
     const ctx = context()
     if (!ctx) return
     ctx.fillStyle = '#000'
@@ -433,18 +445,12 @@ export function MaskTool({
 
   return (
     <div
-      className={`edit-tool mask-tool ${mode}`}
+      className={`edit-tool mask-tool ${mode}${isLoading ? ' loading' : ''}`}
       style={style}
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.stopPropagation()
-        if (loading.current) {
-          if (loading.current.failed && mask) {
-            dropSearch()
-            load(mask)
-          }
-          return
-        }
+        if (loading.current) return loading.current.again?.()
         if (mode === 'object') return pick(e)
         endObject(object)
         setPicked(null)

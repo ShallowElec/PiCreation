@@ -141,13 +141,13 @@ it('draws a mask from elsewhere though something else is stored while it loads',
   expect(pictures).toEqual(images)
 })
 
-it('says that a mask did not load, and loads it again on the next press', async () => {
+it('says that a mask did not load, and loads it again on a press on the picture', async () => {
   const images = loads()
   const { page, pointer, show, pictures } = brush()
   const strip = mount(createElement(() => useMaskTool().status?.text))
   show(`${'b'.repeat(64)}.png`)
   await page.settle(() => images[0]!.onerror())
-  expect(strip.text()).toBe('选区加载失败，点按图片重试')
+  expect(strip.text()).toBe('选区加载失败')
   await pointer('pointerdown', 1, 2)
   await page.settle(() => images[1]!.onload())
   expect([strip.text(), pictures, images[1]!.src]).toEqual(['', [images[1]], images[0]!.src])
