@@ -1057,7 +1057,7 @@ export function DraftCard({
       className="card2d-field"
       value={recipe.prompt}
       placeholder="描述你想要的画面，回车生成"
-      autoFocus
+      focus
       onCommit={setPrompt}
       onDraft={fromText ? setPrompt : undefined}
       onSubmit={go}

@@ -2218,6 +2218,22 @@ it('a draft card mirrors formal input controls, drop zones, required blocking, a
   })
 })
 
+it('a draft that comes back with its words has the caret after them', async () => {
+  const page = mount(
+    <DraftCard
+      store={storeWith(picture({ recipe }))}
+      draft={{ at: { x: 0, y: 0 }, recipe: { ...recipe, prompt: '雾中灯塔' }, inputs: [] }}
+      rect={{ x: 0, y: 0, w: 360, h: 240 }}
+      change={() => undefined}
+      create={() => undefined}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />,
+  )
+  await page.settle()
+  expect(page.caret()).toBe('雾中灯塔'.length)
+})
+
 it('a draft card folds its submission preview inside 更多设置 without repeating unlinked prompts on the card face', async () => {
   Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
   const info = {
