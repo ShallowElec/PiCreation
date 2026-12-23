@@ -104,10 +104,12 @@ async function makeFilms(folder, home) {
   const { stdout: about } = await run('ffmpeg', ['-version'])
   if (/--enable-(gpl|nonfree)/.test(about)) throw new Error(`its licence is not one the app may ship:\n${about}`)
   const { stdout: list } = await run('ffmpeg', ['-encoders'])
-  const missing = ENCODERS.filter((name) => !list.includes(` ${name} `))
+  // The names alone: `aac_at` calls itself aac in its description.
+  const names = Array.from(list.matchAll(/^ [VAS]\S{5} +(\S+)/gm), ([, name]) => name)
+  const missing = ENCODERS.filter((name) => !names.includes(name))
   if (missing.length) throw new Error(`it has no ${missing.join(', ')}`)
   const encoders = Object.entries(VIDEO_ENCODERS).flatMap(([format, all]) => all.map((encoder) => ({ ...encoder, format })))
-  const has = encoders.filter(({ name }) => list.includes(` ${name} `))
+  const has = encoders.filter(({ name }) => names.includes(name))
   await writeFile(join(home, 'captions.srt'), CAPTIONS)
   const [width, height, fps] = [1280, 720, 24]
   const plain = ['-f', 'lavfi', '-i', `color=navy:s=${width}x${height}:r=${fps}:d=1`]
