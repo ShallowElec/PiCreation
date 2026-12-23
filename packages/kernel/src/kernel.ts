@@ -1788,11 +1788,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   await mkdir(dataDir, { recursive: true })
   await mkdir(temp, { recursive: true, mode: 0o700 })
-  // What a kernel that was killed left there, and nothing else: the person may have had a folder of that name. An FFmpeg it
-  // left running may still hold a file, on Windows from being deleted, which is no reason not to start.
-  for (const name of (await readdir(temp)).filter((name) => name.startsWith('picreation-')))
-    await rm(join(temp, name), { recursive: true, force: true }).catch((error: unknown) =>
-      logs.add('kernel', 'warn', `could not remove ${join(temp, name)}: ${String(error)}`),
+  // What a kernel that was killed left in `temp`, and nothing else: the person may have had a folder of that name. The
+  // upright copies of photos hold all that those say, such as where they were taken, and are made again when they are
+  // needed. An FFmpeg that kernel left running may still hold a file, on Windows from being deleted, which is no reason
+  // not to start.
+  const left = (await readdir(temp)).filter((name) => name.startsWith('picreation-')).map((name) => join(temp, name))
+  for (const path of [...left, uprightDir])
+    await rm(path, { recursive: true, force: true }).catch((error: unknown) =>
+      logs.add('kernel', 'warn', `could not remove ${path}: ${String(error)}`),
     )
   await principals.load()
   await prefs.load()
