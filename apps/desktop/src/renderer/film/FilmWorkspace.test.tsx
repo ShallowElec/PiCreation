@@ -79,7 +79,7 @@ const job = (over: Partial<FilmJob> = {}): FilmJob => ({
   by: { id: 'owner', name: '所有者' },
   state: 'running',
   progress: 42,
-  output: { episodeId: 'episode', cutId: 'cut', format: 'webm', captions: 'srt' },
+  output: { episodeId: 'episode', cutId: 'cut', format: 'webm', captions: 'srt', mark: true },
   ...over,
 })
 
@@ -187,7 +187,14 @@ it.each<[string, FilmJob | null, string]>([
   store.set({ doc: documentOf(edited) })
   action?.run()
   const cut = edited.episodes[0]!.cuts[0]
-  expect(exportFilm).toHaveBeenCalledWith({ documentId: 'document', episodeId: 'episode', cut, format: 'webm', captions: 'srt' })
+  expect(exportFilm).toHaveBeenCalledWith({
+    documentId: 'document',
+    episodeId: 'episode',
+    cut,
+    format: 'webm',
+    captions: 'srt',
+    mark: true,
+  })
 })
 
 it.each([

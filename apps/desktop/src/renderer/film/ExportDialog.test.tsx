@@ -61,6 +61,7 @@ beforeEach(() => {
     documentId: 'document',
     document: { nodes: {}, edges: {} },
     runs: [],
+    preferences: { aiMark: false },
     filmJob: null,
     principal: { scopes: ['view', 'own', 'edit'] },
   }
@@ -74,7 +75,7 @@ const job = (over: Partial<FilmJob> = {}): FilmJob => ({
   by: { id: 'owner', name: '所有者' },
   state: 'running',
   progress: 0,
-  output: { episodeId: 'episode', cutId: 'cut', format: 'mp4', captions: 'none' },
+  output: { episodeId: 'episode', cutId: 'cut', format: 'mp4', captions: 'none', mark: false },
   ...over,
 })
 const exportRecord = (): FilmExport => ({
@@ -272,6 +273,30 @@ it('keeps export records with their own cut until the user chooses one to review
   expect(page.tagged('video')).toEqual([])
   await page.fire('change', '导出记录', {}, { value: second.id })
   expect(page.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('w', 'mp4')}`])
+})
+
+/** The dialog's AI 标识. */
+const mark = (page: ReturnType<typeof mount>) => page.tagged('button').find((button) => button['aria-label'] === 'AI 标识')
+
+it('exports with 「AI 生成」 once AI 标识 is on, which needs no new check of the cut', async () => {
+  const check = vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  const checked = check.mock.calls.length
+  await page.click('AI 标识')
+  expect([mark(page)?.['aria-checked'], save.mock.calls, check.mock.calls.length]).toEqual([true, [[{ aiMark: true }]], checked])
+  await page.click('导出')
+  expect(exportFilm).toHaveBeenCalledWith(expect.objectContaining({ mark: true }))
+})
+
+it('shows of an export under way whether it has 「AI 生成」, whatever the next one will have', async () => {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  store.set({ filmJob: job({ output: { ...job().output!, mark: true } }) })
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(mark(page)).toMatchObject({ 'aria-checked': true, disabled: '' })
 })
 
 it('returns from a completed file to the current preflight when export options change', async () => {
