@@ -624,6 +624,7 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
     opened.show()
     launch?.done()
   })
+  opened.webContents.once('did-navigate', () => paged.add(opened.webContents))
   if (to) watchGestures(opened.webContents)
   // A page that crashed leaves the window black, which must not pass for an app still starting.
   opened.webContents.on('render-process-gone', (_event, { reason }) => {
@@ -740,12 +741,15 @@ const colabAsks = {
   release: async (id: string) => void (await rpc('colabRelease', id)),
 }
 
+/** The windows' contents that show a page: until then there is nothing that could be saved, or answer. */
+const paged = new WeakSet<Electron.WebContents>()
+
 /** What has the page in the window save, and asks about what it could not. */
 const beforeLeaving: LeaveDeps = {
   save: () =>
     new Promise((resolve) => {
       const page = theWindow.window?.webContents
-      if (!page || page.isCrashed()) return resolve([])
+      if (!page || page.isCrashed() || !paged.has(page)) return resolve([])
       const { port1, port2 } = new MessageChannelMain()
       port1.on('message', ({ data }) => resolve(data))
       port1.on('close', () => resolve([]))
