@@ -1002,6 +1002,8 @@ it.each([
     await kernel.enablePlugin('picreation.step-instruct', false)
     resolve()
     await soon(async () => expect((await open())[0]).toMatchObject({ status: 'lost', reconnects: true }))
+    const [request] = await open()
+    expect(await failure()).toMatchObject({ message: '插件已停止，「云平台」的任务可能已经完成并计费', request: request!.id })
     platform.says = 'completed'
     await kernel.enablePlugin('picreation.step-instruct', true)
     await arrived('step', id)

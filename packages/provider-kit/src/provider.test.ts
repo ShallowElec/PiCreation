@@ -310,7 +310,8 @@ describe('a provider definition', () => {
     const backend = createProvider({ ...definition, operations: { ...operations, image } }, {}, { ...fake, fetch: refusing })
     const heard: string[] = []
     const failure: unknown = await runOn(backend, request, { heard }).catch((error: unknown) => error)
-    expect(failure).toMatchObject({ message: expect.stringContaining('无法访问') as unknown })
+    const said: unknown = expect.stringMatching(/^not sent to (https|gs):\/\/[\w.]+$/)
+    expect(failure).toMatchObject({ message: expect.stringContaining('无法访问') as unknown, said })
     expect((failure as { code?: string }).code).toBe(code)
     expect(heard).toEqual(says)
     // The one wait is before a job is first asked after.

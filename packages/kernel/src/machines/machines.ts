@@ -322,13 +322,19 @@ export class Machines {
     return added.info()
   }
 
+  /** Charges what the machines owe, for a project just opened: what stood for no project in particular goes to the open one. */
+  async settleOwed(): Promise<void> {
+    await Promise.all([...this.#machines.values()].map((machine) => machine.settleOwed()))
+  }
+
   /**
-   * Removes a machine, ending the runs on it (`Machine.hide`); what it could not tell the worker is dropped with it, and
-   * so are the host keys pinned for it, as no machine has its id again.
+   * Removes a machine, ending the runs on it (`Machine.hide`), and charges what it still owes; what it could not tell the
+   * worker is dropped with it, and so are the host keys pinned for it, as no machine has its id again.
    */
   async remove(id: string): Promise<void> {
     const machine = this.#get(id)
     await machine.hide('远程机器已移除', true)
+    await machine.settleOwed()
     this.#machines.delete(id)
     this.#tell()
     await this.#save()
