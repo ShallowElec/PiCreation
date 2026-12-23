@@ -1006,20 +1006,27 @@ it.each([
   ['连接中断，正在重连', 2, '连接中断，正在重连 1/2'],
 ])('a run of edit steps whose engine says %s, of %i, reads %s', (phase, count, text) => {
   const { links, kinds } = inpaints(['s1', 's2'].slice(0, count))
-  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase, step: { index: 0, count } } as const
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase, step: { id: 's1', index: 0, count } } as const
   expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe(text)
 })
 
 it('a run of edit steps under way names its place and has the time left of this step and those after it', () => {
   const { links, kinds } = inpaints(['s1', 's2'])
-  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, etaSeconds: 10, step: { index: 0, count: 2 } } as const
+  const run = {
+    node: 'n1',
+    state: 'running',
+    kind: 'steps',
+    progress: 0.2,
+    etaSeconds: 10,
+    step: { id: 's1', index: 0, count: 2 },
+  } as const
   const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map([['s2', { seconds: 20 }]]), false))
   expect({ text: line?.text, eta: line?.eta }).toEqual({ text: '局部重绘 1/2', eta: 30 })
 })
 
 it('a run of edit steps after the picture it made counts that picture as its first pass', () => {
   const { links, kinds } = inpaints(['s1', 's2'])
-  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, step: { index: 0, count: 2, base: true } } as const
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, step: { id: 's1', index: 0, count: 2, base: true } } as const
   expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe('局部重绘 2/3')
 })
 

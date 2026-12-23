@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { fieldKey } from './fields'
-import { byId, defineKind, localId, pluginImage, uniqueIds } from './kind'
+import { byId, defineKind, iconOf, localId, uniqueIds } from './kind'
 
 /** The app's own icons a section may name; the app draws each in its own style. */
 export const SECTION_ICONS = [
@@ -43,13 +43,7 @@ export const settingsSections = defineKind({
         /** One sentence under the section's title. */
         intro: z.string().min(1),
         /** Before its name on the plugin's page: one of SECTION_ICONS, or an SVG or PNG file named from the plugin folder. */
-        icon: z
-          .string()
-          .refine(
-            (icon) => isSectionIcon(icon) || pluginImage.safeParse(icon).success,
-            `an icon is one of ${SECTION_ICONS.join(', ')}, or a .svg or .png file inside the plugin folder`,
-          )
-          .optional(),
+        icon: iconOf(SECTION_ICONS).optional(),
         fields: z.array(fieldKey).optional(),
         component: z.string().min(1).optional(),
       }),

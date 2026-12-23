@@ -52,9 +52,9 @@ const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
 /** What the one picture selected can be made to do that the canvas knows how. */
 export interface PictureVerbs {
   variant(): void
-  /** Opens the picture in depth; absent where the depth view is off. */
+  /** Opens the picture's page as a double-click on it does; absent for a sound, which has none. */
   focus?: () => void
-  /** Opens it to edit; absent when no step can. */
+  /** Opens the page flat, to edit it; absent for a sound too. */
   edit?: () => void
   /** 做同款: starts a new picture with the settings of its result `result`, by default the one it shows. */
   same(result?: number): void

@@ -15,6 +15,8 @@ const asked = (state: State): Record<Side, boolean> => ({
   left: false,
   right: opensWithRight(state),
   ...state.panels[state.workspace],
+  // A picture's page is on 画布, and its panel folds as the canvas's own does.
+  ...(state.edited && { right: !state.inspectorFolded }),
 })
 
 /** Whether the panel at `side` of the page shows. */
@@ -29,7 +31,10 @@ export function usePanel(store: Store, side: Side): boolean {
 export function openPanel(store: Store, side: Side, open: boolean): void {
   const { state } = store
   const other = open && isCramped() ? { [side === 'left' ? 'right' : 'left']: false } : {}
-  store.set({ panels: { ...state.panels, [state.workspace]: { ...asked(state), ...other, [side]: open } } })
+  const sides = { ...asked(state), ...other, [side]: open }
+  // Left with its panel open, a picture's page leaves none open on the canvas.
+  const kept = state.edited ? { ...sides, right: false } : sides
+  store.set({ panels: { ...state.panels, [state.workspace]: kept }, ...(state.edited && { inspectorFolded: !sides.right }) })
 }
 
 /**

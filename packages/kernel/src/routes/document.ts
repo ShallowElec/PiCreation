@@ -161,6 +161,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         client: ctx.client,
         ...(until ? { until } : {}),
         ...(options?.free ? { free: true } : {}),
+        ...(options?.again ? { again: true } : {}),
         ...(options?.shown ? { shown: { [node]: options.shown } } : {}),
       })
     },

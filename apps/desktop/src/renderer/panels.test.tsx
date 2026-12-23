@@ -32,6 +32,7 @@ function sides(at: Workspace, width: number, kept = new Map<string, string>()) {
   }))
   page.show(<Sides />)
   return {
+    store,
     open: () => open,
     press: (step: string) => act(async () => openPanel(store, step.slice(1) as 'left' | 'right', step[0] === '+')),
     resize: (to: number) =>
@@ -74,6 +75,23 @@ it('keeps what is selected as the window gets too narrow for both, and shows bot
   const narrow = open()
   await resize(1600)
   expect([narrow, open()]).toEqual([['right'], ['left', 'right']])
+})
+
+it.each([
+  [1100, [['left'], ['right'], []], [false, true, false]],
+  [1600, [['left', 'right'], ['left', 'right'], ['left']], [true, true, false]],
+])('%d px wide, a picture’s page has its own panel at the right, which gives way to 设定与素材 and back', async (width, seen, unfolded) => {
+  const { store, open, press } = sides('canvas', width)
+  await act(async () => store.set({ edited: { node: 'p', step: null } }))
+  const [shown, panel]: [string[][], boolean[]] = [[], []]
+  for (const step of ['+left', '+right', '-right']) {
+    await press(step)
+    shown.push(open())
+    panel.push(!store.state.inspectorFolded)
+  }
+  await press('+right')
+  await act(async () => store.set({ edited: null }))
+  expect([shown, panel, store.state.panels.canvas?.right]).toEqual([seen, unfolded, false])
 })
 
 it('keeps what is open for each page, on this device', async () => {

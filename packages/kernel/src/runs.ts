@@ -22,7 +22,7 @@ import {
   type RunState,
 } from './shared/api'
 import { givesWay, type Offer, type ShownPlaces } from './shared/places'
-import { failedAt, staleUpTo, type FailedStep, type Link } from './shared/steps'
+import { failedAt, stepsToRun, type FailedStep, type Link, type StepsRun } from './shared/steps'
 import { saidOf } from './said'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -395,12 +395,12 @@ export class RunQueue {
   }
 
   /**
-   * The step running the failed steps of `node` again goes up to: the one asked for, or once nothing up to that is left
-   * to run, as it was removed, the one the run stopped on.
+   * The step running the failed steps of `node` again goes up to: the one asked for, which may be current where the run
+   * was for more of its results, or once nothing up to that is left to run, as it was removed, the one the run stopped on.
    */
   #upTo(node: string, { until, step }: Failure): string | undefined {
     const links = until === undefined ? undefined : this.#hooks.steps?.(node)
-    return links && !staleUpTo(links, until).length ? (step?.id ?? until) : until
+    return links && !stepsToRun(links, { until, again: true }).length ? (step?.id ?? until) : until
   }
 
   /**
@@ -423,12 +423,13 @@ export class RunQueue {
   }
 
   /** Fix `index` of those `node`'s failed run offers, and the run to start again; undefined once it runs again, or for no such fix. */
-  fix(node: string, index: number): { kind: RunKind; until?: string; fix: Fix } | undefined {
+  fix(node: string, index: number): ({ kind: RunKind; fix: Fix } & Pick<StepsRun, 'until' | 'again'>) | undefined {
     const failed = this.#failed.get(node)
     const fix = failed?.fixes[index]
     if (!fix) return undefined
     const until = this.#upTo(node, failed)
-    return { kind: failed.kind, ...(until === undefined ? {} : { until }), fix }
+    const current = until !== undefined && this.#hooks.steps?.(node).some((l) => l.step.id === until && l.fresh)
+    return { kind: failed.kind, ...(until === undefined ? {} : { until }), ...(current ? { again: true } : {}), fix }
   }
 
   /** The newest preview PNG of `node`'s run; null when it is not running or has none yet. */

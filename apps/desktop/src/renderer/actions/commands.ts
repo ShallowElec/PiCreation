@@ -22,7 +22,7 @@ import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
-import type { Step } from '@picreation/kernel/shared/steps'
+import type { Step, StepResult, Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
@@ -46,7 +46,7 @@ const WORDED = /^[^：]*(参数|设置)无效：/
 const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
 
 /** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
-function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
+export function explain(outcome: Extract<Outcome | Declined, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
   if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
   // A command of the app that refuses says why in the user's words, such as of a version that is gone by now.
   if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
@@ -54,6 +54,8 @@ function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '�
   if (outcome.code === 'other_step') return STEP_BY_STEP
   if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
+  // The call itself failed, which `send` has put into words.
+  if (outcome.rev < 0) return outcome.message
   console.warn('[command]', outcome.code, outcome.message)
   return '操作未生效，请重试'
 }
@@ -201,8 +203,9 @@ export function runPluginCommand(id: string): void {
 /**
  * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
  * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell. One with an
- * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. What went wrong
- * is a toast's to say, or `refused`'s, for a card that shows it itself.
+ * `id` is sent once more when no answer comes: the project does it once all the same, and answers for it. The writes of
+ * one `visit`, an id made when the caret goes into a field, undo as one step. What went wrong is a toast's to say, or
+ * `refused`'s, for a card that shows it itself.
  */
 export async function send(
   command: string,
@@ -211,6 +214,7 @@ export async function send(
   baseRev?: number,
   documentId?: string,
   id?: string,
+  visit?: string,
   refused?: (why: Refusal) => void,
 ): Promise<Outcome | Declined | Unsaved> {
   const request = {
@@ -219,6 +223,7 @@ export async function send(
     ...(baseRev !== undefined && { baseRev }),
     ...(documentId !== undefined && { documentId }),
     ...(id !== undefined && { id }),
+    ...(visit !== undefined && { visit }),
   }
   const execute = () => (plugin ? api.pluginExecute(plugin, request) : api.execute(request))
   const outcome = await noteSending(
@@ -232,7 +237,7 @@ export async function send(
           console.error(error)
           refused(worded(error, 'canvas'))
         } else failed(error)
-        return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
+        return { ok: false, code: 'failed', message: reasonInWords(error), rev: -1 } as const
       }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
@@ -247,10 +252,10 @@ export async function send(
  * commands still on their way, or a run storing its results, wrote it since, it is sent again once the page has caught
  * up: the person knows their own changes, and a run never writes these lists.
  */
-async function sendSeen(store: Store, command: string, args: unknown): Promise<void> {
+async function sendSeen(store: Store, command: string, args: unknown, visit?: string): Promise<void> {
   for (;;) {
     const baseRev = store.state.rev
-    const outcome = await send(command, args, undefined, baseRev)
+    const outcome = await send(command, args, undefined, baseRev, undefined, undefined, visit)
     if (outcome.ok || outcome.code !== 'stale') return
     // A revision past the kernel's is of another document, such as one open before a restart: nothing to wait for.
     if (outcome.rev <= baseRev) {
@@ -453,14 +458,29 @@ export async function keepLiked(store: Store, id: string): Promise<void> {
   await removeResults(store, id, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
 }
 
-/** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
-export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
+/**
+ * Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. `visit` as
+ * in `send`.
+ */
+export async function setSteps(store: Store, id: string, steps: Step[], visit?: string): Promise<void> {
   if (!readImage(store.state.doc.nodes[id])) return
-  await sendSeen(store, 'image.setSteps', { id, steps })
+  await sendSeen(store, 'image.setSteps', { id, steps }, visit)
 }
 
-/** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
-export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
+/**
+ * Puts what the tool in the hand of person `by` is set to into picture `id`, as their draft or, on, as the step it
+ * becomes (`image.putStep`). `set` names the setting that changed, `visit` as in `send`.
+ */
+export const putStep = (id: string, args: Tool & { set?: string }, visit?: string) =>
+  send('image.putStep', { id, ...args }, undefined, undefined, undefined, undefined, visit)
+
+/** Changes `settings` of step `step` of picture `id`, of the settings' `version`, and keeps the rest; `visit` as in `send`. */
+export const setStep = (id: string, step: string, version: number, settings: Step['settings'], visit?: string) =>
+  send('image.setStep', { id, step, version, settings }, undefined, undefined, undefined, undefined, visit)
+
+/** Chooses `result` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
+export const chooseVariant = (id: string, step: string, { asset, made: { at } }: StepResult) =>
+  send('image.chooseVariant', { id, step, asset, ...(at === undefined ? {} : { at }) })
 
 /**
  * Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. A line already in a socket that
@@ -669,7 +689,7 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
  * Saves what is still being typed, which is the newest step, before the person goes past it or elsewhere (`then`).
  * Whether all of it is saved: with something left, it says so, and that they did not go.
  */
-export async function allSaved(then: '撤销' | '重做' | '切换'): Promise<boolean> {
+export async function allSaved(then: '撤销' | '重做' | '切换' | '导出' | '清理'): Promise<boolean> {
   const [left] = await saveAll()
   if (left) toast(`${left}，未${then}`)
   return !left

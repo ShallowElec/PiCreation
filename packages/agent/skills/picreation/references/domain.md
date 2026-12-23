@@ -57,8 +57,9 @@ After a picture is made it can go through edit steps, in order, left to right on
 
 - inpaint (局部重绘): redraws a painted area, with its own prompt and strength;
 - outpaint (扩图): adds pixels on each side and draws them to fit;
+- crop (裁剪): crops, turns and flips;
 - upscale (放大): enlarges by a factor of 1 to 4, adding detail by its strength (0 only resizes);
-- adjust (裁剪与调整): crop, turn, flip, brightness, contrast and saturation;
+- tone (调整): brightness, contrast and saturation;
 - and the steps plugins add.
 
 Steps change nothing in place. Each reads the output of the step before it and writes its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas and every line leaving the picture see the last output. Making a picture again runs its steps that are on after it, in the same run, and its estimate includes them. A video has no edit steps.

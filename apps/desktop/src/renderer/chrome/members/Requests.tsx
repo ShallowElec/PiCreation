@@ -96,7 +96,7 @@ export function Requests() {
                     <Stat label={r.workflow ? '引擎' : '来源'}>{r.engine}</Stat>
                   ) : (
                     host && (
-                      <Stat label="来源" mono>
+                      <Stat label="来源" code>
                         {host}
                       </Stat>
                     )
