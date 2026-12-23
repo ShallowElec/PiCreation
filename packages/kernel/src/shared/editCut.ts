@@ -446,7 +446,9 @@ function applied(cut: Cut, action: EditAction): Cut {
     const ends = { start: from !== shown.start, end: to !== endOf(shown) }
     const skip = ends.start ? from - start : 0
     const next = later(cut, sound, skip, (ends.end ? to : start + sound.frames) - start - skip)
-    return put(cut, ends.start ? { ...next, start: on(clip, from) } : next, skip, ends)
+    // One without a clip that goes on past a clip that is left out would be left out with it once it ends sooner.
+    const placed = ends.start || (!clip && start >= 0) ? { ...next, start: on(clip, from) } : next
+    return put(cut, placed, skip, ends)
   }
   if (action.type === 'deleteSound') {
     const [sound] = item(cut.sounds, action.sound, '声音片段')

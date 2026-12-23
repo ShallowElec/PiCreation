@@ -663,6 +663,16 @@ describe('an edit of a clip', () => {
     expect(played(actions.reduce(editCut, scene()))[id]).toEqual(window)
   })
 
+  it.each<[string, EditAction]>([
+    ['shortened', { type: 'trimSound', sound: 'waves', frames: 5 }],
+    ['given a shorter file', { type: 'replaceSound', sound: 'waves', source: { ...audio, asset: 'r'.repeat(64) + '.wav', duration: 0.5 } }],
+  ])('goes on hearing a sound that goes on past a clip that is left out when it is %s', (_, action) => {
+    const initial = scene()
+    initial.captions.push({ id: 'hush', start: ['waves', 0], frames: 4, text: '浪声', soundId: 'waves' })
+    const next = [{ type: 'exclude', clip: 'b' } as const, action].reduce<Cut>(editCut, initial)
+    expect(played(next)).toMatchObject({ waves: [40, 5, 0], hush: [40, 4] })
+  })
+
   it('leaves a clip silent while its own sound stands on it, and for good once that sound has gone its own way', () => {
     const initial = { ...scene(), sounds: [] }
     const volume = (value: Cut) => playedCut(value).clips[1]!.volume

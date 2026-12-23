@@ -382,6 +382,13 @@ it('copies the selected sound into the first free gap on the same track without 
   expect(copy.sound).not.toHaveProperty('cutEnd')
 })
 
+it('offers to tie a sound only to a picture that is played', () => {
+  const clips = [cut.clips[0]!, { ...cut.clips[0]!, id: 'out', name: '灯塔', excluded: true }]
+  const { page } = render({ selected: 'voice', cut: { ...cut, clips } })
+  expect(page.tagged('option').map(({ value }) => value)).toEqual(expect.arrayContaining(['picture']))
+  expect(page.tagged('option').map(({ value }) => value)).not.toContain('out')
+})
+
 it('ties a sound to a picture, lets go of it and deletes it', async () => {
   const { props, page } = render({ selected: 'voice' })
   await page.fire('change', '关联画面', {}, { value: 'picture' })

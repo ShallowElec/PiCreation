@@ -729,11 +729,13 @@ export function Inspector({
               }}
             >
               <option value="">不关联</option>
-              {cut.clips.map((clip) => (
-                <option value={clip.id} key={clip.id}>
-                  {clip.name}
-                </option>
-              ))}
+              {cut.clips
+                .filter((clip) => !clip.excluded || clip.id === linkedTo)
+                .map((clip) => (
+                  <option value={clip.id} key={clip.id}>
+                    {clip.name}
+                  </option>
+                ))}
             </select>
           </Field>
         </Section>
