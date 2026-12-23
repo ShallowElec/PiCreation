@@ -19,7 +19,9 @@ import {
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { textBox } from '@picreation/kernel/shared/text'
 import { depthPoint, MAX_ZOOM, MIN_ZOOM, PERSPECTIVE, type Camera, type Point, type Rect, type Viewport } from './camera'
+import { editArea } from './editPage'
 import { inspectorRest } from './geometry'
+import type { EditPage } from './hooks/useEditPage'
 
 /** One card of a group: what it stands for and its shape, height over width. */
 export type FocusCard = { aspect: number } & (
@@ -328,7 +330,8 @@ const PICTURE_SHARE = { w: 0.62, h: 0.72 }
  * group bar along the bottom and, while it shows, the inspector where it rests: at the right, or in a narrow window a
  * sheet along the bottom, above which the group bar then stands (canvas2d.css). So no card sits under any of them.
  */
-function focusArea(viewport: Viewport, inspector: boolean): Rect {
+function focusArea(viewport: Viewport, inspector: boolean, page?: EditPage | null): Rect {
+  if (page) return editArea(viewport, inspector)
   const { w, h } = viewport
   const side = { left: 88, right: 88, top: 72, bottom: 80 }
   if (inspector) {
@@ -351,8 +354,8 @@ export const RUN_ROW = 40
  * to bring it in, and only when everything cannot fit does it show smaller. The run row keeps its size on screen, so in
  * a small window it reaches further below the picture than any world room kept for it.
  */
-export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewport, inspector: boolean): Camera {
-  const area = focusArea(viewport, inspector)
+export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewport, inspector: boolean, page?: EditPage | null): Camera {
+  const area = focusArea(viewport, inspector, page)
   const [right, bottom] = [area.x + area.w, area.y + area.h]
   // A card `z` out of the picture's plane shows on an edge of the free part (at `edge`, the window's middle at `middle`)
   // where a point of that plane this much further along would, at any zoom: so perspective comes to a flat fit.
@@ -398,6 +401,7 @@ export function focusFit(
   olderChosen: boolean,
   viewport: Viewport,
   inspector: boolean,
+  page?: EditPage | null,
 ): FocusLayout {
   const centre = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
   let lower = 0
@@ -407,7 +411,7 @@ export function focusFit(
     const row = layout.cards.slice(STEPS).flat()
     const first = row[0]
     if (!first) break
-    const camera = focusCamera(layout, centre, viewport, inspector)
+    const camera = focusCamera(layout, centre, viewport, inspector, page)
     const shown = (y: number, z: number) => depthPoint(camera, { x: centre.x, y, z }, viewport).y
     const short = shown(layout.under.y, 0) + RUN_ROW + RUN_CLEAR - Math.min(...row.map((c) => shown(c.y, c.z)))
     if (short <= 0) break

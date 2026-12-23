@@ -96,6 +96,8 @@ function canvas(
     {
       runs: [],
       preferences: { depthView: true },
+      principal: { scopes: ['edit', 'run'] },
+      contributions: { entries: [...steps.values()] },
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
       backend: { models: [], backends: [] },
@@ -115,7 +117,7 @@ function canvas(
     },
   }
   function Probe() {
-    state.current = useEditing()
+    state.current = useEditing(store, steps)
     edit.current = useEditMode({
       store,
       view,
@@ -143,7 +145,10 @@ function canvas(
     return edit.current
   }
   /** The focus view the canvas holds now, with `p` selected on its own. */
-  const held = () => focusState(view.open?.node ?? null, state.current?.editing ?? null, 'p')
+  const held = () => {
+    const e = state.current?.editing
+    return focusState(view.open?.node ?? null, e?.focused ? null : (e ?? null), 'p')
+  }
   /** A new picture being written at `rect`, or none, as once it is made or left. */
   const write = (rect: Rect | null) => {
     ghost = rect
@@ -161,108 +166,81 @@ function canvas(
     solo = id
     page.show(<Probe />)
   }
-  return { store, view, modes, held, reshape, write, select, item, editing: () => state.current?.editing ?? null }
+  return {
+    store,
+    view,
+    modes,
+    held,
+    reshape,
+    write,
+    select,
+    item,
+    page: () => state.current?.page,
+    editing: () => state.current?.editing ?? null,
+  }
 }
 
-it.each([
-  ['once the focus view is open again', 20],
-  ['while the camera is still on its way back into it', 3],
-])(
-  'E in a focus view flattens it into the editor, Esc goes back into the focus view, and Esc again %s lands on the canvas where it was',
-  (_, between) => {
-    const { view, modes } = canvas()
-    const before = view.camera
-    act(() => modes().openDepth('p'))
-    frames(20)
-    act(() => void modes().enterEdit('p'))
-    frames(20)
-    const editing = { open: view.open, moved: view.camera !== before }
-    act(() => modes().exitEdit())
-    frames(between)
-    const focused = view.open?.node
-    act(() => view.closeDepth())
-    frames(20)
-    expect({ editing, focused, open: view.open, after: view.camera }).toEqual({
-      editing: { open: null, moved: true },
-      focused: 'p',
-      open: null,
-      after: before,
-    })
-  },
-)
-
-it('a focus view flattened into the editor stays built with its groups out, so Esc after the flatten slides them back', () => {
-  const { modes, held } = canvas()
+it.each([3, 20])('returning to the canvas %i frames into a switch back to 3D restores its camera', (between) => {
+  const { view, modes, held } = canvas()
+  const before = view.camera
   act(() => modes().openDepth('p'))
   frames(20)
-  act(() => void modes().enterEdit('p'))
-  frames(2)
-  const flattening = held()
-  frames(20)
-  const editing = held()
-  act(() => modes().exitEdit())
-  expect({ flattening, editing, back: held() }).toEqual({
-    flattening: { id: 'p', open: true, leaving: true },
-    editing: { id: 'p', open: false, leaving: true },
-    back: { id: 'p', open: true, leaving: false },
-  })
-})
-
-it('a focus view takes 420 ms to flatten into the editor, and 420 ms to come back from it', () => {
-  const { view, modes } = canvas()
-  act(() => modes().openDepth('p'))
-  frames(20)
-  act(() => void modes().enterEdit('p'))
+  act(() => modes().toggleDepth())
   const into = view.flight
-  frames(20)
-  act(() => modes().exitEdit())
+  frames(2)
+  expect(held()).toEqual({ id: 'p', open: true, leaving: true })
+  frames(18)
+  expect(view.open).toBeNull()
+  expect(view.camera).not.toEqual(before)
+  act(() => modes().toggleDepth())
   expect([into, view.flight]).toEqual([420, 420])
+  frames(between)
+  expect(held()).toEqual({ id: 'p', open: true, leaving: false })
+  act(() => modes().exitEdit())
+  frames(20)
+  expect({ open: view.open, after: view.camera }).toEqual({ open: null, after: before })
 })
 
-it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one kind of step that does, chooses it and takes its tool up', () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+it('taking the crop tool in depth lays the picture flat without adding an empty step', () => {
+  const execute = vi.spyOn(api, 'execute')
   const crop = {
     plugin: 'test.steps',
-    id: 'adjust',
+    id: 'crop',
     enabled: true,
     data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { crop: { type: 'crop' } } },
   }
-  const { store, modes, editing } = canvas(new Map([['test.steps:adjust', crop as unknown as Contribution<'editSteps'>]]))
-  act(() => void modes().enterEdit('p'))
-  act(() => store.set({ pickTool: { tool: 'crop' } }))
-  const sent = execute.mock.calls.at(-1)?.[0] as { args: { steps: { id: string; kind: string }[] } } | undefined
-  expect({
-    steps: sent?.args.steps.map((s) => s.kind),
-    chosen: editing()?.step === sent?.args.steps[0]?.id,
-    asked: store.state.pickTool,
-    tool: store.state.tool,
-  }).toEqual({
-    steps: ['test.steps:adjust'],
-    chosen: true,
-    asked: null,
-    tool: 'edit',
+  const { page, modes, view } = canvas(new Map([['test.steps:crop', crop as unknown as Contribution<'editSteps'>]]))
+  act(() => modes().openDepth('p'))
+  frames(20)
+  act(() => page()?.do.take('test.steps:crop'))
+  frames(20)
+  expect({ open: view.open, cell: page()?.at.cell, card: page()?.at.card, pointer: page()?.at.pointer }).toEqual({
+    open: null,
+    cell: 'test.steps:crop',
+    card: null,
+    pointer: 'tool',
   })
+  act(() => void page()?.do.putAway())
+  expect(page()?.at.panel).toBe('original')
+  expect(execute).not.toHaveBeenCalled()
 })
 
 it.each([
   ['O, while no backend can find objects', 'object', []],
   ['B, while no backend can run a step that masks', 'brush', ['inpaint']],
-] as const)('a rail tool’s key asks as its disabled button would, and adds no step: %s', (_, tool, needs) => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+] as const)('a mask shortcut takes up the tool but adds no step: %s', (_, tool, needs) => {
+  const execute = vi.spyOn(api, 'execute')
   const inpaint = {
     plugin: 'test.steps',
     id: 'inpaint',
     enabled: true,
     data: { version: 1, media: ['image'], needs, defaults: {}, settings: { mask: { type: 'mask' } } },
   }
-  const { store, modes, editing } = canvas(new Map([['test.steps:inpaint', inpaint as unknown as Contribution<'editSteps'>]]))
+  const { page, modes } = canvas(new Map([['test.steps:inpaint', inpaint as unknown as Contribution<'editSteps'>]]))
   act(() => void modes().enterEdit('p'))
-  act(() => store.set({ pickTool: { tool } }))
-  expect({ sent: execute.mock.calls.length, step: editing()?.step, tool: store.state.tool }).toEqual({
-    sent: 0,
-    step: null,
-    tool: 'select',
-  })
+  act(() => page()?.do.markWith(tool))
+  expect(page()?.at).toMatchObject({ marks: 'ways', cell: 'test.steps:inpaint', card: null })
+  expect(execute).not.toHaveBeenCalled()
 })
 
 it.each([
@@ -283,12 +261,18 @@ it.each([
   expect(editing()?.step).toBe(step)
 })
 
-it('an edit tool in hand is put down as the edited picture starts running, so what the run makes shows', () => {
-  const { store, modes } = canvas()
-  act(() => void modes().enterEdit('p'))
-  act(() => store.set({ tool: 'edit' }))
+it('an edit tool lets go of the pointer while the picture runs', () => {
+  const paint = {
+    plugin: 'test.steps',
+    id: 'paint',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: ['inpaint'], defaults: {}, settings: { mask: { type: 'mask', required: '选区' } } },
+  }
+  const { store, modes, page } = canvas(new Map([['test.steps:paint', paint as unknown as Contribution<'editSteps'>]]))
+  act(() => void modes().openPicture({ node: 'p', tool: 'test.steps:paint' }))
+  expect(page()?.at.pointer).toBe('tool')
   act(() => store.set({ runs: new Map([['p', { state: 'queued' }]]) } as never))
-  expect(store.state.tool).toBe('select')
+  expect(page()?.at.pointer).toBe('arrow')
 })
 
 /** A canvas root whose selected card has parts at `parts` (left, right) on screen, as the page lays them out. */
@@ -547,8 +531,8 @@ it('a picture padded on one side, shown as its result with the pad tool down, is
 })
 
 it.each([
-  ['beside the open inspector, in the middle of the room left of it', false, 64 + (1600 - 380 - 64) / 2],
-  ['with the inspector folded, in the middle of the window', true, 800],
+  ['beside the open inspector, in the middle of the room left of it', false, 98 + (1600 - 356 - 120) / 2],
+  ['with the inspector folded, in the room past the tool rail', true, 98 + (1600 - 120) / 2],
 ])('a picture with a border being added round it is framed with the border %s', (_, folded, middle) => {
   const pad = {
     plugin: 'test.steps',
@@ -557,12 +541,15 @@ it.each([
     data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { pad: { type: 'pad' } } },
   }
   const step = { id: 's', on: true, kind: 'test.steps:pad', version: 1, settings: { pad: { left: 0, top: 0, right: 400, bottom: 0 } } }
-  const { store, view, modes, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
-    step,
-  ])
+  const { store, view, modes, reshape, item, page } = canvas(
+    new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]),
+    null,
+    [step],
+  )
   reshape(item.rect.h)
   act(() => store.set({ inspectorFolded: folded }))
   act(() => void modes().enterEdit('p', 's'))
+  act(() => page()?.do.fix())
   frames(20)
   // The border is 400 of the picture's 400 pixels: as wide again as the picture, on its right.
   const [left, right] = [toScreen(view.camera, item.rect), toScreen(view.camera, { x: item.rect.x + 2 * item.rect.w, y: 0 })]
@@ -577,15 +564,16 @@ it('a step whose edge handles come up as the editor opens on it from the focus v
     data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { pad: { type: 'pad' } } },
   }
   const step = { id: 's', on: true, kind: 'test.steps:pad', version: 1, settings: { pad: { left: 200, top: 0, right: 0, bottom: 0 } } }
-  const { store, modes, held, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
+  const { page, modes, view, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
     step,
   ])
   reshape(item.rect.h)
   act(() => modes().openDepth('p'))
   frames(20)
   act(() => void modes().enterEdit('p', 's'))
+  act(() => page()?.do.fix())
   frames(20)
-  expect({ tool: store.state.tool, held: held() }).toEqual({ tool: 'edit', held: { id: 'p', open: false, leaving: true } })
+  expect({ tool: page()?.at.pointer, depth: view.open, card: page()?.at.card }).toEqual({ tool: 'tool', depth: null, card: 's' })
 })
 
 it('a picture reshaped by a step chosen as the editor opens is framed in the middle of the window', () => {
@@ -596,8 +584,8 @@ it('a picture reshaped by a step chosen as the editor opens is framed in the mid
   })
   frames(20)
   const middle = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h * 0.25 })
-  // The room above the timeline: 40 px down, as tall as the window less 150 px for the timeline and 72 more (editArea).
-  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 800, y: 40 + (1000 - 150 - 72) / 2 })
+  // Clear of the header, the rail, the panel and the row of states.
+  expect({ x: Math.round(middle.x), y: Math.round(middle.y) }).toEqual({ x: 98 + (1600 - 356 - 120) / 2, y: 112 + (1000 - 230) / 2 })
 })
 
 /**
@@ -630,6 +618,7 @@ function startedFrom(
     {
       runs: [],
       preferences: {},
+      principal: { scopes: ['edit', 'run'] },
       document: { nodes: { p: node, q }, edges: {} },
       rev: 0,
       backend: backendInfo ?? { models: [], backends: [], runsOn: {} },
@@ -645,7 +634,7 @@ function startedFrom(
     edit.current = useEditMode({
       store,
       view,
-      state: useEditing(),
+      state: useEditing(store, new Map()),
       rootRef: useRef(null),
       itemsRef: useRef(items),
       items: [item],
@@ -823,7 +812,7 @@ function making(doc: ProjectDocument, backend: object, settings = {}) {
     seen.edit = useEditMode({
       store,
       view,
-      state: useEditing(),
+      state: useEditing(store, new Map()),
       rootRef: useRef(null),
       itemsRef: useRef(items),
       items: [...items.values()],

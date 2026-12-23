@@ -34,14 +34,22 @@ export function stepBadge(
   if (blocked) return { text: blocked.word, tone: failingCause(check) || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
   if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
   if (queued) return { text: '排队中', tone: 'neutral', busy: 'queued' }
-  return { text: stepWord(link, behind), tone: link.output ? 'warn' : 'neutral' }
+  const word = stepWord(link, behind)
+  const why = WHY_STALE[word]
+  return { text: word, tone: link.output ? 'warn' : 'neutral', ...(why && { tip: stateTip(word, why) }) }
+}
+
+/** Why a step that ran is out of date, by its state's word. */
+const WHY_STALE: Record<string, string | undefined> = {
+  已改动: '内容或设置改过，还没重新运行',
+  待更新: '前面的图片换过，还没重新运行',
 }
 
 /**
  * Whether a check's blocker is the step's own fault, which reads in the error colour at once: not a missing model, the
  * picture's to mend, nor a wait on a step before it.
  */
-export const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean =>
+const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean =>
   check?.cause !== undefined && check.cause !== 'missing' && check.cause !== 'waiting'
 
 /** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
@@ -64,7 +72,7 @@ export function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undef
  * whether its own settings changed since. On a picture `behind` its recipe or inputs it is not current, whatever it read
  * last, as the next run makes it anew.
  */
-export const stepWord = (link: Link, behind = false): string => {
+const stepWord = (link: Link, behind = false): string => {
   if (!link.step.on) return '已停用'
   if (link.fresh && !behind) return '已是最新'
   if (!link.output) return '未运行'

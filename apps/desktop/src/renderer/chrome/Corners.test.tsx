@@ -354,7 +354,7 @@ it('a run stopped on an edit step that still cannot run names the step and offer
   expect({ line: page.text().includes('「放大」不支持：显存不足'), retry: said.includes('重试'), asked: store?.state.editNode }).toEqual({
     line: true,
     retry: false,
-    asked: { node: 'n1', step: 's2' },
+    asked: { node: 'n1', state: 's2' },
   })
 })
 

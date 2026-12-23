@@ -10,8 +10,9 @@ import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { nodeRect, placeAround } from '../canvas/geometry'
 import type { Source } from '../canvas/incoming'
-import type { Store } from '../store'
+import { holds, type Store } from '../store'
 import { toast } from '../toast'
+import { chooseFile } from './files'
 import { connect, failed, send } from './commands'
 import { allRects, NODE_SIZE } from './image'
 
@@ -47,6 +48,35 @@ async function bring(source: Source): Promise<{ asset: string; name: string }> {
   }
   const file = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '').replace(/\.[^.]+$/, '')
   return { asset: await api.importUrl(url), name: file || '网页图片' }
+}
+
+/**
+ * Replaces the original file of an imported picture while retaining every earlier result and every edit step. The new
+ * file becomes the result in use, so the next edit starts from it, and an older original remains selectable below it.
+ */
+export async function replacePicture(store: Store, id: string): Promise<void> {
+  if (!holds(store.state, 'edit')) return
+  const documentId = store.state.documentId
+  const file = await chooseFile('.png,.jpg,.jpeg,.webp')
+  if (!file || !holds(store.state, 'edit') || store.state.documentId !== documentId) return
+  try {
+    const { asset } = await bring({ file })
+    const info = await api.pictureInfo(asset)
+    if (!holds(store.state, 'edit') || store.state.documentId !== documentId) return
+    // Read immediately before writing, so a local edit made while the file was loading is retained as well.
+    const p = readImage(store.state.doc.nodes[id])
+    if (!p || p.recipe) return
+    const outcome = await send(
+      'node.setParams',
+      { id, params: { results: [...p.results, { asset, width: info.width, height: info.height }], current: p.results.length } },
+      undefined,
+      store.state.rev,
+      documentId,
+    )
+    if (!outcome.ok && outcome.code === 'stale') toast('项目刚被改过，请再试一次')
+  } catch (error) {
+    failed(error)
+  }
 }
 
 /** Whether `source` is a JSON file, such as a workflow: by its type, or by its name where the system gives it none. */

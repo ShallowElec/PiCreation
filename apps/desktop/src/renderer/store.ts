@@ -28,6 +28,7 @@ import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
+import { OWNER } from '@picreation/kernel/shared/calls/worker'
 import type { FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo, SignedOutWhy } from '@picreation/kernel/shared/gateway'
@@ -189,8 +190,10 @@ export interface State {
   agentLine: boolean
   /** A node to select and glide to, as a row of the queue asks; null once done. */
   showNode: string | null
-  /** A picture to open in the edit view at an edit step, as a failed row of the queue asks; null once done. */
-  editNode: { node: string; step: string } | null
+  /** A picture whose page to open (`openPicture`), as a failed row of the queue or a shot asks; null once done. */
+  editNode: PictureAsked | null
+  /** The picture's page is to close, as the header's 画布 asks while one is open; false once done. */
+  leavePicture: boolean
   /**
    * Nodes to bring into sight, as the agent's prompt line asks for what a turn made, clear of `clear`, a box on the page
    * such as the receipt's; null once done.
@@ -210,11 +213,8 @@ export interface State {
    * pointer, so it hears the double-click, not the name; null once done.
    */
   renameNode: string | null
-  /**
-   * What a left drag on the canvas does: select, pan as Space held does, or, while a picture is edited, work the chosen
-   * step's tool on it (`edit`, one of the rail's edit tools). One at a time, so the rail lights one. Not saved.
-   */
-  tool: 'select' | 'pan' | 'edit'
+  /** What a left drag on the canvas does: select, or pan as Space held does. Not saved. */
+  tool: 'select' | 'pan'
   /**
    * The inspector is folded to a tab on the window's right edge, and stays so for every selection until
    * opened again. A view setting, not saved.
@@ -265,15 +265,8 @@ export interface State {
    * cleared by its 取消 or once the machine is added. Not saved.
    */
   machineDraft: { name: string; command: string }
-  /** The picture being edited and the step chosen on its timeline, as the canvas last drew. */
+  /** The picture whose page is open and the state it shows, by its step, as the canvas last drew. */
   edited: { node: string; step: string | null } | null
-  /**
-   * The edit tool the tool rail asked for, which the editor chooses a step for and takes up, adding one of kind `kind`
-   * if the picture has none (else one only when a single kind can); null once done.
-   */
-  pickTool: { tool: RailTool; kind?: string } | null
-  /** An edit tool asked for that several kinds of step could be added for: the rail offers them beside it. */
-  offerTool: RailTool | null
   /**
    * Each picture whose run the person just stopped or took out of the queue, by id, with what its run buttons say in
    * their place for a moment once it has (`act.stopRun`), so the stop confirms itself and a second click lands on no new
@@ -284,8 +277,16 @@ export interface State {
 
 export type Workspace = 'canvas' | 'script' | 'board' | 'edit'
 
-/** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
-export type RailTool = 'brush' | 'lasso' | 'object' | 'crop' | 'pad' | 'trim'
+/** A picture whose page to open, and what it opens on where one asks for that. */
+export interface PictureAsked {
+  node: string
+  /** A state to look at: the one a step made, or null for the picture as made. */
+  state?: string | null
+  /** A tool to take in hand, by its step's kind. */
+  tool?: string
+  /** The page one comes from, where leaving the picture goes back to; the canvas for none. */
+  from?: 'board' | 'edit'
+}
 
 export interface SentPrompt {
   turn: string
@@ -428,6 +429,7 @@ export class Store {
       agentLine: false,
       showNode: null,
       editNode: null,
+      leavePicture: false,
       bringIntoSight: null,
       openAdd: false,
       writeText: null,
@@ -448,8 +450,6 @@ export class Store {
       promptDraft: null,
       refusedPick: null,
       edited: null,
-      pickTool: null,
-      offerTool: null,
       stopped: new Map(),
     }
   }
@@ -602,6 +602,9 @@ export function keepFolds(store: Store, storage: Pick<Storage, 'getItem' | 'setI
  */
 export const quietSample = (state: Pick<State, 'quietSample' | 'backend'>): boolean =>
   state.quietSample && runnableModels(state.backend).length === 0
+
+/** The account the page's drafts of edit steps are kept under (`Step.draft`): on one's own computer the owner's. */
+export const personOf = ({ principal }: Pick<State, 'principal'>): string => principal.account ?? OWNER.id
 
 /** Whether the page's token holds `scope`; what it does not hold, the page does not offer. */
 export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean => state.principal.scopes.includes(scope)

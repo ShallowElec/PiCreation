@@ -1,0 +1,118 @@
+import { expect, type Page } from '@playwright/test'
+import { launch, makePicture, node, test, TWO_RUNS } from './app'
+
+const pageOf = (window: Page) => window.locator('.edit-page')
+const panelOf = (window: Page) => window.getByRole('complementary', { name: '编辑面板' })
+const statesOf = (window: Page) => window.getByRole('list', { name: '编辑步骤' })
+
+/** Opens a picture with the page's flat view, which E promises. */
+async function openFlat(window: Page, name: string) {
+  await node(window, name).click()
+  await window.keyboard.press('e')
+  await expect(pageOf(window)).toBeVisible()
+  await expect(pageOf(window)).not.toHaveClass(/depth/)
+}
+
+test.describe.configure({ mode: 'parallel' })
+
+test('E opens one picture’s flat page with its tools, state row and one named action', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    await openFlat(window, '灯塔')
+    const page = pageOf(window)
+    await expect(page.getByRole('navigation', { name: '编辑工具' })).toBeVisible()
+    await expect(statesOf(window)).toContainText('原图')
+    await expect(panelOf(window).getByRole('button', { name: '修改' })).toBeDisabled()
+  } finally {
+    await app.close()
+  }
+})
+
+test('typing an instruction and Ctrl Enter makes a state, whose action leaves the new result selected', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    await openFlat(window, '灯塔')
+    const panel = panelOf(window)
+    await panel.getByLabel('修改内容').fill('把天空换成黄昏')
+    await window.keyboard.press('Control+Enter')
+    await expect(statesOf(window).getByText('指令编辑', { exact: true })).toBeVisible(TWO_RUNS)
+    await expect(panel.getByRole('button', { name: '修改', exact: true })).toBeVisible(TWO_RUNS)
+    const tool = pageOf(window).getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '指令编辑' })
+    await expect(tool).toHaveAttribute('aria-pressed', 'false', TWO_RUNS)
+    await tool.click()
+    await expect(panel.getByLabel('修改内容')).toHaveValue('')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a painted selection and rapidly typed instruction become one state, and a second run keeps two results', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    await openFlat(window, '灯塔')
+    const page = pageOf(window)
+    const rail = page.getByRole('navigation', { name: '编辑工具' })
+    await rail.getByRole('button', { name: '局部重绘' }).click()
+    await page.getByRole('button', { name: '画笔' }).click()
+    const mask = window.locator('.mask-tool')
+    const box = await mask.boundingBox()
+    if (!box) throw new Error('the mask tool is not on screen')
+    await window.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.4)
+    await window.mouse.down()
+    await window.mouse.move(box.x + box.width * 0.65, box.y + box.height * 0.6, { steps: 6 })
+    await window.mouse.up()
+    const panel = panelOf(window)
+    const words = panel.getByLabel('提示词')
+    await words.fill('把灯塔涂成金色')
+    await window.keyboard.press('Control+Enter')
+    await expect(statesOf(window)).toContainText('局部重绘', TWO_RUNS)
+    await panel.getByRole('button', { name: '重绘' }).click()
+    const results = panel.getByRole('region', { name: '结果' }).getByRole('radio')
+    await expect(results).toHaveCount(2, TWO_RUNS)
+    await results.nth(1).click()
+    await expect(results.nth(1)).toHaveAttribute('aria-checked', 'true')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a tool is put away before Escape leaves the page, and the header leaves the page directly', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    await openFlat(window, '灯塔')
+    const rail = pageOf(window).getByRole('navigation', { name: '编辑工具' })
+    await rail.getByRole('button', { name: '裁剪' }).click()
+    await expect(rail.getByRole('button', { name: '裁剪', pressed: true })).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(pageOf(window)).toBeVisible()
+    await expect(rail.getByRole('button', { pressed: true })).toHaveCount(0)
+    await pageOf(window)
+      .getByRole('button', { name: /回到画布/ })
+      .click()
+    await expect(pageOf(window)).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('double-clicking media opens the picture page in 3D and its switch returns it flat', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    await node(window, '灯塔').locator('.card2d-media').dblclick()
+    await expect(pageOf(window)).toHaveClass(/depth/)
+    await pageOf(window).getByRole('button', { name: '平面' }).click()
+    await expect(pageOf(window)).not.toHaveClass(/depth/)
+  } finally {
+    await app.close()
+  }
+})

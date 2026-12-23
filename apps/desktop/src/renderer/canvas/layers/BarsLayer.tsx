@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
 import type { Rect } from '../camera'
-import { EditTool, type EditLook } from '../EditLayer'
+import { EditTool } from '../EditLayer'
+import type { EditPage } from '../hooks/useEditPage'
 import type { Guide } from '../geometry'
 import type { GestureState } from '../hooks/usePointerGestures'
 import type { DropZones } from '../ImageNode'
@@ -37,7 +38,7 @@ export function BarsLayer({
   leaveDraft(): void
   /** Where the draft's card puts what its 生成 button does, for Ctrl+Enter. */
   draftRun?: RefObject<(() => void) | null>
-  editing: (EditLook & { node: string }) | null
+  editing: EditPage | null
   byId: ReadonlyMap<string, Picture>
   /** The press going on, whose drag shows what the dragged pictures line up with. */
   gestures: GestureState
@@ -60,9 +61,7 @@ export function BarsLayer({
         />
       )}
       {/* Held up to compare, the picture shows without it. */}
-      {editing && edited && !editing.held && (
-        <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} inHand={editing.inHand} />
-      )}
+      {editing && edited?.frame && !editing.look.held && <EditTool page={editing} rect={edited.rect} frame={edited.frame} />}
       <Guides gestures={gestures} />
     </>
   )

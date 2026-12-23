@@ -1,0 +1,119 @@
+/**
+ * How to mark the part of the picture a tool works on, along the top of its page: there only with a tool that takes a
+ * part. With one that works on the whole picture as well it is one quiet button, 选区, which opens the ways to mark and,
+ * pressed again, folds them and keeps the mark. While the picture runs it waits, dimmed.
+ */
+import type { ReactNode } from 'react'
+import * as act from '../actions'
+import { Area, Lasso, Minus, ObjectSelect, Pencil, Plus } from '../icons'
+import { useKeyOf } from '../registry'
+import { useStore, type Store } from '../store'
+import { taskBlocker, toolIn } from './EditLayer'
+import { maskIn } from './editPage'
+import type { EditPage } from './hooks/useEditPage'
+import { BRUSH, eraseMask, invertMask, sizeBrush, useMaskTool, type MaskMode } from './MaskTool'
+
+const WAYS: { mode: MaskMode; name: string; command: 'maskBrush' | 'maskLasso' | 'maskObject'; icon: ReactNode }[] = [
+  { mode: 'brush', name: '画笔', command: 'maskBrush', icon: <Pencil /> },
+  { mode: 'lasso', name: '套索', command: 'maskLasso', icon: <Lasso /> },
+  { mode: 'object', name: '选择对象', command: 'maskObject', icon: <ObjectSelect /> },
+]
+
+export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
+  const { mode, size, erase, status } = useMaskTool()
+  const keyOf = useKeyOf(store)
+  const cannotSelect = useStore(store, (s) => taskBlocker('segment', s.backend))
+  const { link, c, writer } = page
+  const tool = toolIn(c)
+  if (page.at.marks === 'none' || !link || !tool || !c) return null
+  const mask = maskIn(c, link.step.settings)
+  const set = (mask: string | null) => writer.set({ [tool.key]: mask })
+  const invert = () => {
+    const picture = link.in
+    if (picture) writer.wait(invertMask(mask, picture.width, picture.height).then((m) => m && set(m), act.failed))
+  }
+  const open = page.at.marks === 'ways'
+  return (
+    <div className="edit-marks" role="toolbar" aria-label="选区" inert={open && page.at.pointer === 'arrow'}>
+      {!('required' in c.data.settings[tool.key]!) && (
+        <button
+          aria-label="选区"
+          aria-expanded={open}
+          data-tip="只改选中的部分"
+          className={open ? 'on' : undefined}
+          onClick={() => page.do.mark(!open)}
+        >
+          <Area />
+          <span>选区</span>
+        </button>
+      )}
+      {open && (
+        <>
+          {status && (
+            <span className="mark-status" role={status.bad ? 'alert' : 'status'}>
+              {status.text}
+            </span>
+          )}
+          {WAYS.map((w) => {
+            const off = w.mode === 'object' ? cannotSelect : undefined
+            const on = mode === w.mode && !off
+            return (
+              <button
+                key={w.mode}
+                className={on ? 'on' : undefined}
+                aria-label={w.name}
+                aria-pressed={on}
+                aria-disabled={off === undefined ? undefined : 'true'}
+                data-tip={off ?? `${w.name} ${keyOf(w.command)}`}
+                aria-description={off}
+                onClick={() => off === undefined && page.do.markWith(w.mode)}
+              >
+                {w.icon}
+                <span>{w.name}</span>
+              </button>
+            )
+          })}
+          <i />
+          <button
+            className={`square${erase ? '' : ' on'}`}
+            aria-label="添加"
+            aria-pressed={!erase}
+            data-tip="添加"
+            onClick={() => eraseMask(false)}
+          >
+            <Plus />
+          </button>
+          <button
+            className={`square${erase ? ' on' : ''}`}
+            aria-label="减去"
+            aria-pressed={erase}
+            data-tip="减去（或按住 Alt）"
+            onClick={() => eraseMask(true)}
+          >
+            <Minus />
+          </button>
+          {mode === 'brush' && (
+            <label className="edit-size" data-tip={`大小 ${keyOf('brushSmaller')} ${keyOf('brushLarger')}`}>
+              <input
+                type="range"
+                aria-label="大小"
+                min={BRUSH.min}
+                max={BRUSH.max}
+                step={BRUSH.step}
+                value={size}
+                onChange={(e) => sizeBrush(Number(e.target.value))}
+              />
+            </label>
+          )}
+          <i />
+          <button className="word" disabled={mask === null} onClick={invert}>
+            反选
+          </button>
+          <button className="word" disabled={mask === null} onClick={() => set(null)}>
+            清除
+          </button>
+        </>
+      )}
+    </div>
+  )
+}

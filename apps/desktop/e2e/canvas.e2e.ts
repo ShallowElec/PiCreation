@@ -32,6 +32,12 @@ const PROBING = [
 /** The panel of the selection's settings along the right edge. */
 const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
 
+/** The one-picture page and its own three regions. Edit tools make drafts until their named action runs them. */
+const editPage = (window: Page) => window.locator('.edit-page')
+const editRail = (window: Page) => editPage(window).getByRole('navigation', { name: '编辑工具' })
+const editPanel = (window: Page) => editPage(window).getByRole('complementary', { name: '编辑面板' })
+const editStates = (window: Page) => editPage(window).getByRole('list', { name: '编辑步骤' })
+
 /** The pictures of the sample board the app comes with (resources/sample-board.picreation). */
 const SAMPLE_PICTURES = ['海边灯塔', '水彩灯塔', '夜晚灯塔', '雪地红狐', '雨夜小巷', '白瓷花瓶']
 /** The model every picture of the sample board names, which no backend of a test offers. */
@@ -590,20 +596,15 @@ test('with nothing able to run, a sample step’s panel keeps its reason to two 
     await stillCamera(window)
     await node(window, '白瓷花瓶').locator('.card2d-media').click()
     await window.keyboard.press('e')
-    // A step added after the vase's own, which has run: it is what 运行到这一步 is offered on.
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '放大' }).click()
-    const foot = window.locator('.step-foot')
-    const way = foot.getByRole('button', { name: '去引擎与平台' })
-    const run = foot.getByRole('button', { name: '运行到这一步' })
-    await expect(way).toBeVisible()
+    await editRail(window).getByRole('button', { name: '放大' }).click()
+    const foot = editPanel(window)
+    const run = foot.getByRole('button', { name: '放大' })
     await expect(run).toBeVisible()
     // Lines of an element, by its height in its font's size: one is under twice it, two under three and a half.
     const lines = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).fontSize))
     const squeezed = await run.evaluate((b) => b.scrollWidth > b.clientWidth)
-    expect({ reason: (await lines(foot.locator('.bar-status'))) < 3.5, way: (await lines(way)) < 2, squeezed }).toEqual({
+    expect({ reason: (await lines(foot.getByRole('status'))) < 3.5, squeezed }).toEqual({
       reason: true,
-      way: true,
       squeezed: false,
     })
   } finally {
@@ -1107,7 +1108,7 @@ test("tidying two wired pictures leaves room on the wire between them for its la
   }
 })
 
-test('double-clicking a picture outside its media edits it on its own: a step on its timeline runs, the canvas shows the result, and Escape goes back', async () => {
+test('double-clicking a picture outside its media opens its flat editor, where a crop changes the canvas and Escape goes back', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1116,14 +1117,14 @@ test('double-clicking a picture outside its media edits it on its own: a step on
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     const before = await media(window, '灯塔').boundingBox()
     await picture.locator('.card2d-title > svg').dblclick()
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
-    await window.getByRole('radio', { name: '顺时针 90°' }).click()
-    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
-    await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
+    const edit = window.locator('.edit-page')
+    await expect(edit).toBeVisible()
+    await edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '裁剪' }).click()
+    await edit.getByRole('button', { name: '向右转 90°' }).click()
+    await edit.getByRole('complementary', { name: '编辑面板' }).getByRole('button', { name: '完成' }).click()
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('裁剪')
     await window.keyboard.press('Escape')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await expect(edit).toHaveCount(0)
     // Turned a quarter, the landscape picture now stands upright on the canvas.
     await expect
       .poll(async () => {
@@ -1136,7 +1137,7 @@ test('double-clicking a picture outside its media edits it on its own: a step on
   }
 })
 
-test("a picture's bar opens it to edit as a double-click does, and its edit view has one run button", async () => {
+test("a picture's bar opens its single-picture page with one named primary action", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1145,42 +1146,32 @@ test("a picture's bar opens it to edit as a double-click does, and its edit view
     await expect(node(window, '灯塔')).toBeVisible()
     await expect(node(window, '灯塔').locator('.card2d-state')).toHaveCount(0)
     await window.locator('.bar').getByRole('button', { name: /^编辑/ }).click()
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
-    await expect(window.locator('.step-panel')).toBeVisible()
-    // The bar's 运行于 chip says where the model runs; it runs nothing. The step panel's 运行到这一步 runs only up to
-    // its step, so one button runs the whole edit.
-    await expect(window.getByRole('button', { name: /^运行(?!于|到这一步)/ })).toHaveCount(1)
-    await expect(window.locator('.step-panel').getByRole('button', { name: '运行到这一步' })).toBeVisible()
+    const edit = window.locator('.edit-page')
+    const panel = edit.getByRole('complementary', { name: '编辑面板' })
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toBeVisible()
+    await expect(panel.getByRole('button', { name: '修改' })).toHaveCount(1)
+    await expect(panel.getByRole('button', { name: '修改' })).toHaveAttribute('data-edit-action', '')
   } finally {
     await app.close()
   }
 })
 
-test("the edit timeline keeps left of the step's settings, which would otherwise cover its end", async () => {
+test("the page's state row keeps left of its settings panel", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.4, 0.3], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    for (const name of ['放大', '裁剪与调整']) {
-      await window.locator('.timeline .chip').click()
-      await window.getByRole('menuitemradio', { name }).click()
-    }
-    const [timeline, settings] = [
-      (await window.getByRole('list', { name: '编辑步骤' }).boundingBox())!,
-      (await inspectorOf(window).boundingBox())!,
-    ]
-    expect(timeline.x + timeline.width).toBeLessThanOrEqual(settings.x)
+    await editRail(window).getByRole('button', { name: '裁剪' }).click()
+    const [row, settings] = [(await editStates(window).boundingBox())!, (await editPanel(window).boundingBox())!]
+    expect(row.x + row.width).toBeLessThanOrEqual(settings.x)
   } finally {
     await app.close()
   }
 })
 
-test('with more steps than the edit timeline has room for, only the steps scroll: its run button stays round', async () => {
+test('in a short window the page keeps its state row and primary action visible', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1188,21 +1179,16 @@ test('with more steps than the edit timeline has room for, only the steps scroll
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
     await makePicture(window, [0.4, 0.3], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    for (let i = 0; i < 6; i++) {
-      await window.locator('.timeline .chip').click()
-      await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
-    }
-    await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(6)
-    const run = (await window.locator('.timeline > .icon-button.primary').boundingBox())!
-    expect(run.width).toBe(run.height)
+    await editRail(window).getByRole('button', { name: '裁剪' }).click()
+    await expect(editStates(window)).toBeVisible()
+    await expect(editPanel(window).getByRole('button', { name: '完成' })).toBeVisible()
   } finally {
     await app.close()
   }
 })
 
-test('in a 1024×640 window a long edit timeline keeps clear of the inspector, and with the inspector folded is centred again', async () => {
+test('in a 1024×640 window the panel folds without covering the state row', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -1210,51 +1196,30 @@ test('in a 1024×640 window a long edit timeline keeps clear of the inspector, a
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
     await makePicture(window, [0.4, 0.3], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    for (const name of ['裁剪与调整', '放大', '扩图', '裁剪与调整']) {
-      await window.locator('.timeline .chip').click()
-      await window.getByRole('menuitemradio', { name }).click()
-    }
-    const timeline = window.getByRole('list', { name: '编辑步骤' })
-    const inspector = (await inspectorOf(window).boundingBox())!
-    const beside = (await timeline.boundingBox())!
-    await inspectorOf(window)
-      .getByRole('button', { name: /^收起参数面板/ })
+    const row = editStates(window)
+    await editPanel(window)
+      .getByRole('button', { name: /^收起编辑面板/ })
       .click()
-    await expect(inspectorOf(window)).toHaveCount(0)
-    await expect
-      .poll(async () => {
-        const alone = (await timeline.boundingBox())!
-        return Math.round(alone.x + alone.width / 2)
-      })
-      .toBeGreaterThan(510)
-    const alone = (await timeline.boundingBox())!
-    expect({ clear: beside.x + beside.width <= inspector.x, middle: Math.abs(alone.x + alone.width / 2 - 512) <= 2 }).toEqual({
-      clear: true,
-      middle: true,
-    })
+    await expect(row).toBeVisible()
+    await expect(editPage(window)).toHaveClass(/folded/)
   } finally {
     await app.close()
   }
 })
 
-test('choosing the picture as made leaves the edit timeline where it was with a step chosen', async () => {
+test('choosing 原图 keeps the state row in place', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.4, 0.3], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '放大' }).click()
-    const timeline = window.getByRole('list', { name: '编辑步骤' })
-    await expect(inspectorOf(window)).toBeVisible()
-    const chosen = (await timeline.boundingBox())!
-    await window.locator('.step-card.base').click()
-    await expect(window.locator('.step-card.base.on')).toBeVisible()
-    expect((await timeline.boundingBox())!.x).toBe(chosen.x)
+    const row = editStates(window)
+    const before = (await row.boundingBox())!
+    await row.getByRole('button', { name: '原图' }).click()
+    await expect(row.locator('.state-card.on')).toContainText('原图')
+    expect((await row.boundingBox())!.x).toBe(before.x)
   } finally {
     await app.close()
   }
@@ -1266,10 +1231,8 @@ test("dragging the crop frame's right handle moves only its right edge, reading 
     const window = await app.firstWindow()
     await makePicture(window, [0.4, 0.3], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
+    await editRail(window).getByRole('button', { name: '裁剪' }).click()
     const keep = window.locator('.crop-keep')
     const before = (await keep.boundingBox())!
     const handle = (await window.locator('.crop-handle.e').boundingBox())!
@@ -1298,49 +1261,54 @@ test('dragging a step card before another reorders the steps and undo puts them 
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    for (const name of ['放大', '裁剪与调整', '扩图']) {
-      await window.locator('.timeline .chip').click()
-      await window.getByRole('menuitemradio', { name }).click()
+    const rail = editRail(window)
+    const panel = editPanel(window)
+    const names = editStates(window).locator('.state-name')
+    const faces = editStates(window).locator('.state-face')
+    for (const [i, name] of ['裁剪', '指令编辑', '裁剪'].entries()) {
+      await rail.getByRole('button', { name }).click()
+      if (name === '裁剪') {
+        await panel.getByRole('button', { name: '向右转 90°' }).click()
+        await expect(names).toHaveCount(i + 2)
+        await panel.getByRole('button', { name: '完成' }).click()
+      } else {
+        await panel.getByLabel('修改内容').fill('把天空换成黄昏')
+        await panel.getByRole('button', { name: '修改', exact: true }).click()
+      }
+      await expect(editStates(window).locator('.state-card.on .state-name')).toHaveText(name, TWO_RUNS)
+      await expect(panel.getByRole('button', { name: '停止' })).toHaveCount(0)
     }
-    const names = window.locator('.timeline-steps .step-card:not(.base) .step-name')
-    await expect(names).toHaveText(['放大', '裁剪与调整', '扩图'])
-    const faces = window.locator('.timeline-steps .step-face')
-    const third = await faces.nth(2).boundingBox()
-    const first = await faces.nth(0).boundingBox()
+    const third = await faces.nth(3).boundingBox()
+    const first = await faces.nth(1).boundingBox()
     if (!third || !first) throw new Error('the cards are not on screen')
     await window.mouse.move(third.x + third.width / 2, third.y + third.height / 2)
     await window.mouse.down()
     await window.mouse.move(first.x + first.width / 4, first.y + first.height / 2, { steps: 8 })
     await window.mouse.up()
-    await expect(names).toHaveText(['扩图', '放大', '裁剪与调整'])
+    await expect(names).toHaveText(['原图', '裁剪', '裁剪', '指令编辑'])
     await window.keyboard.press('Control+z')
-    await expect(names).toHaveText(['放大', '裁剪与调整', '扩图'])
+    await expect(names).toHaveText(['原图', '裁剪', '指令编辑', '裁剪'])
   } finally {
     await app.close()
   }
 })
 
-test('the rail lights one tool at a time: the mask brush, its kind of step chosen beside it, is put down by 选择', async () => {
+test('the rail lights the redraw tool while the marking strip holds the brush, and Escape puts it down', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    const rail = window.getByRole('navigation', { name: '工具' })
+    const rail = editRail(window)
     const lit = rail.getByRole('button', { pressed: true })
-    await rail.getByRole('button', { name: /^画笔/ }).click()
-    // Several kinds of step draw a mask: none is added before one is chosen.
-    await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(0)
-    await rail.locator('.flyout').getByRole('button', { name: '局部重绘' }).click()
-    await expect(window.locator('.timeline-steps .step-card:not(.base) .step-name')).toHaveText(['局部重绘'])
+    await rail.getByRole('button', { name: '局部重绘' }).click()
+    await editPage(window).getByRole('button', { name: '画笔' }).click()
     await expect(lit).toHaveCount(1)
-    await expect(lit).toHaveAccessibleName(/^画笔/)
+    await expect(lit).toHaveAccessibleName('局部重绘')
     await expect(window.locator('.mask-tool')).toBeVisible()
-    await rail.getByRole('button', { name: /^选择 / }).click()
-    await expect(lit).toHaveCount(1)
-    await expect(lit).toHaveAccessibleName(/^选择 /)
+    await window.keyboard.press('Escape')
+    await expect(lit).toHaveCount(0)
     await expect(window.locator('.mask-tool')).toHaveCount(0)
   } finally {
     await app.close()
@@ -1353,17 +1321,15 @@ test('选择 puts down the mask tool everywhere: neither the rail nor the step�
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    const rail = window.getByRole('navigation', { name: '工具' })
-    await rail.getByRole('button', { name: /^画笔/ }).click()
-    await rail.locator('.flyout').getByRole('button', { name: '局部重绘' }).click()
-    const modes = window.getByRole('group', { name: '选区方式' })
+    const rail = editRail(window)
+    await rail.getByRole('button', { name: '局部重绘' }).click()
+    const modes = editPage(window).getByRole('toolbar', { name: '选区' })
     await expect(modes.getByRole('button', { name: '画笔', pressed: true })).toBeVisible()
+    await modes.getByRole('button', { name: '画笔' }).click()
     await window.keyboard.press('v')
-    const lit = window.locator('.rail [aria-pressed="true"], .mask-modes [aria-pressed="true"]')
-    await expect(lit).toHaveCount(1)
-    await expect(lit).toHaveAccessibleName(/^选择 /)
+    await expect(modes).toHaveCount(0)
+    await expect(rail.getByRole('button', { pressed: true })).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -1375,30 +1341,30 @@ test('a step not set up cannot be run: the run button is greyed and says what th
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
-    const run = window.locator('.timeline').getByRole('button', { name: '待设置：尚未涂抹需要重绘的区域' })
+    await editRail(window).getByRole('button', { name: '局部重绘' }).click()
+    const run = editPanel(window).getByRole('button', { name: '重绘' })
     await expect(run).toBeDisabled()
+    await expect(run).toHaveAttribute('aria-description', /选区|画|涂|区域/)
   } finally {
     await app.close()
   }
 })
 
-test('one Escape leaves the editor with a step’s tool in hand, as its 回到画布 says', async () => {
+test('Escape puts the crop away before a second Escape leaves the page', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
+    await editRail(window).getByRole('button', { name: '裁剪' }).click()
     await expect(window.locator('.crop-frame')).toBeVisible()
     await window.keyboard.press('Escape')
-    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await expect(window.locator('.crop-frame')).toHaveCount(0)
+    await expect(editPage(window)).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(editPage(window)).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -1410,14 +1376,11 @@ test('a step run shows its result on the picture, and the timeline’s 按住对
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
-    await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title > svg').dblclick()
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
+    await editRail(window).getByRole('button', { name: '裁剪' }).click()
     await expect(window.locator('.crop-frame')).toBeVisible()
-    await window.getByRole('radio', { name: '顺时针 90°' }).click()
-    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
-    await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
+    await editPage(window).getByRole('button', { name: '向右转 90°' }).click()
+    await editPanel(window).getByRole('button', { name: '完成' }).click()
     // The landscape picture turned a quarter stands upright: the result, with the crop frame put away.
     const upright = () =>
       picture
@@ -1426,7 +1389,9 @@ test('a step run shows its result on the picture, and the timeline’s 按住对
         .evaluate((img: HTMLImageElement) => img.complete && img.naturalHeight > img.naturalWidth)
     await expect.poll(upright).toBe(true)
     await expect(window.locator('.crop-frame')).toHaveCount(0)
-    const hold = (await window.locator('.timeline').getByRole('button', { name: '按住对比' }).boundingBox())!
+    const hold = (await editPage(window)
+      .getByRole('button', { name: /按住对比/ })
+      .boundingBox())!
     await window.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2)
     await window.mouse.down()
     await window.mouse.move(hold.x - 200, hold.y - 200, { steps: 4 })
@@ -1438,17 +1403,14 @@ test('a step run shows its result on the picture, and the timeline’s 按住对
   }
 })
 
-/** Opens a new picture's edit timeline with a redraw step in object mode; its footer, and clicks and shades on its mask. */
+/** Opens the redraw tool in object mode on the one-picture page. */
 async function objectMode(window: Page) {
   await makePicture(window, [0.5, 0.4], '灯塔')
   const picture = node(window, '灯塔')
-  await expect(picture.locator('.card2d-state')).toHaveCount(0)
   await picture.locator('.card2d-title > svg').dblclick()
-  await window.locator('.timeline .chip').click()
-  await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
-  const status = window.locator('.step-panel .bar-status')
-  await expect(status).toHaveText('尚未涂抹需要重绘的区域')
-  await window.locator('.step-panel').getByRole('button', { name: '选择对象' }).click()
+  await editRail(window).getByRole('button', { name: '局部重绘' }).click()
+  await editPage(window).getByRole('button', { name: '选择对象' }).click()
+  const panel = editPanel(window)
   const tool = window.locator('.mask-tool')
   const box = await tool.boundingBox()
   if (!box) throw new Error('the mask tool is not on screen')
@@ -1464,7 +1426,7 @@ async function objectMode(window: Page) {
           el.getContext('2d')?.getImageData(Math.floor(el.width * x!), Math.floor(el.height * y!), 1, 1).data[0],
         [x, y],
       )
-  return { status, click, shade }
+  return { panel, click, shade }
 }
 
 // The fake backend selects a disc around each point to include, less one around each point to exclude.
@@ -1472,10 +1434,9 @@ test('clicking an object in a redraw step fills the mask, another click adds to 
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    const { status, click, shade } = await objectMode(window)
+    const { click, shade } = await objectMode(window)
     await click(0.5, 0.5)
-    await expect(status).toHaveText('未运行')
-    expect([await shade(0.5, 0.5), await shade(0.2, 0.5), await shade(0, 0)]).toEqual([255, 0, 0])
+    await expect.poll(async () => [await shade(0.5, 0.5), await shade(0.2, 0.5), await shade(0, 0)]).toEqual([255, 0, 0])
     // Each click asks again with all the object's points, and its answer replaces the object's part of the mask.
     await click(0.2, 0.5)
     await expect.poll(() => shade(0.2, 0.5)).toBe(255)
@@ -1492,9 +1453,12 @@ test('an Alt-click on an object first takes it out of the mask', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    const { status, click, shade } = await objectMode(window)
-    await window.locator('.step-panel').getByRole('button', { name: '反选' }).click()
-    await expect(status).toHaveText('未运行')
+    const { click, shade } = await objectMode(window)
+    await editPage(window).getByRole('button', { name: '画笔' }).click()
+    await click(0.2, 0.5)
+    await expect.poll(() => shade(0.2, 0.5)).toBe(255)
+    await editPage(window).getByRole('button', { name: '选择对象' }).click()
+    await editPage(window).getByRole('button', { name: '反选' }).click()
     await expect.poll(() => shade(0.5, 0.5)).toBe(255)
     await click(0.5, 0.5, true)
     await expect.poll(() => shade(0.5, 0.5)).toBe(0)
@@ -1510,10 +1474,10 @@ test('each selection mode of a redraw step is chosen by a click on its own butto
   try {
     const window = await app.firstWindow()
     await objectMode(window)
-    const modes = window.getByRole('group', { name: '选区方式' })
+    const modes = editPage(window).getByRole('toolbar', { name: '选区' })
     for (const name of ['画笔', '套索']) {
       await modes.getByRole('button', { name }).click()
-      await expect(modes.getByRole('button', { pressed: true })).toHaveAccessibleName(name)
+      await expect(modes.getByRole('button', { name, pressed: true })).toBeVisible()
     }
   } finally {
     await app.close()
@@ -1540,7 +1504,7 @@ test('a single click paints a round mask without dragging and an Alt-click erase
   try {
     const window = await app.firstWindow()
     const { click, shade } = await objectMode(window)
-    await window.locator('.step-panel').getByRole('button', { name: '画笔' }).click()
+    await editPage(window).getByRole('button', { name: '画笔' }).click()
     await click(0.5, 0.5)
     await expect.poll(() => shade(0.5, 0.5)).toBe(255)
     expect(await shade(0.52, 0.5)).toBe(255)
@@ -1557,17 +1521,17 @@ test('the brush’s outline follows the pointer at the size it paints, and turns
   try {
     const window = await app.firstWindow()
     await objectMode(window)
-    await window.locator('.step-panel').getByRole('button', { name: '画笔' }).click()
+    await editPage(window).getByRole('button', { name: '画笔' }).click()
     const tool = window.locator('.mask-tool')
     const box = (await tool.boundingBox())!
     await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    const outline = tool.locator('.brush-outline')
+    const outline = tool.locator('.mask-ring')
     // The brush is 6% of the picture's width across, at whatever zoom the picture is shown.
     await expect.poll(async () => Math.abs((await outline.boundingBox())!.width - box.width * 0.06)).toBeLessThan(1.5)
-    await expect(tool.locator('.mask-lasso.erase')).toHaveCount(0)
+    await expect(tool.locator('.mask-ring.less')).toHaveCount(0)
     await window.keyboard.down('Alt')
     await window.mouse.move(box.x + box.width / 3, box.y + box.height / 2)
-    await expect(tool.locator('.mask-lasso.erase .brush-outline')).toHaveCount(1)
+    await expect(tool.locator('.mask-ring.less')).toHaveCount(1)
     await window.keyboard.up('Alt')
   } finally {
     await app.close()
@@ -1578,53 +1542,53 @@ test('inverting the mask while an object is being found drops the answer and sto
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    const { status, click, shade } = await objectMode(window)
+    const { click, shade } = await objectMode(window)
+    await editPage(window).getByRole('button', { name: '画笔' }).click()
+    await click(0.2, 0.5)
+    const invert = editPage(window).getByRole('button', { name: '反选' })
+    await expect(invert).toBeEnabled()
+    await editPage(window).getByRole('button', { name: '选择对象' }).click()
     let hold: (route: Route) => void = () => undefined
     const held = new Promise<Route>((resolve) => (hold = resolve))
     await app.context().route('**/rpc/selectObject', (route) => hold(route))
     await click(0.5, 0.5)
-    await expect(status).toHaveText('正在分析图片…')
-    await window.locator('.step-panel').getByRole('button', { name: '反选' }).click()
-    await expect(status).toHaveText('未运行')
+    await held
+    await invert.click()
+    await expect(editPage(window).getByText('正在分析图片…')).toHaveCount(0)
+    await expect.poll(() => shade(0, 0)).toBe(255)
     const answered = window.waitForResponse('**/rpc/selectObject')
     await (await held).continue()
     await answered
-    await expect(status).toHaveText('未运行')
     await expect.poll(async () => [await shade(0.5, 0.5), await shade(0, 0)]).toEqual([255, 255])
   } finally {
     await app.close()
   }
 })
 
-test('a redraw that makes three variants shows the first, a click shows another on its card, undo and → go between them, and → in another field leaves them', async () => {
+test('a redraw that makes four variants shows the first, a click shows another on its card, undo and → go between them, and → in another field leaves them', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    const { status, click } = await objectMode(window)
+    const { panel, click } = await objectMode(window)
     await click(0.5, 0.5)
-    await expect(status).toHaveText('未运行')
-    const panel = window.locator('.step-panel')
-    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '3' }).click()
-    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
-    await expect(status).toHaveText('已是最新', { timeout: 15_000 })
+    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '4' }).click()
+    await panel.getByRole('button', { name: '重绘' }).click()
     const variants = panel.getByRole('radiogroup', { name: '结果' }).getByRole('radio')
-    await expect(variants).toHaveCount(3)
+    await expect(variants).toHaveCount(4, TWO_RUNS)
     const checked = () => variants.evaluateAll((els) => els.map((el) => el.getAttribute('aria-checked') === 'true'))
-    await expect.poll(checked).toEqual([true, false, false])
-    const card = window.locator('.timeline-steps .step-card:not(.base) .step-face img')
+    await expect.poll(checked).toEqual([true, false, false, false])
     await variants.nth(1).click()
-    await expect.poll(checked).toEqual([false, true, false])
-    await expect(card).toHaveAttribute('src', (await variants.nth(1).locator('img').getAttribute('src'))!)
+    await expect.poll(checked).toEqual([false, true, false, false])
     await window.keyboard.press('Control+z')
-    await expect.poll(checked).toEqual([true, false, false])
+    await expect.poll(checked).toEqual([true, false, false, false])
     await window.keyboard.press('ArrowRight')
-    await expect.poll(checked).toEqual([false, true, false])
+    await expect.poll(checked).toEqual([false, true, false, false])
     // → in another control of the panel is that control's own: the undo that follows takes back the → above, not a
     // choice made by this one.
-    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '3' }).focus()
+    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '4' }).focus()
     await window.keyboard.press('ArrowRight')
     await window.keyboard.press('Control+z')
-    await expect.poll(checked).toEqual([true, false, false])
+    await expect.poll(checked).toEqual([true, false, false, false])
   } finally {
     await app.close()
   }

@@ -719,10 +719,9 @@ body,
 
 /*
  * On a card every chip with a value shows ⌄, which the row measures (CardControls); ⚙, an icon, and 缺 N 项, a badge
- * on the run button, go without. The edit timeline's round ＋ has room for its sign alone.
+ * on the run button, go without.
  */
-.card2d .chip:not(:has(> .card2d-value)) > .chip-chevron,
-.timeline > .chip-wrap > .chip > .chip-chevron {
+.card2d .chip:not(:has(> .card2d-value)) > .chip-chevron {
   display: none;
 }
 
@@ -3100,21 +3099,6 @@ body,
   .canvas:has(> .inspector) > .inspector {
     max-height: calc(100% - 128px);
   }
-
-  /* Editing hides the zoom pill, and the inspector reaches the window's foot beside the timeline, its 输出 in view. */
-  .canvas.editing > .inspector {
-    max-height: calc(100% - 76px);
-  }
-}
-
-/*
- * The edit timeline keeps clear of the inspector, which would otherwise cover its end and its add chip (shell.css
- * `.edit-bar`). In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing
- * 原图 never moves it; with the inspector folded to its tab it is centred under the picture again, as a timeline too
- * long for the middle of a narrow window would else stay off to the picture's left, with nothing at its right.
- */
-.canvas:is(.editing, :has(> .inspector)):not(:has(> .inspector-tab)) .edit-bar {
-  --edit-room: 352px;
 }
 
 .inspector-head {
@@ -3523,11 +3507,12 @@ body,
   opacity: 1;
 }
 
-/* A clip's play and pause, bottom left over its scrubber, opposite its length; a control, at its size on a card. */
+/* A clip's play and pause sits at the picture's top right. In the one-picture page its old place over the scrubber
+   overlaps the bottom state row, whose active controls rightly take the pointer first. */
 .focus-play {
   position: absolute;
-  left: 8px;
-  bottom: 14px;
+  top: 8px;
+  right: 8px;
   zoom: var(--control, 1);
   border-radius: 999px;
   background: #0e0c09c8;
@@ -3908,61 +3893,6 @@ body,
   rotate: 180deg;
 }
 
-/*
- * A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. Its
- * fields line up with the section's own, and the inspector scrolls it: its foot stays at the inspector's bottom
- * meanwhile, and the scrollbar keeps its room, so the rows of choices do not wrap as it comes and goes. The inspector
- * is as tall as it can be while it holds one, and the panel fills it, so its foot, and 运行到这一步 in it, stand at the
- * bottom whatever the settings above take: a field left by a click on that button does not move it from under the
- * pointer as what the field changed comes in.
- */
-@media (min-width: 900px) {
-  .inspector:has(.step-panel) {
-    height: 100%;
-  }
-}
-
-.inspector-section:has(.step-panel) {
-  flex: 1 0 auto;
-  display: flex;
-  flex-direction: column;
-}
-
-.inspector-fields:has(> .step-panel),
-.inspector .step-panel {
-  flex: 1 0 auto;
-}
-
-.inspector .step-panel {
-  --step-inline: 0px;
-  position: static;
-  width: auto;
-  max-height: none;
-  background: none;
-  box-shadow: none;
-}
-
-.inspector .step-body {
-  flex: none;
-  overflow: visible;
-}
-
-.inspector .step-foot {
-  position: sticky;
-  bottom: -16px;
-  margin-top: auto;
-  padding-bottom: 16px;
-  background: var(--sr-chrome);
-}
-
-.inspector-body:has(.step-panel) {
-  scrollbar-gutter: stable;
-}
-
-.inspector .step-panel h3 {
-  display: none;
-}
-
 /* The groups of the focus view along the bottom: a key, a name and a count each. */
 .focus-groups {
   left: 50%;
@@ -4128,15 +4058,6 @@ body,
     display: none;
   }
 
-  .canvas:is(.editing, :has(> .inspector)) .edit-bar {
-    --edit-room: 110px;
-  }
-
-  /* Editing shows no sheet, so the bar lifts only when one is there. */
-  .canvas:has(> .inspector) .edit-bar {
-    bottom: 45%;
-  }
-
   /*
    * A focus view's groups stand above the sheet, as the view's picture and run button are fitted above them (focus.ts
    * `focusArea`); the Agent's line keeps above them as it does without a sheet.
@@ -4210,10 +4131,6 @@ body,
 
   .canvas:has(> .inspector-tab) .minimap {
     bottom: 100px;
-  }
-
-  .canvas:has(> .inspector-tab) .edit-bar {
-    bottom: 40px;
   }
 }
 

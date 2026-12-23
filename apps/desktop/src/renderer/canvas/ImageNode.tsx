@@ -69,11 +69,7 @@ interface Props {
   agent: boolean
 }
 
-/**
- * While edit steps run, the picture they read stays in view, dimmed to this, under a veil thinned to `STEP_VEIL`: the
- * person is editing that picture, where a picture being made has nothing to show until it comes.
- */
-const STEP_DIM = 0.55
+/** While edit steps run, their noise veil stays thin enough for the picture they read to remain clear. */
 const STEP_VEIL = 0.35
 
 /** Below this width on screen, in pixels, a video is too small for its scrubber and clock, and shows its poster still. */
@@ -212,6 +208,35 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   const busy = look === 'running' || look === 'queued'
   // What the picture shows while its steps run is what the next step reads: those done so far are stored as they end.
   const stepping = busy && run?.kind === 'steps'
+  const turn = show?.turn
+  const quarterTurn = !!turn && Math.abs(turn.rotate) % 180 === 90
+  // A quarter turn needs a box whose sides are swapped before it turns: otherwise the browser stretches it to its
+  // turned box. Flip comes after the turn, as CropTool describes it.
+  const stillStyle: CSSProperties | undefined =
+    turn && (turn.rotate || turn.flip)
+      ? {
+          position: 'absolute',
+          left: '50%',
+          top: '50%',
+          width: quarterTurn ? `${(show.height / show.width) * 100}%` : '100%',
+          height: quarterTurn ? `${(show.width / show.height) * 100}%` : '100%',
+          transform: `translate(-50%, -50%)${turn.flip ? ' scaleX(-1)' : ''} rotate(${turn.rotate}deg)`,
+        }
+      : busy && !stepping
+        ? { visibility: 'hidden' }
+        : undefined
+  const veilStyle: CSSProperties | undefined =
+    stepping && show?.mask
+      ? {
+          maskImage: `url(${assetUrl(show.mask)})`,
+          maskMode: 'luminance',
+          maskSize: '100% 100%',
+          maskRepeat: 'no-repeat',
+          WebkitMaskImage: `url(${assetUrl(show.mask)})`,
+          WebkitMaskSize: '100% 100%',
+          WebkitMaskRepeat: 'no-repeat',
+        }
+      : undefined
   const preview = run?.state === 'running' ? run.preview : undefined
   const [hovered, setHovered] = useState(false)
   const imgRef = useRef<HTMLImageElement>(null)
@@ -294,11 +319,11 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
             stillSrc && (
               <img
                 ref={imgRef}
-                className={stepping ? 'step-input' : undefined}
+                className={turn && (turn.rotate || turn.flip) ? 'turned' : undefined}
                 src={stillSrc}
                 alt={p.name}
                 draggable={false}
-                style={stepping ? { opacity: STEP_DIM } : busy ? { visibility: 'hidden' } : undefined}
+                style={stillStyle}
               />
             )
           )}
@@ -311,7 +336,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
               style={{ position: 'absolute', inset: 0 }}
             />
           )}
-          {veiled && <canvas ref={veilRef} className="veil" aria-hidden="true" />}
+          {veiled && <canvas ref={veilRef} className="veil" style={veilStyle} aria-hidden="true" />}
         </div>
       </div>
       {ring}

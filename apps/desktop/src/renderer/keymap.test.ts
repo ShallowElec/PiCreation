@@ -67,6 +67,7 @@ describe('matchKey', () => {
     ['Mod+Y', press('y', MOD), on('canvas'), 'redo'],
     ['Mod+Z in the depth view', press('z', MOD), on('depth'), 'undo'],
     ['Shift+1, which types !', press('!', { code: 'Digit1', shiftKey: true }), on('canvas'), 'fitAll'],
+    ['Shift+1 fits the picture on its page', pressing('Shift+1'), on('canvas', 'selection', 'edit'), 'fitAll'],
     ['Delete', press('Delete'), on('canvas', 'selection'), 'remove'],
     ['Backspace', press('Backspace'), on('canvas', 'selection'), 'remove'],
     ['L', press('l'), on('canvas', 'selection'), 'like'],
@@ -131,8 +132,6 @@ describe('matchKey', () => {
     ['Mod+D', press('d', MOD)],
     ['Shift+T', press('T', { shiftKey: true })],
     ['Mod+A', press('a', MOD)],
-    // It would show the whole canvas, the edited picture a speck in it with nothing to bring it back.
-    ['Shift+1', pressing('Shift+1')],
   ])('runs no canvas command on the picture being edited: %s', (_, event) => {
     expect(matchKey(event, on('canvas', 'selection', 'edit'), APP_KEYS)).toBeUndefined()
   })

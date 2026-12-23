@@ -1,0 +1,304 @@
+import type { RunState } from '@picreation/kernel/shared/api'
+import { readImage, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import { resultsOf, stepsOf, type Step } from '@picreation/kernel/shared/steps'
+import { useEffect, useMemo, useRef } from 'react'
+import * as act from '../../actions'
+import { holds, personOf, useStore, type Store } from '../../store'
+import {
+  frames,
+  staleBefore,
+  taskBlocker,
+  toolIn,
+  useStepChecks,
+  type EditLook,
+  type Frame,
+  type FrameLink,
+  type StepChecks,
+  type StepKinds,
+} from '../EditLayer'
+import {
+  atOnce,
+  draftOf,
+  handOf,
+  hasStep,
+  kept,
+  kindName,
+  maskIn,
+  pageOf,
+  standing,
+  toolsOf,
+  withMask,
+  withTool,
+  type Page,
+  type Place,
+  type StepDef,
+} from '../editPage'
+import { chooseMaskMode, type MaskMode } from '../MaskTool'
+import { isBusy } from '../stepState'
+import { StepWriter, type Sending } from '../stepWriter'
+import type { Editing, EditingState } from './useEditMode'
+
+type Settings = Step['settings']
+
+/** The page of the picture being edited, as it is now; editPage.ts has its rules. */
+export interface EditPage extends Place {
+  node: string
+  /** The picture as the document has it. */
+  doc: ImageParams
+  /** The picture as the page shows it, with the tool in hand as the step it would become. */
+  p: ImageParams
+  at: Page
+  look: EditLook
+  /** The step the panel is about, the tool in hand's or the one looked at; none for the picture as made. */
+  link: FrameLink | undefined
+  /** What contributes it; none when no plugin found does. */
+  c: StepDef | undefined
+  /** The document has it as a step: it is looked at, or its tool made or changes it. */
+  own: boolean
+  /** A change to it runs by itself, for free. */
+  instant: boolean
+  /** There is a state before the one the picture shows, to hold up against it. */
+  comparable: boolean
+  checks: StepChecks
+  run: RunState | undefined
+  writer: StepWriter
+  do: EditActs
+}
+
+/** What can be done on the page. */
+interface EditActs {
+  /** Takes the tool of `kind` in hand, for the next step on the state looked at. */
+  take(kind: string): void
+  /** Takes the tool of the step looked at in hand to change that step, or puts it away again. */
+  fix(): void
+  /** Looks at a state: the one step `step` made, or the picture as made (null). */
+  look(step: string | null): void
+  /** Opens the ways to mark a part, or folds them and keeps the mark. */
+  mark(open: boolean): void
+  /** Marks with `mode`, taking the tool that marked last in hand when the one in hand does not. */
+  markWith(mode: MaskMode): void
+  /** Holds up the state before the one shown, or lets it go. */
+  hold(held: boolean): void
+  /** Shows result `asset` of the state looked at in the picture meanwhile; null shows the one in use again. */
+  peek(asset: string | null): void
+  /** The bright button: runs the step the panel is about, and what is out of date before it. */
+  run(): Promise<void>
+  /** Puts the tool in hand away and looks at what it made; false with none in hand. */
+  putAway(): boolean
+}
+
+/** What the page of `editing` holds or looks at, everything done there, and what it shows; null while none is open. */
+export function useEditPage(store: Store, { editing, editingRef, setEditing }: EditingState, kinds: StepKinds): EditPage | null {
+  const id = editing?.node ?? ''
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const doc = useMemo(() => readImage(node), [node])
+  const run = useStore(store, (s) => s.runs.get(id))
+  const who = useStore(store, personOf)
+  const place = useMemo(() => (editing && doc ? standing(doc, editing) : null), [editing, doc])
+  const p = useMemo(() => (doc && place ? withTool(doc, place, kinds, who) : null), [doc, place, kinds, who])
+  const step = place?.hand?.id ?? place?.step ?? null
+  const own = !!doc && !!place && (place.hand === null || hasStep(doc, place.hand.id))
+  const tool = useMemo(() => {
+    const made = own ? undefined : p?.steps.find((s) => s.id === step)
+    return made && place ? { after: place.step, step: made } : undefined
+  }, [own, p, step, place])
+  const asSteps = useStepChecks(store, id, doc, kinds)
+  const asTool = useStepChecks(store, id, tool ? p : null, kinds, tool)
+  const checks = own ? asSteps : asTool
+
+  const links = useMemo(() => (p ? frames(p).links : []), [p])
+  const link = links.find((l) => l.step.id === step)
+  const c = link && kinds.get(link.step.kind)
+  const check = step === null ? undefined : checks.checks.get(step)
+  const instant = !!link && !!c && atOnce(c) && !staleBefore(links, link).length && !check?.blocker && !check?.costs.length
+
+  const latest = useRef<{ page: EditPage | null; who: string; kinds: StepKinds }>({ page: null, who, kinds })
+  /** The kind that marked a part last, which the keys of the ways to mark take in hand. */
+  const marked = useRef<string | null>(null)
+
+  /** Everything sent from here, in one row whichever step it is for, so what is set of the next tool comes last. */
+  const sending = useRef<Sending>({ last: Promise.resolve() })
+  const kind = link?.step.kind
+  const [after, start] = [place?.step ?? null, place?.hand?.start]
+  const writer = useMemo(
+    () =>
+      new StepWriter(sending.current, async (settings, visit) => {
+        const p = readImage(store.state.doc.nodes[id])
+        const { page, kinds, who } = latest.current
+        const c = kind === undefined ? undefined : kinds.get(kind)
+        if (!p || !c || step === null) return false
+        const { version } = c.data
+        const here = page?.link?.step.id === step ? page : null
+        const runs = !!here?.instant && holds(store.state, 'run')
+        const now = stepsOf(p).find((s) => s.id === step)
+        const { documentId } = store.state
+        const draft = draftOf(p, who)?.step
+        // A step saved by an older version of its plugin is written whole, as the plugin brought it up to date.
+        const whole =
+          now && now.version !== version
+            ? { ...((here?.checks.checks.get(step)?.settings as Settings | undefined) ?? now.settings), ...settings }
+            : settings
+        const outcome = now
+          ? await act.setStep(id, step, version, whole, visit)
+          : await act.putStep(
+              id,
+              {
+                by: who,
+                after,
+                step: {
+                  id: step,
+                  on: runs,
+                  kind: kindName(c),
+                  version,
+                  settings: { ...(draft && draft.id === step ? draft.settings : (start ?? c.data.defaults)), ...settings },
+                },
+                set: Object.keys(settings)[0]!,
+              },
+              visit,
+            )
+        if (!outcome.ok || !(await store.received(documentId, outcome.rev))) return false
+        if (runs) await act.runSteps(id, step, { free: true })
+        return true
+      }),
+    [store, id, step, kind, after, start],
+  )
+  // What was typed for a tool or a step just left goes with it.
+  useEffect(() => () => writer.leave(), [writer])
+
+  const acts = useMemo((): EditActs => {
+    /** Handlers may act again before React renders, so the ref goes along. */
+    const put = (next: Editing) => {
+      editingRef.current = next
+      setEditing(next)
+    }
+    const change = (part: Partial<Editing>) => {
+      const e = editingRef.current
+      if (e) put({ ...e, ...part })
+    }
+    /** `e` with its tool put away, what that was set to noted for when it is taken in hand again on this visit. */
+    const without = (e: Editing, { hand, step, link, c, own, writer }: EditPage): Editing => {
+      const next = { ...e, step, hand: null, marking: false, held: false, peek: null }
+      if (!hand || !link || !c) return next
+      const settings = { ...link.step.settings, ...writer.patch() }
+      const had = own ? kept(c, settings) : withMask(c, settings, null)
+      return { ...next, step: own ? hand.id : step, had: hand.fix ? e.had : new Map(e.had).set(hand.kind, had) }
+    }
+    const take = (kind: string) => {
+      const { page, kinds, who } = latest.current
+      const [e, c] = [editingRef.current, kinds.get(kind)]
+      if (!e || !page || !c) return
+      const { doc, hand, own, link, writer } = page
+      if (hand?.kind === kind && !hand.fix && (!own || atOnce(c))) return
+      const tried =
+        hand && !own && link ? { kind: hand.kind, settings: { ...link.step.settings, ...writer.patch() }, after: page.step } : undefined
+      const free = without(e, page)
+      const taken = handOf(doc, kinds, who, c, free.step, free.had, tried)
+      put({ ...free, focused: false, hand: taken, marking: maskIn(c, taken.start) !== null })
+    }
+    return {
+      take,
+      fix() {
+        const { page } = latest.current
+        const step = page?.link?.step
+        const e = editingRef.current
+        if (!e || !page || !step) return
+        if (page.hand) put(without(e, page))
+        else
+          put({ ...e, focused: false, hand: { kind: step.kind, id: step.id, start: step.settings, fix: true }, marking: true, peek: null })
+      },
+      look(step) {
+        const { page } = latest.current
+        const e = editingRef.current
+        if (e && page) put({ ...without(e, page), step })
+      },
+      mark: (marking) => change({ marking }),
+      markWith(mode) {
+        const { page, kinds } = latest.current
+        if (!page) return
+        if (!page.hand || toolIn(page.c)?.type !== 'mask') {
+          const marks = toolsOf(page.doc, kinds).filter((c) => toolIn(c)?.type === 'mask')
+          const c = marks.find((c) => kindName(c) === marked.current) ?? marks[0]
+          if (!c) return
+          take(kindName(c))
+        }
+        chooseMaskMode(mode, mode === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
+        change({ marking: true })
+      },
+      hold: (held) => editingRef.current?.held !== held && change({ held }),
+      peek: (peek) => editingRef.current?.peek !== peek && change({ peek }),
+      async run() {
+        const { page, who, kinds } = latest.current
+        const step = page?.link?.step.id
+        if (!page || step === undefined || !holds(store.state, 'run') || !(await page.writer.flush())) return
+        const read = () => readImage(store.state.doc.nodes[page.node])
+        const p = read()
+        const made = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)
+        if (made) {
+          const { documentId } = store.state
+          const outcome = await act.putStep(page.node, { by: who, after: page.step, step: made })
+          if (!outcome.ok || !(await store.received(documentId, outcome.rev))) return
+        }
+        const now = read()
+        const link = now && stepChain(now).find((l) => l.step.id === step)
+        if (!link) return
+        const hand = editingRef.current?.hand
+        if (hand?.id === step) change({ hand: { ...hand, ran: true } })
+        await act.runSteps(page.node, step, link.fresh ? { again: true } : undefined)
+      },
+      putAway() {
+        const { page } = latest.current
+        const e = editingRef.current
+        if (!e || !page?.hand) return false
+        put(without(e, page))
+        return true
+      },
+    }
+  }, [store, editingRef, setEditing])
+
+  // Told by the store, not by what React draws: a quick run may begin and end between two of its renders.
+  useEffect(() => {
+    if (!id) return
+    let was = isBusy(store.state.runs.get(id))
+    return store.subscribe(() => {
+      const busy = isBusy(store.state.runs.get(id))
+      const { page } = latest.current
+      if (was && !busy && page?.hand?.ran && page.c && !atOnce(page.c)) acts.putAway()
+      was = busy
+    })
+  }, [store, id, acts])
+
+  if (!editing || !doc || !place || !p) {
+    latest.current = { page: null, who, kinds }
+    return null
+  }
+  const { hand } = place
+  const shown = hand && !own ? links.find((l) => l.step.id === place.step) : link
+  const results: readonly Frame[] = step === null ? doc.results : resultsOf(link?.output)
+  const peek = editing.peek === null ? undefined : results.find((r) => r.asset === editing.peek)
+  const page: EditPage = {
+    ...place,
+    node: id,
+    doc,
+    p,
+    at: pageOf(doc, place, kinds, isBusy(run)),
+    // Held up to compare, a tool that has made nothing yet leaves the state it works on to be held against the one before.
+    look: {
+      step: editing.held && !own ? place.step : step,
+      held: editing.held,
+      inHand: hand !== null && (own || !editing.held),
+      ...(peek ? { peek } : {}),
+    },
+    link,
+    c,
+    own,
+    instant,
+    comparable: !!shown?.in && (!!shown.used || !own),
+    checks,
+    run,
+    writer,
+    do: acts,
+  }
+  latest.current = { page, who, kinds }
+  if (hand && toolIn(c)?.type === 'mask') marked.current = hand.kind
+  return page
+}

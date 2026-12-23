@@ -52,7 +52,6 @@ import { modelTitle, tierName, vaeName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { Switch } from '../ui/inputs'
 import { CountBadge, Stat } from '../ui/labels'
 import {
   BusyRun,
@@ -85,7 +84,7 @@ import {
   settingsPatch,
   snippetDifference,
 } from './differences'
-import { StepInspector, StepList } from './EditLayer'
+import { StateRow } from './StateRow'
 import { useFailure, useRunStep } from './hooks/useCheck'
 import type { FocusCard } from './focus'
 import { pluginFields, PluginFieldRows, type PluginFields } from './PluginRecipeFields'
@@ -147,8 +146,8 @@ interface Props {
   deselect?(): void
   /** The picture is open in its focus view, whose picture holds its run button (FocusScene.tsx). */
   focused?: boolean
-  /** Opens the picture in the editor at its step `step`; from a focus view, flattening it. */
-  editStep?(step: string): void
+  /** Opens the picture in the editor at its state `step`; from a focus view, flattening it. */
+  editStep?(step: string | null): void
 }
 
 export function Inspector(props: Props) {
@@ -422,11 +421,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           locked={!mayEdit}
         />
       )}
-      {(p.results.length > 0 || stepsOf(p).length > 0) && (
-        <Section store={store} name="编辑步骤" locked={!mayEdit}>
-          <StepList store={store} id={id} open={editStep} />
-        </Section>
-      )}
+      {(p.results.length > 0 || stepsOf(p).length > 0) && <StateRow store={store} id={id} open={mayEdit ? editStep : undefined} />}
       {sections.map((entry) => (
         <Section key={contributionId(entry)} store={store} name={entry.data.title}>
           <SectionBody store={store} id={id} entry={entry} />
@@ -1169,8 +1164,8 @@ function UseSettings({ store, id, made, used }: { store: Store; id: string; made
 }
 
 /**
- * Edit step `step` of picture `id`: its settings, the way to turn it on or off, and, in a focus view, to edit it, which
- * flattens the view into the editor.
+ * An edit state picked in the focus view. Its row offers the same state cards as the picture's inspector, and opens the
+ * page on the state the person picks.
  */
 function StepSection({ store, id, step, deselect, editStep }: Props & { id: string; step: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
@@ -1179,30 +1174,9 @@ function StepSection({ store, id, step, deselect, editStep }: Props & { id: stri
   const p = useMemo(() => readImage(node), [node])
   const link = p && stepChain(p).find((l) => l.step.id === step)
   if (!p || !link) return null
-  const on = link.step.on
   return (
     <Panel store={store} icon={<Pencil />} name={kinds.get(link.step.kind)?.data.name ?? link.step.kind} deselect={deselect}>
-      <Section store={store} name="编辑步骤" locked={!mayEdit}>
-        <Field label="启用">
-          <Switch
-            checked={on}
-            label="启用这一步"
-            onChange={(checked) =>
-              void act.setSteps(
-                store,
-                id,
-                p.steps.map((s) => (s.id === step ? { ...s, on: checked } : s)),
-              )
-            }
-          />
-        </Field>
-        {editStep && (
-          <button className="chip" onClick={() => editStep(step)}>
-            编辑这一步
-          </button>
-        )}
-        <StepInspector store={store} id={id} step={step} />
-      </Section>
+      <StateRow store={store} id={id} chosen={step} open={mayEdit ? editStep : undefined} />
     </Panel>
   )
 }

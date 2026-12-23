@@ -1,0 +1,424 @@
+/**
+ * The states of a picture in a row: 原图, the picture as made, then each edit step with what it made of the one before. On
+ * the picture's page a press looks at a state; in the panel of a picture selected on the canvas it opens the page there.
+ * A card's ⋯ turns its step off, moves or removes it, and a drag moves it too, each one undo step. 全部更新 stands at the
+ * end only while something is out of date.
+ */
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import {
+  currentResult,
+  freshness,
+  isStale,
+  readImage,
+  remakesSame,
+  stillOf,
+  type ImageParams,
+  type Result,
+} from '@picreation/kernel/shared/image'
+import { failedStep, staleSteps, stepsOf, type Step } from '@picreation/kernel/shared/steps'
+import * as act from '../actions'
+import { Again, Back, Eye, More, Off, Trash } from '../icons'
+import { motionOff } from '../motion'
+import { useEditSteps } from '../registry'
+import { holds, useStore, type Store } from '../store'
+import { BLOCKED } from '../ui/labels'
+import { useStopped } from './CardControls'
+import { IconMenu, MenuAction } from './controls'
+import { frames, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
+import { aboutSeconds, priceText, useStepsPrice } from './RecipeBar'
+import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge } from './stepState'
+
+/** How far, in px, a card has to be dragged before it moves; less is a press that chooses it. */
+const DRAG_SLOP = 4
+
+/** Step `id` of `steps` one place earlier (-1) or later (1); null when it is already first or last, or not there. */
+export function moveStep(steps: readonly Step[], id: string, by: -1 | 1): Step[] | null {
+  const i = steps.findIndex((s) => s.id === id)
+  const j = i + by
+  if (i < 0 || j < 0 || j >= steps.length) return null
+  const next = [...steps]
+  ;[next[i], next[j]] = [next[j]!, next[i]!]
+  return next
+}
+
+/**
+ * The order of the row's cards, as indices into it, with card `from` dragged to `x`: it goes after every other card
+ * whose middle (`middles`, in the same units as `x`) lies left of it.
+ */
+export function dropOrder(middles: readonly number[], from: number, x: number): number[] {
+  const others = middles.flatMap((_, i) => (i === from ? [] : [i]))
+  const at = others.filter((i) => middles[i]! < x).length
+  return [...others.slice(0, at), from, ...others.slice(at)]
+}
+
+/** The order of a picture's steps, as one string. */
+const orderOf = (steps: readonly Step[]): string => JSON.stringify(steps.map((s) => s.id))
+
+/**
+ * A card being dragged along the row. `ids` is the order of the steps when it started, so the drag ends once the order
+ * it dropped is in the document; `middles` are the cards' middles on screen then, which the others slide between.
+ */
+export interface Drag {
+  ids: string
+  from: number
+  dx: number
+  order: number[]
+  middles: number[]
+  /** Let go: the cards glide into their places, the new order on its way or the old one kept. */
+  dropped: boolean
+}
+
+/**
+ * Where card `i` stands, in px from its place, during `drag`: the dragged one under the pointer, the others in their
+ * new places.
+ */
+export function cardShift(drag: Drag | null, i: number): number | undefined {
+  if (!drag) return undefined
+  const to = drag.middles[drag.order.indexOf(i)] ?? 0
+  const from = drag.middles[i] ?? 0
+  return i === drag.from && !drag.dropped ? drag.dx : to - from
+}
+
+/**
+ * Drag `last` as it settles once let go (`drop`) or cancelled: the order to send, null when nothing changed, and the
+ * cards gliding to their places, the new ones or, with nothing to send, their own.
+ */
+export function letGo(last: Drag, drop: boolean): { drag: Drag; order: number[] | null } {
+  const moved = drop && last.order.some((i, k) => i !== k)
+  return moved
+    ? { drag: { ...last, dropped: true }, order: last.order }
+    : { drag: { ...last, order: last.order.map((_, k) => k), dropped: true }, order: null }
+}
+
+/** Dragging the cards of the steps `steps` of picture `id` in the row `row`: what is dragged, and the press that starts it. */
+function useStepDrag(store: Store, id: string, steps: readonly Step[], row: React.RefObject<HTMLElement | null>) {
+  const [dragState, setDrag] = useState<Drag | null>(null)
+  // A drop's new order replaces the one the drag started from; from then on the cards stand in their places themselves.
+  const drag = dragState && dragState.ids === orderOf(steps) ? dragState : null
+  /** The steps as last rendered: a drop reorders them as they are then, with any change made while it was dragged. */
+  const latest = useRef(steps)
+  latest.current = steps
+  /** The press on a card moved it, so the click that ends the press does not choose it. */
+  const dragged = useRef(false)
+  const start = (from: number) => (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return
+    const el = e.currentTarget
+    const cards = [...(row.current?.querySelectorAll<HTMLElement>('.state-card[data-step]') ?? [])]
+    const middles = cards.map((c) => {
+      const box = c.getBoundingClientRect()
+      return box.left + box.width / 2
+    })
+    const ids = orderOf(steps)
+    const x0 = e.clientX
+    let now: Drag | null = null
+    dragged.current = false
+    el.setPointerCapture(e.pointerId)
+    const move = (m: PointerEvent) => {
+      const dx = m.clientX - x0
+      if (!now && Math.abs(dx) < DRAG_SLOP) return
+      now = { ids, from, dx, order: dropOrder(middles, from, (middles[from] ?? 0) + dx), middles, dropped: false }
+      dragged.current = true
+      setDrag(now)
+    }
+    const end = (drop: boolean) => () => {
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', cancel)
+      const last = now
+      const steps = latest.current
+      if (!last) return
+      // Reordered by someone else meanwhile: the cards already stand in that order, which the one dropped would undo.
+      if (orderOf(steps) !== ids) {
+        setDrag(null)
+        return
+      }
+      const { drag: settling, order } = letGo(last, drop)
+      setDrag(settling)
+      const settled = () => setDrag((d) => (d === settling ? null : d))
+      if (order) {
+        // One command for the whole move, so one undo puts the cards back. If it fails, the cards go back to their places.
+        void act
+          .setSteps(
+            store,
+            id,
+            order.map((i) => steps[i]!),
+          )
+          .finally(settled)
+        return
+      }
+      // Nothing to send: the drag ends once the dragged card is back in its place. The others were there or glide back
+      // with it, in the same time; with motion off, or a card that never left, nothing glides.
+      const card = el.closest<HTMLElement>('.state-card')
+      if (!card || last.dx === 0 || motionOff()) {
+        settled()
+        return
+      }
+      const arrived = (t: TransitionEvent) => {
+        if (t.target !== card || t.propertyName !== 'transform') return
+        card.removeEventListener('transitionend', arrived)
+        card.removeEventListener('transitioncancel', arrived)
+        settled()
+      }
+      card.addEventListener('transitionend', arrived)
+      card.addEventListener('transitioncancel', arrived)
+    }
+    const up = end(true)
+    const cancel = end(false)
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', cancel)
+  }
+  /** Whether the click now ending a press ends a drag instead; asked once. */
+  const moved = () => {
+    const was = dragged.current
+    dragged.current = false
+    return was
+  }
+  return { drag, start, moved }
+}
+
+export function StateRow({
+  store,
+  id,
+  chosen,
+  open,
+}: {
+  store: Store
+  id: string
+  /** The state the page shows: a step, or null for the picture as made; none on the canvas. */
+  chosen?: string | null
+  open: ((step: string | null) => void) | undefined
+}) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const p = readImage(node)
+  return p ? <States store={store} id={id} p={p} chosen={chosen} open={open} /> : null
+}
+
+function States({
+  store,
+  id,
+  p,
+  chosen,
+  open,
+}: {
+  store: Store
+  id: string
+  p: ImageParams
+  chosen: string | null | undefined
+  open: ((step: string | null) => void) | undefined
+}) {
+  const run = useStore(store, (s) => s.runs.get(id))
+  const same = useStore(store, (s) => remakesSame(s.doc, id))
+  const behind = useStore(store, (s) => isStale(freshness(s.doc, id)))
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const kinds = useEditSteps(store)
+  const { checks } = useStepChecks(store, id, p, kinds)
+  const steps = stepsOf(p)
+  const { links } = frames(p)
+  const [running, queued, failed] = [runningStep(run), queuedSteps(links, run, same), failedStep(links, run)]
+  const row = useRef<HTMLDivElement>(null)
+  const { drag, start, moved } = useStepDrag(store, id, steps, row)
+  const change = (next: Step[] | null) => next && void act.setSteps(store, id, next)
+  const base = currentResult(p)
+  const making = run?.state === 'running' && run.kind === 'generate' && !run.step
+  return (
+    <div className="states">
+      <div ref={row} className={`states-cards${drag ? ' dragging' : ''}`} role="list" aria-label="编辑步骤">
+        <StateCard
+          name="原图"
+          still={base && stillOf(base)}
+          chosen={chosen === null}
+          badge={making ? { text: `${Math.round(run.progress * 100)}%` } : null}
+          onOpen={open && (() => open(null))}
+        />
+        {links.map((l, i) => {
+          const { step } = l
+          const kind = kinds.get(step.kind)
+          const badge = stepBadge(
+            l,
+            checks.get(step.id),
+            running === step.id ? run : undefined,
+            failed?.step === step.id ? failed.message : undefined,
+            queued.has(step.id),
+            behind,
+          )
+          return (
+            <StateCard
+              key={step.id}
+              step={step}
+              name={kind?.data.name ?? BLOCKED.uninstalled}
+              still={stillFor(l)}
+              waits={!l.used}
+              chosen={chosen === step.id}
+              badge={badge}
+              shift={cardShift(drag, i)}
+              lifted={drag?.from === i && !drag.dropped}
+              onOpen={open && (() => moved() || open(step.id))}
+              {...(mayEdit && {
+                onDragStart: start(i),
+                menu: (close: () => void) => {
+                  const pick = (next: Step[] | null) => () => {
+                    close()
+                    change(next)
+                  }
+                  const [earlier, later] = [moveStep(steps, step.id, -1), moveStep(steps, step.id, 1)]
+                  return (
+                    <>
+                      <MenuAction
+                        icon={step.on ? <Off /> : <Eye />}
+                        label={step.on ? '停用' : '启用'}
+                        onPick={pick(steps.map((s) => (s.id === step.id ? { ...s, on: !s.on } : s)))}
+                      />
+                      {earlier && <MenuAction icon={<Back />} label="前移" onPick={pick(earlier)} />}
+                      {later && <MenuAction icon={<Later />} label="后移" onPick={pick(later)} />}
+                      <MenuAction icon={<Trash />} label="移除" onPick={pick(steps.filter((s) => s.id !== step.id))} />
+                    </>
+                  )
+                },
+              })}
+            />
+          )
+        })}
+      </div>
+      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} />
+    </div>
+  )
+}
+
+/** 后移 is 前移's chevron turned over. */
+const Later = () => (
+  <span className="state-later">
+    <Back />
+  </span>
+)
+
+/** What a step's card shows: the result in use, else the last it made of another picture, else the picture it waits to change. */
+function stillFor({ used, output, in: input }: FrameLink): string | undefined {
+  const made = used ?? output ?? input
+  return made && stillOf(made as Result)
+}
+
+function StateCard({
+  step,
+  name,
+  still,
+  waits,
+  chosen,
+  badge,
+  shift,
+  lifted,
+  onOpen,
+  onDragStart,
+  menu,
+}: {
+  /** The step it stands for; none for the picture as made. */
+  step?: Step
+  name: string
+  still: string | undefined
+  /** It has made nothing of the picture it reads yet. */
+  waits?: boolean
+  chosen: boolean
+  badge: { text: string; tone?: string; tip?: string } | null
+  /** How far, in px, the card stands from its place while a card is dragged. */
+  shift?: number | undefined
+  /** It is the card being dragged. */
+  lifted?: boolean
+  onOpen: (() => void) | undefined
+  onDragStart?: (e: React.PointerEvent<HTMLElement>) => void
+  menu?: (close: () => void) => React.ReactNode
+}) {
+  const off = step?.on === false
+  const card = useRef<HTMLDivElement>(null)
+  // In braces, as Chromium's scrollIntoView returns a promise, which React would take for the effect's cleanup.
+  useEffect(() => {
+    if (chosen) card.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [chosen])
+  return (
+    <div
+      ref={card}
+      className={`state-card${chosen ? ' on' : ''}${off ? ' off' : ''}${waits ? ' waits' : ''}${lifted ? ' lifted' : ''}`}
+      data-step={step?.id}
+      role="listitem"
+      style={shift === undefined ? undefined : ({ transform: `translateX(${shift}px)` } as CSSProperties)}
+    >
+      <button
+        className="state-open"
+        disabled={!onOpen}
+        aria-label={[badge?.text, name].filter(Boolean).join(' ')}
+        aria-current={chosen || undefined}
+        data-tip={badge?.tip}
+        aria-description={badge?.tip}
+        onClick={onOpen}
+        onPointerDown={onDragStart}
+      >
+        <span className="state-face">
+          {still && <img src={thumbUrl(still)} alt="" draggable={false} />}
+          {off ? (
+            <span className="state-off" role="img" aria-label="已停用">
+              <Off />
+            </span>
+          ) : (
+            badge && <span className={`state-tag${badge.tone === 'danger' ? ' bad' : ''}`}>{badge.text}</span>
+          )}
+        </span>
+        <span className="state-name">{name}</span>
+      </button>
+      {menu && (
+        <IconMenu label="更多" icon={<More />}>
+          {menu}
+        </IconMenu>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 全部更新: runs every step out of date, up to the first that cannot run, with what that takes and costs; nothing while the
+ * picture runs, or for a moment after its run was stopped, so a second press of the stop starts nothing.
+ */
+function UpdateAll({
+  store,
+  id,
+  links,
+  checks,
+  run,
+}: {
+  store: Store
+  id: string
+  links: FrameLink[]
+  checks: StepChecks['checks']
+  run: RunState | undefined
+}) {
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const stopped = useStopped(store, id)
+  const kinds = useEditSteps(store)
+  const stale = staleSteps(links)
+  const stop = stale.findIndex((l) => checks.get(l.step.id)?.blocker)
+  const price = useStepsPrice(
+    store,
+    (stop > 0 ? stale.slice(0, stop) : stale).flatMap((l) => checks.get(l.step.id) ?? []),
+  )
+  if (!mayRun || !stale.length || isBusy(run) || stopped !== null) return null
+  const blocked = stop < 0 ? undefined : blockerWords(checks.get(stale[stop]!.step.id))?.tip
+  // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
+  const tip = blocked && `「${kinds.get(stale[stop]!.step.kind)?.data.name ?? BLOCKED.uninstalled}」${blocked}`
+  return (
+    <button
+      className="states-update"
+      aria-disabled={stop === 0 || undefined}
+      data-tip={tip}
+      aria-description={tip}
+      onClick={() => {
+        if (stop === 0) return
+        // A change just made on the page, such as the words the press took the focus from, is in first.
+        void Promise.resolve(store.settled()).then(() => act.runSteps(id))
+      }}
+    >
+      <Again />
+      全部更新
+      {stop !== 0 && price?.seconds !== undefined && <small>{aboutSeconds(price.seconds)}</small>}
+      {stop !== 0 && price && <small>{priceText(price)}</small>}
+    </button>
+  )
+}

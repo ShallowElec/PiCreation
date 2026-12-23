@@ -39,9 +39,11 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
 /**
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
  * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
- * turns true once mounted. `onDraft` hears each change as it is written, before any is sent.
+ * turns true once mounted. `onDraft` hears each change as it is written, before any is sent, and whether an input
+ * method is still composing it; once that is done it hears the words again.
  */
 export function Text({
+  label,
   value,
   placeholder,
   autoFocus,
@@ -52,13 +54,14 @@ export function Text({
   onSubmit,
   onEscape,
 }: {
+  label?: string
   value: string
   placeholder?: string
   autoFocus?: boolean
   focus?: boolean
   className?: string
   onCommit: (v: string) => void
-  onDraft?: (v: string) => void
+  onDraft?: (v: string, composing: boolean) => void
   onSubmit?: (v: string) => void
   onEscape?: () => void
 }) {
@@ -77,6 +80,7 @@ export function Text({
   }, [draft])
   return (
     <textarea
+      aria-label={label}
       ref={ref}
       className={className}
       rows={1}
@@ -87,8 +91,9 @@ export function Text({
       spellCheck={false}
       onChange={(e) => {
         setDraft(e.target.value)
-        onDraft?.(e.target.value)
+        onDraft?.(e.target.value, (e.nativeEvent as InputEvent).isComposing)
       }}
+      onCompositionEnd={(e) => onDraft?.(e.currentTarget.value, false)}
       onBlur={() => draft !== value && onCommit(draft)}
       onKeyDown={(e) => {
         if (onSubmit && isEnter(e) && !e.shiftKey) {

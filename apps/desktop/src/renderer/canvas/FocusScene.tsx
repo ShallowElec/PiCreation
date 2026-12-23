@@ -37,7 +37,8 @@ import { ASK_TO_EDIT, BLOCKED, CountBadge } from '../ui/labels'
 import { PERSPECTIVE, type Rect } from './camera'
 import { BusyRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
-import { useStepChecks, type StepKinds } from './EditLayer'
+import { editFrame, useStepChecks, type StepKinds } from './EditLayer'
+import type { EditPage } from './hooks/useEditPage'
 import { Clip, useDecodedSrc } from './ImageNode'
 import { RunOverlay } from './NodeCard'
 import { othersOf } from './RecipeBar'
@@ -67,7 +68,10 @@ import { useView, type View } from './view'
 export interface FocusView {
   id: string
   rect: Rect
+  /** All focus groups, retained for the existing focus keys and legacy view. */
   groups: FocusGroup[]
+  /** The cards the scene itself draws. The edit page owns its state row. */
+  sceneGroups: FocusGroup[]
   layout: FocusLayout
   frame: FocusFrame
   choice: FocusChoice | null
@@ -93,6 +97,7 @@ export function useFocusView({
   inspector,
   open,
   editing,
+  page,
 }: {
   store: Store
   view: View
@@ -102,6 +107,8 @@ export function useFocusView({
   inspector: boolean
   open: boolean
   editing: { step: string | null } | null
+  /** The single-picture page, when its flat or depth scene is being drawn. */
+  page?: EditPage | null
 }): FocusView | null {
   const { entries } = useStore(store, (s) => s.contributions)
   const context = useWhenContext(store)
@@ -138,10 +145,13 @@ export function useFocusView({
     if (chosen.id !== id || chosen.key !== key) setChosen({ id, key })
   }
   const groups = useMemo(() => (id ? focusGroups(doc, id, cards) : []), [doc, id, cards])
+  // The editor's bottom row already names every state. Keep its spatial scene to the relationships a depth view adds:
+  // inputs at the left and older results behind the picture.
+  const sceneGroups = useMemo(() => (page ? groups.slice(0, HISTORY + 1) : groups), [groups, page])
   // `rect` is a new object on every render of the canvas; its values are what count.
   const placed = rect !== null
   const [x, y, w, h] = rect ? [rect.x, rect.y, rect.w, rect.h] : [0, 0, 0, 0]
-  const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
+  const choice = useMemo(() => (chosen.id === id ? findCard(sceneGroups, chosen.key) : null), [chosen, id, sceneGroups])
   // 原图 or a step shows in the picture's place, so it is let go of as soon as the view starts to close: the picture that
   // flies home is then the one the canvas shows there.
   const closing = useView(view, (v) => choice?.group === STEPS_GROUP && !!v.open?.closing)
@@ -151,12 +161,12 @@ export function useFocusView({
   const olderChosen = choice?.group === HISTORY
   // Laid out for the window, as the run row under the picture keeps its size on screen whatever the view's zoom.
   const layout = useMemo(
-    () => focusFit({ x, y, w, h }, groups, deep, olderChosen, viewport, inspector),
-    [x, y, w, h, groups, deep, olderChosen, viewport, inspector],
+    () => focusFit({ x, y, w, h }, sceneGroups, deep, olderChosen, viewport, inspector, page),
+    [x, y, w, h, sceneGroups, deep, olderChosen, viewport, inspector, page],
   )
   const frame = useMemo<FocusFrame | null>(
-    () => (id ? { node: id, to: (vp) => focusCamera(layout, { x: x + w / 2, y: y + h / 2 }, vp, inspector) } : null),
-    [id, x, y, w, h, layout, inspector],
+    () => (id ? { node: id, to: (vp) => focusCamera(layout, { x: x + w / 2, y: y + h / 2 }, vp, inspector, page) } : null),
+    [id, x, y, w, h, layout, inspector, page],
   )
   // One object while nothing it holds changes, so the scene, which is memoised, draws again only then.
   return useMemo(
@@ -166,18 +176,19 @@ export function useFocusView({
             id,
             rect: { x, y, w, h },
             groups,
+            sceneGroups,
             layout,
             frame,
             choice,
             choose: (next: FocusChoice | null) => {
-              const card = next && groups[next.group]?.cards[next.card]
+              const card = next && sceneGroups[next.group]?.cards[next.card]
               setChosen({ id, key: card ? cardKey(card) : null })
             },
             zoom: frame.to(viewport).z,
             deep,
           }
         : null,
-    [id, placed, x, y, w, h, groups, layout, frame, choice, viewport, deep],
+    [id, placed, x, y, w, h, groups, sceneGroups, layout, frame, choice, viewport, deep],
   )
 }
 
@@ -322,6 +333,7 @@ export const FocusScene = memo(function FocusScene({
   more,
   actions,
   also,
+  page,
 }: {
   store: Store
   doc: ProjectDocument
@@ -338,8 +350,11 @@ export const FocusScene = memo(function FocusScene({
   actions: CardActions
   /** The other models the picture's 对比 picked, which its run makes it with too. */
   also: ModelPick[] | undefined
+  /** When present, the page owns its panel, run controls and state row. */
+  page?: EditPage | null
 }) {
-  const { id, rect, groups, layout, choice, choose, zoom, deep } = focus
+  const { id, rect, sceneGroups, layout, choice, choose, zoom, deep } = focus
+  const chrome = page === undefined || page === null
   const scene = useRef<HTMLDivElement>(null)
   const run = useStore(store, (s) => s.runs.get(id))
   const backend = useStore(store, (s) => s.backend)
@@ -356,12 +371,15 @@ export const FocusScene = memo(function FocusScene({
   const { checks } = useStepChecks(store, id, p && stepsOf(p).length ? p : null, kinds)
   // 原图 or a step chosen in the row shows large in the picture's place, in its own shape; a step with nothing made yet
   // leaves the picture there.
-  const chosen = choice && groups[choice.group]?.cards[choice.card]
+  const chosen = choice && sceneGroups[choice.group]?.cards[choice.card]
   const asked = chosen?.kind === 'base' || chosen?.kind === 'step' ? chosen : null
   const stepShown = p && asked?.kind === 'step' ? stepChain(p).find((l) => l.step.id === asked.step) : undefined
-  const next = p
-    ? ((asked?.kind === 'step' ? (stepShown?.used ?? stepShown?.output) : asked && currentResult(p)) ?? shownResult(p))
-    : undefined
+  const focused = page ? editFrame(page.p, page.look, kinds, page.checks.checks) : undefined
+  const next = page
+    ? focused
+    : p
+      ? ((asked?.kind === 'step' ? (stepShown?.used ?? stepShown?.output) : asked && currentResult(p)) ?? shownResult(p))
+      : undefined
   // It takes the place of what is `drawn` once its file is decoded, with its shape and its tab: before that, the file
   // drawn would be cropped to the new shape. To `useDecodedSrc` they are all one picture, `id`.
   const [drawn, setDrawn] = useState({ state: asked, shown: next })
@@ -373,7 +391,7 @@ export const FocusScene = memo(function FocusScene({
   const decoded = useDecodedSrc(id, url) === url || !url
   // The picture as it is now is kept decoded `under` a state chosen, so that letting go of the state, as closing does,
   // shows it at once. Only a head start: a file that does not decode shows as it would anyway.
-  const under = asked && p ? addressOf(shownResult(p)) : undefined
+  const under = !page && asked && p ? addressOf(shownResult(p)) : undefined
   const [kept, setKept] = useState<{ url: string; image: HTMLImageElement } | null>(null)
   useEffect(() => {
     if (!under) return
@@ -397,7 +415,7 @@ export const FocusScene = memo(function FocusScene({
   // The current result before its edit steps: 原图, and what the seed on the picture's tab made.
   const result = currentResult(p)
   const { state, shown } = ready ? { state: asked, shown: next } : drawn
-  const box = state ? stateBox(rect, state.aspect) : rect
+  const box = page ? stateBox(rect, next ? next.height / next.width : rect.h / rect.w) : state ? stateBox(rect, state.aspect) : rect
   const stopped = shown !== undefined && paused === shown.asset
   // A clip plays in the view, as on its card, with its scrubber; a picture shows its full file.
   const main =
@@ -535,12 +553,12 @@ export const FocusScene = memo(function FocusScene({
   const step = named?.kind === 'step' ? stepOf(named.step) : null
   const seed = previewing ? (p.recipe?.seed ?? '随机') : result?.made?.seed
   const value = step ? step.badge?.text : seed !== undefined && `种子 ${seed}`
-  const rest = (groups[HISTORY]?.count ?? 0) - (groups[HISTORY]?.cards.length ?? 0)
+  const rest = (sceneGroups[HISTORY]?.count ?? 0) - (sceneGroups[HISTORY]?.cards.length ?? 0)
   const restWords = `还有 ${rest} 张`
   return (
     <div
       ref={scene}
-      className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
+      className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}${chrome ? '' : ' page-scene'}`}
       // Its tabs and names keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their
       // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control), in a row no
       // wider than the room under the picture shows (--run-room).
@@ -556,7 +574,7 @@ export const FocusScene = memo(function FocusScene({
     >
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
         {layout.cards[0]?.map((at, i) => {
-          const card = groups[0]?.cards[i]
+          const card = sceneGroups[0]?.cards[i]
           const to = { x: box.x, y: box.y + (box.h * (i + 1)) / ((layout.cards[0]?.length ?? 0) + 1) }
           const from = { x: at.x + at.w, y: at.y + at.h / 2 }
           const dx = (to.x - from.x) / 2
@@ -584,7 +602,7 @@ export const FocusScene = memo(function FocusScene({
         <div className="card2d-media">
           {main}
           <RunOverlay store={store} id={id} run={run} />
-          {run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} actions={actions} />}
+          {chrome && run?.state === 'failed' && <FocusFailed store={store} id={id} run={run} actions={actions} />}
           {shown?.kind === 'video' && (
             // A click on it is for the clip that shows, which the card's own click would change.
             <span className="focus-play" onClick={(e) => e.stopPropagation()}>
@@ -595,22 +613,24 @@ export const FocusScene = memo(function FocusScene({
           )}
         </div>
         {/* What is current is a result: before the first, as while a first run fails, only a step chosen has a tab. */}
-        {(result || step) && (
+        {chrome && (result || step) && (
           <span className="focus-tab">
             {step ? step.name : named ? '原图' : '当前'}
             {value && <span className="focus-value">{value}</span>}
           </span>
         )}
-        <div className="focus-run">
-          <FocusRun store={store} doc={doc} id={id} open={open} actions={actions} also={also} />
-        </div>
+        {chrome && (
+          <div className="focus-run">
+            <FocusRun store={store} doc={doc} id={id} open={open} actions={actions} also={also} />
+          </div>
+        )}
         {!choice && open && ring('main')}
       </div>
       {layout.more && (
         <button
           type="button"
           className="focus-card more"
-          style={placeStyle(layout.more, 0, faded(groups[HISTORY]?.cards.length ?? 0))}
+          style={placeStyle(layout.more, 0, faded(sceneGroups[HISTORY]?.cards.length ?? 0))}
           {...(deep && { 'aria-label': restWords, 'data-tip': restWords })}
           onClick={more}
         >
@@ -626,7 +646,7 @@ export const FocusScene = memo(function FocusScene({
       )}
       {layout.cards.map((placed, g) =>
         placed.map((at, i) => {
-          const card = groups[g]?.cards[i]
+          const card = sceneGroups[g]?.cards[i]
           if (!card) return null
           const picked = choice?.group === g && choice.card === i
           const { label, body, tab, hue, name, tip } = face(card, at)

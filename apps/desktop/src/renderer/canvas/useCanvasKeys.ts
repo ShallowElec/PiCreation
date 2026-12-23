@@ -17,6 +17,7 @@ import { ASK_TO_EDIT } from '../ui/labels'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
 import { copy, transfer } from './clipboard'
+import type { EditPage } from './hooks/useEditPage'
 import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
 import { cancelGesture } from './gesture'
@@ -85,7 +86,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
       // Preferences is the desktop-wide chord, including while a field or 浏览结果 has the rest of the canvas keys.
       const settings = app && binding.command === 'settings'
       // A modal owns every key, while 浏览结果 only owns canvas keys: the normal desktop preferences chord remains there.
-      if (covered() || (k.comparing && !settings)) return
+      if (e.defaultPrevented || covered() || (k.comparing && !settings)) return
       if (app && binding.command === 'escape') {
         // Leaves the innermost thing the canvas is in.
         if (k.reviewing) k.closeReview()
@@ -97,7 +98,8 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         else if (!k.closeLine()) k.deselect()
         return
       }
-      if (isTyping(e.target) && !settings) return
+      const submit = app && k.editing && (binding.command === 'run' || binding.command === 'runOpen')
+      if (isTyping(e.target) && !settings && !submit) return
       // Enter presses the button that has the focus, a chip opening its menu, say; flying into the picture selected as
       // well would do two things at once.
       if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target)) return
@@ -191,7 +193,9 @@ interface KeyTargets {
   chooseStepBy(by: -1 | 1): void
   /** Moves the edited picture's chosen step one place earlier (-1) or later (1). */
   moveStep(by: -1 | 1): void
-  /** Runs the edited picture's steps up to the chosen one, as its 运行到这一步 does. */
+  page: EditPage | null
+  fitEdit(): void
+  /** Presses the picture panel's main button. */
   applyStep(): void
   /** Holds the edited picture's chosen step's other side up to compare, or lets it go. */
   holdCompare(held: boolean): void
@@ -232,7 +236,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       focusPrevious: () => focus?.step(-1, HISTORY),
       focusNext: () => focus?.step(1, HISTORY),
       focusUse: () => focus?.use(),
-      runOpen: () => view.open && t.runPicture(view.open.node),
+      runOpen: () => (t.page ? t.applyStep() : view.open && t.runPicture(view.open.node)),
       previousStep: () => t.chooseStepBy(-1),
       nextStep: () => t.chooseStepBy(1),
       applyStep: () => t.applyStep(),
@@ -241,7 +245,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       compareStep: (e) => {
         // Held keys repeat; the hold began with the first press and ends when the key comes up, or the window loses the
         // keys and with them the release.
-        if (e.repeat) return
+        if (e.repeat || !t.page?.comparable) return
         t.holdCompare(true)
         const up = (u: KeyboardEvent) => u.code === e.code && release()
         const release = () => {
@@ -252,9 +256,9 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         window.addEventListener('keyup', up)
         window.addEventListener('blur', release)
       },
-      maskBrush: () => store.set({ pickTool: { tool: 'brush' } }),
-      maskLasso: () => store.set({ pickTool: { tool: 'lasso' } }),
-      maskObject: () => store.set({ pickTool: { tool: 'object' } }),
+      maskBrush: () => t.page?.do.markWith('brush'),
+      maskLasso: () => t.page?.do.markWith('lasso'),
+      maskObject: () => t.page?.do.markWith('object'),
       brushSmaller: () => resizeBrush(-1),
       brushLarger: () => resizeBrush(1),
       remove: () => {
@@ -262,6 +266,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         else if (selected.size) void act.removeCards(store, [...selected])
       },
       run: () => {
+        if (t.page) return t.applyStep()
         // The new picture being written is the one in hand, whatever was selected before it.
         if (t.draftRun.current) t.draftRun.current()
         else if (solo) t.runPicture(solo)
@@ -308,7 +313,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       toFront: () => selected.size && void act.reorder([...selected], 'front'),
       toBack: () => selected.size && void act.reorder([...selected], 'back'),
       selectAll: () => setSelection(new Set([...items, ...cards].map((i) => i.node.id))),
-      fitAll: () => navigation.fitAll(),
+      fitAll: () => (t.page ? t.fitEdit() : navigation.fitAll()),
       fitSelection: () => navigation.fitSelection(),
       nextGroup: () => navigation.group(1),
       previousGroup: () => navigation.group(-1),
@@ -334,12 +339,15 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         e.preventDefault()
         store.set({ openAdd: true })
       },
-      selectTool: () => store.set({ tool: 'select' }),
+      selectTool: () => {
+        t.page?.do.putAway()
+        store.set({ tool: 'select' })
+      },
       panTool: () => store.set({ tool: 'pan' }),
       inspector: () => store.set({ inspectorFolded: !store.state.inspectorFolded }),
       // Kept from the editor, which would otherwise get the letter; not again while editing, which would lose the step.
       editPicture: (e) => {
-        if (!solo || store.state.focus.edit) return
+        if (!solo || (store.state.focus.edit && !store.state.focus.depth)) return
         if (t.edit(solo)) e.preventDefault()
       },
       zoomReset: () => view.glide(zoomAt(view.heading, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / view.heading.z)),
@@ -353,8 +361,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       settings: () => openPlace(store, 'settings'),
     },
     runCommand: act.runPluginCommand,
-    // A tool merely in hand is part of the step chosen in the editor, not a level of its own: Escape leaves the editor.
-    dropTool: cancelGesture,
+    dropTool: () => cancelGesture() || !!t.page?.do.putAway(),
     closeDepth: () => view.closeDepth(),
     leaveLibrary: () => store.set({ library: false }),
     closeLine: () => {

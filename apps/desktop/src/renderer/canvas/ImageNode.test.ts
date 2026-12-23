@@ -1,5 +1,4 @@
 import type { NodeRecord } from '@picreation/core'
-import type { RunState } from '@picreation/kernel/shared/api'
 import { IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
 import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -126,10 +125,7 @@ it('the picture edited shows only the state its timeline shows, with no older re
   expect(page.tagged('img').map((i) => i.src)).toEqual([`assets/${results[2]?.asset}`])
 })
 
-it.each<[string, RunState['kind'], { input: unknown; veil: unknown }]>([
-  ['runs its edit steps shows the picture they read, dimmed, under a thin veil', 'steps', { input: '0.55', veil: '0.35' }],
-  ['is made covers the picture with the whole veil', 'generate', { input: undefined, veil: '1' }],
-])('a picture that %s', (_, kind, shown) => {
+it('keeps the picture clear and confines a running masked edit step’s grain to its mask', () => {
   // A veil reads its own style as it thins.
   vi.stubGlobal('getComputedStyle', (element: { style: object }) => element.style)
   // The step has not run on the picture yet: what the picture shows is what it reads.
@@ -151,10 +147,11 @@ it.each<[string, RunState['kind'], { input: unknown; veil: unknown }]>([
       node: { id: 'p' } as NodeRecord,
       p,
       rect: { x: 0, y: 0, w: 260, h: 260 },
-      run: { node: 'p', state: 'running', kind, progress: 0.2 },
+      run: { node: 'p', state: 'running', kind: 'steps', progress: 0.2 },
       selected: true,
       zoom: 1,
       lod: 'full',
+      show: { asset: MADE, width: 4, height: 4, mask: CUT },
       quiet: false,
       pulse: null,
       dimmed: false,
@@ -163,7 +160,66 @@ it.each<[string, RunState['kind'], { input: unknown; veil: unknown }]>([
   )
   expect({
     src: page.tagged('img').map((i) => i.src),
-    input: page.styleOf('step-input')?.opacity,
+    input: page.styleOf('step-input'),
     veil: page.styleOf('veil')?.opacity,
-  }).toEqual({ src: [`thumbs/512/${MADE}`], ...shown })
+    mask: page.styleOf('veil')?.maskImage,
+  }).toEqual({ src: [`assets/${MADE}`], input: undefined, veil: '0.35', mask: `url(assets/${CUT})` })
+})
+
+it('covers an unmasked running edit step with grain across the whole picture', () => {
+  vi.stubGlobal('getComputedStyle', (element: { style: object }) => element.style)
+  const p = { ...cutOut('transparent'), outputs: {} }
+  const page = mount(null)
+  const create = document.createElement.bind(document)
+  vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
+    Object.assign(create(tag), {
+      getContext: () =>
+        new Proxy(
+          { createImageData: () => ({ data: [] }) },
+          { get: (c, k) => (c as Record<PropertyKey, unknown>)[k] ?? (() => undefined) },
+        ),
+    }),
+  )
+  page.show(
+    createElement(ImageNode, {
+      node: { id: 'p' } as NodeRecord,
+      p,
+      rect: { x: 0, y: 0, w: 260, h: 260 },
+      run: { node: 'p', state: 'running', kind: 'steps', progress: 0.2 },
+      selected: true,
+      zoom: 1,
+      lod: 'full',
+      show: { asset: MADE, width: 4, height: 4 },
+      quiet: false,
+      pulse: null,
+      dimmed: false,
+      agent: false,
+    }),
+  )
+  expect({ veil: page.styleOf('veil')?.opacity, mask: page.styleOf('veil')?.maskImage }).toEqual({ veil: '0.35', mask: undefined })
+})
+
+it('turns a crop preview in a swapped box without stretching it, then mirrors it', () => {
+  const p = { ...cutOut('transparent'), outputs: {} }
+  const page = mount(
+    createElement(ImageNode, {
+      node: { id: 'p' } as NodeRecord,
+      p,
+      rect: { x: 0, y: 0, w: 260, h: 520 },
+      run: undefined,
+      selected: true,
+      zoom: 1,
+      lod: 'full',
+      show: { asset: MADE, width: 2, height: 4, turn: { rotate: 90, flip: true } },
+      quiet: false,
+      pulse: null,
+      dimmed: false,
+      agent: false,
+    }),
+  )
+  expect(page.styleOf('turned')).toMatchObject({
+    width: '200%',
+    height: '50%',
+    transform: 'translate(-50%, -50%) scaleX(-1) rotate(90deg)',
+  })
 })

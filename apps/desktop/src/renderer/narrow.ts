@@ -20,7 +20,7 @@ function watch(query: string): { is(): boolean; use(): boolean } {
 
 export const { is: isNarrow, use: useNarrow } = watch('(width < 640px)')
 
-export const { is: isSheet, use: useSheet } = watch('(width < 900px)')
+export const { is: isSheet } = watch('(width < 900px)')
 
 /**
  * At most 860 px high, where the stylesheets tighten a place, and wide enough for the 模型库's toolbar beside the

@@ -1,0 +1,610 @@
+/* Chrome for the page that edits one picture. The picture retains the room between the rail, panel, and state row. */
+.edit-page {
+  --edit-edge: 14px;
+  --edit-rail-width: 72px;
+  --edit-bottom: 108px;
+  --edit-float: var(--sr-s2);
+  position: absolute;
+  top: 52px;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 8;
+  pointer-events: none;
+}
+
+.edit-page :is(button, input, textarea, select, .side-panel, .edit-tool, .states) {
+  pointer-events: auto;
+}
+
+.edit-stage {
+  position: absolute;
+  inset: 0 356px 0 0;
+}
+
+/* Folding keeps the tool name and main action visible while returning the panel's room to the picture. */
+.edit-page.folded .edit-stage {
+  right: 0;
+}
+
+/* SidePanel is normally a flex item on full-page views. Here it is a sibling of the stage, so it takes the same fixed
+   right-side frame without taking controls out of the picture page. */
+.edit-page > .side-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+}
+
+/* Leave room for the tool name and its action on the same line as the view switch. */
+.edit-page.folded .edit-head {
+  right: 348px;
+}
+
+.edit-page.folded .edit-depth {
+  right: 258px;
+}
+
+.edit-page.folded .side-bar {
+  width: 228px;
+  justify-content: flex-end;
+}
+
+.edit-page .side-unfold {
+  min-width: 0;
+}
+
+.edit-page .side-unfold b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The head keeps the marking strip centred between the way back and view controls. */
+.edit-head {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  left: var(--edit-edge);
+  right: 112px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.edit-head > :first-child {
+  flex: none;
+}
+.edit-marks {
+  position: relative;
+  margin-inline: auto;
+}
+
+.edit-back,
+.edit-compare,
+.edit-depth {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--edit-float);
+  box-shadow: 0 4px 18px oklch(0.06 0.008 64 / 0.24);
+  color: var(--sr-t2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.edit-back:hover,
+.edit-compare:hover,
+.edit-depth:hover {
+  background: oklch(0.23 0.015 64 / 0.97);
+  color: var(--sr-t1);
+}
+.edit-back svg,
+.edit-compare svg,
+.edit-depth svg {
+  width: 15px;
+  height: 15px;
+}
+.edit-compare {
+  margin-left: auto;
+}
+.edit-marks + .edit-compare {
+  margin-left: 0;
+}
+
+.edit-depth {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  right: 22px;
+}
+
+/* A compact, named rail is easier to scan than the former bare icon stack. */
+.edit-rail {
+  position: absolute;
+  z-index: 3;
+  top: 60px;
+  bottom: calc(var(--edit-bottom) + 10px);
+  left: var(--edit-edge);
+  width: var(--edit-rail-width);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 5px 4px;
+  border-radius: 10px;
+  background: var(--edit-float);
+  box-shadow: 0 10px 32px oklch(0.06 0.008 64 / 0.3);
+}
+
+.edit-rail > [role='group'] {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid oklch(0.34 0.012 64 / 0.45);
+}
+.edit-rail > [role='group']:last-of-type {
+  padding-bottom: 0;
+}
+.edit-rail > div:not(.edit-rail-foot) > button,
+.edit-rail > button {
+  min-height: 49px;
+  display: grid;
+  place-items: center;
+  gap: 1px;
+  padding: 3px 2px;
+  border-radius: 7px;
+  color: var(--sr-t3);
+  font-size: 10px;
+  line-height: 1.12;
+}
+
+.edit-rail > div:not(.edit-rail-foot) > button svg,
+.edit-rail > button svg {
+  width: 18px;
+  height: 18px;
+}
+.edit-rail > div:not(.edit-rail-foot) > button:hover,
+.edit-rail > button:hover {
+  background: oklch(0.28 0.018 64);
+  color: var(--sr-t1);
+}
+.edit-rail > div:not(.edit-rail-foot) > button.on,
+.edit-rail > button.on {
+  background: var(--sr-field);
+  color: var(--sr-t1);
+}
+
+.edit-rail-foot {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid oklch(0.34 0.012 64 / 0.45);
+}
+.edit-rail-foot .icon-button {
+  width: 23px;
+  height: 24px;
+  color: var(--sr-t3);
+}
+.edit-rail-foot .icon-button:hover {
+  color: var(--sr-t1);
+}
+
+/* Ways of marking stay over the picture, where their effect is immediately apparent. */
+.edit-marks {
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 5px;
+  border-radius: 8px;
+  background: var(--edit-float);
+  box-shadow: 0 4px 18px oklch(0.06 0.008 64 / 0.24);
+}
+.edit-marks > button {
+  min-width: 29px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--sr-t3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.edit-marks > button.word {
+  min-width: auto;
+}
+.edit-marks > button svg {
+  width: 15px;
+  height: 15px;
+}
+.edit-marks > button:hover,
+.edit-marks > button.on {
+  background: var(--sr-field);
+  color: var(--sr-t1);
+}
+.edit-marks > button.square {
+  padding: 0;
+}
+.edit-marks > i {
+  width: 1px;
+  height: 17px;
+  margin: 0 3px;
+  background: oklch(0.38 0.012 64 / 0.7);
+}
+.edit-size {
+  width: 72px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+}
+.edit-size input {
+  width: 62px;
+  accent-color: var(--sr-t2);
+}
+
+.mark-status {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: max-content;
+  max-width: min(410px, 100%);
+  padding: 8px 12px;
+  background: var(--sr-s2);
+  border-radius: 7px;
+  color: var(--sr-t1);
+  font-size: 12px;
+}
+
+.states {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.edit-page .states {
+  position: absolute;
+  z-index: 3;
+  bottom: 14px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 318px);
+  transform: translateX(-50%);
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--edit-float);
+  box-shadow: var(--sr-float);
+}
+
+.states-cards {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: auto hidden;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+.state-card {
+  position: relative;
+  flex: none;
+  width: 84px;
+  padding-top: 1px;
+}
+.state-card:not(:first-child)::before {
+  position: absolute;
+  top: 23px;
+  right: calc(100% + 2px);
+  width: 7px;
+  height: 1px;
+  background: oklch(0.59 0.035 285 / 0.65);
+  content: '';
+}
+.state-open {
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  color: var(--sr-t3);
+  text-align: center;
+}
+.state-face {
+  position: relative;
+  width: 100%;
+  height: 47px;
+  display: block;
+  overflow: hidden;
+  border-radius: 6px;
+  background: oklch(0.23 0.014 64);
+}
+.state-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.state-card.on .state-face {
+  box-shadow: 0 0 0 2px var(--sr-t1);
+}
+.state-card.off .state-face,
+.state-card.waits .state-face {
+  opacity: 0.5;
+}
+.state-name {
+  overflow: hidden;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.state-card.on .state-name {
+  color: var(--sr-t1);
+}
+.state-tag,
+.state-off {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  max-width: calc(100% - 6px);
+  overflow: hidden;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: oklch(0.12 0.008 64 / 0.86);
+  color: var(--sr-t2);
+  font-size: 10px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.state-tag.bad {
+  color: oklch(0.78 0.14 25);
+}
+.state-off {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+}
+.state-off svg {
+  width: 12px;
+  height: 12px;
+}
+.state-card > .icon-menu {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  opacity: 0;
+  transition: opacity var(--sr-quick);
+}
+.state-card:hover > .icon-menu,
+.state-card:focus-within > .icon-menu,
+.state-card.on > .icon-menu {
+  opacity: 1;
+}
+.state-card > .icon-menu > .icon-button {
+  width: 21px;
+  height: 21px;
+  border-radius: 5px;
+  background: oklch(0.12 0.008 64 / 0.8);
+}
+.state-card.lifted {
+  z-index: 1;
+}
+.states-cards.dragging .state-card {
+  transition: transform var(--sr-medium) var(--sr-drift);
+}
+.states-cards.dragging .state-card.lifted {
+  transition: none;
+}
+
+.states-update {
+  flex: none;
+  min-height: 42px;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 5px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: oklch(0.3 0.042 285 / 0.54);
+  color: oklch(0.9 0.065 285);
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: left;
+}
+.states-update:hover {
+  background: oklch(0.37 0.063 285 / 0.72);
+}
+.states-update[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.42;
+}
+.states-update svg {
+  grid-row: span 2;
+  width: 15px;
+  height: 15px;
+}
+.states-update small {
+  grid-column: 2;
+  color: var(--sr-t3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.inspector .states {
+  margin: 2px 0 10px;
+}
+
+.inspector .state-card {
+  width: 70px;
+}
+
+.inspector .state-face {
+  height: 40px;
+}
+
+.inspector .states-update small {
+  display: none;
+}
+
+.mask-look {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.canvas.editing .node .card {
+  border-radius: calc(3px * var(--inv));
+}
+
+/* The mask tools draw in the world, while the filter definitions are mounted in the page. White mask pixels become the
+   violet fill, with the morphology filter adding the same crisp white edge at every zoom. */
+.canvas.editing .mask-line {
+  flood-color: oklch(0.97 0.015 322);
+}
+
+.canvas.editing .mask-fill {
+  flood-color: oklch(0.62 0.25 322 / 0.5);
+}
+
+.canvas.editing .mask-lasso polygon {
+  fill: oklch(0.62 0.25 322 / 0.24);
+  stroke: oklch(0.97 0.02 322 / 0.95);
+  stroke-dasharray: none;
+}
+.canvas.editing .mask-lasso.erase polygon {
+  fill: oklch(0.72 0.18 25 / 0.18);
+  stroke: oklch(0.87 0.13 25);
+}
+
+.canvas.editing .mask-ring {
+  position: absolute;
+  aspect-ratio: 1;
+  border: 1.5px solid oklch(0.98 0.01 85 / 0.96);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px oklch(0.06 0.008 64 / 0.72);
+  pointer-events: none;
+  translate: -50% -50%;
+}
+
+.canvas.editing .mask-ring.less::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 25%;
+  width: 50%;
+  height: calc(2px * var(--inv));
+  background: white;
+  box-shadow: 0 0 1px black;
+}
+
+.canvas.editing .crop-keep {
+  outline-color: oklch(0.92 0.08 78);
+  background:
+    linear-gradient(
+      90deg,
+      transparent calc(33.3% - 0.5px),
+      oklch(0.98 0.01 85 / 0.35) 0 calc(33.3% + 0.5px),
+      transparent 0 calc(66.6% - 0.5px),
+      oklch(0.98 0.01 85 / 0.35) 0 calc(66.6% + 0.5px),
+      transparent 0
+    ),
+    linear-gradient(
+      transparent calc(33.3% - 0.5px),
+      oklch(0.98 0.01 85 / 0.35) 0 calc(33.3% + 0.5px),
+      transparent 0 calc(66.6% - 0.5px),
+      oklch(0.98 0.01 85 / 0.35) 0 calc(66.6% + 0.5px),
+      transparent 0
+    );
+}
+.canvas.editing .crop-handle {
+  background: oklch(0.92 0.08 78);
+}
+.canvas.editing .pad-outline {
+  outline-color: oklch(0.76 0.12 285 / 0.94);
+}
+.canvas.editing .pad-handle {
+  background: oklch(0.76 0.12 285);
+}
+
+.edit-zoom {
+  position: absolute;
+  z-index: 3;
+  right: 20px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--edit-float);
+  box-shadow: 0 4px 18px oklch(0.06 0.008 64 / 0.24);
+}
+.edit-percent {
+  min-width: 41px;
+  color: var(--sr-t3);
+  font-size: 11px;
+  text-align: center;
+}
+
+@media (max-width: 1300px) {
+  .edit-marks > button > span {
+    display: none;
+  }
+}
+@media (max-width: 1100px) {
+  .edit-compare > span {
+    display: none;
+  }
+  .edit-marks > button {
+    min-width: 26px;
+    padding: 0 4px;
+  }
+  .edit-size {
+    width: 60px;
+  }
+  .edit-size input {
+    width: 56px;
+  }
+}
+
+@media (width < 900px) {
+  .edit-page:not(.folded) .edit-stage {
+    right: 0;
+    bottom: 45%;
+  }
+  .edit-rail {
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+}
+
+@media (max-height: 860px) {
+  .edit-rail > div:not(.edit-rail-foot) > button,
+  .edit-rail > button {
+    min-height: 44px;
+  }
+  .edit-rail {
+    gap: 3px;
+    bottom: 100px;
+  }
+  .edit-rail > [role='group'] {
+    gap: 0;
+    padding-bottom: 3px;
+  }
+}
+
+:root[data-motion='off'] .states-cards.dragging .state-card,
+:root[data-motion='off'] .state-card > .icon-menu {
+  transition: none;
+}

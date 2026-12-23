@@ -11,6 +11,7 @@ import { depthPoint, type Camera } from './camera'
 import type { FocusChoice } from './focus'
 import type { CardActions } from './CardControls'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView, type FocusView } from './FocusScene'
+import type { EditPage } from './hooks/useEditPage'
 import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
 
@@ -198,7 +199,7 @@ it('a card chosen in a focus view gives way to the picture as a run asks for the
  * Picture `p` of `doc` drawn in its focus view, on a page whose session also has `session`, its cards doing `actions`; the
  * view; and `change`, which shows the document with the picture changed.
  */
-function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {} as CardActions) {
+function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {} as CardActions, editPage?: EditPage) {
   const store = new Store(
     {
       document: doc,
@@ -215,7 +216,7 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   function Scene({ doc }: { doc: ProjectDocument }) {
-    const focus = useFocusView({ store, view, doc, id: 'p', rect, inspector: true, open: true, editing: null })
+    const focus = useFocusView({ store, view, doc, id: 'p', rect, inspector: true, open: true, editing: null, page: editPage })
     if (!focus) throw new Error('no focus view')
     const none = () => undefined
     return (
@@ -229,6 +230,7 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
         more={none}
         actions={actions}
         also={undefined}
+        page={editPage}
       />
     )
   }
@@ -240,6 +242,31 @@ function scene(doc: ProjectDocument, session: Partial<Session> = {}, actions = {
   }
   return { ...page, view, change }
 }
+
+it('a picture page keeps only the scene cards that add spatial context, leaving its row and controls to the page', () => {
+  const doc = docOf(2, 1, ['crop'])
+  const p = doc.nodes.p!.params as ImageParams
+  p.outputs = {
+    crop: {
+      asset: asset(2),
+      width: 4,
+      height: 3,
+      made: { input: asset(1), step: { kind: 'test.edit:crop', version: 1, settings: {} } },
+    },
+  }
+  const editPage = {
+    p,
+    look: { step: 'crop', held: false, inHand: false },
+    checks: { checks: new Map() },
+  } as unknown as EditPage
+  const page = scene(doc, { backend: NO_BACKEND }, {} as CardActions, editPage)
+  const cards = page.tagged('div').flatMap((d) => (typeof d.class === 'string' && d.class.includes('focus-card') ? [d.class] : []))
+  expect({ cards, controls: page.text() }).toEqual({
+    cards: expect.not.arrayContaining([expect.stringContaining(' step')]),
+    controls: expect.not.stringContaining('再生成'),
+  })
+  expect(page.tagged('img')[0]?.src).toContain(asset(2))
+})
 
 it.each([
   ['with a result names it 当前', 1, true],

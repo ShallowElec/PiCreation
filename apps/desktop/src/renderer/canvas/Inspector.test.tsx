@@ -1153,9 +1153,8 @@ it('a text chosen in a picture’s focus view is cut from the picture by 断开 
   expect(execute.mock.calls).toEqual([[{ command: 'edge.disconnect', args: { id: 'e' }, baseRev: 0 }]])
 })
 
-it('an edit step chosen in a focus view shows its settings in the inspector, which change the step', async () => {
+it('an edit state chosen in a focus view opens its picture page from the state row', async () => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: { instruction: '' } }
   const node = picture('n1')
   const kind = {
@@ -1174,6 +1173,7 @@ it('an edit step chosen in a focus view shows its settings in the inspector, whi
     },
   } as unknown as Contribution
   const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
+  const editStep = vi.fn()
   const page = mount(
     <Inspector
       store={store}
@@ -1184,23 +1184,16 @@ it('an edit step chosen in a focus view shows its settings in the inspector, whi
       setPicks={none}
       sweep={none}
       deselect={none}
-      editStep={none}
+      editStep={editStep}
     />,
   )
-  await page.type('要改成什么', '换成雪天')
-  const said = page.said()
-  // A description is sent once it is left: here, as the inspector closes.
-  page.show(null)
-  expect({ said, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
-    said: expect.arrayContaining(['启用这一步', '编辑这一步']),
-    sent: expect.objectContaining({
-      command: 'image.setSteps',
-      args: { id: 'n1', steps: [{ ...step, settings: { instruction: '换成雪天' } }] },
-    }),
-  })
+  const state = page.said().find((name) => name.includes('按描述修改'))
+  if (!state) throw new Error('The state card is missing')
+  await page.click(state)
+  expect(editStep.mock.calls).toEqual([['s']])
 })
 
-it('a selected picture’s inspector lists its edit steps under 编辑步骤, each opening the editor at that step', async () => {
+it('a selected picture’s inspector shows its states, each opening the picture page at that state', async () => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
   const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
   const node = picture('n1')
@@ -1226,11 +1219,10 @@ it('a selected picture’s inspector lists its edit steps under 编辑步骤, ea
       editStep={editStep}
     />,
   )
-  await page.click('编辑「按描述修改」')
-  expect({ said: page.said(), opened: editStep.mock.calls }).toEqual({
-    said: expect.arrayContaining(['启用「按描述修改」', '删除「按描述修改」', '＋ 添加步骤']),
-    opened: [['s']],
-  })
+  const state = page.said().find((name) => name.includes('按描述修改'))
+  if (!state) throw new Error('The state card is missing')
+  await page.click(state)
+  expect(editStep.mock.calls).toEqual([['s']])
 })
 
 it.each([
@@ -1241,7 +1233,7 @@ it.each([
     { node: 'n1', state: 'running', kind: 'steps', progress: 0.4, step: { id: 's', index: 0, count: 1 } } as const,
     '40%',
   ],
-])('a step in the inspector’s 编辑步骤 has the state its timeline card has: %s', async (_, checks, run, state) => {
+])('a state in the inspector has the state its picture page card has: %s', async (_, checks, run, state) => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
   const step = { id: 's', on: true, kind: 'test.steps:inpaint', version: 1, settings: {} }
   const node = picture('n1')
@@ -1257,8 +1249,9 @@ it.each([
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   // The steps are checked a moment after the picture last changed.
   await page.settle(() => vi.advanceTimersByTime(200))
-  // The step's row reads its name, then its state.
-  expect(page.text()).toContain(`局部重绘${state}`)
+  // The card carries both the step name and its state. The state tag is drawn over its picture, before its name.
+  expect(page.text()).toContain('局部重绘')
+  expect(page.text()).toContain(state)
 })
 
 it('an older result’s recipe in the inspector marks what it was made with differently from the current one', () => {

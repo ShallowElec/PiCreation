@@ -1,11 +1,12 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES } from '@picreation/kernel/shared/calls/assets'
-import { defaultRecipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { importPictures } from './incoming'
+import * as files from './files'
+import { importPictures, replacePicture } from './incoming'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -68,4 +69,55 @@ it.each([
 
   await importPictures(page(), dropped('{"kind":"fake-workflow"}'), { at: { x: 0, y: 0 } })
   expect(vi.mocked(toast).mock.calls).toEqual([[said]])
+})
+
+it('replaces an imported original while preserving earlier results and edit steps', async () => {
+  const store = page()
+  const old = `${'a'.repeat(64)}.png`
+  const replacement = `${'b'.repeat(64)}.png`
+  store.set({
+    documentId: 'project',
+    principal: { id: 'user', name: 'User', kind: 'person', scopes: ['view', 'edit'] },
+    doc: {
+      nodes: {
+        p: {
+          id: 'p',
+          type: IMAGE,
+          position: { x: 0, y: 0 },
+          params: {
+            name: '导入的图',
+            recipe: null,
+            results: [{ asset: old, width: 10, height: 8 }],
+            current: 0,
+            size: 260,
+            steps: [{ id: 'crop', kind: 'test.steps:crop', version: 1, on: true, settings: {} }],
+            outputs: {},
+          },
+        },
+      },
+      edges: {},
+    },
+  })
+  vi.spyOn(files, 'chooseFile').mockResolvedValue(new File(['new'], 'new.png', { type: 'image/png' }))
+  vi.spyOn(api, 'importImage').mockResolvedValue(replacement)
+  vi.spyOn(api, 'pictureInfo').mockResolvedValue({ width: 12, height: 9, recipe: null })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+
+  await replacePicture(store, 'p')
+
+  expect(execute).toHaveBeenCalledWith({
+    command: 'node.setParams',
+    args: {
+      id: 'p',
+      params: {
+        results: [
+          { asset: old, width: 10, height: 8 },
+          { asset: replacement, width: 12, height: 9 },
+        ],
+        current: 1,
+      },
+    },
+    baseRev: 0,
+    documentId: store.state.documentId,
+  })
 })

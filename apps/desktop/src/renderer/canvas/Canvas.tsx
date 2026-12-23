@@ -17,7 +17,7 @@ import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { opensOnMap } from '../firstRun/stage'
-import { useNarrow, useSheet } from '../narrow'
+import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
@@ -26,7 +26,6 @@ import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { asDrawn, bounds, CARD_CHROME, clearOfPanel, freeOf, intersects, TOOLBAR_EDGE } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
-import { masking, useStepChecks } from './EditLayer'
 import { Ground } from './Ground'
 import { chooseModel, recipeStop, type CardActions } from './CardControls'
 import type { PictureVerbs } from './cardActions'
@@ -107,12 +106,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const menuPaste = useRef<Point | null>(null)
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
-  const sheet = useSheet()
   const [tiers] = useState(() => new CardTiers())
   const [wires] = useState(() => new Wires())
 
-  const editState = useEditing()
-  const { editing, editingRef, setEditing } = editState
+  const steps = useEditSteps(store)
+  const editState = useEditing(store, steps)
+  const { editing, editingRef, setEditing, page } = editState
   /** The pictures being compared side by side, in canvas order, or two results of one; null when not comparing. */
   const [comparing, setComparing] = useState<Compared[] | null>(null)
   const compareNodes = useCallback((ids: string[]) => setComparing(ids.map((node) => ({ node }))), [])
@@ -130,13 +129,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setOnboarding(opensOnMap(backend, doc, holds(store.state, 'edit')))
   }, [starting, onboarding, store])
 
-  const steps = useEditSteps(store)
-  // The picture edited as it is looked at: with the chosen step's tool in hand it shows what the tool works on.
-  const inHand = useStore(store, (s) => s.tool === 'edit')
-  const look = useMemo(() => editing && { node: editing.node, step: editing.step, held: editing.held, inHand }, [editing, inHand])
-  // Its step checks, which tell whether a mask is painted before the steps ahead of it run; shared with the timeline's.
-  const { checks: editChecks } = useStepChecks(store, editing?.node ?? '', editing ? readImage(doc.nodes[editing.node]) : null, steps)
-  const scene = useScene(doc, look, selection, view, steps, editChecks)
+  const scene = useScene(doc, page, selection, view, steps)
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
@@ -225,7 +218,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The focus view of the picture open in depth, built ahead while a picture is selected on its own and kept while it is
   // edited from there, so opening it has nothing left to render. A phone's screen has no room for one.
   const inspectorShown = useStore(store, (s) => !s.inspectorFolded)
-  const held = !narrow ? focusState(openNode, editing, !draft && !comparing && !review ? solo : null) : null
+  const held = !narrow ? focusState(openNode, editing?.focused ? null : editing, !draft && !comparing && !review ? solo : null) : null
   const focusId = held?.id ?? null
   const focus = useFocusView({
     store,
@@ -236,6 +229,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     inspector: inspectorShown,
     open: !!held?.open,
     editing: held?.leaving ? editing : null,
+    page,
   })
   // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
   // there only until the editor takes over.
@@ -272,7 +266,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     startDraft,
     steps,
   })
-  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom, imageToVideo, sameAs } = edit
+  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, drawFrom, imageToVideo, sameAs } = edit
   // Escape leaves the draft, kept or not (`leaveDraft`), and its × drops it; the camera goes back from either.
   const escapeDraft = () => void edit.backFromDraft(leaveDraft)
   const dropDraft = () => void edit.backFromDraft(cancelDraft)
@@ -297,7 +291,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The keys and the wheel of the focus view.
   // The editor the focus bar's empty 编辑 opens, and so its key; none for a page that may only look.
   const openEditor = focus && mayEdit && canEdit(focus.id) ? () => enterEdit(focus.id) : undefined
-  const focusKeys = inFocus ? focusKeysOf(focus, { mayEdit, edit: enterEdit, open: openEditor }) : null
+  const focusKeys = looking && !review ? focusKeysOf(focus, { mayEdit, edit: enterEdit, open: openEditor }) : null
   const focusKeysRef = useRef(focusKeys)
   focusKeysRef.current = focusKeys
   // The wheel steps along the history from the card chosen.
@@ -420,7 +414,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     projects.shown,
     selected.size > 0,
     editing !== null,
-    !!editing && masking(readImage(doc.nodes[editing.node]), editing.step, steps),
+    page?.at.marks === 'ways',
     review !== null,
     comparing !== null,
   ]
@@ -438,8 +432,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     })
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare])
   useKeepSelection(store, selected, byId)
-  // The tool rail holds the edit tools for the picture edited and its step chosen.
-  const [editedNode, editedStep] = [editing?.node ?? null, editing?.step ?? null]
+  // The header stays on the canvas tab while the picture is open.
+  const [editedNode, editedStep] = [editing?.node ?? null, page?.at.card ?? null]
   useLayoutEffect(() => {
     store.set({ edited: editedNode === null ? null : { node: editedNode, step: editedStep } })
   }, [store, editedNode, editedStep])
@@ -462,9 +456,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     edit: enterEdit,
     variant,
     chooseStepBy: edit.chooseStepBy,
-    applyStep: edit.applyChosen,
+    applyStep: () => rootRef.current?.querySelector<HTMLButtonElement>('[data-edit-action]')?.click(),
+    fitEdit: edit.fitEdit,
+    page,
     moveStep: edit.moveChosen,
-    holdCompare: edit.holdCompare,
+    holdCompare: (held) => page?.do.hold(held),
     compare: compareSelected,
     review: reviewing.commands,
     group: groupSelected,
@@ -542,8 +538,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setEdgeSelected,
     startDraft,
     bring,
-    enterEdit,
-    chooseStep,
+    openPicture: edit.openPicture,
     verbs: verbsOf,
     several: { compare: compareSelected, group: groupSelected },
     keys,
@@ -574,12 +569,19 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   useShowNode({ store, navigation, byId, cardById, setSelection, inspectorShown })
   // A failed row of the queue asks for the step its run stopped on, which the editor opens on, as the card's 编辑 does.
+  const { openPicture } = edit
   const editAsked = useStore(store, (s) => s.editNode)
   useEffect(() => {
     if (!editAsked) return
     store.set({ editNode: null })
-    enterEdit(editAsked.node, editAsked.step)
-  }, [editAsked, store, enterEdit])
+    openPicture(editAsked)
+  }, [editAsked, store, openPicture])
+  const leavePicture = useStore(store, (s) => s.leavePicture)
+  useEffect(() => {
+    if (!leavePicture) return
+    store.set({ leavePicture: false })
+    exitEdit()
+  }, [leavePicture, store, exitEdit])
 
   const pointerHandlers = usePointerGestures({
     state: gestureState,
@@ -788,26 +790,19 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The window less all that floats over it, where an agent's pictures go (viewReport).
   const freeArea = (): Rect => freeOf(toolbarRoom(), floating())
   const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
-  // The step chosen in the editor has its settings in the inspector, as in the focus view; a narrow window's inspector
-  // is a sheet that would cover the timeline, so there they stay over it.
-  const stepInspected = !sheet && !!editing?.step
   const inspected: Inspected | null = inFocus
-    ? focusCard?.kind === 'step'
-      ? { kind: 'step', id: focus.id, step: focusCard.step }
-      : focusCard && focusCard.kind !== 'plugin' && focusCard.kind !== 'base'
-        ? { kind: 'focus', id: focus.id, card: focusCard }
-        : { kind: 'picture', id: focus.id }
-    : stepInspected && editing?.step
-      ? { kind: 'step', id: editing.node, step: editing.step }
-      : !selectionShown
-        ? null
-        : solo
-          ? { kind: 'picture', id: solo }
-          : frame
-            ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
-            : chosen.length >= 2 && pictures.length > 0
-              ? { kind: 'pictures', ids: pictures, label: chosenLabel }
-              : null
+    ? focusCard && focusCard.kind !== 'plugin' && focusCard.kind !== 'base' && focusCard.kind !== 'step'
+      ? { kind: 'focus', id: focus.id, card: focusCard }
+      : { kind: 'picture', id: focus.id }
+    : !selectionShown
+      ? null
+      : solo
+        ? { kind: 'picture', id: solo }
+        : frame
+          ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
+          : chosen.length >= 2 && pictures.length > 0
+            ? { kind: 'pictures', ids: pictures, label: chosenLabel }
+            : null
   // Fits keep clear of the inspector while it is open (navigation.ts); a folded one is only its tab.
   const inspectorOpen = inspected !== null && inspectorShown
   useLayoutEffect(() => {
@@ -967,6 +962,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                   store={store}
                   doc={doc}
                   focus={focus}
+                  page={page}
                   open={looking}
                   leaving={!!held?.leaving}
                   kinds={steps}
@@ -998,7 +994,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 cancelDraft={dropDraft}
                 leaveDraft={escapeDraft}
                 draftRun={draftRun}
-                editing={look}
+                editing={editing?.focused ? null : page}
                 byId={byId}
                 gestures={gestureState}
               />
@@ -1028,23 +1024,17 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           picks={picks}
           setPicks={(id, also) => setPicks((p) => ({ ...p, [id]: also }))}
           sweep={sweep}
-          // In a focus view, from a card chosen back to the picture, and from the picture back to the canvas. The editor's
-          // panel has no ×: there it could only fold the panel, as its fold control does, the step staying chosen.
-          {...(!stepInspected && {
-            deselect: () => {
-              if (inFocus) {
-                if (focus.choice) focus.choose(null)
-                else view.closeDepth()
-                return
-              }
-              setSelection(NOTHING)
-              setEdgeSelected(null)
-            },
-          })}
+          deselect={() => {
+            if (inFocus) {
+              if (focus.choice) focus.choose(null)
+              else view.closeDepth()
+              return
+            }
+            setSelection(NOTHING)
+            setEdgeSelected(null)
+          }}
           focused={inFocus}
-          {...(inFocus
-            ? { editStep: (step: string) => enterEdit(focus.id, step) }
-            : inspected.kind === 'picture' && { editStep: (step: string) => enterEdit(inspected.id, step) })}
+          {...(mayEdit && inspected.kind === 'picture' && { editStep: (step: string | null) => enterEdit(inspected.id, step) })}
         />
       )}
       {choice.menu}
@@ -1132,13 +1122,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         depth={!!openNode}
         drafting={draft !== null}
         navigation={navigation}
-        showMinimap={!projects.shown && !narrow}
+        showMinimap={!projects.shown && !narrow && !editing}
         mapPictures={mapPictures}
         mapFrames={scene.map.frames}
-        editing={editing}
-        stepSettings={!stepInspected}
-        onStep={chooseStep}
-        onHold={edit.holdCompare}
+        page={page}
+        kinds={steps}
+        focused={!!editing?.focused}
+        to={editing?.from === 'board' ? '分镜' : editing?.from === 'edit' ? '剪辑' : '画布'}
+        toggleDepth={edit.depth ? edit.toggleDepth : undefined}
+        fitEdit={edit.fitEdit}
         exitEdit={exitEdit}
         comparing={comparing}
         closeCompare={(id) => {

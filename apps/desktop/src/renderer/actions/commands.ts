@@ -19,7 +19,7 @@ import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
-import type { Step } from '@picreation/kernel/shared/steps'
+import type { Step, Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
@@ -392,6 +392,17 @@ export async function setSteps(store: Store, id: string, steps: Step[], visit?: 
   if (!readImage(store.state.doc.nodes[id])) return
   await sendSeen(store, 'image.setSteps', { id, steps }, visit)
 }
+
+/**
+ * Puts what the tool in the hand of person `by` is set to into picture `id`, as their draft or, on, as the step it
+ * becomes (`image.putStep`). `set` names the setting that changed, `visit` as in `send`.
+ */
+export const putStep = (id: string, args: Tool & { by: string; set?: string }, visit?: string) =>
+  send('image.putStep', { id, ...args }, undefined, undefined, undefined, visit)
+
+/** Changes `settings` of step `step` of picture `id`, of the settings' `version`, and keeps the rest; `visit` as in `send`. */
+export const setStep = (id: string, step: string, version: number, settings: Step['settings'], visit?: string) =>
+  send('image.setStep', { id, step, version, settings }, undefined, undefined, undefined, visit)
 
 /** Chooses result `asset` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
 export const chooseVariant = (id: string, step: string, asset: string) => send('image.chooseVariant', { id, step, asset })

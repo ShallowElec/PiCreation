@@ -30,7 +30,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 export const UI =
-  'button, input, textarea, select, label, .prompt-full-preview, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
+  'button, input, textarea, select, label, .prompt-full-preview, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .minimap, .zoom-cluster, .edit-page, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -225,7 +225,7 @@ export function usePointerGestures(input: Gestures) {
     // tool pans from anywhere, as a design tool's hand does. With a mask tool in hand, a stroke begun beside the
     // picture pans no more than one on it: only Space, or the middle or right button, moves the canvas then.
     const panTool = store.state.tool === 'pan'
-    const brush = !!editingRef.current && store.state.tool === 'edit' && store.state.focus.mask
+    const brush = !!editingRef.current && store.state.focus.mask
     const panning = space.current || (!!editingRef.current && !brush) || panTool
     if (e.button === 1 || e.button === 2 || (e.button === 0 && panning)) {
       e.preventDefault()

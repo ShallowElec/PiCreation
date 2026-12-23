@@ -35,9 +35,8 @@ import { stayed } from '../modal'
 import { CANVAS, jump, openPlace, PLACE_NAMES, placeAt, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
-import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
-import { holds, quietSample, useProjectSpent, useStore, type Store } from '../store'
+import { holds, quietSample, useProjectSpent, useStore, type Store, type Workspace } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -487,18 +486,21 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             </button>
           )),
         ],
-    // While a picture is edited the rail's middle holds the edit tools, as an image editor's tool bar does.
-    edited
-      ? [<EditTools key="edit" store={store} edited={edited} />]
-      : homes('find').map((item, i) =>
-          item.key === 'search' && panel === 'search' ? (
-            <SearchPanel key={item.key} store={store} view={view} close={close} label={item.label} field={searchField} style={{}} />
-          ) : (
-            rowButton(item, i, true)
-          ),
-        ),
+    homes('find').map((item, i) =>
+      item.key === 'search' && panel === 'search' ? (
+        <SearchPanel key={item.key} store={store} view={view} close={close} label={item.label} field={searchField} style={{}} />
+      ) : (
+        rowButton(item, i, true)
+      ),
+    ),
     homes('history').map((item, i) => rowButton(item, i, true)),
   ].filter((group) => group.some(Boolean))
+  // Page tabs stay available over a picture. Leaving a depth view before switching means its canvas camera is still the
+  // one the person left, and `leavePicture` lets the canvas put an open picture page away before another workspace draws.
+  const selectWorkspace = (next: Workspace) => {
+    if (open) view.closeDepth()
+    store.set({ workspace: next, storyAt: null, ...(edited ? { leavePicture: true } : {}) })
+  }
 
   return (
     <>
@@ -535,7 +537,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       )}
       {!away && !home && !inStory && (
         <>
-          {!covered && (
+          {!covered && !edited && (
             <nav className="rail cluster" aria-label="工具">
               {railGroups.map((group, i) => [...group, (i < railGroups.length - 1 || hasMore) && <hr key={`end${i}`} />])}
               {hasMore && (
@@ -553,14 +555,12 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             </nav>
           )}
           {/* While a picture is edited, its edit view holds the way back here (EditLayer.tsx). */}
-          {covered ? null : open ? (
+          {covered || edited ? null : open ? (
             <FocusBack onClick={() => view.closeDepth()} />
           ) : (
-            !edited && <ProjectCluster store={store} back={back} onHome={goHome} />
+            <ProjectCluster store={store} back={back} onHome={goHome} />
           )}
-          {!covered && !open && !edited && !inLibrary && (
-            <WorkspaceTabs store={store} floating active="canvas" onSelect={(next) => store.set({ workspace: next, storyAt: null })} />
-          )}
+          {!covered && !inLibrary && <WorkspaceTabs store={store} floating active="canvas" onSelect={selectWorkspace} />}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>
       )}
@@ -715,7 +715,7 @@ function QueueRow({
       {mayRun && (
         <span className="run-actions">
           {stopped !== undefined && (
-            <icon.IconButton label="编辑" small onClick={() => store.set({ editNode: { node: r.node, step: stopped } })}>
+            <icon.IconButton label="编辑" small onClick={() => store.set({ editNode: { node: r.node, state: stopped } })}>
               <icon.Pencil />
             </icon.IconButton>
           )}

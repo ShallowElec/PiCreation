@@ -63,6 +63,8 @@ const store = (backend: BackendInfo = offering) =>
     { state: 'idle' },
   )
 
+const typing = { onType: vi.fn(), onLeave: vi.fn() }
+
 const settings = (onChange: (patch: Record<string, unknown>) => void = () => undefined, models: BackendInfo = offering) => (
   <StepSettings
     store={store(models)}
@@ -71,7 +73,7 @@ const settings = (onChange: (patch: Record<string, unknown>) => void = () => und
     input={null}
     check={undefined}
     models={models}
-    cannotSelect={undefined}
+    {...typing}
     onChange={onChange}
   />
 )
@@ -97,7 +99,7 @@ it('a step’s 自动 model names the model its check says it runs on in its tip
       input={null}
       check={{ id: 's', costs: [], runs: [{ model: 'RMBG', backend: '本机' }] }}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
@@ -125,9 +127,14 @@ it('a step kept on a model no longer offered can still pick the one model that c
 
 it.each([
   ['widens a square picture by the same on each side', 1024, 1024, [[{ pad: { left: 398, right: 398, top: 0, bottom: 0 } }]]],
-  ['does nothing to a picture 16:9 already', 1920, 1080, []],
-  ['does nothing to the app’s own 16:9 size, 1344×768', 1344, 768, []],
-])('扩展为 16:9 %s', async (_, width, height, changes) => {
+  ['keeps a visible border around a picture 16:9 already', 1920, 1080, [[{ pad: { left: 480, right: 480, top: 270, bottom: 270 } }]]],
+  [
+    'keeps a visible border around the app’s own 16:9 size, 1344×768',
+    1344,
+    768,
+    [[{ pad: { left: 336, right: 336, top: 192, bottom: 192 } }]],
+  ],
+])('扩图选择 16:9 %s', async (_, width, height, changes) => {
   const outpaint = {
     plugin: 'p',
     kind: 'editSteps',
@@ -143,21 +150,22 @@ it.each([
       input={{ width, height, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={onChange}
     />,
   )
-  await page.click('扩展为 16:9')
+  await page.click('16:9')
   expect(onChange.mock.calls).toEqual(changes)
 })
 
-it('greys 扩展为 16:9 on a picture 16:9 already, with its state and why in its tip', () => {
+it('adds a visible border when 16:9 is selected for a 16:9 picture', async () => {
   const outpaint = {
     plugin: 'p',
     kind: 'editSteps',
     id: 'outpaint',
     data: { name: '扩图', version: 1, settings: { pad: { type: 'pad', title: '扩展范围' } } },
   } as unknown as Contribution<'editSteps'>
+  const onChange = vi.fn()
   const page = mount(
     <StepSettings
       store={store()}
@@ -166,15 +174,12 @@ it('greys 扩展为 16:9 on a picture 16:9 already, with its state and why in it
       input={{ width: 1920, height: 1080, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
-      onChange={() => undefined}
+      {...typing}
+      onChange={onChange}
     />,
   )
-  const button = page.tagged('button').find((b) => b['aria-label'] === '扩展为 16:9')
-  expect({ disabled: button?.['aria-disabled'], tip: button?.['data-tip'] }).toEqual({
-    disabled: 'true',
-    tip: '不支持：图片已是 16:9 或更宽',
-  })
+  await page.click('16:9')
+  expect(onChange).toHaveBeenCalledWith({ pad: { left: 480, right: 480, top: 270, bottom: 270 } })
 })
 
 it.each([
@@ -195,7 +200,7 @@ it.each([
       input={size && { ...size, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
@@ -221,7 +226,7 @@ it('a crop’s 原比例 gives back the whole picture, whatever the crop was cut
       input={{ width: 1536, height: 1536, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={onChange}
     />,
   )
@@ -248,7 +253,7 @@ it('a portrait picture’s 4:3 reads and crops as 3:4, and 对调横竖 turns th
         input={input}
         check={undefined}
         models={offering}
-        cannotSelect={undefined}
+        {...typing}
         onChange={onChange}
       />,
     )
@@ -257,11 +262,11 @@ it('a portrait picture’s 4:3 reads and crops as 3:4, and 对调横竖 turns th
     return made && { crop: made, pixels: `${Math.round(made.w * input.width)}×${Math.round(made.h * input.height)}` }
   }
   const upright = await clicked(null, '3:4')
-  const turned = await clicked(upright?.crop ?? null, '对调横竖')
+  const turned = await clicked(upright?.crop ?? null, '横竖对调')
   expect([upright?.pixels, turned?.pixels]).toEqual(['864×1152', '896×672'])
 })
 
-it('a crop’s 对调横竖 shows its name beside its icon, not only in its tip', () => {
+it('a crop’s 横竖对调 shows its name beside its icon, not only in its tip', () => {
   const adjust = {
     plugin: 'p',
     kind: 'editSteps',
@@ -276,17 +281,17 @@ it('a crop’s 对调横竖 shows its name beside its icon, not only in its tip'
       input={{ width: 896, height: 1152, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
-  expect(page.text()).toContain('对调横竖')
+  expect(page.text()).toContain('横竖对调')
 })
 
 it.each([
   ['has no known size', null, '不支持：尺寸未知'],
   ['is square', { width: 1024, height: 1024, kind: 'image' as const }, '不支持：正方形不分横竖'],
-])('a crop’s 对调横竖 is greyed with its state, and says why, while the picture %s', (_, input, tip) => {
+])('a crop’s 横竖对调 is greyed with its state, and says why, while the picture %s', (_, input, tip) => {
   const adjust = {
     plugin: 'p',
     kind: 'editSteps',
@@ -301,18 +306,18 @@ it.each([
       input={input}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
-  const swap = page.tagged('button').find((b) => b.class?.includes('crop-turn'))
+  const swap = page.tagged('button').find((b) => b.class?.includes('link unavailable'))
   expect({ disabled: swap?.['aria-disabled'], tip: swap?.['data-tip'] }).toEqual({ disabled: 'true', tip })
 })
 
 it.each([
-  ['greyed with no crop', null, true],
-  ['ready with one', { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, false],
-])('a crop’s 重置 is always there, so the panel does not shift: %s', (_, crop, disabled) => {
+  ['free with no crop', null, '自由'],
+  ['the crop ratio with one', { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, '1:1'],
+])('a crop keeps a ratio choice visible: %s', (_, crop, selected) => {
   const adjust = {
     plugin: 'p',
     kind: 'editSteps',
@@ -327,14 +332,9 @@ it.each([
       input={{ width: 1024, height: 1024, kind: 'image' }}
       check={undefined}
       models={offering}
-      cannotSelect={undefined}
+      {...typing}
       onChange={() => undefined}
     />,
   )
-  expect(
-    page
-      .tagged('button')
-      .filter((b) => b.class === 'chip')
-      .map((b) => 'disabled' in b),
-  ).toEqual([disabled])
+  expect(page.text()).toContain(selected)
 })

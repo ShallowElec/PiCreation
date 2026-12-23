@@ -38,7 +38,7 @@ import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { Engine, Text } from '../icons'
-import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
+import { modelName, pickTier, priceText as modelPriceText, runSeconds, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
 import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
@@ -123,7 +123,7 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
         }}
       >
         {tierName(tier, model)}
-        {cost && <span className="quiet-inline">{priceText(cost)}</span>}
+        {cost && <span className="quiet-inline">{modelPriceText(cost)}</span>}
       </MenuItem>
     )
   }
@@ -1025,6 +1025,37 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
   }
 }
 
+/** About how long a run takes, as it reads beside its button. */
+export const aboutSeconds = (seconds: number): string => `约 ${Math.max(1, Math.round(seconds))} 秒`
+
+/** What a run of edit steps takes and costs. */
+export interface StepsPrice extends Estimated {
+  /** Nothing it runs on is paid for: neither a platform nor a machine rented by the time. */
+  free: boolean
+  /** What the server's owner charges for an hour of its GPU, when it runs there for a member. */
+  rate: Cost | null
+}
+
+/** What running steps checked as `checks` takes and costs, a step they do not time adding nothing; null with none checked. */
+export function useStepsPrice(store: Store, checks: readonly StepCheck[]): StepsPrice | null {
+  const info = useStore(store, (s) => s.backend)
+  const charged = useStore(store, (s) => (s.server?.role === 'member' ? (s.serverState?.rate ?? null) : null))
+  if (!checks.length) return null
+  // A check names each backend by the name people know it by.
+  const at = checks.flatMap((c) => c.runs ?? []).map((r) => info.backends.find((b) => b.name === r.backend))
+  const timed = checks.flatMap((c) => c.seconds ?? [])
+  return {
+    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    costs: sumCosts(checks.flatMap((c) => c.costs)),
+    free: at.every((b) => b !== undefined && !b.cloud && !b.billed),
+    rate: at.some((b) => b?.machine === SERVER_MACHINE) ? charged : null,
+  }
+}
+
+/** The price of a run of edit steps in a few characters. */
+export const priceText = ({ costs, free, rate }: StepsPrice): string =>
+  costs.length ? costs.map(money).join(' + ') : rate ? `${money(rate)}/显卡小时` : free ? '免费' : '价格未知'
+
 /**
  * What a run takes and costs, in the inspector's foot: the time, when known, and the cost, 免费 when the run is `free`,
  * or 价格未知 when it is neither priced nor free, as at a platform that names no price, each a label over its value. The
@@ -1037,7 +1068,7 @@ export function Estimate({ estimate, free, rate = null }: { estimate: Estimated 
     <span className="run-estimate">
       {seconds !== undefined && (
         <Stat label="预计用时" mono>
-          约 {Math.max(1, Math.round(seconds))} 秒
+          {aboutSeconds(seconds)}
         </Stat>
       )}
       {costs.length > 0 ? (

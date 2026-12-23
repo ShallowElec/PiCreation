@@ -72,7 +72,7 @@ export const APP_COMMANDS = [
   { id: 'runOpen', title: '生成这张图片', category: '聚焦', effect: 'run', when: 'scope.run' },
   { id: 'previousStep', title: '上一个步骤', category: '编辑', effect: 'read' },
   { id: 'nextStep', title: '下一个步骤', category: '编辑', effect: 'read' },
-  { id: 'applyStep', title: '运行到所选步骤', category: '编辑', effect: 'run', when: 'scope.run' },
+  { id: 'applyStep', title: '应用编辑', category: '编辑', effect: 'run', when: 'scope.run' },
   { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
@@ -120,7 +120,7 @@ const bind = <C extends AppCommand>(command: C, keys: string[], when: string) =>
  * canvas's pictures says `!edit`: there it would act on the picture being edited, or on others hidden behind it.
  */
 export const APP_KEYBINDINGS = [
-  bind('fitAll', ['Shift+1'], 'canvas && !edit'),
+  bind('fitAll', ['Shift+1'], 'canvas'),
   bind('fitSelection', ['Shift+2'], 'canvas && !edit'),
   bind('zoomReset', ['Mod+0'], 'canvas'),
   bind('zoomIn', ['Mod++', 'Mod+='], 'canvas'),

@@ -180,17 +180,31 @@ it('a project file pasted in a project shared to be looked at only still comes i
   expect(pasted(['view', 'own'], file)).toEqual({ brought: ['project'], said: [] })
 })
 
-it.each([
-  ['with the step’s tool only in hand leaves the editor at once', false, { cancelled: 0, left: 1 }],
-  ['with the tool’s drag under way cancels the drag first, and only the next one leaves the editor', true, { cancelled: 1, left: 0 }],
-])('Escape in the editor %s', (_, dragging, first) => {
+it('V puts away the active tool on the picture page', () => {
   const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
-  store.set({ tool: 'edit' })
+  const putAway = vi.fn()
+  const { handlers } = keyHandlers({ store, scene: {}, page: { do: { putAway } } } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.selectTool({} as KeyboardEvent)
+  expect(putAway).toHaveBeenCalledOnce()
+})
+
+it('the fit shortcut on the picture page fits the picture and keeps the rest of the canvas away', () => {
+  const fitEdit = vi.fn()
+  const fitAll = vi.fn()
+  const { handlers } = keyHandlers({ scene: {}, page: {}, fitEdit, navigation: { fitAll } } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.fitAll({} as KeyboardEvent)
+  expect(fitEdit).toHaveBeenCalledOnce()
+  expect(fitAll).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('Escape cancels any gesture, puts away the tool and then leaves the picture (dragging %s)', (dragging) => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const exitEdit = vi.fn()
   const cancel = vi.fn()
   if (dragging) underWay(cancel)
+  const putAway = vi.fn().mockReturnValueOnce(true).mockReturnValue(false)
   const keys = {
-    ...keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0]),
+    ...keyHandlers({ store, scene: {}, page: { do: { putAway } } } as unknown as Parameters<typeof keyHandlers>[0]),
     keymap: [{ command: 'escape', plugin: APP, keys: ['Escape'], when: 'canvas', label: '退出或取消选择' }],
     context: { canvas: true, edit: true },
     editing: true,
@@ -203,10 +217,14 @@ it.each([
   const page = mount(createElement(Keys))
   const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
   const escape = () => window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape', code: 'Escape', ...modifiers }))
+  if (dragging) escape()
+  expect(cancel).toHaveBeenCalledTimes(dragging ? 1 : 0)
+  expect(putAway).not.toHaveBeenCalled()
   escape()
-  expect({ cancelled: cancel.mock.calls.length, left: exitEdit.mock.calls.length }).toEqual(first)
+  expect(putAway).toHaveBeenCalledOnce()
+  expect(exitEdit).not.toHaveBeenCalled()
   escape()
-  expect({ cancelled: cancel.mock.calls.length, left: exitEdit.mock.calls.length }).toEqual({ ...first, left: first.left + 1 })
+  expect(exitEdit).toHaveBeenCalledOnce()
   page.show(null)
 })
 

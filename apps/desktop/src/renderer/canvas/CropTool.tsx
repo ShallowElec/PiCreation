@@ -4,6 +4,7 @@
  * panel (`CropRatios`) holds while the handles are dragged, as in image editors; the size kept reads out meanwhile.
  */
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import type { EditStepContribution } from '@picreation/plugin-api'
 import { Orientation } from '../icons'
 import { Unavailable } from '../ui/labels'
 import { Choice } from './controls'
@@ -29,16 +30,53 @@ const RATIO_TOLERANCE = 1e-3
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
+/** How a picture is turned: clockwise by `rotate` degrees, then mirrored side to side if `flip`. */
+export interface Turned {
+  rotate: number
+  flip: boolean
+}
+
+/** Whether a kind of step with `fields` turns what it crops: it has quarter turns, `rotate`, and a mirror, `flip`. */
+export const turns = (fields: EditStepContribution['settings']): boolean =>
+  fields['rotate']?.type === 'choice' && fields['flip']?.type === 'boolean' && Object.values(fields).some((f) => f.type === 'crop')
+
+/** How `settings` turn a picture the kind with `fields` crops, which is cropped as it shows once turned. */
+export const turnOf = (fields: EditStepContribution['settings'], settings: Record<string, unknown>): Turned =>
+  turns(fields) ? { rotate: Number(settings['rotate']) || 0, flip: settings['flip'] === true } : { rotate: 0, flip: false }
+
+const quarter = ({ x, y, w, h }: Crop): Crop => ({ x: 1 - y - h, y: x, w: h, h: w })
+const quarters = (c: Crop, n: number): Crop => (n > 0 ? quarters(quarter(c), n - 1) : c)
+const mirrored = (c: Crop): Crop => ({ ...c, x: 1 - c.x - c.w })
+
+/** Crop `c` of a picture as it lies on that picture turned as `t`, which is how the tool shows it. */
+export const turnCrop = (c: Crop | null, t: Turned): Crop | null => {
+  const at = c && quarters(c, t.rotate / 90)
+  return at && t.flip ? mirrored(at) : at
+}
+
+/** The crop of the picture that lies as `c` on it once turned as `t`. */
+export const unturnCrop = (c: Crop | null, t: Turned): Crop | null => c && quarters(t.flip ? mirrored(c) : c, (4 - t.rotate / 90) % 4)
+
+/** The size of a picture of `size` turned as `t`. */
+export const turnSize = <S extends { width: number; height: number }>(size: S, t: Turned): S =>
+  t.rotate % 180 ? { ...size, width: size.height, height: size.width } : size
+
+/** No ratio held. */
+export const FREE = '自由'
+
 /**
  * The ratios a crop can be held to: width over height, of the picture's own (`aspect`) for 原比例; null for 自由. Each
  * is by its name, as the panel shows it on a wide crop. One that `turns` reads and holds the other way round on an
  * upright crop, 4:3 as 3:4, as in image editors, so a portrait picture needs no chips of its own.
  */
 const RATIOS: { name: string; of(aspect: number): number | null; turns?: true }[] = [
-  { name: '自由', of: () => null },
+  { name: FREE, of: () => null },
   { name: '1:1', of: () => 1 },
   { name: '4:3', of: () => 4 / 3, turns: true },
+  { name: '3:2', of: () => 3 / 2, turns: true },
   { name: '16:9', of: () => 16 / 9, turns: true },
+  { name: '21:9', of: () => 21 / 9, turns: true },
+  { name: '5:4', of: () => 5 / 4, turns: true },
   { name: '原比例', of: (aspect) => aspect },
 ]
 
@@ -87,8 +125,15 @@ function heldRatio(chosen: string | null, crop: Crop | null, aspect: number): st
     return ratio === null || Math.abs(shape / ratio - 1) < RATIO_TOLERANCE
   }
   if (chosen !== null && has(chosen)) return chosen
-  return (crop && RATIOS.find((r) => r.of(aspect) !== null && has(r.name))?.name) ?? '自由'
+  return (crop && RATIOS.find((r) => r.of(aspect) !== null && has(r.name))?.name) ?? FREE
 }
+
+/** The first of the ratios, by name, for which `has` its value on a picture of `aspect`, turned for an `upright` one; else 自由. */
+export const ratioThat = (has: (ratio: number) => boolean, aspect: number, upright: boolean): string =>
+  RATIOS.find((r) => {
+    const ratio = ratioOf(r.name, aspect, upright)
+    return ratio !== null && has(ratio)
+  })?.name ?? FREE
 
 /**
  * Crop `c` of a picture `aspect` wide for each unit high, with `handle` dragged by `dx`, `dy` (shares of the picture's
@@ -264,12 +309,79 @@ export function CropFrame({
   )
 }
 
+/** A ratio's own shape on its tile, its long side 24 px. */
+const shapeStyle = (ratio: number | null): CSSProperties =>
+  ratio ? { width: Math.round(24 * Math.min(1, ratio)), height: Math.round(24 * Math.min(1, 1 / ratio)) } : { width: 24, height: 18 }
+
+/**
+ * The ratios as tiles, each with its shape, and 横竖对调 beside their name; `why` says why there is nothing to turn. On
+ * something `upright` they read the other way round, 3:4 for 4:3; `aspect` is the picture's own, of 原比例.
+ */
+export function RatioField({
+  name,
+  aspect,
+  upright,
+  why,
+  onPick,
+  onTurn,
+}: {
+  name: string
+  aspect: number
+  upright: boolean
+  why: string | undefined
+  onPick(name: string, ratio: number | null): void
+  onTurn(): void
+}) {
+  // 原比例 comes first, where one looks for the way back.
+  const offered = [...RATIOS.slice(-1), ...RATIOS.slice(0, -1)]
+  const turn = (
+    <>
+      <Orientation />
+      横竖对调
+    </>
+  )
+  return (
+    <div className="field">
+      <span className="step-field-head">
+        <span className="label">比例</span>
+        {why ? (
+          <Unavailable look="link" reason="unsupported" why={why}>
+            {turn}
+          </Unavailable>
+        ) : (
+          <button className="link" onClick={onTurn}>
+            {turn}
+          </button>
+        )}
+      </span>
+      <div className="ratios">
+        <Choice
+          label="比例"
+          value={name}
+          options={offered.map((r) => {
+            const ratio = ratioOf(r.name, aspect, upright)
+            return {
+              value: r.name,
+              label: (
+                <>
+                  <i className={ratio === null ? 'free' : undefined} style={shapeStyle(ratio)} />
+                  {r.turns && upright ? r.name.split(':').reverse().join(':') : r.name}
+                </>
+              ),
+            }
+          })}
+          onChange={(chosen) => onPick(chosen, ratioOf(chosen, aspect, upright))}
+        />
+      </div>
+    </div>
+  )
+}
+
 /**
  * The ratios to hold a crop to, for a picture `input` pixels in size: choosing one other than 自由 makes the crop the
- * largest of it in the whole picture around the crop's middle (`fitRatio`), as one change. With no size known nothing
- * can be cut to a ratio, so only 自由 shows chosen. The ratios read as the crop stands, 3:4 on an upright one; 对调横竖,
- * under them with its name, as an icon alone at the row's end read as nothing, makes the largest crop of the crop's
- * shape turned, which a square does not have.
+ * largest of it in the whole picture around the crop's middle (`fitRatio`), as one change; 横竖对调 makes the largest crop
+ * of the crop's shape turned, which a square does not have. With no size known nothing can be cut to a ratio, so only
+ * 自由 shows chosen.
  */
 export function CropRatios({
   crop,
@@ -281,35 +393,22 @@ export function CropRatios({
   onChange(crop: Crop | null): void
 }) {
   const aspect = input ? input.width / input.height : NaN
-  const [shape, turned] = [shapeOf(crop, aspect), upright(crop, aspect)]
-  const name = heldRatio(useRatio(), crop, aspect)
-  const why = !input ? '尺寸未知' : square(shape) ? '正方形不分横竖' : undefined
+  const shape = shapeOf(crop, aspect)
   const cut = (ratio: number) => {
     const next = fitRatio(crop, ratio, aspect)
     if (next !== crop) onChange(next)
   }
   return (
-    <div className="crop-ratios">
-      <Choice
-        value={name}
-        options={RATIOS.map((r) => ({ value: r.name, label: r.turns && turned ? r.name.split(':').reverse().join(':') : r.name }))}
-        onChange={(chosen) => {
-          setRatio(chosen)
-          const ratio = ratioOf(chosen, aspect, turned)
-          if (input && ratio !== null) cut(ratio)
-        }}
-      />
-      {why ? (
-        <Unavailable look="chip crop-turn" reason="unsupported" why={why}>
-          <Orientation />
-          对调横竖
-        </Unavailable>
-      ) : (
-        <button className="chip crop-turn" onClick={() => cut(1 / shape)}>
-          <Orientation />
-          对调横竖
-        </button>
-      )}
-    </div>
+    <RatioField
+      name={heldRatio(useRatio(), crop, aspect)}
+      aspect={aspect}
+      upright={upright(crop, aspect)}
+      why={!input ? '尺寸未知' : square(shape) ? '正方形不分横竖' : undefined}
+      onPick={(chosen, ratio) => {
+        setRatio(chosen)
+        if (input && ratio !== null) cut(ratio)
+      }}
+      onTurn={() => cut(1 / shape)}
+    />
   )
 }
