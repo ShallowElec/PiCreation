@@ -84,15 +84,28 @@ describe('the ComfyUI client', () => {
   })
 
   describe('once the connection to a running workflow is lost', () => {
-    /** A run in the moment its connection drops, on a network that takes what is posted and answers nothing else. */
+    const away = (): Response => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENETUNREACH' } })
+    }
+    const running = (path: string) => Response.json(path === '/queue' ? { queue_running: [[0, 'p-1']], queue_pending: [] } : {})
+    const picture = { filename: 'picture.png', subfolder: '', type: 'output' }
+    const done = () => Response.json({ 'p-1': { outputs: { '9': { images: [picture] } } } })
+    /** Lets the time of the next try pass, and the connection it opens stand. */
+    const reconnect = async () => {
+      await vi.advanceTimersByTimeAsync(2_000)
+      Socket.latest!.send('open')
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    /** A run in the moment its connection drops, on a network that takes what is posted and answers the rest by `network.get`. */
     const lost = async (signal = new AbortController().signal) => {
       vi.useFakeTimers()
       vi.stubGlobal('WebSocket', Socket)
       const posted: [string, unknown][] = []
+      const network: { get(path: string): Response } = { get: away }
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, { method, body }: { method?: string; body?: string } = {}) => {
-          if (method !== 'POST') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENETUNREACH' } })
+          if (method !== 'POST') return network.get(new URL(url).pathname)
           if (!url.endsWith('/prompt')) posted.push([new URL(url).pathname, JSON.parse(body!)])
           return Response.json({ prompt_id: 'p-1' })
         }),
@@ -100,12 +113,13 @@ describe('the ComfyUI client', () => {
       const phases: unknown[] = []
       let ended: unknown = 'not yet'
       const progress = ({ phase }: Progress) => void phases.push(phase)
-      new Comfy('http://comfy.test', () => {}).run({}, { signal, progress }, () => {}).catch((error: unknown) => (ended = error))
+      const settled = (outcome: unknown) => (ended = outcome)
+      new Comfy('http://comfy.test', () => {}).run({}, { signal, progress }, () => {}).then(settled, settled)
       Socket.latest!.send('open')
       await vi.advanceTimersByTimeAsync(0)
       Socket.latest!.send('close')
       await vi.advanceTimersByTimeAsync(0)
-      return { posted, phases, ended: () => ended }
+      return { posted, phases, network, ended: () => ended }
     }
 
     afterEach(() => {
@@ -123,6 +137,30 @@ describe('the ComfyUI client', () => {
         message: '与 ComfyUI 的连接断开，60 秒内没有恢复，请检查网络后重试',
         code: 'comfy_connection_lost',
       })
+    })
+
+    it('tries for a minute again when it drops after it was back', async () => {
+      const { network, ended } = await lost()
+      network.get = running
+      await reconnect()
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      network.get = away
+      Socket.latest!.send('close')
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(ended()).toBe('not yet')
+      network.get = done
+      await reconnect()
+      expect(ended()).toEqual([picture])
+    })
+
+    it.each([502, 503, 504])('goes on after a proxy that answers %i while it does not reach ComfyUI', async (status) => {
+      const { network, ended } = await lost()
+      network.get = () => new Response('<h1>Bad Gateway</h1>', { status })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(ended()).toBe('not yet')
+      network.get = done
+      await reconnect()
+      expect(ended()).toEqual([picture])
     })
 
     it('ends at once when it is cancelled, and calls the workflow off', async () => {

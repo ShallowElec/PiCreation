@@ -53,10 +53,11 @@ const SOCKET_OPEN_MS = 10_000
 const RECONNECT_MS = 60_000
 const RECONNECT_EVERY_MS = 2_000
 
-/** Whether `error` says the server could not be reached, rather than what it answered. */
+/** Whether `error` says the server could not be reached, itself or by the proxy before it, rather than what it answered. */
 const dropped = (error: unknown) =>
   ['comfy_connection_lost', 'comfy_unreachable'].includes((error as Partial<Failure>).code ?? '') ||
   (error as Error).name === 'TimeoutError'
+const lost = () => failure('与 ComfyUI 的连接断开', 'comfy_connection_lost')
 /** Whether nothing listens at the server's address any more: `fetch` keeps the system's reason under its own error. */
 const refused = (error: unknown) => {
   const { cause } = error as { cause?: { cause?: { code?: unknown } } }
@@ -206,16 +207,17 @@ export class Comfy {
 
   /**
    * Goes on with a workflow after the connection dropped: ComfyUI runs it whether or not anyone listens. A server that
-   * refuses connections has stopped, and the workflow with it.
+   * refuses connections has stopped, and the workflow with it. One that drops again after it was back is tried for as
+   * long again: a proxy that closes quiet connections does so many times in a long run.
    */
   async #goOn(queued: Queued, follow: Follow): Promise<Image[] | null> {
-    const until = Date.now() + RECONNECT_MS
+    let until: number | undefined
     for (;;) {
       try {
         if (follow.signal.aborted) throw follow.signal.reason
         follow.progress({ phase: '连接中断，正在重连' })
         await this.json('/queue', undefined, AbortSignal.timeout(SOCKET_OPEN_MS))
-        return await this.#pickUp(queued, follow)
+        return await this.#pickUp(queued, follow, () => (until = undefined))
       } catch (error) {
         if (follow.signal.aborted) {
           this.#callOff(queued.prompt)
@@ -223,8 +225,13 @@ export class Comfy {
         }
         if (!dropped(error)) throw error
         if (refused(error)) throw failure('ComfyUI 在生成途中停止了，请重试', 'comfy_stopped')
+        until ??= Date.now() + RECONNECT_MS
         if (Date.now() >= until)
-          throw failure(`与 ComfyUI 的连接断开，${RECONNECT_MS / 1000} 秒内没有恢复，请检查网络后重试`, 'comfy_connection_lost')
+          throw failure(
+            `与 ComfyUI 的连接断开，${RECONNECT_MS / 1000} 秒内没有恢复，请检查网络后重试`,
+            'comfy_connection_lost',
+            (error as Failure).said,
+          )
       }
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, RECONNECT_EVERY_MS)
@@ -256,7 +263,8 @@ export class Comfy {
     }
   }
 
-  async #pickUp(queued: Queued, follow: Follow): Promise<Image[] | null> {
+  /** `following` hears that the server still has the workflow and is listened to again. */
+  async #pickUp(queued: Queued, follow: Follow, following?: () => void): Promise<Image[] | null> {
     // Listening starts first, so the end cannot slip by between looking at the history and at the queue.
     const watch = await this.#watch(queued, follow)
     try {
@@ -266,7 +274,10 @@ export class Comfy {
       const holds = (items: unknown[][]) => items.some((item) => item[1] === queued.prompt)
       // It says that it started a workflow only once, so one already running would read as waiting until its next step.
       if (holds(queue.queue_running)) follow.progress({ phase: '生成中' })
-      if (holds([...queue.queue_running, ...queue.queue_pending])) return await watch.images()
+      if (holds([...queue.queue_running, ...queue.queue_pending])) {
+        following?.()
+        return await watch.images()
+      }
       // It may have finished between the two looks, leaving the queue for the history.
       const again = await this.json<Record<string, History>>(`/history/${queued.prompt}`)
       return again[queued.prompt] ? imagesOf(again[queued.prompt]!) : null
@@ -345,7 +356,7 @@ export class Comfy {
     signal.addEventListener('abort', cancel, { once: true })
     const ended = new Promise<void>((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
-      socket.addEventListener('close', () => reject(failure('与 ComfyUI 的连接断开', 'comfy_connection_lost')))
+      socket.addEventListener('close', () => reject(lost()))
       socket.addEventListener('message', (event: MessageEvent) => {
         if (event.data instanceof ArrayBuffer) {
           const bytes = Buffer.from(event.data)
@@ -386,7 +397,10 @@ export class Comfy {
       images: async (): Promise<Image[]> => {
         await ended
         await writing
-        return imagesOf((await this.json<Record<string, History>>(`/history/${prompt}`))[prompt] ?? {})
+        const history = await this.json<Record<string, History>>(`/history/${prompt}`).catch((error: unknown) => {
+          throw dropped(error) ? lost() : error
+        })
+        return imagesOf(history[prompt] ?? {})
       },
       stop: () => {
         signal.removeEventListener('abort', cancel)
