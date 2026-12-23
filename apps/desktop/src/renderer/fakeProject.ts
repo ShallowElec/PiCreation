@@ -1,10 +1,17 @@
 /** For the page's tests: a project others work in too, with its kernel, and the page that has it open. */
 import { CommandBus, type CommandDef, type ProjectDocument } from '@picreation/core'
 import type { Session, Update } from '@picreation/kernel/shared/api'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { act } from 'react'
 import { vi } from 'vitest'
 import { api } from './bridge'
 import { Store } from './store'
+
+/** What the kernel says of a project whose disk is full. */
+export const FULL: Required<Worded> = {
+  message: '项目未保存到磁盘：磁盘空间不足，腾出空间后重试',
+  detail: "ENOSPC: no space left on device, open 'project.json'",
+}
 
 /** Arguments a command takes as they are. */
 export const anyArgs = <A>() => ({ safeParse: (data: unknown) => ({ success: true, data }) }) as unknown as CommandDef<A>['args']
@@ -63,7 +70,7 @@ export function openProject(commands: readonly Pick<CommandDef, 'id'>[], documen
     if (trouble === 'forgotten') return { ok: false, code: 'forgotten', rev: bus.rev, message: '' }
     const outcome = bus.execute({ command, args, actor: 'user', baseRev: baseRev!, id: id! })
     if (trouble === 'no answer') throw new Error('connection lost')
-    return trouble === 'disk full' && outcome.ok ? { ok: false, code: 'unsaved', rev: outcome.rev, message: '' } : outcome
+    return trouble === 'disk full' && outcome.ok ? { ok: false, code: 'unsaved', rev: outcome.rev, ...FULL } : outcome
   })
   const restart = () => start(bus.document)
   const nodes = () => bus.document.nodes

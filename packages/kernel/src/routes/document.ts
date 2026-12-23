@@ -7,8 +7,10 @@ import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
 import type { Principal } from '../shared/auth'
 import { readImage } from '../shared/image'
+import { because } from '../shared/reason'
 import { KernelError, type Handlers } from '../shared/rpc'
 import { cardsTakenOut } from '../shotCommands'
+import { told } from '../told'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
@@ -125,11 +127,11 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         const outcome = s.execute(kept, ctx.principal)
         if (outcome.ok && request.command === 'film.save') {
           // A writer may immediately close the project when this returns. The newest write has this edit too.
-          const isWritten = await s.written(s.bus.rev).then(
-            () => true,
-            () => false,
+          const failure = await s.written(s.bus.rev).then(
+            () => undefined,
+            (error: unknown) => told(because('项目未保存到磁盘', error), accountNeeded, ctx.principal?.scopes.includes('admin')),
           )
-          if (!isWritten) return { ok: false, code: 'unsaved', message: '项目未保存到磁盘', rev: outcome.rev }
+          if (failure) return { ok: false, code: 'unsaved', message: failure.message, detail: failure.detail, rev: outcome.rev }
         }
         return outcome
       }

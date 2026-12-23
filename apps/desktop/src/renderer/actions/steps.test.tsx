@@ -175,11 +175,12 @@ it.each<[string, () => Promise<StepCheck[]>]>([
 
 it('hands over the words set of a step whose plugin is gone meanwhile, which nothing can bring up to date', async () => {
   const page = open(step('s', { text: '旧' }))
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [], blocker: '插件已移除', cause: 'missing' }])
+  const detail = 'ENOENT: no such file or directory'
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [], blocker: '插件已移除', cause: 'missing', detail }])
   page.set('s', { text: '新' }, NEW)
   await page.pass()
   expect([said(page.kept()), page.editor().status, page.saves.mock.calls.length]).toEqual([['s 旧'], 'saved', 0])
-  expect(vi.mocked(toast).mock.calls).toEqual([['插件已移除', 10_000, undefined, '「灯塔」的编辑步骤\n新']])
+  expect(vi.mocked(toast).mock.calls).toEqual([['插件已移除', 10_000, undefined, `「灯塔」的编辑步骤\n新\n\n${detail}`]])
 })
 
 it.each<[string, (page: ReturnType<typeof open>) => void]>([

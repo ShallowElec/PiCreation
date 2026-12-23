@@ -13,11 +13,13 @@ import {
   type JoinedShot,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { filmChange } from '@picreation/kernel/shared/reviews'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { joinsFollowed } from '@picreation/kernel/shared/shots'
 import { placeAfter, stepsOf, type Step } from '@picreation/kernel/shared/steps'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { wordsOf } from '../../shared/failure'
 import { cardOf, commandFor, commandOf, partsOf, withParts } from '../actions/cards'
 import { explain } from '../actions/refusal'
 import { api, randomId } from '../bridge'
@@ -45,6 +47,15 @@ function letGoOf(deleted: '卡片' | '步骤', words: readonly string[]): void {
   else toast(`${deleted}已删除，未保存的改动已丢弃`)
 }
 
+/** Nothing was heard of the project, or what it says keeps it from saving. */
+type Trouble = 'offline' | Worded
+
+const troubleOf = (error: unknown): Trouble => {
+  if (!(error instanceof KernelError)) return 'offline'
+  const why = wordsOf(error)
+  return { ...why, message: `保存失败：${why.message}` }
+}
+
 interface Work {
   /** The project's film with the edits not saved yet made on it, and what this page has open. */
   film: OpenFilm
@@ -54,6 +65,8 @@ interface Work {
   doc: ProjectDocument
   status: 'saved' | 'saving' | 'offline' | 'failed' | 'conflict'
   error: string
+  /** What the system said of it, behind 「详情」. */
+  detail?: string | undefined
   /** Where someone else changed the same as an edit that waits: the person is to say what stands there. */
   asked: readonly Asked[]
   /** The records that take no edit, as the page cannot read them. */
@@ -120,9 +133,9 @@ class Writer {
   private goOn?: () => void
   private saving?: Promise<void>
   private timer?: ReturnType<typeof setTimeout>
-  /** How often in a row nothing could be saved, and whether the project said so or nothing was heard of it. */
+  /** How often in a row nothing could be saved, and why. */
   private failed = 0
-  private trouble?: 'failed' | 'offline'
+  private trouble?: Trouble
   /** Why the last edit was not taken. */
   private refused = ''
 
@@ -159,10 +172,11 @@ class Writer {
     const { film, unreadable } = readFilm(nodes)
     const asked = this.edits.flatMap(({ clashes }) => clashes ?? [])
     const status = asked.length ? 'conflict' : !this.edits.length ? 'saved' : !online ? 'offline' : this.waiting()
+    const why = status === 'failed' && typeof this.trouble === 'object' ? this.trouble : undefined
     const says = {
       conflict: () => (asked.length > 1 ? `${asked.length} 处两边都改了` : `${clashName(nodes, asked[0]!)} 两边都改了`),
       offline: () => '未连接，改动已保留',
-      failed: () => '保存失败，请重试',
+      failed: () => why?.message ?? '保存失败，请重试',
       saving: () => '',
       saved: () => '',
     }
@@ -172,6 +186,7 @@ class Writer {
       doc: { ...doc, nodes },
       status,
       error: says[status]() || this.refused || (unreadable.length ? `无法读取${listed(nodes, unreadable)}` : ''),
+      detail: why?.detail,
       asked,
       closed: new Set(unreadable),
     }
@@ -179,7 +194,8 @@ class Writer {
 
   /** What saving is at while the page is connected. */
   private waiting() {
-    return this.trouble ?? (this.edits.some((edit) => edit.refused !== undefined) ? 'failed' : 'saving')
+    if (this.trouble === 'offline') return 'offline'
+    return this.trouble || this.edits.some((edit) => edit.refused !== undefined) ? 'failed' : 'saving'
   }
 
   private publish() {
@@ -534,7 +550,7 @@ class Writer {
   }
 
   /** Has everything wait, longer each time in a row that nothing got through, and says why. */
-  private putOff(trouble?: 'failed' | 'offline') {
+  private putOff(trouble?: Trouble) {
     const due = afterTries(this.failed++)
     for (const edit of this.edits) edit.due = due
     if (trouble) this.trouble = trouble
@@ -547,11 +563,11 @@ class Writer {
   }
 
   /** Lets go of `edit` of a card, as trying again would end the same: the person can still copy its words. */
-  private drop(edit: Edit, why: string) {
+  private drop(edit: Edit, { message, detail }: Worded) {
     this.edits.splice(this.edits.indexOf(edit), 1)
     letGo()
     const words = [...edit.writes].flatMap(([id, { base, mine }]) => writtenIn(this.seen.doc.nodes, id, base, mine))
-    if (edit.writes.size) toast(why, GIVEN_UP_MS, undefined, words.join('\n\n') || undefined)
+    if (edit.writes.size) toast(message, GIVEN_UP_MS, undefined, [...words, ...(detail ? [detail] : [])].join('\n\n') || undefined)
   }
 
   /**
@@ -574,14 +590,15 @@ class Writer {
     const tool = stepsOf({ steps }).some((s) => s.id === step.id) ? undefined : { after, step: { ...step, settings: had } }
     const checks = await api.checkSteps(card, tool && { tool }).catch((error: unknown) => {
       console.warn('[film] no answer to a check:', error)
+      return troubleOf(error)
     })
     await this.uncomposed()
     if (this.seen.documentId === documentId && this.edits.includes(edit)) {
-      const check = checks?.find((one) => one.id === step.id)
+      const check = Array.isArray(checks) ? checks.find((one) => one.id === step.id) : undefined
       if (check?.settings) bringUpToDate(this.edits, id, step.id, check.settings as Step['settings'])
-      else if (!checks) this.putOff('offline')
+      else if (!Array.isArray(checks)) this.putOff(checks)
       else if (!check || check.cause === 'starting') this.putBack(edit)
-      else this.drop(edit, check.blocker ?? '插件没有更新这一步的设置')
+      else this.drop(edit, { message: check.blocker ?? '插件没有更新这一步的设置', detail: check.detail })
     }
     this.takeIn()
     this.lay()
@@ -600,7 +617,7 @@ class Writer {
         if (error instanceof KernelError && error.code === 'invalid')
           return { ok: false, code: 'failed', message: error.message, rev: -1 } as const
         console.warn('[film] no answer to a save:', error)
-        return { ok: false, code: 'lost', rev: -1 } as const
+        return { ok: false, code: 'lost', rev: -1, why: troubleOf(error) } as const
       }),
     )
     // Nobody remembers what came of it any more: the document tells, once the page has it as it is by now.
@@ -622,9 +639,9 @@ class Writer {
       else if (answer.code === 'stale' && !again) delete edit.flight
       // It tells nothing of the kernel the page is joined to since, which gets it at once.
       if (this.seen.documentId === documentId)
-        this.putOff(answer.code === 'stale' ? undefined : answer.code === 'lost' ? 'offline' : 'failed')
+        this.putOff(answer.code === 'stale' ? undefined : answer.code === 'lost' ? answer.why : answer)
     } else if (answer.code !== 'declined' && this.edits.includes(edit) && [...edit.writes.keys()].every((id) => cardOf(id))) {
-      this.drop(edit, explain(answer))
+      this.drop(edit, { message: explain(answer) })
     } else {
       // The project does not take this one, which is no reason to keep the others.
       delete edit.flight

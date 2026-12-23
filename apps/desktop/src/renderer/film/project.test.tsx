@@ -12,6 +12,7 @@ import {
 } from '@picreation/kernel/shared/film'
 import { followCut, storedCut } from '@picreation/kernel/shared/followCut'
 import { NOTHING_OFFERED } from '@picreation/kernel/shared/image'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { withNextJoined } from '@picreation/kernel/shared/shotEdits'
 import { boardClips, emptyCut } from '@picreation/kernel/shared/timeline'
 import { act } from 'react'
@@ -21,7 +22,7 @@ import { projects } from '../actions/projects'
 import { api } from '../bridge'
 import { LeaveQuestion } from '../chrome/LeaveQuestion'
 import { mount } from '../fakeDom'
-import { anyArgs, openProject } from '../fakeProject'
+import { anyArgs, FULL, openProject } from '../fakeProject'
 import { goTo } from '../pages'
 import { saveToLeave } from '../leave'
 import { keepOpened } from '../store'
@@ -720,9 +721,30 @@ it('tries a save that failed again after longer and longer pauses, and at once w
   await page.edit(named('粗剪'))
   await page.pass(400 + 7000)
   expect(page.times.map((time) => time - page.times[0]!)).toEqual([0, 1000, 3000, 7000])
-  expect(page.read()).toMatchObject({ status: 'failed', error: '保存失败，请重试' })
+  expect(page.read().status).toBe('failed')
   expect(await act(page.read().flush)).toBe(true)
   expect([nameIn(page.stored()), page.read().status]).toEqual(['粗剪', 'saved'])
+})
+
+it.each<[string, string, (page: ReturnType<typeof open>) => unknown]>([
+  ['the project’s file cannot be written', FULL.message, (page) => page.troubles.push('disk full')],
+  [
+    'the kernel fails at it',
+    '保存失败：操作未完成，请重试',
+    (page) => page.saves.mockRejectedValueOnce(new KernelError('internal', '操作未完成，请重试', { detail: FULL.detail })),
+  ],
+])('says why an edit is not saved where %s, with what the system said behind 详情', async (_, why, fail) => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  const page = open()
+  const notice = mount(<SaveProblem store={page.store} />)
+  fail(page)
+  await page.edit(named('粗剪'))
+  await page.pass(400)
+  expect([notice.text().includes(why), notice.text().includes(FULL.detail), notice.said()]).toEqual([true, false, ['重试', '详情']])
+  await notice.click('详情')
+  expect(notice.text()).toContain(FULL.detail)
+  await page.pass(1000)
+  expect([notice.text(), nameIn(page.stored())]).toEqual(['', '粗剪'])
 })
 
 it('saves the rest while the project refuses one edit, which it is asked again after a pause', async () => {

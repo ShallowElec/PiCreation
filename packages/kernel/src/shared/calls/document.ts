@@ -15,10 +15,10 @@ import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 export type Declined = { ok: false; code: 'declined'; message: string; rev: number }
 
 /**
- * An edit of a film the project has since `rev`, but could not write to its file. Sent again under its `id`, it is tried
- * once more.
+ * An edit of a film the project has since `rev`, but could not write to its file, with why and what the system said of it.
+ * Sent again under its `id`, it is tried once more.
  */
-export type Unsaved = { ok: false; code: 'unsaved'; message: string; rev: number }
+export type Unsaved = { ok: false; code: 'unsaved'; message: string; detail?: string | undefined; rev: number }
 
 /** What an undo by the person at a page comes to. */
 export type UndoOutcome = Outcome | Declined
