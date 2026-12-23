@@ -706,7 +706,7 @@ it('names the button of 原图 by what it does for a job that was lost, at no pr
 
 it.each<[string, object, OpenRequest[], boolean]>([
   ['has nothing left of', { code: 'expired' }, [], true],
-  ['may have charged for', { request: 'r1' }, [{ ...lost(), status: 'unknown', reconnects: false }], true],
+  ['may have charged for', { request: 'r1' }, [{ id: 'r1', title: '局部重绘', node: 'p', kind: 'steps', at: 1, status: 'unknown' }], true],
   ['charged for, once that was taken off the list', { request: 'r1' }, [], true],
   ['made nothing of', { request: 'r1' }, [{ id: 'r1', title: '局部重绘', node: 'p', kind: 'steps', at: 1, status: 'failed' }], false],
   ['never had', {}, [], false],
