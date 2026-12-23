@@ -27,6 +27,9 @@ const CAPTIONS = `1
 处处闻啼鸟
 `
 
+/** What the FFmpeg the app comes with must have: without one of them films lose a format, their sound, or both. */
+const ENCODERS = ['h264_videotoolbox', 'libsvtav1', 'libvpx-vp9', 'aac', 'libopus']
+
 const dist = fileURLToPath(new URL('../dist', import.meta.url))
 const windows = process.platform === 'win32'
 const mac = process.platform === 'darwin'
@@ -101,6 +104,8 @@ async function makeFilms(folder, home) {
   const { stdout: about } = await run('ffmpeg', ['-version'])
   if (/--enable-(gpl|nonfree)/.test(about)) throw new Error(`its licence is not one the app may ship:\n${about}`)
   const { stdout: list } = await run('ffmpeg', ['-encoders'])
+  const missing = ENCODERS.filter((name) => !list.includes(` ${name} `))
+  if (missing.length) throw new Error(`it has no ${missing.join(', ')}`)
   const encoders = Object.entries(VIDEO_ENCODERS).flatMap(([format, all]) => all.map((encoder) => ({ ...encoder, format })))
   const has = encoders.filter(({ name }) => list.includes(` ${name} `))
   await writeFile(join(home, 'captions.srt'), CAPTIONS)
@@ -109,7 +114,9 @@ async function makeFilms(folder, home) {
   const captioned = ['-vf', "subtitles=captions.srt:force_style='Fontsize=12.7,Bold=1,Outline=1'"]
   for (const [n, { name, codec, args, format }] of has.entries()) {
     const film = `${n}-${name}.${format}`
-    await run('ffmpeg', [...plain, ...captioned, '-c:v', name, ...args, film])
+    // Where there is hardware, -allow_sw takes it, and Apple's encoder in software would go untried.
+    const forced = args.map((arg) => (arg === '-allow_sw' ? '-require_sw' : arg))
+    await run('ffmpeg', [...plain, ...captioned, '-c:v', name, ...forced, film])
     const shown = ['-show_entries', 'stream=codec_name,width,height:format=duration', '-of', 'json']
     const { streams, format: file } = JSON.parse((await run('ffprobe', [...shown, film])).stdout)
     const read = `${streams[0].codec_name} ${streams[0].width}x${streams[0].height} ${Number(file.duration).toFixed(1)} s`
