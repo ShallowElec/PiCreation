@@ -193,8 +193,14 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       }),
     [store, id, step, kind, after, start],
   )
-  // What was typed for a tool or a step just left goes with it.
-  useEffect(() => () => writer.leave(), [writer])
+  // What was typed for a tool or a step just left goes with it. Its panel is gone by the time that fails, so it is said.
+  useEffect(
+    () => () =>
+      void writer.flush().then((all) => {
+        if (!all) act.failed(new Error(`更改没有保存：${writer.problem() ?? '连接已断开'}`))
+      }),
+    [writer],
+  )
 
   const acts = useMemo((): EditActs => {
     /** Handlers may act again before React renders, so the ref goes along. */

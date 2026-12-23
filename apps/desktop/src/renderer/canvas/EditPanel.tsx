@@ -11,7 +11,7 @@ import { fieldBlocker } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
 import { holds, useStore, type Store } from '../store'
-import { blockedTip, BLOCKED, Stat } from '../ui/labels'
+import { blockedTip, Stat } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
 import type { Crop } from './CropTool'
@@ -25,7 +25,7 @@ import { MissingStep } from './MissingNode'
 import { PictureResults } from './PictureResults'
 import { Estimate, useStepsPrice } from './RecipeBar'
 import { StepSettings, type Sides } from './StepForm'
-import { blockerWords, isBusy } from './stepState'
+import { blockerWords, isBusy, stepName } from './stepState'
 
 type Settings = Step['settings']
 
@@ -147,7 +147,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       store={store}
       page={page}
       {...(c && { icon: stepIcon(c) })}
-      name={c?.data.name ?? BLOCKED.uninstalled}
+      name={stepName(kinds, step.kind)}
       menu={menu}
       {...(shown && { foot, action })}
     >

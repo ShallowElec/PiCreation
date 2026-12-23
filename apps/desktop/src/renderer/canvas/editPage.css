@@ -628,7 +628,7 @@
   text-align: center;
 }
 
-/* From here on the zoom is its percentage alone, and the row stands between the rail and it. */
+/* From here on the zoom is its percentage alone, and the row stands clear of the rail on both sides. */
 @media (width <= 1100px) {
   .edit-zoom > .icon-button {
     display: none;
@@ -638,10 +638,8 @@
     padding: 0 2px;
   }
 
-  /* 98 px at its left and 82 at its right. */
   .edit-page .states {
-    left: calc(50% + 8px);
-    max-width: calc(100% - 180px);
+    max-width: calc(100% - 196px);
   }
 
   .edit-page .states-update > small {

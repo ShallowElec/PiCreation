@@ -16,7 +16,7 @@ import type { StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { statusOf, SwapModel } from './RecipeBar'
 import { Away, RunStatus, useAway } from './RunStatus'
-import { blockerWords, isBusy } from './stepState'
+import { blockerWords, isBusy, stepName } from './stepState'
 
 export function Reason({ store, text, bad = false, children }: { store: Store; text: string; bad?: boolean; children?: ReactNode }) {
   return (
@@ -85,7 +85,7 @@ export function useStepReason(
   const message =
     run?.state !== 'failed' || run.kind !== 'steps' ? undefined : failed?.step === step.id || !run.step ? run.message : undefined
   const ran = useRunReason(store, page, message)
-  const nameOf = (s: Step) => `「${kinds.get(s.kind)?.data.name ?? s.kind}」`
+  const nameOf = (s: Step) => `「${stepName(kinds, s.kind)}」`
   const way = (label: string, go: () => void) => mayEdit && <Way label={label} go={go} />
   const quiet = off === undefined ? null : <Reason store={store} text={off} />
 

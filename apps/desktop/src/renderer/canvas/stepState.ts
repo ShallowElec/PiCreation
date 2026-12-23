@@ -7,6 +7,10 @@ import { currentResult, type ImageParams } from '@picreation/kernel/shared/image
 import { isChanged, staleSteps, stepsOf, type Link, type StepCause, type StepCheck } from '@picreation/kernel/shared/steps'
 import { BLOCKED, stateTip } from '../ui/labels'
 
+/** What a step of `kind` is called: as `kinds` name it, or, with its plugin gone and the name with it, that it is. */
+export const stepName = (kinds: ReadonlyMap<string, Contribution<'editSteps'>>, kind: string): string =>
+  kinds.get(kind)?.data.name ?? '缺少插件'
+
 /**
  * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, why
  * it cannot run (`check`), that the run failed on it (`failed`), that the run under way comes to it later (`queued`),
@@ -135,7 +139,7 @@ export function runStepOf(
   if (run?.state !== 'running' || !run.step) return undefined
   const link = links.find((l) => l.step.id === runningStep(run))
   if (!link) return undefined
-  const name = kinds.get(link.step.kind)?.data.name ?? BLOCKED.uninstalled
+  const name = stepName(kinds, link.step.kind)
   const { index, count, base } = run.step
   const [pass, passes] = base ? [index + 2, count + 1] : [index + 1, count]
   const text = passes > 1 ? `${name} ${pass}/${passes}` : name

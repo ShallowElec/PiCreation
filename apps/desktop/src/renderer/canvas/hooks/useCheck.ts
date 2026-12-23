@@ -8,9 +8,9 @@ import { api } from '../../bridge'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { useStore, type Store } from '../../store'
-import { BLOCKED, stateTip } from '../../ui/labels'
+import { stateTip } from '../../ui/labels'
 import { checkStepsOnce, useStepChecks } from '../EditLayer'
-import { blockerWords, runStepOf, stepChecksKey, type RunStep } from '../stepState'
+import { blockerWords, runStepOf, stepChecksKey, stepName, type RunStep } from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
@@ -225,7 +225,7 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   return {
     costs: sumCosts(ran.flatMap((c) => c.costs)),
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
-    ...(words ? { stop: { name: kinds.get(kind)?.data.name ?? BLOCKED.uninstalled, tip: words.tip } } : {}),
+    ...(words ? { stop: { name: stepName(kinds, kind), tip: words.tip } } : {}),
   }
 }
 
@@ -263,7 +263,7 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
   const check = checks.get(failed.step)
   const stuck = check?.blocker !== undefined
   const kind = p?.steps.find((s) => s.id === failed.step)?.kind ?? ''
-  const name = `「${kinds.get(kind)?.data.name ?? BLOCKED.uninstalled}」`
+  const name = `「${stepName(kinds, kind)}」`
   // Once the blocker is gone the failure is said by the 失败 badge or icon beside the line, so it gives no word of its own.
   const word = (stuck && blockerWords(check)?.word) || ''
   return { line: stateTip(name + word, failed.message), step: failed.step, stuck, checking: !checked }

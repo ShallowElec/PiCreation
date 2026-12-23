@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { toast } from '../toast'
 import { EditHead, HeldName } from './EditHead'
 import type { StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
@@ -14,6 +15,8 @@ import { markedPart, tilePart } from './PictureResults'
 import { StateRow } from './StateRow'
 import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
+
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
@@ -49,6 +52,8 @@ interface Setup {
   /** The picture's words have changed since it was made. */
   changed?: boolean
   models?: object[]
+  /** The step's plugin is not there any more. */
+  gone?: boolean
 }
 
 const ran = (step: Step, name = 'b') => ({ asset: asset(name), width: 400, height: 300, made: { input: asset('a'), step: callOf(step) } })
@@ -71,7 +76,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
       ...data,
     },
   } as unknown as Contribution<'editSteps'>
-  const kinds: StepKinds = new Map([[KIND, contribution]])
+  const kinds: StepKinds = new Map(more.gone ? [] : [[KIND, contribution]])
   const made = more.changed && { made: { recipe, inputs: [], seed: 7 } }
   const results = [{ asset: asset('a'), width: 400, height: 300, ...made }]
   const node = {
@@ -108,7 +113,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
       },
       models: { models: [] },
       plugins: { plugins: [{ id: 'test', name: 'T', state: 'active', enabled: true }], problems: [] },
-      contributions: { entries: [contribution] },
+      contributions: { entries: more.gone ? [] : [contribution] },
       preferences: { keys: {} },
       principal: { scopes: more.scopes ?? ['view', 'edit', 'run', 'own', 'admin'] },
       settings: { model: 'm' },
@@ -251,6 +256,33 @@ it.each([
     expect(run).not.toHaveBeenCalled()
   },
 )
+
+it('says that words typed right before their step was left did not get into the project, as its panel is gone by then', async () => {
+  vi.mocked(toast).mockClear()
+  vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
+  const { page, at, later } = await open({ checks: [check()] })
+  await page.settle(() => at()?.writer.type({ text: '银色' }))
+  await page.settle(() => at()?.do.look(null))
+  await later()
+  expect(vi.mocked(toast).mock.calls.at(-1)?.[0]).toBe('更改没有保存：磁盘已满')
+})
+
+it.each<[string, Setup, string]>([
+  ['that has run', { outputs: { s: ran(paint({ text: '金色' })) } }, '缺少插件'],
+  ['that never ran', {}, '异常 缺少插件'],
+])('a step %s whose plugin is gone stands in the row under the name 缺少插件, and can be removed there', async (_, setup, name) => {
+  const execute = executed()
+  const { page } = await open({ gone: true, checks: [check({ blocker: '插件「test.steps」未安装', cause: 'fault' })], ...setup })
+  expect(
+    page
+      .tagged('button')
+      .filter((b) => b.class === 'state-open')
+      .map((b) => b['aria-label']),
+  ).toEqual(['原图', name])
+  await page.click('更多')
+  await page.click('移除')
+  expect(execute.mock.calls.map(([sent]) => sent)).toEqual([{ command: 'image.setSteps', args: { id: 'p', steps: [] }, baseRev: 0 }])
+})
 
 it('says under a failed run that its engine is starting again', async () => {
   const checks = [check({ blocker: '正在启动引擎', cause: 'starting' as const })]

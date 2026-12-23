@@ -29,6 +29,20 @@
   white-space: nowrap;
 }
 
+/* The card's run button, without the pill the card draws behind it, and quiet while its press goes to what is missing. */
+.edit-generate .card2d-go,
+.edit-generate .card2d-go.blocked {
+  gap: 6px;
+  min-width: 0;
+  height: auto;
+  background: none;
+}
+
+.edit-generate .blocked .card2d-run {
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+}
+
 .edit-action.quiet {
   background: var(--sr-s2);
   color: var(--sr-t1);

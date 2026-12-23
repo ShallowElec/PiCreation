@@ -11,14 +11,13 @@ import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool a
 import { inWords } from '../actions/commands'
 import { api } from '../bridge'
 import { useStore, type Store } from '../store'
-import { BLOCKED } from '../ui/labels'
 import { stateBox, type Rect } from './camera'
 import { CropFrame, turnCrop, turnOf, turnSize, unturnCrop, type Crop, type Turned } from './CropTool'
 import { underWay } from './gesture'
 import type { EditPage } from './hooks/useEditPage'
 import { MaskTint, MaskTool } from './MaskTool'
 import type { Sides, StepInputSize } from './StepForm'
-import { noteStepChecks, stepChecksKey } from './stepState'
+import { noteStepChecks, stepChecksKey, stepName } from './stepState'
 import { TrimBar, type Trim } from './TrimBar'
 
 /** The edit steps plugins contribute, by kind; see `useEditSteps`. */
@@ -224,7 +223,7 @@ export function heldName(p: ImageParams, look: EditLook, kinds: StepKinds): stri
   const link = links[at]
   if (!link) return null
   const of = onInput(link, look, kinds) ? link : links.slice(0, at).findLast((l) => l.step.on)
-  return of ? (kinds.get(of.step.kind)?.data.name ?? BLOCKED.uninstalled) : '原图'
+  return of ? stepName(kinds, of.step.kind) : '原图'
 }
 
 /** How step `link` turns the picture it crops. */

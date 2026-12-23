@@ -84,6 +84,7 @@ function canvas(
   ghost: Rect | null = null,
   frame: string | null = null,
   text = false,
+  depth = true,
 ) {
   const node = { ...picture, params: { ...picture.params, steps: edits } }
   const p = readImage(node)
@@ -132,7 +133,7 @@ function canvas(
       ghost,
       draftRef,
       still: true,
-      depth: true,
+      depth,
       setSelection: () => undefined,
       startDraft: () => undefined,
       steps,
@@ -267,22 +268,24 @@ it.each([
   expect(execute).not.toHaveBeenCalled()
 })
 
-it.each([
-  ['its last run failed on a step, on that step', 'failed', 'up'],
-  ['its last run made it, on the picture', 'done', null],
-] as const)('a picture opened to edit with no step named, as by E, opens: %s', (_, state, step) => {
+it.each<[string, 'failed' | 'done', string | null, 'enterEdit' | 'openDepth', boolean?]>([
+  ['by E, on the step its last run failed on', 'failed', 'up', 'enterEdit'],
+  ['by E, on the picture its last run made', 'done', null, 'enterEdit'],
+  ['by Enter, in 3D on the picture as used', 'failed', null, 'openDepth'],
+  ['by Enter with the 3D view off, as by E', 'failed', 'up', 'openDepth', false],
+])('a picture opens %s', (_, state, step, how, depth = true) => {
   const upscale = {
     plugin: 'test.steps',
     id: 'upscale',
     enabled: true,
     data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
   }
-  const { store, modes, editing } = canvas(new Map([['test.steps:upscale', upscale as unknown as Contribution<'editSteps'>]]), null, [
-    { id: 'up', on: true, kind: 'test.steps:upscale', version: 1, settings: {} },
-  ])
+  const kinds = new Map([['test.steps:upscale', upscale as unknown as Contribution<'editSteps'>]])
+  const steps = [{ id: 'up', on: true, kind: 'test.steps:upscale', version: 1, settings: {} }]
+  const { store, modes, editing } = canvas(kinds, null, steps, false, null, null, false, depth)
   act(() => store.set({ runs: new Map([['p', { node: 'p', state, kind: 'steps', message: '显存不足' }]]) } as never))
-  act(() => void modes().enterEdit('p'))
-  expect(editing()?.step).toBe(step)
+  act(() => void modes()[how]('p'))
+  expect({ step: editing()?.step, focused: editing()?.focused }).toEqual({ step, focused: how === 'openDepth' && depth })
 })
 
 it('an edit tool lets go of the pointer while the picture runs', () => {

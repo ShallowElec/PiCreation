@@ -183,13 +183,13 @@ export function useEditMode(m: EditMode) {
       const { p } = item
       const who = personOf(store.state)
       const unavailable = availability(toolsOf(p, steps), store.state.backend)
-      // A double-click looks at the picture as used. E takes up the tool left on it.
-      const { step, tool } = opensOn(p, steps, who, store.state.runs.get(node), unavailable, focus ? { state: inUse(p) } : asked)
+      const focused = focus && depth
+      // In 3D it is looked at as used. Flat, the tool left on it is taken up.
+      const { step, tool } = opensOn(p, steps, who, store.state.runs.get(node), unavailable, focused ? { state: inUse(p) } : asked)
       // Who may only look at the project gets the page without its tools.
       const c = tool && holds(store.state, 'edit') ? steps.get(tool) : undefined
       const hand = c ? handOf(p, steps, who, c, step) : null
       const back = editingRef.current?.back ?? view.open?.back ?? view.camera
-      const focused = focus && depth
       // Open, the panel would cover the lower half of the picture just asked for; its bar has the tool and the button.
       if (isSheet()) store.set({ inspectorFolded: true })
       setSelection(new Set([node]))

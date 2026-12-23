@@ -238,7 +238,7 @@ it.each([
   [
     'an older result of a step',
     'crop',
-    'test.edit:crop 第 1 张',
+    '缺少插件 第 1 张',
     { command: 'image.chooseVariant', args: { id: 'p', step: 'crop', asset: asset(11) } },
   ],
 ])('设为当前 on %s chosen in the 3D view puts it in use', async (_, look, card, command) => {

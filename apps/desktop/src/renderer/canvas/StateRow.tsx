@@ -13,13 +13,13 @@ import { Again, Back, Eye, More, Off, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { BLOCKED, stateTip } from '../ui/labels'
+import { stateTip } from '../ui/labels'
 import { useStopped } from './CardControls'
 import { IconMenu, MenuAction } from './controls'
 import { changedSince, recipeFieldOf } from './differences'
 import { frames, useStepChecks, type FrameLink, type StepChecks } from './EditLayer'
 import { aboutSeconds, priceText, useStepsPrice } from './RecipeBar'
-import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge } from './stepState'
+import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
 
 /** How far, in px, a card has to be dragged before it moves; less is a press that chooses it. */
 const DRAG_SLOP = 4
@@ -225,7 +225,6 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
         />
         {links.map((l, i) => {
           const { step } = l
-          const kind = kinds.get(step.kind)
           const badge = stepBadge(
             l,
             checks.get(step.id),
@@ -237,7 +236,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
             <StateCard
               key={step.id}
               step={step}
-              name={kind?.data.name ?? BLOCKED.uninstalled}
+              name={stepName(kinds, step.kind)}
               still={stillFor(l)}
               waits={!l.used}
               chosen={chosen === step.id}
@@ -403,7 +402,7 @@ function UpdateAll({
   if (!mayRun || !stale.length || isBusy(run) || stopped !== null) return null
   const blocked = stop < 0 ? undefined : blockerWords(checks.get(stale[stop]!.step.id))?.tip
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
-  const tip = blocked && `「${kinds.get(stale[stop]!.step.kind)?.data.name ?? BLOCKED.uninstalled}」${blocked}`
+  const tip = blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`
   return (
     <button
       className="states-update"

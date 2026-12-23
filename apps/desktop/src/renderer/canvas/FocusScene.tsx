@@ -38,6 +38,7 @@ import {
   type ResultCard,
 } from './focus'
 import { useView, type View } from './view'
+import { stepName } from './stepState'
 
 /** A picture's 3D view as the canvas holds it: its cards, where they sit, the camera's way in, and the card chosen. */
 export interface FocusView {
@@ -268,7 +269,7 @@ export const FocusScene = memo(function FocusScene({
       }
       case 'result': {
         const step = card.step === null ? undefined : stepsOf(p).find((s) => s.id === card.step)
-        const of = step && (kinds.get(step.kind)?.data.name ?? step.kind)
+        const of = step && stepName(kinds, step.kind)
         const nth = `第 ${card.nth} ${card.result.kind === 'video' ? '段' : '张'}`
         return { label: of ? `${of} ${nth}` : nth, body: still(card.result, at) }
       }
