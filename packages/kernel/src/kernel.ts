@@ -26,6 +26,7 @@ import { envProxy } from './download'
 import { Downloads } from './downloads'
 import { FileStore } from './fileStore'
 import { EditSteps } from './editSteps'
+import { ownFfmpeg, workerFfmpeg } from './film/ffmpeg'
 import { FORMAT } from './formats'
 import { GpuArbiter } from './gpu/arbiter'
 import { GpuMonitor } from './gpu/monitor'
@@ -128,6 +129,7 @@ import {
   type Session as SessionInfo,
   type Settings,
 } from './shared/api'
+import { filmUnderWay } from './shared/filmExport'
 import { isPictureAsset, runnableModels } from './shared/image'
 import { statusProblem } from './shared/http'
 import type { DownloadsState, NetSettings } from './shared/models'
@@ -239,6 +241,11 @@ interface CommonOptions {
   /** The name of the server whose gateway started the kernel, which its pages show (`Session.server`). */
   serverName?: string
   /**
+   * The free bytes of its disk below which a worker takes no new job and no download a kernel client starts, and a
+   * project's kernel exports no film, as a server's gateway sets it: the disk holds everyone's projects too.
+   */
+  diskFloor?: number
+  /**
    * The server's gateway that started the kernel, with `project`: it keeps each person's own state (`GatewayPersons`)
    * and the projects, so opening, making and trashing one goes to it, and opening another is going to that one's page.
    */
@@ -305,11 +312,6 @@ export type KernelOptions = CommonOptions &
          * no way to halt the machine is made at all.
          */
         noHalt?: boolean
-        /**
-         * The free bytes of its disk below which it takes no new job and no download a kernel client starts, as a
-         * server's gateway sets it: the disk holds everyone's projects too.
-         */
-        diskFloor?: number
       }
   )
 
@@ -457,7 +459,7 @@ function peopleOf(people: string | undefined): (account: string) => Vault | null
  * returns, so serving the page is never held up by a plugin. Rejects when no project can be opened at all.
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
-  const { dataDir, version, base = '/' } = options
+  const { dataDir, version, base = '/', diskFloor = 0 } = options
   const temp = join(dataDir, 'temp')
   const clientOf = options.worker ? undefined : options.clientOf
   // A worker opens no project, so it never makes this folder.
@@ -1064,7 +1066,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     accountNeeded: options.principalHeader ?? false,
   })
   const views = new Views({
-    present: (client) => clients.present(client),
+    present: (client, account) => clients.present(client, undefined, account),
     emit: (command) => emit('view', command),
     selected: (client, selection) => clients.select(client, selection),
   })
@@ -1160,7 +1162,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     registry: tools,
     dispatcher,
-    client: () => views.active()?.client,
+    client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     skills,
@@ -1193,7 +1195,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     thumbnailAt,
   })
-  registerStoryTools(tools, { newId: randomUUID, now: Date.now })
+  registerStoryTools(tools, { newId: randomUUID, now: Date.now, views })
   registerRunTools(tools, {
     spend,
     plans,
@@ -1304,6 +1306,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     base,
     dataDir,
     temp,
+    diskFloor,
     emit,
     prefs,
     persons,
@@ -1318,6 +1321,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     logs,
     components,
+    ffmpeg: clientOf ? workerFfmpeg((signal) => machines.machine(SERVER_MACHINE).reach(signal), logs) : ownFfmpeg(components, logs),
     envs,
     gpuArbiter,
     gpuMonitor,
@@ -1471,6 +1475,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               version,
               dataDir,
               gpu,
+              components,
               files,
               jobs,
               backends,
@@ -1484,7 +1489,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               rate: gpuRate,
               views: servedViews,
               persons: personsNow,
-              floor: options.worker ? (options.diskFloor ?? 0) : 0,
+              floor: diskFloor,
               told,
               importers: {
                 list: () => {
@@ -1701,7 +1706,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     const going = (r: { state: string; paused?: true }) => r.state === 'running' || (r.state === 'queued' && !r.paused)
     kernel.on('runs', (runs) => tell({ runs: runs.filter(going).length }))
     kernel.on('agent', (agent) => tell({ turns: agent.running.length }))
-    kernel.on('filmJob', (job) => tell({ films: job.state === 'running' ? 1 : 0 }))
+    kernel.on('filmJob', (job) => tell({ films: filmUnderWay(job) ? 1 : 0 }))
   }
 
   await mkdir(dataDir, { recursive: true })

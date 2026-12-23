@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelField, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, RunState } from '../shared/api'
-import { emptyFilm, filmSchema } from '../shared/film'
+import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
   ASSET_ID,
@@ -34,9 +34,7 @@ import {
   type ImageParams,
 } from '../shared/image'
 import { OWNER } from '../auth'
-import { FILM } from '../shared/nodeTypes'
 import { KernelError } from '../shared/rpc'
-import { STORY, storySchema } from '../shared/story'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { SpendGate } from '../spend'
@@ -169,13 +167,11 @@ const withSources = (doc: ProjectDocument, ids: string[]) =>
  * there are several. A shot since deleted has no name.
  */
 export function shotNames(doc: ProjectDocument): Map<string, string> {
-  const { episodes } = filmSchema.safeParse(doc.nodes[FILM]?.params).data ?? emptyFilm()
-  // Only the open episode's story is outside the film's record.
-  const open = storySchema.safeParse(doc.nodes[STORY]?.params).data
+  const { episodes } = readFilm(doc.nodes).film
   return new Map(
-    episodes.flatMap(({ name, story = open }) => {
+    episodes.flatMap(({ name, story }) => {
       const where = episodes.length > 1 ? ` of 「${excerpt(name, 30)}」` : ''
-      return (story?.shots ?? []).map(({ id, number }, i) => [id, `shot ${excerpt(number, 20) || i + 1}${where}`] as const)
+      return story.shots.map(({ id, number }, i) => [id, `shot ${excerpt(number, 20) || i + 1}${where}`] as const)
     }),
   )
 }
@@ -279,8 +275,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const { pictures, texts, notes, frames } = sceneOf(doc)
       const shown = pictures.filter((s) => s.hidden === undefined)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
-      const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
       const account = ctx.account ?? OWNER
+      const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active(account)
       const budget = options.budget(account)
       const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
       const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent(account))}${turn}.`

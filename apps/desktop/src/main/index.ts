@@ -40,6 +40,7 @@ import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
+import { boundQuit } from './quitBound'
 import { asksToMove, mayMove, mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
@@ -759,6 +760,9 @@ if (proxying) {
   if (mark.failed) app.disableHardwareAcceleration()
   // Quitting before the window painted is no crash, as when the kernel could not start and the user was told why.
   app.on('will-quit', () => mark.done())
+  // Added only here, to come last: electron-updater installs an update in a `quit` listener of its own, which may take
+  // longer than the bound.
+  app.on('will-quit', () => app.once('quit', () => boundQuit(nodeBinary())))
   void app
     .whenReady()
     .then(async () => {

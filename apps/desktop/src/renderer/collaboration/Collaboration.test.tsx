@@ -333,6 +333,44 @@ it('only submits a conflict with overwrite after its explicit confirmation', asy
   expect(api.peerSubmit).toHaveBeenCalledWith(room.room, true, 1)
 })
 
+it('offers no field for a script the owner’s app cannot read, and no way to write over it', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  link.mockImplementationOnce(((_api: Api, initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'direct') => void) => {
+    onUpdate(
+      {
+        state: { ...initial, owner: false, permission: 'edit' },
+        signals: [],
+        outgoing: [],
+        draft: { key: 'scene', value: '雨停了。', status: 'conflict' },
+        document: {
+          project: '海边灯塔',
+          document: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+          rev: 1,
+          name: '第一场',
+          items: [{ key: 'scene', kind: 'script', name: '「第 1 集」的剧本', value: '', closed: true }],
+        },
+      },
+      'direct',
+    )
+    return () => undefined
+  }) as typeof link)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  for (const view of ['剧本', '分镜']) {
+    await shown.click(view)
+    expect(shown.text()).toContain('无法读取「第 1 集」的剧本')
+    expect(shown.tagged('textarea').map((field) => field['aria-label'])).toEqual(['我的修改', '项目版本'])
+  }
+  await shown.click('覆盖项目版本')
+  expect(shown.said()).not.toContain('确认覆盖项目版本')
+})
+
 it('keeps a typed draft through a stale poll and shows the member’s short code', async () => {
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
   let update: ((value: PeerUpdate, connection: 'direct') => void) | undefined

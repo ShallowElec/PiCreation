@@ -261,6 +261,9 @@ export class Session {
       onListenerError: events.error,
       authorize: authorizer(grants),
       check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
+      basis: (node) => nodeTypes.basis(node),
+      restate: (node) => nodeTypes.restate(node),
+      shown: (node, doc) => nodeTypes.shown(node, doc),
     })
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
@@ -382,7 +385,7 @@ export class Session {
     const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
     const outcome = this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
     // Retrying an identical draft after a failed write produces no changes and hence no broadcast to save it.
-    if (['story.save', 'film.save', 'film.switch'].includes(command) && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
+    if (command === 'film.save' && outcome.ok && this.#saved.state === 'failed') this.#saveDocument()
     return outcome
   }
 

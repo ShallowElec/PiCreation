@@ -4,7 +4,7 @@
  * source index, plus split-by-line, external Agent prompt handoff and shot table import.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { Film } from '@picreation/kernel/shared/film'
+import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import * as icon from '../icons'
 import type { StoryDraft, StoryShot } from './draft'
@@ -68,7 +68,7 @@ export function ScriptWorkspace({
 }: {
   doc: ProjectDocument
   plan: StoryDraft
-  film: Film
+  film: OpenFilm
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean
   locked: boolean

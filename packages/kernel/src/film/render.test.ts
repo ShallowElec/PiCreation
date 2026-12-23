@@ -102,11 +102,23 @@ describe('film render', () => {
     const value = cut(source, source, sound(media('wav', 'd')))
     const { runtime } = fakeFfmpeg(value, ['libx264'])
     const withAudio = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
-    expect(withAudio.errors).toContainEqual(expect.objectContaining({ code: 'encoder', message: '本机没有可用的音频编码器' }))
+    expect(withAudio.errors).toContainEqual(expect.objectContaining({ code: 'encoder', message: '没有可用的音频编码器' }))
 
     value.muted = ['dialogue']
     const silent = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
-    expect(silent.errors).not.toContainEqual(expect.objectContaining({ message: '本机没有可用的音频编码器' }))
+    expect(silent.errors).not.toContainEqual(expect.objectContaining({ message: '没有可用的音频编码器' }))
+  })
+
+  it.each([
+    ['refuses captions to be burned in', 'burn', 1, ['当前 FFmpeg 不支持烧录字幕，请改用「内嵌字幕」或「单独 SRT」']],
+    ['takes captions to be embedded', 'embedded', 1, []],
+    ['takes a film without captions', 'burn', 0, []],
+  ] as const)('%s when FFmpeg cannot draw them', async (_, captions, count, said) => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    value.captions.length = count
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { 'filter=subtitles': 'an unknown filter' })
+    const { errors } = await preflightCut(value, async () => '/approved/media', { runtime, captions })
+    expect(errors.map(({ message }) => message)).toEqual(said)
   })
 
   it.each([
@@ -138,7 +150,7 @@ describe('film render', () => {
     const check = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
     expect(check).toMatchObject({ codec, errors: [] })
     expect(check.warnings.map((warning) => warning.message)).toEqual(
-      codec === 'AV1' ? ['本机没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'] : [],
+      codec === 'AV1' ? ['没有可用的 H.264 编码器，将使用 AV1，旧设备可能无法播放'] : [],
     )
     await renderCut({ cut: value, runtime, resolve: () => '/approved/media', dir: join(folder, encoder), format: 'mp4', captions: 'none' })
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual([encoder])
@@ -162,7 +174,7 @@ describe('film render', () => {
     const value = cut(source, source, sound(media('wav', 'd')))
     const { runtime } = fakeFfmpeg(value, ['mpeg4', 'h264_nvenc', 'aac'], (name) => name === 'h264_nvenc')
     const check = await preflightCut(value, async () => '/approved/media', { runtime, format: 'mp4' })
-    expect(check.errors).toEqual([{ code: 'encoder', message: '本机没有可用的视频编码器' }])
+    expect(check.errors).toEqual([{ code: 'encoder', message: '没有可用的视频编码器' }])
     expect(check.codec).toBeUndefined()
   })
 
@@ -200,6 +212,29 @@ describe('film render', () => {
     expect(tried()).toEqual(['h264_nvenc', 'libsvtav1', 'h264_nvenc'])
   })
 
+  it('tries the next encoder when one hangs in its driver, where not even a kill ends it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    const { runtime } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], (name) => name === 'h264_nvenc' && 'hangs')
+    const check = preflightCut(value, async () => '/approved/media', { runtime })
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect((await check).codec).toBe('AV1')
+  })
+
+  it('tries an encoder that hung no more, whatever the size, as each trial leaves an FFmpeg in the driver', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    const { runtime, tried } = fakeFfmpeg(value, ['h264_nvenc', 'libsvtav1', 'aac'], (name) => name === 'h264_nvenc' && 'hangs')
+    for (const width of [64, 64, 128]) {
+      const check = preflightCut({ ...value, width }, async () => '/approved/media', { runtime })
+      await vi.advanceTimersByTimeAsync(86_400_000)
+      await check
+    }
+    expect(tried()).toEqual(['h264_nvenc', 'libsvtav1', 'libsvtav1', 'libsvtav1'])
+  })
+
   it('starts the film over with the next encoder when one that passed its trial gives up in the middle, and tells of AV1', async () => {
     const source = video(media('mp4', 'c'))
     const short = cut(source, source, sound(media('wav', 'd')))
@@ -227,6 +262,16 @@ describe('film render', () => {
     full = false
     await renderCut({ ...film, runtime })
     expect(encoded().map((args) => args[args.indexOf('-c:v') + 1])).toEqual(['h264_nvenc', 'libsvtav1', 'h264_nvenc'])
+  })
+
+  it('blames no clip when FFmpeg is gone as it looks for the one that broke the encoding', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'c')), sound(media('wav', 'd')))
+    const { runtime, encoded } = fakeFfmpeg(value, ['libx264', 'aac'], (_name, _width, trial) => !trial)
+    const process: FilmRuntime['process'] = {
+      run: (spec) => (encoded().length ? Promise.reject(new Error('spawn ffmpeg ENOENT')) : runtime.process.run(spec)),
+    }
+    const film = { cut: value, resolve: () => '/approved/media', dir: join(folder, 'gone'), format: 'mp4', captions: 'none' } as const
+    await expect(renderCut({ ...film, runtime: { ...runtime, process } })).rejects.toThrow('FFmpeg 无法启动，请重试')
   })
 
   it.each(['part-0.mp4', 'film.mp4'])('says that the disk is full when %s does not fit, and tries no other encoder', async (file) => {
@@ -310,14 +355,22 @@ describe('film render', () => {
     expect(voice).toContain('pan=stereo|c0=c0|c1=c0')
   })
 
-  const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string]) => {
+  const damaged = (state: NonNullable<Parameters<typeof fakeFfmpeg>[3]>[string], file = media('mp4', 'd')) => {
     const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
-    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [media('mp4', 'd')]: state })
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'], undefined, { [file]: state })
     const dir = join(folder, 'damaged')
     return renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'none' })
   }
   it('exports a video that ffprobe warns about', async () => {
     expect((await damaged('warned about')).inspection.frames).toBe(48)
+  })
+  it.each([
+    ['镜头「B」', 'broken off', media('mp4', 'd')],
+    ['声音「录音」', 'broken off', media('wav', 'e')],
+    ['部分素材', 'broken off, says FFmpeg 8.0', media('mp4', 'd')],
+  ] as const)('warns once of %s when a file is %s', async (what, state, file) => {
+    const { inspection } = await damaged(state, file)
+    expect(inspection.warnings).toEqual([{ code: 'incomplete-media', message: `${what}的文件不完整，请检查后再发布` }])
   })
   it.each(['of no known kind', 'without a picture that decodes', 'cut off'] as const)('names the clip whose file is %s', async (state) => {
     await expect(damaged(state)).rejects.toThrow('镜头「B」无法读取')

@@ -1,10 +1,10 @@
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { Components } from '../components'
 import { fakeFfmpeg } from '../film/fakeFfmpeg'
-import { activeEpisode, emptyFilm, type Film, type FilmExport } from '../shared/film'
+import { activeEpisode, emptyEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type FilmExport, type OpenFilm } from '../shared/film'
 import type { FilmJob } from '../shared/filmExport'
 import type { Principal } from '../shared/auth'
 import type { Cut, FilmSource } from '../shared/timeline'
@@ -15,7 +15,7 @@ import { Project } from '../project'
 
 let root: string
 let kernel: Kernel
-let film: Film
+let film: OpenFilm
 let cut: Cut
 let sources: FilmSource[]
 const busy = vi.fn()
@@ -29,6 +29,7 @@ const owner: Principal = {
   expiresAt: null,
 }
 const viewer: Principal = { ...owner, id: 'viewer', name: 'Viewer', kind: 'person', scopes: ['view'] }
+const editor: Principal = { ...viewer, id: 'editor', name: 'Editor', scopes: ['view', 'edit'] }
 
 const output = async () => ({
   documentId: (await kernel.session()).documentId,
@@ -73,7 +74,8 @@ async function media(bytes: Uint8Array) {
 }
 
 async function save(value = film) {
-  const result = await kernel.execute({ command: 'film.save', args: { film: value } })
+  const { nodes } = (await kernel.session()).document
+  const result = await kernel.execute({ command: 'film.save', args: filmEdit(readFilm(nodes).film, value, nodes, 1) })
   if (!result.ok) throw new Error(result.message)
 }
 
@@ -98,7 +100,8 @@ const ended = () =>
     void kernel.session().then(({ filmJob }) => told(filmJob))
   })
 
-const saved = async () => activeEpisode((await kernel.session()).document.nodes['film']!.params as Film)
+/** The first episode, as the project has it. */
+const saved = async () => readFilm((await kernel.session()).document.nodes).film.episodes[0]!
 
 /** Exports to the end, for the record. */
 async function exported(request: object): Promise<FilmExport> {
@@ -177,9 +180,8 @@ beforeEach(async () => {
     solo: [],
     sync: [],
   }
-  film = emptyFilm()
-  activeEpisode(film).cuts = [cut]
-  activeEpisode(film).activeCut = cut.id
+  film = openFilm(readFilm({}).film, { cuts: {} })
+  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [cut] })
   await save()
 })
 
@@ -217,6 +219,30 @@ it('rejects stale cut values, absent picture media and callers without the requi
   await expect(kernel.dispatch('checkFilm', [await output()], { principal: viewer })).rejects.toMatchObject({ code: 'forbidden' })
 })
 
+it('runs no FFmpeg for someone who may only look at a project on a server, though it is theirs to open', async () => {
+  const run = vi.spyOn(ProcessSupervisor.prototype, 'run')
+  const guest: Principal = { ...viewer, scopes: ['own', 'view'] }
+  await expect(kernel.dispatch('checkFilm', [await output()], { principal: guest })).rejects.toMatchObject({ code: 'forbidden' })
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('says among the check’s problems that this computer has no FFmpeg', async () => {
+  vi.mocked(Components.prototype.found).mockRejectedValue(new Error('下载失败'))
+  await expect(kernel.dispatch('checkFilm', [await output()], { principal: owner })).resolves.toMatchObject({
+    errors: [{ code: 'uninstalled', message: '没有可用的 FFmpeg' }],
+  })
+})
+
+it('works on the cut it is sent, whichever episode and cut anyone has open', async () => {
+  const other = { ...cut, id: 'cut-2', name: '预告片', clips: cut.clips.slice(1) }
+  await save({ ...film, episodes: [...film.episodes, { ...emptyEpisode('two', '第 2 集'), cuts: [cut, other], activeCut: 'cut-2' }] })
+  const request = { ...(await output()), episodeId: 'two', cut: other }
+  await expect(kernel.dispatch('checkFilm', [request], { principal: owner })).resolves.toMatchObject({ errors: [] })
+  await expect(kernel.dispatch('checkFilm', [{ ...request, episodeId: film.activeEpisode }], { principal: owner })).rejects.toMatchObject({
+    code: 'conflict',
+  })
+})
+
 it('transcribes only saved sounds and requires explicit generation access and a local model', async () => {
   const asset = await media(wav())
   cut.sounds = [
@@ -244,15 +270,34 @@ it('transcribes only saved sounds and requires explicit generation access and a 
   expect(activeEpisode(film).cuts[0]?.captions).toEqual([])
 })
 
-it('requires both project ownership and edit access to generate project media', async () => {
+it('requires both project ownership and edit access to export', async () => {
   const request = await output()
   for (const scope of ['own', 'edit'] as const) {
     const principal: Principal = { ...owner, scopes: ['view', scope] }
     await expect(kernel.dispatch('exportFilm', [request], { principal })).rejects.toMatchObject({ code: 'forbidden' })
-    await expect(
-      kernel.dispatch('filmAudioSource', [request.documentId, request.episodeId, cut.id, 'clip-0'], { principal }),
-    ).rejects.toMatchObject({ code: 'forbidden' })
   }
+})
+
+it('has whoever may edit the project detach a clip’s sound, and stop that again', async () => {
+  const asset = await media(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]))
+  cut = { ...cut, clips: [{ ...cut.clips[0]!, source: { asset, kind: 'video', name: '渡轮.webm' } }] }
+  film = { ...film, episodes: [{ ...activeEpisode(film), cuts: [cut] }] }
+  await save()
+  const stopped = Promise.withResolvers<{ code: null; tail: string[] }>()
+  vi.spyOn(ProcessSupervisor.prototype, 'stop').mockImplementation(async () => stopped.resolve({ code: null, tail: [] }))
+  const probing = new Promise<void>((resolve) => {
+    vi.spyOn(ProcessSupervisor.prototype, 'run').mockImplementation(() => {
+      resolve()
+      return stopped.promise
+    })
+  })
+  const { documentId, episodeId } = await output()
+  const args = [documentId, episodeId, cut.id, 'clip-0']
+  const detaching = expect(kernel.dispatch('filmAudioSource', args, { principal: editor })).rejects.toThrow('已取消原声分离')
+  await probing
+  const { filmJob } = await kernel.session()
+  await kernel.dispatch('cancelFilm', [filmJob!.id], { principal: editor })
+  await detaching
 })
 
 it('warns before delivering reviewed captions but not when captions are omitted', async () => {
@@ -274,12 +319,15 @@ it('exports saved image sources, writes decoded inspection stills and keeps the 
   const request = await output()
   const checked = await kernel.dispatch('checkFilm', [request], { principal: owner })
   expect(checked).toMatchObject({ errors: [] })
+  const { history } = await kernel.session()
   const record = await exported(request)
   expect(record).toMatchObject({ frames: 36, audio: false, stills: [{ name: '首帧' }, { name: '中间帧' }, { name: '尾帧' }] })
   expect(await stat(kernel.assetPath(record.video.asset)!)).toMatchObject({ size: expect.any(Number) })
   await Promise.all(
     record.stills.map((still) => expect(stat(kernel.assetPath(still.asset)!)).resolves.toMatchObject({ size: expect.any(Number) })),
   )
+  // Undo takes back edits, never a finished export.
+  expect((await kernel.session()).history).toEqual(history)
   await kernel.close()
   kernel = await start()
   const reopened = await saved()
@@ -428,6 +476,17 @@ it('exports the cut as it was when started, and keeps what was edited meanwhile'
   expect(exports).toMatchObject([{ id: job.id, cutId: cut.id, name: '验片', frames: 36 }])
 })
 
+it('does not bring back an episode that was deleted while a cut of it was exported', async () => {
+  const other = emptyEpisode('two', '第 2 集')
+  await save({ ...film, episodes: [...film.episodes, other] })
+  const { finish } = await exporting()
+  await save({ ...film, episodes: [other] })
+  finish()
+  expect(await ended()).toMatchObject({ state: 'failed', error: '剧集已删除' })
+  const { nodes } = (await kernel.session()).document
+  expect(readFilm(nodes).film.episodes.map(({ id }) => id)).toEqual(['two'])
+})
+
 it('shows an export to every page, and lets only the person who started it cancel it, from any page of theirs', async () => {
   const { job } = await exporting()
   expect((await kernel.session()).filmJob).toMatchObject({ id: job.id, kind: 'export', cut: '验片', state: 'running' })
@@ -436,6 +495,17 @@ it('shows an export to every page, and lets only the person who started it cance
   await cancel({ ...owner, id: 'phone' })
   expect((await kernel.session()).filmJob).toMatchObject({ id: job.id, state: 'cancelled' })
   expect((await saved()).exports).toEqual([])
+})
+
+it('ends a cancelled export after 15 seconds when its FFmpeg does not stop', async () => {
+  const { job } = await exporting()
+  vi.mocked(ProcessSupervisor.prototype.stop).mockResolvedValue()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => void vi.useRealTimers())
+  const cancelled = kernel.dispatch('cancelFilm', [job.id], { principal: owner })
+  await vi.advanceTimersByTimeAsync(15_000)
+  await cancelled
+  expect((await kernel.session()).filmJob).toMatchObject({ id: job.id, state: 'cancelled' })
 })
 
 it('does one film job at a time, and counts it as work until it ends', async () => {
@@ -491,17 +561,33 @@ it('cancels an export at once while the encoder being tried for it never answers
   expect((await kernel.session()).filmJob).toMatchObject({ id, state: 'cancelled' })
 })
 
-it('puts no film in the project of an export cancelled while its stills are copied', async () => {
+it.each([
+  ['its stills are copied', 'putFile'],
+  ['its film is taken in', 'takeFile'],
+] as const)('puts no film in the project of an export cancelled as %s', async (_, step) => {
   const { job, finish } = await exporting()
-  const { putFile } = Project.prototype
-  vi.spyOn(Project.prototype, 'putFile').mockImplementation(async function (this: Project, file) {
+  const take = Project.prototype[step] as Project['takeFile']
+  vi.spyOn(Project.prototype, step).mockImplementation(async function (this: Project, ...args: [string, AbortSignal]) {
     void kernel.dispatch('cancelFilm', [job.id], { principal: owner })
-    return putFile.call(this, file)
+    return take.apply(this, args)
   })
   finish()
   expect(await ended()).toMatchObject({ state: 'cancelled' })
   const assets = await readdir(dirname(kernel.assetPath(sources[0]!.asset)!))
   expect(assets.filter((name) => name.endsWith('.webm'))).toEqual([])
+})
+
+it('finishes an export that is cancelled once its film is in the project', async () => {
+  const { job, finish } = await exporting()
+  const { takeFile } = Project.prototype
+  vi.spyOn(Project.prototype, 'takeFile').mockImplementation(async function (this: Project, ...args) {
+    const asset = await takeFile.apply(this, args)
+    void kernel.dispatch('cancelFilm', [job.id], { principal: owner })
+    return asset
+  })
+  finish()
+  expect(await ended()).toMatchObject({ state: 'done' })
+  expect((await saved()).exports).toHaveLength(1)
 })
 
 it('says why an export failed, and leaves what the system said to the log', async () => {

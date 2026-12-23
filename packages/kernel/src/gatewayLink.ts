@@ -56,6 +56,8 @@ export interface GatewayAsks {
   workerPut: { ask: { request: string; file: string; sha256: string; size: number }; answer: null }
   /** Has the gateway tell the kernel the worker's channels (`worker-event`) while `request`, an owner's event stream, is open. */
   workerFollow: { ask: { request: string }; answer: null }
+  /** Waits for the server's turn to export a film, which ends with the film job the kernel reports (`gateway/filmTurns.ts`). */
+  filmTurn: { ask: Record<never, never>; answer: null }
 }
 
 export type GatewayOp = keyof GatewayAsks
@@ -64,6 +66,8 @@ export type GatewayAnswer = GatewayAsks[GatewayOp]['answer']
 /** What a kernel asks of the server's worker through the gateway, which holds the admin's power over it alone. */
 export type WorkerAsk = Extract<GatewayAsk, { op: 'worker' | 'workerPut' | 'workerFollow' }>
 export const isWorkerAsk = (ask: GatewayAsk): ask is WorkerAsk => ask.op === 'worker' || ask.op === 'workerPut' || ask.op === 'workerFollow'
+/** What a kernel asks for a turn, which the part of the gateway that runs the kernels answers (`gateway/kernels.ts`). */
+export type TurnAsk = Extract<GatewayAsk, { op: 'filmTurn' }>
 /** Why the gateway or a kernel refused what it was asked; a type, not an interface, so it reads as JSON (`cli.test.ts`). */
 export type Refused = { code: ErrorCode; message: string }
 

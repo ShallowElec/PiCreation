@@ -7,10 +7,10 @@
  * (see `gateway/update.ts`).
  *
  * `--worker` runs it as a worker instead (see `worker.ts`): on 127.0.0.1 only, without projects, page, admin channel or
- * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down, and with
- * `--disk-floor <bytes>` it takes no new job, nor a download a kernel client starts, while its disk has less free.
- * `picreation-kernel worker-client …` makes, lists and revokes the tokens of a worker's other clients, and sets the
- * accounts a kernel client may name (see `workerClients.ts`).
+ * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down.
+ * `--disk-floor <bytes>` has a worker take no new job, nor a download a kernel client starts, and any other kernel
+ * export no film, while its disk has less free. `picreation-kernel worker-client …` makes, lists and revokes the tokens
+ * of a worker's other clients, and sets the accounts a kernel client may name (see `workerClients.ts`).
  *
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
  * one; turning on remote access through the admin channel adds a second listener for the network, and share links on
@@ -57,7 +57,7 @@ import { lockDataFolder } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
-import { stopAndExit } from './stopping'
+import { outliveReaders, stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
@@ -110,7 +110,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--keychain]
+  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel --worker --data <dir> [--no-halt] [--disk-floor <bytes>] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
@@ -134,6 +134,7 @@ HTTPS with Tailscale, either way:
 
 // Schema faults reach people through the pages, so zod words them in Chinese; the agent's tools ask for English.
 chineseIssues()
+outliveReaders()
 
 const named = process.argv[2]
 if (named === 'mcp') {
@@ -241,7 +242,7 @@ function shellKeychain(): Keychain {
 const { worker } = values
 if (
   !values.data ||
-  (!worker && (!values.projects || values['no-halt'] || values['disk-floor'] !== undefined)) ||
+  (!worker && (!values.projects || values['no-halt'])) ||
   (values['disk-floor'] !== undefined && !(Number(values['disk-floor']) >= 0)) ||
   !values['tls-cert'] !== !values['tls-key'] ||
   (values['vault-key'] !== undefined && !values['principal-header']) ||
@@ -329,9 +330,9 @@ try {
       ? {
           worker: true as const,
           noHalt: values['no-halt'],
-          ...(values['disk-floor'] === undefined ? {} : { diskFloor: Number(values['disk-floor']) }),
         }
       : { projectsDir: resolve(values.projects), ...(clientOf ? { clientOf } : {}) }),
+    ...(values['disk-floor'] === undefined ? {} : { diskFloor: Number(values['disk-floor']) }),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),
@@ -441,5 +442,7 @@ process.on('SIGTERM', stop)
 process.on('message', (message: ShellMessage) => {
   if (message.type === 'shutdown') stop()
 })
-// A shell that died cannot tell the kernel to stop; it stops all the same, after its last save.
+// A shell that died cannot tell the kernel to stop; it stops all the same, after its last save. One that died while the
+// kernel started was heard by nobody.
 process.on('disconnect', stop)
+if (process.connected === false) stop()

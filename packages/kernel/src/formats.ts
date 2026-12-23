@@ -7,7 +7,8 @@
  * the projects down before the older one is installed, and says what the older format cannot hold.
  */
 import { equal } from '@picreation/core'
-import { FILM } from './shared/nodeTypes'
+import { filmTypeNames } from './shared/film'
+import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
 
@@ -82,7 +83,8 @@ const steps: Record<number, (file: Json) => Json> = {
   // no mode takes the text's words as they stand, as every line did in format 4, so no picture changes; the new number
   // keeps an older app from opening, and saving away, a project with either.
   4: (file) => ({ ...file, version: 5 }),
-  // Format 6 can store a series and its cuts. Do not let older versions silently discard those records.
+  // Format 6 adds a film's records (shared/film.ts): scripts, storyboards, cuts and what they are made of. The new number
+  // keeps an older app, which knows none of them, from opening the project and showing each as a card it cannot read.
   5: (file) => ({ ...file, version: 6 }),
 }
 
@@ -227,13 +229,20 @@ function to4(file: Json): { file: Json; lost: string[] } {
   return { file: { ...pictures, version: 4, document: without }, lost: lost() }
 }
 
-/** Format 5 can keep the open episode's script, the canvas and their media. */
+/** The measure words of the film records that do not take 个. */
+const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条', export: '条' }
+
+/** Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one. */
 function to5(file: Json): { file: Json; lost: string[] } {
   const document = file['document']
   if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: [] }
-  const { [FILM]: film, ...nodes } = document['nodes']
-  if (!isObject(film) || film['type'] !== FILM) return { file: { ...file, version: 5 }, lost: [] }
-  return { file: { ...file, version: 5, document: { ...document, nodes } }, lost: ['影片剪辑、设定、素材库、历史版本和其他剧集'] }
+  const { lose, lost } = tally()
+  const typeOf = (node: unknown) => FILM_TYPES.find((type) => isObject(node) && node['type'] === type)
+  const entries = Object.entries(document['nodes'])
+  for (const type of FILM_TYPES)
+    for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
+  const nodes = Object.fromEntries(entries.filter(([, node]) => !typeOf(node)))
+  return { file: { ...file, version: 5, document: { ...document, nodes } }, lost: lost() }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */

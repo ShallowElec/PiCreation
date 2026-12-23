@@ -1,6 +1,26 @@
 import type { Actor, CommandDef } from './commands'
-import { deepFreeze, emptyDocument, type Change, type ProjectDocument, type Table } from './document'
-import { rebase, revert, type Conflict, type HistoryEntry, type Write } from './history'
+import {
+  compact,
+  deepFreeze,
+  emptyDocument,
+  type AnyRecord,
+  type Change,
+  type NodeRecord,
+  type ProjectDocument,
+  type Table,
+} from './document'
+import {
+  rebase,
+  release,
+  revert,
+  written,
+  type Conflict,
+  type HistoryEntry,
+  type Restate,
+  type Rules,
+  type Write,
+  type Writes,
+} from './history'
 import { CommandError, Transaction } from './transaction'
 
 export interface Invocation {
@@ -44,10 +64,14 @@ export interface Travel {
   grant?: string
 }
 
-/** The result of a successful undo or redo: the step's name and how many records keep someone else's later value. */
+/**
+ * The result of a successful undo or redo: the step's name, how many records keep someone else's later value, and the
+ * nodes it changed, added or removed, in the order the step wrote them, which a page can show.
+ */
 export interface Undone {
   label: string
   kept: number
+  nodes: string[]
 }
 
 /** What undoing a step would do, worked out on the current document without changing it. */
@@ -68,9 +92,23 @@ export type Outcome =
   | { ok: true; result: unknown; rev: number }
   | {
       ok: false
-      code: 'unknown_command' | 'invalid_args' | 'denied' | 'stale' | 'failed' | 'nothing_to_undo' | 'nothing_to_redo' | 'other_step'
+      code:
+        | 'unknown_command'
+        | 'invalid_args'
+        | 'denied'
+        | 'stale'
+        | 'failed'
+        | 'nothing_to_undo'
+        | 'nothing_to_redo'
+        | 'other_step'
+        | 'conflict'
       message: string
       rev: number
+      /**
+       * For an undo or redo that ended in `conflict`: the name of the step, whose old values do not go with what others
+       * have written since. It is told of once: the next one takes the step before it, unless this one can go by then.
+       */
+      label?: string
       /**
        * For a write refused as `stale`: who else wrote the newest of the records it changes since its base revision.
        * Absent when only the sender and runs storing their results (`system`) did, which the sender knows of or which
@@ -78,8 +116,12 @@ export type Outcome =
        */
       by?: Actor
     }
+type Failure = Extract<Outcome, { ok: false }>
 
-/** Sent to every subscriber after each change to the document, in revision order. */
+/**
+ * Sent to every subscriber after each change to the document, in revision order. One without changes follows an undo or
+ * redo that ended in `conflict`: only the step to undo or redo next is another then.
+ */
 export interface Broadcast {
   rev: number
   actor: Actor
@@ -107,9 +149,29 @@ export interface BusOptions {
   /**
    * Checks what a command leaves, before it is kept: null keeps it, a reason refuses it as `invalid_args`. The core takes
    * any JSON as params; the host knows what each type of node may hold, and every command, whoever runs it, passes here.
-   * Undo and redo are not checked: they put back what was kept before.
+   * Undo and redo put back what was kept before, which is not checked again. A record they would leave with old values
+   * beside someone else's later ones was never kept as such: it passes here too, and stays as it is when refused.
    */
   check?: (changes: readonly Change[], document: ProjectDocument) => string | null
+  /**
+   * What the values of a node are counted in, as the frames of a cut are at its rate; the same for every version of a
+   * node without it. An undo or redo puts a step's old values beside later ones only where all are counted in the same:
+   * a step that changed that, or was made before someone did, goes back whole or not at all.
+   */
+  basis?: (node: NodeRecord) => unknown
+  /**
+   * For a node whose type can say one thing in more than one way, as a caption in a cut starts on whatever clip is under
+   * it: gives what a write replaced and what it left, which say things as the first of `versions` does, with the same said
+   * the way the last does. The versions are the node from one write to the next, as only there what is said anew is told
+   * from what is changed. An undo or redo then takes a value back that later writes only said anew.
+   */
+  restate?: (node: NodeRecord) => Restate<NodeRecord> | undefined
+  /**
+   * What `document` shows in the place of `node` whenever it does not hold it, as such a record; undefined when it would
+   * show nothing there. Whoever stores such a record first changes what was shown and does not make it: undoing that
+   * takes back their change, and the record itself only while nobody else has written it since.
+   */
+  shown?: (node: NodeRecord, document: ProjectDocument) => NodeRecord | undefined
 }
 
 /**
@@ -134,6 +196,12 @@ export class CommandBus {
   #redo: HistoryEntry[] = []
   /** The entries of turns still running, which their next command joins wherever they are in history. */
   readonly #open = new Set<HistoryEntry>()
+  /**
+   * The entries an undo or redo was made of, and those its refusal answered for. Whoever asked was told that something of
+   * them stays, so one that cannot go back is passed over from then on. It stays in history, for its work is still there
+   * for others' undos to ask about.
+   */
+  readonly #tried = new WeakSet<HistoryEntry>()
   /** The revision each record was last written at, by `table:id`; a record untouched since the document was loaded is absent. */
   readonly #written = new Map<string, number>()
   /**
@@ -141,6 +209,9 @@ export class CommandBus {
    * them they hold the newest write by anyone but any one sender, which a stale write names (`Outcome.by`).
    */
   readonly #writers = new Map<string, [Writer] | [Writer, Writer]>()
+  /** The answers of `#step`, until something they rest on changes. */
+  readonly #steps = new Map<string, Step>()
+  readonly #rules: Rules
 
   constructor(commands: CommandDef[], options: BusOptions) {
     for (const command of commands) {
@@ -148,6 +219,12 @@ export class CommandBus {
       this.#commands.set(command.id, command)
     }
     this.#options = options
+    this.#rules = {
+      check: options.check ?? (() => null),
+      basis: (record) => ('params' in record ? options.basis?.(record) : undefined),
+      restate: (record) => ('params' in record ? (options.restate?.(record) as Restate | undefined) : undefined),
+      shown: (record, document) => ('params' in record ? options.shown?.(record, document) : undefined),
+    }
     this.#doc = deepFreeze(options.document ?? emptyDocument())
   }
 
@@ -170,7 +247,7 @@ export class CommandBus {
 
   /** The label of the step an undo of `target` (`undoByActor`, `undoByAccount`, or with none `undo`) would take back, if any. */
   undoLabelOf(target: UndoTarget | undefined): string | undefined {
-    return this.#next(this.#undo, 'undo', target)?.label
+    return this.#step('undo', target)?.label
   }
 
   /**
@@ -178,12 +255,12 @@ export class CommandBus {
    * the same label, as a page tells whether the step its command made at that revision is still the one undo takes back.
    */
   undoRevOf(target: UndoTarget | undefined): number | undefined {
-    return this.#next(this.#undo, 'undo', target)?.changes.at(-1)?.rev
+    return this.#step('undo', target)?.changes.at(-1)?.rev
   }
 
   /** The label of the step a redo of `target` would bring back, if any. */
   redoLabelOf(target: UndoTarget | undefined): string | undefined {
-    return this.#next(this.#redo, 'redo', target)?.label
+    return this.#step('redo', target)?.label
   }
 
   /**
@@ -224,13 +301,13 @@ export class CommandBus {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
       if (baseRev !== undefined && changes.some((c) => (this.#written.get(`${c.table}:${c.id}`) ?? 0) > baseRev))
         return this.#staleOutcome(baseRev, this.#writerSince(changes, baseRev, invocation.actor))
-      const problem = this.#options.check?.(changes, tx.document) ?? null
+      const problem = this.#rules.check(changes, tx.document)
       if (problem !== null) return this.#fail('invalid_args', problem)
       if (invocation.actor !== 'system')
         this.#record({
           actor: invocation.actor,
           label: invocation.turnLabel ?? command.label?.(parsed.data, this.#doc) ?? command.title,
-          changes: written(changes, this.#rev + 1),
+          changes: written(changes, this.#rev + 1, (change) => this.#shownFor(change, this.#doc)),
           ...turnOf(invocation),
           ...(invocation.account === undefined ? {} : { account: invocation.account }),
         })
@@ -280,15 +357,15 @@ export class CommandBus {
 
   /** What `undo`, or a selective undo of `target`, would take back and which later writes it meets; null if nothing. */
   undoPreview(target?: UndoTarget): UndoPreview | null {
-    const entry = this.#next(this.#undo, 'undo', target)
+    const entry = this.#next(this.#undo, target)
     if (!entry) return null
-    const { conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry))
+    const { conflicts } = revert(this.#doc, entry.changes, this.#writes(), this.#rules)
     return { label: entry.label, conflicts, ...turnOf(entry) }
   }
 
   /**
    * What `turn`'s steps still in the undo history wrote, oldest first. A turn can be several steps when an undo or redo
-   * came between its commands; a step of it that was undone wrote nothing that stands, so it is left out.
+   * came between its commands; what was undone of them is left out, since nothing of that stands.
    */
   turnChanges(turn: string): readonly Change[] {
     return this.#undo.flatMap((entry) => (entry.turn === turn ? entry.changes : [])).sort((a, b) => a.rev - b.rev)
@@ -304,59 +381,98 @@ export class CommandBus {
     if (this.#stale(baseRev)) return this.#staleOutcome(baseRev)
     const reason = this.#options.authorize?.(travel, TRAVELS[command]) ?? null
     if (reason !== null) return this.#fail('denied', reason)
-    // Found before anything changes, so a travel refused leaves history as it was; the loop below comes to the same step.
-    const next = this.#next(from, command, target)
-    if (!next) return this.#fail(command === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `nothing to ${command}`)
-    const last = next.changes.at(-1)?.rev
+    const entry = this.#next(from, target)
+    if (!entry) return this.#fail(command === 'undo' ? 'nothing_to_undo' : 'nothing_to_redo', `nothing to ${command}`)
+    const last = entry.changes.at(-1)?.rev
     if (step !== undefined && last !== step) return this.#fail('other_step', `the step to ${command} last wrote at ${last}, not ${step}`)
-    for (let i = from.length - 1; ; i--) {
-      const entry = from[i]!
-      if (!matches(entry, target)) continue
-      // A step whose every field was overwritten since has nothing left to take back; it is dropped, not reported as done.
-      from.splice(i, 1)
-      this.#open.delete(entry)
-      const { doc, applied, conflicts } = revert(this.#doc, entry.changes, this.#editedSince(entry))
-      // A turn's step sits above steps that overwrote its older writes, and a selective undo skips newer steps: either
-      // way, undoing those steps later must put back what was there before this one, not this one's values.
-      if (command === 'undo') rebase(from, entry.changes)
-      if (applied.length === 0) continue
-      // The step keeps its turn, so the turn can still be undone by name after a redo.
-      to.push({ ...entry, changes: written(applied, this.#rev + 1) })
-      // Every turn ends here: a command after an undo or redo is a step of its own.
-      this.#open.clear()
-      this.#commit(doc, actor, command, applied)
-      const result: Undone = { label: entry.label, kept: conflicts.filter((c) => c.kind === 'kept').length }
-      return { ok: true, result, rev: this.#rev }
+    this.#steps.clear()
+    this.#tried.add(entry)
+    const [was, writes] = [this.#doc, this.#writes()]
+    const { outcome, applied, conflicts, taken, doc } = revert(was, entry.changes, writes, this.#rules)
+    if (outcome === 'conflict') {
+      const met = new Set(conflicts.map(({ table, id }) => `${table}:${id}`))
+      // It answers for the steps before that meet no more than it did, as one's five trims before someone's change of rate do.
+      for (const older of from.slice(0, from.indexOf(entry)).reverse()) {
+        if (!matches(older, target)) continue
+        const same = revert(was, older.changes, writes, this.#rules)
+        if (same.outcome === 'done' || same.conflicts.some(({ table, id }) => !met.has(`${table}:${id}`))) break
+        if (same.outcome === 'conflict') this.#tried.add(older)
+      }
+      this.#commit(was, actor, command, [])
+      return { ...this.#fail('conflict', `${command} of ${entry.label} does not go with later writes`), label: entry.label }
     }
+    // A turn's step sits above steps that overwrote its older writes, and a selective undo skips newer steps: either
+    // way, undoing those steps later must put back what was there before this one, not this one's values.
+    rebase(command === 'undo' ? from : [entry], taken, this.#rules)
+    // What others have written over stays in history as the rest of the step, for when they take that back.
+    for (const empty of from.filter(({ changes }) => changes.length === 0)) from.splice(from.indexOf(empty), 1)
+    // Only a redo stores a record first: what an undo stores was removed, and its redo removes it again.
+    const shown = (change: Change) => (command === 'redo' ? this.#shownFor(change, was) : undefined)
+    // The step keeps its turn, so the turn can still be undone by name after a redo.
+    to.push({ ...entry, changes: written(applied, this.#rev + 1, shown) })
+    const rest = release(doc, taken, this.#undo, this.#redo, this.#rules.shown)
+    // Every turn ends here: a command after an undo or redo is a step of its own.
+    this.#open.clear()
+    this.#commit(rest.doc, actor, command, compact([...applied, ...rest.released]))
+    const nodes = applied.flatMap((change) => (change.table === 'nodes' ? change.id : []))
+    const result: Undone = {
+      label: entry.label,
+      kept: conflicts.filter((c) => c.kind === 'kept').length,
+      // An undo goes through the step from its end.
+      nodes: command === 'undo' ? nodes.reverse() : nodes,
+    }
+    return { ok: true, result, rev: this.#rev }
   }
 
   /**
-   * The entry of `from` a travel of `target` would take, found without changing history: the newest of its entries that
-   * still has an effect once the newer ones with nothing left to take back are dropped, as `#travel` drops them.
+   * The step of `from` a travel of `target` would take, or say it cannot: the newest of which something can go back, or
+   * of which nobody was told yet that nothing can. Those it passes over stay in history: they can go back once the writes
+   * over them are undone. `records` is given the keys of the records that decided it.
    */
-  #next(from: readonly HistoryEntry[], command: 'undo' | 'redo', target: UndoTarget | undefined): HistoryEntry | undefined {
-    // Dropping a step rewrites the older ones (`rebase`), which can leave one with nothing left too. That must not reach
-    // history, so the entries are copied at the first drop; most often the newest step still has an effect.
-    let rest: HistoryEntry[] | undefined
-    for (let i = from.length - 1; i >= 0; i--) {
-      const entry = (rest ?? from)[i]!
-      if (!matches(entry, target)) continue
-      // Only whether the step changes anything counts here, not which later writes it meets.
-      if (revert(this.#doc, entry.changes, () => false).applied.length > 0) return from[i]
-      rest ??= from.map((other) => ({ ...other }))
-      rest.splice(i, 1)
-      if (command === 'undo') rebase(rest, entry.changes)
-    }
-    return undefined
+  #next(from: readonly HistoryEntry[], target: UndoTarget | undefined, records?: Set<string>): HistoryEntry | undefined {
+    const writes = this.#writes()
+    return from.findLast((entry) => {
+      if (!matches(entry, target)) return false
+      // Whether an edge comes back also depends on the nodes it joins.
+      const read = entry.changes.flatMap((write) => touches({ ...write, after: write.after ?? write.before }))
+      for (const record of read) records?.add(record)
+      const { outcome } = revert(this.#doc, entry.changes, writes, this.#rules)
+      return outcome === 'done' || (outcome === 'conflict' && !this.#tried.has(entry))
+    })
   }
 
   /**
-   * Whether a step other than `entry` wrote a record after a revision. Commands from `system` (a run storing its results)
-   * are no step, so a record only they changed since is no one's edit.
+   * What `#next` finds. Every open page asks after every write, and most writes are to records that did not decide the
+   * answer, so it is kept until one of those is written or the target's steps change.
    */
-  #editedSince(entry: HistoryEntry): (table: Table, id: string, rev: number) => boolean {
-    return (table, id, rev) =>
-      this.#undo.some((other) => other !== entry && other.changes.some((w) => w.table === table && w.id === id && w.rev > rev))
+  #step(command: 'undo' | 'redo', target: UndoTarget | undefined): HistoryEntry | undefined {
+    const key = JSON.stringify([command, target])
+    const known = this.#steps.get(key)
+    if (known) return known.entry
+    const records = new Set<string>()
+    const entry = this.#next(command === 'undo' ? this.#undo : this.#redo, target, records)
+    this.#steps.set(key, { command, target, entry, records })
+    return entry
+  }
+
+  /**
+   * Finds the writes the undo history holds to a record, each record's once. Commands from `system` (a run storing its
+   * results) are no step, so a record only they changed since is no one's edit.
+   */
+  #writes(): Writes {
+    const found = new Map<string, Write[]>()
+    return (table, id) => {
+      const key = `${table}:${id}`
+      const same = ({ changes }: HistoryEntry) => changes.filter((write) => write.table === table && write.id === id)
+      const writes = found.get(key) ?? this.#undo.flatMap(same).sort((a, b) => a.rev - b.rev)
+      found.set(key, writes)
+      return writes
+    }
+  }
+
+  /** What `document` shows in place of the record a change to it is the first to store, if anything. */
+  #shownFor({ before, after }: Change, document: ProjectDocument): AnyRecord | undefined {
+    return before || !after ? undefined : this.#rules.shown(after, document)
   }
 
   #record(entry: HistoryEntry): void {
@@ -376,9 +492,12 @@ export class CommandBus {
     // would take this step's work with it, so that redo ends too.
     const own: UndoTarget | undefined =
       entry.account !== undefined ? { account: entry.account } : entry.actor === 'user' ? undefined : { actor: entry.actor }
-    this.#redo = this.#redo.filter(
+    const redo = this.#redo.filter(
       (other) => !matches(other, own) && !other.changes.some((w) => !w.before && touched.has(`${w.table}:${w.id}`)),
     )
+    for (const [key, { command, target }] of this.#steps)
+      if (command === 'undo' ? matches(entry, target) : redo.length < this.#redo.length) this.#steps.delete(key)
+    this.#redo = redo
   }
 
   #commit(doc: ProjectDocument, actor: Actor, command: string, changes: Change[]): void {
@@ -386,6 +505,8 @@ export class CommandBus {
     deepFreeze(changes)
     this.#doc = doc
     this.#rev += 1
+    for (const [step, { records }] of this.#steps)
+      if (changes.some(({ table, id }) => records.has(`${table}:${id}`))) this.#steps.delete(step)
     for (const change of changes) {
       const key = `${change.table}:${change.id}`
       this.#written.set(key, this.#rev)
@@ -433,14 +554,12 @@ export class CommandBus {
     return since.sort((a, b) => b.rev - a.rev)[0]?.actor
   }
 
-  #fail(code: Extract<Outcome, { ok: false }>['code'], message: string): Outcome {
+  #fail(code: Failure['code'], message: string): Failure {
     return { ok: false, code, message, rev: this.#rev }
   }
 }
 
 const turnOf = ({ turn }: { turn?: string }) => (turn ? { turn } : {})
-
-const written = (changes: Change[], rev: number): Write[] => deepFreeze(changes.map((change) => ({ ...change, rev })))
 
 /** The records a change writes, and for an edge it leaves the nodes it joins, since removing a node removes its edges. */
 const touches = ({ table, id, after }: Change): string[] => {
@@ -461,6 +580,14 @@ const matches = (entry: HistoryEntry, target: UndoTarget | undefined) =>
 interface Writer {
   actor: Actor
   rev: number
+}
+
+/** An answer of `CommandBus.#step`: `entry` is the next step of `target` while nobody writes `records`, by `table:id`. */
+interface Step {
+  command: 'undo' | 'redo'
+  target: UndoTarget | undefined
+  entry: HistoryEntry | undefined
+  records: Set<string>
 }
 
 /** Arguments are JSON by contract (they cross processes as JSON), so a JSON round trip is a full copy. */
