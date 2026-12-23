@@ -8,7 +8,7 @@ import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { shotLength, withLength } from '@picreation/kernel/shared/shotLength'
-import { shotShows, type Version } from '@picreation/kernel/shared/shots'
+import { shotShows, shotsWithCards, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -575,7 +575,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError('没有下一镜可合并')
       return
     }
-    const checked = canMergeShots(current, next, Boolean(linked(current.id)), Boolean(linked(next.id)))
+    const checked = canMergeShots(current, next, shotsWithCards(doc.nodes))
     if (!checked.ok) {
       setLocalError(checked.reason)
       return
@@ -585,7 +585,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       const first = prev.shots[at]
       const second = prev.shots[at + 1]
       if (!first || !second) return prev
-      const check = canMergeShots(first, second, Boolean(linked(first.id)), Boolean(linked(second.id)))
+      const check = canMergeShots(first, second, shotsWithCards(doc.nodes))
       if (!check.ok) return prev
       const shots = [...prev.shots]
       shots.splice(at, 2, mergeShots(first, second))

@@ -102,6 +102,14 @@ it('starts the card of a shot in the shape of its film', async () => {
   expect(nodes.find(({ type }) => type === IMAGE)?.params).toMatchObject({ recipe: { width: 1344, height: 768 } })
 })
 
+it('writes under a shot the length it has on the board, not one that was proposed for less than is said in it', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const spoken = { ...plan().shots[0]!, sound: '林晚：船要开了，我们得走了，快一点，再晚就来不及了。' }
+  await applyShots(page(), { ...plan(), shots: [spoken] }, { x: 0, y: 0 })
+  const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; params: { text?: string } }[] }
+  expect(nodes.find(({ type }) => type === 'note')?.params.text).toContain('时长：6.5s')
+})
+
 it('rejects a reference that is no longer a generated still before sending a command', async () => {
   const execute = vi.spyOn(api, 'execute')
   await expect(applyShots(page(), plan(['gone']), { x: 0, y: 0 })).rejects.toThrow('镜头 12 的参考图已失效，请重新选择')

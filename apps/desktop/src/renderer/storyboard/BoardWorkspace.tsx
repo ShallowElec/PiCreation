@@ -6,7 +6,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
-import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
+import { shotsWithCards, shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useId, useState, type DragEvent } from 'react'
 import { Flyout } from '../chrome/Flyout'
 import { Item } from '../chrome/ViewMenu'
@@ -123,6 +123,7 @@ export function BoardWorkspace({
 
   const editable = mayEdit && !applying && !leaving
   const canReorder = editable && filter === 'all'
+  const withCards = shotsWithCards(doc.nodes)
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
   const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
@@ -220,9 +221,7 @@ export function BoardWorkspace({
     const num = shotDisplayNumber(shot, index)
     const caret = caretByShot[shot.id] ?? -1
     const next = plan.shots[index + 1]
-    const merge = next
-      ? canMergeShots(shot, next, Boolean(linked(shot.id)), Boolean(linked(next.id)))
-      : { ok: false as const, reason: '没有下一镜可合并' }
+    const merge = next ? canMergeShots(shot, next, withCards) : { ok: false as const, reason: '没有下一镜可合并' }
     return (
       <div className="shot-menu-wrap">
         <button
@@ -321,9 +320,7 @@ export function BoardWorkspace({
     if (!mayEdit) return null
     const at = caretByShot[shot.id] ?? -1
     const next = plan.shots[index + 1]
-    const merge = next
-      ? canMergeShots(shot, next, Boolean(linked(shot.id)), Boolean(linked(next.id)))
-      : { ok: false as const, reason: '没有下一镜可合并' }
+    const merge = next ? canMergeShots(shot, next, withCards) : { ok: false as const, reason: '没有下一镜可合并' }
     return (
       <div className="shot-edit-actions" aria-label={`镜头 ${shotDisplayNumber(shot, index)} 编辑操作`}>
         <button

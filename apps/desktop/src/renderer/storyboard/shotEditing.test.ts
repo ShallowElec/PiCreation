@@ -64,13 +64,13 @@ it('retains whitespace exactly across a split', () => {
 })
 
 it('refuses a merge that would discard a generated card or a conflicting value', () => {
-  expect(canMergeShots(shot(), shot({ id: 'two' }), true, true)).toEqual({ ok: false, reason: '两镜均已上画布，不能合并' })
-  expect(canMergeShots(shot(), shot({ id: 'two' }), false, true)).toEqual({ ok: false, reason: '下一镜已上画布，不能合并' })
-  expect(canMergeShots(shot(), shot({ id: 'two', anchor: { start: 20, end: 30 } }), false, false)).toEqual({
+  expect(canMergeShots(shot(), shot({ id: 'two' }), new Set(['one', 'two']))).toEqual({ ok: false, reason: '两镜均已上画布，不能合并' })
+  expect(canMergeShots(shot(), shot({ id: 'two' }), new Set(['two']))).toEqual({ ok: false, reason: '下一镜已上画布，不能合并' })
+  expect(canMergeShots(shot(), shot({ id: 'two', anchor: { start: 20, end: 30 } }), new Set())).toEqual({
     ok: false,
     reason: '原文位置不同，不能合并',
   })
-  expect(canMergeShots(shot(), shot({ id: 'two', source: '', duration: '', size: '特写' }), false, false)).toEqual({
+  expect(canMergeShots(shot(), shot({ id: 'two', source: '', duration: '', size: '特写' }), new Set())).toEqual({
     ok: false,
     reason: '景别不同，不能合并',
   })

@@ -21,10 +21,13 @@ export function splitShot(shot: StoryShot, at: number, id: string): SplitShot | 
 
 export type MergeCheck = { ok: true } | { ok: false; reason: string }
 
-/** Do not collapse two distinct generated cards or conflicting single-value shot settings. */
-export function canMergeShots(first: StoryShot, next: StoryShot, firstLinked: boolean, nextLinked: boolean): MergeCheck {
-  if (firstLinked && nextLinked) return { ok: false, reason: '两镜均已上画布，不能合并' }
-  if (nextLinked) return { ok: false, reason: '下一镜已上画布，不能合并' }
+/**
+ * Do not collapse two distinct generated cards or conflicting single-value shot settings. `withCards` holds the shots that
+ * have a card of any kind (kernel shared/shots.ts `shotsWithCards`).
+ */
+export function canMergeShots(first: StoryShot, next: StoryShot, withCards: ReadonlySet<string>): MergeCheck {
+  if (withCards.has(first.id) && withCards.has(next.id)) return { ok: false, reason: '两镜均已上画布，不能合并' }
+  if (withCards.has(next.id)) return { ok: false, reason: '下一镜已上画布，不能合并' }
   if (first.anchor && next.anchor && (first.anchor.start !== next.anchor.start || first.anchor.end !== next.anchor.end))
     return { ok: false, reason: '原文位置不同，不能合并' }
   for (const [label, left, right] of [

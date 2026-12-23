@@ -3,6 +3,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround } from '@picreation/kernel/shared/frame'
 import { IMAGE, OUT, cardRects, kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
+import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
@@ -24,14 +25,15 @@ export function referenceChoices(doc: ProjectDocument): { id: string; name: stri
   })
 }
 
-const detail = (shot: Shot): string =>
+/** What the note beside a shot's card says; `seconds` is how long the shot is, as its page has it. */
+const detail = (shot: Shot, seconds: number): string =>
   [
     shot.size && `景别：${shot.size}`,
     shot.camera && `运镜：${shot.camera}`,
     shot.people && `人物：${shot.people}`,
     shot.scene && `场景：${shot.scene}`,
     shot.sound && `声音：${shot.sound}`,
-    shot.duration && `时长：${shot.duration}`,
+    shot.duration && `时长：${lengthText(seconds)}`,
     shot.references && `参考图：${shot.references}`,
     shot.source && `来源：${shot.source}`,
   ]
@@ -51,8 +53,10 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
 
   const gap = 80
   const shots = plan.shots.map((shot) => {
-    const recipe = shotRecipe(store.state.doc, shot.id, image.newRecipe(store), store.state.backend)
-    return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words: detail(shot) }
+    const { doc, backend } = store.state
+    const recipe = shotRecipe(doc, shot.id, image.newRecipe(store), backend)
+    const words = detail(shot, shotLength(doc, shot, backend).seconds)
+    return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words }
   })
   const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap
   const imageHeight = Math.max(...shots.map((shot) => shot.height))
@@ -67,7 +71,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   const edges: { from: string; to: string; port: string; fromPort: string }[] = []
 
   for (const [index, item] of shots.entries()) {
-    const { shot, recipe } = item
+    const { shot, recipe, words } = item
     const key = `shot-${index}`
     const picture: ImageParams = {
       name: shot.number ? `镜头 ${shot.number}` : `镜头 ${index + 1}`,
@@ -81,7 +85,6 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
     }
     const x = left + index * (NODE_SIZE + gap)
     nodes.push({ key, type: IMAGE, position: { x, y: top }, params: picture })
-    const words = detail(shot)
     if (words)
       nodes.push({
         key: `note-${index}`,
