@@ -193,9 +193,13 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   }
   /** While the page sends an edit of its own, nothing in it takes a press or a key. */
   const [sending, setBusy] = useState(false)
-  /** While 版本与建议 saves, the script takes no words, which it would write over, but keeps the keys. */
+  /**
+   * While 版本与建议 saves, the script takes no words, which it would write over, but keeps the keys. With the connection
+   * lost there is no telling when that ends, so the script is free again.
+   */
   const [keeping, setKeeping] = useState(false)
-  const busy = sending || keeping
+  const online = useStore(store, (s) => s.online)
+  const busy = sending || (keeping && online)
   const [requestAgents, setRequestAgents] = useState<StoryRequestAgent[] | null>(null)
   const [requestLoading, setRequestLoading] = useState(false)
   const [requestError, setRequestError] = useState('')
@@ -752,7 +756,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             store={store}
             editor={records}
             story={plan}
-            readOnly={!mayEdit || busy}
+            readOnly={!mayEdit || sending || keeping}
             onSaving={setKeeping}
             onClose={() => openPanel(store, 'right', false)}
             onLocate={selectInScript}

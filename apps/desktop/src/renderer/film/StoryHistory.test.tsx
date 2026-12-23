@@ -334,3 +334,20 @@ it.each<[string, string, (shots: number) => string, [candidate: object[], shots:
   const { suggestions = [], story } = stored()
   expect([suggestions, story.shots.map(({ action }) => action)]).toMatchObject(left)
 })
+
+it('says in the head of 剧本 that the script is being saved while it takes no words, and frees it once the connection is lost', async () => {
+  const { store } = scriptPage()
+  const page = mount(<StoryEditor store={store} mode="script" />)
+  await page.click('版本与建议1')
+  await page.click('追加 1 镜')
+  const seen = () => [
+    page.text().includes('正在保存'),
+    'readOnly' in page.tagged('textarea').find((field) => field['aria-label'] === '剧本')!,
+  ]
+  const saving = seen()
+  await page.settle(() => store.set({ online: false }))
+  expect([saving, seen()]).toEqual([
+    [true, true],
+    [false, false],
+  ])
+})

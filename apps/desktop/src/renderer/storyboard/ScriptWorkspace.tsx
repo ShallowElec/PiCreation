@@ -8,6 +8,7 @@ import type { OpenFilm } from '@picreation/kernel/shared/film'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PanelButton } from '../chrome/PanelButton'
 import * as icon from '../icons'
+import { Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
 
@@ -244,6 +245,11 @@ export function ScriptWorkspace({
             onChange={(event) => onChangeTitle(event.target.value)}
           />
           <div className="script-head-actions">
+            {locked && (
+              <span role="status">
+                <Status tone="info">正在保存</Status>
+              </span>
+            )}
             {hasShots && (
               <>
                 <button
