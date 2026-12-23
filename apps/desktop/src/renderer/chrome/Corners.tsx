@@ -721,7 +721,7 @@ function QueueRow({
             </icon.IconButton>
           )}
           {retry && (
-            <icon.IconButton label={bad ? '重试' : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
+            <icon.IconButton label={bad ? (r.retry ?? '重试') : '重新生成'} small onClick={() => void act.run(store, [r.node])}>
               <icon.Again />
             </icon.IconButton>
           )}

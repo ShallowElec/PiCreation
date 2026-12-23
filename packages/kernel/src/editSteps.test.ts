@@ -742,7 +742,7 @@ describe('EditSteps.run', () => {
       origin: PERSON,
       named: {},
     })
-    const [recipeUsed, , spec] = redraw.mock.calls[0] ?? []
+    const [recipeUsed, , , spec] = redraw.mock.calls[0] ?? []
     expect([recipeUsed?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
     expect(found).toEqual({ inFolder: true, width: 8, read: 8 })
   })
@@ -784,25 +784,30 @@ describe('EditSteps.run', () => {
     expect(accounts).toEqual([{ id: 'carol', name: '丙' }])
   })
 
-  it('makes its engine tasks and instruction edits where the checks of the run named as it was started', async () => {
-    const named = { 'remove-background': { backend: 'local', model: 'l' }, 'instruct-edit': { backend: 'cloud', model: 'c' } }
+  it('makes its engine tasks, redraws and instruction edits where the checks of the run named as it was started', async () => {
+    const { output, model, tier, width, height, duration } = recipe
+    const card = { output, model, tier, width, height, duration }
+    const named = { 'remove-background': { backend: 'local', name: '本机', model: 'l', tier: 'high', card } }
     const went: unknown[] = []
     const steps: EditSteps = editSteps(
       {
         'cut.run': async (args) => {
           const [call, { run }] = args as [StepCall, StepRunScope]
           await steps.engine(PLUGIN, run, 'remove-background', {})
-          await steps.redraw(PLUGIN, run, { input: call.input.path, prompt: '海', strength: 0.5, seed: 3, mode: 'instruct' })
+          const ask = { input: call.input.path, prompt: '海', strength: 0.5, seed: 3 }
+          for (const more of [{}, { mode: 'instruct' as const }, { model: 'x' }]) await steps.redraw(PLUGIN, run, { ...ask, ...more })
           return doubles(args)
         },
       },
       {
         task: async (call) => (went.push(call.named), { outputs: [] }),
+        redraw: async (...args) => (went.push(args[2]), []),
         instruct: async (...args) => (went.push(args[3]), []),
       },
     )
     await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON, named })
-    expect(went).toEqual([named, named])
+    // The last is on a model its step names, which the person chose.
+    expect(went).toEqual([named, named, named, undefined])
   })
 
   it.each([

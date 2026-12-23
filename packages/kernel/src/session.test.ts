@@ -5,7 +5,16 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, ModelSetting, StepMade } from '@picreation/plugin-api'
+import type {
+  Cost,
+  EditStepContribution,
+  GenerateRequest,
+  JobState,
+  ModelEntry,
+  ModelRef,
+  ModelSetting,
+  StepMade,
+} from '@picreation/plugin-api'
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
@@ -28,7 +37,7 @@ import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, type Step } from './shared/steps'
-import type { NamedPlaces } from './backend'
+import { Backends, nothing, type BackendCalls, type NamedPlaces } from './backend'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
@@ -48,6 +57,7 @@ import { runtimesCalls } from './shared/calls/runtimes'
 import { undoAsking } from './undo'
 import { ROLES, type Principal } from './shared/auth'
 import { laneAt, LOCAL_LANE } from './runs'
+import { RequestFolders } from './requestFolders'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
@@ -141,6 +151,7 @@ const backends: SessionBackends = {
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
   named: () => ({}),
+  quoted: async (named) => named,
   newRecipe: () => params().recipe!,
   current: () => undefined,
   starting: () => false,
@@ -1871,11 +1882,13 @@ describe('Session', () => {
 
     it('has the ledger read after closing hold what an agent’s edit step spent while the project closed', async () => {
       // A step that comes back, paid for, only once it has been cancelled, and a turn of the event loop later.
+      const started = Promise.withResolvers<void>()
       const late: SessionBackends = {
         ...backends,
         steps: {
           ...stepsOf(),
           run: async (job, hooks) => {
+            started.resolve()
             await new Promise((resolve) => hooks.signal.addEventListener('abort', resolve))
             await new Promise(setImmediate)
             const [paid] = job.steps
@@ -1885,10 +1898,10 @@ describe('Session', () => {
           },
         },
       }
-      const { session, id, runs } = await edited([step('u', PAID)], {}, late)
+      const { session, id } = await edited([step('u', PAID)], {}, late)
       await session.flush()
       session.runSteps(id, { actor: 'agent:a', turn: 't' })
-      await vi.waitUntil(() => runs().some((r) => r.state === 'running'))
+      await started.promise
       await session.close()
       const reopened = await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), () => undefined)
       expect(reopened.turn('t').total).toEqual([yuan(0.5)])
@@ -1951,22 +1964,100 @@ describe('Session', () => {
       expect(weighed).toEqual([yuan(0.5)])
     })
 
+    /** Where a run's upscales go, `backend`, as `Backends.named` answers it. */
+    const placed = (backend: string): NamedPlaces => ({
+      upscale: {
+        backend,
+        name: backend,
+        model: 'm',
+        tier: 'high',
+        card: { output: 'image', model: 'moss-image-sft', tier: 'high', width: 96, height: 64, duration: 5 },
+        paid: {},
+      },
+    })
+    /** `at` with every place asking US$`amount`. */
+    const quotedAt = (at: NamedPlaces, amount: number): NamedPlaces =>
+      Object.fromEntries(Object.entries(at).map(([task, place]) => [task, { ...place, paid: { cost: { amount, currency: 'USD' } } }]))
+
     it.each(['steps', 'generate'] as const)(
-      'a run of kind %s keeps its edit steps to where its checks named as it was started',
+      'a run of kind %s keeps its edit steps to where its checks named, and what they asked, as it was started',
       async (kind) => {
         let place = 'local'
         const { session, id, idle } = await edited(
           [step('t', FREE)],
           {},
-          { ...backends, named: () => ({ upscale: { backend: place, model: 'm' } }) },
+          { ...backends, named: () => placed(place), quoted: async (at) => quotedAt(at, 0.04) },
         )
         if (kind === 'steps') session.runSteps(id)
         else session.generate([id])
         place = 'cloud'
         await idle()
-        expect(named).toEqual({ upscale: { backend: 'local', model: 'm' } })
+        expect(named).toEqual(quotedAt(placed('local'), 0.04))
       },
     )
+
+    it('keeps what the places of a queued run’s steps ask over a restart', async () => {
+      const stalled = (_: unknown, { signal }: { signal: AbortSignal }) =>
+        new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+      const first = await open(APP_NODE_TYPES, {
+        ...backends,
+        runner: () => ({ generate: stalled }),
+        named: () => placed('cloud'),
+        quoted: async (at) => quotedAt(at, 0.04),
+      })
+      const ahead = first.create(params({ count: 1 }))
+      const id = first.create({ ...params({ count: 1 }), steps: [step('t', FREE)] })
+      first.session.generate([ahead, id])
+      await first.session.close(true)
+      const { session, idle } = await open()
+      session.resume()
+      session.runs.unpause([id])
+      await idle()
+      expect(named).toEqual(quotedAt(placed('cloud'), 0.04))
+    })
+
+    it('stops at a step that asks more since the card was given another model while its picture was made', async () => {
+      const engines = await RequestFolders.create()
+      const real = new Backends(
+        () => ({ fields: [], values: {} }),
+        () => undefined,
+        engines,
+      )
+      const asked = vi.fn()
+      real.attach([{ id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' }], {
+        check: async (_: string, r: GenerateRequest) => ({
+          ok: true,
+          cost: { amount: r.model === 'pro' ? 0.134 : 0.034, currency: 'USD' },
+        }),
+        generate: asked,
+      } as unknown as BackendCalls)
+      const models = ['nano', 'pro'].map((id) => ({ id, name: id, tiers: ['high'], capabilities: ['upscale'] }))
+      real.catalog('fal', { ...nothing(''), ready: true, cloud: true, models })
+      const { session, id, runs, idle } = await edited(
+        [step('t', FREE)],
+        { model: 'nano' },
+        {
+          ...backends,
+          named: (r, account) => real.named(r, account),
+          quoted: (at, r, account) => real.quoted(at, r, account),
+          steps: {
+            ...stepsOf(),
+            run: async ({ recipe }, { named, signal }) => {
+              await real.task({ task: 'upscale', recipe, named, width: 64, height: 64 }, dir, signal, () => {})
+            },
+          },
+        },
+      )
+      session.generate([id])
+      const recipe = readImage(session.bus.document.nodes[id])!.recipe
+      session.execute({ command: 'image.setRecipe', args: { id, recipe: { ...recipe, model: 'pro' } } }, undefined)
+      await idle()
+      await engines.close()
+      expect(runs()).toEqual([
+        expect.objectContaining({ kind: 'steps', message: '重试约 US$0.134。图片的模型已改为「pro」', retry: '重试 · US$0.134' }),
+      ])
+      expect(asked).not.toHaveBeenCalled()
+    })
 
     it('stops at a step that cannot run, with its reason, keeping the outputs made before it', async () => {
       const { run, runs, image } = await edited([step('a'), step('b', BLOCKED)])

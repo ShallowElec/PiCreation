@@ -34,6 +34,7 @@ const backends: SessionBackends = {
   task: unused,
   checkTask: unused,
   named: () => ({}),
+  quoted: async (named) => named,
   newRecipe: unused,
   current: () => undefined,
   starting: () => false,

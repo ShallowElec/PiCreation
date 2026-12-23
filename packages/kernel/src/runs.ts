@@ -48,18 +48,21 @@ export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machi
 }
 
 /**
- * A run's failure with what the kernel can do about it (gpu/fixes.ts), and for a run of edit steps, the step it stopped
- * on; the queue offers the fixes with the message, and names the step.
+ * A run's failure with what the kernel can do about it (gpu/fixes.ts), for a run of edit steps the step it stopped on,
+ * and what trying again does where that is not the same once more, such as what it costs; the queue offers the fixes
+ * with the message, names the step and has the retry button say `retry`.
  */
 export class RunFailure extends Error {
   override name = 'RunFailure'
   readonly fixes: Fix[]
   readonly step: FailedStep | undefined
+  readonly retry: string | undefined
 
-  constructor(message: string, fixes: Fix[], step?: FailedStep) {
+  constructor(message: string, fixes: Fix[], step?: FailedStep, retry?: string) {
     super(message)
     this.fixes = fixes
     this.step = step
+    this.retry = retry
   }
 }
 
@@ -142,8 +145,8 @@ interface Job {
 }
 
 /**
- * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, the lane it was
- * in as `shownLane` tells it, and for a generation, what its node was made from (`RunHooks.madeFrom`). `interrupted`
+ * A failed run as it is kept across a restart (`KeptRuns`): what it did, why, the step it stopped on, what its retry
+ * button says when not 重试 (`RunFailure.retry`), the lane it was in as `shownLane` tells it, and for a generation, what its node was made from (`RunHooks.madeFrom`). `interrupted`
  * marks a run the app stopped rather than one that failed, as one it was closed on.
  */
 export interface FailedRun {
@@ -151,6 +154,7 @@ export interface FailedRun {
   kind: RunKind
   message: string
   step?: FailedStep
+  retry?: string
   lane?: Lane
   from?: unknown
   interrupted?: true
@@ -244,7 +248,7 @@ export class RunQueue {
         ...(held ? { held } : {}),
       })
     }
-    for (const [node, { kind, message, fixes, step, lane, interrupted }] of this.#holding())
+    for (const [node, { kind, message, fixes, step, retry, lane, interrupted }] of this.#holding())
       states.push({
         node,
         state: 'failed',
@@ -252,6 +256,7 @@ export class RunQueue {
         message,
         ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
         ...(step ? { step } : {}),
+        ...(retry === undefined ? {} : { retry }),
         ...(lane ? { lane } : {}),
         ...(interrupted ? { interrupted } : {}),
       })
@@ -353,11 +358,12 @@ export class RunQueue {
    * long gone.
    */
   failures(): FailedRun[] {
-    return [...this.#failed].map(([node, { kind, message, step, lane, from, interrupted }]) => ({
+    return [...this.#failed].map(([node, { kind, message, step, retry, lane, from, interrupted }]) => ({
       node,
       kind,
       message,
       ...(step ? { step } : {}),
+      ...(retry === undefined ? {} : { retry }),
       ...(lane ? { lane } : {}),
       ...(from === undefined ? {} : { from }),
       ...(interrupted ? { interrupted } : {}),
@@ -526,6 +532,7 @@ export class RunQueue {
             ...shownLane(job),
             ...(job.from === undefined ? {} : { from: job.from }),
             ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
+            ...(error instanceof RunFailure && error.retry !== undefined ? { retry: error.retry } : {}),
           })
       })
       .finally(() => {

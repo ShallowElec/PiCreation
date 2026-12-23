@@ -930,6 +930,14 @@ it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>(
   expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
 })
 
+it('a failed card whose steps would go on elsewhere says so and for how much on the button that does it', async () => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
+  const page = mount(card(storeWith(picture(), [{ ...failedAs('steps')[0]!, retry: '改用 fal · US$0.04' } as RunState])))
+  await page.settle()
+  await page.click('改用 fal · US$0.04')
+  expect({ steps: runSteps.mock.calls, plain: page.said().includes('重试') }).toEqual({ steps: [['n1']], plain: false })
+})
+
 it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParams>, 'generate' | 'steps', number]>([
   ['the one selected whose generation failed, on its run button only', { selected: true, solo: true }, {}, 'generate', 1],
   ['the one selected whose steps failed, beside a run button that makes it anew', { selected: true, solo: true }, {}, 'steps', 1],

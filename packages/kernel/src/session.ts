@@ -153,6 +153,8 @@ export interface SessionBackends {
   checkTask(call: TaskCall): Promise<CheckResult>
   /** Where each engine task goes now where nobody chose a model, for a run being started to carry; see Backends.named. */
   named(recipe: Recipe, account: string | undefined): NamedPlaces
+  /** `named` with what each place asks for its task; see Backends.quoted. */
+  quoted(named: NamedPlaces, recipe: Recipe, account: string | undefined): Promise<NamedPlaces>
   newRecipe(): Recipe
   provenance(job: Job): Provenance | undefined
   /** A request of `job` made results the session kept, so the models it ran with were used now. */
@@ -852,10 +854,10 @@ export class Session {
     if (typeof job === 'string') return job
     const blocked = this.#backends.blocked(job.recipe, origin?.account)
     if (blocked) return blocked
-    const named = this.#namedFor(node, origin)
-    const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}), ...(named ? { named } : {}) }
+    const places = this.#namedFor(node, origin)
+    const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}), ...(places ? { named: places.named } : {}) }
     this.#keep(kept)
-    const run = this.#generate(kept, this.#weighed.get(node)?.cost, true)
+    const run = this.#generate(kept, this.#weighed.get(node)?.cost, true, places?.quoted)
     this.#price(kept, run)
     return run
   }
@@ -880,10 +882,16 @@ export class Session {
    * then runs the node's edit steps that are on (`generate`), with what is left of `weighed` once the pictures are paid.
    * A `fresh` run, one just queued, reads again as it starts the pictures its inputs show and tells the queue so
    * (`RunQueue.madeFrom`), failing when one whose source is still there is no longer a picture; one picked up after a
-   * restart keeps its job.
+   * restart keeps its job. What the places of its edit steps ask comes as `quoted`.
    */
-  #generate(start: KeptRun, weighed: Cost[] = [], fresh = false): Run {
+  #generate(start: KeptRun, weighed: Cost[] = [], fresh = false, quoted?: Promise<NamedPlaces>): Run {
     let kept = start
+    const known = quoted?.then((named) => {
+      // One cancelled meanwhile is kept no more.
+      const still = this.#kept.list().includes(kept)
+      kept = { ...kept, named }
+      if (still) this.#keep(kept)
+    })
     const run: Run = async (signal, progress, preview) => {
       // A run ahead of it in the queue may have made a new picture it uses, so each input takes what its source shows
       // now. Its recipe and its lines stay as queued: the budget gate weighed them and the queue checked their roles, and
@@ -937,6 +945,7 @@ export class Session {
         },
       })
       if (!this.finishGeneration(kept, signal)) return
+      await known
       const chain = this.#staleChain(kept.job.node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return
@@ -1024,14 +1033,20 @@ export class Session {
     const { cost: weighed = [], until, free = false } = this.#weighed.get(node) ?? {}
     const chain = this.#staleChain(node, until)
     if (typeof chain === 'string') return chain
-    const named = this.#namedFor(node, origin) ?? {}
-    return (signal, progress) => this.#runChain(node, origin, chain, weighed, named, free, signal, progress)
+    const quoted = this.#namedFor(node, origin)?.quoted
+    return async (signal, progress) => this.#runChain(node, origin, chain, weighed, (await quoted) ?? {}, free, signal, progress)
   }
 
-  /** Where picture `node`'s edit steps go as a run of it for `origin` is started (`TaskCall.named`), if any are on. */
-  #namedFor(node: string, origin: RunOrigin | undefined): NamedPlaces | undefined {
+  /**
+   * Where picture `node`'s edit steps go as a run of it for `origin` is started (`TaskCall.named`), and what they ask
+   * there, which the places' checks take a moment to tell; none when no step is on.
+   */
+  #namedFor(node: string, origin: RunOrigin | undefined): { named: NamedPlaces; quoted: Promise<NamedPlaces> } | undefined {
     const p = readImage(this.bus.document.nodes[node])
-    return p?.steps.some((s) => s.on) ? this.#backends.named(this.#stepJob(node, p, null, []).recipe, origin?.account) : undefined
+    if (!p?.steps.some((s) => s.on)) return undefined
+    const { recipe } = this.#stepJob(node, p, null, [])
+    const named = this.#backends.named(recipe, origin?.account)
+    return { named, quoted: this.#backends.quoted(named, recipe, origin?.account) }
   }
 
   /**
@@ -1119,7 +1134,8 @@ export class Session {
       const failed = steps[at]
       if (!failed) throw error
       const message = error instanceof Error ? error.message : String(error)
-      throw new RunFailure(message, error instanceof RunFailure ? error.fixes : [], { id: failed.id, input: read, call: callOf(failed) })
+      const { fixes, retry } = error instanceof RunFailure ? error : { fixes: [], retry: undefined }
+      throw new RunFailure(message, fixes, { id: failed.id, input: read, call: callOf(failed) }, retry)
     }
   }
 

@@ -289,7 +289,7 @@ function FocusFailed({
       </span>
       {run.kind === 'steps' && mayRun && !failure?.stuck && !failure?.checking && (
         <button className="chip" onClick={() => void act.runSteps(id)}>
-          重试
+          {run.retry ?? '重试'}
         </button>
       )}
       {failure?.stuck && mayEdit && (

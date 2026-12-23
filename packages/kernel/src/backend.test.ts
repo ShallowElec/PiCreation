@@ -1775,7 +1775,7 @@ describe('Backends', () => {
         }))
         const backends = tasks({ active: [r], cloud: [cut('c')] }, { generate, check })
         if (catalog) backends.catalog('local', catalog)
-        const named = backends.named(recipe, undefined)
+        const named = backends.named(call().recipe, undefined)
         const running = () => backends.task(call({ named }), '/nowhere', new AbortController().signal, () => {})
         return { backends, generate, named, running }
       }
@@ -1796,7 +1796,7 @@ describe('Backends', () => {
         [
           'stops after the run was started',
           ready,
-          offers([cut('l')], { ready: false, problem: '引擎多次异常退出' }),
+          offers([cut('l')], { ready: false, problem: '引擎多次异常退出\n[ERROR] ggml_vulkan: device lost' }),
           '「本机」能抠图：引擎多次异常退出',
         ],
         ['is given up, listing no model', ready, offers([], { ready: false, problem: '插件多次异常退出' }), GONE],
@@ -1808,12 +1808,12 @@ describe('Backends', () => {
         const { backends, generate, running, named } = run(first)
         const waits = !first?.ready
         if (!waits) backends.catalog('local', then)
-        const failed = expect(running()).rejects.toThrow(`${why}。${PRICE}`)
+        const failed = expect(running()).rejects.toThrow(`${PRICE}。${why}`)
         if (waits) backends.catalog('local', then)
         await failed
         expect(generate).not.toHaveBeenCalled()
         // As the budget gate checks a call of a run, so that nobody is asked to pay for what is then refused.
-        expect(await backends.checkTask(call({ named }))).toEqual({ ok: false, reason: `${why}。${PRICE}` })
+        expect(await backends.checkTask(call({ named }))).toEqual({ ok: false, reason: `${PRICE}。${why}` })
       })
 
       it('the task is checked on the cloud one, with its price, while the local one lists no models yet, and then goes there', async () => {
@@ -1829,32 +1829,153 @@ describe('Backends', () => {
       })
     })
 
-    const costs = (amount: number): Partial<ModelChoice> => ({ prices: [{ tier: 'standard', per: 'run', amount, currency: 'USD' }] })
-    it.each<[string, ModelChoice, ModelChoice, string]>([
-      ['has raised its price', { ...cut('c'), ...costs(0.02) }, { ...cut('c'), ...costs(0.04) }, '「云端」已涨价。重试约 US$0.04'],
-      [
-        'offers only a dearer model by now',
-        { ...cut('c'), ...costs(0.02) },
-        { ...cut('d'), ...costs(0.04) },
-        '「云端」原来的模型不能再抠图。重试将改用「D」，约 US$0.04',
-      ],
-      [
-        'offers only another model by now, whose price it does not list',
-        cut('c'),
-        cut('d'),
-        '「云端」原来的模型不能再抠图。重试将改用「D」，约 US$0.04',
-      ],
-      ['offers another model by now that costs no more', { ...cut('c'), ...costs(0.04) }, { ...cut('d'), ...costs(0.04) }, 'ran on D'],
-      ['offers the same model, whose price it does not list', cut('c'), cut('c'), 'ran on C'],
-    ])('a run whose check named a platform that %s', async (_, first, then, outcome) => {
-      const generate = async (_backend: string, r: GenerateRequest) => Promise.reject(new Error(`ran on ${r.model.toUpperCase()}`))
-      const backends = tasks(
-        { active: [r], local: [], cloud: [first] },
-        { generate, check: async () => ({ ok: true, cost: { amount: 0.04, currency: 'USD' } }) },
-      )
-      const named = backends.named(recipe, undefined)
-      backends.catalog('cloud', offers([then], { cloud: true }))
-      await expect(backends.task(call({ named }), '/nowhere', new AbortController().signal, () => {})).rejects.toThrow(outcome)
+    describe('a run whose check said where its task goes and what it asks there', () => {
+      /** What each place offers (one `gone` is no longer there), what a check asks in US$ by model and quality, and the card's recipe. */
+      interface Moment {
+        replicate?: ModelChoice[]
+        fal?: ModelChoice[] | 'gone'
+        local?: ModelChoice[]
+        asks?: Record<string, number>
+        card?: Partial<Recipe>
+      }
+      const both = (id: string, more: Partial<ModelChoice> = {}): ModelChoice => ({ ...cut(id), tiers: ['high', 'turbo'], ...more })
+      const hourly = (amount: number) => ({ prices: [{ tier: 'high', per: 'hour' as const, amount, currency: 'USD' }] })
+
+      /** What becomes of the task of a run started at `then`, once all is as `now` says: the words it fails with and its button's. */
+      async function goes(then: Moment, now: Moment): Promise<[string, string | undefined]> {
+        const places = [
+          { id: 'replicate', name: 'Replicate', plugin: 'r', version: '1.0.0' },
+          { id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' },
+          { id: 'local', name: '本机', plugin: 'l', version: '1.0.0' },
+        ]
+        let asks = then.asks ?? {}
+        const backends = new Backends(
+          () => ({ fields: [], values: {} }),
+          () => undefined,
+          requests,
+        )
+        const calls = {
+          check: async (_backend: string, { model, tier }: GenerateRequest) => {
+            const amount = asks[`${model} ${tier}`]
+            return { ok: true, ...(amount === undefined ? {} : { cost: { amount, currency: 'USD' } }) }
+          },
+          generate: async (backend: string, r: GenerateRequest) => Promise.reject(new Error(`ran on ${backend}, ${r.model} at ${r.tier}`)),
+        } as unknown as BackendCalls
+        const show = ({ replicate, fal, local }: Moment) => {
+          if (fal === 'gone') backends.catalog('fal', null)
+          backends.attach(fal === 'gone' ? places.filter((p) => p.id !== 'fal') : places, calls)
+          if (replicate) backends.catalog('replicate', offers(replicate, { cloud: true }))
+          if (fal && fal !== 'gone') backends.catalog('fal', offers(fal, { cloud: true }))
+          if (local) backends.catalog('local', offers(local))
+        }
+        show({ replicate: [], fal: [], local: [], ...then })
+        // As a picture in a project names it once the platforms are known.
+        const card = { ...recipe, model: backends.current('model', 'm') ?? 'm', tier: 'turbo' }
+        const named = await backends.quoted(backends.named(card, undefined), card, undefined)
+        asks = now.asks ?? asks
+        show(now)
+        const { signal } = new AbortController()
+        const failure = await backends
+          .task(call({ named, recipe: { ...card, ...now.card } }), '/nowhere', signal, () => {})
+          .catch((error: Error & { retry?: string }) => error)
+        return failure instanceof Error ? [failure.message, failure.retry] : ['made', undefined]
+      }
+
+      const M = { fal: [both('m')], asks: { 'm high': 0.211, 'm turbo': 0.006, 'pro high': 0.134, 'pro turbo': 0.134 } }
+      it.each<[string, Moment, Moment, string, string]>([
+        [
+          'the card is set to a dearer quality',
+          M,
+          { card: { tier: 'high' } },
+          '重试约 US$0.211。图片的质量已改为「高」',
+          '重试 · US$0.211',
+        ],
+        [
+          'the card is given a dearer model of the platform',
+          { ...M, fal: [both('m'), both('pro')] },
+          { card: { model: 'pro' } },
+          '重试约 US$0.134。图片的模型已改为「PRO」',
+          '重试 · US$0.134',
+        ],
+        [
+          'the card is given a dearer model of another platform',
+          { ...M, replicate: [both('pro')] },
+          { card: { model: 'pro' } },
+          '重试将改用「Replicate」，约 US$0.134。图片的模型已改为「PRO」',
+          '改用 Replicate · US$0.134',
+        ],
+        [
+          'the card is given a local model that cannot do it, so the platform’s takes it at its own first quality',
+          { ...M, local: [r] },
+          { card: { model: 'r', tier: 'high' } },
+          '重试约 US$0.211。图片的模型已改为「R」',
+          '重试 · US$0.211',
+        ],
+        [
+          'the platform asks more for this task, though its list says nothing of it',
+          M,
+          { asks: { 'm turbo': 0.012 } },
+          '重试约 US$0.012。「fal」已涨价',
+          '重试 · US$0.012',
+        ],
+        [
+          'the platform no longer has the model, and another of it asks more',
+          M,
+          { fal: [both('pro')] },
+          '重试将改用「PRO」，约 US$0.134。「fal」原来的模型不能再抠图',
+          '改用 PRO · US$0.134',
+        ],
+        [
+          'the platform is gone, and another asks more',
+          { ...M, replicate: [both('pro')] },
+          { fal: 'gone' },
+          '重试将改用「Replicate」，约 US$0.134。「fal」不能再抠图',
+          '改用 Replicate · US$0.134',
+        ],
+        [
+          'the card is set to another quality and no price is known',
+          { fal: [both('m')] },
+          { card: { tier: 'high' } },
+          '重试按其价格计费。图片的质量已改为「高」',
+          '重试 · 价格未知',
+        ],
+        [
+          'a server raises its rate',
+          { ...M, fal: [], local: [both('m', hourly(1))] },
+          { local: [both('m', hourly(2))] },
+          '重试约 US$0.006。「本机」已涨价',
+          '重试 · US$0.006',
+        ],
+      ])('is refused where %s, with the place and the price first', async (_, then, now, words, button) => {
+        expect(await goes(then, now)).toEqual([words, button])
+      })
+
+      it.each<[string, Moment, Moment, string]>([
+        ['nothing changed', M, {}, 'fal, m at turbo'],
+        ['the platform adds a dearer quality', M, { fal: [both('m', { tiers: ['reference', 'high', 'turbo'] })] }, 'fal, m at turbo'],
+        ['the platform asks less', M, { asks: { 'm turbo': 0.004 } }, 'fal, m at turbo'],
+        [
+          'the card is given a model that asks no more',
+          M,
+          { fal: [both('m'), both('n')], asks: { 'n turbo': 0.006 }, card: { model: 'n' } },
+          'fal, n at turbo',
+        ],
+        [
+          'a platform listed before it can do the task too by now',
+          M,
+          { replicate: [both('x')], asks: { 'm turbo': 0.006, 'x high': 0.05 } },
+          'fal, m at turbo',
+        ],
+        ['no price is known', { fal: [both('m')] }, {}, 'fal, m at turbo'],
+        [
+          'a server’s last runs took longer, so it expects to charge more at the same rate',
+          { ...M, fal: [], local: [both('m', hourly(1))] },
+          { asks: { 'm turbo': 0.009 } },
+          'local, m at turbo',
+        ],
+      ])('goes on where %s', async (_, then, now, ran) => {
+        expect(await goes(then, now)).toEqual([`ran on ${ran}`, undefined])
+      })
     })
 
     const unfit = '该模型需要 8 GB 显存'
@@ -1984,7 +2105,7 @@ describe('Backends', () => {
       const on = { ...recipe, model: 'm' }
       const checked = await backends.checkRedraw(on, OWNER, { width: side, height: side }, mask)
       const spec = { input: square(side), mask, prompt: '灯塔', strength: 0.3, seed: 7 }
-      const made = await backends.redraw(on, OWNER_ACCOUNT, spec, codec, new AbortController().signal, () => {})
+      const made = await backends.redraw(on, OWNER_ACCOUNT, undefined, spec, codec, new AbortController().signal, () => {})
       return { checked, made, requests: generate.mock.calls.map((c) => c[1]) }
     }
 
@@ -2162,7 +2283,24 @@ describe('Backends', () => {
         signal,
         () => {},
       )
-      await expect(edit).rejects.toThrow('没有能指令编辑的本机模型。重试将改用「云端」，约 US$2.00')
+      await expect(edit).rejects.toThrow('重试将改用「云端」，约 US$2.00。没有能指令编辑的本机模型')
+      expect(generate).not.toHaveBeenCalled()
+    })
+
+    it('refuses a redraw on the card’s model once the card is set to a dearer quality, before anything is drawn', async () => {
+      const generate = vi.fn()
+      const check = async (_backend: string, { tier }: GenerateRequest) => ({
+        ok: true,
+        cost: { amount: tier === 'high' ? 0.2 : 0.01, currency: 'USD' },
+      })
+      const prices = [{ tier: 'high', per: 'run' as const, amount: 0.2, currency: 'USD' }]
+      const backends = editing({ generate, check }, ['image-to-image', 'inpaint'], { tiers: ['turbo', 'high'], prices })
+      const card = { ...recipe, model: 'm', tier: 'turbo' }
+      const named = await backends.quoted(backends.named(card, OWNER), card, OWNER)
+      const spec = { input: square(64), mask: painted(64), prompt: '灯塔', strength: 0.3, seed: 7 }
+      const { signal } = new AbortController()
+      const redraw = backends.redraw({ ...card, tier: 'high' }, OWNER_ACCOUNT, named, spec, {} as Codec, signal, () => {})
+      await expect(redraw).rejects.toThrow('重试约 US$0.20。图片的质量已改为「高」')
       expect(generate).not.toHaveBeenCalled()
     })
 
@@ -2208,7 +2346,7 @@ describe('Backends', () => {
               () => {},
             ),
         ],
-        ['a step redraws', (b) => b.redraw(m, OWNER_ACCOUNT, spec(), codec, hooks.signal, () => {})],
+        ['a step redraws', (b) => b.redraw(m, OWNER_ACCOUNT, undefined, spec(), codec, hooks.signal, () => {})],
         [
           'a remote machine sent',
           (b) =>

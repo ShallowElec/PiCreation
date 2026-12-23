@@ -372,6 +372,7 @@ export class EditSteps implements StepRuns {
         : this.#d.backends.redraw(
             r.model ? { ...scope.recipe, model: r.model } : scope.recipe,
             account,
+            r.model ? undefined : scope.named,
             { ...ask, strength: r.strength },
             codec,
             scope.signal,
@@ -581,7 +582,8 @@ export class EditSteps implements StepRuns {
       // recipe's, with the tiles it would draw.
       if (c.task === INSTRUCT) return this.#d.backends.checkInstruct(recipe, account, c.model, c, region, named)
       const on = c.model ? { ...recipe, model: c.model } : recipe
-      return this.#d.backends.checkRedraw(on, account, c, region, !!region || !!c.masked || c.task === 'inpaint')
+      const masked = !!region || !!c.masked || c.task === 'inpaint'
+      return this.#d.backends.checkRedraw(on, account, c, region, masked, c.model ? undefined : named)
     }
     return this.#d.backends.checkTask({
       task: c.task,

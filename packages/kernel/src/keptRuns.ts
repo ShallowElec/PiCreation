@@ -10,7 +10,7 @@ import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { JobState } from '@picreation/plugin-api'
-import type { Job, NamedPlaces } from './backend'
+import type { Job, NamedPlace, NamedPlaces } from './backend'
 import { writeAtomic } from './project'
 import { originSchema, type FailedRun, type RunOrigin } from './runs'
 import { inputSchema, recipeSchema, resultSchema, type Result } from './shared/image'
@@ -24,13 +24,20 @@ export interface KeptRun {
   index: number
   state?: JobState
   origin?: RunOrigin
-  /** Where the engine tasks of its edit steps go, as its checks named when it was started (`TaskCall.named`). */
+  /** Where the engine tasks of its edit steps go and what they ask, as its checks said when it was started (`TaskCall.named`). */
   named?: NamedPlaces
   /** It started: the request it is on may have been sent, which without `state` nothing can find again. */
   sent?: true
 }
 
-const priceSchema = costSchema.extend({ tier: z.string(), per: z.enum(['run', 'second', 'megapixel', 'hour']) })
+const placeSchema = z.object({
+  backend: z.string(),
+  name: z.string(),
+  model: z.string(),
+  tier: z.string(),
+  card: recipeSchema.pick({ output: true, model: true, tier: true, width: true, height: true, duration: true }),
+  paid: z.object({ cost: costSchema.optional(), rate: costSchema.optional() }).optional(),
+}) satisfies z.ZodType<NamedPlace>
 
 const keptSchema = z.object({
   job: z.object({ node: z.string(), recipe: recipeSchema, ownPrompt: z.string().optional(), inputs: z.array(inputSchema) }),
@@ -38,7 +45,7 @@ const keptSchema = z.object({
   index: z.int().min(0),
   state: z.json().optional(),
   origin: originSchema.optional(),
-  named: z.record(z.string(), z.object({ backend: z.string(), model: z.string(), prices: z.array(priceSchema).optional() })).optional(),
+  named: z.record(z.string(), placeSchema).optional(),
   sent: z.literal(true).optional(),
 })
 
@@ -47,6 +54,7 @@ const failedSchema = z.object({
   kind: z.enum(['generate', 'steps']),
   message: z.string(),
   step: failedStepSchema.optional(),
+  retry: z.string().optional(),
   lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
   from: z.json().optional(),
   interrupted: z.literal(true).optional(),

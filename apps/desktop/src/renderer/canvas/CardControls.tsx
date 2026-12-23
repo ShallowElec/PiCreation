@@ -2140,7 +2140,7 @@ export function Failed({
       />
       {retry && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" onClick={retry}>
-          重试
+          {run.retry ?? '重试'}
         </button>
       )}
       {!shown && (

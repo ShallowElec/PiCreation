@@ -175,6 +175,16 @@ describe('RunQueue', () => {
     expect(states()).toEqual([expect.objectContaining({ state: 'failed', kind })])
   })
 
+  it('lists what trying a failed run again does, where that is not the same once more, also after a restart', async () => {
+    const { runs, states, settle } = queue()
+    runs.add('a', () => Promise.reject(new RunFailure('「fal」已涨价', [], undefined, '重试 · US$0.04')), LOCAL_LANE)
+    await settle()
+    const again = queue()
+    for (const failure of runs.failures()) again.runs.restore(failure)
+    const listed = [{ node: 'a', state: 'failed', kind: 'generate', message: '「fal」已涨价', retry: '重试 · US$0.04' }]
+    expect([states(), again.states()]).toEqual([listed, listed])
+  })
+
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }
