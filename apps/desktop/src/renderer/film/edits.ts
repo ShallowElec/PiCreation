@@ -115,14 +115,23 @@ interface Placed {
 /** Whose value is to stand where both changed the same, once the person said it. */
 type Answer<T = Asked> = (clash: T) => 'mine' | 'theirs' | undefined
 
+/** What a comment holds but for where it is. */
+const withoutPlace = ({ time: _time, clip: _clip, ...said }: Record<string, unknown>) => said
+
 /** Makes the edit that turned `on` into `mine` on `theirs`, another version of the record `id`. */
 function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<Clash> = () => undefined, touching = false): Placed {
   if (equal(theirs, on)) return { shown: mine, held: mine, base: theirs, goes: mine, clashes: [], waits: false }
   if (equal(mine, on)) return { shown: theirs, held: theirs, base: theirs, goes: mine, clashes: [], waits: false }
   const { type } = filmPlace(id)!
-  // Where a comment is follows from what happens to its picture. Nobody chose it, so nobody is asked about it.
-  const isPlaced = ({ path: [field] }: Clash) => type === 'review' && (field === 'time' || field === 'clip')
-  const answer: Answer<Clash> = (clash) => answered(clash) ?? (isPlaced(clash) ? 'mine' : undefined)
+  // Where a comment is follows from what happens to its picture. Nobody chose it, so nobody is asked about it, and it brings
+  // back no comment that the other side deleted.
+  const wasOnlyPlaced = (params: Held) => !!params && equal(withoutPlace(params), withoutPlace(on ?? {}))
+  const placed = ({ path: [field] }: Clash) => {
+    if (type !== 'review') return undefined
+    if (field === undefined) return !theirs && wasOnlyPlaced(mine) ? 'theirs' : !mine && wasOnlyPlaced(theirs) ? 'mine' : undefined
+    return field === 'time' || field === 'clip' ? 'mine' : undefined
+  }
+  const answer: Answer<Clash> = (clash) => answered(clash) ?? placed(clash)
   const whole = (): Placed => {
     const clash = { path: [], field: '', base: on, mine, theirs }
     const said = answer(clash)

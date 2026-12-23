@@ -477,6 +477,24 @@ describe('a shot joined to the one before it', () => {
     expect(shotVersions(film.bus.document, 's1').map((version) => version.card)).toEqual(['one', 'two', late])
   })
 
+  it('goes on with what somebody else has left of it in the cut, whose first edit came meanwhile, until one undo', () => {
+    const film = setup([card('one', [file('1')]), card('two', [file('3', 'mp4')], 's2')], { shots: [shot('s1'), shot('s2'), shot('s3')] })
+    const { nodes } = film.bus.document
+    const { episode, joined } = withNextJoined(film.bus.document, film.episode(), 's1')
+    const { film: from } = readFilm(nodes)
+    film.editCut(act({ type: 'trimStart', clip: 's2', frames: 48 }), 'b')
+    const before = film.bus.document
+    expect(film.run('film.save', { ...filmEdit(from, replaceEpisode(from, episode), nodes, 1), joined })).toMatchObject({ ok: true })
+    const [one, two] = film.cut().clips
+    expect([one, two]).toMatchObject([
+      { id: 's1', source: { asset: file('1') } },
+      { shotId: 's1', source: { asset: file('3', 'mp4') }, inFrame: 72 },
+    ])
+    expect([clips(film), boardOf(film.episode(), film.cut())]).toEqual([['s1', 's2', 's3'], { lacking: [], gone: [] }])
+    film.undo()
+    expect(film.bus.document).toEqual(before)
+  })
+
   /** Shots of 3 s, the second a video with its own sound taken apart, a voice, its caption and a sound that stands on it. */
   const heard = () => {
     const film = setup([card('one', [file('1')]), card('two', [file('3', 'mp4')], 's2')], {

@@ -2,8 +2,11 @@
 import { describe, expect, it } from 'vitest'
 import { card, file, setup, shot } from './fakeFilm'
 import { editCut, type EditAction } from './shared/editCut'
+import { readFilm, replaceEpisode } from './shared/film'
 import { followAgain } from './shared/followCut'
-import { reviewFrame, reviewPlace } from './shared/reviews'
+import { NOTHING_OFFERED } from './shared/image'
+import { filmChange, reviewFrame, reviewPlace } from './shared/reviews'
+import { withNextJoined } from './shared/shotEdits'
 import type { StoryShot } from './shared/story'
 import { laidOut, playedCut, type Cut } from './shared/timeline'
 
@@ -113,6 +116,31 @@ describe('a comment', () => {
     act(film, { type: 'rippleDelete', clip: 's1' })
     expect(at()).toBe(into)
   })
+
+  it('goes no further than the clip it comes to, though another half of that has the picture', () => {
+    const film = setup([card('one', [file('2', 'mp4')]), card('two', [file('1')], 's2')])
+    act(film, { type: 'split', clip: 's1', at: 60, nextId: 's1-b' }, { type: 'moveClip', clip: 's1-b', to: 0 })
+    const at = comment(film, 120 + 10)
+    film.run('shot.join', { shot: 's1' })
+    expect([clipsOf(film), at()]).toEqual([['s1-b', 's1'], 119])
+  })
+
+  it.each(['before', 'meanwhile'])(
+    'made %s stays on its picture as its shot is joined where somebody else has edited the cut since',
+    (when) => {
+      const film = four()
+      const write = () => comment(film, 72 + 60)
+      const early = when === 'before' && write()
+      const { film: from } = readFilm(film.bus.document.nodes)
+      const { episode, joined } = withNextJoined(film.bus.document, film.episode(), 's1')
+      const edit = filmChange(film.bus.document, from, replaceEpisode(from, episode), NOTHING_OFFERED, 1)
+      film.editCut((cut) => editCut(cut, noise), 'b')
+      const at = early || write()
+      film.run('film.save', { ...edit, joined })
+      act(film, { type: 'rippleTrim', clip: 's1', frames: 24 })
+      expect(seen(film.cut(), at())).toEqual({ id: 's2', shotId: 's1', file: file('2', 'mp4'), at: 60 })
+    },
+  )
 
   it.each<[string, (film: Film) => unknown, string]>([
     ['has no clip', (film) => act(film, { type: 'rippleDelete', clip: 's2' }), 's2'],

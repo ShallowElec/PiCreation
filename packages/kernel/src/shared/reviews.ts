@@ -89,11 +89,13 @@ export function filmChange(doc: ProjectDocument, from: Film, to: Film, offering:
 }
 
 /**
- * The comments of `episode` as its shot `next` becomes one with `first` (`editCut.ts` `withJoined`): those on `next` are on
- * `first`, over the picture that is held or goes on where theirs was, unless theirs is what the shot shows from then on.
+ * The comments of `episode` as its shot `next` becomes one with `first`, which makes it `joined` (`editCut.ts` `withJoined`):
+ * those on `next` are on `first`, over the picture that is held or goes on where theirs was, or over its last where the clip
+ * ends before, unless theirs is what the shot shows from then on.
  */
-export function reviewsJoined(doc: ProjectDocument, episode: Episode, first: string, next: string): Review[] {
-  const cuts = new Map(episode.cuts.map((stored) => [stored.id, followCut(doc, episode, stored, NOTHING_OFFERED)]))
+export function reviewsJoined(doc: ProjectDocument, episode: Episode, joined: Episode, first: string, next: string): Review[] {
+  const seen = (of: Episode) => new Map(of.cuts.map((stored) => [stored.id, followCut(doc, of, stored, NOTHING_OFFERED)]))
+  const [cuts, after] = [seen(episode), seen(joined)]
   return episode.reviews.map((review) => {
     const { cutId, clip: picture } = review
     const cut = cuts.get(cutId)
@@ -106,6 +108,8 @@ export function reviewsJoined(doc: ProjectDocument, episode: Episode, first: str
     const was = find(cut, picture)
     if (!was) return review
     const ahead = clips.filter(({ shotId, start }) => shotId === next && start < was.clip.start)
-    return { ...review, clip: pictureOf(on, ahead.reduce((frames, clip) => frames + clip.frames, on.frames) + was.at, cut.fps) }
+    const at = ahead.reduce((frames, clip) => frames + clip.frames, on.frames) + was.at
+    const { frames } = after.get(cutId)!.clips.find(({ id }) => id === on.id)!
+    return { ...review, clip: pictureOf(on, Math.min(at, frames - 1), cut.fps) }
   })
 }

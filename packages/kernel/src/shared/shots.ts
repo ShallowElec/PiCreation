@@ -166,15 +166,13 @@ export const latestSince = (nodes: Nodes): number =>
   Object.values(nodes).reduce((latest, { params }) => Math.max(latest, Number(params['shotSince'] ?? 0)), 0)
 
 /**
- * The cards of the shots `joined` as those of the shots they are one with by now, after what these have and in the order
- * they had. Where somebody else's edit had such a shot stay, it keeps its cards.
+ * The cards of the shots `joined`, none of which is in a storyboard any more, as those of the shots they are one with by
+ * now, after what these have and in the order they had.
  */
 export function joinedCards(nodes: Nodes, joined: readonly JoinedShot[], now: number): NodeRecord[] {
-  if (!joined.length) return []
   const moved: Record<string, NodeRecord> = {}
   let since = latestSince(nodes)
   for (const { shot, to } of joined) {
-    if (shotAt(nodes, shot)) continue
     const all = { ...nodes, ...moved }
     const order = cardsOf(all, shot).map(({ id }) => id)
     for (const node of allCardsOf(all, new Set([shot])).toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) {
