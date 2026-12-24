@@ -431,12 +431,31 @@ export class Projects {
     return this.#o.persons.patch(account, { recentProjects: recent.slice(0, RECENT_LIMIT) })
   }
 
-  /** Remembers `dir` as the project the person `account` opened last; answers what takes that back, and its name with it. */
+  /**
+   * Remembers `dir` as the project the person `account` opened last; answers what takes that back, and its name with it,
+   * but nothing else that changed on the list meanwhile.
+   */
   async opened(dir: string, account: string): Promise<() => Promise<void>> {
     const at = resolve(dir)
-    const { lastProject, recentProjects = [], projectNames = {} } = this.#o.persons.get(account)
-    await this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(this.#recent(account), at) })
-    return () => this.#o.persons.patch(account, { ...(lastProject === undefined ? {} : { lastProject }), recentProjects, projectNames })
+    const { lastProject, recentProjects = [], projectNames: { [at]: name } = {} } = this.#o.persons.get(account)
+    await this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(recentProjects, at) })
+    return () => {
+      const now = this.#o.persons.get(account)
+      const { [at]: _, ...names } = now.projectNames ?? {}
+      const listed = this.#recent(account).filter((d) => d !== at)
+      const place = recentProjects.indexOf(at)
+      // One it pushed off the end as a new one is back too.
+      const others = [...listed, ...(place < 0 ? recentProjects.slice(RECENT_LIMIT - 1) : [])]
+      // Where it was: before the first of those it stood before that is still there.
+      const after = place < 0 ? [] : recentProjects.slice(place + 1)
+      const index = others.findIndex((d) => after.includes(d))
+      const back = place < 0 || !now.recentProjects?.includes(at) ? [] : [at]
+      return this.#o.persons.patch(account, {
+        ...(now.lastProject === at ? { lastProject } : {}),
+        recentProjects: others.toSpliced(index < 0 ? others.length : index, 0, ...back),
+        projectNames: name === undefined ? names : { ...names, [at]: name },
+      })
+    }
   }
 
   /** Keeps what the person's recent projects are called, by folder: as `read` now, else as they were before. */

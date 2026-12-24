@@ -819,7 +819,43 @@ it('charges at its start what a machine that no longer answers still owes, to th
   }
 })
 
+it('keeps every edit made while the project that is open is opened again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    const { project } = await kernel.session()
+    const args = { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } }
+    let made = 0
+    const edit = async () => {
+      if ((await kernel.execute({ command: 'node.create', args })).ok) made++
+    }
+    for (let again = 0; again < 3; again++) {
+      let opening = true
+      const opened = kernel.openProject(project.dir).finally(() => (opening = false))
+      do {
+        await edit()
+        await new Promise((resolve) => setImmediate(resolve))
+      } while (opening)
+      await opened
+    }
+    await edit()
+    await kernel.close()
+    const { document } = JSON.parse(await readFile(join(project.dir, 'project.json'), 'utf8')) as { document: { nodes: object } }
+    expect(Object.keys(document.nodes)).toHaveLength(made)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it.each<[string, (project: string, data: string) => Promise<void>]>([
+  [
+    'its ledger has a cut line and cannot be written',
+    async (project) => {
+      await mkdir(join(project, 'agent'))
+      await writeFile(join(project, 'agent', 'ledger.jsonl'), '{"at":', { mode: 0o400 })
+    },
+  ],
   ['its ledger cannot be read', (project) => mkdir(join(project, 'agent', 'ledger.jsonl'), { recursive: true }).then(() => undefined)],
   [
     'the list of projects cannot be written',
@@ -865,6 +901,9 @@ it('takes away what a kernel that was killed had not finished writing, and nothi
   const projects = join(dir, 'projects')
   const theirs = `.picreation-${randomUUID()}`
   await mkdir(join(projects, theirs), { recursive: true })
+  // A note that cannot be read, met first.
+  const unreadable = '00000000-0000-4000-8000-000000000000'
+  await mkdir(join(dir, 'data', 'unfinished', unreadable), { recursive: true })
   let left = ''
   const written = Promise.withResolvers<void>()
   void new Unfinished(join(dir, 'data', 'unfinished'), () => undefined).in(projects, async (path) => {
@@ -877,7 +916,7 @@ it('takes away what a kernel that was killed had not finished writing, and nothi
   await written.promise
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, version: '1.2.3', fakeBackend: true })
   try {
-    await vi.waitFor(async () => expect(await readdir(join(dir, 'data', 'unfinished'))).toEqual([]))
+    await vi.waitFor(async () => expect(await readdir(join(dir, 'data', 'unfinished'))).toEqual([unreadable]))
     expect([existsSync(left), existsSync(join(projects, theirs))]).toEqual([false, true])
   } finally {
     await kernel.close()
@@ -915,10 +954,10 @@ it('reads the ledger of the project it opens only once the session before has cl
       order.push('read')
       return open(...args)
     })
-    // Read earlier, it would miss what the runs of that session spent as they stopped, when the project is the same.
+    // Read only earlier, it would miss what that session put down to this project as it closed.
     await mkdir(join(dir, 'a'))
     await kernel.openProject(join(dir, 'a'))
-    expect(order).toEqual(['closed', 'read'])
+    expect(order.slice(-2)).toEqual(['closed', 'read'])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

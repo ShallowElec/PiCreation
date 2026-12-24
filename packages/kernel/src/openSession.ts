@@ -20,8 +20,8 @@ import { newPictureRecipe } from './shared/standing'
  * Opens the project in `dir`, and returns its name and how to start it, with the runs kept from its last time, as a
  * session wired to the kernel's backends, log and events. The caller closes its current session between the two, reading
  * which one that is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has
- * its session closed rather than left running. The kept runs and the ledger are read again at the start, so when the
- * project is the one that was open, they hold what that session's runs left and spent as they stopped.
+ * its session closed rather than left running. The kept runs and the ledger are read again at the start, as the session
+ * that closes may have put spend of a rented machine down to this project meanwhile.
  */
 export async function openSession(parts: KernelParts, dir: string, name: string): Promise<{ name: string; start: () => Promise<Session> }> {
   const { dataDir, version, logs, projects } = parts
@@ -31,10 +31,11 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
   const keptFile = KeptRuns.fileOf(dataDir, dir)
   await mkdir(dirname(keptFile), { recursive: true })
-  for (const file of [keptFile, join(dir, LEDGER)])
-    await readFile(file).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
+  await readFile(keptFile).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  // Opened, as one whose last line is cut has to be written to. What it warns of is said at the start.
+  await Ledger.open(join(dir, LEDGER), () => undefined)
   return {
     name: project.name,
     async start() {

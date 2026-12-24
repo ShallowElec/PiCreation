@@ -7,8 +7,10 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { createInflateRaw } from 'node:zlib'
 import { loadSharp } from './loadSharp'
 import { writeAtomic } from './project'
+import { pngChunk } from './shared/aiLabelPng'
 import { isPictureAsset } from './shared/image'
 import { MEDIA_ID } from './shared/mediaId'
 import { NO_ROOM } from './shared/reason'
@@ -61,26 +63,62 @@ async function turned(bytes: Uint8Array): Promise<Uint8Array> {
   })
 }
 
-/** Refuses a picture that is cut off or cannot be read: it would show in part or not at all, and no engine takes it. */
-async function refuseDamaged(bytes: Uint8Array): Promise<void> {
+/** Reads all of the picture `bytes`; rejects when it cannot, or finds what `failOn` names. */
+async function readWhole(bytes: Uint8Array, failOn: 'truncated' | 'warning'): Promise<void> {
   const sharp = await loadSharp()
   // One pixel of it takes reading the whole file, and never holds it all unpacked.
-  await sharp(bytes, { failOn: 'truncated', limitInputPixels: false, sequentialRead: true })
-    .resize(1, 1, { fit: 'fill' })
-    .raw()
-    .toBuffer()
-    .catch((error: unknown) => {
-      throw new KernelError('refused', DAMAGED, { cause: error })
-    })
+  await sharp(bytes, { failOn, limitInputPixels: false, sequentialRead: true }).resize(1, 1, { fit: 'fill' }).raw().toBuffer()
+}
+
+/** PNG `bytes` with the checksum over its pixels made anew, the pixels in one chunk; rejects when any of them are missing. */
+async function withChecksum(bytes: Buffer): Promise<Uint8Array> {
+  const pixels: Buffer[] = []
+  let [from, to] = [0, 0]
+  for (let at = 8, end; at + 12 <= bytes.length; at = end) {
+    end = at + 12 + bytes.readUInt32BE(at)
+    if (bytes.toString('latin1', at + 4, at + 8) !== 'IDAT') continue
+    from ||= at
+    to = end
+    pixels.push(bytes.subarray(at + 8, end - 4))
+  }
+  const packed = Buffer.concat([Buffer.from('IDAT'), ...pixels])
+  // Adler-32, which zlib ends with and Node does not offer. After the chunk's type come two bytes of zlib's own.
+  let [a, b] = [1, 0]
+  for await (const part of createInflateRaw().end(packed.subarray(6)) as AsyncIterable<Buffer>)
+    for (const byte of part) b = (b + (a = (a + byte) % 65521)) % 65521
+  packed.writeUInt32BE(b * 65536 + a, packed.length - 4)
+  return Buffer.concat([bytes.subarray(0, from), pngChunk(packed), bytes.subarray(to)])
 }
 
 /**
- * The bytes to store for a picture that a person brings into a project: as they came, or, for a WebP that lies otherwise
- * than it shows, turned. An animated one stays as it is, for only its first frame would be left. One that is damaged is
- * refused.
+ * The picture `bytes`, refused when it is cut off or cannot be read: it would show in part or not at all, and no engine
+ * takes it. One with all its pixels that lacks only a JPEG's end marker, or has a wrong checksum over a PNG's, as some
+ * programs write, comes back with that put right, as most of what reads it later would refuse it too.
  */
-export async function asBroughtIn(bytes: Uint8Array): Promise<Uint8Array> {
-  await refuseDamaged(bytes)
+async function whole(bytes: Uint8Array): Promise<Uint8Array> {
+  try {
+    await readWhole(bytes, 'truncated')
+    return bytes
+  } catch (error) {
+    try {
+      const file = Buffer.from(bytes)
+      const mended = file[0] === 0xff ? Buffer.concat([file, Buffer.of(0xff, 0xd9)]) : await withChecksum(file)
+      // With a marker after it, a JPEG that lacks more is only warned of.
+      await readWhole(mended, 'warning')
+      return mended
+    } catch {
+      throw new KernelError('refused', DAMAGED, { cause: error })
+    }
+  }
+}
+
+/**
+ * The bytes to store for a picture that a person brings into a project: as they came, or mended (`whole`), or, for a WebP
+ * that lies otherwise than it shows, turned. An animated one stays as it is, for only its first frame would be left. One
+ * that is damaged is refused.
+ */
+export async function asBroughtIn(given: Uint8Array): Promise<Uint8Array> {
+  const bytes = await whole(given)
   if (Buffer.from(bytes.subarray(8, 12)).toString('latin1') !== 'WEBP') return bytes
   // One that cannot be read is for whoever shows it to say so.
   const image = (await loadSharp())(bytes)

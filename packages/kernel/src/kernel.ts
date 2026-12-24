@@ -1409,7 +1409,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   /**
    * Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. The one open
-   * before stays open while its file cannot be written, unless the person gave up what it lacks (`leaving`).
+   * before stays open while its file cannot be written, unless the person gave up what it lacks (`leaving`). One that is
+   * open stays as it stands: opened from its file again, it would lose what is done to it meanwhile.
    */
   async function openProject(dir: string, name: string, account: string, leaving?: Leaving): Promise<void> {
     const at = resolve(dir)
@@ -1421,6 +1422,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // one its gateway made.
     if (options.project !== undefined || projects.isListed(at, account)) await holdsProject(at)
     else await refuseMissing(at)
+    if (projects.isOpen(at)) return
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
     const unlock = locked?.dir === at ? null : await lockProject(at, gateway ? 'home' : 'shared')
@@ -1519,7 +1521,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async openProject(dir, name, by, leaving) {
       const { principal, client } = by
       if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
-      await openProject(dir, name, accountOf(principal), leaving ?? (await parts.leave(by)))
+      await openProject(dir, name, accountOf(principal), leaving ?? (projects.isOpen(dir) ? undefined : await parts.leave(by)))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
       return null
     },

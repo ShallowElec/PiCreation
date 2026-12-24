@@ -46,8 +46,12 @@ export class Unfinished {
   async clear(): Promise<void> {
     for (const id of await namesIn(this.#notes)) {
       if (!ID.test(id) || this.#now.has(id)) continue
-      const parent = await readFile(join(this.#notes, id), 'utf8')
-      if (await folderThere(parent)) await this.#remove(parent, id)
+      try {
+        const parent = await readFile(join(this.#notes, id), 'utf8')
+        if (await folderThere(parent)) await this.#remove(parent, id)
+      } catch (error) {
+        this.#warn(`could not clear what note ${id} is of: ${messageOf(error)}`)
+      }
     }
   }
 

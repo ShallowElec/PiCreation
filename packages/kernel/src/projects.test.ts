@@ -197,6 +197,28 @@ it('calls a recent that is gone or cannot be read what it was called when last l
   expect((await library.list(OWNER)).map((p) => p.name)).toEqual(['海边灯塔', '旧城'])
 })
 
+it('taking back that a project was opened leaves what else changed on the list meanwhile', async () => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((name) => join(folder, name)) as [string, string, string, string]
+  for (const dir of [b, a]) await library.opened(dir, OWNER)
+  await library.named({ [a]: 'A', [b]: 'B' }, OWNER)
+  const back = await library.opened(b, OWNER)
+  await library.named({ [b]: '改过的' }, OWNER)
+  await library.opened(c, OWNER)
+  await library.forget(a, OWNER)
+  await back()
+  expect(persons.get(OWNER)).toMatchObject({ lastProject: c, recentProjects: [c, b], projectNames: { [b]: 'B' } })
+  const again = await library.opened(d, OWNER)
+  await again()
+  expect(persons.get(OWNER)).toMatchObject({ lastProject: c, recentProjects: [c, b], projectNames: { [b]: 'B' } })
+})
+
+it('taking back the first project ever opened leaves none as the last', async () => {
+  const back = await library.opened(join(folder, 'a'), OWNER)
+  await back()
+  expect(persons.get(OWNER)).toMatchObject({ recentProjects: [], projectNames: {} })
+  expect(persons.get(OWNER).lastProject).toBeUndefined()
+})
+
 it.each([
   ['other JSON', { hello: 1 }],
   ['a list', []],
