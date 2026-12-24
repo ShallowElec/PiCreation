@@ -172,6 +172,28 @@ it('goes on with the same card when the answer to its start was lost', async () 
   expect(execute).toHaveBeenCalledTimes(1)
 })
 
+it('makes a new card in one press when the one whose answer was lost was undone', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const { store, nodes, execute, of } = twoPeople()
+  execute.mockReset().mockRejectedValue(new TypeError('fetch failed'))
+  const ran = vi.spyOn(api, 'run').mockReset().mockResolvedValue({})
+  const page = of('林夏')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成')
+  await vi.waitFor(() => expect(page.text()).not.toContain('生成中'))
+  const lost = execute.mock.calls[0]![0].id
+  execute.mockImplementation(async ({ id }) => {
+    if (id === lost) return { ok: true, rev: 1, result: { id: 'undone' } }
+    store.set({ doc: { nodes: { ...nodes, made: cardOf(store) }, edges: {} } })
+    return { ok: true, rev: 1, result: { id: 'made' } }
+  })
+  await page.click('生成')
+  await vi.waitFor(() => expect(ran).toHaveBeenCalled())
+  expect(ran.mock.calls.map(([ids]) => ids)).toEqual([['made']])
+})
+
 it('is free again once its start is answered, though its run was stopped and its card undone before', async () => {
   vi.useFakeTimers()
   onTestFinished(() => void vi.useRealTimers())
@@ -301,4 +323,14 @@ it('keeps a 说明 being written when the person goes on to another version mean
   page.show(part({ ...lin, revisions: [...lin.revisions, next], current: 'v2' }))
   expect(page.valueOf('林夏 说明')).toBe('长发')
   expect(page.text()).toContain('保存新版本')
+})
+
+it('a 说明 put back as it was follows the next version', async () => {
+  const { lin, part, page } = usedLin()
+  await page.type('林夏 说明', '长发')
+  await page.type('林夏 说明', '短发')
+  const next = { ...lin.revisions[0]!, id: 'v2', notes: '红发' }
+  page.show(part({ ...lin, revisions: [...lin.revisions, next], current: 'v2' }))
+  expect(page.valueOf('林夏 说明')).toBe('红发')
+  expect(page.text()).not.toContain('保存新版本')
 })
