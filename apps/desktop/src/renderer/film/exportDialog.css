@@ -39,15 +39,24 @@
   margin: 0;
   font-size: 16px;
 }
-.film-export-dialog header div span,
-.film-export-result-head span {
-  display: block;
-  margin-top: 3px;
-  color: var(--sr-t3);
+.film-export-dialog > header > div,
+.film-export-result-head > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.film-export-result .deliver-done {
+  padding: 0;
+}
+/* What a film or a caption file comes to, each figure under its name. */
+.film-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
   font-size: 12px;
 }
 .film-export-record-label {
-  margin-left: 6px;
   color: var(--sr-t3);
   font-size: 12px;
   font-weight: 400;
@@ -116,6 +125,10 @@
   line-height: 1.5;
 }
 .film-export-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   color: var(--sr-warn, #d8aa55);
 }
 .film-export-ok {
@@ -130,10 +143,12 @@
   padding: 5px 0;
   color: inherit;
   text-align: left;
+}
+.film-export-dialog :is(.film-export-errors, .film-export-warnings) button > span {
+  margin-left: 8px;
   text-decoration: underline;
 }
 .film-export-errors button:disabled {
-  text-decoration: none;
   cursor: default;
 }
 .film-export-warnings {
@@ -144,9 +159,6 @@
   padding: 0;
   color: var(--sr-warn, #d8aa55);
   text-align: left;
-}
-.film-export-warnings button:not(:disabled) {
-  text-decoration: underline;
 }
 .film-export-warnings button:disabled {
   cursor: default;
@@ -175,12 +187,9 @@
 .film-export-preflight-head small {
   display: block;
 }
-.film-export-preflight-head small,
-.film-export-preflight-meta {
+.film-export-preflight-head small {
   color: var(--sr-t3);
   font-size: 12px;
-}
-.film-export-preflight-head small {
   margin-top: 3px;
 }
 .film-export-preflight-head > span {
@@ -214,9 +223,6 @@
   font-size: 11px;
   text-align: center;
   overflow-wrap: anywhere;
-}
-.film-export-preflight-meta {
-  margin: 0;
 }
 .film-export-result > video {
   display: block;

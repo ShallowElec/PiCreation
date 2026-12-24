@@ -299,6 +299,25 @@ export function mount(first: ReactNode) {
       Object.assign(found, { value: text })
       props.onChange({ type: 'change', target: found, currentTarget: found, nativeEvent: {} })
     })
+  /**
+   * Clicks into the field read out by `name` and types `text` letter by letter, through React itself, which `type` goes
+   * past: the event's `currentTarget` is gone once its handler returns, and `onSelect` hears where the caret went. Here React finds
+   * no `input` event as it loads, and so looks at the field as each key is let go, once it could attach itself to it.
+   */
+  const enter = async (name: string, text: string) => {
+    const { found } = field(name)
+    Object.assign(document, { activeElement: found })
+    Object.assign(found, { attachEvent: () => undefined, detachEvent: () => undefined })
+    const tells = (type: string) => act(async () => send({ type, target: found, timeStamp: 0 }))
+    Object.assign(found, { selectionStart: 0, selectionEnd: 0 })
+    for (const type of ['mousedown', 'focusin', 'mouseup']) await tells(type)
+    for (const letter of text) {
+      const value = valueOf(name) + letter
+      Object.assign(found, { value, selectionStart: value.length, selectionEnd: value.length })
+      await tells('keyup')
+    }
+    Object.assign(document, { activeElement: undefined })
+  }
   /** What the field read out by `name`, or else the one with `name` as its hint, shows, as the page last set it. */
   const valueOf = (name: string) => {
     // A textarea React just made has its words as its default, which in a browser is its value until that is set.
@@ -366,6 +385,7 @@ export function mount(first: ReactNode) {
     click,
     fire,
     type,
+    enter,
     valueOf,
     press,
     key,

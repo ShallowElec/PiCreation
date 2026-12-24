@@ -13,6 +13,7 @@ import type { FilmEditor } from '../film/project'
 import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { holds, shotAmong, useStore, type Store } from '../store'
+import { SidePart } from './Part'
 
 /** Puts `source` on the canvas as a card, and goes to it there. */
 async function addCard(store: Store, source: FilmSource): Promise<void> {
@@ -52,17 +53,20 @@ export function LibraryPanel({ store, editor }: { store: Store; editor: FilmEdit
   // On the canvas a shot may be selected that has no card there, and so shows nowhere.
   const shot = useStore(store, (s) => (s.workspace === 'canvas' ? undefined : shotAmong(s, shots)?.id))
   if (!shows) return null
+  const close = () => openPanel(store, 'left', false)
   return (
     <div className="library-side">
-      <Library
-        store={store}
-        film={editor.film}
-        readOnly={!mayEdit}
-        {...(shot && { shotId: shot })}
-        onChange={editor.change}
-        onClose={() => openPanel(store, 'left', false)}
-        onUse={(source) => void addCard(store, source).catch(failed)}
-      />
+      <SidePart id="panel library" label="设定与素材" close={close}>
+        <Library
+          store={store}
+          film={editor.film}
+          readOnly={!mayEdit}
+          {...(shot && { shotId: shot })}
+          onChange={editor.change}
+          onClose={close}
+          onUse={(source) => void addCard(store, source).catch(failed)}
+        />
+      </SidePart>
     </div>
   )
 }

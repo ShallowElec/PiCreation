@@ -3,6 +3,7 @@
  * of the file. The export goes on without the dialog, which may be closed over it and opened on it again.
  */
 import { assetUrl } from '@picreation/kernel/shared/api'
+import type { ExportResult } from '@picreation/kernel/shared/delivery'
 import { activeCut, type Episode, type FilmExport } from '@picreation/kernel/shared/film'
 import {
   filmUnderWay,
@@ -17,14 +18,18 @@ import type { Worded } from '@picreation/kernel/shared/reason'
 import { audible, captionLines, pictureLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
+import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
 import { runtimeAt } from '../chrome/settings/Components'
+import { folderFor, remember, SavedHere, Written } from '../chrome/ExportCard'
 import { useEscapeBack } from '../modal'
 import { jump } from '../places/places'
 import { Said } from '../said'
+import { saveHere, serverSaves, serverShell, shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
+import { keep, toast, type ToastAction } from '../toast'
 import { Switch } from '../ui/inputs'
-import { Chip, Unavailable } from '../ui/labels'
+import { Chip, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { exportRecord, exportUnderWay, mayCancel } from './exports'
 import './exportDialog.css'
@@ -94,16 +99,9 @@ function Choice<T extends string>({
   )
 }
 
-const captionSummary = (captions: CaptionExport, count: number) => {
-  if (captions === 'none') return '不导出字幕'
-  const label: Record<Exclude<CaptionExport, 'none'>, string> = { srt: 'SRT', embedded: '内嵌', burn: '烧录' }
-  return `${label[captions]} ${count} 段`
-}
-
-const recordSummary = (record: FilmExport) => {
-  const format = record.video.asset.split('.').at(-1)?.toUpperCase() ?? '视频'
-  return `${format}${record.subtitles ? ' · SRT' : ''}`
-}
+/** The files a record has, by their types. */
+const filesOf = (record: FilmExport) => [extension(record).toUpperCase(), ...(record.subtitles ? ['SRT'] : [])]
+const extension = (record: FilmExport) => record.video.asset.split('.').at(-1) ?? 'mp4'
 
 function PreviewStrip({ cut }: { cut: Cut }) {
   const clips = cut.clips.filter((clip) => !clip.excluded)
@@ -157,10 +155,12 @@ function Preflight({
         </span>
       </div>
       <PreviewStrip cut={cut} />
-      <p className="film-export-preflight-meta">
-        {duration(frames, cut.fps)} · {clips.length} 个画面 · {sounds.filter((sound) => audible(cut, sound.track)).length} 段音频 ·{' '}
-        {captionSummary(output.captions, captionLines(played).length)}
-      </p>
+      <div className="film-figures">
+        <Stat label="时长">{duration(frames, cut.fps)}</Stat>
+        <Stat label="画面">{clips.length}</Stat>
+        <Stat label="音频">{sounds.filter((sound) => audible(cut, sound.track)).length}</Stat>
+        <Stat label="字幕">{output.captions === 'none' ? '不导出' : captionLines(played).length}</Stat>
+      </div>
       {failure && (
         <div className="film-export-errors" role="alert">
           导出失败：{failure.error}
@@ -184,7 +184,7 @@ function Preflight({
               onClick={() => onSelectIssue(issue.item)}
             >
               {issue.message}
-              {issue.item && ' · 定位'}
+              {issue.item && <span>定位</span>}
             </button>
           ))}
         </div>
@@ -198,7 +198,7 @@ function Preflight({
               onClick={() => onSelectIssue(warning.item)}
             >
               {warning.message}
-              {warning.item && ' · 定位'}
+              {warning.item && <span>定位</span>}
             </button>
           ))}
         </div>
@@ -228,7 +228,67 @@ function UnderWay({ job }: { job: FilmJob }) {
   )
 }
 
-function Inspection({ record, label }: { record: FilmExport; label: string }) {
+/** As many stretches as are told one by one. */
+const TOLD = 6
+
+/** What the finished film has at some times, once, with those: whether it is meant to be there, only its author knows. */
+function Stretches({ says, at }: { says: string; at: readonly { start?: number | undefined; end?: number | undefined }[] }) {
+  if (!at.length) return null
+  const clock = (seconds = 0) => `${Math.floor(seconds / 60)}:${(Math.floor((seconds % 60) * 10) / 10).toFixed(1).padStart(4, '0')}`
+  return (
+    <p className="film-export-warning">
+      {says}
+      {at.slice(0, TOLD).map(({ start, end }) => (
+        <Chip key={start}>
+          {clock(start)}–{clock(end)}
+        </Chip>
+      ))}
+      {at.length > TOLD && <Chip>+{at.length - TOLD}</Chip>}
+    </p>
+  )
+}
+
+/** The film's way out: the desktop app saves it and says where it is, as it does pictures; a browser downloads it. */
+function useSaving(store: Store, record: FilmExport) {
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState<ExportResult | string | null>(null)
+  const here = useRef(false)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
+  /** Says what was saved, in a toast once the dialog was closed over it: a long film takes a while to copy. */
+  const say = (made: ExportResult | string, action?: ToastAction) => {
+    if (here.current) setSaved(made)
+    else keep(toast(`已保存「${record.name}」`, ACTION_MS, action))
+  }
+  const save = async () => {
+    setSaving(true)
+    try {
+      if (shell) {
+        const folder = await folderFor(undefined)
+        if (folder === null) return
+        const { reveal } = shell
+        say(await api.saveFilm(record.id, folder), { label: '在文件夹中显示', run: () => void reveal(folder).catch(act.failed) })
+        remember(store, folder)
+      } else if (serverSaves) {
+        const name = await saveHere(await api.prepareFilm(record.id), false)
+        if (name !== null) say(name)
+      } else act.download(assetUrl(record.video.asset), `${record.name}.${extension(record)}`)
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return { saving, saved, save }
+}
+
+function Inspection({ store, record, label }: { store: Store; record: FilmExport; label: string }) {
+  const { saving, saved, save } = useSaving(store, record)
+  const warnings = record.warnings ?? []
   const saveSubtitles = () => {
     if (!record.subtitles) return
     const url = URL.createObjectURL(new Blob([record.subtitles], { type: 'text/plain;charset=utf-8' }))
@@ -241,44 +301,47 @@ function Inspection({ record, label }: { record: FilmExport; label: string }) {
       <div className="film-export-result-head">
         <div>
           <strong>{record.name}</strong>
-          <small className="film-export-record-label">
-            {label} · {recordSummary(record)}
-          </small>
-          <span>
-            {record.video.width} × {record.video.height} · {duration(record.frames, record.fps)} · {record.fps} fps ·{' '}
-            {record.audio ? '有声音' : '无声音'}
-          </span>
+          <small className="film-export-record-label">{label}</small>
+          {filesOf(record).map((type) => (
+            <Chip key={type}>{type}</Chip>
+          ))}
         </div>
         <div className="film-export-actions">
-          <button
-            type="button"
-            className="pill"
-            onClick={() => act.download(assetUrl(record.video.asset), `${record.name}.${record.video.asset.split('.').at(-1) ?? 'mp4'}`)}
-          >
-            下载视频
+          <button type="button" className="pill" disabled={saving} onClick={() => void save()}>
+            {shell || serverShell ? '保存视频' : '下载视频'}
           </button>
-          {record.subtitles && (
+          {/* The desktop app saves the captions beside the film. */}
+          {record.subtitles && !shell && (
             <button type="button" className="pill" onClick={saveSubtitles}>
               下载 SRT
             </button>
           )}
         </div>
       </div>
+      {typeof saved === 'string' ? <SavedHere name={saved} /> : saved && <Written store={store} result={saved} />}
+      <div className="film-figures">
+        <Stat label="尺寸">
+          {record.video.width} × {record.video.height}
+        </Stat>
+        <Stat label="时长">{duration(record.frames, record.fps)}</Stat>
+        <Stat label="帧率">{record.fps} fps</Stat>
+        <Stat label="声音">{record.audio ? '有' : '无'}</Stat>
+      </div>
       <section className="film-export-stills" aria-label="首中尾帧">
         {record.stills.map((still, index) => (
           <img key={index} src={assetUrl(still.asset)} alt={still.name} />
         ))}
       </section>
-      {record.warnings?.map((warning, index) => (
-        <p key={`${warning.code}:${warning.start ?? index}`} className="film-export-warning">
-          {warning.message}
-        </p>
-      ))}
-      {record.black.length > 0 ? (
-        <p className="film-export-warning">检测到 {record.black.length} 段黑场，请核对。</p>
-      ) : (
-        <p className="film-export-ok">未检测到黑场。</p>
-      )}
+      {warnings
+        .filter(({ code }) => code !== 'black' && code !== 'silence')
+        .map((warning, index) => (
+          <p key={`${warning.code}:${index}`} className="film-export-warning">
+            {warning.message}
+          </p>
+        ))}
+      <Stretches says="有长静音，请核对" at={warnings.filter(({ code }) => code === 'silence')} />
+      <Stretches says="有黑场，请核对" at={record.black} />
+      {!record.black.length && <p className="film-export-ok">未检测到黑场。</p>}
     </section>
   )
 }
@@ -308,7 +371,7 @@ function InstallWay({ store, onClose }: { store: Store; onClose(): void }) {
 }
 
 /** What an export is set up, followed and looked at in, which holds the keys over whatever is under it. */
-function Frame({ size, onClose, children }: { size?: string; onClose(): void; children: ReactNode }) {
+function Frame({ size, onClose, children }: { size?: readonly string[]; onClose(): void; children: ReactNode }) {
   const close = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     close.current?.focus()
@@ -320,7 +383,9 @@ function Frame({ size, onClose, children }: { size?: string; onClose(): void; ch
         <header>
           <div>
             <h2>导出成片</h2>
-            {size && <span>{size}</span>}
+            {size?.map((figure) => (
+              <Chip key={figure}>{figure}</Chip>
+            ))}
           </div>
           <button ref={close} type="button" className="icon-button" aria-label="关闭" onClick={onClose}>
             ×
@@ -338,7 +403,7 @@ export function ExportRecord({ store }: { store: Store }) {
   if (!record) return null
   return (
     <Frame onClose={() => store.set({ exportDialog: null })}>
-      <Inspection record={record} label="刚导出" />
+      <Inspection key={record.id} store={store} record={record} label="刚导出" />
     </Frame>
   )
 }
@@ -441,7 +506,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
   const lacking = checking ? undefined : preflight?.errors.find(lacksFfmpeg)
 
   return (
-    <Frame size={`${cut.width} × ${cut.height} · ${cut.fps} fps`} onClose={onClose}>
+    <Frame size={[`${cut.width} × ${cut.height}`, `${cut.fps} fps`]} onClose={onClose}>
       <div className="film-export-body">
         <div className="film-export-options">
           <Choice label="格式" value={output.format} options={formats} disabled={busy} onChange={(format) => choose('format', format)} />
@@ -466,7 +531,7 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           </div>
         </div>
         {shown ? (
-          <Inspection record={shown} label={shown.id === job?.id ? '刚导出' : '历史'} />
+          <Inspection key={shown.id} store={store} record={shown} label={shown.id === job?.id ? '刚导出' : '历史'} />
         ) : ongoing ? (
           <UnderWay job={ongoing} />
         ) : (
@@ -486,10 +551,10 @@ export function ExportDialog({ store, episode, onClose, onSelect }: ExportDialog
           <label className="film-export-history">
             记录
             <select aria-label="导出记录" value={shown?.id ?? ''} onChange={(event) => setAt(event.target.value || null)}>
-              <option value="">{ongoing ? stateOf(ongoing) : '当前方案 · 预检'}</option>
+              <option value="">{ongoing ? stateOf(ongoing) : '当前方案'}</option>
               {records.map((record) => (
                 <option key={record.id} value={record.id}>
-                  {new Date(record.created).toLocaleString('zh-CN', { hour12: false })} · {recordSummary(record)}
+                  {new Date(record.created).toLocaleString('zh-CN', { hour12: false })}（{filesOf(record).join('、')}）
                 </option>
               ))}
             </select>

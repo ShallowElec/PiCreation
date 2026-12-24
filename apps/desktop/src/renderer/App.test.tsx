@@ -1,0 +1,220 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { emptyEpisode, filmEdit, filmPlace, readFilm } from '@picreation/kernel/shared/film'
+import { defaultPreferences } from '@picreation/kernel/shared/prefs'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { logFrom } from './actions/commands'
+import { App } from './App'
+import { api } from './bridge'
+import { Part, SidePart } from './chrome/Part'
+import { mount } from './fakeDom'
+import { hearFaults } from './faults'
+import { openPanel } from './panels'
+import { Store } from './store'
+import { register } from './unsaved'
+
+// The page's modules read the window and location at import, and what listens on the window is kept for a test to tell it.
+const { heard, broken } = vi.hoisted(() => {
+  const heard = new Map<string, (event: object) => void>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: (event: object) => void) => heard.set(type, listener),
+    removeEventListener: () => undefined,
+  })
+  vi.stubGlobal('location', { hostname: '127.0.0.1', reload: vi.fn() })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('Element', class {})
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
+  vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
+  vi.stubGlobal('getComputedStyle', () => ({ transform: 'none' }))
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  /** What throws as it is drawn. */
+  return { heard, broken: new Set<string>() }
+})
+
+/** Throws where the test has `what` broken, else shows `what` works. */
+const drawn = vi.hoisted(() => (what: string) => {
+  if (broken.has(what)) throw new Error(`${what} is broken`)
+  return `${what} works`
+})
+// It asks the browser whether the window has the focus, for the kernel, neither of which there is here.
+vi.mock('./canvas/viewReport', () => ({ useViewReport: () => undefined }))
+vi.mock('./film/FilmWorkspace', () => ({ FilmWorkspace: () => <p>{drawn('edit')}</p> }))
+vi.mock('./storyboard/StoryEditor', () => ({ StoryEditor: ({ mode }: { mode: string }) => <p>{drawn(mode)}</p> }))
+vi.mock('./canvas/Canvas', () => ({ Canvas: () => <p>{drawn('canvas')}</p> }))
+vi.mock('./home/ProjectsHome', () => ({ ProjectsHome: () => <p>{drawn('projects')}</p> }))
+vi.mock('./film/Library', async (original) => ({ ...(await original<object>()), Library: () => <p>{drawn('library')}</p> }))
+vi.mock('./popover', async (original) => ({ ...(await original<object>()), Tips: () => drawn('tips') }))
+
+beforeEach(() => {
+  broken.clear()
+  // React and the boundaries write each error they catch to the console.
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+})
+vi.mock('./chrome/servers/Servers', () => ({ ServersPlace: () => <p>{drawn('servers')}</p>, useServerTrouble: () => false }))
+
+/** The app with a project open on its page `workspace`. */
+function app(workspace: 'canvas' | 'script' | 'board' | 'edit') {
+  const film = { ...readFilm({}).film, episodes: [emptyEpisode('episode', '第 1 集')] }
+  const nodes = filmEdit(readFilm({}).film, film, {}, 1).put.map(({ id, params }) => [
+    id,
+    { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params },
+  ])
+  const session = {
+    documentId: 'document',
+    document: { nodes: Object.fromEntries(nodes), edges: {} },
+    rev: 0,
+    project: { name: '潮汐来信', dir: '/projects/tide' },
+    history: {},
+    runs: [],
+    downloads: { downloads: [] },
+    asks: [],
+    plugins: { plugins: [], problems: [] },
+    contributions: { entries: [] },
+    backend: { models: [], backends: [], runsOn: {} },
+    models: { models: [], folders: [], found: [] },
+    preferences: defaultPreferences('1.0.0'),
+    llmSpent: [],
+    spent: [],
+    saved: { state: 'saved' },
+    principal: { name: '小林', kind: 'person', scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ home: false, workspace })
+  logFrom(store)
+  const logged = vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
+  return { store, logged, page: mount(<App store={store} />) }
+}
+
+it.each([
+  ['canvas', '画布', '剪辑', 'edit'],
+  ['script', '剧本', '画布', 'canvas'],
+  ['board', '分镜', '剪辑', 'edit'],
+  ['edit', '剪辑', '分镜', 'board'],
+  // One editor draws both, which is drawn anew for the other.
+  ['script', '剧本', '分镜', 'board'],
+] as const)('a page that throws, %s, leaves the tabs to %s and %s, and comes back by 重新打开', async (id, tab, other, shows) => {
+  broken.add(id)
+  const { page, logged } = app(id)
+  expect(page.text()).toContain('这个页面出错了')
+  expect(logged).toHaveBeenCalledWith(`page ${id}`, `${id} is broken`, 'error')
+  await page.click(other)
+  expect(page.text()).toContain(`${shows} works`)
+  await page.click(tab)
+  expect(page.text()).toContain('这个页面出错了')
+  broken.clear()
+  await page.click('重新打开')
+  expect(page.text()).toContain(`${id} works`)
+  expect(page.text()).not.toContain('这个页面出错了')
+})
+
+it('tells what an error said only behind 详情', async () => {
+  broken.add('edit')
+  const { page } = app('edit')
+  expect(page.text()).not.toContain('edit is broken')
+  await page.click('详情')
+  expect(page.text()).toContain('edit is broken')
+})
+
+it('keeps the error of a panel to the panel, which still closes', async () => {
+  broken.add('library')
+  const { page, store } = app('canvas')
+  await page.settle(() => openPanel(store, 'left', true))
+  expect(page.text()).toContain('canvas works')
+  expect(page.text()).toContain('这个面板出错了')
+  await page.click('关闭设定与素材')
+  expect(page.text()).not.toContain('这个面板出错了')
+})
+
+it('keeps the error of a panel that its page writes itself to the panel', () => {
+  const panel = (
+    <SidePart id="panel shot" label="镜头详情">
+      {() => drawn('shot')}
+    </SidePart>
+  )
+  broken.add('shot')
+  const page = mount(<main>分镜表{panel}</main>)
+  expect(page.text()).toBe('分镜表镜头详情这个面板出错了重新打开详情')
+})
+
+it('leaves the way back of a view that takes the page over, as a picture’s does', async () => {
+  const go = vi.fn()
+  broken.add('picture')
+  const Picture = () => drawn('picture')
+  const page = mount(
+    <Part id="page picture" leave={{ to: '分镜', go }}>
+      <Picture />
+    </Part>,
+  )
+  await page.click('回到分镜')
+  expect(go.mock.calls).toEqual([[]])
+})
+
+it('keeps the error of a place to the place, whose way back stays', async () => {
+  broken.add('servers')
+  const { page, store } = app('edit')
+  await page.settle(() => store.set({ place: { place: 'servers' } }))
+  expect(page.text()).toContain('这个页面出错了')
+  await page.click('回到剪辑')
+  expect(store.state.place.place).toBe('canvas')
+})
+
+it('keeps the error of the project page to it', async () => {
+  broken.add('projects')
+  const { page, store } = app('canvas')
+  await page.settle(() => store.set({ home: true }))
+  broken.clear()
+  await page.click('重新打开')
+  expect(page.text()).toContain('projects works')
+})
+
+it('offers to load the page anew for an error outside every page, and keeps what waits to be saved', async () => {
+  const keep = vi.fn()
+  onTestFinished(register({ left: () => undefined, save: () => Promise.resolve(true), keep }))
+  const active = { blur: vi.fn(), focus: vi.fn() }
+  broken.add('tips')
+  const { page } = app('edit')
+  Object.assign(document, { activeElement: active })
+  expect(page.text()).toContain('PiCreation 出错了')
+  await page.click('重新载入')
+  expect([keep, vi.mocked(location.reload)].map((called) => called.mock.calls.length)).toEqual([1, 1])
+})
+
+it('writes an error outside drawing in the log once a minute, with nothing said and the page as it was', () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { page, logged } = app('edit')
+  hearFaults()
+  const before = page.text()
+  const reason = new Error('no answer')
+  const tell = () => heard.get('unhandledrejection')!({ reason })
+  tell()
+  tell()
+  heard.get('error')!({ error: new TypeError('x is null') })
+  heard.get('error')!({ error: null, message: 'ResizeObserver loop completed' })
+  expect(logged.mock.calls).toEqual([
+    ['page', 'no answer', 'error'],
+    ['page', 'x is null', 'error'],
+  ])
+  vi.advanceTimersByTime(60_000)
+  tell()
+  expect(logged).toHaveBeenCalledTimes(3)
+  expect(page.text()).toBe(before)
+})
+
+it('writes the fault of a part drawn again and again once a minute, whatever its words are', async () => {
+  let drawnTimes = 0
+  const Shot = () => {
+    throw new Error(`no shot ${drawnTimes++}`)
+  }
+  const { logged } = app('edit')
+  const panel = (at: number) => (
+    <SidePart id="panel shot" label="镜头详情" at={at}>
+      <Shot />
+    </SidePart>
+  )
+  const page = mount(panel(1))
+  await page.settle(() => page.show(panel(2)))
+  await page.settle(() => page.show(panel(3)))
+  expect(drawnTimes).toBeGreaterThan(2)
+  expect(logged).toHaveBeenCalledOnce()
+})

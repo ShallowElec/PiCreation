@@ -18,7 +18,7 @@ import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
 import type { Settings } from '@picreation/kernel/shared/api'
 import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
-import type { Worded } from '@picreation/kernel/shared/reason'
+import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
@@ -89,6 +89,7 @@ const clip = (text: string, most: number): string => (text.length > most ? `${te
 /** Has `logPage` ask `store` whether this page may write the log, and `failed` open on it what a failure leads to. */
 export function logFrom(store: Store): void {
   pageStore = store
+  told.clear()
 }
 
 /**
@@ -102,6 +103,24 @@ export function logPage(where: string, message: string, level: 'warn' | 'error' 
   void api
     .logPageError(clip(where, PAGE_LINE.where), clip(message, PAGE_LINE.message), level)
     .catch((e: unknown) => console.error('[log] could not log:', e))
+}
+
+/** How long a fault is not written again, in ms: one in what runs on each frame, or is drawn so often, would fill the log. */
+const QUIET_MS = 60_000
+
+/** When each fault was written last, by where it came from and was thrown, or by itself where it does not tell. */
+const told = new Map<unknown, number>()
+
+/** Puts `error`, a fault of the page's own code at `where`, in 日志 (`logPage`), once a minute at most. */
+export function logFault(where: string, error: unknown): void {
+  const stack = error instanceof Error ? error.stack : undefined
+  // The stack may begin with the message, whose numbers may change each time; where it was thrown does not.
+  const at = stack ? `${where}\n${stack.slice(Math.max(0, stack.indexOf('\n    at ')))}` : error
+  const now = Date.now()
+  for (const [fault, when] of told) if (now - when >= QUIET_MS) told.delete(fault)
+  if (told.has(at)) return
+  told.set(at, now)
+  logPage(where, messageOf(error))
 }
 
 /**
