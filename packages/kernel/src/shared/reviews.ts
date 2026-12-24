@@ -6,6 +6,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { filmEdit, type Episode, type Film, type FilmEdit, type Review } from './film'
 import { followCut } from './followCut'
 import { NOTHING_OFFERED, type Offering } from './image'
+import { withNamesFound } from './shotNames'
 import { shotNow } from './shotPlaces'
 import { shotShows } from './shots'
 import { clipAt, laidOut, type Cut, type FilmClip, type PlayedClip } from './timeline'
@@ -88,13 +89,17 @@ function reviewsKept(doc: ProjectDocument, was: Episode, episode: Episode, offer
   }, episode.reviews)
 }
 
-/** The records to write to `doc` for an edit that made `to` of `from` (`filmEdit`), with the comments where that leaves them. */
+/**
+ * The records to write to `doc` for an edit that made `to` of `from` (`filmEdit`), with the comments where
+ * that leaves them and the settings that the words of its shots name (`withNamesFound`).
+ */
 export function filmChange(doc: ProjectDocument, from: Film, to: Film, offering: Offering, now: number): FilmEdit {
-  const episodes = to.episodes.map((episode) => {
+  const next = withNamesFound(from, to)
+  const episodes = next.episodes.map((episode) => {
     const was = from.episodes.find(({ id }) => id === episode.id)
     return was ? { ...episode, reviews: reviewsKept(doc, was, episode, offering) } : episode
   })
-  return filmEdit(from, { ...to, episodes }, doc.nodes, now)
+  return filmEdit(from, { ...next, episodes }, doc.nodes, now)
 }
 
 /**

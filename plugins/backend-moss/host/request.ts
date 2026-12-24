@@ -38,7 +38,7 @@ export function engineParams(r: GenerateRequest, source: ModelSource, edit: stri
       loras,
       ...(r.preview ? { preview_output: r.preview, preview_every: previewEvery(r) } : {}),
       ...(r.init ? { init_image: r.init.path, denoise_strength: r.init.strength, ...(r.mask ? { mask: r.mask } : {}) } : {}),
-      ...(r.references?.length ? { references: { images: r.references.slice(0, 4) } } : {}),
+      ...(r.references?.length ? { references: { images: r.references } } : {}),
       ...(r.control
         ? {
             control: {

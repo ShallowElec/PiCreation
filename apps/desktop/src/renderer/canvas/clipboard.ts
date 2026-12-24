@@ -17,11 +17,13 @@ import {
   promptSource,
   readImage,
   runRecipe,
+  settingsFor,
   storedTextMode,
   type Offering,
   type Recipe,
 } from '@picreation/kernel/shared/image'
-import { shotAt } from '@picreation/kernel/shared/shotPlaces'
+import { settingsNamed, shotAt, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
+import { withAvoided, withSettings } from '@picreation/kernel/shared/shotWords'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import { composePrompt, readText, readWords } from '@picreation/kernel/shared/text'
 import type { Point, Rect } from './camera'
@@ -29,8 +31,15 @@ import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
 export interface Copied {
   kind: 'picreation/pictures'
-  /** `words`: what the shot that the picture follows says, its prompt where its shot is not. */
-  nodes: { key: string; type: string; position: Point; params: Record<string, unknown>; words?: string }[]
+  /** `words`: what the shot that the picture follows says, its prompt where its shot is not; `settings`: those it goes by. */
+  nodes: {
+    key: string
+    type: string
+    position: Point
+    params: Record<string, unknown>
+    words?: string
+    settings?: readonly ShotSetting[]
+  }[]
   edges: { from: string; to: string; port: string; fromPort: string }[]
 }
 
@@ -50,7 +59,7 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
       if (!read) return [{ key: id, type: node.type, position: node.position, params: node.params }]
       const p = { ...read, steps: stepsOf(read) }
       const source = promptSource(doc, id)
-      const drawn = p.recipe && source && !chosen.has(source.edge.from.node) ? { ...p, recipe: runRecipe(doc, id, p.recipe) } : p
+      const drawn = p.recipe && source && !chosen.has(source.edge.from.node) ? { ...p, recipe: runRecipe(doc, id, p.recipe, []) } : p
       const params = {
         ...node.params,
         ...(drawn === p ? {} : { recipe: drawn.recipe }),
@@ -58,7 +67,9 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
         ...pathFreeChanges(drawn, fields),
       }
       const { text, follows } = promptOf(doc, id, drawn.recipe)
-      return [{ key: id, type: node.type, position: node.position, params, ...(follows && { words: text }) }]
+      const settings = drawn.recipe ? settingsFor(doc, id, drawn.recipe) : []
+      const beside = { ...(follows && { words: text }), ...(settings.length && { settings }) }
+      return [{ key: id, type: node.type, position: node.position, params, ...beside }]
     }),
     edges: Object.values(doc.edges)
       .filter((e) => chosen.has(e.from.node) && chosen.has(e.to.node))
@@ -68,14 +79,25 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, fields: StepFi
 
 /**
  * The copied cards as they go into `doc`: one of a shot goes on following it where `doc` has the shot, and elsewhere, as
- * in another project, is of no shot and has what the shot said as its own prompt.
+ * in another project, is of no shot and has what the shot said as its own prompt. The settings it went by stay its
+ * own where `doc` has them, and elsewhere it says of them what they look like.
  */
-export function settledIn(nodes: Copied['nodes'], doc: ProjectDocument): Omit<Copied['nodes'][number], 'words'>[] {
-  return nodes.map(({ words, ...node }) => {
+export function settledIn(nodes: Copied['nodes'], doc: ProjectDocument): Omit<Copied['nodes'][number], 'words' | 'settings'>[] {
+  return nodes.map(({ words, settings = [], ...node }) => {
     const { shotId, shotSince: _since, lastWords: _last, ...params } = node.params
-    if (typeof shotId !== 'string') return node
-    if (shotAt(doc.nodes, shotId)) return { ...node, params: { ...params, shotId } }
-    return { ...node, params: words === undefined ? params : { ...params, recipe: { ...(params.recipe as Recipe), prompt: words } } }
+    if (typeof shotId === 'string' && shotAt(doc.nodes, shotId)) return { ...node, params: { ...params, shotId } }
+    if (typeof shotId !== 'string' && !settings.length) return node
+    const { cast: _cast, castOut: _out, ...rest } = params
+    const here = settingsNamed(doc.nodes, settings)
+    const gone = settings.filter(({ entityId }) => !here.some((one) => one.entityId === entityId))
+    const recipe = params.recipe as Recipe | null
+    if (!recipe) return { ...node, params: rest }
+    const prompt = withSettings(words ?? recipe.prompt, gone)
+    const cast = here.map(({ entityId, revisionId }) => ({ entityId, revisionId }))
+    return {
+      ...node,
+      params: { ...rest, recipe: { ...recipe, prompt, negative: withAvoided(recipe.negative, gone) }, ...(cast.length && { cast }) },
+    }
   })
 }
 

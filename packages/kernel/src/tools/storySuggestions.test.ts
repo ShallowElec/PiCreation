@@ -11,7 +11,7 @@ import { Project } from '../project'
 import { LOCAL_LANE } from '../runs'
 import { Session, type SessionBackends } from '../session'
 import { emptyEpisode, filmEdit, readFilm, replaceEpisode, type Episode, type Film } from '../shared/film'
-import { IMAGE } from '../shared/image'
+import { defaultRecipe, IMAGE, type Offering } from '../shared/image'
 import type { StoryDraft } from '../shared/story'
 import type { ClientView } from '../shared/view'
 import { Views } from '../views'
@@ -54,7 +54,16 @@ let views: Views
 let registry: ToolRegistry
 let dispatcher: Dispatcher
 
-const nothing = { models: [], capabilities: [], loras: [], vaes: [], samplers: [], schedulers: [], controls: [] }
+/** What one model draws, from words alone. */
+const catalog: Offering = {
+  models: [{ id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] }],
+  capabilities: [],
+  loras: [],
+  vaes: [],
+  samplers: [],
+  schedulers: [],
+  controls: [],
+}
 const script = 'The lantern is lit.\nA gust puts it out.\nMina listens.'
 const start = script.indexOf('A gust')
 const source = 'A gust puts it out.'
@@ -117,7 +126,7 @@ beforeEach(async () => {
   views = new Views({ present: (client, account = client) => client === account, emit: unused })
   open({ cuts: {} })
   registry = new ToolRegistry()
-  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => nothing })
+  registerStoryTools(registry, { newId: (() => 'suggestion-1') as never, now: () => 10, views, catalog: () => catalog })
   dispatcher = new Dispatcher({
     registry,
     session: () => session,
@@ -383,6 +392,25 @@ describe('story MCP tools', () => {
     })
     expect(text).not.toContain('Unreleased redesign')
     expect(text).not.toContain('Private scene')
+    expect(text).not.toContain('onCard')
+  })
+
+  it.each([
+    ['how many of its pictures go along', {}, { picturesSent: 0, notSent: 'unsupported' }],
+    ['that it was taken off', { castOut: ['prop'] }, 'taken off'],
+  ])('tells of a setting on the card of its shot %s', async (_, own, onCard) => {
+    const lamp = await reference('lamp')
+    const references = [{ asset: lamp.asset, kind: 'image' as const, name: 'Lamp' }]
+    const revision = { id: 'v1', created: 1, notes: '', avoid: '', variant: '', references }
+    save((film) => ({ ...film, entities: [{ id: 'prop', name: 'Lamp', kind: 'prop', current: 'v1', revisions: [revision] }] }))
+    saveFirst({ shots: [{ id: 'shot-1', references: [{ entityId: 'prop', revisionId: 'v1' }] }] })
+    const recipe = defaultRecipe({ model: 'plain', tier: 'high', width: 64, height: 64, count: 1 }, catalog)
+    const params = { name: 'Card', shotId: 'shot-1', recipe, results: [], current: 0, size: 256, steps: [], outputs: {}, ...own }
+    const node = { key: 'card', type: IMAGE, position: { x: 0, y: 0 }, params }
+    const pasted = session.execute({ command: 'canvas.paste', args: { nodes: [node], edges: [] } }, undefined)
+    if (!pasted.ok) throw new Error(pasted.message)
+    const { text } = await call('read_story', { episodeId: 'episode-1', scene: 'Harbor', anchor: range }, 'read')
+    expect(JSON.parse(text)).toMatchObject({ settings: [{ name: 'Lamp', onCard }] })
   })
 
   it('retains a simultaneous writer edit while checking a proposed shot reference', async () => {

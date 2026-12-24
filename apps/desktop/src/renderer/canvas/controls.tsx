@@ -733,10 +733,12 @@ export function MenuAction({
   hint,
   disabled,
   badge,
+  open,
+  inner = false,
   onPick,
   onDrag,
 }: {
-  icon: ReactNode
+  icon?: ReactNode
   label: string
   hint?: string
   /**
@@ -746,6 +748,10 @@ export function MenuAction({
   disabled?: string
   /** The word of the app's set (`BLOCKED`) that says at a glance why it is `disabled`, whose tip opens with it. */
   badge?: string
+  /** Whether the choices it asks with show under it, for one that asks. */
+  open?: boolean
+  /** It is one of those choices. */
+  inner?: boolean
   onPick(): void
   /** Dragging the row starts this in place of the page's own drag, which would carry only a picture of the row. */
   onDrag?: () => void
@@ -753,8 +759,9 @@ export function MenuAction({
   const drag = disabled ? undefined : onDrag
   return (
     <button
-      className="menu-item menu-action"
+      className={`menu-item menu-action${inner ? ' menu-choice-row' : ''}`}
       role="menuitem"
+      aria-expanded={open}
       aria-disabled={disabled ? 'true' : undefined}
       aria-description={disabled}
       data-tip={disabled}
@@ -774,6 +781,7 @@ export function MenuAction({
         {badge && <MenuBadge word={badge} />}
       </span>
       {hint && <span className="quiet-inline">{hint}</span>}
+      {open !== undefined && <ChevronDown />}
     </button>
   )
 }

@@ -8,6 +8,7 @@ import type { ReactNode } from 'react'
 import { assetUrl, leftOf, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { readFilm } from '@picreation/kernel/shared/film'
 import {
   canStartFromPicture,
   freshness,
@@ -24,6 +25,8 @@ import { staleSteps, stepsToRun } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { givePicture, takesPictures } from '../film/settingPictures'
+import { kindName } from '../film/shotSettings'
 import { exportName, openDelivery } from '../chrome/ExportCard'
 import { loopback } from '../chrome/LanShare'
 import * as icon from '../icons'
@@ -96,6 +99,8 @@ export interface CardAction {
   badge?: string
   /** `from` is what it was picked from, which a card it opens opens beside. */
   run(from: Element | null): void
+  /** What it asks first, as choices its row opens under itself; it then does nothing by itself. */
+  choices?: { label: string; hint?: string; disabled?: string; run(): void }[]
   /** Dragging its row hands the system this, as dragging the card with Alt does; a click only says so. */
   drag?: () => void
 }
@@ -237,6 +242,7 @@ export function cardActions(
   const takes = another && p?.recipe && (another.seconds ?? usualSeconds(backend, doc, p.recipe))
   const price = another ? about(another) : ''
   const time = takes ? aboutSeconds(takes) : ''
+  const settings = one && mayUseImage ? readFilm(doc.nodes).film.entities.filter(takesPictures) : []
   const steps = stepsToRun(remade).length
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
@@ -348,6 +354,25 @@ export function cardActions(
         icon: <icon.Plus />,
         bar: true,
         run: one.verbs.reference,
+      },
+    shown &&
+      settings.length > 0 && {
+        id: 'settingPicture',
+        label: '设为设定图',
+        group: 'make',
+        icon: <icon.Book />,
+        choices: settings.map((entity) => {
+          const current = entity.revisions.find(({ id }) => id === entity.current)
+          const has = current?.references[0]?.asset === shown.asset
+          return {
+            label: entity.name,
+            hint: kindName[entity.kind],
+            ...(has && { disabled: `已是「${entity.name}」的主图` }),
+            run: () =>
+              void givePicture(store, entity, { asset: shown.asset, kind: 'image', name: p!.name, nodeId: first! }).catch(act.failed),
+          }
+        }),
+        run: () => undefined,
       },
     one &&
       mayEdit &&

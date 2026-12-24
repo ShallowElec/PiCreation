@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentRequest, emptyShot, readShots } from './plan'
+import { agentRequest, emptyShot, readShots, speakersIn } from './plan'
 
 const shotsIn = (text: string) => readShots(text).shots
 
@@ -143,6 +143,11 @@ describe('readShots', () => {
     expect(() => shotsIn('海边\n镜号\t画面\n1\t回头\n\t留白')).toThrow('第 4 行缺少镜号')
   })
 
+  it.each(['角色', '人物'])('reads who is in a shot under %s, in a script and in a table', (word) => {
+    expect(shotsIn(`${word}：林\n远处的汽笛响起。`)).toMatchObject([{ people: '林', action: '远处的汽笛响起。' }])
+    expect(shotsIn(`| 镜号 | 画面 | ${word} |\n| --- | --- | --- |\n| 1 | 码头 | 林 |`)).toMatchObject([{ people: '林' }])
+  })
+
   it('keeps explicit scene, people and speech when making a manual first pass', () => {
     expect(shotsIn('场景：雨夜码头\n人物：林\n林：船要开了。\n远处的汽笛响起。')).toEqual([
       {
@@ -220,3 +225,16 @@ describe('agentRequest', () => {
     expect(request).toContain('林走向码头。')
   })
 })
+
+it.each([
+  ['each who speaks once, without how they say it', '林夏：等等。\n陈伯（低声）：没有船了。\n林夏: 我等的不是船。', ['林夏', '陈伯']],
+  ['no field of a storyboard and no voice of nobody', '场景：码头\n人物：林夏\n旁白：夜里。\n字幕：三年后\n声音：海浪', []],
+  ['nobody out of prose', '她回头，说：等等。\n他低声说：走吧。\n林夏看着陈伯。\n林夏心想：糟了。\n墙上写着：禁止入内。', []],
+  ['who speaks on the next line, and nobody without words', '林夏：\n等等。\n\n陈伯：\n\n路人1：借过。', ['林夏', '路人1']],
+  [
+    'no heading of a scene, size of a shot or cut',
+    '第一场：码头\n场景一：灯塔\n镜头1：海面\nINT. HOUSE: NIGHT\n近景：她的手\nCUT TO: 灯塔',
+    [],
+  ],
+  ['nothing of a title page, a time, an address or a voice of nobody', '导演：林\n晚上10:30 出发\nhttps://a.b/c\nNARRATOR: Night.', []],
+])('speakersIn finds %s', (_, script, names) => expect(speakersIn(script)).toEqual(names))

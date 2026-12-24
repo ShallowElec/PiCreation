@@ -14,6 +14,7 @@ import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
   ASSET_ID,
+  castOf,
   feedsOf,
   freshness,
   inputEdges,
@@ -33,6 +34,7 @@ import {
   stillOf,
   sumCosts,
   textModeOf,
+  type CastMember,
   type ImageParams,
 } from '../shared/image'
 import { OWNER } from '../auth'
@@ -149,6 +151,24 @@ const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>
   inputEdges(doc, id).flatMap(({ edge, role }) =>
     readImage(doc.nodes[edge.from.node]) ? [`${role} from ${handles.of('p', edge.from.node)}`] : [],
   )
+
+/** One of the people, places and the like of a picture's shot, and what of them goes along with it when it is made. */
+function castText({ name, kind, pictures, sent, lacks, older }: CastMember): string {
+  const all = plural(pictures.length, 'picture')
+  const goes =
+    lacks === 'unsupported'
+      ? 'description only, as the model takes no reference'
+      : lacks === 'full'
+        ? `description and ${sent.length} of ${all}, as the model takes no more`
+        : lacks === 'first-frame'
+          ? 'description only, as the video starts from a frame'
+          : !pictures.length
+            ? 'description only, as it has no picture'
+            : sent.length
+              ? `description and ${all}`
+              : 'description only, as its model is not here'
+  return `「${excerpt(name, 30)}」 (${kind}${older ? ', an older version' : ''}): ${goes}`
+}
 
 /** Where a text's words go in the prompt of a picture it feeds, by how they join it. */
 export const JOINED: Record<TextMode, string> = { after: 'after its own', before: 'before its own', replace: 'in place of its own' }
@@ -538,6 +558,10 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       } else lines.push('Imported: it has no recipe and is never run.')
       const inputs = inputsOf(doc, item, handles)
       lines.push(inputs.length ? `Inputs: ${inputs.join(', ')}.` : 'No inputs.')
+      const cast = p.recipe ? castOf(doc, item, p.recipe, options.backends(ctx.account ?? OWNER)) : []
+      if (cast.length) lines.push(`Goes along by the storyboard: ${cast.map(castText).join('; ')}.`)
+      if (p.recipe && (p.cast || p.castOut?.length))
+        lines.push('What goes along is its own, not all of its shot\'s; edit_recipes with settings "shot" follows the shot again.')
       const feeds = Object.values(doc.edges).flatMap((edge) => {
         const role = roles.find((r) => r === edge.to.port)
         return edge.from.node === item && role && readImage(doc.nodes[edge.to.node]) ? [`${role} of ${handles.of('p', edge.to.node)}`] : []
