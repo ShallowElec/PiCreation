@@ -34,14 +34,14 @@ describe('estimate', () => {
     ],
   ])('%s', async (_, model, check: () => Promise<CheckResult>, expected, calls) => {
     let checked = 0
-    const cost = await estimate(job(model, 3), {
+    const price = await estimate(job(model, 3), {
       priced: (j) => j.recipe.model === 'cloud',
       check: () => {
         checked++
         return check()
       },
     })
-    expect(cost).toEqual(expected)
+    expect(price && price.cost).toEqual(expected)
     expect(checked).toBe(calls)
   })
 })

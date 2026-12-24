@@ -152,6 +152,14 @@ describe('runtimes routes', () => {
     )
   })
 
+  it('applyFix holds the run to what its button said that the picture and its edit steps cost', async () => {
+    const { spend, call } = serve()
+    const price = { cost: { amount: 0.04, currency: 'USD' } }
+    const steps = { s1: { places: {}, cost: [{ amount: 0.1, currency: 'USD' }] } }
+    await call('applyFix', 'n', 0, { price, steps })
+    expect(spend.run.mock.calls).toMatchObject([[{ nodes: ['n'], prices: { n: price }, shown: { n: steps } }]])
+  })
+
   it('applyFix starts the edit steps again, not the picture, up to the one that was asked for, when it was they that failed', async () => {
     const { spend, call } = serve()
     await call('applyFix', 's', 0)

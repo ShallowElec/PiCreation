@@ -19,7 +19,9 @@ import { Said } from '../said'
 import { holds, lostJob, orderedBy, useStore, type Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { LATE, startsInText, type StatusLine } from './RecipeBar'
+import { useAgainCosts, useFailure } from './hooks/useCheck'
+import type { SaidCost } from './prices'
+import { amounts, LATE, startsInText, type StatusLine } from './RecipeBar'
 import { offerOf, runningStep, type StepsOffer } from './stepState'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
@@ -86,7 +88,7 @@ export function RunStatus({
   status: StatusLine | null
   run: RunState | undefined
   className: string
-  onFix?: (index: number) => void
+  onFix?: OnFix
   onWhole?: () => void
   first?: ReactNode
   store: Store
@@ -136,25 +138,39 @@ export function RunStatus({
       {vram && <span className="run-vram">{vram}</span>}
       <OrderedBy store={store} run={run} />
       {first}
-      {onFix &&
-        run?.state === 'failed' &&
-        run.fixes?.map((fix, i) => (
-          <button
-            key={i}
-            className="chip"
-            onClick={() => {
-              if (fix.machine) jump(store, machineCard(fix.machine, 'cap'))
-              else if (fix.url) window.open(fix.url, '_blank', 'noopener')
-              else onFix(i)
-            }}
-          >
-            {fix.label}
-          </button>
-        ))}
+      {onFix && run?.state === 'failed' && run.fixes && <Fixes store={store} run={run} onFix={onFix} />}
       {run && <Instead store={store} id={run.node} run={run} />}
       {run?.state === 'failed' && <Said text={run.detail} />}
     </div>
   )
+}
+
+/** Makes fix `index` of a failed run, which runs the picture again at what its button `said` that costs. */
+type OnFix = (index: number, said?: SaidCost) => void
+
+/**
+ * What fixes failed run `run`. One that runs the picture again says what that costs together, its edit steps too, as
+ * 重试 does: of the picture as it is, which one made smaller or shorter costs no more than.
+ */
+function Fixes({ store, run, onFix }: { store: Store; run: Extract<RunState, { state: 'failed' }>; onFix: OnFix }) {
+  const again = run.fixes?.some((fix) => fix.runs) ? run : undefined
+  const failure = useFailure(store, run.node, again)
+  const cost = useAgainCosts(store, again, failure)
+  const price = cost && amounts(cost.costs, cost.unpriced)
+  const said = run.kind === 'steps' ? failure && { steps: failure.places } : cost?.said[run.node]
+  return run.fixes?.map((fix, i) => (
+    <button
+      key={i}
+      className="chip"
+      onClick={() => {
+        if (fix.machine) jump(store, machineCard(fix.machine, 'cap'))
+        else if (fix.url) window.open(fix.url, '_blank', 'noopener')
+        else onFix(i, fix.runs && said)
+      }}
+    >
+      {fix.runs && price ? `${fix.label} · ${price}` : fix.label}
+    </button>
+  ))
 }
 
 /** Who sent the job that failed run `run` ended on, when that is someone else than the page's person (`orderedBy`). */

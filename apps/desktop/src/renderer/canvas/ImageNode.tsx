@@ -15,14 +15,15 @@ import { duration } from '../motion'
 import type { Rect } from './camera'
 import type { Frame } from './EditLayer'
 import type { Lod } from './lod'
+import type { SaidCost } from './prices'
 import type { RunningState } from './stepState'
 import type { Pulse } from './view'
 
 export interface NodeActions {
   run(id: string): void
   cancel(id: string): void
-  /** Makes fix `index` of those the picture's failed run lists, and runs it again. */
-  fix(id: string, index: number): void
+  /** Makes fix `index` of those the picture's failed run lists, and runs it again at what its button `said` that costs. */
+  fix(id: string, index: number, said?: SaidCost): void
 }
 
 /**

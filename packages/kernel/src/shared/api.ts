@@ -51,7 +51,7 @@ import type { Input, Provenance, Recipe } from './image'
 import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
-import type { EngineWait, Offer } from './places'
+import type { EngineWait, Offer, ShownRun } from './places'
 import type { FailedStep, Kept, Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
@@ -315,7 +315,8 @@ export type RunState =
    * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
    * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped, or is the
    * rest of a run that was under way then, which had made `partial`. It starts only once the person lets it go
-   * (`continueRuns`): it has no place in its lane and holds up no run.
+   * (`continueRuns`): it has no place in its lane and holds up no run. `asks` is what of its `cost` it was held to no
+   * price for as it was started, as one of an agent's, for the press that lets it go to carry.
    */
   | {
       node: string
@@ -325,6 +326,7 @@ export type RunState =
       lane?: RunLane
       held?: true
       paused?: true
+      asks?: ShownRun
       partial?: PartlyMade
     }
   /**
@@ -377,7 +379,7 @@ export type RunState =
       message: string
       code?: RunFailureCode
       detail?: string
-      fixes?: { label: string; machine?: string; url?: string }[]
+      fixes?: { label: string; runs?: true; machine?: string; url?: string }[]
       step?: FailedStep
       until?: string
       retry?: Offer

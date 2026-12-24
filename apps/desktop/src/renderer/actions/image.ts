@@ -531,6 +531,14 @@ const saidNow = (store: Store, ids: string[]): SaidCosts =>
     }),
   )
 
+/** What a run carries of what a button `said` that pictures cost: their edit steps, and making each. */
+function carried(said: SaidCosts): Pick<NonNullable<Parameters<typeof api.run>[1]>, 'shown' | 'prices'> {
+  const costs = Object.entries(said)
+  const shown = Object.fromEntries(costs.flatMap(([id, { steps }]) => (Object.keys(steps).length ? [[id, steps]] : [])))
+  const prices = Object.fromEntries(costs.flatMap(([id, { price }]) => (price ? [[id, price]] : [])))
+  return { ...(Object.keys(shown).length && { shown }), ...(Object.keys(prices).length && { prices }) }
+}
+
 /** How `started` starts pictures: as the kernel's `run` takes it, and what the button pressed `said` they cost. */
 type Starting = Omit<NonNullable<Parameters<typeof api.run>[1]>, 'shown' | 'prices'> & { said?: SaidCosts }
 
@@ -539,16 +547,9 @@ type Starting = Omit<NonNullable<Parameters<typeof api.run>[1]>, 'shown' | 'pric
  * in a toast, when the kernel did not take them.
  */
 async function started(ids: string[], { said = {}, ...how }: Starting = {}): Promise<{ grant?: string } | null> {
-  const costs = Object.entries(said)
-  const shown = Object.fromEntries(costs.flatMap(([id, { steps }]) => (Object.keys(steps).length ? [[id, steps]] : [])))
-  const prices = Object.fromEntries(costs.flatMap(([id, { price }]) => (price ? [[id, price]] : [])))
-  const carried = {
-    ...how,
-    ...(Object.keys(shown).length && { shown }),
-    ...(Object.keys(prices).length && { prices }),
-  }
+  const options = { ...how, ...carried(said) }
   try {
-    return await api.run(ids, Object.keys(carried).length ? carried : undefined)
+    return await api.run(ids, Object.keys(options).length ? options : undefined)
   } catch (error) {
     failed(error)
     return null
@@ -642,10 +643,11 @@ export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
     .catch(failed)
 }
 
-/** Lets the runs of pictures `ids`, held since a restart, go on. */
-export async function continueRuns(store: Store, ids: string[]): Promise<void> {
+/** Lets the runs of pictures `ids`, held since a restart, go on, at what the button pressed `said` that each costs. */
+export async function continueRuns(store: Store, ids: string[], said = saidNow(store, ids)): Promise<void> {
   const goes = await ready(store, ids)
-  if (goes) await api.continueRuns(goes).catch(failed)
+  const costs = carried(said)
+  if (goes) await (Object.keys(costs).length ? api.continueRuns(goes, costs) : api.continueRuns(goes)).catch(failed)
 }
 
 /** How long a run's buttons say 已停止 in their place once the person's stop has ended it. */
@@ -695,9 +697,14 @@ export function stopRun(store: Store, id: string): void {
   )
 }
 
-/** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */
-export async function applyFix(store: Store, id: string, index: number): Promise<void> {
-  if (await ready(store, [id])) await api.applyFix(id, index).catch(failed)
+/**
+ * Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again, at what the
+ * button pressed `said` that costs.
+ */
+export async function applyFix(store: Store, id: string, index: number, said?: SaidCost): Promise<void> {
+  if (!(await ready(store, [id]))) return
+  const costs = said && { ...(said.price && { price: said.price }), steps: said.steps }
+  await (costs ? api.applyFix(id, index, costs) : api.applyFix(id, index)).catch(failed)
 }
 
 /**

@@ -355,7 +355,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
             run={run}
             className="bar-status"
             model={model}
-            {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
+            {...(mayRun ? { onFix: (i, said) => actions.fix(id, i, said) } : {})}
           />
         </Section>
       )}
