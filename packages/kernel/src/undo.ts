@@ -88,42 +88,52 @@ export async function undoAsking(
   return undo({ actor, baseRev: seen, ...meant })
 }
 
-/** What of 活动 to take back: all that `entries` wrote or, with `cards`, what they wrote to those. */
-export interface EntriesUndone {
-  entries: string[]
+/** What an agent's task did that is to be taken back: all of it or, with `cards`, what it did to those. */
+export interface TaskUndone {
+  /** The task by the turn it is (`ActivityEntry.turn`). */
+  task: string
   cards?: string[] | undefined
-  edited?: Edited | undefined
+  /** The person's answer about what was changed since: what becomes of it, as it was at revision `rev`, that of the question. */
+  edited?: { choice: Edited; rev: number } | undefined
 }
 
 /**
- * Undoes as `actor` what `entries` of 活动 wrote in the open project, as one step. Where someone has changed the same
- * since it changes nothing and says what, for the page to ask in its place, until `edited` says what becomes of that. On a
- * server `account` is the person's, who takes back only what was done for them.
+ * Undoes as `actor` what an agent's task did in the open project, as one step. Where someone has changed the same since it
+ * changes nothing and says what, for the page to ask in its place; an answer holds only for what the question showed, so
+ * it asks again once any of that was changed after. `account` is that of a person who takes back only what was done for
+ * them: anyone on a server but the project's owner.
  */
-export function undoEntries(
-  session: Pick<Session, 'bus' | 'activity' | 'stepsOf'>,
+export function undoTask(
+  session: Pick<Session, 'bus' | 'activity'>,
   { actor, account }: { actor: Actor; account?: string },
-  { entries, cards, edited }: EntriesUndone,
+  { task, cards, edited }: TaskUndone,
 ): UndoOutcome | EditedSince {
   const { bus } = session
-  const parts = { steps: session.stepsOf(entries), ...(cards ? { nodes: cards } : {}) }
+  const parts = { steps: bus.stepsOf(task), ...(cards ? { nodes: cards } : {}) }
   if (account !== undefined && bus.accountsOf(parts.steps).some((of) => of !== account))
     return { ok: false, code: 'denied', message: '只能撤销自己和自己的 Agent 做的修改', rev: bus.rev }
-  const edits = edited ? [] : editedSince(bus, parts, session.activity?.cut ?? ((text) => text))
-  if (edits.length) return { ok: false, code: 'edited', message: 'someone has changed the same since', edits, rev: bus.rev }
-  return bus.undoParts(parts, { actor }, edited)
+  const met = (bus.undoPreview(parts)?.conflicts ?? []).filter(({ kind }) => kind !== 'held')
+  const edits = editedSince(bus, parts, met, session.activity?.cut ?? ((text) => text))
+  const isAnswered = edited && !met.some(({ table, id }) => bus.writerBut('system', table, id, edited.rev) !== undefined)
+  if (edits.length && !isAnswered) return { ok: false, code: 'edited', message: 'someone has changed the same since', edits, rev: bus.rev }
+  return bus.undoParts(parts, { actor }, edited?.choice)
 }
 
 /**
  * The fields the steps in `parts` changed that hold something else since, from what the steps left there to what is there
  * now, and as `card` each card the undo would delete that someone has edited.
  */
-function editedSince(bus: CommandBus, parts: Parameters<CommandBus['partsChanges']>[0], cut: (text: string) => string): ActivityChange[] {
+function editedSince(
+  bus: CommandBus,
+  parts: Parameters<CommandBus['partsChanges']>[0],
+  met: readonly Conflict[],
+  cut: (text: string) => string,
+): ActivityChange[] {
   const { document } = bus
   const changes = bus.partsChanges(parts)
-  const edits = (bus.undoPreview(parts)?.conflicts ?? []).flatMap(({ table, id, kind }): ActivityChange[] => {
+  const edits = met.flatMap(({ table, id, kind }): ActivityChange[] => {
     const now = document[table][id]
-    if (!now || kind === 'held') return []
+    if (!now) return []
     const line = 'from' in now ? now : undefined
     if (kind === 'removes-edited') {
       // A line someone drew to a card the undo deletes: it is that card they would miss.

@@ -96,14 +96,17 @@ export class Handles {
 
   /**
    * The actor itself made `changes` at revision `rev`. Of a card it knows it has seen those alone: what anyone else
-   * changed of it since it was read stays unseen.
+   * changed of it since it was read stays unseen, and then it still counts as read before that. One it never read, as a
+   * picture a frame carried along, is as it left it, and as unread as before (`knows`).
    */
   wrote(changes: readonly Change[], rev: number): void {
     for (const { table, id, before, after } of changes) {
       if (table === 'edges') this.#read.set(id, rev)
       else {
         const seen = this.#seen.get(id)
-        if (seen && before && after) this.#seen.set(id, withOwn(seen, before as NodeRecord, after as NodeRecord))
+        if (!before || !after) continue
+        if (!seen || equal(seen, before)) this.#read.set(id, rev)
+        if (seen) this.#seen.set(id, withOwn(seen, before as NodeRecord, after as NodeRecord))
       }
     }
   }

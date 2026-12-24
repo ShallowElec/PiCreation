@@ -14,14 +14,26 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 /** What a card holds beside its params. */
 const PLACING = ['position', 'order'] as const
+const LIKED = 'liked.'
 const isPlacing = (field: string): field is (typeof PLACING)[number] => PLACING.some((one) => one === field)
 
-/** The fields of a card one by one, a recipe's among them as `recipe.<field>`, as 活动 names them. */
+/**
+ * The fields of a card one by one, a recipe's among them as `recipe.<field>`, as 活动 names them. That a result is liked
+ * is a field of its own, `liked.<file>`: a run that adds a result leaves what is said of the others alone.
+ */
 function fieldsOf(node: NodeRecord): Map<string, unknown> {
   const { recipe, ...own } = node.params
   const fields = new Map<string, unknown>([...PLACING.map((key): [string, unknown] => [key, node[key]]), ...Object.entries(own)])
   if (isRecord(recipe)) for (const [key, value] of Object.entries(recipe)) fields.set(`recipe.${key}`, value)
   else fields.set('recipe', recipe)
+  const { results } = own
+  if (Array.isArray(results) && results.every(isRecord)) {
+    fields.set(
+      'results',
+      results.map(({ liked: _, ...result }) => result),
+    )
+    for (const { asset, liked } of results) if (liked) fields.set(`${LIKED}${String(asset)}`, true)
+  }
   return fields
 }
 
@@ -42,7 +54,7 @@ function withFields(node: NodeRecord, from: NodeRecord, fields: readonly string[
     const [recipe, source] = [next.params.recipe, from.params.recipe]
     const ofRecipe = field.startsWith('recipe.')
     if (ofRecipe && isRecord(recipe) && isRecord(source)) next.params.recipe = put(recipe, source, field.slice('recipe.'.length))
-    else next.params = put(next.params, from.params, ofRecipe ? 'recipe' : field)
+    else next.params = put(next.params, from.params, ofRecipe ? 'recipe' : field.startsWith(LIKED) ? 'results' : field)
   }
   return next
 }
@@ -60,6 +72,7 @@ export const withOwn = (seen: NodeRecord, before: NodeRecord, after: NodeRecord)
 const TITLES: Readonly<Record<string, string>> = { position: '位置', name: '名称', text: '文字', steps: '编辑步骤', textMode: '提示词片段' }
 
 function titleOf(field: string): string {
+  if (field.startsWith(LIKED)) return '喜欢'
   const known = field.startsWith('recipe.') ? RECIPE_TITLES[field.slice('recipe.'.length) as keyof typeof RECIPE_TITLES] : undefined
   return (typeof known === 'object' ? known.title : known) ?? TITLES[field] ?? '内容'
 }
@@ -68,42 +81,58 @@ function titleOf(field: string): string {
 const valueText = (value: unknown): string =>
   JSON.stringify(value, (_, v: unknown) => (typeof v === 'string' && ASSET_ID.test(v) ? 'a file' : v)) ?? 'not set'
 
+/** A write that is not to be, and what notes, once the agent hears why, that it knows the values it was told. */
+export interface Overwrites {
+  error: KernelError
+  tell(): void
+}
+
 /**
- * Why `change` of a card, which `handles` last read otherwise than it is, is not to be, or undefined when it changes no
- * field that anyone has written since. The agent has then read each value the refusal gives, so its next write goes
- * through. `named` is the card's handle. A card that was never read, came or goes has no fields to go by.
+ * Why `changes` of cards, some of which `handles` last read otherwise than they are, are not to be, all of them in one, or
+ * undefined when none changes a field that anyone has written since. Once it is told, the agent has read each value the
+ * refusal gives, so its next write goes through. `named` gives a card's handle. A card that was never read, comes or goes
+ * has no fields to go by.
  */
 export function overwrites(
   bus: CommandBus,
   actor: Actor,
   handles: Handles,
-  { id, before, after }: Change,
-  named: string,
-): KernelError | undefined {
-  const [seen, now, next] = [handles.seen(id), before as NodeRecord | undefined, after as NodeRecord | undefined]
-  if (!seen || !now || !next) return undefined
-  const since = differing(seen, now)
-  const fields = differing(now, next).filter((field) => since.includes(field))
-  if (!fields.length) return undefined
-  const values = fieldsOf(now)
-  const told = fields.map((field) => ({ field, name: field.replace(/^recipe\./, ''), value: valueText(values.get(field)) }))
-  const short = told.filter(({ value }) => value.length <= MOST)
-  handles.told(
-    id,
-    withFields(
-      seen,
-      now,
-      short.map(({ field }) => field),
-    ),
-  )
-  const writer = bus.writerBut(actor, 'nodes', id)
-  const person = writer === 'user' || !!writer?.startsWith('user:')
-  const is = told.map(({ name, value }) =>
-    value.length <= MOST ? `${name} is now ${value}` : `${name} is too long to give here: read it with inspect_item`,
-  )
-  return new KernelError('conflict', `${person ? '用户刚改了这里' : '这里刚被改过'}：${[...new Set(fields.map(titleOf))].join('、')}`, {
-    detail:
-      `Not changed: ${person ? 'the person' : 'someone else'} changed ${told.map((t) => t.name).join(', ')} of ${named} since you last read it. ` +
-      `${is.join('; ')}. Keep what they did unless they asked you for this change, then write again if it is still needed.`,
+  changes: readonly Change[],
+  named: (id: string) => string,
+): Overwrites | undefined {
+  const met = changes.flatMap(({ table, id, before, after }) => {
+    const [seen, now, next] = [handles.seen(id), before as NodeRecord | undefined, after as NodeRecord | undefined]
+    if (table !== 'nodes' || !seen || !now || !next) return []
+    const since = differing(seen, now)
+    const fields = differing(now, next).filter((field) => since.includes(field))
+    if (!fields.length) return []
+    const values = fieldsOf(now)
+    const told = fields.map((field) => ({ field, name: field.replace(/^recipe\./, ''), value: valueText(values.get(field)) }))
+    const writer = bus.writerBut(actor, 'nodes', id, handles.readAt([id]))
+    const who = writer === undefined ? 'a run' : writer === 'user' || writer.startsWith('user:') ? 'the person' : 'someone else'
+    return [{ id, now, told, who }]
   })
+  if (!met.length) return undefined
+  const titles = met.flatMap(({ told }) => told.map(({ field }) => titleOf(field)))
+  const said = met.map(({ id, told, who }) => {
+    const is = told.map(({ name, value }) =>
+      value.length <= MOST ? `${name} is now ${value}` : `${name} is too long to give here: read it with inspect_item`,
+    )
+    return `${who} changed ${told.map(({ name }) => name).join(', ')} of ${named(id)} since you last read it. ${is.join('; ')}.`
+  })
+  return {
+    error: new KernelError(
+      'conflict',
+      `${met.some(({ who }) => who === 'the person') ? '用户刚改了这里' : '这里刚被改过'}：${[...new Set(titles)].join('、')}`,
+      {
+        detail: `Not changed: ${said.join('\n')} Keep what they did unless they asked you for this change, then write again if it is still needed.`,
+      },
+    ),
+    tell() {
+      for (const { id, now, told } of met) {
+        const short = told.flatMap(({ field, value }) => (value.length <= MOST ? [field] : []))
+        handles.told(id, withFields(handles.seen(id) ?? now, now, short))
+      }
+    },
+  }
 }

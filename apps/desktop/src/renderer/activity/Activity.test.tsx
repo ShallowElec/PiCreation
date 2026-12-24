@@ -178,31 +178,31 @@ const gone = { ok: true as const, rev: 9, result: { label: '换成夜景', kept:
 it.each([
   ['保留我的', 'keep'],
   ['改回原来的', 'replace'],
-] as const)('asks in a card’s line about what was changed since, and takes %s for an answer', async (button, edited) => {
-  const undo = vi.spyOn(api, 'undoEntries').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
+] as const)('asks in a card’s line about what was changed since, and takes %s for an answer', async (button, choice) => {
+  const undo = vi.spyOn(api, 'undoTask').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
   const view = await shown(page([work()]))
   await view.click('撤销')
   expect(view.text()).toContain('之后又改过：提示词')
   expect(view.focused()).toContain('保留我的')
   await view.click(button)
-  const what = { entries: ['a'], cards: ['p1'] }
-  expect(undo.mock.calls).toEqual([[what], [{ ...what, edited }]])
+  const what = { task: 't', cards: ['p1'] }
+  expect(undo.mock.calls).toEqual([[what], [{ ...what, edited: { choice, rev: 8 } }]])
 })
 
 it('全部撤销 takes back the cards as one step and the settings, asking once about what was changed since', async () => {
   const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(undefined as never)
-  const undo = vi.spyOn(api, 'undoEntries').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
+  const undo = vi.spyOn(api, 'undoTask').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
   const changed = { ...setting('b'), task: '换成夜景', turn: 't' }
   const view = await shown(page([work()]), page([changed]), 9)
   await view.click('全部撤销')
   expect(view.text()).toContain('2 处之后又改过')
   await view.click('改回原来的')
-  expect(undo.mock.lastCall).toEqual([{ entries: ['a'], edited: 'replace' }])
+  expect(undo.mock.lastCall).toEqual([{ task: 't', edited: { choice: 'replace', rev: 8 } }])
   expect(save).toHaveBeenCalledExactlyOnceWith({ count: 1 })
 })
 
 it('greys 撤销 for what was done before the project was closed', async () => {
-  const undo = vi.spyOn(api, 'undoEntries')
+  const undo = vi.spyOn(api, 'undoTask')
   const { steps: _, ...closed } = work()
   const view = await shown(page([closed]))
   await view.click('撤销')

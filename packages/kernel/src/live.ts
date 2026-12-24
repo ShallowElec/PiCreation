@@ -74,7 +74,9 @@ interface Work {
   task?: string
   calls: Map<string, { record: CallRecord; title: string; at?: Place }>
   step?: AgentStep
-  /** Its agent said that its task is done, and has called nothing since. */
+  /** The tasks its agent began and has not said are done. */
+  tasks: Set<string>
+  /** Its agent said that its last task is done, and has called nothing since. */
   done?: true
   /** Aborts what it does now. */
   halt: AbortController
@@ -218,17 +220,19 @@ export class Live {
   }
 
   /** A new task of `actor` begins, which has its own time, cost and pictures. */
-  taskBegan(actor: Actor, title: string): void {
+  taskBegan(actor: Actor, title: string, turn: string): void {
     const work = this.#works.get(actor)
     if (!work) return
+    work.tasks.add(turn)
     Object.assign(work, { task: title, since: Date.now(), before: work.session.generated(actor) })
     this.#tell()
   }
 
-  /** `actor` said that its task is done: it is no longer at work once what it started is over, unless it goes on. */
-  taskEnded(actor: Actor): void {
+  /** `actor` said that its task is done: with none left it is no longer at work once what it started is over, unless it goes on. */
+  taskEnded(actor: Actor, turn: string): void {
     const work = this.#works.get(actor)
-    if (work) work.done = true
+    work?.tasks.delete(turn)
+    if (work && !work.tasks.size) work.done = true
   }
 
   /** Stops agent `id`: what it does is aborted, its runs that are not over are called off, and what it calls next is refused. */
@@ -356,6 +360,7 @@ export class Live {
       since: now,
       last: now,
       before: session.generated(id),
+      tasks: new Set(),
       calls: new Map(),
       halt: new AbortController(),
       ...(stop ? { stop } : {}),

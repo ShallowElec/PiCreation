@@ -64,7 +64,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { runtimesCalls } from './shared/calls/runtimes'
 import { fileSays } from './label/file'
 import { aiLabel, labelledPicture } from './shared/aiLabel'
-import { undoAsking, undoEntries } from './undo'
+import { undoAsking, undoTask } from './undo'
 import { PluginError } from './pluginHost'
 import { ROLES, type Principal } from './shared/auth'
 import { laneAt, LOCAL_LANE, RunFailure } from './runs'
@@ -482,7 +482,7 @@ describe('Session', () => {
 
     it('takes back one card, and says its entry is undone once every card of it is', async () => {
       const { session, old, made, entry } = await task()
-      const undo = (id: string) => undoEntries(session, me, { entries: [entry().id], cards: [id] })
+      const undo = (id: string) => undoTask(session, me, { task: 't', cards: [id] })
       expect(undo(old)).toMatchObject({ ok: true })
       expect([promptOn(session, old), !!session.bus.document.nodes[made], !!entry().undone]).toEqual(['白天', true, false])
       expect(undo(made)).toMatchObject({ ok: true })
@@ -497,12 +497,13 @@ describe('Session', () => {
     })
 
     it('answers which words the person has written since, and changes nothing until it is told what becomes of them', async () => {
-      const { session, old, made, run, entry } = await task()
+      const { session, old, made, run } = await task()
       run('image.setRecipe', { id: old, recipe: { prompt: '黄昏', seed: 7 } }, mine)
       run('node.move', { moves: [{ id: made, position: { x: 0, y: 0 } }] }, mine)
       const before = session.bus.document
-      expect(undoEntries(session, me, { entries: [entry().id] })).toMatchObject({
+      expect(undoTask(session, me, { task: 't' })).toMatchObject({
         code: 'edited',
+        rev: session.bus.rev,
         edits: expect.arrayContaining([
           { node: old, field: 'recipe.prompt', before: { text: '夜景' }, after: { text: '黄昏' } },
           { node: made, field: 'card' },
@@ -514,30 +515,44 @@ describe('Session', () => {
     it.each([
       ['keep', '黄昏', true],
       ['replace', '白天', false],
-    ] as const)('told to %s what the person wrote since, does so and leaves their other fields', async (edited, prompt, stays) => {
-      const { session, old, made, run, entry } = await task()
+    ] as const)('told to %s what the person wrote since, does so and leaves their other fields', async (choice, prompt, stays) => {
+      const { session, old, made, run } = await task()
       run('image.setRecipe', { id: old, recipe: { prompt: '黄昏', seed: 7 } }, mine)
       run('node.move', { moves: [{ id: made, position: { x: 0, y: 0 } }] }, mine)
-      const outcome = undoEntries(session, me, { entries: [entry().id], edited })
-      expect(outcome.ok).toBe(edited === 'replace')
+      const outcome = undoTask(session, me, { task: 't', edited: { choice, rev: session.bus.rev } })
+      expect(outcome.ok).toBe(choice === 'replace')
       expect([promptOn(session, old), readImage(session.bus.document.nodes[old])?.recipe?.seed]).toEqual([prompt, 7])
       expect(session.bus.document.nodes[made] !== undefined).toBe(stays)
     })
 
     it('has nothing to undo of what was done before the project was opened', async () => {
-      const { session, entry } = await task()
-      const { id } = entry()
+      const { session } = await task()
       await session.close()
       const { session: again } = await open()
-      expect(undoEntries(again, me, { entries: [id] })).toMatchObject({ code: 'nothing_to_undo' })
+      expect(undoTask(again, me, { task: 't' })).toMatchObject({ code: 'nothing_to_undo' })
     })
 
-    it('leaves what an agent did for one person on a server to that person', async () => {
-      const { session, old, entry } = await task(true)
-      const undo = (account: string) => undoEntries(session, { actor: `user:${account}`, account }, { entries: [entry().id] })
+    it('asks again when what it asked about was changed before the answer, and changes nothing by then', async () => {
+      const { session, old, run } = await task()
+      const write = (prompt: string) => run('image.setRecipe', { id: old, recipe: { prompt } }, mine)
+      write('黄昏')
+      const { rev } = undoTask(session, me, { task: 't' })
+      write('清晨')
+      expect(undoTask(session, me, { task: 't', edited: { choice: 'replace', rev } })).toMatchObject({
+        code: 'edited',
+        edits: [{ field: 'recipe.prompt', after: { text: '清晨' } }],
+      })
+      expect(promptOn(session, old)).toBe('清晨')
+    })
+
+    it('leaves what an agent did for one person on a server to that person and the project’s owner', async () => {
+      const { session, old } = await task(true)
+      const undo = (account: string) => undoTask(session, { actor: `user:${account}`, account }, { task: 't' })
       expect(undo('bo')).toMatchObject({ code: 'denied' })
       expect(undo('ann')).toMatchObject({ ok: true })
       expect(promptOn(session, old)).toBe('白天')
+      session.redo('user:ann', undefined, 'ann')
+      expect(undoTask(session, { actor: 'user:owner' }, { task: 't' })).toMatchObject({ ok: true })
     })
   })
 

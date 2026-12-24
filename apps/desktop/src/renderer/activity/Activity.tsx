@@ -14,7 +14,7 @@ import { holds, useStore, type Store } from '../store'
 import { Chip, Empty, Stat, Status, StatusDot } from '../ui/labels'
 import { linesOf } from './outcome'
 import { Lines, Pictures, targetOf, UndoAll, UndoSetting, useNames } from './Lines'
-import { costOf, endOf, isAgent, startedRuns, stepOf, stepsOf, tasksOf, wasUndone, type Step, type Task } from './tasks'
+import { costOf, endOf, isAgent, startedRuns, stepOf, stepsOf, tasksOf, undoIdOf, wasUndone, type Step, type Task } from './tasks'
 import { useActivity, useWhole } from './useActivity'
 import { changeText, clock, dayOf, entryTitle, outcomeOf, saidText, titleOf, type Names } from './words'
 
@@ -203,13 +203,14 @@ function TaskPanel(o: {
   const agreed = entries.find((e) => e.agreed)
   // A person's own step is as its row says it, and goes back whole.
   const lines = agent ? linesOf(o.task, o.project) : []
+  const task = undoIdOf(o.task)
   return (
     <section className="activity-panel" aria-label="任务详情">
       <header>
         <Who agent={agent} name={o.who} />
         <h2>{titleOf(o.task, o.names)}</h2>
-        {agent && <UndoAll store={o.store} lines={lines} own={o.own} />}
-        {!agent && o.undo && (
+        {task !== undefined && <UndoAll store={o.store} task={task} lines={lines} own={o.own} />}
+        {task === undefined && o.undo && (
           <button type="button" className="btn small" onClick={o.undo}>
             <icon.Undo />
             撤销
@@ -225,7 +226,7 @@ function TaskPanel(o: {
           <Stat label="谁同意的">{agreed.account === undefined || agreed.account === o.account ? '你' : (agreed.name ?? '其他成员')}</Stat>
         )}
       </div>
-      <Lines store={o.store} lines={lines} names={o.names} own={o.own} />
+      <Lines store={o.store} task={task} lines={lines} names={o.names} own={o.own} />
       <ol className="activity-steps">
         {stepsOf(entries).map((step) => (
           <StepRow
@@ -234,7 +235,8 @@ function TaskPanel(o: {
             step={step}
             names={o.names}
             counted={ran.has(step.entry.id)}
-            mine={o.own.has(step.entry)}
+            // Of an agent's task the lines have it.
+            mine={!agent && o.own.has(step.entry)}
           />
         ))}
       </ol>

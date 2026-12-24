@@ -20,9 +20,8 @@ import { withPreferences, type PreferencesPatch } from '@picreation/kernel/share
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import type { ActivityChange } from '@picreation/kernel/shared/activity'
 import type { Presence } from '@picreation/kernel/shared/auth'
-import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import type { Declined, EditedSince, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
@@ -694,18 +693,22 @@ export async function undo(store: Store): Promise<void> {
   await undone(store, await onceSaved<UndoOutcome>('撤销', async () => ((await landed(store)) ? api.undo() : undefined)))
 }
 
+/** What someone has changed since in what an undo would take back, as it was at revision `rev`. */
+export type Since = Pick<EditedSince, 'edits' | 'rev'>
+
 /**
- * Takes back what the entries of 活动 did, or what they did to `cards` of it, wherever it is in history. It answers with
- * what someone has changed since in the same places, of which it then took back nothing, for the caller to ask about.
+ * Takes back what an agent's `task` did, or what it did to `cards` of it, wherever it is in history. It answers with what
+ * someone has changed since in the same places, of which it then took back nothing, for the caller to ask about; an
+ * answer comes back with the revision it was asked at, and is asked for again where that is no longer what there is.
  */
-export async function undoEntries(
+export async function undoTask(
   store: Store,
-  what: { entries: string[]; cards?: string[]; edited?: 'keep' | 'replace' },
-): Promise<readonly ActivityChange[] | undefined> {
-  const outcome = await onceSaved('撤销', () => api.undoEntries(what))
-  if (outcome && !outcome.ok && outcome.code === 'edited') return outcome.edits
+  what: { task: string; cards?: string[]; edited?: { choice: 'keep' | 'replace'; rev: number } },
+): Promise<Since | undefined> {
+  const outcome = await onceSaved('撤销', () => api.undoTask(what))
+  if (outcome && !outcome.ok && outcome.code === 'edited') return outcome
   // All there was to take back is what they chose to keep.
-  const keptAll = what.edited === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
+  const keptAll = what.edited?.choice === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
   if (!keptAll) await undone(store, outcome)
   return undefined
 }

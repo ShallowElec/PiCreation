@@ -545,6 +545,81 @@ describe('CommandBus', () => {
     expect([Object.keys(bus.document.nodes), Object.values(bus.document.edges).map((e) => e.to.node)]).toEqual([[old, a], [old]])
   })
 
+  it.each<[string, (made: ReturnType<typeof task>) => void, string[]]>([
+    ['a card of the step', ({ run, b }) => run('node.setParams', { id: b, params: { prompt: 'mine' } }), ['b']],
+    [
+      'the lines drawn to one',
+      ({ run, old, b }) => run('edge.connect', { from: { node: b, port: 'image' }, to: { node: old, port: 'reference' } }),
+      ['line'],
+    ],
+  ])('still tells of what others did to %s once the step was undone and redone', (_, edit, told) => {
+    const made = task()
+    const { bus, b } = made
+    edit(made)
+    const met = () => (bus.undoPreview({ turn: 't1' })?.conflicts ?? []).map(({ id, kind }) => [id === b ? 'b' : 'line', kind])
+    const wanted = told.map((id) => [id, 'removes-edited'])
+    for (let i = 0; i < 2; i++) {
+      expect(met()).toEqual(wanted)
+      bus.undoTurn('t1', undoing)
+      bus.redo(undoing)
+    }
+    const whole = bus.document
+    bus.undoParts({ steps: [3] }, undoing, 'keep')
+    expect(bus.document.nodes[b]).toEqual(whole.nodes[b])
+  })
+
+  it('tells of a line someone drew to a card that stays however often the step was undone and redone', () => {
+    const { bus, run, agent, a, b, line } = task({ holds: (node) => 'image' in node.params })
+    run('edge.disconnect', { id: line }, agent)
+    run('edge.connect', { from: { node: a, port: 'image' }, to: { node: b, port: 'init' } })
+    const theirs = Object.keys(bus.document.edges)[0]!
+    bus.undoParts({ steps: bus.stepsOf('t1') }, undoing)
+    bus.redo(undoing)
+    run('node.setParams', { id: b, params: { image: 'x' } }, { actor: 'system' })
+    for (let i = 0; i < 3; i++) {
+      expect(bus.undoPreview({ steps: bus.stepsOf('t1') })?.conflicts).toContainEqual({
+        table: 'edges',
+        id: theirs,
+        kind: 'removes-edited',
+      })
+      bus.undoParts({ steps: bus.stepsOf('t1') }, undoing)
+      bus.redo(undoing)
+    }
+  })
+
+  it('still keeps words of others that a redo brought back with the step it follows', () => {
+    const { bus, run, old } = task({ prose: () => ['prompt'] })
+    run('node.setParams', { id: old, params: { prompt: 'mine' } })
+    bus.undoParts({ steps: [3] }, undoing, 'replace')
+    bus.redo(undoing)
+    expect(bus.undoPreview({ turn: 't1' })?.conflicts).toEqual([{ table: 'nodes', id: old, kind: 'kept' }])
+    bus.undoTurn('t1', undoing)
+    expect(bus.document.nodes[old]!.params).toEqual({ prompt: 'mine', seed: 1 })
+  })
+
+  it.each([
+    ['puts back the line someone drew to it that the step took away', false],
+    ['says so where a line of the step’s has the place of that by now', true],
+  ])('keeping a card a step made, %s', (_, replaced) => {
+    const { bus, run, agent, old, b, line } = task({ holds: (node) => 'image' in node.params })
+    run('edge.disconnect', { id: line }, agent)
+    run('node.setParams', { id: b, params: { image: 'x' } }, { actor: 'system' })
+    const to = { node: b, port: 'init' }
+    run('edge.connect', { from: { node: old, port: 'image' }, to })
+    const theirs = Object.keys(bus.document.edges)[0]!
+    run('edge.disconnect', { id: theirs }, agent)
+    if (replaced) run('edge.connect', { from: { node: old, port: 'image' }, to }, agent)
+    expect(bus.undoTurn('t1', undoing)).toMatchObject({ ok: true, result: { kept: replaced ? 1 : 0, held: [b] } })
+    expect(Object.keys(bus.document.edges).map((id) => id === theirs)).toEqual([!replaced])
+  })
+
+  it('leaves the line from a card that stays to another when only the first is taken back', () => {
+    const { bus, run, a, b, line } = task({ holds: (node) => 'image' in node.params })
+    for (const id of [a, b]) run('node.setParams', { id, params: { image: 'x' } }, { actor: 'system' })
+    bus.undoParts({ steps: [3], nodes: [a] }, undoing)
+    expect(Object.keys(bus.document.edges)).toEqual([line])
+  })
+
   it('refuses a write its sender says goes over what it has not seen, by what the write changes', () => {
     const { bus, run, old } = task()
     const unseen: Invocation['unseen'] = (changes) => (changes.some((c) => c.id === old) ? 'not seen' : null)

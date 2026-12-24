@@ -65,6 +65,8 @@ function Since({ what, deletes, answer }: { what: string; deletes: boolean; answ
 const sinceText = (edits: readonly ActivityChange[], names: Names): string =>
   `之后又改过：${[...new Set(edits.map((edit) => fieldName(edit, names)))].join('、')}`
 
+const deletes = (since: act.Since | undefined): boolean => !!since?.edits.some(({ field }) => field === 'card')
+
 function UndoButton({ why, onClick, children = '撤销' }: { why?: string | undefined; onClick(): void; children?: ReactNode }) {
   return (
     <button
@@ -101,24 +103,24 @@ export function UndoSetting({ store, change, names }: { store: Store; change: Ac
   )
 }
 
-/** 撤销 of what the task did to one card. */
-function UndoCard({ store, line, names }: { store: Store; line: Line; names: Names }) {
+/** 撤销 of what `task` did to one card. */
+function UndoCard({ store, task, line, names }: { store: Store; task: string; line: Line; names: Names }) {
   const doc = useStore(store, (s) => s.doc)
   const runs = useStore(store, (s) => s.runs)
   const openRequests = useStore(store, (s) => s.openRequests)
-  const [edits, setEdits] = useState<readonly ActivityChange[]>()
+  const [since, setSince] = useState<act.Since>()
   const undo = undoOf(line, { doc, runs, openRequests })
   if (!undo) return null
-  if ('why' in undo) return <UndoButton why={undo.why} onClick={() => undefined} />
-  const what = { entries: undo.entries, cards: [line.id] }
-  if (!edits) return <UndoButton onClick={() => void act.undoEntries(store, what).then(setEdits)} />
+  if (undo !== true) return <UndoButton why={undo.why} onClick={() => undefined} />
+  const what = { task, cards: [line.id] }
+  if (!since) return <UndoButton onClick={() => void act.undoTask(store, what).then(setSince)} />
   return (
     <Since
-      what={sinceText(edits, names)}
-      deletes={edits.some(({ field }) => field === 'card')}
-      answer={(edited) => {
-        setEdits(undefined)
-        void act.undoEntries(store, { ...what, edited })
+      what={sinceText(since.edits, names)}
+      deletes={deletes(since)}
+      answer={(choice) => {
+        setSince(undefined)
+        void act.undoTask(store, { ...what, edited: { choice, rev: since.rev } }).then(setSince)
       }}
     />
   )
@@ -136,7 +138,7 @@ function PictureBack({ store, line: { id, picture } }: { store: Store; line: Lin
   return <UndoButton onClick={() => void act.setCurrent(id, index)}>换回原图</UndoButton>
 }
 
-function LineRow({ store, line, names, mine }: { store: Store; line: Line; names: Names; mine: boolean }) {
+function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 'own'> & { line: Line; mine: boolean }) {
   const { id, changes, came, picture, run, setting } = line
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const nodes = useStore(store, (s) => s.doc.nodes)
@@ -174,7 +176,7 @@ function LineRow({ store, line, names, mine }: { store: Store; line: Line; names
           : mayEdit && (
               <>
                 <PictureBack store={store} line={line} />
-                <UndoCard store={store} line={line} names={names} />
+                {task !== undefined && <UndoCard store={store} task={task} line={line} names={names} />}
               </>
             )}
       </span>
@@ -185,22 +187,21 @@ function LineRow({ store, line, names, mine }: { store: Store; line: Line; names
 /** Whether what `line` was before is known here: of a setting, only the person's own record says so. */
 const isMine = (line: Line, own: ReadonlySet<ActivityView>) => line.entries.every((entry) => own.has(entry))
 
-export function Lines({
-  store,
-  lines,
-  names,
-  own,
-}: {
+interface LinesProps {
   store: Store
+  /** What an undo names the task by (`undoIdOf`); none where its calls are steps of their own. */
+  task: string | undefined
   lines: readonly Line[]
   names: Names
   own: ReadonlySet<ActivityView>
-}) {
+}
+
+export function Lines({ store, task, lines, names, own }: LinesProps) {
   if (!lines.length) return null
   return (
     <ul className="task-lines" aria-label="改了什么">
       {lines.map((line) => (
-        <LineRow key={line.id} store={store} line={line} names={names} mine={isMine(line, own)} />
+        <LineRow key={line.id} store={store} task={task} line={line} names={names} mine={isMine(line, own)} />
       ))}
     </ul>
   )
@@ -210,39 +211,39 @@ export function Lines({
  * 全部撤销: all the task did to the project as one step, and each setting it changed, asking once about what was changed
  * since. Nothing where nothing of it can go back.
  */
-export function UndoAll({ store, lines, own }: { store: Store; lines: readonly Line[]; own: ReadonlySet<ActivityView> }) {
+export function UndoAll({ store, task, lines, own }: Omit<LinesProps, 'names' | 'task'> & { task: string }) {
   const state = useStore(store, (s) => s)
-  /** What was changed since, by the entries it is asked of; none for settings alone. */
-  const [asked, setAsked] = useState<{ entries?: string[]; settings: ActivityChange[]; count: number; deletes: boolean }>()
+  /** What was changed since: of the cards, and which of the settings. */
+  const [asked, setAsked] = useState<{ cards: act.Since | undefined; settings: ActivityChange[] }>()
   const undos = holds(state, 'edit') ? lines.flatMap((line) => undoOf(line, state) ?? []) : []
-  const entries = [...new Set(undos.flatMap((undo) => ('entries' in undo ? undo.entries : [])))]
+  const some = undos.includes(true)
   const settings = lines.flatMap(({ setting, changes, entries: of }) =>
     setting && changes[0] && of.every((entry) => own.has(entry)) && undoableSetting(state, changes[0]) ? [changes[0]] : [],
   )
-  const [stopped] = undos.flatMap((undo) => ('why' in undo ? [undo.why] : []))
-  if (!entries.length && !settings.length && !stopped) return null
+  const [stopped] = undos.flatMap((undo) => (undo === true ? [] : [undo.why]))
+  if (!some && !settings.length && !stopped) return null
   if (asked)
     return (
       <Since
-        what={`${asked.count} 处之后又改过`}
-        deletes={asked.deletes}
-        answer={(edited) => {
+        what={`${(asked.cards?.edits.length ?? 0) + asked.settings.length} 处之后又改过`}
+        deletes={deletes(asked.cards)}
+        answer={(choice) => {
           setAsked(undefined)
-          if (asked.entries) void act.undoEntries(store, { entries: asked.entries, edited })
-          if (edited === 'replace') for (const change of asked.settings) undoSetting(store, change)
+          if (choice === 'replace') for (const change of asked.settings) undoSetting(store, change)
+          if (!asked.cards) return
+          const again = act.undoTask(store, { task, edited: { choice, rev: asked.cards.rev } })
+          void again.then((cards) => cards && setAsked({ cards, settings: [] }))
         }}
       />
     )
   const undo = async () => {
-    const edits = (entries.length ? await act.undoEntries(store, { entries }) : undefined) ?? []
+    const cards = some ? await act.undoTask(store, { task }) : undefined
     const since = settings.filter((change) => changedSince(store.state, change))
     for (const change of settings) if (!since.includes(change)) undoSetting(store, change)
-    if (!edits.length && !since.length) return
-    const deletes = edits.some(({ field }) => field === 'card')
-    setAsked({ ...(edits.length ? { entries } : {}), settings: since, count: edits.length + since.length, deletes })
+    if (cards || since.length) setAsked({ cards, settings: since })
   }
   return (
-    <UndoButton why={entries.length || settings.length ? undefined : stopped} onClick={() => void undo()}>
+    <UndoButton why={some || settings.length ? undefined : stopped} onClick={() => void undo()}>
       全部撤销
     </UndoButton>
   )

@@ -68,8 +68,8 @@ describe('undoOf', () => {
   const card = wrote('p', { field: 'card', after: there })
   const requested = { ...state(), openRequests: [{ id: 'r', title: '生成', node: 'p', at: 1, status: 'lost' as const }] }
   it.each<[string, ActivityView[], ReturnType<typeof state>, ReturnType<typeof undoOf>]>([
-    ['takes back a card it made', [card], state(), { entries: [card.id] }],
-    ['takes back one whose run still waits', [card], state('queued'), { entries: [card.id] }],
+    ['takes back a card it made', [card], state(), true],
+    ['takes back one whose run still waits', [card], state('queued'), true],
     ['keeps one that is being generated', [card], state('running'), { why: '正在生成' }],
     ['keeps one a platform may still bill a picture for', [card], requested, { why: '正在生成' }],
     ['keeps one that has a picture', [card, ran('p')], state(), { why: '有生成的图片，会保留' }],

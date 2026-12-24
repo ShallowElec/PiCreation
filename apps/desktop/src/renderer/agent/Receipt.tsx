@@ -10,7 +10,7 @@ import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activ
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
 import { countsOf, hasFailed, linesOf, type Line } from '../activity/outcome'
-import { costOf, isAgent, tasksOf } from '../activity/tasks'
+import { costOf, isAgent, tasksOf, undoIdOf } from '../activity/tasks'
 import { useActivity, useWhole } from '../activity/useActivity'
 import { clock, saidText, titleOf } from '../activity/words'
 import { api, client } from '../bridge'
@@ -119,6 +119,7 @@ function Ended(o: { store: Store; over: Over; open: boolean; setOpen(open: boole
     [read.entries, end.id],
   )
   const isWhole = useWhole(read, task)
+  const undoId = task && undoIdOf(task)
   const lines = useMemo(() => (task ? linesOf(task, read.project) : []), [task, read.project])
   const [seen, setSeen] = useState(false)
   if (open && !seen) setSeen(true)
@@ -169,7 +170,7 @@ function Ended(o: { store: Store; over: Over; open: boolean; setOpen(open: boole
                 </span>
               }
               close={() => setOpen(false)}
-              foot={<UndoAll store={store} lines={lines} own={read.own} />}
+              foot={undoId !== undefined && <UndoAll store={store} task={undoId} lines={lines} own={read.own} />}
               action={
                 <button
                   type="button"
@@ -249,7 +250,11 @@ function Result(o: {
       {end.detail && <code className="task-detail">{end.detail}</code>}
       <WaysOn store={store} end={end} />
       {end.said && <p className="task-said">{saidText(end)}</p>}
-      {lines.length ? <Lines store={store} lines={lines} names={names} own={read.own} /> : <p className="task-none">没有改动</p>}
+      {lines.length ? (
+        <Lines store={store} task={undoIdOf(task)} lines={lines} names={names} own={read.own} />
+      ) : (
+        <p className="task-none">没有改动</p>
+      )}
     </>
   )
 }

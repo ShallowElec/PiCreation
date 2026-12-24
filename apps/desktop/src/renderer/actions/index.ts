@@ -38,7 +38,8 @@ export {
   tell,
   tidy,
   undo,
-  undoEntries,
+  undoTask,
+  type Since,
   undoStep,
   written,
 } from './commands'

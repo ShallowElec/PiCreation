@@ -134,7 +134,10 @@ async function setup(o: {
     input: z.object({}),
     source: 'builtin',
     does: [],
-    run: async (_, ctx) => ({ text: pictures.map((id) => ctx.handles.of('p', id)).join(' ') }),
+    run: async (_, ctx) => {
+      ctx.handles.saw(pictures, ctx.session.bus)
+      return { text: pictures.map((id) => ctx.handles.of('p', id)).join(' ') }
+    },
   })
   running.clear()
   for (const t of o.tools) running.add(t.plugin)
@@ -442,6 +445,24 @@ describe('PluginTools', () => {
     })
     await set.call('paint_rename', { items: ['p1'] }, tier)
     expect(nameOf(set.pictures[0]!)).toBe(written ? '夜景' : '灯塔')
+  })
+
+  it('refuses a plugin that tries again to write over what the person changed, and has the agent hear of it', async () => {
+    let tries: unknown[] = []
+    const set = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items }, call) => {
+        const write = () => tools.execute('test.paint', call, 'node.setParams', { id: items[0], params: { name: '夜景' } })
+        tries = [write(), write()]
+        return { text: 'done' }
+      }),
+    })
+    session.execute({ command: 'node.setParams', args: { id: set.pictures[0], params: { name: '人改的' } } }, undefined)
+    const said = await set.call('paint_rename', { items: ['p1'] }, 'edit')
+    expect(tries).toEqual([expect.objectContaining({ code: 'stale' }), expect.objectContaining({ code: 'stale' })])
+    expect(said.text).toContain('name is now "人改的"')
+    await set.call('paint_rename', { items: ['p1'] }, 'edit')
+    expect(nameOf(set.pictures[0]!)).toBe('夜景')
   })
 
   it('asks about a destructive plugin tool by the pictures it names, which the turn’s plan can approve', async () => {

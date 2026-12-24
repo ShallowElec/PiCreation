@@ -21,6 +21,13 @@ export interface Task {
   entries: ActivityView[]
 }
 
+/** The turn that is `e`'s task: an agent's turn is one task however long it takes; an outside agent has one only where it named it. */
+const turnOf = (e: ActivityView): string | undefined =>
+  isAgent(e) && (e.task !== undefined || e.actor.startsWith('agent:')) ? e.turn : undefined
+
+/** What an undo names an agent's task by; none for what an outside agent did in no task, each call a step of its own. */
+export const undoIdOf = ({ entries }: Task): string | undefined => entries.map(turnOf).find((turn) => turn !== undefined)
+
 /** `entries` as tasks, the one begun last first. */
 export function tasksOf(entries: readonly ActivityView[]): Task[] {
   const tasks: Task[] = []
@@ -28,8 +35,7 @@ export function tasksOf(entries: readonly ActivityView[]): Task[] {
   const [byEntry, byTurn, byActor] = [new Map<string, Task>(), new Map<string, Task>(), new Map<string, Task>()]
   const ends = new Map<Task, number>()
   for (const e of [...entries].sort((a, b) => a.at - b.at)) {
-    // An agent's turn is one task however long it takes; an outside agent has one only where it named it.
-    const turn = isAgent(e) && (e.task !== undefined || e.actor.startsWith('agent:')) ? e.turn : undefined
+    const turn = turnOf(e)
     const last = byActor.get(e.actor)
     const near = last && e.at - (ends.get(last) ?? 0) < PAUSE_MS
     const started = e.kind === 'run' ? byEntry.get(e.of?.[0] ?? '') : undefined

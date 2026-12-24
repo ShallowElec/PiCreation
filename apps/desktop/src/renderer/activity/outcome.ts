@@ -100,27 +100,21 @@ export function linesOf(task: Task, all: readonly ActivityView[]): Line[] {
   })
 }
 
-/** Those of its entries an undo can take back: made since the project was opened. */
-const reachable = ({ entries }: Line): string[] => entries.flatMap(({ id, steps }) => (steps?.length ? [id] : []))
-
 /**
- * What an undo of card line `line` takes back, by the ids of its entries, or why there is none to offer; undefined where
- * it changed nothing that an undo is for, or that is undone.
+ * Whether there is an undo of what a task did to the card of `line`: true, or why it is greyed; undefined where the task
+ * changed nothing that an undo is for, or that is undone.
  */
-export function undoOf(
-  line: Line,
-  state: Pick<State, 'doc' | 'runs' | 'openRequests'>,
-): { entries: string[] } | { why: string } | undefined {
+export function undoOf(line: Line, state: Pick<State, 'doc' | 'runs' | 'openRequests'>): true | { why: string } | undefined {
   if (line.setting || !line.entries.length || line.undone) return undefined
   const isThere = !!state.doc.nodes[line.id]
   if (!isThere && line.came !== 'deleted') return undefined
-  const entries = reachable(line)
-  if (!entries.length) return { why: '项目关闭过，不能再撤销' }
-  if (line.came !== 'new') return { entries }
+  // Only what was done since the project was opened is in the undo history.
+  if (!line.entries.some(({ steps }) => steps?.length)) return { why: '项目关闭过，不能再撤销' }
+  if (line.came !== 'new') return true
   // The kernel keeps such a card whoever asks (`CommandBus`'s `held`).
   const request = state.openRequests.some(({ node, status }) => node === line.id && !SETTLED.has(status))
   if (request || state.runs.get(line.id)?.state === 'running') return { why: '正在生成' }
-  return line.made ? { why: '有生成的图片，会保留' } : { entries }
+  return line.made ? { why: '有生成的图片，会保留' } : true
 }
 
 /** How many of a task's cards and settings came to be done, how many failed to get their picture, and how many calls of it were not let through. */

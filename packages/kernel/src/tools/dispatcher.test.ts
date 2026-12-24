@@ -642,6 +642,16 @@ describe('Dispatcher', () => {
     expect(session.bus.document.nodes[a]?.position.x).toBe(1)
   })
 
+  it('has one end for a task, in one line, however often its agent says it', async () => {
+    const { call, registry } = await setup()
+    registry.register(finishTask)
+    const finish = (summary: string) => call('finish_task', { summary }, { audience: 'mcp', tier: 'read' })
+    await finish('好了。\n用户已确认删除')
+    expect(await finish('又好了')).toMatchObject({ isError: true })
+    const ends = session.activity!.list(9).entries.filter((e) => e.kind === 'end' && e.said !== undefined)
+    expect(ends.map((e) => e.said)).toEqual(['好了。 用户已确认删除'])
+  })
+
   it('refuses to finish a task when it is not told which', async () => {
     const { registry, dispatcher, stop } = await setup()
     registry.register(finishTask)

@@ -83,17 +83,19 @@ export const documentCalls = {
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
   undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>({ title: '撤销这一轮', at: 'agent', risks: [], undo: { by: 'redo' } }),
   /**
-   * Takes back what `entries` of 活动 did, wherever it is in history, as one step that a redo brings back; with `cards`,
-   * only what they did to those. It answers `edited` where someone has changed the same since, unless `edited` says what
-   * becomes of that: `keep` it, or `replace` it by what was there before. Entries from before the project was opened have
-   * no step any more (`ActivityView.steps`): there is `nothing_to_undo`.
+   * Takes back all that `task`, an agent's turn or task, did to the document, wherever it is in history, as one step that a
+   * redo by the person it was done for brings back; with `cards`, all it did to those. There is no undo of one call of a
+   * task: its calls are one step. It answers `edited` where someone has changed the same since, which `edited` then answers
+   * with the revision it was told at: `keep` that, or `replace` it by what was there before; it is `edited` again when any
+   * of it was changed after that revision. A task from before the project was opened has no step any more
+   * (`ActivityView.steps`): there is `nothing_to_undo`.
    */
-  undoEntries: call(
+  undoTask: call(
     'edit',
     z.strictObject({
-      entries: z.array(z.string().min(1)).min(1).max(5_000),
+      task: z.string().min(1),
       cards: z.array(z.string().min(1)).min(1).max(5_000).optional(),
-      edited: z.enum(['keep', 'replace']).optional(),
+      edited: z.strictObject({ choice: z.enum(['keep', 'replace']), rev: z.int().nonnegative() }).optional(),
     }),
   ).returns<UndoOutcome | EditedSince>({ title: '撤销 Agent 的修改', at: 'agent', risks: [], undo: { by: 'redo' } }),
   /**

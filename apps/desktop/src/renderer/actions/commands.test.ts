@@ -34,7 +34,7 @@ import {
   setSteps,
   tidy,
   undo,
-  undoEntries,
+  undoTask,
 } from './commands'
 import type { Arriving } from './incoming'
 import { createText } from './text'
@@ -753,7 +753,7 @@ it.each<[string, State['workspace'], string[], Opened]>([
 
 it.each([
   ['撤销', 'undo', undo],
-  ['撤销', 'undoEntries', (store: Store) => undoEntries(store, { entries: ['e1'] })],
+  ['撤销', 'undoTask', (store: Store) => undoTask(store, { task: 't1' })],
   ['重做', 'redo', redo],
 ] as const)('%s waits for what is still being saved, and %s takes no older step for what cannot be', async (name, call, travel) => {
   const sent = vi.spyOn(api, call).mockResolvedValue({ ok: false, code: 'declined', message: '', rev: 1 })
@@ -838,7 +838,7 @@ it.each([
     ['没有撤销「换成夜景」：卡片有生成的图片或正在生成，已保留'],
   ],
 ])('撤销 of an agent’s step %s', async (_, outcome, said) => {
-  vi.spyOn(api, 'undoEntries').mockResolvedValue(outcome)
-  await undoEntries(withResults('a'), { entries: ['e1'] })
+  vi.spyOn(api, 'undoTask').mockResolvedValue(outcome)
+  await undoTask(withResults('a'), { task: 't1' })
   expect(vi.mocked(toast).mock.lastCall).toEqual(said)
 })

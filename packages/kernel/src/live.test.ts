@@ -94,7 +94,7 @@ it('no longer lists an agent that said its task is done, once what it started is
   runs.push({ node: 'a', state: 'running', origin: codex })
   const done = () => {
     const { over } = call('1', '完成任务')
-    live.taskEnded(codex.actor)
+    live.taskEnded(codex.actor, 't')
     over()
   }
   done()
@@ -104,6 +104,21 @@ it('no longer lists an agent that said its task is done, once what it started is
   done()
   call('2', '移动').over()
   expect(live.list()).toHaveLength(1)
+})
+
+it('still lists an agent that said one of its two tasks is done', () => {
+  const { live, call } = project()
+  const { over } = call('1', '开始任务')
+  for (const [title, turn] of [
+    ['夜景', 't1'],
+    ['海浪', 't2'],
+  ] as const)
+    live.taskBegan(codex.actor, title, turn)
+  over()
+  live.taskEnded(codex.actor, 't1')
+  expect(live.list()).toHaveLength(1)
+  live.taskEnded(codex.actor, 't2')
+  expect(live.list()).toEqual([])
 })
 
 it('gives agents at work together a colour each while there are any, and hands on that of one that left', () => {

@@ -129,6 +129,8 @@ export class Dispatcher {
   readonly #handles = new WeakMap<Session, Map<Actor, Handles>>()
   /** The label of each task started in an open project, by its turn id; it goes when the project does. */
   readonly #tasks = new WeakMap<Session, Map<string, string>>()
+  /** The tasks their agents said are done, by their turn ids. */
+  readonly #finished = new Set<string>()
 
   constructor(options: DispatcherOptions) {
     this.#options = options
@@ -327,15 +329,19 @@ export class Dispatcher {
         const turn = this.#options.newId()
         tasks.set(turn, `${agentLabel(caller.actor)}：${title}`)
         record.task = { turn, task: title }
-        this.#options.live?.taskBegan(caller.actor, title)
+        this.#options.live?.taskBegan(caller.actor, title, turn)
         return handles.of('t', turn)
       },
       finishTask: (summary) => {
         if (caller.turn === undefined) throw new Error('no task to finish')
+        if (this.#finished.has(caller.turn))
+          throw new KernelError('refused', 'This task is finished already, and the person was told so. Start another for what comes next.')
+        this.#finished.add(caller.turn)
         // What comes after is a step of its own, so undoing the task takes back what the person was shown of it.
         session.bus.endTurn(caller.turn)
-        record.said = summary
-        this.#options.live?.taskEnded(caller.actor)
+        // One sentence is one line: of several, one could pass for something the app says.
+        record.said = summary.replace(/\s+/g, ' ')
+        this.#options.live?.taskEnded(caller.actor, caller.turn)
       },
       grant(command) {
         // A grant is the person's yes to a delete; it must never stand in for a yes nobody gave.

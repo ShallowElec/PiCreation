@@ -5,15 +5,19 @@ import {
   emptyDocument,
   type AnyRecord,
   type Change,
+  type EdgeRecord,
   type NodeRecord,
   type ProjectDocument,
   type Table,
 } from './document'
 import {
+  keyOf,
+  parted,
   rebase,
   release,
   replace,
   revert,
+  telling,
   written,
   type Conflict,
   type HistoryEntry,
@@ -474,9 +478,14 @@ export class CommandBus {
     return this.#travel(travel, this.#undo, this.#redo, 'undo', undefined, { next: this.#parts(parts), edited })
   }
 
-  /** Who last wrote record `id` but for `sender` and the app itself (`system`). */
-  writerBut(sender: Actor, table: Table, id: string): Actor | undefined {
-    return this.#writers.get(`${table}:${id}`)?.find(({ actor }) => actor !== sender)?.actor
+  /** Who last wrote record `id` after revision `since` but for `sender` and the app itself (`system`). */
+  writerBut(sender: Actor, table: Table, id: string, since: number): Actor | undefined {
+    return this.#writers.get(`${table}:${id}`)?.find(({ actor, rev }) => actor !== sender && rev > since)?.actor
+  }
+
+  /** The steps of `turn` in the undo history, by their ids: several when an undo or redo came between its commands. */
+  stepsOf(turn: string): number[] {
+    return this.#undo.flatMap((entry) => (entry.turn === turn ? idsOf(entry) : []))
   }
 
   /** What `undo`, or a selective undo of `target`, would take back and which later writes it meets; null if nothing. */
@@ -517,19 +526,19 @@ export class CommandBus {
 
   /**
    * The rules an undo of `changes`, made by `actor`, goes by: a node of theirs the host will not have deleted stays, with
-   * the lines they drew to it, and so does what is in `kept`.
+   * the lines they drew to it, and so does what is in `kept`. Where only some nodes are taken back, a line from one that
+   * stays to one that is left alone stays too.
    */
-  #holding({ entry: { actor }, changes }: Next, kept: ReadonlySet<string> = new Set()): Rules {
+  #holding({ entry: { actor, nodes }, changes }: Next, kept: ReadonlySet<string> = new Set()): Rules {
     const { holds } = this.#options
     const made = new Map(changes.flatMap(({ table, id, before, after }) => (table === 'nodes' && !before && after ? [[id, after]] : [])))
     const stays = (node: NodeRecord | undefined) => {
       const first = node && made.get(node.id)
       return !!first && (kept.has(node.id) || !!holds?.(node, first as NodeRecord, actor))
     }
-    return {
-      ...this.#rules,
-      holds: (record) => ('from' in record ? kept.has(record.id) || stays(this.#doc.nodes[record.to.node]) : stays(record)),
-    }
+    const staysOn = ({ id, from, to }: EdgeRecord) =>
+      kept.has(id) || stays(this.#doc.nodes[to.node]) || (!!nodes && !nodes.includes(to.node) && stays(this.#doc.nodes[from.node]))
+    return { ...this.#rules, holds: (record) => ('from' in record ? staysOn(record) : stays(record)) }
   }
 
   /** What an undo of `next` would delete that someone has edited since, or drawn a line to. */
@@ -612,7 +621,9 @@ export class CommandBus {
     // Only a redo stores a record first: what an undo stores was removed, and its redo removes it again.
     const shown = (change: Change) => (command === 'redo' ? this.#shownFor(change, was) : undefined)
     // The step keeps its turn, so the turn can still be undone by name after a redo.
-    to.push({ ...entry, changes: written(applied, this.#rev + 1, shown) })
+    const made = written(applied, this.#rev + 1, shown)
+    const lost = [...conflicts.filter(({ kind }) => kind === 'removes-edited'), ...forced.applied]
+    to.push({ ...entry, changes: command === 'undo' ? telling(made, changes, new Set(lost.map(keyOf))) : parted(made, changes) })
     const rest = release(doc, taken, this.#undo, this.#redo, this.#rules.shown)
     // Every turn ends here: a command after an undo or redo is a step of its own.
     this.#open.clear()

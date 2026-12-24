@@ -359,6 +359,70 @@ describe('edit tools', () => {
     expect((await call('edit_recipes', { items: ['p1'], ...storm })).text).toContain('用户刚改了这里：提示词')
   })
 
+  it('still refuses to write over a prompt the person changed before the agent tidied the pictures', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const [id] = pictureIds()
+    user('node.move', { moves: pictureIds().map((each) => ({ id: each, position: { x: 0, y: 0 } })) })
+    for (const item of ['p1', 'p2']) await call('inspect_item', { item })
+    user('image.setRecipe', { id, recipe: { prompt: '人改的灯塔' } })
+    expect((await call('arrange', { items: ['p1', 'p2'], tidy: true })).text).toContain('tidied')
+    expect((await call('edit_recipes', { items: ['p1'], ...storm })).text).toContain('用户刚改了这里：提示词')
+    expect(picture(id!)?.recipe?.prompt).toBe('人改的灯塔')
+  })
+
+  it.each([
+    ['where the person put them', 'arrange', { move: { x: 0, y: 0 } }, 'position'],
+    ['what they wrote on them', 'edit_recipes', storm, 'prompt'],
+  ] as const)('names every picture whose change stands in the way at once: %s', async (_, tool, change, field) => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    pictureIds().forEach((id, i) => {
+      user('node.move', { moves: [{ id, position: { x: 3000 + i * 900, y: 70 } }] })
+      user('image.setRecipe', { id, recipe: { prompt: `人改的${i}` } })
+    })
+    const refused = await call(tool, { items: ['p1', 'p2'], ...change })
+    for (const p of ['p1', 'p2']) expect(refused.text).toContain(`the person changed ${field} of ${p}`)
+    expect(await call(tool, { items: ['p1', 'p2'], ...change })).not.toHaveProperty('isError')
+  })
+
+  it('aligns pictures though the person wrote on one that already is in its place', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const [first, second] = pictureIds()
+    user('node.move', {
+      moves: [
+        { id: first, position: { x: 0, y: 0 } },
+        { id: second, position: { x: 50, y: 900 } },
+      ],
+    })
+    for (const item of ['p1', 'p2']) await call('inspect_item', { item })
+    user('image.setRecipe', { id: first, recipe: { prompt: '人改的灯塔' } })
+    expect(await call('arrange', { items: ['p1', 'p2'], align: 'left' })).not.toHaveProperty('isError')
+    expect(doc().nodes[second!]!.position.x).toBe(0)
+  })
+
+  it('tidies a frame after the agent itself moved a picture in it', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    await call('arrange', { items: ['p1', 'p2'], frame: '海边' })
+    const at = doc().nodes[pictureIds()[0]!]!.position
+    await call('arrange', { items: ['p1'], move: { x: at.x + 5, y: at.y + 5 } })
+    expect(await call('arrange', { items: ['f1'], tidy: true })).not.toHaveProperty('isError')
+  })
+
+  it('likes a result a run stored since the agent read the picture, unless the person has said what they think of it', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [id] = pictureIds()
+    const asset = `${'a'.repeat(64)}.png`
+    const results = [{ asset, width: 64, height: 64 }]
+    session.bus.execute({ command: 'node.setParams', args: { id, params: { results, current: 0 } }, actor: 'system' })
+    expect(await call('set_liked', { items: ['p1'], liked: true })).not.toHaveProperty('isError')
+    user('image.like', { items: [{ id, index: 0 }], liked: false })
+    expect((await call('set_liked', { items: ['p1'], liked: true })).text).toContain('用户刚改了这里：喜欢')
+  })
+
   it('does not say what a prompt too long to give holds, which the agent then has to read', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })

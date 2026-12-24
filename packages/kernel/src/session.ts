@@ -3212,15 +3212,10 @@ export class Session {
 
   /** Whether nothing that `entry` changed is left to undo, once its steps were taken back card by card. */
   #allUndone(entry: string): boolean {
-    const steps = this.stepsOf([entry])
+    const steps = [...(this.#entrySteps.get(entry) ?? [])]
     const left = changesOf(this.bus.partsChanges({ steps }), this.bus.document, this.activity!.cut).targets ?? []
     const undone = new Set(steps.flatMap((step) => [...(this.#partsUndone.get(step) ?? [])]))
     return !this.activity!.get(entry)?.targets?.some(({ id }) => !undone.has(id) && left.some((target) => target.id === id))
-  }
-
-  /** The steps of the undo history the `entries` of 活动 were made in; none for those from before the project was opened. */
-  stepsOf(entries: readonly string[]): number[] {
-    return [...new Set(entries.flatMap((entry) => [...(this.#entrySteps.get(entry) ?? [])]))]
   }
 
   #madeIn(step: number, entry: string): void {

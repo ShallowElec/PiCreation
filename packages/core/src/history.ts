@@ -43,6 +43,13 @@ export interface Write extends Change {
   shown?: AnyRecord
   /** What the write replaced, kept once `rebase` has put in `before` a value the record as a whole may never have had. */
   replaced?: AnyRecord
+  /**
+   * Someone else had written the record on after the step did, and history has that no more: an undo took it back with the
+   * step's own, and a redo brought back both. The write then leaves what the step itself did, as others' writes follow it.
+   */
+  edited?: true
+  /** In a step to redo, what the step itself had left of a record whose later writes by others its undo took back too. */
+  left?: AnyRecord
 }
 
 /** `changes` made at `rev` as history keeps them, `shown` giving each its `Write.shown`, if it has one. */
@@ -53,6 +60,33 @@ export const written = (changes: Change[], rev: number, shown: (change: Change) 
       return { ...change, rev, ...(was ? { shown: was } : {}) }
     }),
   )
+
+/**
+ * `undone`, what an undo of `step` wrote, with what the step itself had left of each record in `lost`, by `keyOf`: those
+ * whose later writes by others went back too, so that a redo can tell theirs from the step's (`edited`).
+ */
+export function telling(undone: Write[], step: readonly Write[], lost: ReadonlySet<string>): Write[] {
+  const writes = Map.groupBy(step, keyOf)
+  return undone.map((write) => {
+    const [own, now] = [writes.get(keyOf(write)) ?? [], write.after]
+    if (!write.before || !lost.has(keyOf(write))) return write
+    const [first, last] = [own[0]?.before, own.at(-1)?.after]
+    // Of a line someone drew to a card of the step's the step wrote nothing: all of it is theirs.
+    const left = now && first && last ? merge(first, last, now, { clash: ({ mine }) => mine }) : (last ?? write.before)
+    return deepFreeze({ ...write, left: left as AnyRecord })
+  })
+}
+
+/** `redone`, what a redo of `step` wrote: of the records others had written on since the step did, no more than the step did. */
+export function parted(redone: Write[], step: readonly Write[]): Write[] {
+  const writes = new Map(step.map((write) => [keyOf(write), write]))
+  return redone.map((write) => {
+    const { before, left } = writes.get(keyOf(write)) ?? {}
+    if (!before || !left || !write.after) return write
+    const after = merge(before, left, write.after, { clash: ({ theirs }) => theirs }) as AnyRecord
+    return deepFreeze({ ...write, after, edited: true })
+  })
+}
 
 /** What the host knows of its records, which decides what of a step can go back beside later writes; see `BusOptions`. */
 export interface Rules {
@@ -84,7 +118,7 @@ export interface Conflict {
   kind: 'kept' | 'removes-edited' | 'held'
 }
 
-const keyOf = ({ table, id }: Pick<Change, 'table' | 'id'>): string => `${table}:${id}`
+export const keyOf = ({ table, id }: Pick<Change, 'table' | 'id'>): string => `${table}:${id}`
 
 /** The revisions of the writes `write` stands for, its own the last. */
 const revsOf = ({ rev, earlier = [] }: Write): readonly number[] => [...earlier, rev]
@@ -158,6 +192,8 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
   const refused = new Set<string>()
   const spoken = new Map<Words, TakenWords>()
   const own = new Set(changes)
+  /** The lines the step drew. */
+  const drawn = new Set(changes.flatMap(({ table, id, before }) => (table === 'edges' && !before ? [id] : [])))
   /** What other steps wrote to a record since. */
   const since = ({ table, id, rev }: Pick<Write, 'table' | 'id' | 'rev'>) =>
     writes(table, id).filter((other) => other.rev > rev && !own.has(other))
@@ -177,19 +213,22 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
     let next: AnyRecord | undefined
     /** Whether someone else's later value stands where the write put its own. */
     let stays = false
-    // A line the step took from a card that stays was one of its own, whose place another has by now.
-    const gone = before && !after && 'from' in before ? before : undefined
-    if ((!before && stored && rules.holds?.(stored)) || (gone && !stored && rules.holds?.(gone))) {
+    // On a card that stays, a line of the step's own that it took away again is not put back, and neither is another's
+    // whose socket has a line of the step's by now.
+    const gone = before && !after && !stored && 'from' in before && rules.holds?.(before) ? before.to : undefined
+    const ousted = gone && !drawn.has(id) && [...drawn].some((line) => equal(doc.edges[line]?.to, gone))
+    if ((!before && stored && rules.holds?.(stored)) || (gone && drawn.has(id)) || ousted) {
       next = stored
       stays = true
-      conflict(table, id, 'held')
+      conflict(table, id, ousted ? 'kept' : 'held')
       refused.add(keyOf(write))
     } else if (!before || (!write.before && !stored)) {
-      // The record ends up gone, whoever deleted it, so nothing of it stays.
-      conflicts.delete(keyOf(write))
+      // The record ends up gone, whoever deleted it, so nothing of it stays. A step may have made it more than once: a redo
+      // stores anew a line that went with the card at its other end.
+      if (conflicts.get(keyOf(write))?.kind !== 'removes-edited') conflicts.delete(keyOf(write))
       refused.delete(keyOf(write))
       // Changes go back newest first, so `current` no longer holds the step's own later edits to this record.
-      if (current && !equal(current, after) && since(write).length > 0) conflict(table, id, 'removes-edited')
+      if (current && (write.edited || (!equal(current, after) && since(write).length > 0))) conflict(table, id, 'removes-edited')
     } else if (!current || !after) {
       next = current ?? (write.after ? undefined : before)
       stays = true
@@ -205,7 +244,8 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
       }
       const clash = ({ theirs }: Clash) => (kept(), theirs)
       const words = ({ path }: Clash) => {
-        const text = texts.of(write, path)
+        // A redo wrote others' words with the step's, so they cannot be told by who wrote them.
+        const text = write.edited ? undefined : texts.of(write, path)
         if (!text) return undefined
         const step = () => new Set(changes.flatMap((one) => (keyOf(one) === keyOf(write) ? revsOf(one) : [])))
         const rest = spoken.get(text) ?? { key: keyOf(write), path, words: text, ...text.without(step()) }
@@ -227,7 +267,9 @@ export function revert(doc: ProjectDocument, changes: Write[], writes: Writes, r
         if (edge.from.node !== id && edge.to.node !== id) continue
         doc = withRecord(doc, 'edges', edge.id, undefined)
         applied.push({ table: 'edges', id: edge.id, before: edge })
-        if (since({ table: 'edges', id: edge.id, rev: revsOf(write)[0]! }).length > 0) conflict('edges', edge.id, 'removes-edited')
+        const theirs = changes.some((one) => one.table === 'edges' && one.id === edge.id && one.edited)
+        if (theirs || since({ table: 'edges', id: edge.id, rev: revsOf(write)[0]! }).length > 0)
+          conflict('edges', edge.id, 'removes-edited')
       }
     }
     doc = withRecord(doc, table, id, next ? deepFreeze(next) : undefined)

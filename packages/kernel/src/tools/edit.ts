@@ -4,7 +4,7 @@
  * checks it as it checks the person's writes and a turn undoes as one step; and each write is checked against what the
  * caller last read of what it relies on, so it never writes over an edit it has not seen.
  */
-import { equal, type Change, type EdgeRecord, type Outcome, type ProjectDocument } from '@picreation/core'
+import { equal, type Change, type EdgeRecord, type NodeRecord, type Outcome, type ProjectDocument } from '@picreation/core'
 import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
@@ -65,7 +65,7 @@ import { frameAroundCards, tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
 import { JOINED, nodeHandle, shotNames } from './read'
-import { overwrites } from './fresh'
+import { overwrites, type Overwrites } from './fresh'
 import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
 
 export interface EditToolsOptions {
@@ -414,38 +414,54 @@ export function changedStep(
   return { ...step, settings: parsed.data as Step['settings'] }
 }
 
+/** Where a card is and how large; one that is no picture or frame is as large as its words make it. */
+function boxOf(node: NodeRecord): unknown {
+  const p = readImage(node)
+  if (p) return nodeRect(node, p)
+  const frame = readFrame(node)
+  return frame ? { ...node.position, w: frame.w, h: frame.h } : [node.position, node.params]
+}
+
+/** What a tool says of a write that did not happen, with what the model is told of it beside the person's words. */
+const told = ({ message, detail }: KernelError): string => (detail === undefined ? message : `${message}: ${detail}`)
+
 /**
  * Runs `command` as the caller in its turn. `read` names the pictures the write relies on: every picture it changes or
  * changes a line of, and those it takes from, since a line counts as read with the pictures at its ends. It is refused
  * when it changes a field of one of them that someone wrote after the caller last read it (`overwrites`), or when one it
  * relies on but leaves alone, or takes away, is not as the caller read it. Another record it changes, as a line or what a
  * frame carries along, is refused when it was written after that; `lines` narrows this to the pictures the lines it
- * changes arrive at, where a picture's inputs are read, for a write that changes only lines.
+ * changes arrive at, where a picture's inputs are read, for a write that changes only lines. A write that only places
+ * cards (`places`) relies on nothing of them but where they are and how large.
  */
 export function write(
   ctx: ToolContext,
   command: string,
   args: unknown,
   read: string[],
-  { grant, lines = read }: { grant?: string; lines?: string[] } = {},
+  { grant, lines = read, places = false }: { grant?: string; lines?: string[]; places?: boolean } = {},
 ): unknown {
   const { bus } = ctx.session
   const { handles } = ctx
   let own: readonly Change[] = []
-  let over: KernelError | undefined
+  let over: Overwrites | undefined
   const unseen = (changes: readonly Change[]): string | null => {
     own = changes
     const changed = new Map(changes.flatMap((c) => (c.table === 'nodes' && c.before && c.after ? [[c.id, c]] : [])))
     const whole = read.filter((id) => !changed.has(id) || !handles.seen(id))
-    if (whole.some((id) => !handles.knows(id, bus.document.nodes[id], bus.writtenAt('nodes', id)))) return STALE
+    const knows = (id: string) => {
+      const [seen, now] = [handles.seen(id), bus.document.nodes[id]]
+      return (places && !!seen && !!now && equal(boxOf(seen), boxOf(now))) || handles.knows(id, now, bus.writtenAt('nodes', id))
+    }
+    if (whole.some((id) => !knows(id))) return STALE
     const others = lines.length ? changes.filter(({ table, id }) => table === 'edges' || !read.includes(id)) : []
     const at = handles.readAt(lines)
     // A line the caller drew or changed itself since is as it left it.
-    if (others.some(({ table, id }) => bus.writtenAt(table, id) > Math.max(at, handles.readAt([id])))) return STALE
-    // Last, as whoever hears of it has then read what it says.
-    for (const id of new Set(read))
-      over ??= changed.has(id) ? overwrites(bus, ctx.actor, handles, changed.get(id)!, handleOf(ctx, id)) : undefined
-    return over?.message ?? null
+    const isStale = ({ table, id }: Change) => bus.writtenAt(table, id) > Math.max(at, handles.readAt([id]))
+    if (others.some((c) => isStale(c) && !(places && c.table === 'nodes' && handles.seen(c.id) && knows(c.id)))) return STALE
+    const cards = [...new Set(read)].flatMap((id) => changed.get(id) ?? [])
+    over = overwrites(bus, ctx.actor, handles, cards, (id) => handleOf(ctx, id))
+    return over?.error.message ?? null
   }
   const outcome = bus.execute({
     command,
@@ -457,7 +473,11 @@ export function write(
     ...ctx.session.stepAccount(ctx.account),
     ...(grant === undefined ? {} : { grant }),
   })
-  if (!outcome.ok) throw outcome.code === 'stale' && over ? over : refusal(outcome)
+  if (!outcome.ok) {
+    if (outcome.code !== 'stale' || !over) throw refusal(outcome)
+    over.tell()
+    throw over.error
+  }
   handles.wrote(own, outcome.rev)
   return outcome.result
 }
@@ -488,19 +508,30 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   }
   /**
    * Runs `ops` one after another, each saying what it did. One that fails stops the rest and the result says what was
-   * done before it, which stays done.
+   * done before it, which stays done. Where the ops have nothing to do with each other (`apart`), one that someone's change
+   * stands in the way of does not, so the model hears of all of those at once.
    */
-  function each<T>(ops: T[], op: (item: T) => string): ToolResult {
+  function each<T>(ops: T[], op: (item: T) => string, { apart = false } = {}): ToolResult {
     const done: string[] = []
+    const refused: KernelError[] = []
     for (const item of ops) {
       try {
         done.push(op(item))
       } catch (error) {
-        if (!(error instanceof KernelError) || !done.length) throw error
-        return { text: `${done.join('\n')}\nThen stopped: ${error.message} The rest was not done.`, isError: true }
+        if (!(error instanceof KernelError)) throw error
+        if (apart && error.code === 'conflict') refused.push(error)
+        else if (!done.length && !refused.length) throw error
+        else
+          return {
+            text: `${[...done, ...refused.map(told)].join('\n')}\nThen stopped: ${told(error)} The rest was not done.`,
+            isError: true,
+          }
       }
     }
-    return { text: done.join('\n') }
+    const [first] = refused
+    if (first && !done.length)
+      throw new KernelError(first.code, first.message, { detail: refused.map((e) => e.detail ?? e.message).join('\n') })
+    return { text: [...done, ...refused.map(told)].join('\n'), ...(first ? { isError: true } : {}) }
   }
 
   /**
@@ -690,22 +721,26 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
       const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
-      const result = each(items, (id) => {
-        const p = pictureOf(ctx, id)
-        if (!p.recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
-        const fit = changedRecipe(p.recipe, { ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }, offering)
-        const fielded = own ? withFields(fit, own, offering) : fit
-        const next = carrying(fielded, kept)
-        if (runsOn) {
-          offers(offering, next.model, runsOn)
-          placed.set(next.model, runsOn)
-        }
-        const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
-        if (!Object.keys(changed).length) return `${handleOf(ctx, id)}: already so.`
-        write(ctx, 'image.setRecipe', { id, recipe: changed }, [id])
-        const said = `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).`
-        return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt)
-      })
+      const result = each(
+        items,
+        (id) => {
+          const p = pictureOf(ctx, id)
+          if (!p.recipe) throw new KernelError('invalid', `${handleOf(ctx, id)} was brought in, not made, so it has no recipe.`)
+          const fit = changedRecipe(p.recipe, { ...given(fields), prompt: patched(ctx, id, p.recipe.prompt, prompt) }, offering)
+          const fielded = own ? withFields(fit, own, offering) : fit
+          const next = carrying(fielded, kept)
+          if (runsOn) {
+            offers(offering, next.model, runsOn)
+            placed.set(next.model, runsOn)
+          }
+          const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
+          if (!Object.keys(changed).length) return `${handleOf(ctx, id)}: already so.`
+          write(ctx, 'image.setRecipe', { id, recipe: changed }, [id])
+          const said = `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).`
+          return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt)
+        },
+        { apart: true },
+      )
       return { ...result, text: result.text + (await runOn(placed, personOf(ctx))) }
     },
   }
@@ -855,7 +890,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         } catch (error) {
           // The line is in place by now, which the model must hear even when this is the call's first link.
           if (!(error instanceof KernelError)) throw error
-          throw new KernelError(error.code, `${fed}, but its strength was not set: ${error.message}`)
+          throw new KernelError(error.code, `${fed}, but its strength was not set: ${told(error)}`)
         }
         return `${fed}, strength ${strength}.`
       })
@@ -959,7 +994,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           return node && p ? [{ id, rect: nodeRect(node, p) }] : []
         })
       const moveTo = (moves: { id: string; position: { x: number; y: number } }[], what: string) => {
-        if (moves.length) write(ctx, 'node.move', { moves }, items)
+        if (moves.length) write(ctx, 'node.move', { moves }, items, { places: true })
         done.push(what)
       }
       for (const id of items) if (!frames.includes(id)) pictureOf(ctx, id)
@@ -973,12 +1008,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
             'Not tidied: it would move pictures into or out of a frame. A frame too small to hold its pictures tidied must be made larger first.',
           )
         // What a frame carries along is read with the frame: no read tool lists it all, and the bus refuses the move
-        // if the person changed any of it since the agent read the items. The agent has now seen where it went.
+        // if the person changed any of it since the agent read the items.
         moveTo(moves, moves.length ? 'tidied' : 'already tidy')
-        ctx.handles.saw(
-          moves.map((m) => m.id),
-          ctx.session.bus,
-        )
       }
       if (move) {
         const box = bounds(rects().map((r) => r.rect))!
@@ -994,7 +1025,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           items.flatMap((id) => ctx.session.bus.document.nodes[id] ?? []),
           frame,
         )!
-        const { id } = write(ctx, 'node.create', { type: FRAME, ...around }, items) as { id: string }
+        const { id } = write(ctx, 'node.create', { type: FRAME, ...around }, items, { places: true }) as { id: string }
         ctx.handles.saw([id], ctx.session.bus)
         done.push(`grouped into ${handleOf(ctx, id)} "${frame}"`)
       }
