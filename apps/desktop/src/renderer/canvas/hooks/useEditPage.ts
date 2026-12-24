@@ -410,7 +410,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         hand && !own && link ? { kind: hand.kind, version: link.step.version, settings: link.step.settings, after: page.step } : undefined
       const free = without(e, page)
       const next = handOf(doc, kinds, who, c, free.step, free.had, tried)
-      const taken = { ...next, start: startOn(store.state, c, next.start) }
+      const taken = { ...next, start: startOn(store.state, c, next.start, doc.shotId) }
       put({ ...free, focused: false, hand: taken, marking: maskIn(c, setOf(doc, who, taken)) !== null })
     }
     const goOn = (fresh: boolean) => {

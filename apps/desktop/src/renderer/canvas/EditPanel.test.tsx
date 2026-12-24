@@ -2480,3 +2480,13 @@ it.each([
   // As much of the part as fits: all of it, unless the tile's shape is not the picture's.
   expect(Math.max(0, x - part.x)).toBeLessThanOrEqual(Math.max(0, part.w - w) / 2 + 1e-9)
 })
+
+it('has the lines of the picture’s shot to read when a tool that reads aloud is taken', async () => {
+  const other = { needs: ['text-to-speech'], defaults: { text: '' }, settings: { text: { type: 'text', title: '朗读文字' } } }
+  const { page, store, at } = await open({ state: null, other })
+  const { p } = store.state.doc.nodes
+  const said = storyOf('s1', '船离岸', { sound: '林夏：还有船吗\n陈伯：（低声）没有了' })
+  await page.settle(() => store.set({ doc: { nodes: { p: { ...p!, params: { ...p!.params, shotId: 's1' } }, ...said }, edges: {} } }))
+  await page.settle(() => at()!.do.take(OTHER))
+  expect(page.valueOf('朗读文字')).toBe('还有船吗\n没有了')
+})

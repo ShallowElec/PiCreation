@@ -4,6 +4,7 @@ import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
 import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
 import { boardOf, followAgain, followCut, storedCut, takeShots } from '@picreation/kernel/shared/followCut'
 import { reviewFrame } from '@picreation/kernel/shared/reviews'
+import { wordsIn } from '@picreation/kernel/shared/shotLength'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
   framesLeft,
@@ -398,8 +399,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       toast(cut.locked.includes('captions') ? '字幕轨已锁定' : '请在画面范围内添加字幕')
       return
     }
-    // A blank field stays in the inspector until the author types. It cannot be exported as an empty subtitle.
-    const caption = { id: randomId(), text: '', start, frames: end - start, review: true }
+    // The first of the shot's lines that no caption over the clip has yet; the words are the author's own, so nobody has to
+    // look at them again. With none left the field is blank, and goes with its caption when nothing is typed.
+    const clip = ranges.find((slice) => slice.start <= start && start < slice.end)
+    const over = clip ? played.captions.filter((one) => one.start < clip.end && one.start + one.frames > clip.start) : []
+    const said = over.map(({ text }) => text.replace(/\s/gu, '')).join('')
+    const lines = wordsIn(story.shots.find(({ id }) => id === clip?.clip.shotId)?.sound ?? '')
+    const text = lines.find((line) => !said.includes(line.replace(/\s/gu, ''))) ?? ''
+    const caption = { id: randomId(), text, start, frames: end - start, ...(!text && { review: true }) }
     update({ ...cut, captions: [...cut.captions, caption] })
     select(caption.id)
     show('inspector')
