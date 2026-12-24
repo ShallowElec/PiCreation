@@ -2138,7 +2138,10 @@ describe('sharing a project', () => {
     await opened(url, project, owner)
     expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [memberId] } })
     await callGateway(url, owner, 'members.delete', memberId)
-    expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: expect.any(String) })
+    // The gateway ended their pages itself as it signed their devices out, and tells the kernel without waiting for it.
+    await vi.waitFor(async () =>
+      expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: expect.any(String) }),
+    )
     expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [] } })
   })
 
