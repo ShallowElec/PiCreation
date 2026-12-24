@@ -11,6 +11,7 @@ import instruct from '../../../../../plugins/step-instruct/manifest.json'
 import basic from '../../../../../plugins/steps-basic/manifest.json'
 import { undo } from '../actions'
 import { api } from '../bridge'
+import { openDelivery } from '../chrome/ExportCard'
 import { commandsOf, mount } from '../fakeDom'
 import { stepCommands } from '../fakeProject'
 import { SaveProblem } from '../film/SaveProblem'
@@ -33,6 +34,7 @@ import { View } from './view'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 // Starlight draws on a canvas of its own over the window, which the fake DOM has no body for.
+vi.mock(import('../chrome/ExportCard'), async (original) => ({ ...(await original()), openDelivery: vi.fn() }))
 vi.mock(import('../sparkle'), async (original) => ({ ...(await original()), sparkleTrail: () => undefined }))
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 vi.mock(import('./MaskTool'), async (original) => ({ ...(await original()), invertMask: vi.fn() }))
@@ -2488,4 +2490,29 @@ it.each([
   expect(Math.min(x, y, 1 - x - w, 1 - y - h)).toBeGreaterThanOrEqual(-1e-9)
   // As much of the part as fits: all of it, unless the tile's shape is not the picture's.
   expect(Math.max(0, x - part.x)).toBeLessThanOrEqual(Math.max(0, part.w - w) / 2 + 1e-9)
+})
+
+it('has the lines of the picture’s shot to read when a tool that reads aloud is taken', async () => {
+  const other = { needs: ['text-to-speech'], defaults: { text: '' }, settings: { text: { type: 'text', title: '朗读文字' } } }
+  const { page, store, at } = await open({ state: null, other })
+  const { p } = store.state.doc.nodes
+  const said = storyOf('s1', '船离岸', { sound: '林夏：还有船吗\n陈伯：（低声）没有了' })
+  await page.settle(() => store.set({ doc: { nodes: { p: { ...p!, params: { ...p!.params, shotId: 's1' } }, ...said }, edges: {} } }))
+  await page.settle(() => at()!.do.take(OTHER))
+  expect(page.valueOf('朗读文字')).toBe('还有船吗\n没有了')
+})
+
+it.each<[string, string | null, object]>([
+  ['the picture as made', null, { step: null, asset: asset('a') }],
+  ['a step before the last', 's', { step: 's', asset: asset('b') }],
+  // It shows what it reads.
+  ['a step that has not run', 'u', { step: 't', asset: asset('c') }],
+])('exports the state its page looks at, whatever is in use: %s', async (_, state, named) => {
+  vi.mocked(openDelivery).mockClear()
+  const steps = ['s', 't', 'u'].map((id) => paint({ text: id }, id))
+  const second = { ...ran(steps[1]!, 'c'), made: { input: asset('b'), step: callOf(steps[1]!) } }
+  const { page, store } = await open({ steps, outputs: { s: ran(steps[0]!), t: second }, state })
+  await page.click('导出图片')
+  const picks = [{ node: 'p', state: named }]
+  expect(vi.mocked(openDelivery).mock.calls.map((call) => call.slice(0, 3))).toEqual([[store, 'export', { picks }]])
 })

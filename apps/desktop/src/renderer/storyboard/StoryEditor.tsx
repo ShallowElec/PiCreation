@@ -27,6 +27,7 @@ import { useFilm, type FilmEditor } from '../film/project'
 import { PanelButton } from '../chrome/PanelButton'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotSettings'
+import { SidePart } from '../chrome/Part'
 import { StoryHistory } from '../film/StoryHistory'
 import * as icon from '../icons'
 import { goTo } from '../pages'
@@ -721,16 +722,18 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
           />
         )}
         {mode === 'script' && side && (
-          <StoryHistory
-            // What is being written there is of the episode it was opened at.
-            key={`versions ${film.activeEpisode}`}
-            store={store}
-            editor={records}
-            story={plan}
-            readOnly={!mayEdit || busy}
-            onClose={() => openPanel(store, 'right', false)}
-            onLocate={selectInScript}
-          />
+          <SidePart id="panel history" label="版本与建议" at={film.activeEpisode} close={() => openPanel(store, 'right', false)}>
+            <StoryHistory
+              // What is being written there is of the episode it was opened at.
+              key={`versions ${film.activeEpisode}`}
+              store={store}
+              editor={records}
+              story={plan}
+              readOnly={!mayEdit || busy}
+              onClose={() => openPanel(store, 'right', false)}
+              onLocate={selectInScript}
+            />
+          </SidePart>
         )}
       </div>
     </div>

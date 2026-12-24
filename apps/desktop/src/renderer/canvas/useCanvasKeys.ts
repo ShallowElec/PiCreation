@@ -19,6 +19,7 @@ import { ASK_TO_EDIT } from '../ui/labels'
 import { toWorld, zoomAt, type Point } from './camera'
 import { askNeeds, runAll } from './CardControls'
 import { copy, transfer } from './clipboard'
+import { pickOf } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
@@ -320,7 +321,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       previousResult: () => stepResult(-1),
       nextResult: () => stepResult(1),
-      export: () => openDelivery(store, 'export', [...selected]),
+      // On a picture's page, the state it looks at, as its button does.
+      export: () => openDelivery(store, 'export', t.page ? { picks: pickOf(t.page.node, t.page.doc, t.page.at.card) } : [...selected]),
       variant: (e) => solo && !e.repeat && t.variant(solo),
       sweep: () => solo && byId.get(solo)?.p.recipe && openSweep(store, solo),
       group: () => t.group(),
