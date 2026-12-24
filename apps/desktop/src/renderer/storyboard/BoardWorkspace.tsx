@@ -181,14 +181,23 @@ export function BoardWorkspace({
   const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
   const total = lengthText(plan.shots.reduce((sum, shot) => sum + lengthOf(shot).seconds, 0))
 
-  const filtered = plan.shots.filter((shot) => {
-    if (filter === 'missing') return shotRefStatus(shot, validChoiceIds, film).needsAttention
-    if (filter === 'linked') return Boolean(linked(shot.id))
+  const passes = (shot: StoryShot, by: BoardFilter) => {
+    if (by === 'missing') return shotRefStatus(shot, validChoiceIds, film).needsAttention
+    if (by === 'linked') return Boolean(linked(shot.id))
     return true
-  })
+  }
+  const filtered = plan.shots.filter((shot) => passes(shot, filter))
 
   const detailIndex = detailShotId ? plan.shots.findIndex((shot) => shot.id === detailShotId) : -1
   const detailShot = detailIndex >= 0 ? (plan.shots[detailIndex] ?? null) : null
+  /** Only as the filter is changed: a shot that no longer passes by what is set in its panel stays there. */
+  const changeFilter = (next: BoardFilter) => {
+    onChangeFilter(next)
+    if (!detailShot || passes(detailShot, next)) return
+    const first = plan.shots.find((shot) => passes(shot, next))
+    if (first) onSelectDetail(first.id)
+    else onDetail(false)
+  }
   const viewDirty = hideStills || hideNotes || filter !== 'all'
   const gridCells = filtered.length + (mayEdit ? 1 : 0)
   const gridBalance = gridCells <= 6 ? 'cells-few' : gridCells <= 8 ? 'cells-mid' : ''
@@ -898,17 +907,13 @@ export function BoardWorkspace({
                 <Chip>{plan.shots.length} 镜</Chip>
                 {plan.shots.length > 0 && <Chip>{total}</Chip>}
                 {missingCount > 0 && (
-                  <button
-                    type="button"
-                    className="board-warn-link"
-                    onClick={() => onChangeFilter(filter === 'missing' ? 'all' : 'missing')}
-                  >
+                  <button type="button" className="board-warn-link" onClick={() => changeFilter(filter === 'missing' ? 'all' : 'missing')}>
                     <icon.Alert />
                     <span>缺参考 {missingCount}</span>
                   </button>
                 )}
                 {filter !== 'all' && (
-                  <button type="button" className="story-btn xs quiet" onClick={() => onChangeFilter('all')}>
+                  <button type="button" className="story-btn xs quiet" onClick={() => changeFilter('all')}>
                     {filter === 'missing' ? '筛选：缺参考' : '筛选：已上画布'} ×
                   </button>
                 )}
@@ -987,7 +992,7 @@ export function BoardWorkspace({
                               className={filter === value ? 'story-btn xs primary' : 'story-btn xs'}
                               aria-pressed={filter === value}
                               onClick={() => {
-                                onChangeFilter(value)
+                                changeFilter(value)
                                 closeViewMenu()
                               }}
                             >
@@ -1084,7 +1089,7 @@ export function BoardWorkspace({
             <Card className="ui-empty">
               <h3>没有符合筛选条件的镜头</h3>
               <div className="ui-empty-ways">
-                <button type="button" className="pill" onClick={() => onChangeFilter('all')}>
+                <button type="button" className="pill" onClick={() => changeFilter('all')}>
                   显示全部镜头
                 </button>
               </div>

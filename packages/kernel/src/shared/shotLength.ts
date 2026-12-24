@@ -52,12 +52,18 @@ export function linesOf(sound: string): { speaker: string; words: string }[] {
   })
 }
 
+/** What stands in brackets in a line: how it is said, and none of it. */
+const ASIDES = /[（(][^）)]*[）)]/gu
+
+/** The lines of a shot's sound as a voice says them and captions show them: without who says them, and how. */
+export const wordsIn = (sound: string): string[] => linesOf(sound).flatMap(({ words }) => words.replace(ASIDES, '').trim() || [])
+
 /**
  * How long `words` take to say while they have no voice: a second for four characters, three letters of an alphabet
- * being as quick as one. What stands in brackets is how they are said.
+ * being as quick as one.
  */
 function secondsToSay(words: string): number {
-  const said = words.replace(/[（(][^）)]*[）)]|\s/gu, '')
+  const said = words.replace(ASIDES, '').replace(/\s/gu, '')
   const letters = said.match(/\p{Script=Latin}/gu)?.length ?? 0
   return (said.length - letters + letters / 3) / 4
 }

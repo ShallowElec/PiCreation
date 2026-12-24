@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ModelEntry } from '@picreation/plugin-api'
+import { encodePng } from '../../provider-kit/test/fake.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OWNER } from './auth'
 import { Backends, type BackendCalls } from './backend'
-import { hasModel, neededModels } from './bundle'
+import { hasModel, neededModels, saveBundle, type BundleManifest } from './bundle'
 import { FORMAT } from './formats'
 import { serve } from './http'
 import { KeptRuns } from './keptRuns'
@@ -45,8 +46,7 @@ afterEach(async () => {
 })
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
-/** Bytes the project takes for a PNG, told apart by `shade`. */
-const png = (shade: number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, shade)
+const png = (shade: number) => encodePng(Uint8Array.of(shade, 0, 0, 255), 1, 1)
 const recipe = (prompt: string): Recipe => ({
   ...defaultRecipe(
     { model: 'moss-image', tier: 'high', width: 128, height: 96, count: 1 },
@@ -239,6 +239,25 @@ describe('a project bundle', () => {
     expect((await kernel.session()).spent).toEqual(spent)
     const lines = (await readFile(join(report.dir, 'agent', 'ledger.jsonl'), 'utf8')).trim().split('\n')
     expect(lines.map((line) => (JSON.parse(line) as { title: string }).title)).toEqual(['生成', '对话'])
+  })
+
+  it('gives an export its name only once it is whole, and never that of a file there', async () => {
+    const [source, temp, path] = [join(dir, 'a.png'), join(dir, '.temp'), join(dir, '灯塔.picreation')]
+    await writeFile(source, png(1))
+    const seen: boolean[] = []
+    const asset = {
+      id: `${sha(png(1))}.png`,
+      get path() {
+        seen.push(existsSync(path))
+        return source
+      },
+    }
+    const bundle = { manifest: {} as BundleManifest, project: Buffer.from('{}'), ledger: null, activity: null, assets: [asset] }
+    await saveBundle(bundle, temp, path)
+    expect([seen, existsSync(temp)]).toEqual([[false], false])
+    const whole = await readFile(path)
+    await expect(saveBundle({ ...bundle, assets: [] }, temp, path)).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(await readFile(path)).toEqual(whole)
   })
 
   it('leaves unused files out of a bundle', async () => {

@@ -108,7 +108,7 @@ export function logPage(where: string, message: string, level: 'warn' | 'error' 
 /** How long a fault is not written again, in ms: one in what runs on each frame, or is drawn so often, would fill the log. */
 const QUIET_MS = 60_000
 
-/** When each fault was written last, by where it came from and was thrown. */
+/** When each fault was written last, by where it came from and was thrown, or by itself where it does not tell. */
 const told = new Map<unknown, number>()
 
 /** Puts `error`, a fault of the page's own code at `where`, in 日志 (`logPage`), once a minute at most. */

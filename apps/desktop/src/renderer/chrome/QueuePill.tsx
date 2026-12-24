@@ -151,12 +151,12 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
               </button>
             )}
             {interrupted.length > 1 && (
-              <button className="link" onClick={() => void act.cancelRuns(interrupted)}>
+              <button className="link" onClick={() => void act.cancelRuns(store, interrupted)}>
                 清除已中断
               </button>
             )}
             {(going.length > 1 || paused.length > 0) && (
-              <button className="link" onClick={() => void act.cancelRuns(going)}>
+              <button className="link" onClick={() => void act.cancelRuns(store, going)}>
                 全部取消
               </button>
             )}
@@ -431,7 +431,12 @@ function QueueRow({
             </icon.IconButton>
           )}
           {/* Cancelling a failed run forgets its failure, which takes it off the queue and out of the header's count. */}
-          <icon.IconButton label={r.state === 'failed' ? '移除' : '取消'} small onClick={() => void api.cancel(r.node).catch(act.failed)}>
+          <icon.IconButton
+            label={r.state === 'failed' ? '移除' : r.state === 'running' && r.stopping ? '正在停止' : '取消'}
+            small
+            disabled={r.state === 'running' && !!r.stopping}
+            onClick={() => (r.state === 'running' ? act.stopRun(store, r.node) : void api.cancel(r.node).catch(act.failed))}
+          >
             {r.state === 'failed' ? <icon.Close size={16} /> : <icon.Stop />}
           </icon.IconButton>
         </span>

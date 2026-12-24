@@ -483,7 +483,7 @@ it.each([
 it.each([
   [240, 'card2d-row tight', false],
   [300, 'card2d-row tight', true],
-  [350, 'card2d-row tight', true],
+  [350, 'card2d-row tight priced', true],
   [400, 'card2d-row', true],
 ])(
   'a card %i px wide whose run button says 再生成 2 张 and an estimate keeps the estimate only where both fit: %s, ⚙ %s',
@@ -863,7 +863,45 @@ it.each<[string, StepCheck['costs'][number] | undefined, boolean, string]>([
   expect({
     face: page.tagged('span').some((a) => a.class === 'card2d-estimate') && page.text().includes(said),
     tip: String(run?.['data-tip']).trim(),
-  }).toEqual({ face: true, tip: `再生成 1 张，预计约 20 秒，${said}` })
+  }).toEqual({ face: true, tip: `再生成 1 张${on ? '：包含 1 个编辑步骤' : ''}，预计约 20 秒，${said}` })
+})
+
+it.each<[string, Partial<ImageParams>]>([
+  ['a card', { recipe: { ...recipe, count: 2 } }],
+  ['a new card', { results: [] }],
+])('%s as wide as a new one shows beside its run button what a platform charges, ⚙ kept', async (_, params) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.4, currency: 'USD' } })
+  const cloud = { ...backend, backends: [{ ...backend.backends[0], cloud: true }] }
+  const page = mount(soloCard(storeWith(picture(params), [], undefined, cloud), { rect: { x: 0, y: 0, w: 320, h: 240 } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const row = page
+    .tagged('div')
+    .filter((a) => a.class?.startsWith('card2d-row'))
+    .at(-1)?.class
+  expect({
+    price: page.text().includes(params.results ? 'US$0.40' : 'US$0.80'),
+    hidden: row === 'card2d-row tight',
+    gear: page.said().some((b) => b.startsWith('参数面板')),
+  }).toEqual({ price: true, hidden: false, gear: true })
+})
+
+it('a card whose edit steps changed the shape of its picture says the shape it shows', async () => {
+  const cropped = {
+    asset: `${'b'.repeat(64)}.png`,
+    width: 512,
+    height: 512,
+    made: { input: ASSET, step: { kind: step('s1').kind, version: 1, settings: {} } },
+  }
+  const page = mount(
+    soloCard(storeWith(picture({ steps: [step('s1')], outputs: { s1: cropped }, results: [{ ...result, width: 912, height: 512 }] })), {
+      rect: { x: 0, y: 0, w: 480, h: 480 },
+    }),
+  )
+  await page.settle()
+  expect(page.text()).toContain('1:1')
+  expect(page.tagged('button').map((b) => b['data-tip'])).toContainEqual(expect.stringContaining('编辑后 1:1，生成尺寸 512 × 512'))
 })
 
 it('a card made larger prices its edit steps on the picture its run button makes, and a card that was not on the one it has', async () => {
@@ -883,11 +921,11 @@ it('a card made larger prices its edit steps on the picture its run button makes
 })
 
 it.each<[string, object, string]>([
-  ['adds its time to the picture’s', {}, '再生成 1 张，预计约 40 秒'],
+  ['adds its time to the picture’s', {}, '再生成 1 张：包含 1 个编辑步骤，预计约 40 秒'],
   [
     'names it where the run stops, timing the picture alone, when it cannot run',
     { blocker: '显存不足：1792×2304 超过 4 MP', cause: 'refused' },
-    '再生成 1 张，预计约 20 秒；「放大」不支持：显存不足，1792×2304 超过 4 MP',
+    '再生成 1 张：包含 1 个编辑步骤，预计约 20 秒；「放大」不支持：显存不足，1792×2304 超过 4 MP',
   ],
 ])('a card’s run tip, with an edit step of 20 seconds on, %s', async (_, blocked, tip) => {
   vi.useFakeTimers()
@@ -903,7 +941,11 @@ it.each<[string, object, string]>([
 })
 
 it.each<[string, number | null, string]>([
-  ['a new seed for every run times its edit step too, which the new picture puts out of date', null, '再生成 1 张，预计约 40 秒'],
+  [
+    'a new seed for every run times its edit step too, which the new picture puts out of date',
+    null,
+    '再生成 1 张：包含 1 个编辑步骤，预计约 40 秒',
+  ],
   ['a fixed seed, which makes the same picture again, times only the picture, as its step stays current', 314, '再生成 1 张，预计约 20 秒'],
 ])('a card whose edit step is current, with %s', async (_, seed, tip) => {
   vi.useFakeTimers()
@@ -1169,6 +1211,16 @@ it('a card’s stop is its run button, worded, in that place, which says 已停�
     running: { inPlace: 1, stop: 1 },
     said: true,
     run: false,
+  })
+})
+
+it('a card whose run is stopping says so, with nothing more to press', async () => {
+  const page = mount(soloCard(storeWith(picture(), [{ node: 'n1', state: 'running', kind: 'generate', progress: 0.5, stopping: true }])))
+  await page.settle()
+  const run = page.tagged('button').filter((b) => b.class === 'card2d-run')
+  expect({ said: page.text().includes('正在停止'), pressable: run.some((b) => b.disabled === undefined) }).toEqual({
+    said: true,
+    pressable: false,
   })
 })
 
@@ -2779,6 +2831,31 @@ it('a draft card mirrors formal input controls, drop zones, required blocking, a
     free: true,
     unknown: false,
   })
+})
+
+it('a new video, as wide as a card is made, shows its price beside its button', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'checkNew').mockResolvedValue({ ok: true, seconds: 40, cost: { amount: 0.8, currency: 'USD' } })
+  const cloud = {
+    ...backend,
+    models: [{ id: 'vid', name: 'CloudVid', backend: 'b', tiers: [''], capabilities: ['text-to-video'] }],
+    backends: [{ ...backend.backends[0], cloud: true }],
+  }
+  const page = mount(
+    <DraftCard
+      store={storeWith(picture(), [], undefined, cloud)}
+      draft={{ at: { x: 0, y: 0 }, recipe: { ...recipe, model: 'vid', output: 'video' }, inputs: [] }}
+      rect={{ x: 0, y: 0, w: 320, h: 240 }}
+      change={() => undefined}
+      create={() => undefined}
+      cancel={() => undefined}
+      leave={() => undefined}
+    />,
+  )
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const rows = page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))
+  expect({ price: page.text().includes('US$0.80'), row: rows.at(-1) }).toEqual({ price: true, row: expect.not.stringMatching(/tight$/) })
 })
 
 it('a draft that comes back with its words has the caret after them', async () => {

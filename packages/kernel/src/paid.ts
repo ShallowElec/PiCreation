@@ -378,7 +378,7 @@ export class PaidRequests {
 }
 
 /** What is said of a request whose answer never came. */
-export const unsure = (to: Pick<Platform, 'platform'> | undefined): string =>
+const unsure = (to: Pick<Platform, 'platform'> | undefined): string =>
   `不确定${to ? `「${to.platform}」` : '平台'}是否收到了这次请求，可能会计费`
 
 /**

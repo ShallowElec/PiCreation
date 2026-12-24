@@ -16,7 +16,10 @@ import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
-export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
+export function documentRoutes(
+  parts: KernelParts,
+  takeNotice: () => Pick<Session, 'notice' | 'lostTasks'>,
+): Handlers<typeof documentCalls> {
   const {
     current,
     backends,
@@ -81,7 +84,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         asks: hears('asks') ? personal('asks', asks.pending(), hearer) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('own') ? workspace.projectsOf(persons.get(account), root) : '' },
-        notice: takeNotice(),
+        ...takeNotice(),
         principal: { id, name, kind, scopes, ...(own === undefined ? {} : { account: own }), ...(root === undefined ? {} : { root }) },
         ...(parts.serverName === undefined
           ? {}

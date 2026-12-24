@@ -48,6 +48,7 @@ import type { CallContext } from './shared/rpc'
 import type { Recipe } from './shared/image'
 import type { DownloadsState, NetSettings } from './shared/models'
 import type { Views } from './views'
+import type { Unfinished } from './unfinished'
 import type { Workspace } from './workspace'
 
 /** What a person answered before the project that is open closes for another. */
@@ -79,6 +80,8 @@ export interface KernelParts {
   projects: Projects
   /** What was changed of each person's settings. */
   ownActivity: OwnActivity
+  /** What is being written into folders of the person's. */
+  unfinished: Unfinished
   /** The open project's session; throws KernelError('unavailable') when none is open. */
   current(): Session
   /**

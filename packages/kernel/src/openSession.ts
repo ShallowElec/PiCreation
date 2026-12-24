@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { ACTIVITY, Activity } from './activity'
 import { OWNER } from './auth'
@@ -13,18 +13,25 @@ import { ASSETS, folderThere, Project } from './project'
 import { hasProject } from './projects'
 import { laneAt } from './runs'
 import { Session } from './session'
+import type { LostTasks } from './shared/api'
 import { readImage } from './shared/image'
-import { inWords, UNKNOWN } from './shared/reason'
+import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { newPictureRecipe } from './shared/standing'
 
 /**
- * Opens the project in `dir`, and returns how to start it, with the runs kept from its last time, as a session wired to
- * the kernel's backends, log and events. The caller closes its current session between the two, reading which one that
- * is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has its session
- * closed rather than left running. The kept runs and the ledger are read only at the start, so when the project is the one
- * that was open, they hold what that session's runs left and spent as they stopped.
+ * Opens the project in `dir`, and returns its name and how to start it, with the runs kept from its last time, as a
+ * session wired to the kernel's backends, log and events. The caller closes its current session between the two, reading
+ * which one that is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has
+ * its session closed rather than left running. The kept runs and the ledger are read again at the start, as the session
+ * that closes may have put spend of a rented machine down to this project meanwhile.
+ * `tell` hears what the person is to be told of them once.
  */
-export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
+export async function openSession(
+  parts: KernelParts,
+  dir: string,
+  name: string,
+  tell: (notice: LostTasks) => void,
+): Promise<{ name: string; start: () => Promise<Session> }> {
   const { dataDir, version, logs, projects } = parts
   // One made here only now is not the one that was in this folder before. With its `assets/` there it is that one, which
   // lost its file.
@@ -32,19 +39,33 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
   const keptFile = KeptRuns.fileOf(dataDir, dir)
   await mkdir(dirname(keptFile), { recursive: true })
-  return async () => {
-    const kept = await keptRuns(parts, keptFile, dir)
-    const warn = (message: string) => logs.add('kernel', 'warn', message)
-    const activity = await Activity.open(join(dir, ACTIVITY), { cut: logs.shown, warn })
-    return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), warn), activity)
+  await readFile(keptFile).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  // Opened, as one whose last line is cut has to be written to. What it warns of is said at the start.
+  await Ledger.open(join(dir, LEDGER), () => undefined)
+  return {
+    name: project.name,
+    async start() {
+      const kept = await keptRuns(parts, keptFile, project, tell)
+      const warn = (message: string) => logs.add('kernel', 'warn', message)
+      // Unlike the ledger it opens whatever its file is like, so it is not tried before.
+      const activity = await Activity.open(join(dir, ACTIVITY), { cut: logs.shown, warn })
+      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), warn), activity)
+    },
   }
 }
 
-/** The runs kept in `file` for the project in `dir`, and what their people chose, read for them to go on with. */
-async function keptRuns({ logs, persons }: KernelParts, file: string, dir: string): Promise<KeptRuns> {
-  const kept = await KeptRuns.open(file, (error) =>
-    logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
-  )
+/** The runs kept in `file` for `project`, and what their people chose, read for them to go on with. */
+async function keptRuns(
+  { logs, persons }: KernelParts,
+  file: string,
+  { dir, name }: Project,
+  tell: (notice: LostTasks) => void,
+): Promise<KeptRuns> {
+  const kept = await KeptRuns.open(file, (error) => logs.add('kernel', 'warn', `the runs kept for ${dir} are damaged: ${messageOf(error)}`))
+  // Nothing says any more which task it was, so nothing else would.
+  if (kept.lost) tell({ project: name, ...kept.lost })
   // A kept run goes on where its person chose to run its model, which a server's gateway keeps: had it been picked up
   // before they were read, it would go where no one chose. One who cannot be read, as no longer let into the project,
   // has their runs fail as anyone's with no choice would, and the project opens for the others.

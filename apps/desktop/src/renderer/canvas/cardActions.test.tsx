@@ -153,6 +153,20 @@ it.each<[string, Omit<StepCheck, 'id'>, string]>([
   expect(run.mock.calls).toEqual([[['p'], { anew: true, ...carried }]])
 })
 
+it.each<[string, { cost?: ReturnType<typeof usd>; seconds?: number }, string, string]>([
+  ['what it costs', { cost: usd(0.8), seconds: 32 }, '变体 约 US$0.80', '约 32 秒'],
+  ['how long it takes where it is free', { seconds: 32 }, '变体 约 32 秒', ''],
+])('变体 says %s on its button', async (_, check, label, tip) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, ...check })
+  const toolbar = mount(<CardTools store={withInputs()} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  await toolbar.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const button = toolbar.tagged('button').find((b) => String(b['aria-label'] ?? b['data-tip']).startsWith('变体'))
+  expect(toolbar.text()).toContain(label)
+  expect(String(button?.['data-tip'])).toContain(tip)
+})
+
 it('a picture whose edit steps lost a job offers to wait for that alone', async () => {
   const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
   const store = page(['view', 'edit', 'run'], false)

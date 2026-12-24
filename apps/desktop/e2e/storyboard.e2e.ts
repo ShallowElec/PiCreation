@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, makeAt, newHome, openCurrentProject, startOf, test } from './app'
+import { answered, answerWith, launch, makeAt, newHome, openCurrentProject, startOf, test } from './app'
 
 test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
   const app = await launch()
@@ -225,30 +225,21 @@ test('the app asks about what it could not save, and quits without it on 仍然�
   test.slow()
   const app = await launch()
   const page = await app.firstWindow()
-  /** Answers the native questions from now on with button `response`. */
-  const answer = (response: number) =>
-    app.evaluate(({ dialog }, response) => {
-      const said = globalThis as { asked?: string[] }
-      dialog.showMessageBox = ((_: unknown, { message, detail, buttons }: Electron.MessageBoxOptions) => {
-        ;(said.asked ??= []).push([message, detail, ...buttons!].join(' '))
-        return Promise.resolve({ response, checkboxChecked: false })
-      }) as typeof dialog.showMessageBox
-    }, response)
   await page.getByRole('navigation', { name: '视图' }).getByRole('button', { name: '剧本', exact: true }).click()
   // The save is never answered.
   await app.context().route('**/rpc/execute', () => undefined)
   const scene = page.getByRole('main', { name: '剧本' }).getByLabel('场景名称')
   await scene.fill('潮声')
 
-  await answer(0)
+  await answerWith(app, '取消')
   await app.evaluate(({ app }) => app.quit())
   await expect
-    .poll(() => app.evaluate(() => (globalThis as { asked?: string[] }).asked), { timeout: 10_000 })
+    .poll(() => answered(app), { timeout: 10_000 })
     .toEqual([expect.stringMatching(/^还有未保存的改动 .*剧本.*：正在保存 取消 仍然退出$/)])
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true)
   await expect(scene).toHaveValue('潮声')
 
-  await answer(1)
+  await answerWith(app, '仍然退出')
   const child = app.process()
   await app.close()
   await expect.poll(() => child.exitCode).toBe(0)

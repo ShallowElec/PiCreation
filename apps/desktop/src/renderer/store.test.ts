@@ -21,10 +21,10 @@ import {
   type AwaitedStart,
   type StartDraft,
 } from './store'
-import { toast } from './toast'
+import { keep, toast } from './toast'
 import { register } from './unsaved'
 
-vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+vi.mock(import('./toast'), async (original) => ({ ...(await original()), toast: vi.fn(), keep: vi.fn() }))
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -292,6 +292,30 @@ it('a page someone else signs in to has nothing of how the first person started 
   await store.reload()
   const { start, awaitingStart, drafts } = store.state
   expect([start, awaitingStart, drafts]).toEqual([{}, null, []])
+})
+
+it('says until it is closed that a kernel that came back lost tasks a platform may charge for, with the way there', async () => {
+  const { store } = page()
+  const lostTasks = { project: '灯塔', mayBill: true }
+  const session = {
+    document: { nodes: {}, edges: {} },
+    rev: 0,
+    runs: [],
+    project: { dir: '/a' },
+    principal: { scopes: [] },
+    preferences: {},
+    lostTasks,
+  }
+  vi.spyOn(api, 'session').mockResolvedValueOnce(session as unknown as Session)
+  vi.mocked(toast).mockReset().mockReturnValue(7)
+  await store.reload()
+  const [said, , action] = vi.mocked(toast).mock.lastCall!
+  action!.run()
+  expect([said, vi.mocked(keep).mock.lastCall, store.state.place]).toEqual([
+    '「灯塔」的部分任务记录已损坏，云端任务可能仍在计费',
+    [7],
+    { place: 'engines' },
+  ])
 })
 
 it('a page that takes the session again has caught up with its own commands only once that is in', async () => {

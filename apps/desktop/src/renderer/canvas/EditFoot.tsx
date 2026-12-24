@@ -11,7 +11,7 @@ import { openPanel } from '../panels'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
-import { cancelLabel, useStopped } from './CardControls'
+import { cancelLabel, isStopping, useStopped } from './CardControls'
 import { mediaOf } from './EditLayer'
 import { Reason } from './EditReason'
 import { useRunStep } from './hooks/useCheck'
@@ -129,7 +129,10 @@ export function BusyAction({ store, page: { run, node } }: { store: Store; page:
   const estimate = heldCost(run)
   return (
     <span className="edit-actions">
-      <StopAction {...(run?.state === 'queued' && { label: cancelLabel(run) })} onStop={() => act.stopRun(store, node)} />
+      <StopAction
+        {...((run?.state === 'queued' || isStopping(run)) && { label: cancelLabel(run) })}
+        onStop={isStopping(run) ? undefined : () => act.stopRun(store, node)}
+      />
       {held && (
         <Bright
           store={store}

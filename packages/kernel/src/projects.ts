@@ -10,7 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { ACTIVITY } from './activity'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
-import { migrate, type RawProject } from './formats'
+import type { RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
@@ -233,14 +233,6 @@ async function copyAcross(from: string, to: string, warn: (message: string) => v
   )
 }
 
-/** The cards and lines of a project file but for what is no record at all; what each holds is for its reader to check. */
-function recordsOf(document: unknown): ProjectDocument {
-  const records = (table: unknown) =>
-    Object.fromEntries(Object.entries(isObject(table) ? table : {}).filter(([, record]) => isObject(record)))
-  const { nodes, edges } = isObject(document) ? document : {}
-  return { nodes: records(nodes), edges: records(edges) } as ProjectDocument
-}
-
 export interface ProjectsOptions {
   workspace: Workspace
   /** A private, local-only record of same-volume renames that stopped before their related state followed. */
@@ -447,10 +439,31 @@ export class Projects {
     return this.#o.persons.patch(account, { recentProjects: recent.slice(0, RECENT_LIMIT) })
   }
 
-  /** Remembers `dir` as the project the person `account` opened last. */
-  opened(dir: string, account: string): Promise<void> {
+  /**
+   * Remembers `dir` as the project the person `account` opened last; answers what takes that back, and its name with it,
+   * but nothing else that changed on the list meanwhile.
+   */
+  async opened(dir: string, account: string): Promise<() => Promise<void>> {
     const at = resolve(dir)
-    return this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(this.#recent(account), at) })
+    const { lastProject, recentProjects = [], projectNames: { [at]: name } = {} } = this.#o.persons.get(account)
+    await this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(recentProjects, at) })
+    return () => {
+      const now = this.#o.persons.get(account)
+      const { [at]: _, ...names } = now.projectNames ?? {}
+      const listed = this.#recent(account).filter((d) => d !== at)
+      const place = recentProjects.indexOf(at)
+      // One it pushed off the end as a new one is back too.
+      const others = [...listed, ...(place < 0 ? recentProjects.slice(RECENT_LIMIT - 1).filter((d) => !listed.includes(d)) : [])]
+      // Where it was: before the first of those it stood before that is still there.
+      const after = place < 0 ? [] : recentProjects.slice(place + 1)
+      const index = others.findIndex((d) => after.includes(d))
+      const back = place < 0 || !now.recentProjects?.includes(at) ? [] : [at]
+      return this.#o.persons.patch(account, {
+        ...(now.lastProject === at ? { lastProject } : {}),
+        recentProjects: others.toSpliced(index < 0 ? others.length : index, 0, ...back),
+        projectNames: name === undefined ? names : { ...names, [at]: name },
+      })
+    }
   }
 
   /** Keeps what the person's recent projects are called, by folder: as `read` now, else as they were before. */
@@ -820,7 +833,7 @@ export class Projects {
     let shown: Omit<Contents, 'name' | 'format' | 'app' | 'problem' | 'bytes'>
     try {
       file = JSON.parse(text) as RawProject
-      const doc = recordsOf(migrate(file)['document'])
+      const doc = parseProjectFile(file).document
       shown = { ...picturesIn(Object.values(doc.nodes)), ...filmSummary(doc) }
     } catch (error) {
       return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, problem: unusable(error).message }

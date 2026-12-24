@@ -7,12 +7,14 @@ import {
   busyDialog,
   colabDialog,
   exportDialog,
+  generatingDialog,
   mayMove,
   mayQuit,
   quitDialog,
   QuitQuestion,
   releasingDialog,
   unreadDialog,
+  type Ended,
   type QuitAnswer,
   type ServerLoad,
 } from './quitGuard'
@@ -40,7 +42,8 @@ const LATE = new DOMException('The operation was aborted due to timeout', 'Timeo
 
 /**
  * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
- * (`load`), or first about the project, `unsaved` for that reason, or the cut `exporting`; what was asked, shut down
+ * (`load`), or first about the project, `unsaved` for that reason, the cut `exporting`, or
+ * the tasks `generating`; what was asked, shut down
  * and said. The kernel has `answered` before. With `gpu`, the answer about them, one task of Google Colab holds the GPU `held` and another left one held,
  * `late` only once the person was asked something; `release` gives one back, which the person waits for unless `confirmed`
  * is given, and `unread` is why none can be told of. `may` asks: `mayMove` before the window goes to a server instead.
@@ -55,6 +58,7 @@ async function quit(
     unsaved = null,
     answered = true,
     exporting = null,
+    generating = { runs: 0, billed: false },
     gpu,
     held = { id: 'job-1', releasing: true },
     late = false,
@@ -67,6 +71,7 @@ async function quit(
     unsaved?: string | null | Error
     answered?: boolean
     exporting?: string | null | Error
+    generating?: Ended | Error
     gpu?: QuitAnswer
     held?: ColabHeld
     late?: boolean
@@ -90,6 +95,10 @@ async function quit(
     exporting: async () => {
       if (exporting instanceof Error) throw exporting
       return exporting
+    },
+    generating: async () => {
+      if (generating instanceof Error) throw generating
+      return generating
     },
     machines: async () => {
       if (machines instanceof Error) throw machines
@@ -145,6 +154,40 @@ it.each<[string, string | Error, boolean, { quits: boolean; confirms: string[]; 
 ])('%s', async (_, exporting, confirmed, done) => {
   const { quits, confirms, asked } = await quit([BILLING], 'quit', undefined, { exporting, confirmed, gpu: 'quit' })
   expect({ quits, confirms, asked: asked.length }).toEqual(done)
+})
+
+it.each<[string, Ended | Error, boolean, { quits: boolean; confirms: string[]; asked: number }]>([
+  [
+    'stays for tasks that would be cut off, asking of nothing else',
+    { runs: 2, billed: true },
+    false,
+    { quits: false, confirms: ['关闭后会中断，平台可能仍会计费'], asked: 0 },
+  ],
+  [
+    'quits when the person says so, with no word of billing for tasks that cost nothing',
+    { runs: 1, billed: false },
+    true,
+    { quits: true, confirms: ['关闭后会中断'], asked: 2 },
+  ],
+  [
+    'quits without asking about tasks that a new start takes up',
+    { runs: 0, billed: false },
+    false,
+    { quits: true, confirms: [], asked: 2 },
+  ],
+  ['quits when the kernel cannot say what it makes', new Error('fetch failed'), false, { quits: true, confirms: [], asked: 2 }],
+])('%s', async (_, generating, confirmed, done) => {
+  const { quits, confirms, asked } = await quit([BILLING], 'quit', undefined, { generating, confirmed, gpu: 'quit' })
+  expect({ quits, confirms, asked: asked.length }).toEqual(done)
+})
+
+it('goes on generating on Enter and Escape', () => {
+  expect(generatingDialog({ runs: 2, billed: true })).toMatchObject({
+    message: '还有 2 个任务正在生成',
+    buttons: ['继续生成', '关闭'],
+    defaultId: 0,
+    cancelId: 0,
+  })
 })
 
 it.each([

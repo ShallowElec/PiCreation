@@ -28,10 +28,12 @@ import {
   shownAsset,
   stepChain,
   storedTextMode,
+  sumCosts,
   takes,
   videoOf,
   type ImageParams,
   type Recipe,
+  type Result,
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
@@ -52,11 +54,13 @@ import { api, randomId } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, draftRect, nodeRect } from '../canvas/geometry'
-import { drawnCost, type SaidCost, type SaidCosts } from '../canvas/prices'
+import { drawnCost, showing, variantOf, type SaidCost, type SaidCosts } from '../canvas/prices'
+import { amounts, mayCharge } from '../canvas/RecipeBar'
+import { variantCost } from '../canvas/hooks/useCheck'
 import { offerOf } from '../canvas/stepState'
-import { savedDoc } from '../film/project'
+import { cardsSaved, savedDoc } from '../film/project'
 import type { State, Store } from '../store'
-import { toast } from '../toast'
+import { dismiss, toast } from '../toast'
 import { leftFiles, LONGEST, lostMasks, lostSoFar, saveAll } from '../unsaved'
 import { allRects, awaitedBy } from './added'
 import { allSaved, createdId, failed, send, setRecipe, setRecipes, tell, written } from './commands'
@@ -379,13 +383,65 @@ export function hearDrafts(store: Store): void {
   }
 }
 
+/** The pictures a variant of which is on its way: another press meanwhile, as of its key, was shown no other price. */
+const varying = new Set<string>()
+
+/** The toast that offers each picture's variant at a price (`showPrice`), which one press pays, by its button or the key. */
+const offers = new Map<string, number>()
+
 /**
- * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it, at what the
- * original's run button says that costs, as 变体 names no price itself. It takes the same inputs, a text's words joining
- * its prompt as they join the original's.
+ * Makes another picture from the same recipe with a fresh seed, beside the original, and starts it, at what 变体 says
+ * that costs (`variantOf`). Where it may cost money and no price of it is in sight, as in the 3D view or on a card out of
+ * the window, the press only says it (`showPrice`), for the next one to pay. It takes the same inputs, a text's words joining its prompt as
+ * they join the original's. The budget weighs it before it is added: declined, it is not.
  */
 export async function createVariant(store: Store, id: string): Promise<string | null> {
-  const price = drawnCost(store, id)?.price
+  return pressVariant(store, id, drawnCost(store, variantOf(id)))
+}
+
+/** `createVariant` at what `said` is all it was shown to cost. */
+async function pressVariant(store: Store, id: string, said: SaidCost | undefined): Promise<string | null> {
+  if (varying.has(id)) return null
+  const recipe = readImage(store.state.doc.nodes[id])?.recipe
+  const offer = offers.get(id)
+  if (offer !== undefined) dismiss(offer)
+  offers.delete(id)
+  varying.add(id)
+  try {
+    if (!said && recipe && mayCharge(store.state.backend, recipe.model) && (await showPrice(store, id, recipe))) return null
+    return await vary(store, id, said?.price)
+  } finally {
+    varying.delete(id)
+  }
+}
+
+/**
+ * Says in a toast what a variant of picture `id`, of `recipe`, costs, which a press pays while that shows: whether it did,
+ * or could not ask. One its backend refuses costs nothing, and its run says why.
+ */
+async function showPrice(store: Store, id: string, recipe: Recipe): Promise<boolean> {
+  try {
+    await cardsSaved(store, [id])
+    const result = await api.check(id)
+    const cost = variantCost(recipe, [{ result }], store.state.backend)
+    if (!cost) return false
+    const hide = showing(store, { [variantOf(id)]: cost.said })
+    const taken = () => {
+      hide()
+      if (offers.get(id) === shown) void pressVariant(store, id, cost.said)
+    }
+    const press = { label: '生成', run: taken, lapse: hide }
+    const shown = toast(`变体：${amounts(cost.costs, cost.unpriced)}，再按一次生成`, PRICE_SHOWS_MS, press)
+    offers.set(id, shown)
+  } catch (error) {
+    failed(error)
+  }
+  return true
+}
+/** How long a price said in a toast shows: long enough to read it and press again. */
+const PRICE_SHOWS_MS = 8000
+
+async function vary(store: Store, id: string, price: ShownPrice | undefined): Promise<string | null> {
   if (!(await ready(store, [id], '生成', { copied: true }))) return null
   const isCut = watchConnection(store)
   const node = store.state.doc.nodes[id]
@@ -405,9 +461,12 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     outputs: {},
     ...(p.textMode && { textMode: p.textMode }),
   }
-  const created = await addPicture(at, params, sameInputs(store.state.doc, id, NEW))
+  const lines = sameInputs(store.state.doc, id, NEW)
+  const planned = [{ on: id, recipe: runRecipe(store.state.doc, id, recipe), ...(price && { price }) }]
+  const agreed = await started([], { planned })
+  const created = agreed && (await addPicture(at, params, lines))
   if (!created) return null
-  if (!isCut()) await started([created], { said: price ? { [created]: { price, steps: {} } } : {} })
+  if (!isCut()) await startedPlanned([created], planned, agreed)
   return created
 }
 
@@ -702,14 +761,19 @@ export const retrySteps = (
 
 /**
  * Cancels `runs`, those that wait first, once the kernel has them all out of the queue the ones under way: a run that
- * stops frees its place, which would start the next one waiting, maybe a paid one, before that one's cancel came.
+ * stops frees its place, which would start the next one waiting, maybe a paid one, before that one's cancel came. What
+ * came all the same is told as of one (`stopRun`).
  */
-export async function cancelRuns(runs: readonly RunState[]): Promise<void> {
+export async function cancelRuns(store: Store, runs: readonly RunState[]): Promise<void> {
+  const came = cameSince(
+    store,
+    runs.map((r) => r.node),
+  )
   const cancel = (state: (s: RunState['state']) => boolean) =>
     Promise.all(runs.filter((r) => state(r.state)).map((r) => api.cancel(r.node)))
   await cancel((s) => s === 'queued')
     .then(() => cancel((s) => s !== 'queued'))
-    .catch(failed)
+    .then(() => came.tell(() => undefined), failed)
 }
 
 /** Lets the runs of pictures `ids`, held since a restart, go on, at what the button pressed `said` that each costs. */
@@ -729,13 +793,53 @@ const STOPPED_MS = 1600
 const STOP_ENDS_MS = 30_000
 
 /**
+ * Watches what the runs of pictures `ids` still make once the person stops them, as some of it may come only after that
+ * and is paid for too: `tell` says it with its cost in a toast as the last of them ends, whenever that
+ * is, and has `over` hear whether they did in time.
+ */
+function cameSince(store: Store, ids: readonly string[]) {
+  const results = (id: string) => readImage(store.state.doc.nodes[id])?.results ?? []
+  const before = new Set(ids.flatMap(results).map((r) => r.asset))
+  /** What each had once its run ended: run again while another still stops, what it makes then is none of the stopped. */
+  const ended = new Map<string, Result[]>()
+  const say = () => {
+    const came = [...ended.values()].flat().filter((r) => !before.has(r.asset))
+    if (!came.length) return
+    const videos = came.filter((r) => r.kind === 'video').length
+    const unit = !videos ? '张' : videos === came.length ? '段' : '项'
+    const cost = amounts(sumCosts(came.flatMap((r) => r.made?.cost ?? [])), false)
+    const isOpen = store.state.openRequests.some(
+      ({ node, status }) => node !== undefined && ids.includes(node) && (status === 'cancelling' || status === 'stopped'),
+    )
+    toast(`已停止，完成 ${came.length} ${unit}${cost && `，花费 ${cost}`}${isOpen ? '，另有任务可能仍会计费' : ''}`)
+  }
+  return {
+    tell(over: (inTime: boolean) => void): void {
+      const look = () => {
+        for (const id of ids)
+          if (!ended.has(id) && !['running', 'queued'].includes(store.state.runs.get(id)?.state ?? '')) ended.set(id, results(id))
+        if (ended.size < new Set(ids).size) return
+        off()
+        clearTimeout(deadline)
+        say()
+        over(true)
+      }
+      const off = store.subscribe(look)
+      const deadline = setTimeout(() => over(false), STOP_ENDS_MS)
+      look()
+    },
+  }
+}
+
+/**
  * Stops picture `id`'s run, or takes it out of the queue, from its stop button: its run buttons then say so in their
  * place for a moment (`stopped`), from when the run has ended, which takes a moment after the kernel is told; each
- * picture's for itself, as the person may stop several in a row.
+ * picture's for itself, as the person may stop several in a row. What came all the same, a toast says with its cost.
  */
 export function stopRun(store: Store, id: string): void {
   const run = store.state.runs.get(id)
   const stop = { said: run?.state === 'queued' ? '已取消' : '已停止' }
+  const came = cameSince(store, [id])
   store.set({ stopped: new Map(store.state.stopped).set(id, stop) })
   const clear = () => {
     if (store.state.stopped.get(id) !== stop) return
@@ -744,21 +848,7 @@ export function stopRun(store: Store, id: string): void {
     store.set({ stopped })
   }
   api.cancel(id).then(
-    () => {
-      const ended = () => store.state.runs.get(id)?.state !== 'running' && store.state.runs.get(id)?.state !== 'queued'
-      const look = () => {
-        if (!ended()) return
-        off()
-        clearTimeout(deadline)
-        setTimeout(clear, STOPPED_MS)
-      }
-      const off = store.subscribe(look)
-      const deadline = setTimeout(() => {
-        off()
-        clear()
-      }, STOP_ENDS_MS)
-      look()
-    },
+    () => came.tell((inTime) => (inTime ? void setTimeout(clear, STOPPED_MS) : clear())),
     (error: unknown) => {
       clear()
       failed(error)
