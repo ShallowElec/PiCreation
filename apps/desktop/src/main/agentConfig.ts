@@ -4,6 +4,7 @@
  * stays as it was, and an edit that would say anything else than it should is never handed out.
  */
 import { isDeepStrictEqual } from 'node:util'
+import { parse, stringify } from 'smol-toml'
 import { LOOPBACK_HOSTS } from '../shared/external'
 import type { AgentConflict } from '../shared/shell'
 
@@ -16,9 +17,13 @@ export interface Connection {
   token: string
 }
 
-/** A configuration's text with a connection in it, and `replaced`, the token of the one it held before, if it did. */
+/**
+ * A configuration's text with a connection in it, whether that was `added` rather than renewed, and `replaced`, the token
+ * of the one it held before, if it did.
+ */
 export interface Edited {
   text: string
+  added: boolean
   replaced?: string
 }
 
@@ -40,39 +45,130 @@ type Fields = Record<string, unknown>
 const fields = (value: unknown): Fields | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : undefined
 
+/** What `root` holds at `path`. */
+const get = (root: unknown, path: readonly string[]) => path.reduce((at, key) => fields(at)?.[key], root)
+
 /** `object` with `value` at `path`. */
 const set = (object: Fields, [key = '', ...rest]: readonly string[], value: unknown): Fields => ({
   ...object,
   [key]: rest.length > 0 ? set(fields(object[key]) ?? {}, rest, value) : value,
 })
 
+/** What has an agent take a server's token or headers from the environment or a program. */
+const ELSEWHERE = ['bearer_token_env_var', 'env_http_headers', 'headersHelper']
+
 /**
- * Whether MCP server `entry` is PiCreation on this computer, at whatever port it had. Not one with a program that gives its
- * headers: whatever token the entry holds, Claude Code sends the program's.
+ * Whether MCP server `entry` is PiCreation on this computer, at whatever port it had. Not one whose token or headers come
+ * from elsewhere: the agent would send those, whatever token the entry holds.
  */
 function isOurs(entry: unknown): boolean {
   const server = fields(entry)
   const url = server?.['url']
   const at = typeof url === 'string' ? URL.parse(url) : null
   const here = at?.protocol === 'http:' && LOOPBACK_HOSTS.includes(at.hostname) && at.pathname === '/mcp'
-  return here && server?.['headersHelper'] === undefined
+  return here && !ELSEWHERE.some((key) => server?.[key] !== undefined)
 }
 
-/** JSON string escaping is valid for TOML basic strings too, and keeps a token out of command arguments. */
-const tomlEntry = (url: string, token: string) =>
-  `[mcp_servers.${NAME}]\nurl = ${JSON.stringify(url)}\nhttp_headers = { "Authorization" = ${JSON.stringify(`Bearer ${token}`)} }`
+/** How an agent writes its configuration. */
+interface Format {
+  /** What `text` says; undefined when the agent could not read it. */
+  read(text: string): Fields | undefined
+  /** Its names for its MCP servers, and for the headers one is sent. */
+  servers: string
+  headers: string
+  /** What else a server reached over HTTP has to say for the agent to use it, `entry` being what it says already. */
+  also(entry: Fields | undefined): Fields
+}
+
+const readBy = (parsed: (text: string) => unknown) => (text: string) => {
+  try {
+    return fields(parsed(text))
+  } catch {
+    return undefined
+  }
+}
+
+const CLAUDE: Format = {
+  // Trimmed, as a byte order mark is no JSON.
+  read: readBy((text) => JSON.parse(text.trim() || '{}')),
+  servers: 'mcpServers',
+  headers: 'headers',
+  // Claude Code skips a server with an address and no type, which is how the configs of other agents have it.
+  also: () => ({ type: 'http' }),
+}
+
+const CODEX: Format = {
+  // Cloned into the plain objects `set` makes too; an integer too large for a number is refused unless asked for whole.
+  read: readBy((text) => structuredClone(parse(text, { integersAsBigInt: true }))),
+  servers: 'mcp_servers',
+  headers: 'http_headers',
+  // Whoever installs wants it to work, so a connection that was switched off is switched on.
+  also: (entry) => (entry?.['enabled'] === false ? { enabled: true } : {}),
+}
+
+/** A change to a configuration: what it holds at `path` from then on. */
+type Change = readonly [path: readonly string[], value: unknown]
 
 /**
- * Codex's `config.toml`, `current`, with the connection in a table after all it holds. The file is not parsed, so one with
- * a server of PiCreation's name, however that is written, or servers where a table more would break it, is refused.
+ * What configuration `file`, `current`, says, its `entry` of PiCreation's name, and what is to change: that entry whole
+ * where there is none, or in one of ours only what it takes to work, the token it held being `replaced`.
  */
-export function codexConfig(file: string, current: string, { url, token }: Connection): Edited {
-  // Not one that only begins so, as the names of a server's projects do (`projectServer`).
-  if (/^\s*\[\[?\s*["']?mcp_servers["']?\s*\.\s*["']?picreation["']?\s*[\].]/m.test(current)) throw new Conflict('taken', file)
-  // Servers in one inline table or by dotted keys, or this one by a key in the table of them all.
-  if (/^\s*["']?(mcp_servers|picreation)["']?\s*[=.]/m.test(current)) throw new Conflict('manual', file)
-  const entry = tomlEntry(url, token)
-  return { text: current.trimEnd() ? `${current.trimEnd()}\n\n${entry}\n` : `${entry}\n` }
+function planFor({ read, servers, headers, also }: Format, file: string, current: string, { url, token }: Connection) {
+  const root = read(current)
+  const all = fields(root?.[servers] ?? {})
+  if (!root || !all) throw new Conflict('unreadable', file)
+  const entry = all[NAME]
+  if (entry !== undefined && !isOurs(entry)) throw new Conflict('taken', file)
+
+  const at = [servers, NAME]
+  const more = also(fields(entry))
+  const bearer = `Bearer ${token}`
+  const sent = fields(fields(entry)?.[headers]) ?? {}
+  // A header's name is the same in any case, and two of one name would send two tokens.
+  const header = Object.keys(sent).find((name) => name.toLowerCase() === 'authorization') ?? 'Authorization'
+  const changes: Change[] =
+    entry === undefined
+      ? [[at, { ...more, url, [headers]: { Authorization: bearer } }]]
+      : [
+          ...Object.entries(more).map(([key, value]): Change => [[...at, key], value]),
+          [[...at, 'url'], url],
+          [[...at, headers, header], bearer],
+        ]
+  const held = sent[header]
+  return { root, entry, changes, replaced: typeof held === 'string' ? /^Bearer (\S+)$/i.exec(held)?.[1] : undefined }
+}
+
+/**
+ * TOML `text` with the string or boolean at `path`, `before`, turned into `after`. Other places may hold the same, a
+ * comment for instance: with a number in each instead, the parser tells which is at `path`.
+ */
+function withValue(text: string, path: readonly string[], before: string, after: string): string {
+  const parts = text.split(before)
+  const numbered = parts.reduce((all, part, i) => `${all}${i}${part}`)
+  const at = Number(get(CODEX.read(numbered), path))
+  return parts.slice(0, at).join(before) + after + parts.slice(at).join(before)
+}
+
+/** TOML `text` with a table after all it holds that puts `value` at `path`, its lines ending as the others do. */
+function withTable(text: string, path: readonly string[], value: unknown): string {
+  const end = /\r?\n/.exec(text)?.[0] ?? '\n'
+  const gap = text.trim() === '' ? '' : text.endsWith('\n') ? end : end + end
+  return text + gap + stringify(set({}, path, value)).replaceAll('\n', end)
+}
+
+/** Codex's `config.toml`, `current`, blank when there is none yet. */
+export function codexConfig(file: string, current: string, connection: Connection): Edited {
+  const { root, entry, changes, replaced } = planFor(CODEX, file, current, connection)
+  let text = current
+  let wanted = root
+  for (const [path, value] of changes) {
+    const before = get(wanted, path)
+    wanted = set(wanted, path, value)
+    text = before === undefined ? withTable(text, path, value) : withValue(text, path, String(before), String(value))
+    // An inline table takes nothing from outside it: the one of all servers, or an entry of ours that has no token.
+    if (!isDeepStrictEqual(CODEX.read(text), wanted)) throw new Conflict(entry === undefined ? 'manual' : 'taken', file)
+  }
+  return { text, added: entry === undefined, replaced }
 }
 
 /** A member of an object in JSON source: the white space before it, its key, and where its value starts and ends. */
@@ -125,43 +221,14 @@ function put(source: string, [key = '', ...rest]: readonly string[], value: unkn
     : `${source.slice(0, beside.end)},${line ?? beside.lead}${JSON.stringify(key)}: ${text}${source.slice(beside.end)}`
 }
 
-/** The object JSON `text` holds, an empty one when it is blank. Trimmed, as a byte order mark is no JSON. */
-const objectOf = (text: string) => fields(JSON.parse(text.trim() || '{}'))
-
 /** Claude Code's `.claude.json`, `current`, blank when there is none yet. */
-export function claudeConfig(file: string, current: string, { url, token }: Connection): Edited {
-  let root: Fields | undefined
-  try {
-    root = objectOf(current)
-  } catch {
-    throw new Conflict('unreadable', file)
-  }
-  const servers = fields(root?.['mcpServers'] ?? {})
-  if (!root || !servers) throw new Conflict('unreadable', file)
-  const entry = servers[NAME]
-  if (entry !== undefined && !isOurs(entry)) throw new Conflict('taken', file)
-
-  const at = ['mcpServers', NAME]
-  const bearer = `Bearer ${token}`
-  const headers = fields(fields(entry)?.['headers']) ?? {}
-  // A header's name is the same in any case, and two of one name would send two tokens.
-  const header = Object.keys(headers).find((name) => name.toLowerCase() === 'authorization') ?? 'Authorization'
-  const changes: [path: string[], value: unknown][] =
-    entry === undefined
-      ? [[at, { type: 'http', url, headers: { Authorization: bearer } }]]
-      : [
-          // Claude Code skips a server with an address and no type, which is how the configs of other agents have it.
-          [[...at, 'type'], 'http'],
-          [[...at, 'url'], url],
-          [[...at, 'headers', header], bearer],
-        ]
-
+export function claudeConfig(file: string, current: string, connection: Connection): Edited {
+  const { root, entry, changes, replaced } = planFor(CLAUDE, file, current, connection)
   const wanted = changes.reduce((all, [path, value]) => set(all, path, value), root)
   const text =
     Object.keys(root).length === 0
       ? `${JSON.stringify(wanted, null, 2)}\n`
       : changes.reduce((edited, [path, value]) => put(edited, path, value), current)
-  if (!isDeepStrictEqual(objectOf(text), wanted)) throw new Error('Claude Code 的配置编辑后与预期不符，未写入')
-  const held = headers[header]
-  return { text, replaced: typeof held === 'string' ? /^Bearer (\S+)$/i.exec(held)?.[1] : undefined }
+  if (!isDeepStrictEqual(CLAUDE.read(text), wanted)) throw new Error('Claude Code 的配置编辑后与预期不符，未写入')
+  return { text, added: entry === undefined, replaced }
 }
