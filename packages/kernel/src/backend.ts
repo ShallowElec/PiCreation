@@ -610,10 +610,13 @@ async function withPlainInputs(request: GenerateRequest): Promise<GenerateReques
   return { ...mapInputs(pictures, (file) => written.get(file) ?? file), ...(mask === undefined ? {} : { mask }) }
 }
 
-/** Why `model` cannot redraw a picture, all of it or only where a mask lets through, or null when it can. */
-function redrawBlocker(catalog: BackendCatalog, model: string, masked: boolean): string | null {
-  const capability = masked ? 'inpaint' : 'image-to-image'
-  return capabilitiesOf(catalog, model).includes(capability) ? null : `当前模型不能${capabilityVerb(capability)}`
+/** What `call` does, in words for the user: filling new margins is a redraw to a model, but 扩图 to the person. */
+const verbOf = ({ task, extend }: Pick<TaskCall, 'task' | 'extend'>): string => capabilityVerb(extend ? 'outpaint' : task)
+
+/** Why `model` cannot redraw a picture, all of it, only where a mask lets through or its new margins, or null when it can. */
+function redrawBlocker(catalog: BackendCatalog, model: string, masked: boolean, extend?: boolean): string | null {
+  const task = masked ? 'inpaint' : 'image-to-image'
+  return capabilitiesOf(catalog, model).includes(task) ? null : `当前模型不能${verbOf({ task, extend })}`
 }
 
 /** `wanted` when the backend lists it or lists none, else the first it lists. */
@@ -1820,7 +1823,7 @@ export class Backends {
     const ready = this.#ready(recipe, account)
     const { backend, catalog } = ready
     const model = this.#now('model', recipe.model)
-    const blocker = redrawBlocker(catalog, model, masked)
+    const blocker = redrawBlocker(catalog, model, masked, going.extend)
     if (blocker) return { ok: false, reason: blocker }
     const bitmap = mask && 'data' in mask ? mask : null
     if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
@@ -2667,7 +2670,7 @@ export class Backends {
   #sinceShown(call: TaskCall, chosen: Chosen, cost: Cost | undefined): { why: string; to?: string } {
     const { ready, model, blocked } = chosen
     const place = this.#nameAt(chosen)
-    const verb = capabilityVerb(call.task)
+    const verb = verbOf(call)
     const recipe = this.currentRecipe(call.recipe)
     const was = this.#was(call)
     const [same, moved] = [this.#sameAsShown(call, chosen), this.#moved(call)]

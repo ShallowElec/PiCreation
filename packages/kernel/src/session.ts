@@ -1982,7 +1982,7 @@ export class Session {
    * Puts beside held `run` of `node` about what is left of it costs, as its 继续 says, and what of that the press carries
    * (`RunState.asks`): not what the run is held to already, nor what that one price leaves out, as it is money of another
    * currency. While a check cannot be made it asks again after `wait`, until the person lets the run go; with none, as
-   * while the backends start, each that has asks again (`#priceHeld`). Meanwhile a run held to what it was started at,
+   * while the backends start, one that has started asks again (`#priceHeld`). Meanwhile a run held to what it was started at,
    * which its 继续 lets spend that, says what is known and that the rest is not; any other says no price, as its press
    * would be a yes to that one.
    */
@@ -2000,7 +2000,7 @@ export class Session {
     }
     const places = Object.values(kept.named?.shown ?? {})
     const pays = !!kept.told || places.some((s) => s.cost.length || Object.values(s.places).some((place) => place?.paid))
-    if (!told || (missed && !pays)) return
+    if (!told || (!pays && (missed || wait === undefined))) return
     const { untold: _untold, missed: _missed, asks, ...costs } = told
     held.said = costs
     const [cost] = costs.cost

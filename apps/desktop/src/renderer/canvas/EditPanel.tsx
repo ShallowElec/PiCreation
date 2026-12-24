@@ -110,8 +110,10 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const instant = mayRun && hand !== null && (isBusy(run) ? page.instant && ofStep(page, step) : page.instant || page.once)
   const noMask = !!c && unmasked(c.data, settings, act.ownModel(store, page.p.recipe), backend)
   const required = c && fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings, noMask)
-  const same = c && link.fresh ? sameResult(c, settings) : undefined
+  const same = c && link.fresh ? sameResult(c, settings, link.used) : undefined
   const why = c?.enabled && mayRun && !instant && !lost ? offWhy(c) : undefined
+  // A tool in hand that has yet to make anything stands on the state looked at, whose result is the one in view.
+  const { note } = (link.used ?? links.find((l) => l.step.id === page.step)?.used)?.made ?? {}
   const { tasks, need, both } = useToolNeeds(store, page, settings)
   const lacking = useFirstUse(store, tasks)
   const told = c?.enabled && mayEdit && !undone ? lacking : undefined
@@ -277,7 +279,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
         </LackingLine>
       )}
       <PictureResults page={page} mayEdit={mayEdit} />
-      {link.used?.made.note && <p className="quiet">{link.used.made.note}</p>}
+      {note && <p className="quiet">{note}</p>}
       {c?.enabled ? (
         <fieldset className="edit-fields" disabled={!mayEdit}>
           <StepBody

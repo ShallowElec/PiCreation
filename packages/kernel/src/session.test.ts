@@ -2945,6 +2945,19 @@ describe('Session', () => {
     expect({ before, after: says() }).toEqual({ before: [first], after: [then] })
   })
 
+  it('names no price on a held run an agent started while a platform still starts, which could change it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let starts = true
+    const { session, runs } = await heldAfterRestart(false, undefined, { ...backends, starting: () => starts })
+    const costs = () => runs().map((r) => (r.state === 'queued' ? r.cost?.amount : undefined))
+    await vi.advanceTimersByTimeAsync(0)
+    const before = costs()
+    starts = false
+    session.pluginsChanged()
+    await vi.advanceTimersByTimeAsync(0)
+    expect({ before, after: costs() }).toEqual({ before: [undefined], after: [0.25] })
+  })
+
   it('asks what a held run costs at once when the plugin of its edit step comes later than the platform', async () => {
     const { session, says } = await heldWithStep('starting', {})
     const before = says()
