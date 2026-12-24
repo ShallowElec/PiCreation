@@ -124,6 +124,9 @@ export function tiersFor(tiers: string[], dit: string | null | undefined, encode
   return tiers.filter((tier) => (tier === 'reference' ? !quantized : tier === 'high' ? quantized || !exact : true))
 }
 
+/** The engine takes four reference pictures at most, and says how far a picture it starts from may change. */
+const TAKES = { maxImages: 4, strength: true }
+
 /**
  * The choices the found files make on a card of compute capability `card`. Complete bundles hold bf16 weights, which run
  * at reference or high; a file runs at the tiers the engine allows it. A DiT that borrows a bundle without weights also
@@ -139,6 +142,7 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
       note: '模型包',
       file: path,
       family: 'moss-image',
+      imageInputs: TAKES,
     })
     found.sources.set(path, { bundle: path })
   }
@@ -196,11 +200,12 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
         note: `${lacks}，请在「模型库」中下载或导入`,
         file: file.path,
         family: 'moss-image',
+        imageInputs: TAKES,
       })
       continue
     }
     const note = [file.precision, gib(file.size)].filter(Boolean).join(' · ')
-    found.models.push({ id: file.path, name: nameOf(file.path), tiers, note, file: file.path, family: 'moss-image' })
+    found.models.push({ id: file.path, name: nameOf(file.path), tiers, note, file: file.path, family: 'moss-image', imageInputs: TAKES })
     found.sources.set(file.path, {
       bundle: bundle!.path,
       dit: file.path,

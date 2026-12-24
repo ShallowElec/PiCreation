@@ -109,6 +109,11 @@ describe('choicesFrom', () => {
     expect(found.loras.map((l) => l.file)).toEqual(['/m/detail.safetensors'])
   })
 
+  it('says of each model that it takes four pictures at most, as the engine drops the rest', () => {
+    const found = choicesFrom(bundles, [file('/m/moss_image_sft_int8.safetensors', { kind: 'dit', tiers: ['high'] })])
+    expect(found.models.map((m) => m.imageInputs)).toEqual(Array(3).fill({ maxImages: 4, strength: true }))
+  })
+
   it('names a LoRA with a generic file name after its folder, and keeps edit adapters for references', () => {
     const found = choicesFrom(bundles, [
       file('/m/beauty-lora/pytorch_lora_weights.safetensors', { kind: 'lora' }),
