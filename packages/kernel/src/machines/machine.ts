@@ -166,6 +166,8 @@ const SWITCH = new Unreachable('正在更新远程机器')
 const UPDATING = '正在更新远程机器'
 /** What a run says while the job ahead of it on the worker was cancelled and its engine has not stopped. */
 const BEHIND = '前一个任务还没有停止'
+/** What a run says while its own job was cancelled there, as by the server's owner, and its engine has not stopped. */
+const STUCK = '引擎还没有停止'
 /**
  * How often an update waiting on jobs no run here follows, such as another client's, looks again whether they ended;
  * the runs here say when theirs end.
@@ -2070,12 +2072,23 @@ export class Machine {
     let last: Progress = { fraction: 0 }
     let away = false
     let started = false
+    let stuck = false
     const behind = () => !started && this.#unanswered === this.#lineOf(remote, request.model)
     // While the connection is gone, the run says that instead.
-    const tell = () => {
-      if (!away) call.progress(behind() ? { ...last, phase: BEHIND } : last)
+    const shown = (): Progress => {
+      const phase = behind() ? BEHIND : stuck ? STUCK : undefined
+      return phase === undefined ? last : { ...last, phase }
     }
-    this.#lineHeard.add(tell)
+    const tell = () => {
+      if (!away) call.progress(shown())
+    }
+    const marked = () => {
+      // A line has one job at a time, so a mark that comes once this one has started is its own; one from before may be
+      // that of the job it waited for, whose end is told a moment later.
+      stuck = started && this.#unanswered === this.#lineOf(remote, request.model)
+      tell()
+    }
+    this.#lineHeard.add(marked)
     try {
       if (behind()) tell()
       for (;;) {
@@ -2102,8 +2115,8 @@ export class Machine {
             } else if (event.type === 'progress') {
               const { type: _type, seq: _seq, ...progress } = event
               last = progress
-              call.progress(progress)
-            } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
+              tell()
+            } else if (event.type === 'preview') await this.#preview(client, job, request, shown(), call)
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
             else if (event.type === 'failed' || event.type === 'interrupted') {
               const reason = event.reason === NO_ROOM ? this.#diskFull() : event.reason
@@ -2127,7 +2140,7 @@ export class Machine {
       }
     } finally {
       signal.removeEventListener('abort', cancel)
-      this.#lineHeard.delete(tell)
+      this.#lineHeard.delete(marked)
     }
   }
 

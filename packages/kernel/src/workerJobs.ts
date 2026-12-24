@@ -584,7 +584,7 @@ export class WorkerJobs {
    */
   gpuChanged(): void {
     const { running } = this.#gpu
-    if (!running) return
+    if (!running || running.unanswered) return
     const plugin = this.#deps.pluginOf(running.job.backend)
     const held = plugin !== undefined && this.#deps.turn() === plugin
     if (held && running.since === undefined) running.since = this.#deps.now()
@@ -645,10 +645,16 @@ export class WorkerJobs {
     for (const listener of job.listeners) listener(event)
   }
 
-  /** The engine of what was called off for `reason` has not answered that in time (`HostEvents.silent`). */
+  /**
+   * The engine of what was called off for `reason` has not answered that in time (`HostEvents.silent`). From here on the GPU's
+   * time is not that of whoever cancelled, though the engine works on: they cannot end it.
+   */
   unanswered(reason: unknown): void {
     const silent = this.#running().filter((r) => r.stop.signal.aborted && r.stop.signal.reason === reason)
-    for (const running of silent) running.unanswered = true
+    for (const running of silent) {
+      running.unanswered = true
+      this.#endTurn(running)
+    }
     if (silent.length) this.#deps.activity?.()
   }
 
