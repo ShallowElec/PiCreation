@@ -8,11 +8,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { readFile, truncate } from 'node:fs/promises'
 import { z } from 'zod'
-import { joined } from './activityChanges'
 import { Lines } from './append'
 import { originSchema } from './runs'
 import type { AskAnswer } from './shared/ask'
-import { activityKinds, activityOutcomes, type ActivityChange, type ActivityEntry, type ActivityView } from './shared/activity'
+import { activityKinds, activityOutcomes, joined, type ActivityChange, type ActivityEntry, type ActivityView } from './shared/activity'
 import { ASSET_ID } from './shared/image'
 
 /** Where in a project its activity is, and in a person's folder that of their settings. */

@@ -51,7 +51,9 @@ function differs(node: string, field: string, before: unknown, after: unknown, c
 
 function nodeChanges(id: string, before: NodeRecord | undefined, after: NodeRecord | undefined, cut: Cut): ActivityChange[] {
   const [was, is] = [pictureOf(before), pictureOf(after)]
-  if (!before || !after) return [{ node: id, field: 'card', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
+  // With no picture there is still a side the card was on, which says whether it came or went.
+  if (!before || !after)
+    return [{ node: id, field: 'card', ...(before && { before: was ?? { value: true } }), ...(after && { after: is ?? { value: true } }) }]
   const [old, now] = [readImage(before), readImage(after)]
   const picture = equal(was, is) ? [] : [{ node: id, field: 'picture', ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
   const recipe = Object.keys(old && now ? RECIPE_TITLES : {}).flatMap((key) =>
@@ -82,20 +84,6 @@ export function changesOf(changes: readonly Change[], document: ProjectDocument,
     ]
   })
   return { targets: [...names].map(([id, name]) => ({ id, name })), changes: found }
-}
-
-/** `changes` with `later` ones of the same entry: a field keeps the value it had first and gets the one it has now. */
-export function joined(changes: readonly ActivityChange[], later: readonly ActivityChange[]): ActivityChange[] {
-  const all = [...changes]
-  for (const change of later) {
-    const at = all.findIndex((c) => c.node === change.node && c.field === change.field)
-    if (at < 0) all.push(change)
-    else {
-      const { after: _was, ...first } = all[at]!
-      all[at] = { ...first, ...(change.after === undefined ? {} : { after: change.after }) }
-    }
-  }
-  return all
 }
 
 /** `changes` as an entry holds them, which says how many it leaves out. */

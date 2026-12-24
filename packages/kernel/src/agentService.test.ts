@@ -433,17 +433,6 @@ describe('AgentService', () => {
     expect(await refused()).toEqual([undefined])
   })
 
-  it.each<[string, FauxResponseStep[], boolean]>([
-    ['one that only deleted a node, which it counts nowhere, wrote', [calls(['remove', { id: 'node-1' }])], true],
-    ['one that only looked wrote nothing', [calls(['canvas_view', {}])], false],
-  ])('says on the receipt whether the turn has anything to undo: %s', async (_, steps, wrote) => {
-    const models = fauxAgentModels([...steps, fauxAssistantMessage('好')])
-    const { agent, session, receipt } = await setup({ models, reply: () => ({ action: 'accept', values: {} }) })
-    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
-    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
-    expect(await receipt(turn)).toMatchObject({ counts: { created: 0, changed: 0 }, wrote })
-  })
-
   it("acts on a server as the asking person's own agent, putting what it spends down to their account", async () => {
     const models = fauxAgentModels([calls(['add_note', { name: '灯塔' }]), fauxAssistantMessage('好')], { cost: 0.01 })
     const { agent, session, receipt } = await setup({ models })

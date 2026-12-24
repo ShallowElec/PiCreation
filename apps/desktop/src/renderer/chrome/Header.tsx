@@ -32,6 +32,7 @@ import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from 
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
 import { AtWork } from '../agent/AtWork'
+import { Receipts } from '../agent/Receipt'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -470,6 +471,7 @@ function PeopleSide({
   tight: boolean
 }) {
   const project = useStore(store, (s) => s.project)
+  const documentId = useStore(store, (s) => s.documentId)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const working = useStore(store, (s) => s.agents.length > 0)
   const library = usePanel(store, 'left')
@@ -501,6 +503,7 @@ function PeopleSide({
       </PanelButton>
       {/* Its list leads to all the button does, which so gives it its room. */}
       {!working && <AgentsButton store={store} tight={tight} />}
+      <Receipts key={documentId} store={store} />
       <AtWork store={store} />
     </div>
   )

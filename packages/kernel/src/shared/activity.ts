@@ -22,7 +22,7 @@ export interface ActivityChange {
   /** The card, line's card or film record it is of; none for a setting. */
   node?: string
   /**
-   * What changed: `card` for one that came or went, `picture` for what it shows, `recipe.<field>`, `input.<role>`, a param
+   * What changed: `card` for one that came (with only an `after`) or went (with only a `before`), `picture` for what it shows, `recipe.<field>`, `input.<role>`, a param
    * of its own; for a setting, its path, as `agent.effort`, `new.width` or `plugin.<plugin>.<key>`.
    */
   field: string
@@ -32,6 +32,20 @@ export interface ActivityChange {
   after?: ActivityValue
   /** For a key or a token, of which nothing else is kept. */
   secret?: 'replaced' | 'removed'
+}
+
+/** `changes` with `later` ones of the same task or entry: a field keeps the value it had first and gets the one it has now. */
+export function joined(changes: readonly ActivityChange[], later: readonly ActivityChange[]): ActivityChange[] {
+  const all = [...changes]
+  for (const change of later) {
+    const at = all.findIndex((c) => c.node === change.node && c.field === change.field)
+    if (at < 0) all.push(change)
+    else {
+      const { after: _was, ...first } = all[at]!
+      all[at] = { ...first, ...(change.after === undefined ? {} : { after: change.after }) }
+    }
+  }
+  return all
 }
 
 export interface ActivityEntry {

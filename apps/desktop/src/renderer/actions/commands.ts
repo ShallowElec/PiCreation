@@ -20,6 +20,7 @@ import { withPreferences, type PreferencesPatch } from '@picreation/kernel/share
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import { messageOf, type Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
+import type { ActivityChange } from '@picreation/kernel/shared/activity'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
@@ -606,7 +607,11 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   if (!outcome) return false
   if (outcome.ok) {
     const result = outcome.result as Undone
-    if (result.kept > 0) toast(`已撤销「${result.label}」，之后改过的 ${result.kept} 处保留`)
+    const kept = [
+      ...(result.kept > 0 ? [`之后改过的 ${result.kept} 处保留`] : []),
+      ...(result.held?.length ? [`${result.held.length} 张卡片有生成的图片或正在生成，已保留`] : []),
+    ]
+    if (kept.length) toast([`已撤销「${result.label}」`, ...kept].join('，'))
     await showChanged(store, result, outcome.rev)
   } else if (outcome.code !== 'nothing_to_undo' && outcome.code !== 'declined') toast(explain(outcome))
   return outcome.ok
@@ -647,7 +652,7 @@ export async function written(store: Store, ids: readonly string[], then?: Then,
  * Sends `what` once everything typed is saved, where it is. It counts as on its way (`noteSending`) from now on: a run
  * waiting for the same is not to go by what this is about to take back.
  */
-const onceSaved = (then: Then, what: () => Promise<UndoOutcome | void>): Promise<UndoOutcome | void> =>
+const onceSaved = <T extends { rev: number }>(then: Then, what: () => Promise<T | void>): Promise<T | void> =>
   noteSending(allSaved(then).then((isSaved) => (isSaved ? what().catch(failed) : undefined)))
 
 /**
@@ -686,12 +691,23 @@ async function landed(store: Store): Promise<boolean> {
 
 /** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
-  await undone(store, await onceSaved('撤销', async () => ((await landed(store)) ? api.undo() : undefined)))
+  await undone(store, await onceSaved<UndoOutcome>('撤销', async () => ((await landed(store)) ? api.undo() : undefined)))
 }
 
-/** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
-export async function undoTurn(store: Store, turn: string): Promise<boolean> {
-  return undone(store, await onceSaved('撤销', () => api.undoTurn(turn)))
+/**
+ * Takes back what the entries of 活动 did, or what they did to `cards` of it, wherever it is in history. It answers with
+ * what someone has changed since in the same places, of which it then took back nothing, for the caller to ask about.
+ */
+export async function undoEntries(
+  store: Store,
+  what: { entries: string[]; cards?: string[]; edited?: 'keep' | 'replace' },
+): Promise<readonly ActivityChange[] | undefined> {
+  const outcome = await onceSaved('撤销', () => api.undoEntries(what))
+  if (outcome && !outcome.ok && outcome.code === 'edited') return outcome.edits
+  // All there was to take back is what they chose to keep.
+  const keptAll = what.edited === 'keep' && outcome && !outcome.ok && outcome.code === 'conflict' && !outcome.held
+  if (!keptAll) await undone(store, outcome)
+  return undefined
 }
 
 export async function redo(store: Store): Promise<void> {

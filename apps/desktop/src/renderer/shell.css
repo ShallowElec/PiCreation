@@ -1609,7 +1609,7 @@ input.number {
   display: flex;
   align-items: center;
   gap: 6px;
-  /* The agent's line and its receipt: as wide as reads well, clear of the minimap at the other end. */
+  /* The agent's line: as wide as reads well, clear of the minimap at the other end. */
   --agent-width: max(16em, min(36em, calc(100vw - 400px)));
   /* The corner's box spans the folded row too, an empty strip beside the star that grows with every icon; only what
      the corner shows takes the pointer, so a press there reaches the canvas. The row takes it while unfolded. */
@@ -1843,109 +1843,6 @@ input.number {
 
 .agent-line .icon-button {
   flex: none;
-}
-
-/* A turn's receipt rises out of the line, as wide and in line with it, and its actions unfold upward above it
-   (agent/Receipt.tsx). */
-.corner .flyout.receipt {
-  left: 50px;
-  box-sizing: border-box;
-  width: var(--agent-width);
-  padding: 12px 16px;
-  gap: 6px;
-  user-select: text;
-  animation: receipt-rise var(--sr-slow) var(--sr-drift) both;
-}
-
-.flyout .receipt-line {
-  margin: 0;
-  color: var(--sr-t1);
-  font-variant-numeric: tabular-nums;
-}
-
-/* The turn's own line: how it ended and what it spent, then its count chips. */
-.flyout .receipt-summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-
-.flyout .receipt-line.bad {
-  color: var(--sr-err);
-}
-
-.flyout .receipt-reply {
-  max-height: 7.5em;
-  overflow: auto;
-  color: var(--sr-t2);
-  white-space: pre-wrap;
-}
-
-.receipt-foot {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.receipt-foot .icon-button {
-  margin-left: auto;
-}
-
-.receipt-entries {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 40vh;
-  margin: 0 0 8px;
-  padding: 0;
-  overflow: auto;
-  list-style: none;
-  font-size: 12.5px;
-  animation: receipt-rise var(--sr-medium) var(--sr-drift) both;
-}
-
-/* What a provider answered a failed request, often a line of JSON: kept to a few lines, broken anywhere, readable. */
-.flyout .receipt-detail {
-  max-height: 7.5em;
-  margin: 0 0 8px;
-  overflow: auto;
-  color: var(--sr-t3);
-  font:
-    12px/1.5 ui-monospace,
-    'JetBrains Mono',
-    'Cascadia Mono',
-    Menlo,
-    Consolas,
-    monospace;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.receipt-entries li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-/* An action and a chip for each picture it was done to. */
-.receipt-entry {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-}
-
-@keyframes receipt-rise {
-  from {
-    transform: translateY(10px);
-    clip-path: inset(100% 0 0 0 round 14px);
-  }
-}
-
-:root[data-motion='off'] .flyout.receipt,
-:root[data-motion='off'] .receipt-entries {
-  animation: none;
 }
 
 /* A picture the agent's running turn has written to wears a faint contour of the agent's own hue, as thin at any zoom. */
@@ -2659,7 +2556,7 @@ input.number {
   z-index: 90;
 }
 
-/* Over a selected card, the Agent's receipt or a view's bar at the bottom, they show at the top instead (Corners.tsx). */
+/* Over a selected card or a view's bar at the bottom, they show at the top instead (Corners.tsx). */
 .toasts.top {
   top: 64px;
   bottom: auto;
@@ -7193,7 +7090,12 @@ p.offline button {
   font-size: 12px;
 }
 
-.btn:hover:not(:disabled),
+.btn[aria-disabled='true'] {
+  color: var(--sr-t4);
+  cursor: default;
+}
+
+.btn:hover:not(:disabled, [aria-disabled='true']),
 .btn[aria-expanded='true'] {
   background: var(--sr-s3);
 }
@@ -7867,7 +7769,6 @@ p.offline button {
   .corner .flyout,
   .corner .flyout.wide,
   .corner .flyout.log,
-  .corner .flyout.receipt,
   .flyout.ask {
     position: fixed;
     left: var(--dock-left);

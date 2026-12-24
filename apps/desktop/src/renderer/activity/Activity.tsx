@@ -2,23 +2,21 @@
  * 活动: what agents and people did in the open project and to the person's own settings, a list of tasks by day and,
  * beside it, the chosen one step by step. The kernel records it (its activity.ts); nothing here changes or deletes it.
  */
-import { filmPlace } from '@picreation/kernel/shared/film'
-import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
-import { thumbUrl } from '@picreation/kernel/shared/api'
+import type { ActivityChange, ActivityView } from '@picreation/kernel/shared/activity'
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import * as act from '../actions'
 import { costsText } from '../agent/receiptText'
 import { Choice } from '../canvas/controls'
 import { timeLeft } from '../chrome/settings/primitives'
 import * as icon from '../icons'
-import { goTo } from '../pages'
-import { CANVAS, jump, placeAt } from '../places/places'
-import { holds, useStore, type State, type Store } from '../store'
+import { jump, placeAt } from '../places/places'
+import { holds, useStore, type Store } from '../store'
 import { Chip, Empty, Stat, Status, StatusDot } from '../ui/labels'
+import { linesOf } from './outcome'
+import { Lines, Pictures, targetOf, UndoAll, UndoSetting, useNames } from './Lines'
 import { costOf, endOf, isAgent, startedRuns, stepOf, stepsOf, tasksOf, wasUndone, type Step, type Task } from './tasks'
-import { changedSince, settingNow, undoableSetting, undoSetting } from './undoSetting'
-import { useActivity } from './useActivity'
-import { changeText, clock, dayOf, entryTitle, OUTCOMES, settingPlace, valueText } from './words'
+import { useActivity, useWhole } from './useActivity'
+import { changeText, clock, dayOf, entryTitle, outcomeOf, saidText, titleOf, type Names } from './words'
 
 const FILTERS = [
   { value: 'all', label: '全部' },
@@ -34,22 +32,27 @@ const whoOf = (e: ActivityView, account: string | undefined): string =>
   isAgent(e) ? (e.name ?? 'Agent') : isMine(e, account) ? '你' : (e.name ?? (e.actor.startsWith('plugin') ? '插件' : '其他成员'))
 
 export function Activity({ store }: { store: Store }) {
-  const { entries, project, own, turns, unsaved, again, older } = useActivity(store)
+  const read = useActivity(store)
+  const { entries, project, own, turns, unsaved, again, older } = read
   const account = useStore(store, (s) => s.principal.account)
   const undoRev = useStore(store, (s) => (holds(s, 'edit') ? s.history.undoRev : undefined))
   const names = useNames(store)
   const [filter, setFilter] = useState('all')
-  const [chosen, setChosen] = useState<string>()
+  // The task a link led to, by one of its entries, until another is chosen.
+  const asked = useStore(store, (s) => s.place.entry)
+  const [chosen, setChosen] = useState(asked)
   const rows = useRef(new Map<string, HTMLButtonElement>())
   const tasks = useMemo(() => tasksOf(entries ?? []), [entries])
+  const isShown = ({ entries: [first] }: Task) =>
+    !!first && (filter === 'all' || (filter === 'agent' ? isAgent(first) : isMine(first, account)))
+  const shown = tasks.filter(isShown)
+  const task = shown.find((t) => t.entries.some(({ id }) => id === chosen)) ?? shown[0]
+  // What an agent's task came to is worked out from all of it.
+  useWhole(read, task?.entries[0] && isAgent(task.entries[0]) ? task : undefined)
 
   if (!entries) return null
   if (!entries.length && !older && !again) return <NothingYet store={store} />
 
-  const shown = tasks.filter(
-    ({ entries: [first] }) => first && (filter === 'all' || (filter === 'agent' ? isAgent(first) : isMine(first, account))),
-  )
-  const task = shown.find((t) => t.id === chosen) ?? shown[0]
   const step = task && stepOf(task, project)
   // The arrow keys go from task to task, and each shows as it is reached.
   const walk = (e: KeyboardEvent) => {
@@ -116,6 +119,7 @@ export function Activity({ store }: { store: Store }) {
           cost={costsText(costOf(task.entries, turns), false)}
           account={account}
           own={own}
+          project={project}
           undo={step !== undefined && step === undoRev ? () => void act.undoStep(store, step) : undefined}
         />
       )}
@@ -134,23 +138,6 @@ function NothingYet({ store }: { store: Store }) {
       )}
     </Empty>
   )
-}
-
-type Names = Pick<State, 'backend' | 'models' | 'contributions'>
-
-function useNames(store: Store): Names {
-  const backend = useStore(store, (s) => s.backend)
-  const models = useStore(store, (s) => s.models)
-  const contributions = useStore(store, (s) => s.contributions)
-  return { backend, models, contributions }
-}
-
-/** What a task is called: as its agent named it, else after the first thing it changed, else the first it did. */
-function titleOf({ entries }: Task, names: Names): string {
-  const named = entries.find((e) => e.task)?.task
-  if (named) return named
-  const first = entries.find((e) => e.changes?.length && e.outcome === 'done') ?? entries.find((e) => e.effect !== 'read')
-  return first ? entryTitle(first, names) : `看了 ${entries.length} 处`
 }
 
 /** Who did it as a mark of their own: agents in the accent, people in the page's light. */
@@ -173,7 +160,7 @@ function TaskRow(o: {
   const { entries } = o.task
   const last = entries.at(-1)!
   const running = entries.some((e) => e.outcome === 'running')
-  const bad = OUTCOMES[last.outcome]
+  const bad = outcomeOf(entries.findLast((e) => e.kind === 'end') ?? last)
   return (
     <button ref={o.ref} type="button" className="activity-task" aria-current={o.current} tabIndex={o.current ? 0 : -1} onClick={o.onClick}>
       <span className="activity-task-name">
@@ -203,6 +190,8 @@ function TaskPanel(o: {
   cost: string
   account: string | undefined
   own: ReadonlySet<ActivityView>
+  /** The project's entries, which say what was undone since. */
+  project: readonly ActivityView[]
   undo: (() => void) | undefined
 }) {
   const { entries } = o.task
@@ -212,12 +201,15 @@ function TaskPanel(o: {
   const waited = entries.reduce((sum, e) => sum + (e.waited ?? 0), 0)
   const took = Math.max(...entries.map(endOf)) - first.at - waited
   const agreed = entries.find((e) => e.agreed)
+  // A person's own step is as its row says it, and goes back whole.
+  const lines = agent ? linesOf(o.task, o.project) : []
   return (
     <section className="activity-panel" aria-label="任务详情">
       <header>
         <Who agent={agent} name={o.who} />
         <h2>{titleOf(o.task, o.names)}</h2>
-        {o.undo && (
+        {agent && <UndoAll store={o.store} lines={lines} own={o.own} />}
+        {!agent && o.undo && (
           <button type="button" className="btn small" onClick={o.undo}>
             <icon.Undo />
             撤销
@@ -233,6 +225,7 @@ function TaskPanel(o: {
           <Stat label="谁同意的">{agreed.account === undefined || agreed.account === o.account ? '你' : (agreed.name ?? '其他成员')}</Stat>
         )}
       </div>
+      <Lines store={o.store} lines={lines} names={o.names} own={o.own} />
       <ol className="activity-steps">
         {stepsOf(entries).map((step) => (
           <StepRow
@@ -249,26 +242,6 @@ function TaskPanel(o: {
   )
 }
 
-/** Where a click on `entry` goes, or that it is gone. */
-function targetOf(entry: ActivityView, nodes: State['doc']['nodes']): 'gone' | ((store: Store) => void) | undefined {
-  if (entry.kind === 'setting') {
-    const at = settingPlace(entry.changes?.[0]?.field ?? '')
-    return at && ((store) => jump(store, at))
-  }
-  const ids = (entry.targets ?? []).map(({ id }) => id)
-  if (!ids.length) return undefined
-  const card = ids.find((id) => nodes[id])
-  if (card === undefined) return 'gone'
-  const film = filmPlace(card)
-  const shot = film?.type === 'shot' && 'item' in film ? card.slice(card.lastIndexOf('/') + 1) : undefined
-  return (store) => {
-    store.set({ place: CANVAS })
-    if (shot !== undefined) goTo(store, { workspace: 'board', shot })
-    else if (film) goTo(store, { workspace: film.type === 'cut' || film.type === 'export' ? 'edit' : 'script' })
-    else goTo(store, { card, cards: [card] })
-  }
-}
-
 function StepRow(o: {
   store: Store
   step: Step
@@ -282,18 +255,21 @@ function StepRow(o: {
   const { entry, looks } = step
   const [open, setOpen] = useState(false)
   const nodes = useStore(store, (s) => s.doc.nodes)
-  const bad = OUTCOMES[entry.outcome]
+  const bad = outcomeOf(entry)
   const target = looks ? undefined : targetOf(entry, nodes)
   const pictures = (entry.changes ?? []).filter(({ before, after }) => [before, after].some((v) => v && 'asset' in v))
   const worded = (entry.changes ?? []).filter((c) => !pictures.includes(c))
   const title = looks ? `看了 ${looks} 处` : entryTitle(entry, names)
   // A failure's reason comes before what was changed all the same.
-  const line = entry.reason ?? (worded[0] && worded[0].field !== 'card' ? changeText(worded[0], names) : undefined)
+  // How a task was stopped is said beside it.
+  const reason = entry.kind === 'end' && entry.outcome === 'declined' ? undefined : entry.reason
+  const line = reason ?? (worded[0] && worded[0].field !== 'card' ? changeText(worded[0], names) : undefined)
   const more = !looks && (worded.length > 1 || entry.args !== undefined || entry.detail !== undefined || entry.more !== undefined)
   const what: ReactNode = (
     <>
       <strong>{title}</strong>
       {line && <span className="activity-line">{line}</span>}
+      {entry.said && <span className="activity-line">{saidText(entry)}</span>}
     </>
   )
   return (
@@ -339,55 +315,5 @@ function Details({ entry, changes, names }: { entry: ActivityView; changes: Acti
         </code>
       )}
     </div>
-  )
-}
-
-function Pictures({ change: { before, after }, more }: { change: ActivityChange; more: number }) {
-  return (
-    <span className="activity-pictures">
-      {before && <Picture value={before} label="之前" />}
-      {before && after && <span aria-hidden="true">→</span>}
-      {after && <Picture value={after} label="之后" />}
-      {more > 0 && <span className="activity-more">+{more}</span>}
-    </span>
-  )
-}
-
-/** A picture's thumbnail; an empty frame once its file is gone from the project. */
-function Picture({ value, label }: { value: ActivityValue; label: string }) {
-  const [gone, setGone] = useState(false)
-  if (!('asset' in value) || gone) return <span className="activity-picture" role="img" aria-label={`${label}（图片已删除）`} />
-  return <img className="activity-picture" src={thumbUrl(value.asset)} alt={label} loading="lazy" onError={() => setGone(true)} />
-}
-
-/** 撤销 of one setting: at once while it is as that change left it, else once the person has read what it is now. */
-function UndoSetting({ store, change, names }: { store: Store; change: ActivityChange; names: Names }) {
-  const can = useStore(store, (s) => undoableSetting(s, change))
-  const since = useStore(store, (s) => changedSince(s, change))
-  const now = useStore(store, (s) => settingNow(s, change.field))
-  const [asking, setAsking] = useState(false)
-  if (!can) return null
-  const undo = () => {
-    setAsking(false)
-    undoSetting(store, change)
-  }
-  if (!asking)
-    return (
-      <button type="button" className="btn small" onClick={() => (since ? setAsking(true) : undo())}>
-        <icon.Undo />
-        撤销
-      </button>
-    )
-  const is = valueText(change.field, now === undefined ? undefined : { value: now }, names)
-  return (
-    <span className="activity-ask" role="group" aria-label="之后又改过">
-      {is === undefined ? '之后又改过' : `之后又改过，现在是「${is}」`}
-      <button type="button" className="btn small" onClick={undo}>
-        仍然撤销
-      </button>
-      <button type="button" className="btn small" onClick={() => setAsking(false)}>
-        保留
-      </button>
-    </span>
   )
 }

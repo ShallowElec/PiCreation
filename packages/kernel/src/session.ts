@@ -22,8 +22,8 @@ import {
   type StepNews,
 } from '@picreation/core'
 import { callUnderWay, type Activity } from './activity'
-import { atMost, changesOf, joined, nameOf as nameIn } from './activityChanges'
-import type { ActivityChange, ActivityEntry, ActivityPage, ActivityView } from './shared/activity'
+import { atMost, changesOf, nameOf as nameIn } from './activityChanges'
+import { joined, type ActivityChange, type ActivityEntry, type ActivityPage, type ActivityView } from './shared/activity'
 import { aiLabel, APP } from './shared/aiLabel'
 import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'

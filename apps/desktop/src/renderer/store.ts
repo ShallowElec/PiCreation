@@ -256,7 +256,7 @@ export interface State {
   leavePicture: boolean
   /**
    * Nodes to bring into sight, as the agent's prompt line asks for what a turn made, clear of `clear`, a box on the page
-   * such as the receipt's; null once done.
+   * such as the agent's line; null once done.
    */
   bringIntoSight: { ids: readonly string[]; clear: { x: number; y: number; w: number; h: number } | null } | null
   /** The add panel to open in the middle of the window, as A and the tool rail's ＋ ask; false once open. */
@@ -382,6 +382,8 @@ export interface PictureAsked {
 export interface SentPrompt {
   turn: string
   text: string
+  /** The cards there were as it was sent, until those its turn made have been brought into sight. */
+  before?: ReadonlySet<string>
 }
 
 export interface Focus {

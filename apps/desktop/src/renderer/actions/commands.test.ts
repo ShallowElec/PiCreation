@@ -34,7 +34,7 @@ import {
   setSteps,
   tidy,
   undo,
-  undoTurn,
+  undoEntries,
 } from './commands'
 import type { Arriving } from './incoming'
 import { createText } from './text'
@@ -753,7 +753,7 @@ it.each<[string, State['workspace'], string[], Opened]>([
 
 it.each([
   ['撤销', 'undo', undo],
-  ['撤销', 'undoTurn', (store: Store) => undoTurn(store, 't1')],
+  ['撤销', 'undoEntries', (store: Store) => undoEntries(store, { entries: ['e1'] })],
   ['重做', 'redo', redo],
 ] as const)('%s waits for what is still being saved, and %s takes no older step for what cannot be', async (name, call, travel) => {
   const sent = vi.spyOn(api, call).mockResolvedValue({ ok: false, code: 'declined', message: '', rev: 1 })
@@ -824,4 +824,21 @@ it.each<[string, Partial<Arriving>, number, Added[]?]>([
   expect(undoing).toHaveBeenCalledTimes(undoes)
   store.set({ arriving: [], added: [] })
   await pressed
+})
+
+it.each([
+  [
+    'names the cards it kept beside what it took back',
+    { ok: true as const, rev: 1, result: { label: '换成夜景', kept: 0, nodes: [], held: ['p'] } },
+    ['已撤销「换成夜景」，1 张卡片有生成的图片或正在生成，已保留'],
+  ],
+  [
+    'says why nothing went back where all it made is kept',
+    { ok: false as const, code: 'conflict' as const, message: '', rev: 1, label: '换成夜景', held: ['p'] },
+    ['没有撤销「换成夜景」：卡片有生成的图片或正在生成，已保留'],
+  ],
+])('撤销 of an agent’s step %s', async (_, outcome, said) => {
+  vi.spyOn(api, 'undoEntries').mockResolvedValue(outcome)
+  await undoEntries(withResults('a'), { entries: ['e1'] })
+  expect(vi.mocked(toast).mock.lastCall).toEqual(said)
 })

@@ -104,7 +104,8 @@ it('says what a setting is now and asks before it puts back one changed again si
   await view.click('撤销')
   expect(save).not.toHaveBeenCalled()
   expect(view.text()).toContain('现在是「9」')
-  await view.click('仍然撤销')
+  expect(view.focused()).toContain('保留我的')
+  await view.click('改回原来的')
   expect(save).toHaveBeenCalledWith({ count: 1 })
 })
 
@@ -123,9 +124,9 @@ it('shows what could be read when a record could not, says so, and reads it agai
   expect(view.text()).toContain('修改参数')
 })
 
-it('undoes the step it shows by its revision, and offers that only while undo would take back that step', async () => {
+it('undoes a person’s step by its revision, and offers that only while undo would take back that step', async () => {
   const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', rev: 7, message: '' })
-  const change = { changes: [{ node: 'p1', field: 'position' }], steps: [{ id: 1, rev: 7 }] }
+  const change = { actor: 'user' as const, changes: [{ node: 'p1', field: 'position' }], steps: [{ id: 1, rev: 7 }] }
   const view = await shown(page([entry('a', change)]))
   await view.settle(() => view.store.set({ rev: 7, history: { undo: '移动', undoRev: 5 } }))
   expect(view.said()).not.toContain('撤销')
@@ -145,7 +146,7 @@ it('shows a step as it is made and as it ends', async () => {
 })
 
 it('reads older steps when asked', async () => {
-  const view = await shown(page([entry('a')], { more: true }))
+  const view = await shown(page([entry('a', { actor: 'user' })], { more: true }))
   expect(view.text()).not.toContain('更早的一步')
   await view.click('更早的活动')
   expect(view.text()).toContain('更早的一步')
@@ -158,4 +159,68 @@ it('goes from task to task with the arrow keys, showing each', async () => {
   await view.fire('keydown', 'activity-task', { key: 'ArrowDown', preventDefault: () => undefined })
   expect(view.headings()).toContain('修改参数')
   expect(view.focused()).toContain('修改参数')
+})
+
+/** What Codex did to the lighthouse, in a task with its step in the undo history. */
+const work = (more: Partial<ActivityView> = {}) =>
+  entry('a', {
+    task: '换成夜景',
+    turn: 't',
+    targets: [{ id: 'p1', name: '灯塔' }],
+    changes: [{ node: 'p1', field: 'recipe.prompt', before: { text: '白天' }, after: { text: '夜景' } }],
+    steps: [{ id: 1, rev: 7 }],
+    ...more,
+  })
+const edits = [{ node: 'p1', field: 'recipe.prompt', before: { text: '夜景' }, after: { text: '黄昏' } }]
+const since = { ok: false as const, code: 'edited' as const, message: '', rev: 8, edits }
+const gone = { ok: true as const, rev: 9, result: { label: '换成夜景', kept: 0, nodes: [] } }
+
+it.each([
+  ['保留我的', 'keep'],
+  ['改回原来的', 'replace'],
+] as const)('asks in a card’s line about what was changed since, and takes %s for an answer', async (button, edited) => {
+  const undo = vi.spyOn(api, 'undoEntries').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
+  const view = await shown(page([work()]))
+  await view.click('撤销')
+  expect(view.text()).toContain('之后又改过：提示词')
+  expect(view.focused()).toContain('保留我的')
+  await view.click(button)
+  const what = { entries: ['a'], cards: ['p1'] }
+  expect(undo.mock.calls).toEqual([[what], [{ ...what, edited }]])
+})
+
+it('全部撤销 takes back the cards as one step and the settings, asking once about what was changed since', async () => {
+  const save = vi.spyOn(api, 'saveSettings').mockResolvedValue(undefined as never)
+  const undo = vi.spyOn(api, 'undoEntries').mockResolvedValueOnce(since).mockResolvedValueOnce(gone)
+  const changed = { ...setting('b'), task: '换成夜景', turn: 't' }
+  const view = await shown(page([work()]), page([changed]), 9)
+  await view.click('全部撤销')
+  expect(view.text()).toContain('2 处之后又改过')
+  await view.click('改回原来的')
+  expect(undo.mock.lastCall).toEqual([{ entries: ['a'], edited: 'replace' }])
+  expect(save).toHaveBeenCalledExactlyOnceWith({ count: 1 })
+})
+
+it('greys 撤销 for what was done before the project was closed', async () => {
+  const undo = vi.spyOn(api, 'undoEntries')
+  const { steps: _, ...closed } = work()
+  const view = await shown(page([closed]))
+  await view.click('撤销')
+  expect([undo.mock.calls, view.tagged('button').filter((b) => b['data-tip'] === '项目关闭过，不能再撤销').length]).toEqual([[], 2])
+})
+
+it('says a task the person stopped was stopped, and what the agent said of it as its words', async () => {
+  const end = entry('z', {
+    kind: 'end',
+    task: '换成夜景',
+    turn: 't',
+    title: '任务结束',
+    outcome: 'declined',
+    reason: '已停止',
+    said: '做了一半',
+  })
+  const view = await shown(page([end, work({ at: 1000 })]))
+  expect(view.text()).toContain('已停止')
+  expect(view.text()).toContain('Codex 说：做了一半')
+  expect(view.text()).not.toContain('未同意')
 })

@@ -464,7 +464,7 @@ describe('Dispatcher', () => {
     await call('remove', { items: ['p1'] })
     session.bus.undo({ actor: 'user' })
     const [undo, removed] = session.activity!.list(2).entries
-    expect(removed).toMatchObject({ kind: 'tool', undone: true, changes: [{ field: 'card' }] })
+    expect(removed).toMatchObject({ kind: 'tool', undone: true, changes: [{ field: 'card', before: { value: true } }] })
     expect(undo).toMatchObject({ kind: 'undo', of: [removed!.id] })
   })
 

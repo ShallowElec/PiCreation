@@ -22,6 +22,7 @@ export function explain(outcome: Extract<Outcome | Declined, { ok: false }>, tra
   if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'other_step') return STEP_BY_STEP
+  if (outcome.code === 'conflict' && outcome.held) return `没有撤销「${outcome.label}」：卡片有生成的图片或正在生成，已保留`
   if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   // The call itself failed, which `send` has put into words.

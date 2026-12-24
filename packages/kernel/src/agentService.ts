@@ -613,7 +613,7 @@ export class AgentService {
       account,
       turn,
       task: label.replace(/^Agent：/, ''),
-      title: '完成任务',
+      title: ended.outcome === 'done' ? '完成任务' : '任务结束',
       // Stopped by the person, it was their no to the rest.
       outcome: ended.outcome === 'done' ? 'done' : ended.outcome === 'aborted' ? 'declined' : 'failed',
       ...(ended.outcome === 'aborted' ? { reason: '已停止' } : ended.message === undefined ? {} : { reason: ended.message }),
@@ -630,7 +630,6 @@ export class AgentService {
       ...ended,
       // Taken as the turn ends, so undoing the turn afterwards leaves the receipt saying what the turn did.
       counts: nodeCounts(changes, session.bus.document),
-      wrote: changes.length > 0,
     }
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()

@@ -1,0 +1,267 @@
+/** The lines of what a task came to (outcome.ts), in 「任务结果」 and in 活动 alike: each with the way there and the way back. */
+import { filmPlace } from '@picreation/kernel/shared/film'
+import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
+import { thumbUrl } from '@picreation/kernel/shared/api'
+import { readImage, stillOf } from '@picreation/kernel/shared/image'
+import { useState, type ReactNode } from 'react'
+import * as act from '../actions'
+import { costsText } from '../agent/receiptText'
+import * as icon from '../icons'
+import { goTo } from '../pages'
+import { CANVAS, jump } from '../places/places'
+import { holds, useStore, type State, type Store } from '../store'
+import { Chip, Status } from '../ui/labels'
+import { hasFailed, undoOf, type Line } from './outcome'
+import { changedSince, isSettingBack, settingNow, undoableSetting, undoSetting } from './undoSetting'
+import { changeText, fieldName, settingPlace, valueText, type Names } from './words'
+
+/** What the words of 活动 need of the page. */
+export function useNames(store: Store): Names {
+  const backend = useStore(store, (s) => s.backend)
+  const models = useStore(store, (s) => s.models)
+  const contributions = useStore(store, (s) => s.contributions)
+  return { backend, models, contributions }
+}
+
+/** Where a click on `entry` goes, or that it is gone. */
+export function targetOf(
+  entry: Pick<ActivityView, 'kind' | 'changes' | 'targets'>,
+  nodes: State['doc']['nodes'],
+): 'gone' | ((store: Store) => void) | undefined {
+  if (entry.kind === 'setting') {
+    const at = settingPlace(entry.changes?.[0]?.field ?? '')
+    return at && ((store) => jump(store, at))
+  }
+  const ids = (entry.targets ?? []).map(({ id }) => id)
+  if (!ids.length) return undefined
+  const card = ids.find((id) => nodes[id])
+  if (card === undefined) return 'gone'
+  const film = filmPlace(card)
+  const shot = film?.type === 'shot' && 'item' in film ? card.slice(card.lastIndexOf('/') + 1) : undefined
+  return (store) => {
+    store.set({ place: CANVAS })
+    if (shot !== undefined) goTo(store, { workspace: 'board', shot })
+    else if (film) goTo(store, { workspace: film.type === 'cut' || film.type === 'export' ? 'edit' : 'script' })
+    else goTo(store, { card, cards: [card] })
+  }
+}
+
+/** The question 撤销 asks where someone changed the same since, in the place of the button that asks it. */
+function Since({ what, deletes, answer }: { what: string; deletes: boolean; answer(edited: 'keep' | 'replace'): void }) {
+  return (
+    <span className="activity-ask" role="group" aria-label="之后又改过">
+      {what}
+      <button type="button" className="btn small" autoFocus onClick={() => answer('keep')}>
+        保留我的
+      </button>
+      <button type="button" className="btn small" onClick={() => answer('replace')}>
+        {deletes ? '仍然删除' : '改回原来的'}
+      </button>
+    </span>
+  )
+}
+
+/** 「之后又改过：提示词、步数」. */
+const sinceText = (edits: readonly ActivityChange[], names: Names): string =>
+  `之后又改过：${[...new Set(edits.map((edit) => fieldName(edit, names)))].join('、')}`
+
+function UndoButton({ why, onClick, children = '撤销' }: { why?: string | undefined; onClick(): void; children?: ReactNode }) {
+  return (
+    <button
+      type="button"
+      className="btn small"
+      aria-disabled={why !== undefined}
+      data-tip={why}
+      onClick={why === undefined ? onClick : undefined}
+    >
+      <icon.Undo />
+      {children}
+    </button>
+  )
+}
+
+/** 撤销 of the setting that `change` changed. */
+export function UndoSetting({ store, change, names }: { store: Store; change: ActivityChange; names: Names }) {
+  const can = useStore(store, (s) => undoableSetting(s, change))
+  const since = useStore(store, (s) => changedSince(s, change))
+  const now = useStore(store, (s) => settingNow(s, change.field))
+  const [asking, setAsking] = useState(false)
+  if (!can) return null
+  if (!asking) return <UndoButton onClick={() => (since ? setAsking(true) : undoSetting(store, change))} />
+  const is = valueText(change.field, now === undefined ? undefined : { value: now }, names)
+  return (
+    <Since
+      what={is === undefined ? '之后又改过' : `之后又改过，现在是「${is}」`}
+      deletes={false}
+      answer={(edited) => {
+        setAsking(false)
+        if (edited === 'replace') undoSetting(store, change)
+      }}
+    />
+  )
+}
+
+/** 撤销 of what the task did to one card. */
+function UndoCard({ store, line, names }: { store: Store; line: Line; names: Names }) {
+  const doc = useStore(store, (s) => s.doc)
+  const runs = useStore(store, (s) => s.runs)
+  const openRequests = useStore(store, (s) => s.openRequests)
+  const [edits, setEdits] = useState<readonly ActivityChange[]>()
+  const undo = undoOf(line, { doc, runs, openRequests })
+  if (!undo) return null
+  if ('why' in undo) return <UndoButton why={undo.why} onClick={() => undefined} />
+  const what = { entries: undo.entries, cards: [line.id] }
+  if (!edits) return <UndoButton onClick={() => void act.undoEntries(store, what).then(setEdits)} />
+  return (
+    <Since
+      what={sinceText(edits, names)}
+      deletes={edits.some(({ field }) => field === 'card')}
+      answer={(edited) => {
+        setEdits(undefined)
+        void act.undoEntries(store, { ...what, edited })
+      }}
+    />
+  )
+}
+
+/** 换回原图, for a picture the task's run took the place of, while the card still shows the new one and has the old one. */
+function PictureBack({ store, line: { id, picture } }: { store: Store; line: Line }) {
+  const index = useStore(store, (s) => {
+    const p = readImage(s.doc.nodes[id])
+    if (!p || !picture?.before || !picture.after) return -1
+    const at = (value: ActivityValue) => p.results.findIndex((result) => 'asset' in value && stillOf(result) === value.asset)
+    return at(picture.after) === p.current ? at(picture.before) : -1
+  })
+  if (index < 0) return null
+  return <UndoButton onClick={() => void act.setCurrent(id, index)}>换回原图</UndoButton>
+}
+
+function LineRow({ store, line, names, mine }: { store: Store; line: Line; names: Names; mine: boolean }) {
+  const { id, changes, came, picture, run, setting } = line
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const nodes = useStore(store, (s) => s.doc.nodes)
+  const busy = useStore(store, (s) => s.runs.get(id)?.state === 'running')
+  const isBack = useStore(store, (s) => !!setting && mine && !!changes[0] && isSettingBack(s, changes[0]))
+  const target = targetOf({ kind: setting ? 'setting' : 'edit', changes, targets: [{ id, name: '' }] }, nodes)
+  const [change, ...others] = changes
+  const did = [
+    came === 'new' ? '新建' : came === 'deleted' ? '删除' : '',
+    !change || setting ? '' : others.length ? `修改${changes.map((c) => fieldName(c, names)).join('、')}` : changeText(change, names),
+    line.made ? (picture?.before ? '换了画面' : '新画面') : '',
+  ].filter(Boolean)
+  const name = setting && change ? changeText(change, names) : line.name || '未命名'
+  return (
+    <li className="task-line">
+      {picture && <Pictures change={{ field: 'picture', ...picture }} more={0} />}
+      <span className="task-line-what">
+        <strong>{name}</strong>
+        {did.length > 0 && <span className="activity-line">{did.join('，')}</span>}
+        {hasFailed(line) && run?.reason && <span className="activity-line">{run.reason}</span>}
+      </span>
+      <span className="activity-side">
+        {busy ? <Status tone="info">正在生成</Status> : hasFailed(line) && <Status tone="warn">失败</Status>}
+        {(line.undone || isBack) && <Chip>已撤销</Chip>}
+        {target === 'gone' && came !== 'deleted' && !line.undone && <Chip>已删除</Chip>}
+        {line.cost.some(({ amount }) => amount > 0) && <span className="activity-cost">{costsText(line.cost, false)}</span>}
+        {typeof target === 'function' && (
+          <button type="button" className="btn small" onClick={() => target(store)}>
+            <icon.Eye />
+            查看
+          </button>
+        )}
+        {setting
+          ? mine && change && <UndoSetting store={store} change={change} names={names} />
+          : mayEdit && (
+              <>
+                <PictureBack store={store} line={line} />
+                <UndoCard store={store} line={line} names={names} />
+              </>
+            )}
+      </span>
+    </li>
+  )
+}
+
+/** Whether what `line` was before is known here: of a setting, only the person's own record says so. */
+const isMine = (line: Line, own: ReadonlySet<ActivityView>) => line.entries.every((entry) => own.has(entry))
+
+export function Lines({
+  store,
+  lines,
+  names,
+  own,
+}: {
+  store: Store
+  lines: readonly Line[]
+  names: Names
+  own: ReadonlySet<ActivityView>
+}) {
+  if (!lines.length) return null
+  return (
+    <ul className="task-lines" aria-label="改了什么">
+      {lines.map((line) => (
+        <LineRow key={line.id} store={store} line={line} names={names} mine={isMine(line, own)} />
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * 全部撤销: all the task did to the project as one step, and each setting it changed, asking once about what was changed
+ * since. Nothing where nothing of it can go back.
+ */
+export function UndoAll({ store, lines, own }: { store: Store; lines: readonly Line[]; own: ReadonlySet<ActivityView> }) {
+  const state = useStore(store, (s) => s)
+  /** What was changed since, by the entries it is asked of; none for settings alone. */
+  const [asked, setAsked] = useState<{ entries?: string[]; settings: ActivityChange[]; count: number; deletes: boolean }>()
+  const undos = holds(state, 'edit') ? lines.flatMap((line) => undoOf(line, state) ?? []) : []
+  const entries = [...new Set(undos.flatMap((undo) => ('entries' in undo ? undo.entries : [])))]
+  const settings = lines.flatMap(({ setting, changes, entries: of }) =>
+    setting && changes[0] && of.every((entry) => own.has(entry)) && undoableSetting(state, changes[0]) ? [changes[0]] : [],
+  )
+  const [stopped] = undos.flatMap((undo) => ('why' in undo ? [undo.why] : []))
+  if (!entries.length && !settings.length && !stopped) return null
+  if (asked)
+    return (
+      <Since
+        what={`${asked.count} 处之后又改过`}
+        deletes={asked.deletes}
+        answer={(edited) => {
+          setAsked(undefined)
+          if (asked.entries) void act.undoEntries(store, { entries: asked.entries, edited })
+          if (edited === 'replace') for (const change of asked.settings) undoSetting(store, change)
+        }}
+      />
+    )
+  const undo = async () => {
+    const edits = (entries.length ? await act.undoEntries(store, { entries }) : undefined) ?? []
+    const since = settings.filter((change) => changedSince(store.state, change))
+    for (const change of settings) if (!since.includes(change)) undoSetting(store, change)
+    if (!edits.length && !since.length) return
+    const deletes = edits.some(({ field }) => field === 'card')
+    setAsked({ ...(edits.length ? { entries } : {}), settings: since, count: edits.length + since.length, deletes })
+  }
+  return (
+    <UndoButton why={entries.length || settings.length ? undefined : stopped} onClick={() => void undo()}>
+      全部撤销
+    </UndoButton>
+  )
+}
+
+export function Pictures({ change: { before, after }, more }: { change: ActivityChange; more: number }) {
+  return (
+    <span className="activity-pictures">
+      {before && <Picture value={before} label="之前" />}
+      {before && after && <span aria-hidden="true">→</span>}
+      {after && <Picture value={after} label="之后" />}
+      {more > 0 && <span className="activity-more">+{more}</span>}
+    </span>
+  )
+}
+
+/** A picture's thumbnail; an empty frame once its file is gone from the project. */
+function Picture({ value, label }: { value: ActivityValue; label: string }) {
+  const [gone, setGone] = useState(false)
+  if (!('asset' in value) || gone) return <span className="activity-picture" role="img" aria-label={`${label}（图片已删除）`} />
+  return <img className="activity-picture" src={thumbUrl(value.asset)} alt={label} loading="lazy" onError={() => setGone(true)} />
+}

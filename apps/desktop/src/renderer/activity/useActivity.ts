@@ -3,6 +3,7 @@ import type { ActivityNews, ActivityPage, ActivityView } from '@picreation/kerne
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { failed } from '../actions'
 import { api } from '../bridge'
+import { PAUSE_MS, type Task } from './tasks'
 import { holds, useStore, type Store } from '../store'
 
 /** How many entries are read at a time. */
@@ -117,4 +118,17 @@ export function useActivity(store: Store): Read {
       older: next && (() => void load(next.from, next.last.id).catch(failed)),
     }
   }, [read, missed, own, load, newest])
+}
+
+/**
+ * Reads on until all of `task` is there, as what it came to is worked out from all it did, and answers whether it is. No
+ * entry says that it is its task's first, so it reads to where nothing of it was done for as long as ends a task.
+ */
+export function useWhole({ entries, older }: Read, task: Task | undefined): boolean {
+  const [first, last] = [task?.entries[0], entries?.at(-1)]
+  const isWhole = !older || !first || !last || last.at < first.at - PAUSE_MS
+  useEffect(() => {
+    if (!isWhole) older?.()
+  }, [isWhole, older])
+  return !!entries && isWhole
 }

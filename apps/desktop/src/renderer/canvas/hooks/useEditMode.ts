@@ -510,7 +510,7 @@ export function useEditMode(m: EditMode) {
 
   // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts, control
   // rows and ports included, as the kernel placed it, comes where a selected card is brought, clear of the inspector
-  // beside it and of the receipt and the line (`clear`, on the page), zoomed out as far as it needs to fit, and the camera does not move when it is in sight.
+  // beside it and of the line (`clear`, on the page), zoomed out as far as it needs to fit, and the camera does not move when it is in sight.
   const sightAsked = useStore(store, (s) => s.bringIntoSight)
   useEffect(() => {
     if (!sightAsked) return
@@ -533,9 +533,9 @@ export function useEditMode(m: EditMode) {
     const { clear } = sightAsked
     const cam = view.camera
     const shown = { ...toScreen(cam, box), w: box.w * cam.z, h: box.h * cam.z }
-    // Fitted into the largest part of the room clear of the receipt and the line, not only moved off them: with their
-    // control rows, the cards may not fit above them at the zoom they have in a short window. A receipt and line that
-    // leave no such part are kept off only as far as the room allows.
+    // Fitted into the largest part of the room clear of the line, not only moved off them: with their
+    // control rows, the cards may not fit above them at the zoom they have in a short window. A line that leaves
+    // no such part is kept off only as far as the room allows.
     const g = INSPECTOR_GAP
     const line = clear && { x: clear.x - at.left, y: clear.y - at.top, w: clear.w, h: clear.h }
     const free = line && freeOf(beside, [{ x: line.x - g, y: line.y - g, w: line.w + 2 * g, h: line.h + 2 * g }])

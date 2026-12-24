@@ -4,7 +4,7 @@ import type { ActivityView } from '@picreation/kernel/shared/activity'
 import { sumCosts } from '@picreation/kernel/shared/image'
 
 /** How long nothing is done before what comes next is another task. */
-const PAUSE_MS = 10 * 60_000
+export const PAUSE_MS = 10 * 60_000
 
 export const isAgent = ({ actor }: Pick<ActivityView, 'actor'>): boolean => actor.startsWith('agent:') || actor.startsWith('external:')
 
