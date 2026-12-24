@@ -7,6 +7,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
+import type { MediaKind } from '@picreation/plugin-api'
 import {
   extensionOf,
   fileName,
@@ -14,6 +15,7 @@ import {
   NAMING,
   selectionPicks,
   shareUrl,
+  stateIn,
   type ExportOptions,
   type ExportResult,
   type Format,
@@ -22,7 +24,7 @@ import {
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { isVideo, kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -129,7 +131,13 @@ const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 const GAP = 14
 const EDGE = 16
 
-const TITLES: Record<Exclude<DeliveryKind, 'members'>, string> = { export: '导出图片', sheet: '拼图', share: '分享链接' }
+const TITLES: Record<Exclude<DeliveryKind, 'members' | 'export'>, string> = { sheet: '拼图', share: '分享链接' }
+
+/** 导出 as it says what it hands out: 视频 or 图片 when `pictures` are all one kind, neither for some of each. */
+export function exportName(pictures: readonly (ImageParams | null)[]): string {
+  const videos = pictures.filter((p) => p && isVideo(p)).length
+  return !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
+}
 
 /** Where a card goes: `left`, its top or its bottom (from the window's bottom edge), and how tall it may grow. */
 export type Placement = { left: number; maxHeight: number } & ({ top: number } | { bottom: number })
@@ -278,7 +286,12 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
   const [shown, setShown] = useState<Shown>(request)
   const project = useStore(store, (s) => s.project.name)
   const count = shown.picks.length
-  const title = shown.kind === 'members' ? `共享「${project}」` : TITLES[shown.kind]
+  const title =
+    shown.kind === 'members'
+      ? `共享「${project}」`
+      : shown.kind === 'export'
+        ? exportName(shown.picks.map(({ node }) => readImage(store.state.doc.nodes[node])))
+        : TITLES[shown.kind]
   return (
     <div className="deliver">
       <div ref={scrim} className="deliver-scrim" onPointerDown={fold} />
@@ -447,15 +460,18 @@ export function Written({ store, result }: { store: Store; result: ExportResult 
   )
 }
 
-/** Which state of the one picture exported goes out: `result` of it, else the one in use, whichever its page looks at. */
-function Exported({ store, picture, result }: { store: Store; picture: ImageParams; result: number | undefined }) {
+const ORIGINAL: Record<MediaKind, string> = { image: '原图', video: '原视频', audio: '原音频' }
+
+/** Which state of the one picture exported goes out: the one `pick` names, else the one in use. */
+function Exported({ store, picture, pick: { result, state } }: { store: Store; picture: ImageParams; pick: PicturePick }) {
   const kinds = useEditSteps(store)
-  const made = result === undefined ? shownResult(picture) : picture.results[result]
+  const made = state ? stateIn(picture, state)?.file : result === undefined ? shownResult(picture) : picture.results[result]
   if (!made) return null
-  const step = result === undefined ? stepsOf(picture).find(({ id }) => id === inUse(picture)) : undefined
+  const id = state ? state.step : result === undefined ? inUse(picture) : null
+  const step = stepsOf(picture).find((s) => s.id === id)
   return (
-    <Option label="图片">
-      <Chip>{step ? stepName(kinds, step.kind) : '原图'}</Chip>
+    <Option label="内容">
+      <Chip>{step ? stepName(kinds, step.kind) : ORIGINAL[kindOf(made)]}</Chip>
       <span className="ui-digits">
         {made.width} × {made.height}
       </span>
@@ -553,7 +569,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   return (
     <>
       <div className="deliver-body">
-        {alone && first && <Exported store={store} picture={first} result={picks[0]!.result} />}
+        {alone && first && <Exported store={store} picture={first} pick={picks[0]!} />}
         <Option label="格式" note={moving ? '视频按原文件导出，不转换格式与尺寸。' : undefined}>
           <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
         </Option>
@@ -614,7 +630,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           </Option>
         )}
         <Option label="包含生成参数">
-          <Switch checked={o.metadata} label="包含生成参数" onChange={(metadata) => set({ metadata })} />
+          <Switch checked={o.metadata} label="包含生成参数" tip="关闭后也不保留色彩配置文件" onChange={(metadata) => set({ metadata })} />
         </Option>
         <AiMark store={store} tip={moving ? '仅图片' : undefined} onChange={changed} />
       </div>

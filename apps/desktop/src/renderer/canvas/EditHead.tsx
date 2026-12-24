@@ -1,15 +1,15 @@
 /**
- * Along the top of a picture's page: the way back, how to mark a part, the state before the one shown, 导出图片, and
+ * Along the top of a picture's page: the way back, how to mark a part, the state before the one shown, the export of the one shown, and
  * whether the picture lies flat or stands in depth; the name of that state while it is held up; and the page's zoom.
  */
 import type { CSSProperties, ReactNode } from 'react'
-import { openDelivery } from '../chrome/ExportCard'
+import { exportName, openDelivery } from '../chrome/ExportCard'
 import { Zoomed } from '../chrome/ViewMenu'
 import { Back, BeforeAfter, Cube, Download, IconButton, Minus, Plus, Viewfinder } from '../icons'
 import { useKeyOf } from '../registry'
 import type { Store } from '../store'
 import { zoomAt, type Point } from './camera'
-import { PAGE_TOP } from './editPage'
+import { PAGE_TOP, pickOf } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { useView, type View } from './view'
 
@@ -32,6 +32,7 @@ export function EditHead({
 }) {
   const keyOf = useKeyOf(store)
   const key = keyOf('compareStep')
+  const exports = exportName([page.doc])
   return (
     <div className="edit-head">
       <button className="edit-back" aria-label={`回到${to}`} data-tip={`回到${to} Esc`} onClick={exit}>
@@ -67,12 +68,12 @@ export function EditHead({
         </button>
         <button
           className="edit-export"
-          aria-label="导出图片"
-          data-tip={`导出图片 ${keyOf('export')}`}
-          onClick={(e) => openDelivery(store, 'export', [page.node], e.currentTarget)}
+          aria-label={exports}
+          data-tip={`${exports} ${keyOf('export')}`}
+          onClick={(e) => openDelivery(store, 'export', { picks: pickOf(page.node, page.doc, page.at.card) }, e.currentTarget)}
         >
           <Download />
-          <span>导出图片</span>
+          <span>{exports}</span>
         </button>
         {depth && (
           <button className="edit-depth" aria-label="3D 视图" aria-pressed={depth.on} data-tip="3D 视图" onClick={depth.toggle}>

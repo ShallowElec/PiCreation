@@ -459,18 +459,22 @@ it('keeps the share card clear of where the inspector rests while the canvas sti
 })
 
 it.each([
-  ['the picture as made', false, '图片原图4 × 3'],
-  ['what its step made of it', true, '图片抠图8 × 6'],
-])('names the state of one picture that is exported, and its size: %s', async (_, edited, says) => {
+  ['the picture as made', false, undefined, '导出图片所选图片1 张', '内容原图4 × 3'],
+  ['what its step made of it', true, undefined, '导出图片所选图片1 张', '内容抠图8 × 6'],
+  ['the state its page looks at', true, { step: null, asset: asset(1) }, '导出图片所选图片1 张', '内容原图4 × 3'],
+  ['a video', false, 'video' as const, '导出视频所选图片1 张', '内容原视频4 × 3'],
+])('names the state of one picture that is exported, and its size: %s', async (_, edited, state, title, says) => {
   const { callOf } = await import('@picreation/kernel/shared/steps')
   const a = picture('a', '灯塔', asset(1))
   const step = { id: 's', on: true, kind: 'test.steps:cut', version: 1, settings: {} }
   const made = { asset: asset(2), width: 8, height: 6, made: { input: asset(1), step: callOf(step) } }
-  const params = edited ? { ...a.params, steps: [step], outputs: { s: made } } : a.params
+  const video = { results: [{ asset: asset(1).replace('png', 'mp4'), kind: 'video', width: 4, height: 3 }] }
+  const params = { ...a.params, ...(edited && { steps: [step], outputs: { s: made } }), ...(state === 'video' && video) }
   const { page, store } = await shareCard({ nodes: { a: { ...a, params } } })
   const { openDelivery } = await import('./ExportCard')
   const entry = { kind: 'editSteps', plugin: 'test.steps', id: 'cut', enabled: true, data: { name: '抠图' } }
   store.set({ contributions: { entries: [entry] } as unknown as typeof store.state.contributions })
-  await page.settle(() => openDelivery(store, 'export', ['a']))
+  await page.settle(() => openDelivery(store, 'export', typeof state === 'object' ? { picks: [{ node: 'a', state }] } : ['a']))
+  expect(page.text()).toContain(title)
   expect(page.text()).toContain(says)
 })

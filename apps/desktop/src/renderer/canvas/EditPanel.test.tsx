@@ -2493,8 +2493,17 @@ it('has the lines of the picture’s shot to read when a tool that reads aloud i
   expect(page.valueOf('朗读文字')).toBe('还有船吗\n没有了')
 })
 
-it('opens the export of its picture from the head of the page', async () => {
-  const { page, store } = await open()
+it.each<[string, string | null, object]>([
+  ['the picture as made', null, { step: null, asset: asset('a') }],
+  ['a step before the last', 's', { step: 's', asset: asset('b') }],
+  // It shows what it reads.
+  ['a step that has not run', 'u', { step: 't', asset: asset('c') }],
+])('exports the state its page looks at, whatever is in use: %s', async (_, state, named) => {
+  vi.mocked(openDelivery).mockClear()
+  const steps = ['s', 't', 'u'].map((id) => paint({ text: id }, id))
+  const second = { ...ran(steps[1]!, 'c'), made: { input: asset('b'), step: callOf(steps[1]!) } }
+  const { page, store } = await open({ steps, outputs: { s: ran(steps[0]!), t: second }, state })
   await page.click('导出图片')
-  expect(vi.mocked(openDelivery).mock.calls.map((call) => call.slice(0, 3))).toEqual([[store, 'export', ['p']]])
+  const picks = [{ node: 'p', state: named }]
+  expect(vi.mocked(openDelivery).mock.calls.map((call) => call.slice(0, 3))).toEqual([[store, 'export', { picks }]])
 })
