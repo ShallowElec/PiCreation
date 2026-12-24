@@ -1116,6 +1116,7 @@ it.each([
   // Nothing moves then, and the step's name would read as a hang.
   ['启动引擎', 1, '启动引擎'],
   ['加载模型', 1, '加载模型'],
+  ['换底色重画', 1, '换底色重画'],
   ['连接中断，正在重连', 2, '连接中断，正在重连 1/2'],
 ])('a run of edit steps whose engine says %s, of %i, reads %s', (phase, count, text) => {
   const { links, kinds } = inpaints(['s1', 's2'].slice(0, count))

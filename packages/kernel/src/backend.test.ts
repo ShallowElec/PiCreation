@@ -23,7 +23,7 @@ import { STRUCK_REASON, type BackendInfo, type KeyCheck, type UpdatePolicy } fro
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { levelOf, placeOf, placesOf, type Input, type Recipe } from './shared/image'
-import { offerWords, type NamedPlaces, type Offer } from './shared/places'
+import { placesShown, offerWords, type NamedPlaces, type Offer } from './shared/places'
 import type { Bitmap, Codec } from './edits'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import {
@@ -2673,13 +2673,14 @@ describe('Backends', () => {
       model: Partial<ModelChoice> = {},
       controls: ControlChoice[] = [],
       plainInputs = false,
+      billed = false,
     ) {
       const backends = new Backends(
         () => ({ fields: [], values: { apiKey: 'k' } }),
         () => undefined,
         requests,
       )
-      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], calls as BackendCalls)
+      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0', ...(billed && { billed }) }], calls as BackendCalls)
       backends.catalog('cloud', {
         ready: true,
         models: [{ id: 'm', name: 'm', tiers: ['high'], ...model }],
@@ -3135,6 +3136,53 @@ describe('Backends', () => {
           const backends = editing({ generate }, ['text-to-image', 'references', 'image-to-image', 'inpaint'], {}, [], plain)
           await expect(send(backends)).rejects.toThrow('seen')
           expect(seen).toEqual([plain])
+        },
+      )
+
+      it.each([
+        ['a colour to change a selection of it', true, {}, false, [0, 177, 64]],
+        ['white to change all of it', false, {}, false, [255, 255, 255]],
+        [
+          'white where the model has a price',
+          true,
+          { prices: [{ tier: 'high', per: 'run', amount: 1, currency: 'CNY' }] },
+          false,
+          [255, 255, 255],
+        ],
+        [
+          'white on a server with a price for its GPU',
+          true,
+          { prices: [{ tier: 'high', per: 'hour', amount: 4, currency: 'CNY' }] },
+          false,
+          [255, 255, 255],
+        ],
+        ['white on a machine billed by the time', true, {}, true, [255, 255, 255]],
+      ] satisfies [string, boolean, Partial<ModelChoice>, boolean, number[]][])(
+        'goes to an engine that reads colours alone on %s',
+        async (_, selected, model, billed, ground) => {
+          let seen: number[] = []
+          const generate = async (_backend: string, r: GenerateRequest) => {
+            seen = [...(await codec.read(r.references![0]!)).data.subarray(0, 4)]
+            throw new Error('seen')
+          }
+          const backends = editing({ generate, check: async () => ({ ok: true }) }, ['instruct-edit'], model, [], true, billed)
+          backends.remember({ get: () => ({}), save: async () => undefined })
+          if (billed) await backends.runOn('m', 'cloud', OWNER)
+          const checked = await backends.checkTask({ task: 'instruct-edit', recipe: m, model: 'm', width: 64, height: 64, account: OWNER })
+          const asked = { ...spec(), mask: selected ? painted(64) : null }
+          await expect(
+            backends.instruct(
+              m,
+              OWNER_ACCOUNT,
+              'm',
+              placesShown(checked.ok ? checked.shown : undefined),
+              asked,
+              codec,
+              hooks.signal,
+              () => {},
+            ),
+          ).rejects.toThrow('seen')
+          expect(seen).toEqual([...ground, 255])
         },
       )
 
