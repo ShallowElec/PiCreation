@@ -18,6 +18,7 @@ import { cardRect, draftRect, intersects } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { DRAFT, keepDrafts, useDraft, withDraft, type DraftState } from './useDraft'
 import { NOTHING } from './useScene'
+import { Boundary } from '../Mount'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. Finishing a draft
@@ -83,6 +84,8 @@ const mountDrafting = (
   runs: ReadonlyMap<string, RunState> = new Map(),
   firstPicture = false,
   byId: ReadonlyMap<string, Picture> = new Map(),
+  /** While it says so, the canvas throws as it is drawn. */
+  breaks: () => boolean = () => false,
 ) => {
   const Canvas = () => {
     const [selection, setSelection] = useState(NOTHING)
@@ -98,13 +101,15 @@ const mountDrafting = (
       firstPicture,
     })
     see({ drafting, selection })
+    if (breaks()) throw new Error('the canvas is broken')
     const { draft, changeDraft } = drafting
     if (!draft) return null
     const onCommit = (prompt: string) => changeDraft((d) => ({ ...d, recipe: { ...d.recipe, prompt } }))
     return createElement(Text, { name: '提示词', value: draft.recipe.prompt, onCommit })
   }
   // Under StrictMode, as the app's page is, which runs each effect twice as it mounts.
-  return mount(createElement(StrictMode, null, createElement(Canvas)))
+  const canvas = createElement(Canvas)
+  return mount(createElement(StrictMode, null, createElement(Boundary, { id: 'page canvas', failed: () => null, children: canvas })))
 }
 
 it.each<[string, NodeRecord]>([
@@ -1616,4 +1621,23 @@ it.each([
   const page = mountDrafting(store, (s) => (seen = s), undefined, held)
   await page.settle(() => seen.drafting.runPicture('a'))
   expect({ continued: going.mock.calls, said: vi.mocked(toast).mock.calls }).toEqual({ continued: [[['a']]], said })
+})
+
+it('keeps the words being typed for a new picture as a picture not run where the canvas falls', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const store = storeOf({})
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockReset()
+    .mockResolvedValue({ ok: true, rev: 1, result: ['a'] } as unknown as Outcome)
+  let seen = {} as Seen
+  let broken = false
+  const see = (s: Seen) => (seen = s)
+  const page = mountDrafting(store, see, undefined, undefined, false, undefined, () => broken)
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }))
+  await page.type('提示词', '雾中灯塔')
+  broken = true
+  await page.settle(() => seen.drafting.setSelection(new Set(['b'])))
+  await page.settle()
+  expect(JSON.stringify(execute.mock.calls)).toContain('雾中灯塔')
 })

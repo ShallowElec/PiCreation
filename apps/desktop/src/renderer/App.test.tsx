@@ -120,9 +120,9 @@ it('keeps the error of a panel to the panel, which still closes', async () => {
   const { page, store } = app('canvas')
   await page.settle(() => openPanel(store, 'left', true))
   expect(page.text()).toContain('canvas works')
-  expect(page.text()).toContain('这个页面出错了')
+  expect(page.text()).toContain('这个面板出错了')
   await page.click('关闭设定与素材')
-  expect(page.text()).not.toContain('这个页面出错了')
+  expect(page.text()).not.toContain('这个面板出错了')
 })
 
 it('keeps the error of a panel that its page writes itself to the panel', () => {
@@ -133,7 +133,7 @@ it('keeps the error of a panel that its page writes itself to the panel', () => 
   )
   broken.add('shot')
   const page = mount(<main>分镜表{panel}</main>)
-  expect(page.text()).toBe('分镜表镜头详情这个页面出错了重新打开详情')
+  expect(page.text()).toBe('分镜表镜头详情这个面板出错了重新打开详情')
 })
 
 it('leaves the way back of a view that takes the page over, as a picture’s does', async () => {
@@ -146,7 +146,7 @@ it('leaves the way back of a view that takes the page over, as a picture’s doe
     </Part>,
   )
   await page.click('回到分镜')
-  expect(go).toHaveBeenCalledOnce()
+  expect(go.mock.calls).toEqual([[]])
 })
 
 it('keeps the error of a place to the place, whose way back stays', async () => {
@@ -199,4 +199,22 @@ it('writes an error outside drawing in the log once a minute, with nothing said 
   tell()
   expect(logged).toHaveBeenCalledTimes(3)
   expect(page.text()).toBe(before)
+})
+
+it('writes the fault of a part drawn again and again once a minute, whatever its words are', async () => {
+  let drawnTimes = 0
+  const Shot = () => {
+    throw new Error(`no shot ${drawnTimes++}`)
+  }
+  const { logged } = app('edit')
+  const panel = (at: number) => (
+    <SidePart id="panel shot" label="镜头详情" at={at}>
+      <Shot />
+    </SidePart>
+  )
+  const page = mount(panel(1))
+  await page.settle(() => page.show(panel(2)))
+  await page.settle(() => page.show(panel(3)))
+  expect(drawnTimes).toBeGreaterThan(2)
+  expect(logged).toHaveBeenCalledOnce()
 })

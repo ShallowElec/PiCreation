@@ -7,7 +7,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { messageOf } from '@picreation/kernel/shared/reason'
-import { logPage } from '../actions/commands'
+import { logFault } from '../actions/commands'
 import { holds, useStore, type Store } from '../store'
 
 /** The places the app draws into. */
@@ -89,7 +89,7 @@ export class Boundary extends Component<BoundaryProps, State> {
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error(`[${this.props.id}]`, error, info.componentStack)
-    logPage(this.props.id, messageOf(error))
+    logFault(this.props.id, error)
   }
 
   override componentDidUpdate(previous: BoundaryProps) {

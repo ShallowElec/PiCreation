@@ -939,7 +939,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             picks={picks}
           />
           {focus && (
-            <Part id="page focus" tray={markTray}>
+            <Part id="page focus" at={focus.frame.node} tray={markTray}>
               <FocusScene
                 store={store}
                 doc={doc}
