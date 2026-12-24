@@ -5,6 +5,13 @@ import { DeliveryUnknown, submitFeedback, type FeedbackProject } from './feedbac
 const incidents = {
   save_failed: ['项目保存失败', 'save', 'response'],
   plugin_disabled: ['插件反复退出后已停用', 'recover', 'recovery'],
+  agent_canvas_read_failed: ['Agent 发现画布读取异常', 'load', 'response'],
+  agent_edit_failed: ['Agent 发现画布编辑异常', 'submit', 'response'],
+  agent_generation_failed: ['Agent 发现生成异常', 'submit', 'response'],
+  agent_provider_setup_failed: ['Agent 发现模型服务配置异常', 'load', 'prepare'],
+  agent_tool_failed: ['Agent 发现工具执行异常', 'submit', 'response'],
+  agent_wrong_result: ['Agent 发现工具结果与实际状态不符', 'submit', 'response'],
+  agent_misleading_tool: ['Agent 发现工具说明与行为不符', 'submit', 'prepare'],
   generation_failed: ['引擎生成失败', 'submit', 'response'],
   generation_incompatible_tier: ['生成质量和模型精度不兼容', 'submit', 'response'],
   generation_out_of_memory: ['生成时内存或显存不足', 'submit', 'response'],

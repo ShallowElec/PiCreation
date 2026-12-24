@@ -8,6 +8,8 @@ import { Status } from '../ui/labels'
 import { Group, Row } from './settings/primitives'
 
 const GITHUB = 'https://github.com/ShallowElec/PiCreation/issues/new/choose'
+const KERNEL_NOTE =
+  '分享模型导入与下载、引擎安装与运行、生成、保存、导出和插件异常停用的故障摘要。内置 Agent 也可主动汇报问题类别，不含对话或工具内容。'
 
 type ReportType = 'bug' | 'idea' | 'other'
 
@@ -88,7 +90,7 @@ export function FeedbackPrompt({ store }: { store: Store }) {
           {view.kernel !== undefined && (
             <label>
               <input type="checkbox" checked={kernel} onChange={(event) => setKernel(event.currentTarget.checked)} />
-              分享模型导入与下载、引擎安装与运行、生成、保存、导出和插件异常停用的故障摘要
+              {KERNEL_NOTE}
             </label>
           )}
           {view.crash !== undefined && (
@@ -317,7 +319,7 @@ function FeedbackConsent({ view, call }: { view: FeedbackView; call: ReturnType<
         />
       </Row>
       {view.kernel !== undefined && (
-        <Row label="内核和运行时" note="分享模型导入与下载、引擎安装与运行、生成、保存、导出和插件异常停用的故障摘要。">
+        <Row label="内核和运行时" note={KERNEL_NOTE}>
           <input
             aria-label="内核和运行时"
             type="checkbox"

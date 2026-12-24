@@ -1192,6 +1192,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   const agent = new AgentService({
     open: () => session,
+    diagnostics: () => feedback.kernel(),
     secrets: (account) => plugins.agentSecrets(account),
     ...(options.agentModels ? { models: options.agentModels } : {}),
     registry: tools,
@@ -1205,6 +1206,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     warn: (message) => logs.add('kernel', 'warn', message),
     error: (message) => logs.add('kernel', 'error', message),
   })
+  tools.register(agent.reportIssue)
   tools.register(startTask)
   for (const tool of editTools({
     views,

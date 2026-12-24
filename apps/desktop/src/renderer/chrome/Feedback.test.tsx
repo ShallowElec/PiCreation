@@ -45,6 +45,7 @@ it('shows a checked first-use choice without granting consent', async () => {
   const page = mount(<FeedbackPrompt store={owner()} />)
   await page.settle()
   expect(page.text()).toContain('自动发送故障诊断')
+  expect(page.text()).toContain('内置 Agent 也可主动汇报问题类别，不含对话或工具内容')
   expect(reported).toHaveBeenCalledTimes(1)
   expect(reported).toHaveBeenLastCalledWith({ action: 'info' })
 })

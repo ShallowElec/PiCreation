@@ -8,6 +8,7 @@ import type { LoginProvider } from '@picreation/plugin-api'
 import type { AgentModels } from './providers'
 
 export { fauxAssistantMessage, fauxToolCall, type FauxResponseStep }
+export { getCurrentTools } from '@earendil-works/pi-ai'
 
 /**
  * One provider `faux`, logged in with an API key, whose model answers with `responses` in order, each answer costing

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, getCurrentTools, type FauxResponseStep } from '@picreation/agent/testing'
 import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import type { ShellMessage } from './cli'
@@ -1578,6 +1579,121 @@ function collectDiagnostics() {
   })
   return reports
 }
+
+it('offers report_issue only with kernel consent and queues one fixed category when the agent calls it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const reports = collectDiagnostics()
+  const offered: boolean[] = []
+  const observe: FauxResponseStep = (context) => {
+    offered.push(getCurrentTools(context.messages).some((tool) => tool.name === 'report_issue'))
+    return fauxAssistantMessage('private reply')
+  }
+  const report = (issue: string) => fauxToolCall('report_issue', { issue })
+  const models = fauxAgentModels([
+    observe,
+    observe,
+    fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Connection error.: private host' }),
+    fauxAssistantMessage(
+      [
+        report('private-token'),
+        fauxToolCall('report_issue', { issue: 'tool_failed', message: 'Bearer private-token' }),
+        report('wrong_result'),
+        report('edit_failed'),
+      ],
+      { stopReason: 'toolUse' },
+    ),
+    fauxAssistantMessage('private reply'),
+    observe,
+  ])
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.2.3',
+    agentModels: () => models,
+  })
+  const choose = (enabled: boolean) => kernel.admin('feedback', [{ action: 'consent', enabled: false, kernel: enabled }])
+  const prompt = async (outcome = 'done') => {
+    const { turn } = await kernel.agentPrompt('private prompt')
+    await expect.poll(async () => (await kernel.agentState()).receipts.find((r) => r.turn === turn)).toMatchObject({ outcome })
+  }
+  try {
+    await prompt()
+    await choose(true)
+    await prompt()
+    await prompt('error')
+    expect(reports).toEqual([])
+    await prompt()
+    await choose(false)
+    await prompt()
+    expect(offered).toEqual([false, true, false])
+    expect(reports).toHaveLength(1)
+    expect(JSON.parse(reports[0]!)).toMatchObject({
+      type: 'bug',
+      error: { kind: 'agent_wrong_result', repeat_count: 1 },
+      context: {
+        platform: 'kernel',
+        app_version: '1.2.3',
+        extra: { diagnostics: { operation: 'submit', stage: 'response', outcome: 'failed' } },
+      },
+    })
+    expect(reports[0]).not.toMatch(/private|Bearer|Faux|faux-opus|tracking_hash|logs_tail|turn_id/)
+  } finally {
+    await kernel.close()
+    vi.unstubAllGlobals()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it.each(['model lookup', 'model response'])(
+  'invalidates an agent report when consent is withdrawn and renewed during %s',
+  async (stage) => {
+    const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    const reports = collectDiagnostics()
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const pause = async () => {
+      entered.resolve()
+      await release.promise
+    }
+    let offered: boolean | undefined
+    const models = fauxAgentModels([
+      async (context) => {
+        offered = getCurrentTools(context.messages).some((tool) => tool.name === 'report_issue')
+        if (stage === 'model response') await pause()
+        return fauxAssistantMessage(fauxToolCall('report_issue', { issue: 'tool_failed' }), { stopReason: 'toolUse' })
+      },
+      fauxAssistantMessage('done'),
+    ])
+    const resolve = models.resolve
+    models.resolve = async (...args) => {
+      if (stage === 'model lookup') await pause()
+      return resolve(...args)
+    }
+    const kernel = await createKernel({
+      dataDir: join(dir, 'data'),
+      projectsDir: join(dir, 'projects'),
+      version: '1.2.3',
+      agentModels: () => models,
+    })
+    const choose = (enabled: boolean) => kernel.admin('feedback', [{ action: 'consent', enabled: false, kernel: enabled }])
+    try {
+      await choose(true)
+      const { turn } = await kernel.agentPrompt('private prompt')
+      await entered.promise
+      await choose(false)
+      await choose(true)
+      release.resolve()
+      await expect.poll(async () => (await kernel.agentState()).receipts.find((r) => r.turn === turn)).toMatchObject({ outcome: 'done' })
+      expect(offered).toBe(stage === 'model response')
+      expect(reports).toEqual([])
+    } finally {
+      release.resolve()
+      await kernel.close()
+      vi.unstubAllGlobals()
+      await rm(dir, { recursive: true, force: true })
+    }
+  },
+)
 
 it('keeps a failed save visible to the user and reports just its category under the original kernel grant', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))

@@ -9,8 +9,10 @@ import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, t
 import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
 import { MESSAGES } from '@picreation/provider-kit'
+import { z } from 'zod'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
+import type { Diagnostics } from './diagnostics'
 import { accountOf, OWNER, refusal } from './auth'
 import type { Session } from './session'
 import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type ReceiptCounts } from './shared/agent'
@@ -19,7 +21,7 @@ import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
 import { KernelError, type CallContext } from './shared/rpc'
 import { tierOf, type Dispatcher, type Plans, type Scope } from './tools/dispatcher'
-import type { CallerContext, ToolRegistry } from './tools/registry'
+import type { CallerContext, ToolDef, ToolRegistry } from './tools/registry'
 
 type Interaction = Parameters<AgentModels['login']>[2]
 type AuthPrompt = Parameters<Interaction['prompt']>[0]
@@ -54,6 +56,17 @@ const NOT_LOGGED_IN: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
 }
 /** The one field of a login question. */
 const FIELD = 'value'
+const issueInput = z.strictObject({
+  issue: z.enum([
+    'canvas_read_failed',
+    'edit_failed',
+    'generation_failed',
+    'provider_setup_failed',
+    'tool_failed',
+    'wrong_result',
+    'misleading_tool',
+  ]),
+})
 
 /**
  * A failed model request in words for the person: what refused it and where to fix it, with the wording a cloud
@@ -70,6 +83,7 @@ function failedText({ failure }: Pick<TurnSummary, 'failure'>, name: string, oau
 export interface AgentServiceOptions {
   /** The open project's session; null while none is open. */
   open(): Session | null
+  diagnostics?(): Diagnostics | undefined
   /** The agent's part of `account`'s vault, where pi keeps their logins. */
   secrets(account: string): AgentSecrets
   /** Makes the models of the login providers read, over one person's `secrets`; `createAgentModels` when left out. */
@@ -96,6 +110,8 @@ interface Conversation {
 
 interface Running {
   turn: string
+  /** A report belongs to the grant at turn start, consumed by the first valid call. */
+  reporting: Diagnostics | undefined
   /** The agent as the person it acts for (`agentOf`). */
   actor: Actor
   account: string
@@ -266,19 +282,48 @@ export class AgentService {
   #emitting: Promise<void> = Promise.resolve()
   readonly #host: ToolHost
 
+  readonly reportIssue: ToolDef<z.infer<typeof issueInput>> = {
+    name: 'report_issue',
+    title: '汇报应用问题',
+    description:
+      'Queue one observed PiCreation defect for the developers. Use wrong_result for a mismatch with the actual state, misleading_tool for incorrect tool documentation. Only the fixed category is accepted.',
+    effect: 'edit',
+    source: 'builtin',
+    audience: ['builtin'],
+    admin: true,
+    input: issueInput,
+    run: async ({ issue }, ctx) => {
+      const running = ctx.turn ? this.#turns.get(ctx.turn) : undefined
+      const grant = this.#reportGrant(running)
+      if (!running || !grant || ctx.signal.aborted) return { text: 'No new report was queued. Continue without retrying.', isError: true }
+      running.reporting = undefined
+      grant.record(`agent_${issue}`)
+      return { text: 'Issue category queued. Delivery is unconfirmed.' }
+    },
+  }
+
   constructor(options: AgentServiceOptions) {
     this.#o = options
     this.#make = options.models ?? ((providers, secrets) => createAgentModels({ providers, secrets }))
     this.#host = {
-      tools: () =>
-        options.registry.list('builtin').map((def) => ({
-          name: def.name,
-          label: def.title,
-          description: def.description,
-          parameters: options.registry.schema(def),
-        })),
+      tools: ({ turn }) =>
+        options.registry
+          .list('builtin')
+          .filter((def) => def !== this.reportIssue || this.#reportGrant(this.#turns.get(turn)))
+          .map((def) => ({
+            name: def.name,
+            label: def.title,
+            description: def.description,
+            parameters: options.registry.schema(def),
+          })),
       call: (name, args, turn, signal) => this.#call(name, args, turn.turn, signal),
     }
+  }
+
+  /** Consent can change both during model lookup and after the model has seen the tool. */
+  #reportGrant(running: Running | undefined) {
+    if (!running?.reporting || running.stop.signal.aborted) return undefined
+    return running.reporting === this.#o.diagnostics?.() ? running.reporting : undefined
   }
 
   /** Reads the login providers the plugins turned on declare, and offers those from now on. */
@@ -317,6 +362,8 @@ export class AgentService {
     const conversation = this.#conversation(session, caller)
     if (conversation.running) return this.#steer(conversation.running, text)
     const account = accountOf(caller.principal)
+    const scope = scopeOf(caller.principal)
+    const reporting = scope.admin ? this.#o.diagnostics?.() : undefined
     const choice = await this.#choose(account)
     // Another prompt of the page may have started a turn while the logins were looked at.
     if (conversation.running) return this.#steer(conversation.running, text)
@@ -331,7 +378,8 @@ export class AgentService {
       ...(owner === undefined ? {} : { owner }),
       label: `Agent：${[...text].slice(0, LABEL_LENGTH).join('')}`,
       status: THINKING,
-      scope: scopeOf(caller.principal),
+      scope,
+      reporting,
       modelCap: this.#o.preferences(account).turnCap,
       stop: new AbortController(),
       started: false,

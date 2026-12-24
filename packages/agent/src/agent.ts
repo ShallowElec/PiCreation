@@ -22,7 +22,7 @@ export interface TurnContext {
  * kernel's dispatcher and bus, never by the prompt.
  */
 export interface ToolHost {
-  tools(): ToolSpec[]
+  tools(turn: TurnContext): ToolSpec[]
   call(
     name: string,
     args: unknown,
@@ -138,7 +138,7 @@ export class BuiltInAgent {
       // Stopped while the model was being looked up: nothing has run, so nothing is sent.
       if (stop.signal.aborted) return this.#end(summary, { stopReason: 'aborted' })
 
-      const specs = this.#o.host.tools()
+      const specs = this.#o.host.tools(turn)
       const labels = new Map(specs.map((spec) => [spec.name, spec.label]))
       const tools = specs.map((spec): AgentTool => ({
         ...spec,
