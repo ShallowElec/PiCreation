@@ -323,6 +323,8 @@ export interface PluginManagerOptions {
   changed(plugins: Plugins): void
   /** A plugin's event for its pages, checked and throttled. */
   event(event: PluginEvent): void
+  /** An engine or an edit step told to stop for `reason` has not answered in time (`HostEvents.silent`). */
+  silent(reason: unknown): void
 }
 
 export class PluginManager {
@@ -395,6 +397,10 @@ export class PluginManager {
       restarting: (backend) => backends.restarting(backend),
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
+      silent: options.silent,
+      heard: (reason) => {
+        for (const host of this.#hosts.values()) host.heard(reason)
+      },
       log: (source, level, message) => logs.add(source, level, message),
       ownFolders: options.ownFolders,
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
@@ -451,8 +457,8 @@ export class PluginManager {
               }
               if (kind === 'submitted') {
                 const state = jobState(value)
-                if (state !== undefined) submitted(state)
-                else progressError = invalidBackendReply('提交状态')
+                if (state !== undefined) return submitted(state)
+                progressError = invalidBackendReply('提交状态')
                 return undefined
               }
               if (signal.aborted) return undefined
@@ -687,6 +693,17 @@ export class PluginManager {
     return this.#serially(async () => {
       await this.#discover()
       await this.#start(restart)
+    })
+  }
+
+  /**
+   * Restarts the plugins that did not answer a cancel (`PluginHost.silent`), with their engines, as the person asks: every
+   * one, as an edit step that does not end may only be waiting for its engine. Looked for as its turn comes, so a second
+   * press restarts nothing the first did.
+   */
+  restartSilent(): Promise<void> {
+    return this.#serially(async () => {
+      for (const [id, host] of [...this.#hosts]) if (host.silent) await this.#start(id)
     })
   }
 

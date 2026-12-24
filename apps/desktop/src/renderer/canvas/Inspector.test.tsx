@@ -1063,6 +1063,18 @@ it('全部停止生成 takes the runs that wait out of the queue before it stops
   expect({ first, all: cancel.mock.calls.flat() }).toEqual({ first: ['b', 'c'], all: ['b', 'c', 'a'] })
 })
 
+it('the stop of several pictures restarts the engine once all of them stop and it does not answer', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const restarted = vi.spyOn(api, 'restartEngine').mockResolvedValue(undefined)
+  const store = storeWith([picture('a'), picture('b')], [], offered)
+  const run = { node: 'a', state: 'running', kind: 'generate', progress: 0.5, stopping: true, unanswered: true } as const
+  store.set({ runs: new Map([['a', run]]) })
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle()
+  await page.click('重新启动引擎')
+  expect(restarted).toHaveBeenCalledOnce()
+})
+
 it('a run asked for several pictures, as the run key does, leaves out the ones already queued or under way', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)

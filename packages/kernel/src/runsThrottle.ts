@@ -11,7 +11,8 @@ const EVERY_MS = 250
 const shape = (runs: readonly RunState[]): string =>
   runs
     .map((r) => {
-      const step = r.state === 'running' ? `${r.step ? `:${r.step.id}` : ''}${r.stopping ? ':stopping' : ''}` : ''
+      const step =
+        r.state === 'running' ? `${r.step ? `:${r.step.id}` : ''}${r.stopping ? ':stopping' : ''}${r.unanswered ? ':unanswered' : ''}` : ''
       return `${r.node}:${r.state}${step}${r.state !== 'failed' && r.cost ? `:${r.cost.amount}${r.cost.currency}` : ''}`
     })
     .join('\n')

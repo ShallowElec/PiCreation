@@ -133,6 +133,16 @@ describe('KeptRuns.open', () => {
       (text) => text.slice(0, text.indexOf('"results":[]') + 12),
       { runs: 0, failures: 0, paid: 0, lost: { mayBill: true } },
     ],
+    [
+      'the end of a failure and the start of the paid request after it written over',
+      (text) => text.replace(/断开".*"id":"r1"/, 'XXXX'),
+      { runs: 1, failures: 0, paid: 0, lost: { mayBill: true } },
+    ],
+    [
+      'a failure without its end before a request that is whole',
+      (text) => text.replace('断开"}},', '断开"'),
+      { runs: 1, failures: 0, paid: 1, lost: { mayBill: true } },
+    ],
     ['only a comma gone', (text) => text.replace('},{"paid"', '}{"paid"'), { runs: 1, failures: 1, paid: 1, lost: undefined }],
   ])('reads what is whole of a file with %s, and tells whether a platform may charge for what is lost', async (_, damage, read) => {
     const file = join(dir, 'runs.json')
@@ -197,5 +207,17 @@ describe('KeptRuns.move', () => {
     const moved = await KeptRuns.open(KeptRuns.fileOf(dir, '/big/海报'), damaged)
     const left = await KeptRuns.open(KeptRuns.fileOf(dir, '/old/海报'), damaged)
     expect([moved.list(), moved.failures(), left.list(), left.failures()]).toEqual([[run], [failure], [], []])
+  })
+
+  it('takes along what a kill left of a damaged file beside the place of the new one', async () => {
+    const [from, to] = [KeptRuns.fileOf(dir, '/old/海报'), KeptRuns.fileOf(dir, '/big/海报')]
+    await mkdir(join(dir, 'runs'))
+    await writeFile(from, JSON.stringify([{ failed: { node: 'b', kind: 'generate', message: '网络断开' } }, { job: 1 }]))
+    disk.refuses = (path, target) => path.endsWith('.next') && target === from
+    await KeptRuns.open(from, () => undefined)
+    disk.refuses = undefined
+    await KeptRuns.move(dir, '/old/海报', '/big/海报')
+    const moved = await KeptRuns.open(to, () => undefined)
+    expect([moved.failures().length, moved.lost]).toEqual([1, { mayBill: false }])
   })
 })
