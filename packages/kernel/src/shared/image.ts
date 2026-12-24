@@ -26,7 +26,7 @@ import { cardRoom } from './layout'
 import { MEDIA_ID } from './mediaId'
 import { filmId, filmPlace } from './film'
 import { onCanvas } from './nodeTypes'
-import { cardSettings, settingsNamed, shotAt, type SettingRef, type ShotSetting } from './shotPlaces'
+import { cardSettings, settingName, settingsNamed, shotAt, type SettingRef, type ShotSetting } from './shotPlaces'
 import { shotWords, withAvoided, withSettings } from './shotWords'
 import { chain, costSchema, outputSchema, runsOf, shown, stepSchema, stepsOf, type Link, type StepResult } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
@@ -681,6 +681,10 @@ export const settingsFor = (doc: ProjectDocument, node: string, recipe: Recipe):
 export const settingNode = (entityId: string): string => filmId('entity', entityId)
 /** Whether an input's node is a setting's record rather than a picture a line comes from. */
 export const isSettingNode = (node: string): boolean => filmPlace(node)?.type === 'entity'
+
+/** What the person knows an input's node by: the name of its card, or of the setting whose picture went along. */
+export const inputName = (doc: ProjectDocument, node: string): string =>
+  (isSettingNode(node) ? settingName(doc.nodes, filmPlace(node)?.item ?? '') : readImage(doc.nodes[node])?.name) || '未命名'
 
 /** `recipe` of picture `node` with what it says before a text's words join it as its prompt (`promptOf`). */
 export const wordedRecipe = (doc: ProjectDocument, node: string, recipe: Recipe): Recipe => ({

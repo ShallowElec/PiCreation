@@ -6,7 +6,7 @@
 import { CommandError, type ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { castOf, kindOf, readImage, shownResult, stillOf, type CastMember } from '@picreation/kernel/shared/image'
 import { withJoined } from '@picreation/kernel/shared/editCut'
 import { cutWithout, shotRuns, takenOut } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
@@ -53,12 +53,15 @@ interface ShotMedia {
   name?: string
 }
 
-interface ShotRefStatus {
+export interface ShotRefStatus {
   validCount: number
   staleIds: string[]
-  checkedNames: string[]
+  /** The settings whose pictures go along. */
+  withNames: string[]
   missingNames: string[]
   olderNames: string[]
+  /** The model of its card takes no reference. */
+  unsupported: boolean
   needsAttention: boolean
   label: string
 }
@@ -69,23 +72,44 @@ const UNKNOWN = '未连接，提交状态待确认'
 /** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
 
-/** Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. */
-export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, film?: OpenFilm): ShotRefStatus {
+/**
+ * Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. `cast`
+ * is what its card is made with (`castOf`), where it has one; a shot without one will be made with all it is bound to.
+ */
+export function shotRefStatus(
+  shot: StoryShot,
+  validIds: ReadonlySet<string>,
+  film?: OpenFilm,
+  cast?: readonly CastMember[],
+): ShotRefStatus {
   const staleIds = shot.imageIds.filter((id) => !validIds.has(id))
   const validCount = shot.imageIds.length - staleIds.length
   const settings = film ? shotSettings(film, shot) : []
   const visualSettings = settings.filter((setting) => setting.entity.kind !== 'voice')
-  const checkedNames = visualSettings.map((setting) => setting.entity.name)
+  const names = cast
+    ? cast.filter((one) => one.sent.length)
+    : visualSettings.flatMap(({ entity, missingPicture }) => (missingPicture || entity.kind === 'world' ? [] : [entity]))
+  const withNames = names.map(({ name }) => name)
+  const unsupported = !!cast?.some((one) => one.lacks === 'unsupported')
   const missingNames = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity.name)
   const olderNames = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity.name)
   const wantsRef = Boolean(shot.references.trim() || shot.people.trim() || shot.scene.trim())
   const labels = [
     ...(staleIds.length > 0 ? ['参考图已失效'] : []),
-    ...(missingNames.length > 0 ? [`缺${missingNames.join('、')}参考`] : []),
+    ...(missingNames.length > 0 ? [`${missingNames.join('、')}缺图`] : []),
     ...(olderNames.length > 0 ? [`${olderNames.join('、')}旧版`] : []),
     ...(visualSettings.length === 0 && validCount === 0 && !staleIds.length && wantsRef ? ['缺参考图'] : []),
   ]
-  return { validCount, staleIds, checkedNames, missingNames, olderNames, needsAttention: labels.length > 0, label: labels.join(' · ') }
+  return {
+    validCount,
+    staleIds,
+    withNames,
+    missingNames,
+    olderNames,
+    unsupported,
+    needsAttention: labels.length > 0,
+    label: labels.join('，'),
+  }
 }
 
 /** What stands for `source` when small; null for a video without a poster. */
@@ -237,6 +261,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setSubmittedRequest(null)
   }, [episode.suggestions, pendingRequest, submittedRequest])
 
+  const refOf = (shot: StoryShot) => {
+    const card = linked(shot.id)
+    const recipe = card === undefined ? undefined : readImage(doc.nodes[card])?.recipe
+    return shotRefStatus(shot, validChoiceIds, film, card !== undefined && recipe ? castOf(doc, card, recipe, backend) : undefined)
+  }
   const lengthOf = (shot: StoryShot) => ({ ...shotLength(doc, shot, backend), ...shotRuns(doc, shot, backend) })
 
   const locateAllOnCanvas = () => {
@@ -632,8 +661,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             store={store}
             doc={doc}
             plan={plan}
-            film={film}
-            validChoiceIds={validChoiceIds}
+            refOf={refOf}
             mayEdit={mayEdit}
             locked={busy}
             focus={scriptFocus}
@@ -678,7 +706,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             store={store}
             doc={doc}
             plan={plan}
-            film={film}
+            refOf={refOf}
             choices={choices}
             validChoiceIds={validChoiceIds}
             mayEdit={mayEdit}

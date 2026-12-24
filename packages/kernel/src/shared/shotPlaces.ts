@@ -80,6 +80,9 @@ function foundIn(nodes: Nodes): Found {
 /** Every shot in a storyboard of the film `nodes` hold, by its id. */
 export const shotPlaces = (nodes: Nodes): ReadonlyMap<string, ShotPlace> => foundIn(nodes).places
 
+/** What setting `entityId` of the film `nodes` hold is called; undefined for one that is gone. */
+export const settingName = (nodes: Nodes, entityId: string): string | undefined => foundIn(nodes).entities.get(entityId)?.name
+
 /** The settings `refs` name in the film `nodes` hold, as they are now. */
 export const settingsNamed = (nodes: Nodes, refs: readonly SettingRef[]): readonly ShotSetting[] =>
   refs.length ? settingsOf(foundIn(nodes).entities, refs) : []

@@ -1,4 +1,4 @@
-import { fitChange, PROMPT, runnableModels, type Input, type Recipe, type Socket } from '@picreation/kernel/shared/image'
+import { fitChange, PROMPT, runnableModels, type ImageParams, type Input, type Recipe, type Socket } from '@picreation/kernel/shared/image'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { jump } from '../../places/places'
@@ -8,12 +8,15 @@ import { cardInputIssue, draftBlocker, engineWay, startsFrom } from '../CardCont
 import type { SaidCost } from '../prices'
 import { useNewCost } from './useCheck'
 
+/** A picture that nobody has told whom it shows. */
+const OF_NOTHING = {}
+
 /**
  * A new picture's `recipe` while it is written, on its card (DraftCard) or on the empty canvas (Starters): the model it
  * is given once one can run, what keeps it from being made, and what its 生成 button does, which `runKey` holds while
  * it shows, so Ctrl+Enter does it too with the keys elsewhere. `create` makes the picture, and a copy with each of
  * `others`, at what the button says that they cost (`cost`, DraftGo), nothing while it says none; `inputs` are what feeds
- * it, by role. `picked` says that the person had picked its model before it showed here.
+ * it, by role, and `of` whose settings it goes by. `picked` says that the person had picked its model before it showed here.
  */
 export function useNewPicture({
   store,
@@ -21,6 +24,7 @@ export function useNewPicture({
   picked,
   others = [],
   inputs,
+  of = OF_NOTHING,
   change,
   create,
   runKey,
@@ -30,6 +34,7 @@ export function useNewPicture({
   picked?: boolean | undefined
   others?: readonly act.ModelPick[]
   inputs: readonly { from: string; role: Socket }[]
+  of?: Pick<ImageParams, 'shotId' | 'cast' | 'castOut'>
   change(update: (recipe: Recipe) => Recipe): void
   create(cost: SaidCost | undefined): void
   runKey?: RefObject<(() => void) | null> | undefined
@@ -54,16 +59,15 @@ export function useNewPicture({
     latest.current((r) => fitChange(r, { model, tier }, store.state.backend))
   }, [refill, store])
   const blocked = draftBlocker(backend, recipe, envs)
-  const issue = cardInputIssue(
-    backend,
-    recipe,
-    inputs.map((i) => i.role),
-  )
+  const sockets = inputs.map((i) => i.role)
+  const sent = useStore(store, (s) => act.newCast(s, of, sockets, recipe).flatMap((one) => one.sent).length)
+  const issue = cardInputIssue(backend, recipe, [...sockets, ...Array.from({ length: sent }, () => 'reference' as const)])
   const cost = useNewCost(
     store,
     recipe,
     others,
     inputs.flatMap(({ from, role }): Omit<Input, 'asset'>[] => (role === PROMPT ? [] : [{ role, node: from }])),
+    of,
   )
   const starts = startsFrom(backend, blocked)
   // Its run button's menu: the way out of a workflow its server's owner declined, where nothing changes the recipe until

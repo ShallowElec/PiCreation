@@ -129,6 +129,7 @@ import { InputPorts } from './Ports'
 import { runLook } from './runLook'
 import { Instead } from './RunStatus'
 import { blockerWords, type RunStep } from './stepState'
+import { useCast } from './hooks/useCast'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown, type NotMade } from './hooks/useDraft'
 import { useNewPicture } from './hooks/useNewPicture'
@@ -614,6 +615,7 @@ function PictureCardView(props: CardProps) {
       }
     })
   }, [linkedKey, mayEdit, store])
+  const cast = useCast(store, id)
   const [justMade, seen] = useJustMade(p, run, selected)
   // The start it waits on, carried over from the new picture a press away made it from (`awaitingStart`).
   const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
@@ -795,6 +797,8 @@ function PictureCardView(props: CardProps) {
                   model={recipe.model}
                   output={recipe.output}
                   linked={linkedInputs}
+                  cast={cast}
+                  takeOff={(entityId) => act.takeSettingOff(store, id, entityId)}
                   hasPromptLink={!!fromText}
                   expanded={solo}
                   mayEdit={mayEdit}
@@ -810,6 +814,7 @@ function PictureCardView(props: CardProps) {
                     from={fromText}
                     mode={storedTextMode(node)}
                     prompt={words}
+                    settings={cast}
                     own={own}
                     invalid={!prompted(backend, p) ? '当前工作流不接收提示词' : undefined}
                     {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
@@ -1076,15 +1081,23 @@ export function DraftCard({
   }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
+  const of = act.draftOf(doc, draft)
   const { blocked, issue, starts, choosing, menu, go, cost, ready } = useNewPicture({
     store,
     recipe,
     others,
     inputs: draft.inputs,
+    of,
     change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
     create: (cost) => create(true, others, cost),
     runKey,
   })
+  const cast = act.newCast(
+    { doc, backend },
+    of,
+    draft.inputs.map((i) => i.role),
+    recipe,
+  )
   const spec = modelInputs(backend, recipe.model, recipe.output)
   const takesPrompt = spec.prompt
   const linkedInputs: LinkedInput[] = pictures.map((input, index) => {
@@ -1308,6 +1321,8 @@ export function DraftCard({
               model={recipe.model}
               output={recipe.output}
               linked={linkedInputs}
+              cast={cast}
+              takeOff={(entityId) => change((d) => ({ ...d, ...act.withoutSetting(act.draftOf(store.state.doc, d), entityId) }))}
               hasPromptLink={!!fromText}
               expanded
               mayEdit
@@ -1321,6 +1336,7 @@ export function DraftCard({
                   from={fromText}
                   mode={act.draftTextMode(draft)}
                   prompt={words}
+                  settings={cast}
                   own={field}
                   invalid={!takesPrompt ? '当前工作流不接收提示词' : undefined}
                   unlink={() => change(({ textMode: _kept, ...d }) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}

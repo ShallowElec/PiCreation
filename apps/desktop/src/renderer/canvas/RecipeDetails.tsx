@@ -26,11 +26,13 @@ import {
   type Recipe,
   type Result,
 } from '@picreation/kernel/shared/image'
+import { shotAt } from '@picreation/kernel/shared/shotPlaces'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Output } from '@picreation/kernel/shared/steps'
 import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { kindName } from '../film/shotSettings'
 import { CancelButton, Text as TextGlyph } from '../icons'
 import { Said } from '../said'
 import { byFamily, familyName, loraName } from '../labels'
@@ -40,6 +42,8 @@ import { holds, useStore, type Store } from '../store'
 import { stateTip, Chip as Tag } from '../ui/labels'
 import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
 import { DenoiseEnds, hueOf, RoleItems, RoleTag } from './EdgeChip'
+import { castLack, chooseModel } from './CardControls'
+import { useCast } from './hooks/useCast'
 import { FirstUse, useTaskNeed } from './FirstUse'
 import { PipelineView } from './PipelineView'
 import { RemovePart } from './RecipeBar'
@@ -108,10 +112,13 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const library = useStore(store, (s) => s.models.models)
   // One switch for the picture's LoRA, VAE and adapter pickers: whether they list those made for other base models.
   const [all, setAll] = useState(false)
+  const cast = useCast(store, id)
   const p = readImage(doc.nodes[id])
   if (!p?.recipe) return null
   const recipe = p.recipe
   const set = (patch: Parameters<typeof act.setRecipe>[2]) => act.setRecipe(store, id, patch)
+  // It goes by settings of its own while its shot has others to go back to.
+  const apart = (p.cast || p.castOut?.length) && p.shotId !== undefined && !!shotAt(doc.nodes, p.shotId)?.settings.length
   const inputs = inputEdges(doc, id)
   const inputSpec = modelInputs(backend, recipe.model, recipe.output)
   const text = promptSource(doc, id)
@@ -258,7 +265,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
     </>,
     null,
     <>
-      {inputs.length === 0 && !text && (
+      {inputs.length === 0 && !text && cast.length === 0 && (
         <div className="inspector-empty">
           <b>没有输入</b>
           <span>
@@ -340,6 +347,46 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           </div>
         )
       })}
+      {cast.map((one) => {
+        const lack = castLack(one)
+        const [still] = one.pictures
+        return (
+          <div key={one.entityId} className="input-row">
+            {still ? (
+              <img src={thumbUrl(still)} alt="" />
+            ) : (
+              <span className="thumb-empty">
+                <TextGlyph />
+              </span>
+            )}
+            <span className="input-name" data-tip={one.name} aria-description={one.name}>
+              {one.name}
+            </span>
+            <span className="input-cast">
+              <Tag>{kindName[one.kind]}</Tag>
+              {lack && (
+                <Tag tone="warn" tip={lack.tip}>
+                  {lack.badge}
+                </Tag>
+              )}
+            </span>
+            <CancelButton small label={`去掉「${one.name}」`} onClick={() => act.takeSettingOff(store, id, one.entityId)} />
+          </div>
+        )
+      })}
+      {cast.some((one) => one.lacks === 'unsupported') && (
+        <p className="quiet">
+          这个模型不支持参考图
+          <button type="button" className="link" onClick={() => chooseModel(store, id)}>
+            换模型
+          </button>
+        </p>
+      )}
+      {apart && (
+        <button type="button" className="link" onClick={() => void act.followSettings(id)}>
+          恢复镜头的参考
+        </button>
+      )}
     </>,
   ]
   return { bodies, vae, lackedVae: lackedVae !== undefined }

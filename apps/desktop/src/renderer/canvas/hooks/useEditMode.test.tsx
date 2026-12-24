@@ -20,7 +20,7 @@ import { createSweep } from '../../actions/image'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { storyOf } from '../../storyboard/fakeStory'
+import { linOf, storyOf } from '../../storyboard/fakeStory'
 import { register } from '../../unsaved'
 import type { AddRow } from '../addRows'
 import { toScreen, type Camera, type Rect } from '../camera'
@@ -1143,6 +1143,26 @@ it.each<[string, (m: Making) => unknown, string]>([
   ['做同款, of no shot, has what the shot says as its own', drafted((m) => m.edit.sameAs('p')), '船靠岸'],
 ])('of a card that follows its shot, %s', async (_, make, prompt) => {
   expect((await madeBy(make, '')).map((p) => p.recipe?.prompt)).toEqual([prompt])
+})
+
+it.each<[string, (m: Making) => unknown, object]>([
+  ['做同款, as its own, and leaves what she looks like to her', drafted((m) => m.edit.sameAs('p')), { cast: ['lin'], prompt: '船靠岸' }],
+  ['图生视频, by the shot', drafted((m) => m.edit.imageToVideo('p')), { shot: 's3', prompt: '' }],
+  ['变体, by the shot', (m) => m.edit.variant('p'), { shot: 's3', prompt: '' }],
+])('of a card with 林夏 of its shot, she stays with %s', async (_, make, kept) => {
+  const story = { ...storyOf('s3', '船靠岸'), ...linOf(`${'8'.repeat(64)}.png`, 's3') }
+  const [p] = await madeBy(make, '', { story })
+  const found = { cast: p?.cast?.map((ref) => ref.entityId), shot: p?.shotId, prompt: p?.recipe?.prompt }
+  expect(JSON.parse(JSON.stringify(found))).toEqual(kept)
+})
+
+it('a cell of 参数网格 of a card with 林夏 leaves to her what she adds to its words', async () => {
+  const story = { ...storyOf('s3', '船靠岸'), ...linOf(undefined, 's3') }
+  const cell = { ...shotRecipe, prompt: '船靠岸。林夏：短发。', negative: '眼镜', cfg: 9 }
+  const [p] = await madeBy((m) => createSweep(m.store, 'p', [{ row: 0, col: 0, name: '1', recipe: cell }], '网格', () => false), '', {
+    story,
+  })
+  expect(p?.recipe).toMatchObject({ prompt: '', negative: '', cfg: 9 })
 })
 
 it('对比 weighs what another model would make of a card that follows its shot with the words of the shot', async () => {

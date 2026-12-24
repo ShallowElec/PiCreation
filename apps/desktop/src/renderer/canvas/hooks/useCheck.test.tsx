@@ -234,7 +234,7 @@ it.each<[string, (props: { store: Store }) => ReactNode]>([
     'a new picture',
     ({ store }) => {
       const written = readImage(useStore(store, (s) => s.doc).nodes['p'])!.recipe!
-      return <p>{useNewCost(store, written, [], [])?.costs[0]?.amount ?? '无法生成'}</p>
+      return <p>{useNewCost(store, written, [], [], {})?.costs[0]?.amount ?? '无法生成'}</p>
     },
   ],
 ])('%s refused for its words is checked again once they change, and once only for each', async (_, Said) => {

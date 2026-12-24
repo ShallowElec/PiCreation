@@ -19,6 +19,7 @@ import { closesOnEscape, useEscapeBack } from '../modal'
 import { useForms, useUnsent } from '../panels'
 import { Said } from '../said'
 import { useStore, type Store } from '../store'
+import { kindName } from './shotSettings'
 import './library.css'
 
 export interface LibraryProps {
@@ -36,14 +37,6 @@ export interface LibraryProps {
 type Tab = 'materials' | 'entities'
 type MaterialDraft = Pick<Material, 'collection' | 'origin'> & { name: string; tags: string }
 const kinds: readonly Entity['kind'][] = ['character', 'place', 'prop', 'voice', 'world', 'style']
-const kindName: Record<Entity['kind'], string> = {
-  character: '人物',
-  place: '场景',
-  prop: '道具',
-  voice: '声音',
-  world: '世界',
-  style: '视听',
-}
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
 const materialOf = (source: FilmSource, name = source.name): Material => ({
   id: newId('media'),
@@ -151,7 +144,7 @@ function MediaPreview({ source }: { source: FilmSource }) {
 
 /** A setting that has no picture to go by yet, which a voice has no use for. */
 export const lacksPicture = ({ kind, revisions, current }: Entity): boolean =>
-  kind !== 'voice' && !revisions.find(({ id }) => id === current)?.references.some((source) => source.kind === 'image')
+  kind !== 'voice' && kind !== 'world' && !revisions.find(({ id }) => id === current)?.references.some((source) => source.kind === 'image')
 
 const compatibleReference = (entity: Entity, source: FilmSource) =>
   entity.kind === 'voice' ? source.kind === 'audio' : source.kind === 'image'
@@ -813,7 +806,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       <span>{assigned ? (assigned.revisionId === entity.current ? '当前版本' : '旧版本') : '未用于此镜'}</span>
                       {(!assigned || assigned.revisionId === entity.current) && (
                         <button type="button" disabled={readOnly || !!assigned} onClick={() => assign(entity)}>
-                          {assigned ? '已使用' : '用于此镜'}
+                          {assigned ? '已用于此镜' : '用于此镜'}
                         </button>
                       )}
                       {assigned && assigned.revisionId !== entity.current && (

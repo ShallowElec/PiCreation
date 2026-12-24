@@ -11,16 +11,19 @@ import {
   readsDepth,
   remakesSame,
   runRecipe,
+  settingsFor,
   shownAsset,
   stepChain,
   sumCosts,
+  type ImageParams,
   type Input,
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { priceOf, stepsShown, type JobCheck } from '@picreation/kernel/shared/places'
+import type { ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
-import type * as act from '../../actions'
+import * as act from '../../actions'
 import { wordsOf } from '../../../shared/failure'
 import { api } from '../../bridge'
 import { cardsSaved } from '../../film/project'
@@ -73,10 +76,14 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
  */
 const butWords = (recipe: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
 
-/** What feeds picture `id`, as its check reads it: each picture with what it shows, and whether a text does. */
-const fedBy = (doc: ProjectDocument, id: string): unknown[] => [
+/** The pictures `settings` can send along, for the key of a check. */
+const picturesOf = (settings: readonly ShotSetting[]) => settings.map(({ entityId, pictures }) => [entityId, pictures])
+
+/** What feeds picture `id`, as its check reads it: each picture with what it shows, whether a text does, and its settings' pictures. */
+const fedBy = (doc: ProjectDocument, id: string, recipe: Recipe): unknown[] => [
   inputEdges(doc, id).map((e) => [e.role, e.edge.from.node, shownAsset(doc, e.edge.from.node)]),
   promptSource(doc, id) !== null,
+  picturesOf(settingsFor(doc, id, recipe)),
 ]
 
 /**
@@ -161,7 +168,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         id,
         butWords(recipe),
         others,
-        fedBy(doc, id),
+        fedBy(doc, id, own),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
         depthKey(doc, backend, id, recipe),
         stopped,
@@ -254,7 +261,7 @@ export function pressCost(
 
 /**
  * What the button of a picture that is only being written says that it costs, by the checks of the places it runs on, as
- * its card's will: `recipe`, a copy with each of `others`, and the pictures `inputs` feed them. A place that charges
+ * its card's will: `recipe`, a copy with each of `others`, the pictures `inputs` feed them, and the settings `of` says they go by. A place that charges
  * nothing is not asked. Null until all have answered as the recipe is now, and where one would refuse it.
  */
 export function useNewCost(
@@ -262,6 +269,7 @@ export function useNewCost(
   recipe: Recipe,
   others: readonly act.ModelPick[],
   inputs: readonly Omit<Input, 'asset'>[],
+  of: Pick<ImageParams, 'shotId' | 'cast' | 'castOut'>,
 ): (Pick<RunCost, 'costs' | 'unpriced'> & { said: SaidCost }) | null {
   const backend = useStore(store, (s) => s.backend)
   const recipes = [recipe, ...others.map((pick) => fitChange(recipe, pick, backend))]
@@ -269,10 +277,11 @@ export function useNewCost(
   const paid = models.map((model) => mayCharge(backend, model))
   // One of them may still be being made, and a check reads what they show.
   const shown = useStore(store, (s) => JSON.stringify(inputs.map((i) => shownAsset(s.doc, i.node))))
+  const cast = useStore(store, (s) => JSON.stringify(picturesOf(act.newSettings(s.doc, of, recipe))))
   const asks = paid.includes(true)
-  const key = asks ? JSON.stringify([recipes.map(butWords), inputs, shown, placesKey(backend, models)]) : ''
+  const key = asks ? JSON.stringify([recipes.map(butWords), inputs, shown, cast, placesKey(backend, models)]) : ''
   const answers = useAnswers(key, wordsIn(recipe), () =>
-    recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true }))),
+    recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs], of) : Promise.resolve({ ok: true }))),
   )
   const checks = asks
     ? (answers ?? []).flatMap((s) => (s.status === 'fulfilled' && s.value.ok ? [s.value] : []))
@@ -311,7 +320,13 @@ export function useEstimate(store: Store, ids: readonly string[], whole = false)
   const key = JSON.stringify([
     left,
     stopped,
-    recipes.map(({ id, recipe }) => [id, recipe, fedBy(doc, id), placesKey(backend, [recipe.model]), depthKey(doc, backend, id, recipe)]),
+    recipes.map(({ id, recipe }) => [
+      id,
+      recipe,
+      fedBy(doc, id, recipe),
+      placesKey(backend, [recipe.model]),
+      depthKey(doc, backend, id, recipe),
+    ]),
     stepsKeys,
   ])
   const [result, setResult] = useState<RunCost | null>(null)

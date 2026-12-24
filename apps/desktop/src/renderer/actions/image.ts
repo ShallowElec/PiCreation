@@ -5,6 +5,7 @@
 import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import {
   canMake,
+  castAmong,
   connectBlocker,
   connectedSockets,
   currentInputs,
@@ -23,7 +24,9 @@ import {
   roleName,
   runnableModels,
   runRecipe,
+  runSockets,
   sameShot,
+  settingsFor,
   shotPrompt,
   shownAsset,
   stepChain,
@@ -31,6 +34,7 @@ import {
   sumCosts,
   takes,
   videoOf,
+  type CastMember,
   type ImageParams,
   type Recipe,
   type Result,
@@ -42,6 +46,7 @@ import { stepsOf } from '@picreation/kernel/shared/steps'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
+import { cardSettings, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
@@ -135,6 +140,9 @@ export interface Draft {
   moves?: string
   /** The picture it will feed, and in what role: one started from an empty input port. */
   feeds?: { node: string; role: Role }
+  /** The settings it is made with and those taken off it, where they are its own (`ImageParams`). */
+  cast?: ImageParams['cast']
+  castOut?: ImageParams['castOut']
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
   /**
@@ -212,11 +220,48 @@ export function goneInputs(doc: ProjectDocument, d: Draft, names?: ReadonlyMap<s
  * What the picture draft `d` becomes takes of the one 图生视频 was asked of, its name and its shot (`videoOf`). A first
  * frame alone does not tell: a wire let go on empty canvas may start another shot on it.
  */
-const draftShows = (doc: ProjectDocument, d: Draft) => (d.moves === undefined ? {} : videoOf(doc, d.recipe.output, d.inputs, d.moves))
+const draftShows = (doc: ProjectDocument, d: Draft) => ({
+  ...(d.moves !== undefined && videoOf(doc, d.recipe.output, d.inputs, d.moves)),
+  ...(d.cast && { cast: d.cast }),
+  ...(d.castOut && { castOut: d.castOut }),
+})
+
+/** Whose settings draft `d` goes by: its shot's, or its own. */
+export function draftOf(doc: ProjectDocument, d: Draft): Pick<ImageParams, 'shotId' | 'cast' | 'castOut'> {
+  const { shotId, cast, castOut } = draftShows(doc, d)
+  return { ...(shotId !== undefined && { shotId }), ...(cast && { cast }), ...(castOut && { castOut }) }
+}
+
+/** The settings of what `of` says a new picture of `recipe` is of, as its card's will be (`settingsFor`). */
+export const newSettings = (doc: ProjectDocument, of: Partial<ImageParams>, recipe: Recipe): readonly ShotSetting[] =>
+  recipe.output === 'audio' ? [] : cardSettings(doc.nodes, of)
+
+/** `newSettings` with which of their pictures go along with what `sockets` bring. */
+export const newCast = (
+  { doc, backend }: Pick<State, 'doc' | 'backend'>,
+  of: Partial<ImageParams>,
+  sockets: readonly Socket[],
+  recipe: Recipe,
+): CastMember[] => castAmong(newSettings(doc, of, recipe), sockets, recipe, backend)
+
+/** What is a card's own of its settings, `own` until now, once setting `entityId` is taken off it. */
+export const withoutSetting = ({ cast, castOut = [] }: Pick<ImageParams, 'cast' | 'castOut'>, entityId: string) =>
+  cast ? { cast: cast.filter((ref) => ref.entityId !== entityId) } : { castOut: [...castOut, entityId] }
+
+/** Takes setting `entityId` off picture `id` alone; its shot keeps it. */
+export function takeSettingOff(store: Store, id: string, entityId: string): void {
+  const p = readImage(store.state.doc.nodes[id])
+  if (p) void send('image.setCast', { id, ...withoutSetting(p, entityId) })
+}
+
+/** Has picture `id` go by all the settings of its shot again. */
+export const followSettings = (id: string) => send('image.setCast', { id })
 
 /** What draft `d` says before a text's words join it: its own prompt, or without one the words of the shot it is for. */
 export const draftPrompt = (doc: ProjectDocument, d: Draft): string =>
-  d.recipe.prompt.trim() ? d.recipe.prompt : (shotPrompt(doc, draftShows(doc, d).shotId, d.recipe.output) ?? d.recipe.prompt)
+  d.recipe.prompt.trim()
+    ? d.recipe.prompt
+    : (shotPrompt(doc, draftShows(doc, d).shotId, d.recipe.output, newSettings(doc, draftOf(doc, d), d.recipe)) ?? d.recipe.prompt)
 
 /**
  * `next`, what a change made of `recipe`, for a card that starts with `startOf` its recipe (`shotRecipe`). On another model
@@ -478,7 +523,7 @@ export interface ModelPick {
 
 export type RunsWith = ReturnType<typeof runsWith>
 
-/** What card `id` is run with: its recipe with the words that feed it, the pictures it reads, and its edit steps. */
+/** What card `id` is run with: its recipe with the words that feed it, the pictures it reads, its settings, and its edit steps. */
 export function runsWith(doc: ProjectDocument, id: string) {
   const p = readImage(doc.nodes[id])
   // What another person's tool is set to is no part of the picture yet (`Step.draft`).
@@ -487,7 +532,7 @@ export function runsWith(doc: ProjectDocument, id: string) {
   // The project leaves these out of a recipe it saves where they say nothing, which is no change of it.
   const { source, plugins = {}, modelFields = {}, ...recipe } = runRecipe(doc, id, p.recipe)
   const file = source?.model === recipe.model ? source : undefined
-  return { recipe: { ...recipe, file, plugins, modelFields }, inputs: currentInputs(doc, id), steps }
+  return { recipe: { ...recipe, file, plugins, modelFields }, inputs: currentInputs(doc, id), cast: settingsFor(doc, id, p.recipe), steps }
 }
 
 /**
@@ -883,9 +928,8 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   const recipe = p.recipe
   // A new input may have arrived after the models were picked. Check every copy before the first paid run.
   const { backend, doc } = store.state
-  const sockets = connectedSockets(doc, id)
   for (const { model } of [recipe, ...others]) {
-    const issue = inputIssue(backend, model, recipe.output, sockets)
+    const issue = inputIssue(backend, model, recipe.output, runSockets(doc, id, { ...recipe, model }, backend))
     if (issue) {
       toast(`${backend.models.find((m) => m.id === model)?.name ?? model}：${issue}`)
       return []
@@ -955,10 +999,11 @@ export async function createSweep(
 ): Promise<{ frame: string; box: Rect } | null> {
   const isCut = watchConnection(store)
   if (store.state.online) await store.caughtUp()
-  const says = () => {
+  const runsAs = () => {
     const recipe = readImage(store.state.doc.nodes[id])?.recipe
-    return recipe && runRecipe(store.state.doc, id, recipe).prompt
+    return recipe && runRecipe(store.state.doc, id, recipe)
   }
+  const says = () => runsAs()?.prompt
   const said = says()
   if (isCut() || !(await ready(store, [id], '生成', { copied: true }))) return null
   const { doc } = store.state
@@ -969,8 +1014,9 @@ export async function createSweep(
   // the text's line, joined as the source's are, so writing in the text or the shot changes it too; one whose prompt it
   // changed holds the words as its own.
   const text = promptSource(doc, id)
-  const own = p.recipe.prompt
+  const own = p.recipe
   const words = says()
+  const negative = runsAs()?.negative
   if (words !== said) {
     toast('提示词已更新，请重新生成网格')
     return null
@@ -982,7 +1028,9 @@ export async function createSweep(
   // Cells are pitched by all a card draws, its title, ports and control row, so none lands on its neighbour's.
   const footprint = pictureFootprint({ x: 0, y: 0, w: p.size, h: cellH })
   const placed = cells.map((c, i) => {
-    const recipe = keeps(c) ? { ...c.recipe, prompt: own } : c.recipe
+    // What its settings are to be without is added again as the cell runs.
+    const kept = c.recipe.negative === negative ? { ...c.recipe, negative: own.negative } : c.recipe
+    const recipe = keeps(c) ? { ...kept, prompt: own.prompt } : kept
     const params: ImageParams = {
       ...sameShot(p, recipe.prompt),
       // A cell is told from the others by its values.

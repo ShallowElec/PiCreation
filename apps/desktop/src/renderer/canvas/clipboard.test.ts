@@ -3,7 +3,7 @@ import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { storyOf } from '../storyboard/fakeStory'
+import { linOf, storyOf } from '../storyboard/fakeStory'
 import { assetsOf, copy, namedHere, placed, settledIn, transfer, type Copied } from './clipboard'
 import { incoming } from './incoming'
 import { intersects } from './geometry'
@@ -153,6 +153,21 @@ describe('a copied card that follows a shot of a film', () => {
     // When it came to its shot, and whose words its prompt is, are told of the card itself, not of a copy.
     expect(Object.keys(params)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(shotSince|lastWords)$/)]))
     expect({ words: 'words' in node, shotId, prompt: recipe?.prompt }).toEqual({ words: false, shotId: undefined, ...shot, prompt })
+  })
+
+  const own = { ...p, params: { ...p.params, shotId: 's1', recipe: { ...copiedRecipe(['p', 't']), prompt: '雨中的码头' } } }
+  const cast = { nodes: { p: own, ...storyOf('s1', '船靠岸'), ...linOf(file('8'), 's1') }, edges: {} } as unknown as ProjectDocument
+  it.each<[string, ProjectDocument, object]>([
+    [
+      'them as its own where the project has them',
+      { nodes: linOf(file('8')), edges: {} },
+      { cast: ['lin'], prompt: '雨中的码头', negative: '' },
+    ],
+    ['what they look like elsewhere', described(), { cast: undefined, prompt: '雨中的码头。林夏：短发。', negative: '眼镜' }],
+  ])('keeps, of the people of a shot that is gone, %s', (_, into, kept) => {
+    const [node] = settledIn(copy(cast, ['p'], () => undefined)!.nodes, into)
+    const { cast: refs, recipe } = node!.params as unknown as ImageParams
+    expect({ cast: refs?.map((r) => r.entityId), prompt: recipe?.prompt, negative: recipe?.negative }).toEqual(kept)
   })
 
   it('gives other apps what the shot says', () => {

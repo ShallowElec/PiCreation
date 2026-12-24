@@ -9,6 +9,7 @@ import {
   readImage,
   replacedLine,
   type ImageParams,
+  type ownCast,
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
@@ -29,7 +30,7 @@ import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
-import { changeCards, leftOfCards } from '../film/project'
+import { cardsSaved, changeCards, leftOfCards } from '../film/project'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
@@ -482,6 +483,19 @@ export function setRecipe(store: Store, id: string, patch: Partial<Recipe>, was:
   const follows = patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)
   const name = follows ? nameFromPrompt(patch.prompt!) : cellRenamed(store.state, p, recipe)
   changeCards(store, [{ id, params: { recipe, name }, was: { recipe: before } }])
+}
+
+/**
+ * Gives picture `id` back the fields `patch` of an older result's recipe and `cast`, what is its own of the settings that
+ * result was made with (`ownCast`), in one undo step.
+ */
+export async function takeBack(store: Store, id: string, patch: Partial<Recipe>, cast: ReturnType<typeof ownCast>): Promise<void> {
+  if (!cast) return setRecipe(store, id, patch)
+  await cardsSaved(store, [id])
+  const p = readImage(store.state.doc.nodes[id])
+  if (!p?.recipe) return
+  const name = patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt) ? nameFromPrompt(patch.prompt) : p.name
+  await send('image.setRecipe', { id, recipe: patch, name, cast })
 }
 
 /** Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. */

@@ -943,7 +943,7 @@ it('checks every matching visual setting without treating another entity referen
 
   expect(status.missingNames).toEqual(['林遥'])
   expect(status.olderNames).toEqual(['林遥'])
-  expect(status.label).toBe('缺林遥参考 · 林遥旧版')
+  expect(status.label).toBe('林遥缺图，林遥旧版')
   expect(status.label).not.toContain('防波堤')
   expect(status.label).not.toContain('录音机')
   expect(status.label).not.toContain('父亲')
@@ -957,11 +957,11 @@ it('checks every matching visual setting without treating another entity referen
   const boardStore = storyStore({ document })
   boardStore.set({ workspace: 'board' })
   const board = mount(<StoryEditor store={boardStore} mode="board" />)
-  expect(board.text()).toContain('缺林遥参考 · 林遥旧版')
+  expect(board.text()).toContain('林遥缺图，林遥旧版')
 
   const scriptStore = storyStore({ document })
   const script = mount(<StoryEditor store={scriptStore} mode="script" />)
-  expect(script.text()).toContain('缺林遥参考 · 林遥旧版')
+  expect(script.text()).toContain('林遥缺图，林遥旧版')
 })
 
 it('locks the workspace content with inert while cards are added and unlocks for retry on failure', async () => {

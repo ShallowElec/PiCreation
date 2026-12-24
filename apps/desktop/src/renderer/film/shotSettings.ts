@@ -1,6 +1,15 @@
 import { activeEpisode, type Entity, type EntityRevision, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { StoryShot } from '@picreation/kernel/shared/story'
 
+export const kindName: Record<Entity['kind'], string> = {
+  character: '人物',
+  place: '场景',
+  prop: '道具',
+  voice: '声音',
+  world: '世界',
+  style: '视听',
+}
+
 export interface ShotSetting {
   entity: Entity
   revision?: EntityRevision
@@ -8,35 +17,23 @@ export interface ShotSetting {
   missingPicture: boolean
 }
 
-function appearsInShot(entity: Entity, shot: StoryShot): boolean {
-  const text =
-    entity.kind === 'character'
-      ? shot.people
-      : entity.kind === 'place'
-        ? shot.scene
-        : entity.kind === 'prop'
-          ? `${shot.action}\n${shot.references}`
-          : ''
-  return Boolean(text && text.includes(entity.name))
-}
-
 /**
- * A visual setting is relevant only when this shot names it, or when the shot already keeps a frozen revision.
- * Voice settings deliberately do not create picture requirements.
+ * The settings `shot` is bound to, as its cards are made with them (`cardSettings`): a name that only stands in its words
+ * brings nothing along. Voices and worlds need no picture.
  */
 export function shotSettings(film: OpenFilm, shot: StoryShot): ShotSetting[] {
   const saved = activeEpisode(film).shots.find((item) => item.id === shot.id)
   return film.entities.flatMap((entity) => {
     const reference = saved?.references.find((item) => item.entityId === entity.id)
-    if (!reference && !appearsInShot(entity, shot)) return []
-    const revisionId = reference?.revisionId ?? entity.current
-    const revision = entity.revisions.find((item) => item.id === revisionId)
+    if (!reference) return []
+    const revision = entity.revisions.find((item) => item.id === reference.revisionId)
     return [
       {
         entity,
         revision,
-        stale: Boolean(reference && reference.revisionId !== entity.current),
-        missingPicture: entity.kind !== 'voice' && !revision?.references.some((source) => source.kind === 'image'),
+        stale: reference.revisionId !== entity.current,
+        missingPicture:
+          entity.kind !== 'voice' && entity.kind !== 'world' && !revision?.references.some((source) => source.kind === 'image'),
       },
     ]
   })

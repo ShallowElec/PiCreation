@@ -4,7 +4,6 @@
  * canvas-linked thumbnails. Never requires shot numbers or optional fields.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { OpenFilm } from '@picreation/kernel/shared/film'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
@@ -20,7 +19,7 @@ import type { Store } from '../store'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
 import { ImportSummary } from './ImportSummary'
-import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
+import { resolveShotMedia, shotDisplayNumber, ShotThumbImage, stillUrl, type ShotRefStatus } from './StoryEditor'
 import { ShotState } from './ShotState'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
@@ -64,7 +63,7 @@ export function BoardWorkspace({
   store,
   doc,
   plan,
-  film,
+  refOf,
   choices,
   validChoiceIds,
   mayEdit,
@@ -109,7 +108,8 @@ export function BoardWorkspace({
   store: Store
   doc: ProjectDocument
   plan: StoryDraft
-  film: OpenFilm
+  /** What a shot's picture is made with, and what that lacks. */
+  refOf(shot: StoryShot): ShotRefStatus
   choices: readonly { id: string; name: string }[]
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean
@@ -178,11 +178,11 @@ export function BoardWorkspace({
   const canReorder = editable && filter === 'all'
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
-  const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
+  const missingCount = plan.shots.filter((shot) => refOf(shot).needsAttention).length
   const total = lengthText(plan.shots.reduce((sum, shot) => sum + lengthOf(shot).seconds, 0))
 
   const passes = (shot: StoryShot, by: BoardFilter) => {
-    if (by === 'missing') return shotRefStatus(shot, validChoiceIds, film).needsAttention
+    if (by === 'missing') return refOf(shot).needsAttention
     if (by === 'linked') return Boolean(linked(shot.id))
     return true
   }
@@ -205,7 +205,7 @@ export function BoardWorkspace({
   const renderThumb = (shot: StoryShot, index: number) => {
     const linkedId = linked(shot.id)
     const media = resolveShotMedia(doc, shot, linkedId)
-    const refStatus = shotRefStatus(shot, validChoiceIds, film)
+    const refStatus = refOf(shot)
     const num = shotDisplayNumber(shot, index)
     return (
       <div className="board-still-col">
@@ -237,7 +237,7 @@ export function BoardWorkspace({
   const renderShotNotes = (shot: StoryShot) => {
     const linkedId = linked(shot.id)
     const media = resolveShotMedia(doc, shot, linkedId)
-    const refStatus = shotRefStatus(shot, validChoiceIds, film)
+    const refStatus = refOf(shot)
     // Show the missing/stale reference hint once per shot: in the empty thumbnail when visible, or as an independent
     // button below the prose when stills are hidden or the thumbnail is occupied by an image/pending canvas card.
     const thumbShowsGap = !hideStills && !media.url && media.kind !== 'linked-pending' && refStatus.needsAttention
@@ -660,7 +660,7 @@ export function BoardWorkspace({
     const versions = shotVersions(doc, detailShot.id)
     const length = lengthOf(detailShot)
     const selectedRefs = new Set(detailShot.imageIds)
-    const refStatus = shotRefStatus(detailShot, validChoiceIds, film)
+    const refStatus = refOf(detailShot)
 
     return (
       <SidePanel label="镜头详情" name={`镜头 ${num}`} close={closeDetail}>
@@ -786,11 +786,11 @@ export function BoardWorkspace({
               <Status tone="warn">{refStatus.label}</Status>
             ) : refStatus.validCount > 0 ? (
               <Chip>已关联 {refStatus.validCount} 张</Chip>
-            ) : refStatus.checkedNames.length > 0 ? (
-              <Chip>已核对 {refStatus.checkedNames.join('、')}</Chip>
             ) : (
-              <span className="detail-muted">无参考图</span>
+              !refStatus.withNames.length && !refStatus.unsupported && <span className="detail-muted">无参考图</span>
             )}
+            {refStatus.withNames.length > 0 && <Chip>参考：{refStatus.withNames.join('、')}</Chip>}
+            {refStatus.unsupported && <Status tone="warn">不支持参考图</Status>}
           </div>
           {editable && choices.length > 0 && (
             <select
@@ -1146,7 +1146,7 @@ export function BoardWorkspace({
                         return (
                           <div
                             key={shot.id}
-                            className={`ruler-seg${shotRefStatus(shot, validChoiceIds, film).needsAttention ? ' missing' : ''}`}
+                            className={`ruler-seg${refOf(shot).needsAttention ? ' missing' : ''}`}
                             style={{ flex: seconds }}
                           >
                             <div className="ruler-seg-top">
