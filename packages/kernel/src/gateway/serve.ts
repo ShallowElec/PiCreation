@@ -517,11 +517,24 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         }
       })
     }
-    /** The id of the request to `project`'s kernel that `res` answers, as `person`'s, until the answer ends (`WorkerAdmin`). */
-    const requestOf = (res: ServerResponse, project: string, person: Person | AgentPerson, events = false) => {
+    /**
+     * Passes `req` on as `path` to `kernel`, the one of `project`, as `person`'s, whose device or agent token has it open
+     * until it is answered. One given up while it waited goes no further: its close, heard already, would never let go.
+     */
+    const passOn = (
+      req: IncomingMessage,
+      res: ServerResponse,
+      path: string,
+      project: string,
+      kernel: { port: number; token: string },
+      person: Person | AgentPerson,
+      { events = false, body }: { events?: boolean; body?: { stream: Readable; length: number } | undefined } = {},
+    ) => {
+      if (res.destroyed) return
+      track(res, 'agent' in person ? person.agent.id : person.device.id)
       const request = workerAdmin.open(project, person, events)
       res.on('close', request.close)
-      return request.id
+      forward(req, res, path, kernel.port, { token: kernel.token, person, request: request.id }, body)
     }
 
     /** The device token a program's request carries, a desktop window's too. */
@@ -729,7 +742,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The device may have been signed out while the kernel started, as when its person was disabled (`agentMcp`).
       if (!devices.get(device.id)) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       kernels.called(project.id)
-      track(res, device.id)
       const person: Person = {
         device: { id: device.id, name: device.name, kind: device.kind },
         account: { id: account.id, name: account.name },
@@ -737,11 +749,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         root: join(root, 'people', account.id),
         ...(account.role === 'owner' ? { serverOwner: true } : {}),
       }
-      forward(req, res, `/p/${project.id}/rpc/${call}`, state.port, {
-        token: state.token,
-        person,
-        request: requestOf(res, project.id, person),
-      })
+      passOn(req, res, `/p/${project.id}/rpc/${call}`, project.id, state, person)
     }
 
     /**
@@ -789,7 +797,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         kernels.called(id)
         rule?.activity()
       }
-      track(res, agent.id)
       const { scopes, limits, expiresAt } = agent
       const person: AgentPerson = {
         agent: { id: agent.id, name: agent.name },
@@ -799,7 +806,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         ...(limits ? { limits } : {}),
         expiresAt,
       }
-      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request: requestOf(res, id, person) })
+      passOn(req, res, `${url.pathname}${url.search}`, id, state, person)
     }
 
     /**
@@ -911,9 +918,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The project may have been unshared from them while the disk was checked.
       const person = personIn(project, who)
       if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
-      track(res, who.device.id)
-      const request = requestOf(res, id, person, rest === '/events')
-      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request }, body)
+      passOn(req, res, `${url.pathname}${url.search}`, id, state, person, { events: rest === '/events', body })
     }
 
     /**

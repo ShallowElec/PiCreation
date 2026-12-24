@@ -2107,6 +2107,31 @@ describe('sharing a project', () => {
     expect((await upload).status).toBe(status)
   })
 
+  it('counts someone who gave up an upload while the disk was looked at as online no longer', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    const [looking, looked] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    diskHeld = { begun: looking.resolve, held: looked.promise }
+    const givenUp = new AbortController()
+    const upload = fetch(new URL(`/p/${project}/assets`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: 'png',
+      signal: givenUp.signal,
+    })
+    await looking.promise
+    givenUp.abort()
+    await expect(upload).rejects.toThrow()
+    // Answered by when the gateway heard that the upload's connection closed, which was before.
+    await callGateway(url, owner, 'me')
+    looked.resolve()
+    await vi.waitFor(async () => {
+      const members = (await callGateway(url, owner, 'members.list')).body as { id: string; online: boolean }[]
+      expect(members.find((m) => m.id === memberId)?.online).toBe(false)
+    })
+  })
+
   it('shuts a disabled member out of a project shared with them, shares it again once they are back, and drops it when they are deleted', async () => {
     const { url, owner, cookie, project, ownerId, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
