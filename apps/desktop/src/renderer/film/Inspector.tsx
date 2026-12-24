@@ -31,6 +31,7 @@ import {
 import { wordsOf } from '../../shared/failure'
 import { SidePanel } from '../chrome/SidePanel'
 import { Said } from '../said'
+import { CaptionFigures } from './ImportCaptions'
 import './inspector.css'
 
 export interface InspectorProps {
@@ -853,10 +854,7 @@ export function Inspector({
           </ActionRow>
           {preparedImport && (
             <div className="film-inspector-import-result" role="status">
-              <p>
-                {preparedImport.format.toUpperCase()} · {preparedImport.captions.length} 条
-                {preparedImport.rounded ? ` · 对齐 ${preparedImport.rounded} 条` : ''}
-              </p>
+              <CaptionFigures prepared={{ ...preparedImport, skipped: 0 }} />
               {preparedImport.outside > 0 && <p className="film-inspector-warning">超范围 {preparedImport.outside} 条，未导入</p>}
               {preparedImport.skipped > 0 && <p className="film-inspector-warning">无效 {preparedImport.skipped} 条，未导入</p>}
               {preparedImport.duplicates > 0 && <p className="film-inspector-note">重复 {preparedImport.duplicates} 条，未导入</p>}
