@@ -816,10 +816,11 @@ async function fadingFrom(from: Mask, clear: Mask, off: Plane[], c: Compared): P
   const even = await blurred(off, c, JUMP.blur * unit, clear)
   const reach = Math.max(2, Math.round(JUMP.reach * unit))
   const flat = new Uint8Array(clear.length)
-  /** The pixel `by` from `i` along a row or a column, `at` its place on that line of `length`; `i` itself where that is no clear ground. */
+  /** The clear pixel `by` from `i` along a row or a column, `at` its place on that line of `length`, or the farthest before it: a figure may stand there. */
   const along = (i: number, by: number, at: number, length: number, stride: number) => {
-    const j = i + (Math.max(0, Math.min(length - 1, at + by)) - at) * stride
-    return clear[j] ? j : i
+    let far = Math.max(0, Math.min(length - 1, at + by)) - at
+    while (far && !clear[i + far * stride]) far -= Math.sign(far)
+    return i + far * stride
   }
   const jumps = (i: number, at: number, length: number, stride: number) => {
     const [a, b] = [along(i, -reach, at, length, stride), along(i, reach, at, length, stride)]

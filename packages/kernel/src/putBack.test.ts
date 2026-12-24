@@ -164,6 +164,18 @@ describe('what goes back into a picture drawn anew', () => {
     expect(alphas([[150, 300], [120, 330], [256, 150], [400, 140], [100, 390]])).toEqual([0, 0, 0, 0, 0]) // prettier-ignore
   })
 
+  it('shows a hat, and not the dark soft shadow between its brim and the head', async () => {
+    const page = { width: 640, height: 480 }
+    const head = (x: number, y: number) => Math.hypot(x - 320, y - 300) < 81
+    const hat = (x: number, y: number) => y > 163 && y < 250 && Math.abs(x - 320) < (y > 234 ? 119 : 69)
+    const shade: Painter = (x, y) => [0, 0, 0].map(() => 255 - 150 * Math.max(0, 1 - Math.hypot((x - 400) / 44, (y - 262) / 31)))
+    const cutOut = paint((x, y) => (head(x, y) ? [90, 60, 50] : [0, 0, 0, 0]), page)
+    const made = paint((x, y) => (hat(x, y) ? RED : head(x, y) ? [90, 60, 50] : shade(x, y)), page)
+    const mark = paint((x, y) => (x > 187 && x < 453 && y > 125 && y < 291 ? WHITE : [0, 0, 0]), page)
+    const { bitmap: picture } = await putBack(cutOut, made, mark)
+    expect([at(picture, 400, 243)[3], at(picture, 400, 257)[3], at(picture, 406, 265)[3]]).toEqual([255, 0, 0])
+  })
+
   it('shows a hat whose edge fades into the ground at a gleam', async () => {
     const cutOut = paint((_, y) => (y > 300 ? RED : [0, 0, 0, 0]), wide)
     const gleam = fade(200, 200, 2, 30)
