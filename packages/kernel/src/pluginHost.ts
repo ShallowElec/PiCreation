@@ -132,7 +132,7 @@ export interface InvokeOptions {
    */
   cloud?: boolean
   signal?: AbortSignal
-  /** What it answers settles what the plugin waits on, for a report it waits on (`sending`). */
+  /** What it answers settles what the plugin waits on, for a report it waits on (`sending`, `submitted`). */
   progress?(kind: ProgressKind, value: unknown): unknown
   /** How long the plugin has to answer before the call is cancelled and rejected: 60 s when left out, never when null. */
   timeoutMs?: number | null
@@ -477,8 +477,9 @@ export class PluginHost {
     }
     const answer = (reply: KernelMessage) => from.connected && from.send(reply)
     void (async () => {
-      if (!pending) throw new Error('这次调用已经结束')
-      await pending.progress?.(kind, value)
+      // A job is only told of: nothing leaves after it that must not, and a plugin need not wait to hear that nobody does.
+      if (!pending && kind !== 'submitted') throw new Error('这次调用已经结束')
+      await pending?.progress?.(kind, value)
     })().then(
       () => answer({ type: 'reply', request, ok: true }),
       (error: unknown) => answer({ type: 'reply', request, ok: false, error: worded(error).message }),

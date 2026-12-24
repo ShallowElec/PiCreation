@@ -233,6 +233,27 @@ describe('a provider definition', () => {
     expect(fake.received).toEqual([])
   })
 
+  it('asks nothing of a job before the app has written its number down', async () => {
+    const backend = await provider(finished)
+    let asked = 0
+    await runOn(backend, video, {
+      kept: async () => {
+        await new Promise((resolve) => setImmediate(resolve))
+        asked = fake.waits.length + fake.received.length
+      },
+    })
+    // The order alone.
+    expect(asked).toBe(1)
+  })
+
+  it('goes on with a job whose answer lacks only what no later request asks for', async () => {
+    const { operations } = definition
+    const job = { id: 'id', cost: 'cost' }
+    fake = await fakeProvider(finished)
+    const backend = createProvider({ ...definition, operations: { ...operations, video: { ...operations.video, job } } }, {}, fake)
+    expect((await runOn(backend, video)).submitted).toEqual([{ operation: 'video', job: { id: 'job-1' } }])
+  })
+
   it.each<[string, Routes]>([
     ['a poll', { [GET]: [{ status: 503, json: {} }, { status: 429, json: {}, headers: { 'retry-after': '90' } }, done] }],
     ['the download', { [FILE]: [{ status: 502 }, { bytes: mp4() }] }],
@@ -491,6 +512,10 @@ describe('a provider definition', () => {
       'HTTP 400 width too large',
     ],
     [{ status: 429, json: {} }, '平台请求过多，稍后重试', 'HTTP 429'],
+    [{ status: 429, json: {}, headers: { 'retry-after': '3600' } }, '平台请求过多，约 1 小时后重试', 'HTTP 429'],
+    [{ status: 429, json: {}, headers: { 'retry-after': '90' } }, '平台请求过多，约 2 分钟后重试', 'HTTP 429'],
+    [{ status: 503, json: {}, headers: { 'retry-after': '172800' } }, '平台请求过多，约 2 天后重试', 'HTTP 503'],
+    [{ status: 429, json: {}, headers: { 'retry-after': '20' } }, '平台请求过多，约 20 秒后重试', 'HTTP 429'],
   ])('turns an error answer into words for the user, with the platform’s own beside them: %j', async (reply, message, said) => {
     const backend = await provider({ 'POST api.demo.test/v1/images': reply })
     await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ message, said })

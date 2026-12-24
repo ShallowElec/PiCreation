@@ -451,8 +451,8 @@ export class PluginManager {
               }
               if (kind === 'submitted') {
                 const state = jobState(value)
-                if (state !== undefined) submitted(state)
-                else progressError = invalidBackendReply('提交状态')
+                if (state !== undefined) return submitted(state)
+                progressError = invalidBackendReply('提交状态')
                 return undefined
               }
               if (signal.aborted) return undefined

@@ -411,7 +411,7 @@ describe('PluginManager', () => {
         },
         ended: () => {},
       },
-      submitted: (state) => told.push(state),
+      submitted: (state) => void told.push(state),
     })
     expect(told).toEqual([{ amount: 0.6, currency: 'USD' }, { resume: 'token' }])
     await expect(calls.query?.('a', { resume: 'token' }, { key: 'key1' })).resolves.toBe('completed')

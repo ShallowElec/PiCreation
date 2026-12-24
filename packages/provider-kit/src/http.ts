@@ -55,7 +55,24 @@ export const MESSAGES = {
   // Shown after the kernel's own words, that the job is done and paid for but not saved.
   unfetched: '平台没有提供结果文件，可能已过期：稍后重试，或在队列中移出列表',
   missing: '平台已找不到这个任务，可能已经计费',
+  unnumbered: '平台没有给出任务编号，可能已经计费',
 }
+
+/** `MESSAGES.busy`, of a platform that said to come back in `seconds`: rounded up, so that no retry comes too early. */
+function busyFor(seconds: number | undefined): string {
+  if (!seconds) return MESSAGES.busy
+  const [unit, size] = (
+    [
+      ['天', 86_400],
+      ['小时', 3600],
+      ['分钟', 60],
+    ] as const
+  ).find(([, size]) => seconds >= size) ?? ['秒', 1]
+  return MESSAGES.busy.replace('稍后', `约 ${Math.ceil(seconds / size)} ${unit}后`)
+}
+
+/** Whether `message` is one of `busyFor`. */
+const isBusy = (message: string): boolean => message.startsWith('平台请求过多，')
 
 /**
  * A request the app sends nowhere by a rule of its own, with why: what a `Transport` rejects with for one. No other try
@@ -123,7 +140,8 @@ export function codeOf(error: unknown): string {
  * result fetched too late.
  */
 export function outsideDefinition(message: string): boolean {
-  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy, MESSAGES.unreachable, MESSAGES.stalled, MESSAGES.expired].includes(message)
+  const { refused, quota, unreachable, stalled, expired } = MESSAGES
+  return isBusy(message) || [refused, quota, unreachable, stalled, expired].includes(message)
 }
 
 /** Whether `message`, the error of a request a provider made, says the request never reached the platform. */
@@ -347,7 +365,7 @@ export async function send(
     // Without a Retry-After, back off exponentially, as the providers' guides ask.
     const seconds = asked ?? 2 ** (attempt - 1)
     if (attempt >= ATTEMPTS || seconds > LONGEST_WAIT)
-      throw new CallFailed(MESSAGES.busy, { said: failure.said, ...(status === undefined ? {} : { status }) })
+      throw new CallFailed(busyFor(asked), { said: failure.said, ...(status === undefined ? {} : { status }) })
     progress?.({ phase: `请求过多，${Math.ceil(seconds)} 秒后重试` })
     await transport.wait(seconds * 1000, during)
   }
