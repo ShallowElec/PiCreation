@@ -64,7 +64,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { runtimesCalls } from './shared/calls/runtimes'
 import { fileSays } from './label/file'
 import { aiLabel, labelledPicture } from './shared/aiLabel'
-import { undoAsking } from './undo'
+import { undoAsking, undoEntries } from './undo'
 import { PluginError } from './pluginHost'
 import { ROLES, type Principal } from './shared/auth'
 import { laneAt, LOCAL_LANE, RunFailure } from './runs'
@@ -387,6 +387,107 @@ describe('Session', () => {
     expect(seenBy('ann')).toMatchObject({ name: '安', cost: [yuan(0.4)] })
     expect(seenBy('bo')).toMatchObject({ name: '安', outcome: 'done' })
     expect(seenBy('bo')).not.toHaveProperty('cost')
+  })
+
+  describe('what an agent did, undone from its entries', () => {
+    const agent = { actor: 'external:codex', turn: 't', turnLabel: 'Codex：换成夜景' } as const
+    const me = { actor: 'user' } as const
+    const promptOn = (session: Session, id: string) => readImage(session.bus.document.nodes[id])?.recipe?.prompt
+
+    /** A task that made picture `made`, and gave `old`, which was there, other words. */
+    async function task(accountNeeded = false) {
+      const opened = await open(undefined, undefined, accountNeeded)
+      const { session, create } = opened
+      const old = create(params({ prompt: '白天' }))
+      const by = { ...agent, ...(accountNeeded ? { account: 'ann' } : {}) }
+      const run = (command: string, args: unknown, as: object = by) => {
+        const outcome = session.bus.execute({ command, args, ...agent, ...as })
+        if (!outcome.ok) throw new Error(outcome.message)
+        return outcome.result as { id: string }
+      }
+      const { id: made } = run('node.create', { type: IMAGE, position: { x: 9, y: 9 }, params: params() })
+      run('image.setRecipe', { id: old, recipe: { prompt: '夜景' } })
+      const entry = () => session.activityFor(OWNER, { limit: 9 }).entries.find((e) => e.title === 'Codex：换成夜景' && e.kind === 'edit')!
+      return { ...opened, old, made, run, entry }
+    }
+    const mine = { actor: 'user', turn: undefined, turnLabel: undefined }
+
+    it('keeps a picture the agent made once it was generated, though all of the task is undone, and says so', async () => {
+      const { session, old, made, idle } = await task()
+      session.runs.start([made], 'generate', { actor: 'external:codex', account: OWNER, turn: 't', call: 'c1' })
+      await idle()
+      expect(session.bus.undo(me)).toMatchObject({ ok: true, result: { held: [made] } })
+      expect([readImage(session.bus.document.nodes[made])?.results.length, promptOn(session, old)]).toEqual([2, '白天'])
+    })
+
+    it('still takes away a picture the person made themselves, with what was generated on it', async () => {
+      const { session, create, idle } = await open()
+      const id = create(params())
+      session.runs.start([id], 'generate', { actor: 'user', account: OWNER, call: 'c1' })
+      await idle()
+      session.bus.undo(me)
+      expect(session.bus.document.nodes[id]).toBeUndefined()
+    })
+
+    it('takes back one card, and says its entry is undone once every card of it is', async () => {
+      const { session, old, made, entry } = await task()
+      const undo = (id: string) => undoEntries(session, me, { entries: [entry().id], cards: [id] })
+      expect(undo(old)).toMatchObject({ ok: true })
+      expect([promptOn(session, old), !!session.bus.document.nodes[made], !!entry().undone]).toEqual(['白天', true, false])
+      expect(undo(made)).toMatchObject({ ok: true })
+      expect([session.bus.document.nodes[made], entry().undone]).toEqual([undefined, true])
+      session.bus.redo(me)
+      expect([!!session.bus.document.nodes[made], entry().undone]).toEqual([true, false])
+      const [redo, undone] = session.activityFor(OWNER, { limit: 2 }).entries
+      expect([redo, undone]).toMatchObject([
+        { kind: 'redo', of: [entry().id], targets: [{ id: made }] },
+        { kind: 'undo', of: [entry().id], targets: [{ id: made }] },
+      ])
+    })
+
+    it('answers which words the person has written since, and changes nothing until it is told what becomes of them', async () => {
+      const { session, old, made, run, entry } = await task()
+      run('image.setRecipe', { id: old, recipe: { prompt: '黄昏', seed: 7 } }, mine)
+      run('node.move', { moves: [{ id: made, position: { x: 0, y: 0 } }] }, mine)
+      const before = session.bus.document
+      expect(undoEntries(session, me, { entries: [entry().id] })).toMatchObject({
+        code: 'edited',
+        edits: expect.arrayContaining([
+          { node: old, field: 'recipe.prompt', before: { text: '夜景' }, after: { text: '黄昏' } },
+          { node: made, field: 'card' },
+        ]),
+      })
+      expect(session.bus.document).toBe(before)
+    })
+
+    it.each([
+      ['keep', '黄昏', true],
+      ['replace', '白天', false],
+    ] as const)('told to %s what the person wrote since, does so and leaves their other fields', async (edited, prompt, stays) => {
+      const { session, old, made, run, entry } = await task()
+      run('image.setRecipe', { id: old, recipe: { prompt: '黄昏', seed: 7 } }, mine)
+      run('node.move', { moves: [{ id: made, position: { x: 0, y: 0 } }] }, mine)
+      const outcome = undoEntries(session, me, { entries: [entry().id], edited })
+      expect(outcome.ok).toBe(edited === 'replace')
+      expect([promptOn(session, old), readImage(session.bus.document.nodes[old])?.recipe?.seed]).toEqual([prompt, 7])
+      expect(session.bus.document.nodes[made] !== undefined).toBe(stays)
+    })
+
+    it('has nothing to undo of what was done before the project was opened', async () => {
+      const { session, entry } = await task()
+      const { id } = entry()
+      await session.close()
+      const { session: again } = await open()
+      expect(undoEntries(again, me, { entries: [id] })).toMatchObject({ code: 'nothing_to_undo' })
+    })
+
+    it('leaves what an agent did for one person on a server to that person', async () => {
+      const { session, old, entry } = await task(true)
+      const undo = (account: string) => undoEntries(session, { actor: `user:${account}`, account }, { entries: [entry().id] })
+      expect(undo('bo')).toMatchObject({ code: 'denied' })
+      expect(undo('ann')).toMatchObject({ ok: true })
+      expect(promptOn(session, old)).toBe('白天')
+    })
   })
 
   it('rejects edits left in flight by a different project even when both are at revision zero', async () => {

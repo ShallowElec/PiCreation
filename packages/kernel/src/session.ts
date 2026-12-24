@@ -16,6 +16,7 @@ import {
   type Change,
   type Effect,
   type Invocation,
+  type NodeRecord,
   type Outcome,
   type ProjectDocument,
   type StepNews,
@@ -339,6 +340,16 @@ function sentTo({ to, request }: PaidRequest, { output, model, tier, width, heig
   return Object.fromEntries(tasks.map((task) => [task, place]))
 }
 
+/** Whether a card has got pictures, or edit steps of it have, since a step made it as `made`: a run may have been paid for them. */
+function hasMadeSince(node: NodeRecord, made: NodeRecord | undefined): boolean {
+  const filesOf = (record: NodeRecord | undefined) => {
+    const p = readImage(record)
+    return p ? [...p.results, ...Object.values(p.outputs)].map((result) => result.asset) : []
+  }
+  const had = new Set(filesOf(made))
+  return filesOf(node).some((asset) => !had.has(asset))
+}
+
 export class Session {
   readonly bus: CommandBus
   readonly runs: RunQueue
@@ -418,6 +429,8 @@ export class Session {
   /** The steps each of those entries was made in, and the revision each step last wrote at (`ActivityView.steps`). */
   readonly #entrySteps = new Map<string, Set<number>>()
   readonly #stepRevs = new Map<number, number>()
+  /** The cards each step was taken back of one by one (`UndoParts.nodes`). */
+  readonly #partsUndone = new Map<number, Set<string>>()
   /** All changes of the entries that leave some out (`atMost`). */
   readonly #long = new Map<string, ActivityChange[]>()
   /** The runs under way that 活动 follows, by their picture, with what that showed as they began. */
@@ -508,6 +521,7 @@ export class Session {
       restate: (node) => nodeTypes.restate(node),
       prose: (node) => nodeTypes.prose(node),
       shown: (node, doc) => nodeTypes.shown(node, doc),
+      holds: (node, made, maker) => /^(?:agent|external):/.test(maker) && hasMadeSince(node, made),
     })
     keepWordsOnUndo(this.bus)
     this.#runner = backends.runner((asset) => project.assetPath(asset))
@@ -3134,15 +3148,18 @@ export class Session {
    * Has 活动 say what became of a step: a command of a tool call's is part of that call's entry, another starts an entry
    * or goes with the step's, and an undo or redo is one of its own, which the entries of its step then say.
    */
-  #recordStep({ id, kind, label, actor, turn, account, changes }: StepNews): void {
+  #recordStep({ id, also = [], nodes, kind, label, actor, turn, account, changes }: StepNews): void {
     const { activity } = this
     if (!activity) return
     const of = changesOf(changes, this.bus.document, activity.cut)
-    this.#stepRevs.set(id, this.bus.rev)
+    const steps = [id, ...also]
+    for (const step of steps) this.#stepRevs.set(step, this.bus.rev)
     const call = callUnderWay.getStore()
     if (kind === 'done' && call?.wrote(of)) return this.#madeIn(id, call.id)
     const at = Date.now()
-    const entries = this.#stepEntries.get(id) ?? []
+    const entries = [...new Set(steps.flatMap((step) => this.#stepEntries.get(step) ?? []))].filter(
+      (each) => !nodes || !!activity.get(each)?.targets?.some((target) => nodes.includes(target.id)),
+    )
     const [last] = entries.slice(-1)
     const known = last === undefined ? undefined : activity.get(last)
     if (kind === 'done' && known?.kind === 'edit') {
@@ -3169,7 +3186,29 @@ export class Session {
       outcome: 'done',
       ...(kind === 'done' || !entries.length ? {} : { of: entries }),
     })
-    if (kind !== 'done') for (const each of entries) activity.amend(each, { undone: kind === 'undo' })
+    if (kind === 'done') return
+    for (const step of steps) {
+      const undone = this.#partsUndone.get(step) ?? new Set()
+      for (const node of nodes ?? []) {
+        if (kind === 'undo') undone.add(node)
+        else undone.delete(node)
+      }
+      this.#partsUndone.set(step, undone)
+    }
+    for (const each of entries) activity.amend(each, { undone: kind === 'undo' && (!nodes || this.#allUndone(each)) })
+  }
+
+  /** Whether nothing that `entry` changed is left to undo, once its steps were taken back card by card. */
+  #allUndone(entry: string): boolean {
+    const steps = this.stepsOf([entry])
+    const left = changesOf(this.bus.partsChanges({ steps }), this.bus.document, this.activity!.cut).targets ?? []
+    const undone = new Set(steps.flatMap((step) => [...(this.#partsUndone.get(step) ?? [])]))
+    return !this.activity!.get(entry)?.targets?.some(({ id }) => !undone.has(id) && left.some((target) => target.id === id))
+  }
+
+  /** The steps of the undo history the `entries` of 活动 were made in; none for those from before the project was opened. */
+  stepsOf(entries: readonly string[]): number[] {
+    return [...new Set(entries.flatMap((entry) => [...(this.#entrySteps.get(entry) ?? [])]))]
   }
 
   #madeIn(step: number, entry: string): void {

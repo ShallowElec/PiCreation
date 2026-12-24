@@ -2,6 +2,7 @@
 import type { Outcome } from '@picreation/core'
 import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { ActivityChange } from '../activity'
 import type { PipelineInfo, Session } from '../api'
 import { inputSchema, recipeSchema } from '../image'
 import { shownPriceSchema, shownSchema, type JobCheck } from '../places'
@@ -22,6 +23,12 @@ export type Unsaved = { ok: false; code: 'unsaved'; message: string; detail?: st
 
 /** What an undo by the person at a page comes to. */
 export type UndoOutcome = Outcome | Declined
+
+/**
+ * An undo of parts of 活动 that did not happen as someone has changed the same since: which fields, from what the undone
+ * steps left there to what is there now, and as `card` each card it would delete that someone has edited.
+ */
+export type EditedSince = { ok: false; code: 'edited'; message: string; edits: ActivityChange[]; rev: number }
 
 /** The revision the page last saw; a write based on an older one is refused. */
 const baseRev = z.int().nonnegative().optional()
@@ -75,6 +82,20 @@ export const documentCalls = {
   redo: call('edit', baseRev).returns<Outcome>({ title: '重做', at: 'canvas', risks: [], undo: { by: 'undo' } }),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
   undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>({ title: '撤销这一轮', at: 'agent', risks: [], undo: { by: 'redo' } }),
+  /**
+   * Takes back what `entries` of 活动 did, wherever it is in history, as one step that a redo brings back; with `cards`,
+   * only what they did to those. It answers `edited` where someone has changed the same since, unless `edited` says what
+   * becomes of that: `keep` it, or `replace` it by what was there before. Entries from before the project was opened have
+   * no step any more (`ActivityView.steps`): there is `nothing_to_undo`.
+   */
+  undoEntries: call(
+    'edit',
+    z.strictObject({
+      entries: z.array(z.string().min(1)).min(1).max(5_000),
+      cards: z.array(z.string().min(1)).min(1).max(5_000).optional(),
+      edited: z.enum(['keep', 'replace']).optional(),
+    }),
+  ).returns<UndoOutcome | EditedSince>({ title: '撤销 Agent 的修改', at: 'agent', risks: [], undo: { by: 'redo' } }),
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
