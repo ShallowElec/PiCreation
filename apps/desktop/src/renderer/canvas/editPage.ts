@@ -7,7 +7,7 @@
  */
 import { equal } from '@picreation/core'
 import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
-import { placeOf, stepChain, takesNoMask, type ImageParams } from '@picreation/kernel/shared/image'
+import { hintsAt, placeOf, stepChain, takesNoMask, type ImageParams } from '@picreation/kernel/shared/image'
 import { failedStep, stepsOf, worksAtOnce, type Step, type StepCheck, type StepResult } from '@picreation/kernel/shared/steps'
 import { STEP_GROUPS, stepKind } from '@picreation/plugin-api'
 import { randomId } from '../bridge'
@@ -144,11 +144,26 @@ export const unmasked = (
   settings: Record<string, unknown>,
   own: string | undefined,
   info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>,
-): boolean =>
-  takesNoMask(data.settings, settings, own, (id) => {
-    const at = placeOf(info, id)
-    return info.models.find((m) => m.id === id && (at === undefined || m.backend === at))
-  })
+): boolean => takesNoMask(data.settings, settings, own, (id) => modelIn(info, id))
+
+/** Model `id` as it is where it runs. */
+function modelIn(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, id: string) {
+  const at = placeOf(info, id)
+  return info.models.find((m) => m.id === id && (at === undefined || m.backend === at))
+}
+
+/** Whether the mask of an edit from words is a hint alone to the model it goes to: the one chosen, or else the one its `check` says. */
+export function hinted(
+  data: Pick<StepDef['data'], 'settings'>,
+  settings: Record<string, unknown>,
+  check: StepCheck | undefined,
+  info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>,
+): boolean {
+  const field = Object.entries(data.settings).find(([, f]) => f.type === 'model' && f.task === 'instruct-edit')?.[0]
+  if (field === undefined) return false
+  const id = settings[field] || check?.shown?.['instruct-edit']?.model
+  return typeof id === 'string' && hintsAt(modelIn(info, id))
+}
 
 /** What a person set a tool to before running it (`Step.draft`), and the step it comes after. */
 export interface Draft {

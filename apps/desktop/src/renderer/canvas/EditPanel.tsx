@@ -24,7 +24,7 @@ import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
 import { Bright, BusyAction, PagePanel, Percent, Progress, StopAction, StoppedOr } from './EditFoot'
 import { frames, inputSize, mediaOf, taskBlocker, toolIn, useToolNeeds, type FrameLink, type StepKinds } from './EditLayer'
-import { marksAlone, maskIn, resets, sameResult, unmasked, weighed, type StepDef } from './editPage'
+import { hinted, marksAlone, maskIn, resets, sameResult, unmasked, weighed, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
 import { fetchTip, fetchWord, LackingLine, useFirstUse } from './FirstUse'
@@ -338,7 +338,14 @@ function StepBody({
   // In hand, a tool has its own ways: over the picture for a mask, and for a frame here in the panel.
   const area =
     tool && (!hand || (hand.fix && tool.type === 'mask')) ? (
-      <Area page={page} c={c} tool={tool} settings={settings} mayEdit={mayEdit} />
+      <Area
+        page={page}
+        c={c}
+        tool={tool}
+        settings={settings}
+        mayEdit={mayEdit}
+        hint={hinted(c.data, settings, check, store.state.backend)}
+      />
     ) : hand && mayRun && marksAlone(c) ? (
       <EachMark verb={c.data.verb ?? c.data.name} paid={paid} />
     ) : undefined
@@ -395,12 +402,15 @@ function Area({
   tool,
   settings,
   mayEdit,
+  hint,
 }: {
   page: EditPage
   c: StepDef
   tool: NonNullable<ReturnType<typeof toolIn>>
   settings: Settings
   mayEdit: boolean
+  /** The model may change what is round the mask too. */
+  hint: boolean
 }) {
   const mask = maskIn(c, settings)
   const field = c.data.settings[tool.key]
@@ -437,6 +447,7 @@ function Area({
           </button>
         )}
       </span>
+      {mask !== null && hint && <p className="quiet">选区只作提示，周围也可能改动</p>}
     </div>
   )
 }

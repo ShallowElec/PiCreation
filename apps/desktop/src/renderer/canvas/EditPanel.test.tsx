@@ -1179,6 +1179,21 @@ it.each([
   expect(page.text().includes('首次使用需下载')).toBe(offered)
 })
 
+it.each([
+  ['the model chosen, which may change more', 'klein', undefined, true],
+  ['the model the check says, which may change more', '', 'klein', true],
+  ['a model whose result is held to it', 'qwen', undefined, false],
+])('an edit from words says at its mask that this is a hint alone, by %s', async (_, model, takes, says) => {
+  const selection = { redraw: { as: 'fill', colour: '#ff00ff', words: '{prompt}' } }
+  const able = { backend: 'one', tiers: [], capabilities: ['instruct-edit'] }
+  const models = [{ id: 'klein', name: 'klein', ...able, selection }, { id: 'qwen', name: 'Qwen', ...able }] // prettier-ignore
+  const settings = { ...MARKED.settings, model: { type: 'model', title: '模型', task: 'instruct-edit' } }
+  const shown = takes && ({ 'instruct-edit': { model: takes } } as unknown as StepCheck['shown'])
+  const steps = [paint({ text: '蓝色', mask: asset('f'), model })]
+  const { page } = await open({ steps, data: { ...MARKED, settings }, models, checks: [check(shown ? { shown } : {})] })
+  expect(page.text().includes('选区只作提示，周围也可能改动')).toBe(says)
+})
+
 it('a step and 选择对象 in hand ask for what both lack in one card, which goes back to the step’s once it is put down', async () => {
   const { page, store } = await open(ERASING)
   await page.settle(() => store.set({ ...lackingFor(store, 'erase', 'segment') }))

@@ -41,6 +41,7 @@ import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
   capabilitiesOf,
   fitBlocker,
+  hintsAt,
   inputIssue,
   isPictureAsset,
   levelOf,
@@ -640,7 +641,7 @@ function shownIn(model: ModelChoice, { task, extend }: Pick<TaskCall, 'task' | '
   const margins = task === 'inpaint' && extend && model.selection?.extend
   if (margins) return { ...margins, margins: true }
   // An instruction speaks of what is there, which the model has to see, so its selection is not marked.
-  if (task === 'instruct-edit') return model.selection?.redraw && {}
+  if (task === 'instruct-edit') return hintsAt(model) ? {} : undefined
   const way = shownFor(model, task)
   return way && task === 'erase' ? { ...way, erased: true } : way
 }
