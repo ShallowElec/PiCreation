@@ -35,7 +35,6 @@ import {
   runnableModels,
   shownResult,
   stillOf,
-  sumCosts,
   takes,
   unfitWords,
   wordsTaken,
@@ -47,6 +46,7 @@ import {
   type Socket,
 } from '@picreation/kernel/shared/image'
 import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/shared/modelFields'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { stepsOf } from '@picreation/kernel/shared/steps'
@@ -89,7 +89,8 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labe
 import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
-import { useCheck, useEstimate, useFailure, useStepsCost } from './hooks/useCheck'
+import { pressCost, useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost, type useNewCost } from './hooks/useCheck'
+import { useDrawn } from './prices'
 import type { NodeActions } from './ImageNode'
 import {
   engineAt,
@@ -105,9 +106,7 @@ import {
 import {
   againWords,
   awayTip,
-  checked,
   amounts,
-  declared,
   DurationItems,
   Estimate,
   othersOf,
@@ -118,13 +117,14 @@ import {
   SizeItems,
   SwapModel,
   TierItems,
-  unpricedRun,
   useServerRate,
+  usualSeconds,
   WaitAgain,
   waiting,
   waitLabel,
   waitTip,
   type Estimated,
+  type RunCost,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
 import { joinName, portName, templateJoin } from './wires'
@@ -265,13 +265,14 @@ function estimateText(e: Estimated | null, unknownCost = false): string | null {
 }
 
 /**
- * The estimate as the run button's tip says it after its word, time and cost both where known: a tight row hides the
- * estimate on the button, and the tip is where the card still tells it.
+ * The estimate as the run button's tip says it after its word, time and cost both where known, with the `rate` of the
+ * server's GPU for a member: a tight row hides the estimate on the button, and the tip is where the card still tells it.
  */
-function estimateTip(e: Estimated | null, unknownCost = false): string {
+function estimateTip(e: Estimated | null, unknownCost: boolean, rate: Cost | null): string {
   const parts = [
     ...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]),
     ...(e?.costs.length || unknownCost ? [costText(e?.costs ?? [], unknownCost)] : []),
+    ...(e && rate ? [`${money(rate)}/显卡小时`] : []),
   ]
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
@@ -385,17 +386,16 @@ export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): Pla
 
 /**
  * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt joined with those
- * of the text that feeds it, as last written (`latestPrompt`, `latestText`: a field left a moment ago has sent them but
- * the document may not show them yet), is blank. The kernel refuses such a run (`runBlocker` of the document), so it is
- * stopped before it is queued to fail.
+ * of the text that feeds it is blank. The kernel refuses such a run (`runBlocker` of the document), so it is stopped
+ * before it is queued to fail.
  */
 function wordless(store: Store, id: string): boolean {
   const { doc, backend } = store.state
   const recipe = readImage(doc.nodes[id])?.recipe
   if (!recipe || !wordsTaken(doc, id, recipe, backend)) return false
   const source = promptSource(doc, id)
-  const own = act.latestPrompt(store, id)
-  return !(source ? composePrompt(own, act.latestText(store, source.edge.from.node), source.mode) : own).trim()
+  const own = promptOf(doc, id).text
+  return !(source ? composePrompt(own, source.text.text, source.mode) : own).trim()
 }
 
 /** Input conflict or missing required input for `recipe` on a known model; null when the model is absent or inputs fit. */
@@ -618,9 +618,10 @@ export function PromptField({
   }, [asking, store])
   const text = useStore(store, (s) => promptOf(s.doc, id, recipe).text)
   const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
-  // What was typed last, so the line shows it in the moment between leaving the field and the document having it.
   const [typed, setTyped] = useState(text)
   useEffect(() => setTyped(text), [text])
+  /** What the field showed as the person began to write, and the picture's own prompt then: none while it follows its shot. */
+  const began = useRef<{ text: string; prompt: string }>(undefined)
   const editing = useRef<State['promptDraft']>(null)
   useEffect(
     () => () => {
@@ -628,21 +629,18 @@ export function PromptField({
     },
     [store, id, text],
   )
-  const change = (written: string) => {
+  const change = (written: string, was: string) => {
+    if (began.current?.text !== was) began.current = { text: was, prompt: recipe.prompt }
     const next = written.trim() ? written : shot
     if (line) setTyped(next)
     if (!promptSource(store.state.doc, id)) return
     editing.current = next === text ? null : { id, text: next }
     store.set({ promptDraft: editing.current })
   }
-  const commit = async (prompt: string) => {
-    const draft = editing.current
-    await act.setRecipe(store, id, { prompt })
-    if (draft) {
-      await store.caughtUp()
-      // A rejected edit never changes the prompt. Do not present it as the next run's.
-      if (draft === store.state.promptDraft) store.set({ promptDraft: null })
-    }
+  const commit = (prompt: string) => {
+    act.setRecipe(store, id, { prompt }, { prompt: began.current?.prompt ?? recipe.prompt })
+    began.current = undefined
+    if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
   }
   // A textarea scrolls its own padding, so a field that shows a set number of lines takes its padding from this wrapper
   // instead, which leaves no part of the next line showing under the last.
@@ -651,12 +649,11 @@ export function PromptField({
       <Text
         className="card2d-field"
         value={text}
-        blank={shot}
         focus={asking}
         placeholder="描述你想要的画面，回车生成"
-        onCommit={(prompt) => void commit(prompt)}
+        onCommit={commit}
         onDraft={change}
-        onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
+        onSubmit={() => run?.()}
         onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
       {/* A textarea cannot end a line with an ellipsis, so the line at rest is drawn over it; a click goes through. */}
@@ -671,7 +668,7 @@ export function PromptField({
           className="prompt-restore"
           aria-label="恢复为分镜文字"
           data-tip={line ? '恢复为分镜文字' : undefined}
-          onClick={() => void act.setRecipe(store, id, { prompt: '' })}
+          onClick={() => act.setRecipe(store, id, { prompt: '' })}
         >
           <Undo />
           {!line && '恢复为分镜文字'}
@@ -1590,8 +1587,8 @@ export function SoloControls({
 /**
  * What keeps picture `id`'s recipe from running, else what running it takes and costs with its own model and `others`:
  * where it runs, the files and plugins it lacks, or a backend's refusal, as 「无法生成：why」. Its readiness is worked
- * out here and its run checked with the backends, so only what is mounted for the selection reads them. A picture with
- * no words is refused by the backends too, but is no refusal here: its run button asks for them (`runOrFix`).
+ * out here and its run checked with the backends, so only what is mounted for the selection reads them. That it has no
+ * words yet keeps back no price: its run button asks for them (`runOrFix`), and Enter in their field runs it at once.
  */
 function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
   const doc = useStore(store, (s) => s.doc)
@@ -1603,13 +1600,12 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const principal = useStore(store, (s) => s.principal)
   const placed = placeStop({ backend, plugins, envs, principal }, recipe)
   const lacks = useLacks(store, recipe, made)
-  const silent = useStore(store, () => wordless(store, id))
   // The sample board's cards say nothing of what they lack until one is run, the backend's refusal included.
   const quiet = useStore(store, quietSample)
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
   const input = quiet ? null : cardInputIssue(backend, recipe, connectedSockets(doc, id))
-  const answers = input || silent || quiet ? null : check
+  const answers = input || quiet ? null : check
   const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
   const unasked = answers?.find((c) => c.unavailable)
   const refusal = refused
@@ -1626,23 +1622,26 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
   const left = useStore(store, (s) => leftOf(s.runs.get(id), recipe.count))
-  const answered = blocked || needs || silent || input || refusal || !check ? null : checked(check, left)
-  // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
-  const usual = useStore(store, (s) => declared(s.backend, s.doc, recipe)?.seconds)
-  const making = answered && (answered.seconds === undefined && usual !== undefined ? { ...answered, seconds: usual } : answered)
   // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
-  // costs both.
-  const estimated = making && {
-    ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
-    costs: sumCosts([...making.costs, ...steps.costs]),
-    unpriced: !!steps.unpriced || !!check?.some(({ pick, result }) => unpricedRun(backend, pick.model, result.cost)),
+  // costs both, and says neither until both are known.
+  const answered = blocked || needs || input || refusal || !steps ? null : pressCost(recipe, left, others, check, steps, backend)
+  // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
+  const usual = useStore(store, (s) => usualSeconds(s.backend, s.doc, recipe))
+  const seconds = answered?.seconds ?? usual
+  const estimated: RunCost | null = answered && {
+    ...(seconds === undefined ? {} : { seconds: seconds + (steps?.seconds ?? 0) }),
+    costs: answered.costs,
+    unpriced: answered.unpriced,
+    said: { [id]: answered.said },
   }
+  const rate = useServerRate(store, [recipe.model, ...others.map((o) => o.model)])
   // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
   const lost = useStore(store, (s) => lostJob(s, id))
+  useDrawn(store, lost ? null : estimated?.said)
   if (lost) {
-    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
+    return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false, rate: null }
   }
-  return { lost, blocked, needs, input, refusal, estimated, unknownCost: !!estimated?.unpriced, stop: steps.stop }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost: !!estimated?.unpriced, rate, stop: steps?.stop }
 }
 
 /**
@@ -1683,7 +1682,7 @@ export function LacksMenu({
         state={needs}
         shown={shown}
         pictures={() => [id]}
-        onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+        onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
       />
     )
   )
@@ -1756,7 +1755,7 @@ export function RunSummary({
           state={needs}
           shown={needing}
           pictures={() => [id]}
-          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
         />
       )}
       <BudgetLeft store={store} />
@@ -1876,6 +1875,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
   // `runnableOf` reads the store as it is; the reads above draw the button again as what it reads changes.
   const { runnable, blocked } = runnableOf(store, ids)
   const estimated = useEstimate(store, runnable)
+  useDrawn(store, estimated?.said)
   const needing = useNeeding(store, ids, true)
   const key = useKeyOf(store)
   const { lacking, fills } = useLacking(
@@ -1950,7 +1950,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
             state={{ needs }}
             shown={[needing[0] && !declined && !offTier && !starts, needing[1]]}
             pictures={(need) => lacking.filter((l) => l.needs.some((n) => JSON.stringify(n) === JSON.stringify(need))).map((l) => l.id)}
-            onUse={() => void act.setRecipes(store, fills)}
+            onUse={() => act.setRecipes(store, fills)}
           />
         )}
         <BudgetLeft store={store} />
@@ -2018,7 +2018,7 @@ export function useRunGo(
   others: ModelPick[],
 ) {
   const check = useRunCheck(store, id, recipe, made, others)
-  const { lost, blocked, needs, input, refusal, estimated, unknownCost } = check
+  const { lost, blocked, needs, input, refusal, estimated, unknownCost, rate } = check
   const label = lost ? waitLabel(lost) : runLabel(run, freshness, recipe)
   const estimate = estimateText(estimated, unknownCost)
   const inputLabel = !blocked && !needs && input ? inputShortLabel(input) : null
@@ -2032,7 +2032,7 @@ export function useRunGo(
   const left = leftOf(run, recipe.count)
   const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
   const does = [rest, again && ORDERS_AGAIN].filter(Boolean).join('，')
-  const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost)}`
+  const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost, rate)}`
   return { ...check, label, about, estimate, inputLabel, text }
 }
 
@@ -2092,7 +2092,7 @@ export function RunButton({
           state={needs}
           shown={shown}
           pictures={() => [id]}
-          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
         />
       )}
       {declined && model !== undefined && <DeclinedMenu store={store} anchor={at} shown={shown} rows={[{ model, ids: [id] }]} />}
@@ -2175,7 +2175,7 @@ function TierMenu({
                 className="link"
                 onClick={() => {
                   close()
-                  void act.setRecipes(
+                  act.setRecipes(
                     store,
                     off.map(({ id, recipe }) => ({ id, recipe: { ...recipe, tier: best } })),
                   )
@@ -2203,23 +2203,36 @@ export function draftBlocker(info: BackendInfo, recipe: Recipe, envs: readonly E
   return runBlocker(info, recipe.model, envs)
 }
 
-/** What DraftGo's button shows: 生成 with what a run of `recipe` is declared to take and cost, or what fixes `blocked`. */
-export function draftText(
-  info: BackendInfo,
-  doc: ProjectDocument,
+/**
+ * What a new picture of `recipe` takes, as its backend declares it, and costs with its copies on the other models picked,
+ * as `cost` says, for its button: neither until the cost is known.
+ */
+export function newEstimate(
+  store: Store,
   recipe: Recipe,
+  cost: ReturnType<typeof useNewCost>,
+): { estimated: Estimated | null; unknownCost: boolean } {
+  const { backend, doc } = store.state
+  const seconds = usualSeconds(backend, doc, recipe)
+  return {
+    estimated: cost && { ...(seconds === undefined ? {} : { seconds }), costs: cost.costs, unpriced: cost.unpriced },
+    unknownCost: !!cost?.unpriced,
+  }
+}
+
+/** What DraftGo's button shows: 生成 with what the picture takes and costs (`newEstimate`), or what fixes `blocked`. */
+export function draftText(
+  { estimated, unknownCost }: ReturnType<typeof newEstimate>,
   blocked: PlaceBlocker | null,
   issue?: string | null,
 ): RunText {
   if (blocked) return blockedText('生成', blocked)
   if (issue) return { word: inputShortLabel(issue), estimate: null }
-  const estimated = declared(info, doc, recipe)
-  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(info, [recipe.model])
   return { word: '生成', estimate: estimateText(estimated, unknownCost) }
 }
 
 /**
- * The run button of a new picture not made yet: 生成 with what a run of `recipe` is declared to take and cost, or, while
+ * The run button of a new picture not made yet: 生成 with what a run of `recipe` takes and costs (`cost`), or, while
  * `blocked`, what keeps it from running (`blockedText`). `go` makes it, or goes to the fix. The fix may be its menu, open while
  * `menu` says: the way out of a workflow its server's owner declined (DeclinedMenu), whose 换成默认模型 puts the model in
  * by `put`, or, while nothing at all can run, the ways to start (StartMenu), whose start the card then waits on to run.
@@ -2229,6 +2242,7 @@ export function draftText(
 export function DraftGo({
   store,
   recipe,
+  cost,
   blocked,
   issue,
   go,
@@ -2239,6 +2253,7 @@ export function DraftGo({
 }: {
   store: Store
   recipe: Recipe
+  cost: ReturnType<typeof useNewCost>
   blocked: PlaceBlocker | null
   issue?: string | null | undefined
   apart?: boolean
@@ -2248,15 +2263,15 @@ export function DraftGo({
   put(model: string): void
 }) {
   const backend = useStore(store, (s) => s.backend)
-  const doc = useStore(store, (s) => s.doc)
-  const rate = useServerRate(store, [recipe.model])
+  // The time is that of the runs of it in the project.
+  useStore(store, (s) => s.doc)
+  const rate = useServerRate(store, [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)])
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
-  const estimated = blocked || inputLabel ? null : declared(backend, doc, recipe)
-  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, [recipe.model]) && !rate
+  const { estimated, unknownCost } = newEstimate(store, recipe, blocked || inputLabel ? null : cost)
   const estimate = estimateText(estimated, unknownCost)
-  const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost)} ${key('run')}`
+  const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost, rate)} ${key('run')}`
   const took = estimate && <span className="card2d-estimate">{estimate}</span>
   return (
     <>
@@ -2379,10 +2394,11 @@ export function Failed({
   mayEdit: boolean
   actions: CardActions
   /**
-   * Runs again what failed; none where the card's run button already says 重试, or nothing can be made again. A job of an
-   * earlier run that was lost is waited for instead.
+   * Runs again what failed, at what the button says its edit steps cost and where they go (`shown`); none where the
+   * card's run button already says 重试, or nothing can be made again. A job of an earlier run that was lost is waited
+   * for instead.
    */
-  retry: (() => void) | undefined
+  retry: ((shown?: ShownPlaces) => void) | undefined
   /** The inspector is on this card: the card is the one selected. */
   inspected: boolean
   /** What else the band carries at the end of its chips, as the card's count of results. */
@@ -2392,6 +2408,9 @@ export function Failed({
   const failure = useFailure(store, id, run)
   const lost = useStore(store, (s) => (retry ? lostJob(s, id, run.kind) : undefined))
   const again = useStore(store, (s) => ordersAgain(s, run))
+  const cost = useAgainCosts(store, retry && run, failure)
+  // One that names the price its run stopped on sends that (`act.retryPicture`).
+  useDrawn(store, run.retry ? null : cost?.said)
   // Neither opens what is already on screen: while the inspector shows this card's 状态, it would do nothing.
   const shown = useStore(store, (s) => inspected && !s.inspectorFolded && !s.foldedSections.includes('状态'))
   const details = () => {
@@ -2412,8 +2431,8 @@ export function Failed({
         first={lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
-        <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={retry}>
-          {againWords(run, failure?.costs)}
+        <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={() => retry(failure?.places)}>
+          {againWords(run, cost)}
         </button>
       )}
       {!shown && !run.detail && (
@@ -2464,7 +2483,7 @@ export const cancelLabel = (run: RunState | undefined): string =>
 export function BusyRun({ store, id, run, actions }: { store: Store; id: string; run: RunState | undefined; actions: CardActions }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
   const estimate = run?.state === 'queued' && run.cost ? money(run.cost) : undefined
-  const go = () => void api.continueRuns([id]).catch(act.failed)
+  const go = () => void act.continueRuns(store, [id])
   if (held)
     return (
       <span className="card2d-go">

@@ -40,11 +40,11 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
  * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
  * turns true, or into another word, once mounted. `onDraft` hears each change as it is written, before any is sent, and
- * whether an input method is still composing it; once that is done it hears the words again.
+ * whether an input method is still composing it; once that is done it hears the words again. What others make of the text
+ * meanwhile takes nothing away from what is being written: both are also given what the text was as the person began.
  */
 export function Text({
   value,
-  blank,
   name,
   placeholder,
   autoFocus,
@@ -56,22 +56,22 @@ export function Text({
   onEscape,
 }: {
   value: string
-  /** What it says once left blank, as a prompt cleared is its shot's words again; without it, it stays blank. */
-  blank?: string | undefined
   /** What it is read out as, where the example it shows while empty does not name it. */
   name?: string
   placeholder?: string
   autoFocus?: boolean
   focus?: boolean | string
   className?: string
-  onCommit: (v: string) => void
-  onDraft?: (v: string, composing: boolean) => void
+  onCommit: (v: string, was: string) => void
+  onDraft?: (v: string, was: string, composing: boolean) => void
   onSubmit?: (v: string) => void
   onEscape?: () => void
 }) {
-  const [draft, setDraft] = useState(value)
+  /** What is being written, and what it was begun on; null while it is what `value` says. */
+  const [typed, setTyped] = useState<{ draft: string; was: string } | null>(null)
+  const draft = typed?.draft ?? value
   const ref = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => setDraft(value), [value])
+  useEffect(() => setTyped((now) => (now?.draft === value || now?.draft === now?.was ? null : now)), [value])
   useEffect(() => {
     const el = ref.current
     if (!focus || !el || el === document.activeElement) return
@@ -80,18 +80,17 @@ export function Text({
     el.setSelectionRange(el.textLength, el.textLength)
     el.focus()
   }, [focus])
-  useCommitOnLeave(draft, value, onCommit)
+  const commit = () => {
+    if (typed && typed.draft !== typed.was) onCommit(typed.draft, typed.was)
+    setTyped(null)
+  }
+  useCommitOnLeave(draft, value, commit)
   useEffect(() => {
     const el = ref.current
     if (!el) return
     el.style.height = '0'
     el.style.height = `${el.scrollHeight}px`
   }, [draft])
-  const commit = () => {
-    if (draft === value) return
-    onCommit(draft)
-    if (blank && !draft.trim()) setDraft(blank)
-  }
   return (
     <textarea
       ref={ref}
@@ -104,10 +103,11 @@ export function Text({
       // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.
       spellCheck={false}
       onChange={(e) => {
-        setDraft(e.target.value)
-        onDraft?.(e.target.value, (e.nativeEvent as InputEvent).isComposing)
+        const was = typed?.was ?? value
+        setTyped({ draft: e.target.value, was })
+        onDraft?.(e.target.value, was, (e.nativeEvent as InputEvent).isComposing)
       }}
-      onCompositionEnd={(e) => onDraft?.(e.currentTarget.value, false)}
+      onCompositionEnd={(e) => onDraft?.(e.currentTarget.value, typed?.was ?? value, false)}
       onBlur={commit}
       onKeyDown={(e) => {
         if (onSubmit && isEnter(e) && !e.shiftKey) {

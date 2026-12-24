@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, newHome, openCurrentProject, startOf, test } from './app'
+import { launch, makeAt, newHome, openCurrentProject, startOf, test } from './app'
 
 test('a scene script becomes editable text shots, then unrun canvas cards that one undo removes together', async () => {
   const app = await launch()
@@ -63,11 +63,9 @@ const saved = (window: Page, field: 'script' | 'action', words: string) =>
     )
     .toContain(`"${field}":${JSON.stringify(words)}`)
 
-/** Loads the project anew from its canvas, which opens once what was typed is saved, and opens its page `name` again. */
+/** Loads the project anew and opens its page `name`. */
 async function reopen(window: Page, name: string) {
   const views = window.getByRole('navigation', { name: '视图' })
-  await views.getByRole('button', { name: '画布', exact: true }).click()
-  await expect(window.locator('.canvas')).toBeVisible()
   await window.reload()
   await openCurrentProject(window)
   await views.getByRole('button', { name, exact: true }).click()
@@ -83,6 +81,7 @@ test('做分镜 on an empty canvas opens 分镜 with one empty shot, whose 画�
     await expect(shots.getByLabel('画面')).toBeFocused()
     await window.keyboard.type('阿遥提着录音机跑向灯塔')
     await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
+    await saved(window, 'action', '阿遥提着录音机跑向灯塔')
     await reopen(window, '分镜')
     await expect(shots.getByLabel('画面')).toHaveValue('阿遥提着录音机跑向灯塔')
   } finally {
@@ -124,6 +123,7 @@ test('写剧本 on an empty canvas opens 剧本, which takes what is typed next 
     await expect(script).toBeFocused()
     await window.keyboard.type('，夜')
     await expect(script).toHaveValue('海边灯塔，夜')
+    await saved(window, 'script', '海边灯塔，夜')
     await reopen(window, '剧本')
     await expect(script).toHaveValue('海边灯塔，夜')
   } finally {
@@ -150,7 +150,7 @@ test("a video made with 图生视频 from a shot's picture is among that shot's 
     await window.getByRole('dialog', { name: '添加', exact: true }).getByRole('option', { name: '演示视频 · 首帧' }).click()
     await window.locator('.draft-card .card2d-field').click()
     await window.keyboard.type('他回头')
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥')
     await expect(window.locator('.node video[aria-label="镜头 1"]')).toBeVisible()
 
     // 分镜 opens at the shot of the video just made, the card selected.
@@ -182,6 +182,7 @@ test('a selection stays in the project after reopening without placing anything 
     await views.getByRole('button', { name: '画布', exact: true }).click()
     await expect(startOf(page)).toBeVisible()
     await expect(page.locator('.node')).toHaveCount(0)
+    await saved(page, 'action', passage)
     await page.reload()
     await openCurrentProject(page)
     await expect(page.locator('.node')).toHaveCount(0)

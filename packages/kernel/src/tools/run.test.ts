@@ -29,6 +29,8 @@ let dir: string
 let session: Session
 /** What each run waits for before it makes its pictures; settled unless a test holds the runs. */
 let hold: Promise<void>
+/** What a run called off waits for before it ends, as its platform is told; settled unless a test holds it. */
+let ending = Promise.resolve()
 
 /**
  * A backend that makes `count` small PNGs per run once `hold` settles. Models `cloud` and `penny` have a price: a check
@@ -39,7 +41,7 @@ const backends: SessionBackends = {
     async generate(job, hooks) {
       await new Promise<void>((resolve, reject) => {
         void hold.then(resolve)
-        hooks.signal.addEventListener('abort', () => reject(new Error('cancelled')))
+        hooks.signal.addEventListener('abort', () => void ending.then(() => reject(new Error('cancelled'))))
       })
       const { width, height, count, seed } = job.recipe
       for (let i = 0; i < count; i++) {
@@ -51,7 +53,7 @@ const backends: SessionBackends = {
       }
     },
   }),
-  check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
+  check: async ({ recipe: { model } }) => ({ ok: true, ...(model !== 'open' && { cost: yuan(model === 'penny' ? 0.003 : 0.25) }) }),
   listed: ({ recipe: { model } }) => ({
     on: 'fal',
     model,
@@ -251,6 +253,19 @@ describe('generate', () => {
     await call('generate', { items: ['p1'] })
     expect(asked).toHaveLength(questions)
     expect(queued()).toEqual(started ? nodes : [])
+  })
+
+  it('runs a picture anew whose run was just called off once that has ended, at its estimate, and does not tell of it as under way', async () => {
+    const { nodes, call } = await setup(['cloud'], { answers: ['accept', 'accept'] })
+    hold = new Promise(() => undefined)
+    await call('generate', { items: ['p1'] })
+    const ends = Promise.withResolvers<void>()
+    ending = ends.promise
+    session.runs.cancel(nodes[0]!)
+    const again = call('generate', { items: ['p1'] })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    ends.resolve()
+    expect((await again).text).toMatch(/^Estimate: [^\n]*0\.25[^\n]*\nr2 for p1: running/)
   })
 
   it('asks once what the turn spent leaves too little of the plan’s cap', async () => {

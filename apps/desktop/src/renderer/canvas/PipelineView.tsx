@@ -24,6 +24,7 @@ import type { Worded } from '@picreation/kernel/shared/reason'
 import { stepsOf } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { cardsSaved } from '../film/project'
 import { modelTitle, tierName } from '../labels'
 import { useEditSteps } from '../registry'
 import { Said } from '../said'
@@ -239,14 +240,16 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   useEffect(() => {
     if (!key) return
     let live = true
-    api.pipeline(id, result).then(
-      (info) => live && setShown({ info }),
-      (error: unknown) => live && setShown({ error: act.wordsOf(error) }),
-    )
+    cardsSaved(store, [id])
+      .then(() => api.pipeline(id, result))
+      .then(
+        (info) => live && setShown({ info }),
+        (error: unknown) => live && setShown({ error: act.wordsOf(error) }),
+      )
     return () => {
       live = false
     }
-  }, [key, id, result])
+  }, [store, key, id, result])
 
   // An imported picture was not made here: there is nothing for the kernel to work a pipeline out from.
   if (!recipe) return <p className="quiet">导入的图片没有生成参数，也就没有提交内容。</p>

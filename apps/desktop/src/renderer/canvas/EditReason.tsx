@@ -3,7 +3,7 @@
  * the one thing to press that helps. A place the words name is a link of its own (SettingsText), and a run that failed
  * is tried again with the bright button. Who may only look reads the words.
  */
-import { useSyncExternalStore, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { AWAY_SUBMITTING } from '@picreation/kernel/shared/calls/machines'
 import { failedStep, sizeBlocker, stepsOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
@@ -11,13 +11,14 @@ import { SettingsText } from '../chrome/settings/sections'
 import { placeAt, jump } from '../places/places'
 import { Said } from '../said'
 import { holds, lostStep, useStore, type Store } from '../store'
+import { saveAll, useUnstored } from '../unsaved'
 import { stateTip } from '../ui/labels'
 import { frames, staleBefore, taskBlocker, toolWaits, type StepKinds } from './EditLayer'
 import { atOnce, type StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, WaitAgain, type StepsPrice } from './RecipeBar'
 import { Away, Instead, OfferButton, RunStatus, useAway } from './RunStatus'
-import { blockerWords, insteadUpTo, isBusy, LACK_WORDS, placesOf, stepName } from './stepState'
+import { blockerWords, insteadUpTo, isBusy, LACK_WORDS, stepName } from './stepState'
 
 export function Reason({
   store,
@@ -82,7 +83,7 @@ export function useRunReason(store: Store, page: EditPage, message: string | und
         status={statusOf(run, 'fresh', null, message)}
         run={run}
         className="bar-status"
-        {...(mayRun ? { onFix: (i: number) => void act.applyFix(node, i) } : {})}
+        {...(mayRun ? { onFix: (i: number) => void act.applyFix(store, node, i) } : {})}
       />
     </div>
   )
@@ -103,9 +104,9 @@ export function useStepReason(
   off: string | undefined,
   carded: boolean,
 ): ReactNode {
-  const { c, run, link, writer, node, p } = page
+  const { c, run, link, node, p } = page
   const { checks, problem, retry } = page.checks
-  const lost = useSyncExternalStore(writer.subscribe, writer.problem)
+  const lost = useUnstored(page.file)
   const backend = useStore(store, (s) => s.backend)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
@@ -139,7 +140,7 @@ export function useStepReason(
     return (
       <>
         <Reason store={store} text={`没有保存：${lost.message}`} detail={lost.detail} bad>
-          {way('重试', () => void writer.flush())}
+          {way('重试', () => void saveAll())}
         </Reason>
         {quiet}
       </>
@@ -152,14 +153,12 @@ export function useStepReason(
   if (!step.on)
     return (
       <Reason store={store} text="已停用：生成时跳过这一步">
-        {way(
-          '启用',
-          () =>
-            void act.setSteps(
-              store,
-              node,
-              stepsOf(page.doc).map((s) => (s.id === step.id ? { ...s, on: true } : s)),
-            ),
+        {way('启用', () =>
+          act.setSteps(
+            store,
+            node,
+            stepsOf(page.doc).map((s) => (s.id === step.id ? { ...s, on: true } : s)),
+          ),
         )}
       </Reason>
     )
@@ -199,11 +198,7 @@ export function useStepReason(
     (waited ? (
       <WaitAgain lost={waited} look="link" />
     ) : (
-      <Way
-        label="更新前面的步骤"
-        price={price}
-        go={() => void act.runSteps(store, node, last.step.id, { shown: placesOf(checks.values()) })}
-      />
+      <Way label="更新前面的步骤" price={price} go={() => void act.runSteps(store, node, last.step.id, { shown: price?.places })} />
     ))
   const waits = page.hand && toolWaits(p, link, kinds, checks)
   if (waits && last)
@@ -249,7 +244,7 @@ export function useStepReason(
   const instead = insteadUpTo(links, checks, step.id, run)
   return (
     <Reason store={store} text={engine.why}>
-      {instead && <OfferButton store={store} offer={instead} onPress={() => void page.do.run(instead).catch(act.failed)} />}
+      {instead && <OfferButton store={store} offer={instead} onPress={() => void page.do.run(instead.places).catch(act.failed)} />}
     </Reason>
   )
 }
@@ -274,7 +269,7 @@ function Mend({
     case 'fault':
       return <Way label="重试" go={page.checks.retry} />
     case 'missing':
-      if (own !== undefined && settings[own]) return <Way label="改用自动" go={() => page.writer.set({ [own]: '' })} />
+      if (own !== undefined && settings[own]) return <Way label="改用自动" go={() => page.set.now({ [own]: '' })} />
       if (page.doc.recipe && fallback !== '') return <SwapModel store={store} ids={[page.node]} />
       return <Way label="去引擎与平台" go={() => jump(store, placeAt('engine'))} />
     case 'refused':

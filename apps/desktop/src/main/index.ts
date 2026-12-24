@@ -919,7 +919,9 @@ app.on('before-quit', (event) => {
   // From now on a new start is not to come to this app's window, which is gone.
   app.releaseSingleInstanceLock()
   hideWindows()
+  console.error('[quit] tells the kernel to stop')
   void end(kernel).then(() => {
+    console.error('[quit] the kernel ended')
     app.quit()
     // A page hidden right after a click may never say that it may close: Chromium waits a second for it, but without end
     // while a debugger is attached, such as Playwright's.

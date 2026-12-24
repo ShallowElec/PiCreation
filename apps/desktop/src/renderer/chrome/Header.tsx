@@ -13,7 +13,7 @@ import { inWords } from '@picreation/kernel/shared/reason'
 import type { Cost } from '@picreation/plugin-api'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
-import { allSaved, send } from '../actions/commands'
+import { send, tell } from '../actions/commands'
 import { randomId } from '../bridge'
 import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
@@ -30,7 +30,7 @@ import { useKeymap, useKeyOf, useWhenContext } from '../registry'
 import { holds, useProjectSpent, useStore, type Store, type Workspace } from '../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import { saveAll, useFailedSave } from '../unsaved'
+import { leftFiles, saveAll, useFailedSave } from '../unsaved'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -55,17 +55,10 @@ export function Header({ store }: { store: Store }) {
   const editing = useStore(store, (s) => s.edited !== null)
   const people = useRef<HTMLDivElement>(null)
   const tight = useTight(people, MOST_TIGHT)
-  /** The page last pressed, which waits for this one to be saved. */
-  const [going, setGoing] = useState<Workspace>()
-  const turnTo = async (id: Workspace) => {
+  const turnTo = (id: Workspace) => {
+    if (id !== page) goTo(store, { workspace: id })
     // A picture's page is on 画布, which so leads back to the canvas from it.
-    if (id === page) return void (editing && store.set({ leavePicture: true }))
-    setGoing(id)
-    try {
-      await goTo(store, { workspace: id })
-    } finally {
-      setGoing((now) => (now === id ? undefined : now))
-    }
+    else if (editing) store.set({ leavePicture: true })
   }
   return (
     <>
@@ -74,13 +67,7 @@ export function Header({ store }: { store: Store }) {
         <ProjectSide store={store} editor={editor} away={tight} />
         <nav className="header-pages" aria-label="视图">
           {PAGES.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={page === id ? 'page' : undefined}
-              aria-busy={going === id || undefined}
-              onClick={() => void turnTo(id)}
-            >
+            <button key={id} type="button" aria-current={page === id ? 'page' : undefined} onClick={() => turnTo(id)}>
               {label}
             </button>
           ))}
@@ -122,16 +109,12 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
     setRenaming(false)
     if (name && name !== project.name) void act.projects.rename(store, listed, name).catch(act.failed)
   }
-  /** Opens an episode, made first when it has a `name`; what waits on this one is saved before it is left. */
-  const turnTo = async (id: string, name?: string) => {
-    if (await allSaved('切换')) await editor.open(id, name)
-  }
   const newEpisode = (close: () => void) => (
     <NewEpisode
       count={episodes.length}
       make={(name) => {
         close()
-        void turnTo(randomId(), name)
+        void editor.open(randomId(), name)
       }}
     />
   )
@@ -144,7 +127,7 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
             className="home-nav-btn"
             aria-label="项目"
             data-tip={`项目 ${keyOf('library')}`}
-            onClick={() => void goTo(store, { home: true })}
+            onClick={() => goTo(store, { home: true })}
           >
             <icon.Back />
             <span className="way-out">项目</span>
@@ -212,7 +195,7 @@ function ProjectSide({ store, editor, away }: { store: Store; editor: FilmEditor
                   picked={id === open.id}
                   onPick={() => {
                     close()
-                    if (id !== open.id) void turnTo(id)
+                    if (id !== open.id) void editor.open(id)
                   }}
                 >
                   {name}
@@ -328,7 +311,7 @@ function History({ store }: { store: Store }) {
       if (binding?.plugin !== APP) return
       if (binding.command === 'undo') void act.undo(store)
       else if (binding.command === 'redo') void act.redo(store)
-      else if (binding.command === 'library') void goTo(store, { home: true })
+      else if (binding.command === 'library') goTo(store, { home: true })
       else return
       e.preventDefault()
     }
@@ -382,7 +365,11 @@ function FailedSave({ store, editor }: { store: Store; editor: FilmEditor }) {
           onClick={() => {
             const issue = document.querySelector<HTMLElement>('.film-save-issue')
             if (issue) issue.focus()
-            else void saveAll()
+            else
+              void saveAll().then(() => {
+                const [left] = leftFiles()
+                if (left) tell(left)
+              })
           }}
         >
           <Status tone="danger">未保存</Status>

@@ -1,6 +1,7 @@
 /**
- * The edits of a film that wait to be saved. Each holds what it was made of and what it became, record by record, so
- * that it is a change and no copy: it can be made anew on whatever the project holds by now.
+ * The edits of a film and of cards that wait to be saved. Each holds what it was made of and what it became, record by
+ * record, so that it is a change and no copy: it can be made anew on whatever the project holds by now. The parts of a
+ * card are records like those of a film (`actions/cards.ts`).
  */
 import { equal, isItems, isPlainObject, merge, origin, stretches, type Clash, type NodeRecord } from '@picreation/core'
 import {
@@ -15,6 +16,8 @@ import {
   type FilmEdit,
   type JoinedShot,
 } from '@picreation/kernel/shared/film'
+import { withDrafts, type Step } from '@picreation/kernel/shared/steps'
+import { CARD_PROSE, cardOf, changesOf, named, stepsIn, unnamed } from '../actions/cards'
 
 /** What a record holds; undefined where there is no such record. */
 export type Held = Record<string, unknown> | undefined
@@ -27,13 +30,15 @@ export const shownIn = (nodes: Nodes, id: string, like: Held): Held => paramsOf(
 /** The nodes that stand for records not stored yet, one for each version, so that `readFilm` checks each once. */
 const made = new WeakMap<object, object>()
 
-/** `nodes` with `records` in place of theirs. */
+/** `nodes` with those of `records` that are of a film in place of theirs. */
 export function withRecords(nodes: Nodes, records: ReadonlyMap<string, Held>): Nodes {
   const all: Record<string, unknown> = { ...nodes }
   for (const [id, params] of records) {
+    const place = filmPlace(id)
+    if (!place) continue
     if (!params) delete all[id]
     else {
-      const node = made.get(params) ?? { id, type: filmPlace(id)!.type, params }
+      const node = made.get(params) ?? { id, type: place.type, params }
       made.set(params, node)
       all[id] = node
     }
@@ -42,7 +47,7 @@ export function withRecords(nodes: Nodes, records: ReadonlyMap<string, Held>): N
 }
 
 /** What an edit made of one record. */
-interface Write {
+export interface Write {
   /** The record without the edit. */
   base: Held
   mine: Held
@@ -68,11 +73,25 @@ interface Flight {
   over?: boolean
 }
 
+/** What is set of an edit step saved at an older version of its plugin, which the plugin is to bring up to date with it. */
+export interface Older {
+  /** The version `settings` are of, and what the step was set to before them. */
+  version: number
+  settings: Step['settings']
+  had: Step['settings']
+}
+
 export interface Edit {
   /** By the record's id. */
   writes: Map<string, Write>
   /** The shots it makes one with another. */
   joined?: JoinedShot[]
+  /** The visit of a card's field it was typed in: all edits of one are one undo step. */
+  visit?: string
+  /** The setting of a step it changed first, which an undo step is named for. */
+  set?: string
+  /** By the id of the step. It goes nowhere before those are whole. */
+  older?: Record<string, Older>
   /** When it is to be saved, in ms as `Date.now` tells them. */
   due: number
   /** When the typing it is of began, if it is of any. */
@@ -123,7 +142,17 @@ const withoutPlace = ({ time: _time, clip: _clip, ...said }: Record<string, unkn
 function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<Clash> = () => undefined, touching = false): Placed {
   if (equal(theirs, on)) return { shown: mine, held: mine, base: theirs, goes: mine, clashes: [], waits: false }
   if (equal(mine, on)) return { shown: theirs, held: theirs, base: theirs, goes: mine, clashes: [], waits: false }
-  const { type } = filmPlace(id)!
+  const type = filmPlace(id)?.type
+  if (!type) {
+    const tools = placeTools(id, on, mine, theirs, answered, touching)
+    if (tools) return tools
+    const [was, my, their] = [on, mine, theirs].map(unnamed)
+    if (was !== on || my !== mine || their !== theirs) {
+      const placed = place(id, was, my, their, answered, touching)
+      const [shown, held, base, goes] = [placed.shown, placed.held, placed.base, placed.goes].map(named)
+      return { ...placed, shown, held, base, goes }
+    }
+  }
   // Where a comment is follows from what happens to its picture. Nobody chose it, so nobody is asked about it, and it brings
   // back no comment that the other side deleted.
   const wasOnlyPlaced = (params: Held) => !!params && equal(withoutPlace(params), withoutPlace(on ?? {}))
@@ -143,7 +172,7 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<
   const rates = new Set([on, mine, theirs].flatMap((params) => params?.['fps'] ?? []))
   if (rates.size > 1 && counts(on, mine) && counts(on, theirs)) return whole()
   const [was, my, their] = type === 'shot' || (type === 'cut' && rates.size === 1) ? alike(type, on, mine, theirs) : [on, mine, theirs]
-  const how = { prose: filmProse[type] ?? [], touching }
+  const how = { prose: type ? (filmProse[type] ?? []) : CARD_PROSE, touching }
   const clashes: Clash[] = []
   const beside = (side: 'mine' | 'theirs') =>
     merge(was, my, their, {
@@ -156,13 +185,52 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<
     }) as Held
   const shown = beside('mine')
   const held = clashes.length > 0 ? beside('theirs') : shown
-  const fits = (params: Held) => params === undefined || filmRecords[type].safeParse(params).success
+  const fits = (params: Held) => !params || !type || filmRecords[type].safeParse(params).success
   if (clashes.some(({ path }) => path.length === 0) || !fits(shown) || !fits(held)) return whole()
   if (clashes.length === 0) return { shown, held, base: theirs, goes: my, clashes, waits: false }
   const base = merge(was, my, their, { ...how, leave: true, clash: (clash) => (answer(clash) ? clash.theirs : clash.base) }) as Held
   const goes = merge(was, their, my, { ...how, leave: true, clash: (clash) => clash.base }) as Held
-  // What one edit does to a cut belongs together: with half of a split saved, it would show the same picture twice.
-  return { shown, held, base, goes, clashes, waits: type === 'cut' && clashes.some(({ field }) => !how.prose.includes(field)) }
+  // What one edit does to a cut belongs together: with half of a split saved, it would show the same picture twice. So
+  // does what it sets on a card: a model comes with the size and the values it takes.
+  const isOne = type === 'cut' || !type
+  return { shown, held, base, goes, clashes, waits: isOne && clashes.some(({ field }) => !how.prose.includes(field)) }
+}
+
+/**
+ * `place` where a tool of the person's gave way to another: they have one at a time, so that nobody chose to take out what
+ * the one before was set to. Where both sides set another by now, one of them has to go: the person says which. Undefined
+ * where neither is so.
+ */
+function placeTools(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<Clash>, touching: boolean): Placed | undefined {
+  const toolIn = (params: Held) => stepsIn(params).find(({ draft }) => draft !== undefined)
+  const has = (params: Held, step: Step) => stepsIn(params).some((one) => one.id === step.id)
+  const without = (params: Held, step: Step | undefined): Held => step && { ...params, steps: stepsIn(params).filter((s) => s !== step) }
+  const [was, my, their] = [on, mine, theirs].map(toolIn)
+  // Pressed to run, a tool is a step by the time the page hears of it: what the person set since is of that step.
+  const ran = my && !has(on, my) && stepsIn(theirs).find((s) => s.id === my.id && s.draft === undefined)
+  if (ran) {
+    const at = stepsIn(mine).indexOf(my)
+    const withRun = (params: Held, step: Step): Held => ({ ...params, steps: stepsIn(without(params, my)).toSpliced(at, 0, step) })
+    return place(id, withRun(on, ran), withRun(mine, { ...ran, version: my.version, settings: my.settings }), theirs, answered, touching)
+  }
+  const isNew = (tool: Step | undefined, other: Held): tool is Step => !!tool && !equal(tool, was) && !has(other, tool)
+  if (!isNew(my, theirs) || !isNew(their, mine)) {
+    const isKept = was && !has(mine, was) && stepsIn(theirs).some((s) => s.id === was.id && !equal(s, was))
+    return isKept ? place(id, without(on, was), mine, theirs, answered, touching) : undefined
+  }
+  const placed = place(id, without(on, was) ?? on, without(mine, my), without(theirs, their), answered, touching)
+  const clash: Clash = { path: ['steps', my.id], field: 'steps', base: was, mine: my, theirs: their }
+  const said = answered(clash)
+  const withTool = (params: Held, from: Held): Held => ({ ...params, steps: withDrafts(stepsIn(params), stepsIn(from)) })
+  const stands = said === 'theirs' ? theirs : mine
+  return {
+    shown: withTool(placed.shown, stands),
+    held: withTool(placed.held, said ? stands : theirs),
+    base: withTool(placed.base, said ? theirs : on),
+    goes: withTool(placed.goes, said ? stands : on),
+    clashes: said ? placed.clashes : [...placed.clashes, clash],
+    waits: placed.waits || !said,
+  }
 }
 
 /**
@@ -235,6 +303,7 @@ function gather(edits: Edit[]): boolean {
         } else writes.set(id, write)
       }
       if (one.joined) edit.joined = [...(edit.joined ?? []), ...one.joined]
+      takeOlder(edit, one)
       edit.due = Math.max(edit.due, one.due)
       edits.splice(edits.indexOf(one), 1)
     }
@@ -272,9 +341,10 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
   /** What the project has where `writes` are the first to change it. */
   const first = (id: string, writes: Edit['writes']): Held => {
     const { base, mine } = writes.get(id)!
-    if (nodes[id] || !base || !mine) return paramsOf(nodes, id)
+    const place = filmPlace(id)
+    if (nodes[id] || !base || !mine || !place) return paramsOf(nodes, id)
     // What was changed is not stored: the film shows it by itself, as before it ever was, or it went with its episode.
-    const { episode } = filmPlace(id)!
+    const { episode } = place
     const itself = shownIn(withRecords(nodes, shown), id, mine)
     const isThere = (film: Nodes) => readFilm(film).film.episodes.some((e) => e.id === episode)
     return !episode || writes.get(filmId('episode', episode))?.mine || isThere(nodes) || equal(base, itself) ? itself : undefined
@@ -330,7 +400,7 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
         saved.set(id, to)
         // An edit can leave a record as it is shown and yet have it stored, as another cut does the first one.
         if (equal(from, to) && (nodes[id] || !to)) continue
-        if (to) edit.goes.put.push({ id, params: to })
+        if (to) edit.goes.put.push({ id, params: from && cardOf(id) ? changesOf(from, to, edit.set) : to })
         else edit.goes.remove.push(id)
       }
     }
@@ -378,7 +448,7 @@ export const isTyping = ({ writes }: Pick<Edit, 'writes'>): boolean => {
  * Takes `next` into the one of `edits`, on all of which it was made, that it only changes again, as the next key at the
  * same place of a text or a slider's next step does; returns that one. It is the last, or one that waits for the person
  * with nothing since at the same place. Keys elsewhere in a text are an edit of their own, which goes, and goes back,
- * without the words between.
+ * without the words between; those of one visit of a card's field go back as one, and go as one too.
  */
 export function join(edits: readonly Edit[], next: Edit): Edit | undefined {
   for (const edit of edits.toReversed()) {
@@ -393,13 +463,53 @@ export function join(edits: readonly Edit[], next: Edit): Edit | undefined {
       const [had, places] = [changed(write.base, write.mine), changed(write.mine, mine)]
       return had && places && apart ? [...places].map(([at, values]) => had.has(at) && meets(had.get(at)!, values)) : [true, false]
     })
-    if (again.every(Boolean) && !edit.flight && (edit === edits.at(-1) || edit.clashes?.length)) {
+    const isOne = again.every(Boolean) || (!!next.visit && made.every(({ write, apart }) => write && apart))
+    if (isOne && edit.visit === next.visit && !edit.flight && (edit === edits.at(-1) || edit.clashes?.length)) {
       for (const { write, mine } of made) write!.mine = mine
+      takeOlder(edit, next)
       return edit
     }
     if (again.some(Boolean)) return undefined
   }
   return undefined
+}
+
+/** Has `edit` set of steps of an older version what the later edit `next` sets of them too. */
+function takeOlder(edit: Edit, next: Edit): void {
+  for (const [step, set] of Object.entries(next.older ?? {})) {
+    const had = edit.older?.[step]
+    edit.older = { ...edit.older, [step]: had ? { ...had, settings: { ...had.settings, ...set.settings } } : set }
+  }
+}
+
+/** The first step `edit` sets something of that is not whole yet, in the record `id`. */
+export function olderIn({ writes, older = {} }: Edit): { id: string; step: Step; had: Older['had'] } | undefined {
+  for (const [id, { mine }] of writes)
+    for (const step of stepsIn(mine)) {
+      const set = older[step.id]
+      if (set && step.version !== set.version) return { id, step, had: set.had }
+    }
+  return undefined
+}
+
+/** Has every one of `edits` hold `step` of the record `id` whole: as its plugin says its settings are by now, with those set since. */
+export function bringUpToDate(edits: readonly Edit[], id: string, step: string, updated: Step['settings']): void {
+  let since: Older | undefined
+  const whole = (params: Held): Held =>
+    since && {
+      ...params,
+      steps: stepsIn(params).map((s) =>
+        s.id === step && s.version !== since!.version ? { ...s, version: since!.version, settings: { ...updated, ...since!.settings } } : s,
+      ),
+    }
+  for (const { writes, older } of edits) {
+    const write = writes.get(id)
+    if (!write) continue
+    if (since) Object.assign(write, { base: whole(write.base), was: whole(write.was) })
+    const set = older?.[step]
+    if (set) since = { ...set, settings: { ...since?.settings, ...set.settings } }
+    if (since) write.mine = whole(write.mine)
+  }
 }
 
 /** Whether the second change of a value begins where the first one ended; any value but a text is one place. */

@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from 'react'
+import { useState } from 'react'
 import { activeEpisode, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
 import { withLength } from '@picreation/kernel/shared/shotLength'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
@@ -8,7 +8,6 @@ import { newShot } from '../storyboard/draft'
 import { readShots } from '../storyboard/plan'
 import { useForms, useUnsent } from '../panels'
 import type { Store } from '../store'
-import { saveAll } from '../unsaved'
 import type { FilmEditor } from './project'
 import './storyHistory.css'
 
@@ -64,26 +63,15 @@ const changedParagraphs = (before: string, after: string) => {
   })).filter((item) => item.before !== item.after)
 }
 
-/** A button that saves. While it does (`busy`) it says so and keeps the focus, and the panel's others wait. */
-function SaveButton({ busy, disabled, children, ...button }: ComponentProps<'button'> & { busy: boolean }) {
-  return (
-    <button type="button" {...button} disabled={disabled && !busy} aria-busy={busy || undefined}>
-      {busy ? '正在保存' : children}
-    </button>
-  )
-}
-
 /**
  * The versions kept of the open episode's script, and the drafts to take shots from, in the side panel of 剧本. `story` is
- * the script as it stands on the page, which stays open to typing beside it: what is typed is saved before anything here
- * changes the episode, and `onSaving` has the page take no more until that is done, so neither writes over the other.
+ * the script as it stands on the page, which stays open to typing beside it.
  */
 export function StoryHistory({
   store,
   editor,
   story,
   readOnly,
-  onSaving,
   onClose,
   onLocate,
 }: {
@@ -91,7 +79,6 @@ export function StoryHistory({
   editor: FilmEditor
   story: StoryDraft
   readOnly: boolean
-  onSaving(saving: boolean): void
   onClose(): void
   onLocate(start: number, end: number): void
 }) {
@@ -113,8 +100,6 @@ export function StoryHistory({
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [compare, setCompare] = useState<string | null>(null)
   const [error, setError] = useState('')
-  /** Which button's save is under way. */
-  const [saving, setSaving] = useState('')
   const saved = suggestions.find((item) => item.id === active)
   const selected = saved && edited(saved)
   const changed = selected && (drafts.has(selected.id) || selected.shots.some((shot) => draftShots.has(shot.id)))
@@ -127,28 +112,11 @@ export function StoryHistory({
     drafts.drop(id)
     draftShots.drop(...shots.map((shot) => shot.id))
   }
-  /** Changes the episode as it is once what was typed here is saved, though the page has turned to another by then. */
-  const change = async (make: (episode: Episode) => Episode) =>
-    (await saveAll()).length === 0 &&
+  const change = (make: (episode: Episode) => Episode) =>
     editor.change((film: OpenFilm) => {
       const now = film.episodes.find(({ id }) => id === episode.id)
       return now ? replaceEpisode(film, make(now)) : film
     })
-  /** What makes a `SaveButton` do `task`. */
-  const saves = (button: string, task: () => Promise<unknown>) => ({
-    busy: saving === button,
-    onClick: async () => {
-      if (saving) return
-      setSaving(button)
-      onSaving(true)
-      try {
-        await task()
-      } finally {
-        setSaving('')
-        onSaving(false)
-      }
-    },
-  })
   const setSuggestions = (make: (list: readonly StorySuggestion[]) => StorySuggestion[]) =>
     change((current) => ({ ...current, suggestions: make(current.suggestions ?? []) }))
   const saveSnapshot = async () => {
@@ -287,9 +255,9 @@ export function StoryHistory({
       <button type="button" disabled={readOnly} onClick={() => setConfirm(null)}>
         取消
       </button>
-      <SaveButton className="primary" disabled={readOnly} {...saves('confirm', () => settle(confirm))}>
+      <button type="button" className="primary" disabled={readOnly} onClick={() => void settle(confirm)}>
         确认
-      </SaveButton>
+      </button>
     </div>
   )
   return (
@@ -305,9 +273,9 @@ export function StoryHistory({
               placeholder="例如 第一版"
               onChange={(event) => setName(event.target.value)}
             />
-            <SaveButton disabled={readOnly} {...saves('version', saveSnapshot)}>
+            <button type="button" disabled={readOnly} onClick={() => void saveSnapshot()}>
               保存
-            </SaveButton>
+            </button>
           </div>
           {history.length === 0 ? (
             <p className="story-history-empty">还没有保存版本</p>
@@ -387,9 +355,9 @@ export function StoryHistory({
             placeholder="粘贴剧本或分镜表。用 --- 分隔多份草稿。"
             onChange={(event) => setPasted(event.target.value)}
           />
-          <SaveButton className="story-history-import" disabled={readOnly || !pasted.trim()} {...saves('import', addPasted)}>
+          <button type="button" className="story-history-import" disabled={readOnly || !pasted.trim()} onClick={() => void addPasted()}>
             导入为候选
-          </SaveButton>
+          </button>
           {suggestions.length === 0 ? (
             <p className="story-history-empty">候选会在外部 Agent 返回后出现在这里</p>
           ) : (
@@ -414,12 +382,13 @@ export function StoryHistory({
           <section className="story-history-detail" aria-label={label}>
             <div className="story-history-section-head">
               <strong>{label}</strong>
-              <SaveButton
+              <button
+                type="button"
                 disabled={readOnly || selectedShots.length === 0}
-                {...saves('ignore', () => ignoreShots(selected, selectedShots))}
+                onClick={() => void ignoreShots(selected, selectedShots)}
               >
                 忽略已选
-              </SaveButton>
+              </button>
             </div>
             <div className="story-history-source">
               <span>{sourceRange ? `原文 ${sourceRange.start + 1}–${sourceRange.end}` : '原文已修改'}</span>
@@ -467,9 +436,9 @@ export function StoryHistory({
               )}
               {changed && (
                 <>
-                  <SaveButton disabled={readOnly} {...saves('candidate', () => saveCandidate(selected))}>
+                  <button type="button" disabled={readOnly} onClick={() => void saveCandidate(selected)}>
                     保存修改
-                  </SaveButton>
+                  </button>
                   <button
                     type="button"
                     disabled={readOnly}
@@ -527,15 +496,17 @@ export function StoryHistory({
               ))}
             </div>
             <div className="story-history-apply">
-              <SaveButton
+              <button
+                type="button"
                 disabled={readOnly || selectedShots.length === 0}
-                {...saves('append', async () => {
-                  if (!sourceRange) return setConfirm({ kind: 'stale', id: selected.id, shots: selectedShots, replace: false })
-                  await apply(selected, selectedShots, false)
-                })}
+                onClick={() =>
+                  sourceRange
+                    ? void apply(selected, selectedShots, false)
+                    : setConfirm({ kind: 'stale', id: selected.id, shots: selectedShots, replace: false })
+                }
               >
                 追加 {selectedShots.length} 镜
-              </SaveButton>
+              </button>
               <button
                 type="button"
                 disabled={readOnly || selectedShots.length === 0}

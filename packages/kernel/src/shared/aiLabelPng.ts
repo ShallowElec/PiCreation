@@ -14,6 +14,14 @@ function crc32(bytes: Uint8Array): number {
   return ~crc >>> 0
 }
 
+/** A PNG chunk of `named`, its type and its data. */
+export function pngChunk(named: Uint8Array): Uint8Array {
+  const chunk = joined(new Uint8Array(4), named, new Uint8Array(4))
+  viewOf(chunk).setUint32(0, named.length - 4)
+  viewOf(chunk).setUint32(chunk.length - 4, crc32(named))
+  return chunk
+}
+
 /** The signature and the header chunk, which always come first. */
 const PNG_HEAD = 8 + 25
 /** The keyword of the text chunk that holds XMP, which libvips, and so `sharp`, writes compressed. */
@@ -58,10 +66,7 @@ export async function png(bytes: Uint8Array, label: string): Promise<Uint8Array>
   const old = pngTexts(bytes).find(({ keyword }) => keyword === PNG_XMP)
   const packet = packetWith(label, old?.packed ? await inflated(old.text) : old?.text)
   // Not compressed, so that what looks for the label finds it, in no language and with no keyword in one.
-  const named = joined(encoder.encode(`iTXt${PNG_XMP}\0\0\0\0\0`), packet)
-  const chunk = joined(new Uint8Array(4), named, new Uint8Array(4))
-  viewOf(chunk).setUint32(0, named.length - 4)
-  viewOf(chunk).setUint32(chunk.length - 4, crc32(named))
+  const chunk = pngChunk(joined(encoder.encode(`iTXt${PNG_XMP}\0\0\0\0\0`), packet))
   // Before the pixels, where a reader that stops at them still finds it.
   const [at, end] = [old?.at ?? PNG_HEAD, old?.end ?? PNG_HEAD]
   return joined(bytes.subarray(0, PNG_HEAD), chunk, bytes.subarray(PNG_HEAD, at), bytes.subarray(end))

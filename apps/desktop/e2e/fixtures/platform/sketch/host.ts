@@ -1,6 +1,6 @@
 /**
  * A platform for the first run's test: a cloud backend that needs its key and, once it has one, paints each picture
- * one flat colour, so a picture on the canvas shows the key was taken.
+ * one flat colour, at US$0.20 each, so a picture on the canvas shows the key was taken.
  */
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -32,13 +32,15 @@ function flat(width: number, height: number): Buffer {
   ])
 }
 
+const price = { amount: 0.2, currency: 'USD' }
+
 export function activate(context: PluginContext): void {
   const backend: Backend = {
     id: 'sketch-cloud',
     catalog: () => ({
       ready: true,
       cloud: true,
-      models: [{ id: 'sketch', name: '速写', tiers: ['high'] }],
+      models: [{ id: 'sketch', name: '速写', tiers: ['high'], prices: [{ ...price, tier: 'high', per: 'run' }] }],
       capabilities: ['text-to-image'],
       vaes: [],
       loras: [],
@@ -47,10 +49,11 @@ export function activate(context: PluginContext): void {
       controls: [],
     }),
     onCatalog: () => () => undefined,
+    check: async () => ({ ok: true, cost: price }),
     async generate(r) {
       const file = join(r.dir, 'sketch.png')
       await writeFile(file, flat(r.width, r.height))
-      return { outputs: [{ kind: 'image', file, mime: 'image/png', width: r.width, height: r.height }] }
+      return { outputs: [{ kind: 'image', file, mime: 'image/png', width: r.width, height: r.height }], cost: price }
     },
   }
   context.backends.register(backend)

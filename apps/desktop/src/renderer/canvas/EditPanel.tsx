@@ -3,7 +3,7 @@
  * its foot the one bright button, named by what it does, with what that takes and costs. What keeps it from working
  * stands in a line over it (EditReason.tsx).
  */
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
 import { offerWords } from '@picreation/kernel/shared/places'
@@ -12,9 +12,11 @@ import { stepsOf, stepsToRun, stepSchema, type Listed, type Step, type StepCheck
 import { fieldBlocker } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { setSince, useIsSaving } from '../film/project'
 import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
 import { openPanel } from '../panels'
 import { holds, lostStep, ordersAgain, useStore, type Store } from '../store'
+import { useIsStoring } from '../unsaved'
 import { blockedTip, ORDERS_AGAIN, Stat } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
@@ -26,7 +28,7 @@ import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
 import { FirstUse } from './FirstUse'
 import type { EditPage } from './hooks/useEditPage'
-import { useMaskTool } from './MaskTool'
+import { useFindsObject, useMaskTool } from './MaskTool'
 import { MissingStep } from './MissingNode'
 import { OBJECT_TASK, runTaskOn, useTaskPlatform } from './objectPlace'
 import { PictureResults } from './PictureResults'
@@ -43,24 +45,25 @@ export function EditPanel({ store, page, kinds }: { store: Store; page: EditPage
 }
 
 function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage; link: FrameLink; kinds: StepKinds }) {
-  const { c, run, hand, writer, checks } = page
+  const { c, run, hand, checks } = page
   const { step } = link
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run')) && mayEdit
   const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const backend = useStore(store, (s) => s.backend)
   const selects = useMaskTool().mode === 'object' && taskBlocker(OBJECT_TASK, backend, mayInstall) === undefined
-  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
   const tool = toolIn(c)
   const field = tool?.key
-  // A stroke just let go is set once it is stored: the button counts it as there, and its press waits for it.
-  const storing = useSyncExternalStore(writer.subscribe, () => field !== undefined && writer.waitsFor(field))
-  const pending = storing || Object.keys(patch).length > 0
+  // A stroke just let go is set once it is stored, and an object clicked once it is found: the button counts either as
+  // there, and its press waits for it.
+  const marking = [useIsStoring(page.file), useFindsObject()].includes(true)
+  const isSaving = useIsSaving(store, page.node)
+  const pending = marking || isSaving
   const { links } = frames(page.p)
   const check = checks.checks.get(step.id)
   // A step saved by an older version of its plugin shows as the plugin brings it up to date.
   const older = c && step.version !== c.data.version && check?.settings
-  const settings = { ...(older ? stepSchema.shape.settings.parse(older) : step.settings), ...patch }
+  const settings = older ? { ...stepSchema.shape.settings.parse(older), ...setSince(store, page.node, step.id) } : step.settings
   // What the tool made before its press was undone comes back as it is, for nothing.
   const undone = !page.own && link.fresh && !pending
   const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
@@ -82,7 +85,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   )
   // Not known in part, what it all costs is not known.
   const dearer = priced && asked && { ...priced, free: false, ...(asked.cost.length ? {} : { costs: [] }) }
-  const price = undone ? { costs: [], free: true, rate: null } : (dearer ?? priced)
+  const price = undone ? { costs: [], places: {}, free: true, rate: null } : (dearer ?? priced)
 
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
   const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
@@ -102,7 +105,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((word) => word !== undefined)
     if (needed !== undefined) return needed
     if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
-    const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+    const required = fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings)
     // Something besides that keeps it from running, which the person mends first: nothing filled in would help.
     if (required) return (check?.cause === 'starting' ? undefined : check?.cause && blockerWords(check)?.tip) ?? asMarked(required)
     // What was checked before the last change says nothing of what is set now.
@@ -169,14 +172,14 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
           about={[asked && offerWords(asked), again && stopped && ORDERS_AGAIN].filter(Boolean).join('\n') || undefined}
           off={why}
           price={price}
-          onPress={() => void page.do.run(asked).catch(act.failed)}
+          onPress={() => void page.do.run({ ...price?.places, ...asked?.places }).catch(act.failed)}
         />
       )}
     </StoppedOr>
   )
   const shown = reason || busy || action || (!busy && resized)
 
-  const change = (each: (s: Step) => Step[]) => void act.setSteps(store, page.node, stepsOf(page.doc).flatMap(each))
+  const change = (each: (s: Step) => Step[]) => act.setSteps(store, page.node, stepsOf(page.doc).flatMap(each))
   const back = c ? resets(c, settings) : {}
   const menu =
     mayEdit && !busy && (page.own || Object.keys(back).length > 0)
@@ -198,7 +201,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
                 label="还原设置"
                 onPick={() => {
                   close()
-                  writer.set(back)
+                  page.set.now(back)
                 }}
               />
             )}
@@ -220,7 +223,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
           bright
           store={store}
           tasks={needs.tasks}
-          elsewhere={needs.platform && { ...needs.platform, onUse: () => writer.set(needs.nameIn(needs.platform!.place)) }}
+          elsewhere={needs.platform && { ...needs.platform, onUse: () => page.set.now(needs.nameIn(needs.platform!.place)) }}
         />
       )}
       <PictureResults page={page} mayEdit={mayEdit} />
@@ -287,7 +290,7 @@ function StepBody({
   check: StepCheck | undefined
   mayEdit: boolean
 }) {
-  const { link, hand, writer } = page
+  const { link, hand, set } = page
   const tool = toolIn(c)
   // The picture the tool is on already says enough for the fields while a step before is to run first.
   const frame = link?.in
@@ -310,9 +313,9 @@ function StepBody({
         check={check}
         models={store.state.backend}
         {...(area ? { area } : {})}
-        onChange={(next) => writer.set(settled.parse(next))}
-        onType={(next, composing) => (composing ? writer.hold() : writer.type(settled.parse(next)))}
-        onLeave={() => writer.leave()}
+        onChange={(next) => set.now(settled.parse(next))}
+        onType={(next, composing) => !composing && set.typed(settled.parse(next))}
+        onLeave={set.left}
       />
       {check?.note && <p className="quiet">{check.note}</p>}
     </>

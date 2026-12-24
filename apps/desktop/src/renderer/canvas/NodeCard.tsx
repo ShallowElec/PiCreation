@@ -30,6 +30,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
@@ -70,6 +71,7 @@ import {
   ControlRow,
   DraftGo,
   draftText,
+  newEstimate,
   Failed,
   LacksMenu,
   LikeButton,
@@ -129,6 +131,7 @@ import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown, type NotMade } from './hooks/useDraft'
 import { useNewPicture } from './hooks/useNewPicture'
+import type { SaidCost } from './prices'
 import type { Pulse } from './view'
 import { portName, readInputs } from './wires'
 
@@ -237,7 +240,7 @@ function CardName({ store, id, name }: { store: Store; id: string; name: string 
       label="名称"
       done={(next) => {
         store.set({ renameNode: null })
-        if (next && next !== name) void act.rename(id, next)
+        if (next && next !== name) act.rename(store, id, next)
       }}
     />
   )
@@ -650,17 +653,20 @@ function PictureCardView(props: CardProps) {
     ) : (
       <Prompt p={p} words={words.trim()} fed={!!fromText} />
     )
-  // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
-  // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
-  // an imported picture has no recipe to make it again from, and a task on Google Colab was not of the recipe.
+  // The selection shows one 重试: the card's run button says it for a failed generation where it shows, but not for the
+  // others that stopped with it. A failure of the edit steps is retried by running the steps alone, never by making the
+  // picture again, which the run button does; an imported picture has no recipe to make it again from, and a task on
+  // Google Colab was not of the recipe.
   const ran = solo && mayRun && !!recipe
   const retry =
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
-        ? () => void act.retrySteps(store, run)
-        : p.recipe && !ran
-          ? go
+        ? (shown?: ShownPlaces) => void act.retrySteps(store, run, shown)
+        : p.recipe && (!ran || run.retry?.all)
+          ? run.retry
+            ? () => void act.retryPicture(store, run)
+            : go
           : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
@@ -777,7 +783,7 @@ function PictureCardView(props: CardProps) {
                   <PromptWith
                     store={store}
                     target={solo ? id : undefined}
-                    onMode={mayEdit ? (mode) => void act.joinText(id, mode) : undefined}
+                    onMode={mayEdit ? (mode) => act.joinText(store, id, mode) : undefined}
                     from={fromText}
                     mode={storedTextMode(node)}
                     prompt={words}
@@ -1025,7 +1031,7 @@ export function DraftCard({
   notMade?: NotMade | undefined
   change(update: (draft: Draft) => Draft): void
   /** Makes it, with `start` running it with its own model and each of `others`. */
-  create(start: boolean, others: ModelPick[]): void
+  create(start: boolean, others: ModelPick[], cost?: SaidCost): void
   cancel(): void
   leave(): void
   /** Takes what its 生成 button does while it shows, so Ctrl+Enter does it too with the keys elsewhere. */
@@ -1047,12 +1053,13 @@ export function DraftCard({
   }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
-  const { blocked, issue, starts, choosing, menu, go, ready } = useNewPicture({
+  const { blocked, issue, starts, choosing, menu, go, cost, ready } = useNewPicture({
     store,
     recipe,
-    inputs: draft.inputs.map((i) => i.role),
+    others,
+    inputs: draft.inputs,
     change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
-    create: () => create(true, others),
+    create: (cost) => create(true, others, cost),
     runKey,
   })
   const spec = modelInputs(backend, recipe.model, recipe.output)
@@ -1072,12 +1079,14 @@ export function DraftCard({
   })
   // The start is the new picture's still being written, not of one the kernel is asked for.
   const awaited = useStore(store, (s) => !making && s.awaitingStart !== null && s.awaitingStart.picture === undefined)
+  // As a lost connection comes back, not before it is: the start would be spent on a run that is refused.
+  const online = useStore(store, (s) => s.online)
   // The start the person asked for is ready once something can run and the draft has its model: it runs, once, as they
   // asked, through the spend gate as any run. A model they picked meanwhile that still cannot run is left to its badge,
   // with nothing opened by itself. The store is read as it is, so the run is not asked twice.
   useEffect(() => {
     const asked = store.state.awaitingStart
-    if (making || !asked || asked.picture !== undefined || !ready) return
+    if (making || !asked || asked.picture !== undefined || !ready || !online) return
     store.set({ awaitingStart: null })
     if (!blocked) create(true, others)
   })
@@ -1089,7 +1098,6 @@ export function DraftCard({
     <Text
       className="card2d-field"
       value={words}
-      blank={act.draftPrompt(doc, { ...draft, recipe: { ...recipe, prompt: '' } })}
       placeholder="描述你想要的画面，回车生成"
       focus={!making}
       onCommit={setPrompt}
@@ -1330,7 +1338,6 @@ export function DraftCard({
               <Triggers
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
                 prompt={words}
-                latestPrompt={() => words}
                 setPrompt={setPrompt}
               />
             )}
@@ -1344,6 +1351,7 @@ export function DraftCard({
                   <DraftGo
                     store={store}
                     recipe={recipe}
+                    cost={cost}
                     blocked={blocked}
                     issue={issue}
                     go={go}
@@ -1351,7 +1359,7 @@ export function DraftCard({
                     put={(model) => edit.set(fitChange(recipe, { model }, backend))}
                   />
                 }
-                runText={draftText(backend, doc, recipe, blocked, issue)}
+                runText={draftText(newEstimate(store, recipe, cost), blocked, issue)}
                 choosing={choosing}
                 settings={settings}
                 settingsText={comparing}
@@ -1593,15 +1601,9 @@ export const TextCard = memo(function TextCard({
                 value={text.text}
                 placeholder={hint}
                 autoFocus={writing}
-                onCommit={(next) => {
-                  const draft = store.state.growing
-                  void act
-                    .setText(store, id, next)
-                    .then(() => store.caughtUp())
-                    .then(() => {
-                      // Written on since, the field's newer draft keeps its height.
-                      if (draft && store.state.growing === draft) store.set({ growing: null })
-                    })
+                onCommit={(next, was) => {
+                  act.setText(store, id, next, was)
+                  store.set({ growing: null })
                 }}
                 onDraft={grow}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}

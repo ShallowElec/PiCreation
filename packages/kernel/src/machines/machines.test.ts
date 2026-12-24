@@ -22,8 +22,9 @@ import { OWNER as OWNER_ACCOUNT, type Account, type JobEvent, type JobList, type
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
-import { SpendGate, type Spend } from '../spend'
-import { defaultRecipe, IMAGE, type Recipe } from '../shared/image'
+import { SpendGate, type Spend, type SpendRequest } from '../spend'
+import { defaultRecipe, IMAGE, readImage, type Recipe } from '../shared/image'
+import { priceOf } from '../shared/places'
 import { engineState } from '../shared/standing'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
@@ -662,9 +663,15 @@ it.each([
     await charging({ amount: 4, currency: 'CNY' }, async () => {
       const model = () => c.backends.info(OWNER).models.find((m) => m.id === MODEL && m.backend === 'fake@server')
       await vi.waitFor(() => expect(model()?.prices?.length).toBeGreaterThan(0), WAIT)
-      await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [id], account: 'heidi', accountName: '辛' })).rejects.toMatchObject({
-        code: 'refused',
-      })
+      const press: SpendRequest = { actor: 'user', kind: 'generate', nodes: [id], account: 'heidi', accountName: '辛' }
+      // One that was shown no price stops by itself before anything reaches the worker, so there is nothing to ask of.
+      await spend.run(press)
+      await vi.waitFor(() => expect(session.runs.states()).toMatchObject([{ state: 'failed', retry: { cost: { currency: 'CNY' } } }]), WAIT)
+      expect(asks).toHaveLength(0)
+      // As her page's button says it.
+      const { recipe } = readImage(session.bus.document.nodes[id])!
+      const price = priceOf(recipe!, recipe!.count, await session.check(id, 'heidi'))
+      await expect(spend.run({ ...press, prices: { [id]: price } })).rejects.toMatchObject({ code: 'refused' })
     })
     usual.mockRestore()
     expect(asks).toHaveLength(1)

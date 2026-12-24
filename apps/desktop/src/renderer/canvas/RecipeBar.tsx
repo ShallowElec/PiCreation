@@ -56,16 +56,19 @@ import { holds, useStore, type State, type Store } from '../store'
 import { blockedTip, FETCHES_AGAIN, Stat, StateBadge, Unavailable, WAITS_AGAIN } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
+import type { SaidCosts } from './prices'
 import { CatalogInstall } from './MissingNode'
 import { engineAt, placeName, runBlocker } from './ModelPicker'
 import {
   knownStepChecks,
+  placesOf,
   runStepOf,
   stepCheckAnswers,
   stepChecksKey,
   stepsSeconds,
   sumSteps,
   type RunStep,
+  type StepsCount,
   type StepsSum,
 } from './stepState'
 
@@ -340,21 +343,8 @@ export function CompareMenu({
   })
 }
 
-/**
- * The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. A click
- * builds on the description as last written (`latestPrompt`), which can be newer than `prompt`.
- */
-export function Triggers({
-  words,
-  prompt,
-  latestPrompt,
-  setPrompt,
-}: {
-  words: string[]
-  prompt: string
-  latestPrompt(): string
-  setPrompt(prompt: string): void
-}) {
+/** The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. */
+export function Triggers({ words, prompt, setPrompt }: { words: string[]; prompt: string; setPrompt(prompt: string): void }) {
   if (!words.length) return null
   return (
     <div className="triggers">
@@ -363,21 +353,12 @@ export function Triggers({
         hasTrigger(prompt, word) ? (
           <span key={word} className="trigger">
             {word}
-            <button
-              aria-label={`从提示词移除「${word}」`}
-              data-tip="从提示词移除"
-              onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
-            >
+            <button aria-label={`从提示词移除「${word}」`} data-tip="从提示词移除" onClick={() => setPrompt(dropTriggers(prompt, [word]))}>
               ×
             </button>
           </span>
         ) : (
-          <button
-            key={word}
-            className="trigger missing"
-            data-tip="加回提示词"
-            onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}
-          >
+          <button key={word} className="trigger missing" data-tip="加回提示词" onClick={() => setPrompt(addTriggers(prompt, [word]))}>
             + {word}
           </button>
         ),
@@ -523,7 +504,7 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
 export function SwapModel({
   store,
   ids,
-  put = () => void act.swapModel(store, ids),
+  put = () => act.swapModel(store, ids),
   close = () => undefined,
 }: {
   store: Store
@@ -699,7 +680,7 @@ export function RemovePart({
       const recipe = readImage(doc.nodes[id])?.recipe
       return recipe ? [{ id, recipe: without(recipe, part) }] : []
     })
-    void act.setRecipes(store, changes)
+    act.setRecipes(store, changes)
   }
   return (
     <button className="link" {...(part.kind === 'vae' ? { 'data-tip': '改用模型自带的 VAE' } : {})} onClick={remove}>
@@ -1046,17 +1027,23 @@ export interface Estimated {
   unpriced?: boolean
 }
 
+/** The same of a run of pictures, as a button that starts it draws it, with what of that its press sends. */
+export interface RunCost extends Estimated {
+  unpriced: boolean
+  said: SaidCosts
+}
+
 /**
- * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, on the backend
- * each runs on. A run of several makes each with a request of its own, one after another, so it takes and costs that
- * many times one.
+ * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, `counts` of each,
+ * on the backend each runs on. A run of several makes each with a request of its own, one after another, so it takes and
+ * costs that many times one.
  */
-export function checked(checks: ModelCheck[] | null, count: number): Estimated | null {
-  const fine = checks?.filter((c) => c.result.ok) ?? []
-  const timed = fine.flatMap((c) => c.result.seconds ?? [])
+export function checked(checks: readonly Pick<ModelCheck, 'result'>[], counts: readonly number[]): Estimated {
+  const fine = checks.flatMap(({ result }, i) => (result.ok ? [{ ...result, count: counts[i] ?? 0 }] : []))
+  const timed = fine.flatMap(({ seconds, count }) => (seconds === undefined ? [] : [seconds * count]))
   return {
-    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) * count } : {}),
-    costs: sumCosts(fine.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
+    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    costs: sumCosts(fine.flatMap(({ cost, count }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
   }
 }
 
@@ -1068,7 +1055,7 @@ export const amounts = (costs: readonly Cost[], unpriced: boolean): string =>
 export const aboutSeconds = (seconds: number): string => `约 ${Math.max(1, Math.round(seconds))} 秒`
 
 /** What a run of edit steps takes and costs. */
-export interface StepsPrice extends Estimated {
+export interface StepsPrice extends Estimated, Pick<StepsCount, 'places'> {
   /** Nothing it runs on is paid for: neither a platform nor a machine rented by the time. */
   free: boolean
   /** What the server's owner charges for an hour of its GPU, when it runs there for a member. */
@@ -1090,6 +1077,7 @@ export function useStepsPrice(store: Store, steps: readonly (StepCheck | undefin
   return {
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
     ...sumSteps(checks),
+    places: placesOf(checks),
     free: at.every((b) => b !== undefined && !b.cloud && !b.billed),
     rate: at.some((b) => b?.machine === SERVER_MACHINE) ? charged : null,
   }
@@ -1158,6 +1146,16 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
   })
 }
 
+/**
+ * Whether a picture `model` makes may be charged for, as a run asks before each (`Pricing.priced`): it runs on a
+ * platform, or where it has a price.
+ */
+export function mayCharge(info: BackendInfo, model: string): boolean {
+  const at = placeOf(info, model)
+  const cloud = info.backends.find((b) => b.id === at)?.cloud
+  return !!cloud || !!info.models.find((m) => m.id === model && m.backend === at)?.prices?.length
+}
+
 /** Whether a run with `model`, whose check told `cost`, goes at a price nobody knows: none was told where it is not free. */
 export const unpricedRun = (info: BackendInfo, model: string, cost: Cost | undefined): boolean => !cost && !runsFree(info, [model])
 
@@ -1166,7 +1164,7 @@ const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run
 
 /**
  * What the button says that runs failed run `run` again: the price it stopped on, where it did, else its word, or
- * `word`, with what the edit steps it goes through cost together (`Failure.costs`).
+ * `word`, with what that costs together (`useAgainCosts`).
  */
 export const againWords = (run: Extract<RunState, { state: 'failed' }>, sum?: StepsSum, word = againLabel(run)): string =>
   run.retry ? offerWords(run.retry) : [word, sum && amounts(sum.costs, sum.unpriced)].filter(Boolean).join(' · ')
@@ -1207,32 +1205,14 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pi
 }
 
 /**
- * What a run of `recipe` takes and costs on the backend its model runs on, as that backend declares it, or as the runs
- * of it in `doc` took: a price per run, per second of a video, or per megapixel of the size asked for. Nothing while it
- * cannot run.
+ * How long a run of `recipe` takes on the backend its model runs on, as that backend declares it, or as the runs of it in
+ * `doc` took. Unknown while it cannot run.
  */
-export function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Estimated | null {
-  const model = info.models.find((m) => m.id === recipe.model)
-  if (!model || runBlocker(info, recipe.model)) return null
-  const seconds = timer(info, doc)(recipe)
-  const price = model.prices?.find((p) => p.tier === recipe.tier && units(p.per, recipe) !== undefined)
-  const amount = price && price.amount * (units(price.per, recipe) ?? 0) * recipe.count
-  return {
-    ...(seconds === undefined ? {} : { seconds }),
-    costs: price && amount !== undefined ? [{ amount, currency: price.currency }] : [],
-  }
-}
-
-/** How many of what a price is per one picture or video of `recipe` makes: none for a price per hour, nor per second of a picture. */
-function units(per: NonNullable<BackendModel['prices']>[number]['per'], recipe: Recipe): number | undefined {
-  if (per === 'run') return 1
-  if (per === 'second') return recipe.output === 'video' ? recipe.duration : undefined
-  if (per === 'megapixel') return (recipe.width * recipe.height) / 2 ** 20
-  return undefined
-}
+export const usualSeconds = (info: BackendInfo, doc: ProjectDocument, recipe: Recipe): number | undefined =>
+  runBlocker(info, recipe.model) ? undefined : timer(info, doc)(recipe)
 
 /**
- * How long a run of a recipe takes, as `declared` says, for many recipes at once: the project's results are gathered
+ * How long a run of a recipe takes, as `usualSeconds` says, for many recipes at once: the project's results are gathered
  * once, and each model's usual time worked out once.
  */
 function timer(info: BackendInfo, doc: ProjectDocument): (recipe: Recipe) => number | undefined {

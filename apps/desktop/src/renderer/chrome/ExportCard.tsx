@@ -380,6 +380,14 @@ function remember(store: Store, folder: string): void {
   if (store.state.preferences.exportFolder !== folder) act.savePreferences(store, { exportFolder: folder })
 }
 
+/** Whether the project has the pictures as the page shows them, whose names go with what `then` makes. */
+const named = (store: Store, picks: readonly PicturePick[], then: '导出' | '分享') =>
+  act.written(
+    store,
+    picks.map(({ node }) => node),
+    then,
+  )
+
 /** One option: its name on the left, its control on the right; a sentence under both when it needs one. */
 function Option({ label, note, children }: { label: string; note?: string | undefined; children: ReactNode }) {
   return (
@@ -475,7 +483,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
 
   const toFolder = async (given?: string) => {
     const folder = await folderFor(given)
-    if (!folder) return
+    if (!folder || !(await named(store, picks, '导出'))) return
     // Not randomUUID: a page served over plain HTTP to another machine does not have it.
     const job = Math.random().toString(36).slice(2)
     setState({ done: 0, total: picks.length })
@@ -499,6 +507,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const toHere = async (again: boolean) => {
     setSavingHere(true)
     try {
+      if (!(await named(store, picks, '导出'))) return
       const name = await saveHere(await api.prepareDownload(alone ? 'file' : 'zip', options), again)
       if (name !== null) setStarted(name)
     } catch (error) {
@@ -510,6 +519,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const download = async () => {
     setPreparing(true)
     try {
+      if (!(await named(store, picks, '导出'))) return
       const url = await api.prepareDownload(alone ? 'file' : 'zip', options)
       act.download(url)
       setStarted(decodeURIComponent(url.slice(url.lastIndexOf('/') + 1)))
@@ -683,7 +693,7 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
 
   const save = async (given?: string) => {
     const folder = await folderFor(given)
-    if (!folder) return
+    if (!folder || !(await named(store, picks, '导出'))) return
     setBusy(true)
     try {
       setSaved(await api.saveSheet(options, folder))
@@ -893,6 +903,7 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
   const create = async () => {
     setBusy(true)
     try {
+      if (!(await named(store, picks, '分享'))) return
       setShare(await api.createShare(picks, title))
     } catch (error) {
       act.failed(error)

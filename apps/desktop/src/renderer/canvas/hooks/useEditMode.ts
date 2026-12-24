@@ -167,7 +167,7 @@ export function useEditMode(m: EditMode) {
     () => ({
       run: (id) => void act.run(store, [id]),
       cancel: (id) => act.stopRun(store, id),
-      fix: (id, index) => void act.applyFix(id, index),
+      fix: (id, index) => void act.applyFix(store, id, index),
     }),
     [store],
   )
@@ -250,23 +250,17 @@ export function useEditMode(m: EditMode) {
     },
     [view, store, editingRef, openPicture, setEditing],
   )
-  /**
-   * Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. Going to another page of the
-   * film waits for what was typed to be saved, and what cannot be keeps this one open, with its words.
-   */
+  /** Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. */
   const exitEdit = useCallback(
     ({ stay = false } = {}) => {
       const e = editingRef.current
       if (!e) return
-      const close = () => {
-        setEditing(null)
-        if (view.open) view.closeDepth(FLATTEN_MS, e.back)
-        else view.glide(e.back, FLATTEN_MS)
-      }
-      if (!e.from || stay) close()
-      else void goTo(store, { workspace: e.from }).then((went) => (went || !itemsRef.current.has(e.node)) && close())
+      if (e.from && !stay) goTo(store, { workspace: e.from })
+      setEditing(null)
+      if (view.open) view.closeDepth(FLATTEN_MS, e.back)
+      else view.glide(e.back, FLATTEN_MS)
     },
-    [view, store, editingRef, itemsRef, setEditing],
+    [view, store, editingRef, setEditing],
   )
   // Another page can take the canvas's place while a picture is open on it: the canvas comes back as it was before that,
   // and nothing goes by what it was in meanwhile.
@@ -296,7 +290,7 @@ export function useEditMode(m: EditMode) {
   const moveChosen = (by: -1 | 1) => {
     if (!page?.at.card) return
     const next = moveStep(stepsOf(page.doc), page.at.card, by)
-    if (next) void act.setSteps(store, page.node, next)
+    if (next) act.setSteps(store, page.node, next)
   }
 
   // Keep a manual pan or zoom until the space available, shape or border changes. A comparison never moves the camera.

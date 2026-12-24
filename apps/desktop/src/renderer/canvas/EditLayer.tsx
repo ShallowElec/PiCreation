@@ -3,7 +3,7 @@
  * with a tool in hand, and on it the overlay that tool's one tool-bound field picks: the area to redraw (MaskTool.tsx),
  * the edges to drag out, the part to keep. The steps are those plugins contribute. editPage.ts has the page's rules.
  */
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, type BackendInfo, type BackendSummary, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
@@ -398,11 +398,9 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
 export function EditTool({ store, page, rect, frame }: { store: Store; page: EditPage; rect: Rect; frame: Frame }) {
   const platform = useTaskPlatform(store, OBJECT_TASK)
   const need = useTaskNeed(store, OBJECT_TASKS)
-  const { link, c, writer } = page
+  const { link, c } = page
   const tool = toolIn(c)
-  // What was set here last, over the document's: that may still tell of a stroke before it, which would be drawn over it.
-  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
-  const value = tool && { ...link?.step.settings, ...patch }[tool.key]
+  const value = tool && link?.step.settings[tool.key]
   const { rotate = 0, flip = false } = frame.turn ?? {}
   // The same object until it changes, as a crop dragged meanwhile would start over from another.
   const crop = useMemo(
@@ -411,14 +409,15 @@ export function EditTool({ store, page, rect, frame }: { store: Store; page: Edi
   )
   if (!page.hand || !link || !tool) return null
   const { id } = link.step
-  const set = (v: unknown) => writer.set({ [tool.key]: v } as Step['settings'])
+  const set = (v: unknown) => page.set.now({ [tool.key]: v } as Step['settings'])
   const style = { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } as CSSProperties
   if (page.at.pointer === 'arrow') return tool.type === 'mask' && typeof value === 'string' ? <MaskTint style={style} mask={value} /> : null
   switch (tool.type) {
     case 'mask':
       return (
         <MaskTool
-          key={id}
+          // Another size clears a canvas: the tool there next goes on from what this one still stores.
+          key={`${id} ${frame.width}×${frame.height}`}
           style={style}
           width={frame.width}
           height={frame.height}
@@ -427,8 +426,9 @@ export function EditTool({ store, page, rect, frame }: { store: Store; page: Edi
           platform={platform?.chosen ? platform.place : undefined}
           onPlatform={(at) => runTaskOn(store, OBJECT_TASK, at)}
           mask={typeof value === 'string' ? value : null}
-          onMask={set}
-          onStoring={(file, again) => writer.wait(tool.key, file, again)}
+          file={page.file}
+          onMask={(mask, seen) => page.set.now({ [tool.key]: mask }, { [tool.key]: seen })}
+          onStoring={page.set.once}
         />
       )
     case 'pad':

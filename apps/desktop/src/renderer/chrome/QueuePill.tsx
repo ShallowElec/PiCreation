@@ -12,7 +12,7 @@ import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { useFailure, useRunStep } from '../canvas/hooks/useCheck'
+import { useAgainCosts, useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting, waitText } from '../canvas/RecipeBar'
 import { OrderedBy } from '../canvas/RunStatus'
 import { useHover } from '../hover'
@@ -69,7 +69,7 @@ export function QueuePill({ store, film }: { store: Store; film: OpenFilm }) {
       (workspace === 'board' && episode.story.shots.some((s) => s.id === shot)) ||
       (workspace === 'edit' && followCut(doc, episode, activeCut(episode), backend).clips.some((c) => c.shotId === shot))
     if (shot && here) chooseShot(store, shot)
-    else void goTo(store, { card: id })
+    else goTo(store, { card: id })
   }
   const said = `${word} ${count}`.trim()
   const each = [queueText(list), unsettled && `${unsettled} 项待确认`, settled && `${settled} 项有结果`].filter(Boolean).join('，')
@@ -136,7 +136,15 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
         {mayRun && (
           <span className="queue-actions">
             {paused.length > 0 && (
-              <button className="link" onClick={() => void api.continueRuns(paused.map((r) => r.node)).catch(act.failed)}>
+              <button
+                className="link"
+                onClick={() =>
+                  void act.continueRuns(
+                    store,
+                    paused.map((r) => r.node),
+                  )
+                }
+              >
                 继续全部
               </button>
             )}
@@ -224,7 +232,8 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
   // Its run, while its picture is as that was, says why it ended, and can be made anew.
   const run = useStore(store, (s) => (r.node === undefined ? undefined : s.runs.get(r.node)))
   const ended = run?.state === 'failed' && run.request === r.id ? run : undefined
-  const again = useFailure(store, r.node ?? '', ended)
+  const failure = useFailure(store, r.node ?? '', ended)
+  const again = useAgainCosts(store, ended, failure)
   const [asked, setAsked] = useState<JobStatus | 'asking' | null>(null)
   const { state, tone, text } = requestText(r, name)
   const ask = async () => {
@@ -283,9 +292,13 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
             <button
               className="link"
               data-tip={ORDERS_AGAIN}
-              onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended) : act.runAnew(store, ended.node))}
+              onClick={() =>
+                void (ended.kind === 'steps'
+                  ? act.retrySteps(store, ended, failure?.places)
+                  : act.runAnew(store, ended.node, again?.said[ended.node]))
+              }
             >
-              {againWords(ended, again?.costs, '重新生成')}
+              {againWords(ended, again, '重新生成')}
             </button>
           )}
           {r.status === 'completed' && name !== undefined && (
@@ -366,10 +379,12 @@ function QueueRow({
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
-  const again = useStore(store, (s) => ordersAgain(s, r))
+  const again = useAgainCosts(store, retry ? r : undefined, failure)
+  const orders = useStore(store, (s) => ordersAgain(s, r))
   /** The picture's page is on the canvas. */
-  const edit = async (step: string) => {
-    if (await goTo(store, {})) store.set({ editNode: { node: r.node, state: step } })
+  const edit = (step: string) => {
+    goTo(store, {})
+    store.set({ editNode: { node: r.node, state: step } })
   }
   // A run the app was closed on did not fail: no failure's colour or badge, and making it again is no retry.
   const bad = r.state === 'failed' && !r.interrupted
@@ -391,22 +406,24 @@ function QueueRow({
       {mayRun && (
         <span className="run-actions">
           {stopped !== undefined && (
-            <icon.IconButton label="编辑" small onClick={() => void edit(stopped)}>
+            <icon.IconButton label="编辑" small onClick={() => edit(stopped)}>
               <icon.Pencil />
             </icon.IconButton>
           )}
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={`${againWords(r, failure?.costs, bad || r.partial ? undefined : '重新生成')}${again ? `：${ORDERS_AGAIN}` : ''}`}
+              label={`${againWords(r, again, bad || r.partial ? undefined : '重新生成')}${orders ? `：${ORDERS_AGAIN}` : ''}`}
               small
-              onClick={() => void (r.kind === 'steps' ? act.retrySteps(store, r) : act.run(store, [r.node]))}
+              onClick={() =>
+                void (r.kind === 'steps' ? act.retrySteps(store, r, failure?.places) : act.retryPicture(store, r, again?.said ?? {}))
+              }
             >
               <icon.Again />
             </icon.IconButton>
           )}
           {mayContinue && (
-            <icon.IconButton label="继续" small onClick={() => void api.continueRuns([r.node]).catch(act.failed)}>
+            <icon.IconButton label="继续" small onClick={() => void act.continueRuns(store, [r.node])}>
               <icon.Play playing={false} />
             </icon.IconButton>
           )}

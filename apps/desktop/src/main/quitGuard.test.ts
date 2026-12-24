@@ -79,6 +79,7 @@ async function quit(
   const shut: string[] = []
   const freed: string[] = []
   const failed: string[] = []
+  const logs: string[] = []
   const quits = await may({
     unsaved: async () => {
       if (unsaved instanceof Error) throw unsaved
@@ -120,9 +121,9 @@ async function quit(
       freed.push(id)
     },
     failed: (message) => failed.push(message),
-    log: () => undefined,
+    log: (message) => logs.push(message),
   })
-  return { quits, asked, confirms, shut, freed, failed }
+  return { quits, asked, confirms, shut, freed, failed, logs }
 }
 
 it.each<[string, MachineInfo[] | Error]>([
@@ -194,6 +195,25 @@ it.each<[QuitAnswer, boolean, string[]]>([
   ['cancel', false, []],
 ])('on 「%s」 quits %s, shutting down %j', async (answer, quits, shut) => {
   expect(await quit([BILLING], answer)).toMatchObject({ quits, shut })
+})
+
+it('logs each question before quitting and its answer, and that one closed by itself', async () => {
+  const load = { online: ['小林'], running: 0, queued: 0 }
+  const busy = await quit([SERVER], 'shutdown', undefined, { load, confirmed: false })
+  expect(busy.logs).toEqual([
+    'asks the kernel what quitting would end',
+    'asks 仍有机器在计费: A6000 租用 仍开着并在计费，关闭应用后它不会自己关机',
+    'answered shutdown',
+    'asks 服务器上有人在用: 「A6000 租用」上 小林 在线 关机后，他们没做完的工作会中断',
+    'answered 「取消」',
+  ])
+  const moved = await quit([], 'cancel', undefined, { gpu: 'shutdown', may: mayMove })
+  expect(moved.logs).toEqual([
+    'asks Google Colab 的 GPU 仍在占用',
+    'answered shutdown',
+    'asks 正在释放 GPU: 正在释放 GPU，完成后继续',
+    'the question closed by itself',
+  ])
 })
 
 it('stays open, saying why, when a machine could not be told to shut down', async () => {

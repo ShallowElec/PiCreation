@@ -1,4 +1,3 @@
-import type { CheckResult, Cost } from '@picreation/plugin-api'
 import type { ProjectDocument } from '@picreation/core'
 import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
@@ -7,58 +6,79 @@ import {
   inputEdges,
   pictureToCome,
   placeOf,
+  promptSource,
   readImage,
   readsDepth,
   remakesSame,
   runRecipe,
+  shownAsset,
   stepChain,
   sumCosts,
+  type Input,
   type Recipe,
 } from '@picreation/kernel/shared/image'
+import { priceOf, type JobCheck } from '@picreation/kernel/shared/places'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
 import { wordsOf } from '../../../shared/failure'
 import { api } from '../../bridge'
+import { cardsSaved } from '../../film/project'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { lostJob, useStore, type Store } from '../../store'
 import { stateTip } from '../../ui/labels'
 import { useStepChecks } from '../EditLayer'
-import { unpricedRun } from '../RecipeBar'
+import { offered, type SaidCost } from '../prices'
+import { checked, mayCharge, unpricedRun, type RunCost } from '../RecipeBar'
 import {
   blockerWords,
   checkStepsOnce,
+  countSteps,
   noteStepChecks,
+  placesOf,
   runStepOf,
-  staleCosts,
   stepChecksKey,
   stepName,
   sumSteps,
   type RunStep,
-  type StepsSum,
+  type StepsCount,
 } from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
   pick: act.ModelPick
   model: string
-  result: CheckResult
+  result: JobCheck
   /** The call failed before the backend could give a verdict; the result's reason says why where that is in words. */
   unavailable?: true
 }
 
 /**
- * Where each of `models` runs and whether that backend can run now, as one value that changes when either does: the
- * kernel checks a run on that backend, so choosing another in 运行于, or the chosen one becoming ready, asks again.
+ * Where each of `models` runs, what it asks there and whether that backend can run now, as one value that changes when
+ * any of them does: the kernel checks a run on that backend, so choosing another in 运行于, the chosen one becoming ready
+ * or its price changing, as when a server's owner sets another, asks again.
  */
 export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, models: readonly string[]): unknown[] {
   return models.map((model) => {
     const at = placeOf(info, model)
     const b = info.backends.find((x) => x.id === at)
-    return [at ?? null, b?.ready ?? false, b?.missing ?? null]
+    const prices = info.models.find((m) => m.id === model && m.backend === at)?.prices
+    return [at ?? null, b?.ready ?? false, b?.missing ?? null, prices ?? null]
   })
 }
+
+/**
+ * `recipe` as a check of it is asked again for: its words decide neither whether it runs nor what it costs, so its price
+ * stays while they are typed, and as leaving their field or a press writes them.
+ */
+const butWords = (recipe: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
+
+/** What feeds picture `id`, as its check reads it: each picture with what it shows, and whether a text does. */
+const fedBy = (doc: ProjectDocument, id: string): unknown[] => [
+  inputEdges(doc, id).map((e) => [e.role, e.edge.from.node, shownAsset(doc, e.edge.from.node)]),
+  promptSource(doc, id) !== null,
+]
 
 /**
  * What the check of picture `id` reads besides where a layout input is a photo (`readsDepth`): which photo, as its depth
@@ -77,36 +97,64 @@ const depthKey = (doc: ProjectDocument, info: BackendInfo, id: string, recipe: R
 
 /** How long a check waits after the last change, so typing or dragging a slider asks once. */
 const CHECK_AFTER_MS = 400
+/** How long, at most, one that could not be made waits to be asked again. */
+const CHECK_AGAIN_MAX_MS = 15_000
+
+/**
+ * Asks `ask` once nothing has changed for a while and hands its answers to `tell`, again, after a wait that doubles each
+ * time, while one of them could not be had: a plugin that restarts or a lost connection comes back, and no change of the
+ * picture would ask again. Returns what calls it off.
+ */
+function untilAnswered(ask: () => Promise<JobCheck>[], tell: (answers: PromiseSettledResult<JobCheck>[]) => void): () => void {
+  let live = true
+  let timer: ReturnType<typeof setTimeout>
+  const askAfter = (ms: number) => {
+    timer = setTimeout(() => {
+      void Promise.allSettled(ask()).then((answers) => {
+        if (!live) return
+        tell(answers)
+        if (answers.some((a) => a.status === 'rejected')) askAfter(Math.min(ms * 2, CHECK_AGAIN_MAX_MS))
+      })
+    }, ms)
+  }
+  askAfter(CHECK_AFTER_MS)
+  return () => {
+    live = false
+    clearTimeout(timer)
+  }
+}
 
 /**
  * What the backends say about running the picture as it is now, with its own model and then each of `others`: why it
- * would not run, or about how long it would take and what it would cost.
+ * would not run, or about how long it would take and what it would cost, whether or not it has its words yet.
  */
 export function useCheck(store: Store, id: string, others: act.ModelPick[]): ModelCheck[] | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const own = readImage(doc.nodes[id])?.recipe
+  // A run that stopped as it costs something other than was said: asked again, the button says what it costs now.
+  const stopped = useStore(store, (s) => offered(s.runs.get(id)))
   // As it runs, with the words of its shot or of a text: a check of another model is sent the whole recipe.
   const recipe = own && runRecipe(doc, id, own)
   const key = recipe
     ? JSON.stringify([
         id,
-        recipe,
+        butWords(recipe),
         others,
-        inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
+        fedBy(doc, id),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
         depthKey(doc, backend, id, recipe),
+        stopped,
       ])
     : ''
   const [result, setResult] = useState<{ key: string; checks: ModelCheck[] } | null>(null)
   useEffect(() => {
     if (!key || !recipe) return
-    let live = true
-    const timer = setTimeout(() => {
-      const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
-      void Promise.allSettled(picks.map((pick, i) => api.check(id, i ? fitChange(recipe, pick, backend) : undefined))).then((settled) => {
-        if (!live) return
+    const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
+    return untilAnswered(
+      () => picks.map((pick, i) => cardsSaved(store, [id]).then(() => api.check(id, i ? fitChange(recipe, pick, backend) : undefined))),
+      (settled) => {
         const checks = settled.map((s, i): ModelCheck => {
           const pick = picks[i]!
           const model = modelName(backend, library, { ...pick, refs: recipe.refs })
@@ -117,15 +165,106 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
           return { pick, model, result: { ok: false, ...why }, unavailable: true }
         })
         setResult({ key, checks })
-      })
-    }, CHECK_AFTER_MS)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
+      },
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key, id])
   return result?.key === key ? result.checks : null
+}
+
+/** The check of picture `id` while its run button only waits for a job it lost, for the 重新生成 beside it in the menus. */
+export function useLostCheck(store: Store, id: string | undefined): ModelCheck[] | null {
+  const lost = useStore(store, (s) => id !== undefined && lostJob(s, id) !== undefined)
+  return useCheck(store, lost && id !== undefined ? id : '', NO_OTHERS)
+}
+const NO_OTHERS: act.ModelPick[] = []
+
+/** Whether `model`, checked as `one`, goes at a price nobody knows, which its button says (价格未知): it names neither a cost nor an hour's. */
+const isUnpriced = (backend: BackendInfo, model: string, one: JobCheck): boolean => !one.rate && unpricedRun(backend, model, one.cost)
+
+/**
+ * What a button that makes `count` of `recipe` says that they cost, where the backend checked it as `one`. A price that
+ * is not known is told only where the button says so, or names none at all (`told`).
+ */
+const saidPrice = (recipe: Recipe, count: number, one: JobCheck, told: boolean): Pick<SaidCost, 'price'> =>
+  one.cost || one.rate || told ? { price: priceOf(recipe, count, one) } : {}
+
+/**
+ * What the run button of a picture of `recipe` says that its press costs: `count` of it, checked as the first of `checks`,
+ * and a whole copy with each of `others`, checked as the rest are; `after` is what the edit steps that run after it come
+ * to. Null while one of the checks has not answered.
+ */
+export function pressCost(
+  recipe: Recipe,
+  count: number,
+  others: readonly act.ModelPick[],
+  checks: readonly Pick<ModelCheck, 'result'>[] | null,
+  after: StepsCount,
+  backend: BackendInfo,
+): (Omit<RunCost, 'said'> & { said: SaidCost }) | null {
+  const [own, ...copies] = checks ?? []
+  if (!checks || !own) return null
+  const making = checked(checks, [count, ...others.map(() => recipe.count)])
+  const costs = sumCosts([...making.costs, ...after.costs])
+  const unknown = [recipe, ...others].map(({ model }, i) => isUnpriced(backend, model, checks[i]?.result ?? { ok: false }))
+  const each = others.map((pick, i) => {
+    const one = copies[i]?.result
+    return { ...pick, ...(one && saidPrice(fitChange(recipe, pick, backend), recipe.count, one, unknown[i + 1] || !costs.length)) }
+  })
+  return {
+    ...making,
+    costs,
+    unpriced: after.unpriced || unknown.includes(true),
+    said: {
+      ...saidPrice(recipe, count, own.result, unknown[0] || !costs.length),
+      steps: after.places,
+      ...(each.length && { copies: each }),
+    },
+  }
+}
+
+/**
+ * What the button of a picture that is only being written says that it costs, by the checks of the places it runs on, as
+ * its card's will: `recipe`, a copy with each of `others`, and the pictures `inputs` feed them. A place that charges
+ * nothing is not asked. Null until all have answered as the recipe is now, and where one would refuse it.
+ */
+export function useNewCost(
+  store: Store,
+  recipe: Recipe,
+  others: readonly act.ModelPick[],
+  inputs: readonly Omit<Input, 'asset'>[],
+): (Pick<RunCost, 'costs' | 'unpriced'> & { said: SaidCost }) | null {
+  const backend = useStore(store, (s) => s.backend)
+  const recipes = [recipe, ...others.map((pick) => fitChange(recipe, pick, backend))]
+  const models = recipes.map((r) => r.model)
+  const paid = models.map((model) => mayCharge(backend, model))
+  // One of them may still be being made, and a check reads what they show.
+  const shown = useStore(store, (s) => JSON.stringify(inputs.map((i) => shownAsset(s.doc, i.node))))
+  const key = JSON.stringify([recipes.map(butWords), inputs, shown, placesKey(backend, models)])
+  const [result, setResult] = useState<{ key: string; checks: JobCheck[] } | null>(null)
+  const asks = paid.includes(true)
+  useEffect(() => {
+    if (!asks) return
+    return untilAnswered(
+      () => recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true }))),
+      (settled) => {
+        const checks = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))
+        // Without all of them there is no price, so it is not made, and its run says what is wrong there.
+        if (checks.length === settled.length) setResult({ key, checks })
+      },
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
+  }, [key, asks])
+  const checks = asks ? (result?.key === key ? result.checks : null) : recipes.map(() => ({ ok: true }))
+  if (!checks?.every((c) => c.ok)) return null
+  return pressCost(
+    recipe,
+    recipe.count,
+    others,
+    checks.map((c) => ({ result: c })),
+    NO_STEPS,
+    backend,
+  )
 }
 
 /**
@@ -135,7 +274,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
  * made; a picture without a recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it
  * from running, and nor does one whose run only waits for a job that was lost (`lostJob`).
  */
-export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[]; unpriced?: boolean } | null {
+export function useEstimate(store: Store, ids: readonly string[]): RunCost | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const kinds = useEditSteps(store)
@@ -146,38 +285,47 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
   })
   const stepsKeys = useStore(store, (s) => JSON.stringify(recipes.map(({ id }) => stepsCostKey(s, id))))
   const left = useStore(store, (s) => recipes.map(({ id, recipe }) => leftOf(s.runs.get(id), recipe.count)).join())
+  const stopped = useStore(store, (s) => recipes.map(({ id }) => offered(s.runs.get(id))).join('\n'))
   const key = JSON.stringify([
     left,
-    recipes.map(({ id, recipe }) => [
-      id,
-      recipe,
-      inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
-      placesKey(backend, [recipe.model]),
-      depthKey(doc, backend, id, recipe),
-    ]),
+    stopped,
+    recipes.map(({ id, recipe }) => [id, recipe, fedBy(doc, id), placesKey(backend, [recipe.model]), depthKey(doc, backend, id, recipe)]),
     stepsKeys,
   ])
-  const [result, setResult] = useState<{ seconds?: number; costs: Cost[]; unpriced?: boolean } | null>(null)
+  const [result, setResult] = useState<RunCost | null>(null)
   useEffect(() => {
     if (!recipes.length) return
     let live = true
     const timer = setTimeout(() => {
       // Each run makes its picture and then runs its edit steps that are on, as one picture's run button says.
       const steps = recipes.map(({ id }) => {
-        const at = stepsCostKey(store.state, id)
-        return at === null ? Promise.resolve(NO_STEPS) : stepsCost(store, id, at, kinds).catch(() => NO_STEPS)
+        const on = stepsCostKey(store.state, id) !== null
+        return on ? stepsCost(store, id, kinds).catch(() => NO_STEPS) : Promise.resolve(NO_STEPS)
       })
-      void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
-        const fine = settled.flatMap((s, i) => {
-          const [model, count] = [recipes[i]?.recipe.model ?? '', Number(left.split(',')[i])]
-          return s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, model, count, steps: after[i] ?? NO_STEPS }] : []
+      void Promise.all([
+        Promise.allSettled(recipes.map(({ id }) => cardsSaved(store, [id]).then(() => api.check(id)))),
+        Promise.all(steps),
+      ]).then(([settled, after]) => {
+        const fine = recipes.flatMap(({ id, recipe }, i) => {
+          const check = settled[i]
+          if (check?.status !== 'fulfilled' || !check.value.ok) return []
+          const unpriced = isUnpriced(store.state.backend, recipe.model, check.value)
+          return [
+            { ...check.value, id, recipe, one: check.value, unpriced, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS },
+          ]
         })
         const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
         const costs = sumCosts(
           fine.flatMap(({ cost, count, steps }) => [...(cost ? [{ ...cost, amount: cost.amount * count }] : []), ...steps.costs]),
         )
-        const unpriced = fine.some(({ steps, model, cost }) => steps.unpriced || unpricedRun(store.state.backend, model, cost))
-        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, unpriced })
+        const said = Object.fromEntries(
+          fine.map(({ id, recipe, count, one, steps, unpriced }) => [
+            id,
+            { ...saidPrice(recipe, count, one, unpriced || !costs.length), steps: steps.places },
+          ]),
+        )
+        const unpriced = fine.some((f) => f.unpriced || f.steps.unpriced)
+        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, unpriced, said })
       })
     }, CHECK_AFTER_MS)
     return () => {
@@ -211,88 +359,115 @@ export function useQueuedStepChecks(store: Store): void {
   }, [store, asked])
 }
 
-/** What a picture's run button runs of its edit steps after making it: what they take and cost, and where they stop. */
-export interface StepsEstimate {
-  costs: Cost[]
-  /** One of them goes to a platform at a price nobody knows, which `costs` leaves out. */
-  unpriced?: boolean
+/** What a picture's run button runs of its edit steps after making it: what they take and cost, where they go and where they stop. */
+export interface StepsEstimate extends StepsCount {
   seconds?: number
   /** The first step that cannot run, by its name, and why, as its card says it: the run stops there. */
   stop?: { name: string; tip: string }
 }
 
-const NO_STEPS: StepsEstimate = { costs: [] }
+const NO_STEPS: StepsEstimate = { costs: [], unpriced: false, places: {} }
 
 /**
  * What picture `id`'s edit steps that are on would take and cost when its run button makes it again, which runs them
  * after it (`Session.generate`): what `checkSteps` says, up to the first that cannot run, as the kernel runs and weighs
  * them, and that step, where the run stops. They are checked from the picture the run makes; none while no step is on.
- * A check that fails adds nothing, as in the kernel's estimate: the run reports what goes wrong.
+ * A check that fails adds nothing, as in the kernel's estimate: the run reports what goes wrong. Null until they are
+ * checked as they are now; what they said before the picture got its first words stays until they say it again, unless
+ * one of them could not run, as it may have needed those.
  */
-export function useStepsCost(store: Store, id: string): StepsEstimate {
+export function useStepsCost(store: Store, id: string): StepsEstimate | null {
   const kinds = useEditSteps(store)
   const key = useStore(store, (s) => stepsCostKey(s, id))
-  const [estimate, setEstimate] = useState<StepsEstimate>(NO_STEPS)
+  const worded = useStore(store, ({ doc }) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return !!recipe && !!runRecipe(doc, id, recipe).prompt.trim()
+  })
+  const [result, setResult] = useState<{ key: string; worded: boolean; estimate: StepsEstimate } | null>(null)
   useEffect(() => {
     if (key === null) return
     let live = true
     const timer = setTimeout(() => {
-      void stepsCost(store, id, key, kinds).then(
-        (cost) => live && setEstimate(cost),
-        () => live && setEstimate(NO_STEPS),
+      void stepsCost(store, id, kinds).then(
+        (estimate) => live && setResult({ key, worded, estimate }),
+        () => live && setResult({ key, worded, estimate: NO_STEPS }),
       )
     }, CHECK_AFTER_MS)
     return () => {
       live = false
       clearTimeout(timer)
     }
-  }, [store, id, key, kinds])
-  return key === null ? NO_STEPS : estimate
+  }, [store, id, key, worded, kinds])
+  if (key === null) return NO_STEPS
+  return result?.key === key && (result.worded === worded || !result.estimate.stop) ? result.estimate : null
 }
 
 /**
- * What `stepsCost` of picture `id` is worked out from, which changes as it does; null while no step is on. Whether the
- * run makes the picture it has again counts too (`remakesSame`).
+ * What `stepsCost` of picture `id` is worked out from but its words (`butWords`), which changes as it does; null while no
+ * step is on. Whether the run makes the picture it has again counts too (`remakesSame`).
  */
 function stepsCostKey(s: Store['state'], id: string): string | null {
   const p = readImage(s.doc.nodes[id])
-  return p?.steps.some((step) => step.on) ? `${remakesSame(s.doc, id)}\n${stepChecksKey(p, s)}` : null
+  if (!p?.steps.some((step) => step.on)) return null
+  return `${remakesSame(s.doc, id)}\n${stepChecksKey({ ...p, recipe: p.recipe && butWords(p.recipe) }, s)}`
 }
 
 /**
- * What picture `id`'s edit steps that a run making it again comes to would take and cost (`useStepsCost`), by the
- * checks `key` names (`stepChecksKey`): every step that is on, as the new picture puts each out of date, or, when the run
- * makes the same picture again (`remakesSame`), only those out of date now, as the kernel runs no step on a picture it
- * has run it on.
+ * What picture `id`'s edit steps that a run making it again comes to would take and cost (`useStepsCost`), by their
+ * checks: every step that is on, as the new picture puts each out of date, or, when the run makes the same picture again
+ * (`remakesSame`), only those out of date now, as the kernel runs no step on a picture it has run it on.
  */
-async function stepsCost(store: Store, id: string, key: string, kinds: ReturnType<typeof useEditSteps>): Promise<StepsEstimate> {
+async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useEditSteps>): Promise<StepsEstimate> {
   const { doc } = store.state
   const p = readImage(doc.nodes[id])
   const same = remakesSame(doc, id)
   const fresh = new Set(p ? stepChain(p).flatMap((l) => (l.fresh ? [l.step.id] : [])) : [])
   const on = p?.steps.filter((step) => step.on && !(same && fresh.has(step.id))) ?? []
   const { entries } = store.state.contributions
-  const steps = key.slice(key.indexOf('\n') + 1)
-  const toCome = p && pictureToCome(p) ? true : undefined
+  const steps = p ? stepChecksKey(p, store.state) : ''
+  // As the picture is, the checks read what steps made that ran on it, which a new picture has them make again.
+  const toCome = p && (pictureToCome(p) || (!same && fresh.size)) ? true : undefined
   const checks = await checkStepsOnce(store, id, steps, toCome)
-  // What the run button says is what a press of it agrees to (`shownSteps`).
-  if (!toCome) noteStepChecks(entries, id, steps, checks, true)
   const run = checks.filter((c) => on.some((step) => step.id === c.id))
   const until = run.findIndex((c) => c.blocker !== undefined)
   const ran = until < 0 ? run : run.slice(0, until)
+  // For the menu's 重新生成, which counts its steps from this (`cardActions`).
+  noteStepChecks(entries, id, steps, ran, true)
   const timed = ran.flatMap((c) => c.seconds ?? [])
   const blocked = run[until]
   const words = blockerWords(blocked)
   const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
   return {
     ...sumSteps(ran),
+    // Not the steps it leaves out, as the picture comes out the same or one before them cannot run: where that is no
+    // longer so and they run after all, the person was not told of them.
+    places: placesOf(ran),
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
     ...(words ? { stop: { name: stepName(kinds, kind), tip: words.tip } } : {}),
   }
 }
 
-/** What a failed run of a picture says where it shows: on its card, on its page and in the inspector's 状态. */
-export interface Failure {
+/**
+ * What running again what failed as `run` costs together, as the button that does it names (`againWords`): the edit
+ * steps it goes through (`Failure`), or, where making the picture failed, the picture and the steps after, with what of
+ * that its press sends (`said`), which is nothing where it names no price.
+ */
+export function useAgainCosts(
+  store: Store,
+  run: RunState | undefined,
+  failure: Failure | undefined,
+): Pick<RunCost, 'costs' | 'unpriced' | 'said'> | undefined {
+  const making = run?.kind === 'generate'
+  const estimate = useEstimate(store, making ? [run.node] : [])
+  if (!making) return failure && { costs: failure.costs, unpriced: failure.unpriced, said: {} }
+  return estimate?.costs.length || estimate?.unpriced ? estimate : undefined
+}
+
+/**
+ * What a failed run of a picture says where it shows: on its card, on its page and in the inspector's 状态, and what the
+ * edit steps that running a failed run of them again goes through come to.
+ */
+export interface Failure extends StepsCount {
   /**
    * Why it failed: when it stopped on an edit step, the step's name, with its blocker's word while that holds, and the
    * run's message, 「「放大」不支持：…」 or 「「放大」：…」; else the run's own message.
@@ -307,8 +482,6 @@ export interface Failure {
   stuck: boolean
   /** That step's check has not come yet, so whether it is `stuck` is not known, and no 重试 is offered until it is. */
   checking: boolean
-  /** What the edit steps that running it again goes through cost together. */
-  costs: StepsSum
 }
 
 /**
@@ -325,15 +498,15 @@ export function useFailure(store: Store, id: string, run: RunState | undefined):
   const { checks, checked } = useStepChecks(store, id, run?.state === 'failed' && run.kind === 'steps' ? p : null, kinds)
   if (run?.state !== 'failed') return undefined
   // Steps added or moved since are run too, so the button that does names what they all cost.
-  const costs = staleCosts(links, checks, { ...(run.until === undefined ? {} : { until: run.until }), again: true })
-  if (!failed) return { line: run.message, stuck: false, checking: false, costs }
+  const count = countSteps(links, checks, { ...(run.until === undefined ? {} : { until: run.until }), again: true })
+  if (!failed) return { line: run.message, stuck: false, checking: false, ...count }
   const check = checks.get(failed.step)
   const stuck = check?.blocker !== undefined
   const kind = p?.steps.find((s) => s.id === failed.step)?.kind ?? ''
   const name = `「${stepName(kinds, kind)}」`
   // Once the blocker is gone the failure is said by the 失败 badge or icon beside the line, so it gives no word of its own.
   const word = (stuck && blockerWords(check)?.word) || ''
-  return { line: stateTip(name + word, failed.message), step: failed.step, stuck, checking: !checked, costs }
+  return { line: stateTip(name + word, failed.message), step: failed.step, stuck, checking: !checked, ...count }
 }
 
 /**

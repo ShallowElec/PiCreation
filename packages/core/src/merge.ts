@@ -165,13 +165,14 @@ export function origin(before: unknown, after: unknown, stands: unknown, doubt: 
   return before
 }
 
-/** Whether `stands`, made of `text`, still has all of that in which `text` differs from `other`. */
+/** Whether `stands`, made of `text`, still has all of that in which `text` differs from `other`, and not what that has there. */
 const keeps = (text: string, other: string, stands: string): boolean =>
   stretches(text, other).every((own) => {
     const [from, to] = placesOf(own, text)
+    const isBack = (put: string) => !!own.text.trim() && put.includes(own.text)
     return stretches(text, stands).every(({ start, end, text: put }) =>
       // Where it has no words of its own, anything done at their place can be about them.
-      own.start < own.end ? put.includes(text.slice(start, end)) || end <= from || start >= to : end < from || start > to,
+      own.start < own.end ? (put.includes(text.slice(start, end)) && !isBack(put)) || end <= from || start >= to : end < from || start > to,
     )
   })
 

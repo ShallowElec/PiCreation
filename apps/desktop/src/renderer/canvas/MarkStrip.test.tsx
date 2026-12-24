@@ -19,8 +19,16 @@ vi.hoisted(() => {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  // A mask from elsewhere is drawn afresh.
-  vi.stubGlobal('Image', class {})
+  // A mask from elsewhere is drawn afresh, and is there at once.
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload = () => undefined
+      set src(_: string) {
+        queueMicrotask(() => this.onload())
+      }
+    },
+  )
   vi.stubGlobal('innerWidth', 1920)
   vi.stubGlobal('innerHeight', 1080)
 })
@@ -93,7 +101,7 @@ async function objects(platform = false, scopes = ['view', 'edit', 'run', 'admin
     }),
   )
   await page.click('选择对象')
-  const mask = (n: string) => state!.page!.writer.set({ area: `${n.repeat(64)}.png` })
+  const mask = (n: string) => state!.page!.set.now({ area: `${n.repeat(64)}.png` })
   const click = () => page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1, clientX: 2, clientY: 2 })
   return { page, store, click, mask, asked, stand: (...now: Parameters<typeof stand>) => page.settle(() => stand(...now)) }
 }

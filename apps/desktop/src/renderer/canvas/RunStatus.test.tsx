@@ -70,15 +70,15 @@ function storeWith(scopes: string[]) {
 
 const none = () => undefined
 /** What a card and the inspector hand to the canvas, which makes a fix with the kernel. */
-const actions = {
+const actionsOn = (store: Store) => ({
   run: none,
   cancel: none,
-  fix: (id: string, index: number) => void act.applyFix(id, index),
+  fix: (id: string, index: number) => void act.applyFix(store, id, index),
   review: none,
   select: none,
   edit: none,
   askPrompt: none,
-}
+})
 
 /** What each place says of the failure: the card's state badge says 失败 above the reason, the inspector's beside it. */
 const SAID: Record<string, string> = { card: '显存不足', inspector: '失败显存不足' }
@@ -103,7 +103,7 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       pulse={null}
       dimmed={false}
       agent={false}
-      actions={actions}
+      actions={actionsOn(store)}
     />
   ),
   inspector: (store) => (
@@ -111,7 +111,7 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       store={store}
       inspected={{ kind: 'picture', id: 'n' }}
       tiers={new CardTiers()}
-      actions={actions}
+      actions={actionsOn(store)}
       picks={{}}
       setPicks={none}
       sweep={none}

@@ -8,7 +8,6 @@ import {
   nextNoteName,
   nextTextName,
   NOTE,
-  readWords,
   TEXT,
   TEXT_ROOM,
   textBox,
@@ -17,6 +16,7 @@ import {
 } from '@picreation/kernel/shared/text'
 import type { Rect } from '../canvas/camera'
 import { clearSpot, seenIn } from '../canvas/geometry'
+import { changeCards } from '../film/project'
 import type { Store } from '../store'
 import { bringIntoSight, createdId, send } from './commands'
 
@@ -64,16 +64,6 @@ export async function textFor(store: Store, id: string): Promise<string | null> 
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }
 
-/** The words each text was last sent with, until the page's copy of the document shows them, as `sentPrompts` keeps. */
-const sentTexts = new Map<string, string>()
-
-/** Text `id`'s words as last written: a run that takes them, asked for as its field is left, reads them from here. */
-export const latestText = (store: Store, id: string): string => sentTexts.get(id) ?? readWords(store.state.doc.nodes[id])?.text ?? ''
-
-export async function setText(store: Store, id: string, text: string): Promise<void> {
-  sentTexts.set(id, text)
-  await send('node.setParams', { id, params: { text } })
-  void store.caughtUp().then(() => {
-    if (sentTexts.get(id) === text) sentTexts.delete(id)
-  })
-}
+/** Has text `id` say `text`, which the person began to make of `was`. */
+export const setText = (store: Store, id: string, text: string, was: string) =>
+  changeCards(store, [{ id, params: { text }, was: { text: was } }])
