@@ -1,8 +1,9 @@
 /**
  * Where a small tool runs when that costs: on a platform, which gets the picture too, or on an engine of a server whose
- * owner set a price. Only once the person named it in the tool's card (FirstUse.tsx). The press is theirs, in every
- * project, for that model there at the price beside it, and lasts until it asks more or they take it back where the model
- * is chosen: a step's 模型 field or, as 选择对象 has none, the chip at the end of its row while the platform answers.
+ * owner set a price. Only once the person named it: in the 运行于 of a step's panel, or in the card of 选择对象, which has
+ * no panel (FirstUse.tsx). The press is theirs, in every project, for that model there at the price beside it, and lasts
+ * until it asks more or they take it back: in 运行于, in the step's 模型 or, for 选择对象, in the chip at the end of its row
+ * while the platform answers.
  */
 import { useMemo } from 'react'
 import { equal } from '@picreation/core'
@@ -92,36 +93,59 @@ export function startOn(state: Pick<State, 'backend' | 'preferences'>, c: Contri
   return { ...settings, ...Object.fromEntries(models) }
 }
 
-/** The chip that says `platform` answers the clicks, at what it asks now, with the way back to this machine and what that has to fetch. */
-export function ObjectPlace({ store, platform }: { store: Store; platform: TaskPlatform }) {
-  const setup = useTaskNeed(store, OBJECT_TASKS)?.setup
+/**
+ * The chip that says where small tool `tasks` runs: on this machine, which may still have to fetch what does it, or, once
+ * `away`, on `platform` at what it asks now. Its list has both. `onPick` hears the model named there, or none.
+ */
+export function SmallToolPlace({
+  store,
+  tasks,
+  platform,
+  away,
+  wide = false,
+  onPick,
+}: {
+  store: Store
+  tasks: readonly [string]
+  platform: TaskPlatform
+  away: boolean
+  wide?: boolean
+  onPick?(model: string): void
+}) {
+  const setup = useTaskNeed(store, tasks)?.setup
   // A server's own engine is on the server already: without its price the app takes what is free.
   const here = useStore(store, (s) => (platform.engine ? '自动' : OWN_MACHINE[s.server ? 'server' : 'here'].name))
-  const label = (
+  const there = (
     <>
       {platform.name}
       <span className="quiet-inline">{platform.price}</span>
     </>
   )
+  const pick = (place?: Listed) => {
+    onPick?.(place?.model ?? '')
+    runTaskOn(store, tasks[0], place)
+  }
+  const choices = [
+    { is: !away, place: undefined, label: here, size: setup?.ask },
+    { is: away, place: platform.place, label: there },
+  ]
   return (
-    <Chip label={label} name={`运行于：${platform.name}，${platform.price}`} title="运行于">
-      {(close) => (
-        <>
-          <MenuItem picked onPick={close}>
-            {platform.name}
-          </MenuItem>
+    <Chip label={away ? there : here} name={`运行于：${away ? `${platform.name}，${platform.price}` : here}`} title="运行于" wide={wide}>
+      {(close) =>
+        choices.map(({ is, place, label, size }) => (
           <MenuItem
-            picked={false}
+            key={place?.on ?? ''}
+            picked={is}
             onPick={() => {
-              runTaskOn(store, OBJECT_TASK)
+              if (!is) pick(place)
               close()
             }}
           >
-            {here}
-            {!!setup?.ask && <span className="quiet-inline">需下载约 {bytes(setupSize(setup.ask))}</span>}
+            {label}
+            {!!size && <span className="quiet-inline">需下载约 {bytes(setupSize(size))}</span>}
           </MenuItem>
-        </>
-      )}
+        ))
+      }
     </Chip>
   )
 }

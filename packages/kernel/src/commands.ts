@@ -140,14 +140,15 @@ const setSteps = (kindOf: StepKindOf) =>
 /**
  * Puts in what the tool in the sender's hand is set to, after step `after` or before the first: off, it is kept as their
  * draft (`Step.draft`); on, it is the step the draft becomes as it runs. Either takes the place of the draft they had,
- * and nobody else's. The undo step is named for the setting `set` a draft got, or for the tool that runs.
+ * and nobody else's. The undo step is named for the setting `set` a draft got, or for the tool that runs, at once with a
+ * draft that names no setting.
  */
 const putStep = (kindOf: StepKindOf) =>
   defineCommand({
     id: 'image.putStep',
     title: '添加步骤',
     label: ({ step, set }) =>
-      step.on ? (kindOf(step.kind)?.name ?? '添加步骤') : settingsLabel(kindOf, step.kind, set === undefined ? [] : [set]),
+      step.on || set === undefined ? (kindOf(step.kind)?.name ?? '添加步骤') : settingsLabel(kindOf, step.kind, [set]),
     effect: 'edit',
     args: z.strictObject({ id: z.string(), ...toolSchema.shape, set: z.string().optional() }),
     run(tx, { id, after, step: { draft: _draft, ...step } }, sender) {

@@ -89,7 +89,7 @@ class Lines(unittest.TestCase):
     def test_is_ended_before_an_engine_when_memory_runs_out(self):
         self.ask(("size", {"model": {}, "size": [1, 1]}))
         with open(f"/proc/{self.server.pid}/oom_score_adj", encoding="ascii") as score:
-            self.assertGreaterEqual(int(score.read()), 500)
+            self.assertEqual(int(score.read()), 1000)
 
     def test_exits_when_the_kernel_is_gone_though_a_task_runs(self):
         self.ask(("size", {"model": {}, "size": [1, 1]}))

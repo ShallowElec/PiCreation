@@ -627,6 +627,7 @@ it('the queue names a request of no card by what it was for', async () => {
 
 it.each<[string, string, string, Partial<RunState>]>([
   ['that made some of its pictures', '重试', '已中断 1', { partial: { made: 3, of: 4 }, request: undefined }],
+  ['of steps that left some out', '继续', '已中断 1', { kind: 'steps', request: undefined }],
   ['whose result is gone', '重新生成：提交新的任务，会再次计费', '失败 1', { code: 'expired', interrupted: undefined, request: undefined }],
   ['whose request was taken off the list', '重试：提交新的任务，会再次计费', '失败 1', { interrupted: undefined, request: 'r0' }],
 ])('the queue has a run %s made anew by 「%s」', async (_, button, word, ended) => {

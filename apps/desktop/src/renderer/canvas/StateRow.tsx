@@ -263,7 +263,7 @@ function States({ store, id, p, chosen, open, update }: Parameters<typeof StateR
             l,
             checks.get(step.id),
             running === step.id ? run : undefined,
-            failed?.step === step.id ? failed.message : undefined,
+            failed?.step === step.id ? failed : undefined,
             queued.has(step.id),
           )
           return (

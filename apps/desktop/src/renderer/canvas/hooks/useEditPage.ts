@@ -1,10 +1,11 @@
+import { equal } from '@picreation/core'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { readImage, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import { resultsOf, type Step, type Tool } from '@picreation/kernel/shared/steps'
+import { resultsOf, stepsOf, type Step, type StepCheck, type Tool } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as act from '../../actions'
 import { api, randomId } from '../../bridge'
 import { recordName } from '../../film/names'
@@ -26,11 +27,13 @@ import {
 } from '../EditLayer'
 import {
   atOnce,
+  broughtBack,
   draftOf,
   handOf,
   hasStep,
   kept,
   kindName,
+  marksAlone,
   maskIn,
   pageOf,
   sameResult,
@@ -38,15 +41,18 @@ import {
   setOf,
   standing,
   toolsOf,
+  weighed,
   withTool,
+  type Draft,
   type Hand,
   type Page,
   type Place,
   type Seen,
   type StepDef,
 } from '../editPage'
-import { chooseMaskMode, objectFound, objectPending, type MaskMode } from '../MaskTool'
+import { chooseMaskMode, objectFound, objectPending, useWorksAtOnce, type MaskMode } from '../MaskTool'
 import { OBJECT_TASK, startOn } from '../objectPlace'
+import { costless, useStepsPrice } from '../RecipeBar'
 import { isBusy, runMaking, stepName, type RunningState } from '../stepState'
 import type { Editing, EditingState } from './useEditMode'
 
@@ -69,6 +75,13 @@ export interface EditPage extends Place {
   own: boolean
   /** A change to it runs by itself, for free. */
   instant: boolean
+  /**
+   * The tool in hand works on each mark as soon as it is made, for free, as the person has it (`useWorksAtOnce`), and
+   * stays in hand for the next one; not while it has a mark from before.
+   */
+  once: boolean
+  /** It is to run by itself once it may (`EditActs.wait`), which nothing has started yet. */
+  due: boolean
   /** The tool in hand was put away for one the person set in another window, and nothing was taken or looked at since. */
   elsewhere: boolean
   /** There is a state before the one the picture shows, to hold up against it. */
@@ -132,6 +145,21 @@ interface EditActs {
   run(shown?: ShownPlaces): Promise<void>
   /** 全部更新, at what it said each step costs (`shown`): runs all that is out of date once what is being marked is there. */
   update(shown: ShownPlaces | undefined): Promise<void>
+  /**
+   * Has the step the panel is about run by itself, or no longer: once what it lacks here is fetched, what is marked is
+   * stored and its check says it runs for free. The panel, which knows all of that, starts it.
+   */
+  wait(due: boolean): void
+  /** Holds the tool whose `draft` an undo or a redo brought back, on the state it was set on. */
+  hold(draft: Draft): void
+  /**
+   * Goes on from the tool in hand, whose step stands in the picture and has nothing left to run: one that works on each
+   * mark is there for the next, on what the step made (`fresh`); any other is put away and its step looked at, unless
+   * that is to run again (`EditPage.due`).
+   */
+  goOn(fresh: boolean): void
+  /** The tool in hand has become a step of the picture: by a press of its button here, a redo of one or another window. */
+  stands(): void
   /** Puts the tool in hand away and looks at what it made, or says that another window's took its place; false with none in hand. */
   putAway(elsewhere?: boolean): boolean
 }
@@ -172,12 +200,24 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const doc = useMemo(() => readImage(node), [node])
   const run = useStore(store, (s) => s.runs.get(id))
   const who = useStore(store, drafterOf)
-  const stood = useMemo(() => (editing && doc ? standing(doc, editing) : null), [editing, doc])
+  /** The steps up to the one looked at, as the picture had them last: with that undone, the page is on the one before it. */
+  const trail = useRef<readonly string[]>([])
+  if (doc && editing?.step && hasStep(doc, editing.step)) {
+    const ids = stepsOf(doc).map((s) => s.id)
+    trail.current = ids.slice(0, ids.indexOf(editing.step) + 1)
+  }
+  const stood = useMemo(() => (editing && doc ? standing(doc, editing, trail.current) : null), [editing, doc])
   const seen = useRef<Seen | null>(null)
-  /** The drafts of the person's this page has seen, by their steps' ids. */
+  /** The steps this page has seen and those of the tools held on it, by their ids: a draft of one is of no other window. */
+  const ours = useRef(new Set<string>())
+  /** Those, and the person's drafts this page has seen. */
   const known = useRef(new Set<string>())
   if (doc && stood) {
     seen.current = seenOf(seen.current, doc, who, stood.hand, known.current)
+    for (const id of [...stepsOf(doc).map((s) => s.id), ...(stood.hand ? [stood.hand.id] : [])]) {
+      ours.current.add(id)
+      known.current.add(id)
+    }
     const draft = draftOf(doc, who)?.step.id
     if (draft !== undefined) known.current.add(draft)
   }
@@ -197,17 +237,60 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   }, [own, p, step, place])
   const asSteps = useStepChecks(store, id, doc, kinds)
   const asTool = useStepChecks(store, id, tool ? p : null, kinds, tool)
-  const checks = own ? asSteps : asTool
-
   const links = useMemo(() => (p ? frames(p).links : []), [p])
   const link = links.find((l) => l.step.id === step)
   const c = link && kinds.get(link.step.kind)
+  /**
+   * The last check of a tool in hand, on what it runs and where. Its step goes on with it until that has one of its own,
+   * and so does the next tool of the kind, set the same on what that step made.
+   */
+  const before = useRef<{ step: Step; check: StepCheck } | undefined>(undefined)
+  const answer = tool && asTool.checks.get(tool.step.id)
+  if (tool && (answer || before.current?.step.id === tool.step.id)) before.current = answer && { step: tool.step, check: answer }
+  const last = before.current
+  const lastCheck = last?.check
+  const isNext =
+    !!last &&
+    !!c &&
+    tool?.after === last.step.id &&
+    tool.step.kind === last.step.kind &&
+    equal(kept(c, tool.step.settings), kept(c, last.step.settings))
+  const now = own ? asSteps : asTool
+  const goesOn = !!last && step !== null && !now.checks.has(step) && (own ? last.step.id === step : isNext && !now.checked)
+  // The same map until one of them changes: the canvas lays its pictures out anew for another (`useScene`).
+  const told = useMemo(
+    () => (goesOn && lastCheck ? new Map(now.checks).set(step, { ...lastCheck, id: step }) : now.checks),
+    [goesOn, lastCheck, now.checks, step],
+  )
+  const checks = { ...now, checks: told, checked: now.checked && !goesOn }
   const check = step === null ? undefined : checks.checks.get(step)
-  const instant = !!link && !!c && atOnce(c) && !staleBefore(links, link).length && !check?.blocker && !check?.waits && !check?.costs.length
+  const current = !!link && !staleBefore(links, link).length
+  const instant = current && !!c && atOnce(c) && !check?.blocker && !check?.waits && !check?.costs.length
+  /**
+   * The step that is to run by itself, until another is held or looked at: since a `mark` of it was made, or since what it
+   * lacks is being fetched (`fetch`). From the `start` of that run on, until it is answered, nothing more is marked.
+   */
+  const [due, setDue] = useState<{ step: string; since: 'mark' | 'fetch' | 'start' } | null>(null)
+  const since = due?.step === step ? due.since : undefined
+  useEffect(() => () => setDue(null), [id, step])
+  const price = useStepsPrice(store, [weighed(check)])
+  const worksAtOnce = useWorksAtOnce()
+  useEffect(() => {
+    if (!worksAtOnce) setDue((due) => (due?.since === 'mark' ? null : due))
+  }, [worksAtOnce])
+  const marked = place?.hand && !place.hand.fix && c && marksAlone(c) ? maskIn(c, link!.step.settings) : undefined
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const once =
+    mayRun &&
+    worksAtOnce &&
+    current &&
+    marked !== undefined &&
+    (price ? costless(price) : !check) &&
+    (marked === null || since !== undefined || (own && !!link?.fresh) || (!!place?.hand?.ran && isBusy(run)))
 
   const latest = useRef<{ page: EditPage | null; who: string; kinds: StepKinds }>({ page: null, who, kinds })
   /** The kind that marked a part last, which the keys of the ways to mark take in hand. */
-  const marked = useRef<string | null>(null)
+  const markedWith = useRef<string | null>(null)
 
   /** The tools held on this page, by their steps' ids: what is set of one goes on from what it was taken with. */
   const hands = useRef(new Map<string, Hand>())
@@ -252,11 +335,16 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       typed: (settings) => change(settings, { visit: (visit ??= randomId()) }),
       now(settings, seen) {
         left()
+        const { page } = latest.current
+        // A mark just made, which alone has what it was made on, is one undo step with the run it starts.
+        const work = seen && page?.once && page.link?.step.id === step ? step : undefined
+        if (work) setDue({ step: work, since: 'mark' })
         if (field !== undefined && field in settings) {
           dropFile(file, !seen)
           marks.current.set(file, settings[field])
         }
-        change(settings, { seen })
+        change(settings, { seen, ...(work && { visit: work }) })
+        if (work) endVisit(store, work)
       },
       once(work, again) {
         const name = `${recordName(store.state.doc.nodes, `${id}#steps`)}的${stepName(latest.current.kinds, kind ?? '')}`
@@ -286,6 +374,13 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const noted = !hand.fix && link.step.version === c.data.version
       return { ...next, step: own ? hand.id : step, had: noted ? new Map(e.had).set(hand.kind, had) : e.had }
     }
+    const putAway = (elsewhere = false) => {
+      const { page } = latest.current
+      const e = editingRef.current
+      if (!e || !page?.hand) return false
+      put({ ...without(e, page), elsewhere })
+      return true
+    }
     /** How often a tool was asked for: the last press counts, though one before it still waits for a stroke. */
     let asked = 0
     const take = (kind: string) => {
@@ -308,6 +403,11 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const next = handOf(doc, kinds, who, c, free.step, free.had, tried)
       const taken = { ...next, start: startOn(store.state, c, next.start) }
       put({ ...free, focused: false, hand: taken, marking: maskIn(c, setOf(doc, who, taken)) !== null })
+    }
+    const goOn = (fresh: boolean) => {
+      const { page } = latest.current
+      if (fresh && page?.once && page.hand) take(page.hand.kind)
+      else if (!page?.due) putAway()
     }
     const look = (step: string | null) => {
       const { page } = latest.current
@@ -370,7 +470,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         // What the tool needs was taken away while its press waited: there is no step to make.
         if (!press.holds() || (made && page.c && fieldBlocker(page.c.data, made.settings))) return
         if (made) {
-          const { rev: at, why } = await act.putStep(page.node, { after: page.step, step: made }, { rev, documentId })
+          const visit = page.due ? step : undefined
+          const { rev: at, why } = await act.putStep(page.node, { after: page.step, step: made }, { rev, documentId }, visit)
           if (at >= 0) await store.received(documentId, at)
           if (!press.holds()) return
           if (why) return act.tell(why)
@@ -378,8 +479,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const now = read()
         const link = now && stepChain(now).find((l) => l.step.id === step)
         if (!link) return
-        if (link.fresh && made) return look(step)
-        if (link.fresh && page.c && sameResult(page.c, link.step.settings) !== undefined) return
+        // The page goes on from a step whose result is there already (`stands`).
+        if (link.fresh && page.c && (made || sameResult(page.c, link.step.settings) !== undefined)) return
         // Left up to compare, the state before would stand over what the run makes.
         const hand = editingRef.current?.hand
         change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })
@@ -406,7 +507,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         if (!page || !holds(store.state, 'edit')) return
         if (!page.hand || toolIn(page.c)?.type !== 'mask') {
           const marks = toolsOf(page.doc, kinds).filter((c) => toolIn(c)?.type === 'mask')
-          const c = marks.find((c) => kindName(c) === marked.current) ?? marks[0]
+          const c = marks.find((c) => kindName(c) === markedWith.current) ?? marks[0]
           if (!c) return
           take(kindName(c))
         }
@@ -424,10 +525,12 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const step = page?.link?.step.id
         if (!page || step === undefined || !holds(store.state, 'run') || pressed.has(step) || pressed.has(null)) return
         pressed.add(step)
+        if (page.due) setDue({ step, since: 'start' })
         try {
           await start(page, step, shown)
         } finally {
           pressed.delete(step)
+          setDue((due) => (due?.since === 'start' ? null : due))
         }
       },
       async update(shown) {
@@ -442,19 +545,45 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           pressed.delete(null)
         }
       },
-      putAway(elsewhere = false) {
-        const { page } = latest.current
-        const e = editingRef.current
-        if (!e || !page?.hand) return false
-        put({ ...without(e, page), elsewhere })
-        return true
+      wait(due) {
+        const step = latest.current.page?.link?.step.id
+        setDue(due && step !== undefined ? { step, since: 'fetch' } : null)
       },
+      hold({ step, after }) {
+        const [e, c] = [editingRef.current, latest.current.kinds.get(step.kind)]
+        if (!e || !c) return
+        const had = hands.current.get(step.id)
+        const { ran: _, ...hand } = had && !had.fix ? had : { kind: step.kind, id: step.id, start: c.data.defaults }
+        const marking = e.marking || maskIn(c, step.settings) !== null
+        put({ ...e, step: after, hand, marking, held: false, peek: null, elsewhere: false })
+      },
+      goOn,
+      stands() {
+        const { page } = latest.current
+        if (!page?.hand || !page.link) return
+        const { hand, link, run } = page
+        if (!link.fresh && pressed.has(hand.id)) return
+        // The run under way may be of a press in another window: its end goes on from here.
+        if (!link.fresh && isBusy(run)) change({ hand: { ...hand, ran: true } })
+        else goOn(link.fresh)
+      },
+      putAway,
     }
   }, [store, editingRef, setEditing])
 
   useEffect(() => {
     if (lost) acts.putAway(true)
   }, [lost, acts])
+
+  // Before the page is drawn, so nothing shows a tool that is empty, or a result to mark on, in between.
+  const back = doc && stood ? broughtBack(doc, who, stood.hand, ours.current) : undefined
+  useLayoutEffect(() => {
+    if (back) acts.hold(back)
+  }, [back, acts])
+  const stands = own && place?.hand && !place.hand.fix && c && !atOnce(c) ? place.hand.id : undefined
+  useLayoutEffect(() => {
+    if (stands !== undefined) acts.stands()
+  }, [stands, acts])
 
   // Told by the store, not by what React draws: a quick run may begin and end between two of its renders.
   useEffect(() => {
@@ -465,10 +594,16 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const { page } = latest.current
       const p = readImage(store.state.doc.nodes[id])
       // Undone meanwhile, it is a tool to run again, whose button brings back what the run made.
-      if (was && !busy && page?.hand?.ran && page.c && !atOnce(page.c) && p && hasStep(p, page.hand.id)) acts.putAway()
+      if (was && !busy && page?.hand?.ran && page.c && !atOnce(page.c) && p && hasStep(p, page.hand.id)) {
+        const { id } = page.hand
+        acts.goOn(stepChain(p).some((l) => l.step.id === id && l.fresh))
+      }
       was = busy
     })
   }, [store, id, acts])
+
+  // The same objects until one of them changes, as the canvas lays its pictures out anew for another here, too.
+  const results = useMemo((): readonly Frame[] => (step === null ? (doc?.results ?? []) : resultsOf(link?.output)), [doc, step, link])
 
   if (!editing || !doc || !place || !p) {
     latest.current = { page: null, who, kinds }
@@ -476,7 +611,6 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   }
   const { hand } = place
   const shown = hand && !own ? links.find((l) => l.step.id === place.step) : link
-  const results: readonly Frame[] = step === null ? doc.results : resultsOf(link?.output)
   const peek = editing.peek === null ? undefined : results.find((r) => r.asset === editing.peek)
   const comparable = !!shown?.in && (!!shown.used || !own)
   const held = editing.held && comparable
@@ -487,7 +621,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     inHand: hand !== null && (own || !held),
     ...(peek ? { peek } : {}),
   }
-  const at = pageOf(doc, place, kinds, isBusy(run))
+  const at = pageOf(doc, place, kinds, isBusy(run) || since === 'start')
   const page: EditPage = {
     ...place,
     node: id,
@@ -499,6 +633,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     c,
     own,
     instant,
+    once,
+    due: since === 'mark' || since === 'fetch',
     elsewhere: editing.elsewhere === true,
     comparable,
     held: heldName(p, look, kinds),
@@ -510,6 +646,6 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     do: acts,
   }
   latest.current = { page, who, kinds }
-  if (hand && toolIn(c)?.type === 'mask') marked.current = hand.kind
+  if (hand && toolIn(c)?.type === 'mask') markedWith.current = hand.kind
   return page
 }

@@ -240,7 +240,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     e.preventDefault()
     t.page?.do.markWith(mode)
   }
-  const instant = !!t.page?.instant && t.page.hand !== null
+  const instant = !!t.page && (t.page.instant || t.page.once) && t.page.hand !== null
   return {
     instant,
     handlers: {

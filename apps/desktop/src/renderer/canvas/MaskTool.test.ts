@@ -274,6 +274,14 @@ it('a stroke Escape cancels is rubbed out and never stored', async () => {
   expect({ restored, stored: onStoring.mock.calls }).toEqual({ restored: ['read 1'], stored: [] })
 })
 
+it('a stroke whose tool goes is not stored, nor is it there for Escape to cancel', async () => {
+  const onStoring = vi.fn()
+  const { page, pointer } = brush(none, onStoring)
+  await pointer('pointerdown', 1, 1)
+  page.show(null)
+  expect([cancelGesture(), onStoring.mock.calls]).toEqual([false, []])
+})
+
 it('a stroke the pointer was taken from leaves no point behind: the next press paints only where it is', async () => {
   const { strokes, pointer } = brush()
   await pointer('pointerdown', 1, 1)
