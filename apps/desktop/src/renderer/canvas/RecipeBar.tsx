@@ -847,6 +847,9 @@ export const PAUSED = '已暂停：上次关闭时未完成，继续后才会运
 /** Whether running `run`, with `left` of the time its status says, has run past its estimate with none left to tell. */
 export const overdue = (run: RunState & { state: 'running' }, left: number | undefined): boolean => left === undefined && !!run.overdue
 
+/** What a run called off says whose engine has not stopped (`RunState.unanswered`), as does the machine it is on. */
+export const UNANSWERED = '引擎还没有停止'
+
 /** What a run that has run past its estimate says in place of the time left. */
 export const LATE = '比预计久'
 
@@ -856,7 +859,7 @@ export const LATE = '比预计久'
  */
 export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): string =>
   run.unanswered
-    ? '引擎还没有停止'
+    ? UNANSWERED
     : run.stopping
       ? '正在停止'
       : (run.waits?.why ?? step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中'))

@@ -416,3 +416,29 @@ it('adding a machine opens at its top, and cancelling it comes back to 远程机
   await shown.click('取消')
   expect([moved, shown.scrolled().map((s) => [s.attrs.class, s.times])]).toEqual([[0], [['engines-machines', 1]]])
 })
+
+it.each([
+  ['restarts it from the machine’s card', { unanswered: true as const }, true],
+  ['offers nothing on a machine that says none has', {}, false],
+])('an engine that has not stopped: %s', async (_, mark, offered) => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [{ ...MACHINE, ...mark }] })
+  const restarted = vi.spyOn(api, 'machineRestartEngine').mockClear().mockResolvedValue(undefined)
+  const { shown } = place()
+  await shown.settle()
+  expect([shown.text().includes('引擎还没有停止'), shown.said().includes('重新启动引擎')]).toEqual([offered, offered])
+  if (offered) await shown.click('重新启动引擎')
+  expect(restarted.mock.calls).toEqual(offered ? [[MACHINE.id]] : [])
+})
+
+it('a member reads on the server’s card that its engine has not stopped, with no button for it', async () => {
+  const { store, shown } = place()
+  store.set({
+    server: { name: '书房', role: 'member' },
+    serverState: {
+      online: true,
+      view: { gpus: [], busy: true, unanswered: 'gpu', queued: 1, positions: [], disk: { free: 0, size: 0 }, waiting: 0 },
+    } as never,
+  })
+  await shown.settle()
+  expect([shown.text().includes('引擎还没有停止'), shown.said().includes('重新启动引擎')]).toEqual([true, false])
+})

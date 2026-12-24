@@ -12,7 +12,7 @@ import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { isUnanswered, RESTART } from '../canvas/CardControls'
+import { isUnanswered, RESTART, RESTART_TIP } from '../canvas/CardControls'
 import { useAgainCosts, useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting, waitText } from '../canvas/RecipeBar'
 import { saidOf } from '../canvas/prices'
@@ -432,7 +432,7 @@ function QueueRow({
             </icon.IconButton>
           )}
           {isUnanswered(r) && (
-            <icon.IconButton label={RESTART} small onClick={act.restartEngine}>
+            <icon.IconButton label={`${RESTART}：${RESTART_TIP}`} small onClick={act.restartEngine}>
               <icon.Again />
             </icon.IconButton>
           )}

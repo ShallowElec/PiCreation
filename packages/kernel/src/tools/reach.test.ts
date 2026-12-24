@@ -225,6 +225,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'server.saveSettings',
     'jobsCancel',
     'jobsList',
+    'restartEngine',
     'queuePause',
     'queueResume',
     'usage',

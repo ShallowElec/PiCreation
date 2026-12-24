@@ -23,6 +23,7 @@ export function machinesRoutes({ machines, adding, machineModels, serving, tunne
     machineKeep: (machine, minutes) => machines.keep(machine, minutes),
     machineShutdown: (machine) => machines.shutdown(machine),
     machineJobs: (machine) => machines.machine(machine).jobs(),
+    machineRestartEngine: (machine) => machines.machine(machine).restartEngine(),
     machineServe: (machine, options) => serving.open(machine, options),
     machineOwnerInvite: (machine) => serving.ownerInvite(machine),
     machineServerUpdate: (machine) => serving.update(machine),
