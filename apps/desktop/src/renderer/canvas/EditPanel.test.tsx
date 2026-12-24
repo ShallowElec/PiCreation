@@ -2074,10 +2074,15 @@ it('lists no results of a tool that works at once, whose strip would push the sl
 
 it('lets a run held after a restart go on, or leave the queue', async () => {
   const go = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
-  const { page } = await open({ checks: [check()], run: { node: 'p', state: 'queued', kind: 'steps', paused: true } })
+  const cost = { amount: 0.04, currency: 'USD' }
+  const steps = { s: { places: {}, cost: [cost] } }
+  const { page } = await open({
+    checks: [check()],
+    run: { node: 'p', state: 'queued', kind: 'steps', paused: true, cost, asks: { steps } },
+  })
   expect(page.said()).toContain('取消')
-  await page.click('继续')
-  expect(go).toHaveBeenCalledWith(['p'])
+  await page.click('继续 · US$0.04')
+  expect(go).toHaveBeenCalledWith(['p'], { shown: { p: steps } })
 })
 
 it('shows a running step’s percent and remaining time, with one stop action', async () => {

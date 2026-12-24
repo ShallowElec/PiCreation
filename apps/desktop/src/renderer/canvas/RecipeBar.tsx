@@ -17,7 +17,7 @@ import {
 } from '@picreation/kernel/shared/api'
 import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
-import { offerWords } from '@picreation/kernel/shared/places'
+import { offerWords, stepsShown } from '@picreation/kernel/shared/places'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
   canMake,
@@ -61,7 +61,6 @@ import { CatalogInstall } from './MissingNode'
 import { engineAt, placeName, runBlocker } from './ModelPicker'
 import {
   knownStepChecks,
-  placesOf,
   runStepOf,
   stepCheckAnswers,
   stepChecksKey,
@@ -1077,7 +1076,7 @@ export function useStepsPrice(store: Store, steps: readonly (StepCheck | undefin
   return {
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
     ...sumSteps(checks),
-    places: placesOf(checks),
+    places: stepsShown(checks),
     free: at.every((b) => b !== undefined && !b.cloud && !b.billed),
     rate: at.some((b) => b?.machine === SERVER_MACHINE) ? charged : null,
   }

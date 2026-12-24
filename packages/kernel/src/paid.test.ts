@@ -276,6 +276,11 @@ async function offline(id: string): Promise<void> {
 
 /** The file that keeps the requests of the project that is open. */
 const runsFile = async () => KeptRuns.fileOf(join(dir, 'data'), (await kernel.session()).project.dir)
+/**
+ * Resolves once the order the platform took is on disk. Its card says 生成中 a moment before: killed until then, the app
+ * does not know the job, and says that it may cost money.
+ */
+const orderKept = () => soon(async () => expect(await readFile(await runsFile(), 'utf8')).toContain('"status":"sent"'))
 const failure = async () => (await kernel.session()).runs.find((r) => r.state === 'failed')
 
 /** Has the project take no more files, until what it answers is called. */
@@ -881,8 +886,7 @@ it.each(things)(
   async (thing) => {
     const id = await ordered(thing)
     const files = [await runsFile(), join((await kernel.session()).project.dir, 'project.json')]
-    // Told of before it is on disk: killed until then, the app does not know the job, and says that it may cost money.
-    await soon(async () => expect(await readFile(files[0]!, 'utf8')).toContain('"status":"sent"'))
+    await orderKept()
     for (const file of files) await copyFile(file, `${file}-killed`)
     expect(await readFile(files[0]!, 'utf8')).not.toContain('charged')
     platform.says = 'completed'
@@ -1592,7 +1596,7 @@ it.each([
     const steps = [{ ...edit((await card(id)).recipe!.model), on: true }]
     expect(await kernel.execute({ command: 'node.setParams', args: { id, params: { steps } } })).toMatchObject({ ok: true })
     await make(id, { shown: { [id]: shownOf(await kernel.checkSteps(id, { anew: true })) } })
-    await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'running', phase: '生成中' }]))
+    await orderKept()
     await killed()
     platform.says = 'completed'
     const cost = { amount: expect.closeTo(0.6 * left), currency: 'USD' }

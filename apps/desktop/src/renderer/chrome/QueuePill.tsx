@@ -14,6 +14,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useAgainCosts, useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting, waitText } from '../canvas/RecipeBar'
+import { saidOf } from '../canvas/prices'
 import { OrderedBy } from '../canvas/RunStatus'
 import { useHover } from '../hover'
 import * as icon from '../icons'
@@ -142,6 +143,7 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
                   void act.continueRuns(
                     store,
                     paused.map((r) => r.node),
+                    saidOf(...paused),
                   )
                 }
               >
@@ -423,7 +425,7 @@ function QueueRow({
             </icon.IconButton>
           )}
           {mayContinue && (
-            <icon.IconButton label="继续" small onClick={() => void act.continueRuns(store, [r.node])}>
+            <icon.IconButton label="继续" small onClick={() => void act.continueRuns(store, [r.node], saidOf(r))}>
               <icon.Play playing={false} />
             </icon.IconButton>
           )}

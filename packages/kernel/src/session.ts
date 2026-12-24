@@ -82,11 +82,13 @@ import {
   offerOfAll,
   placesShown,
   priceOf,
+  stepsShown,
   type JobCheck,
   type NamedPlaces,
   type RunPlaces,
   type ShownPlaces,
   type ShownPrice,
+  type ShownRun,
 } from './shared/places'
 import type { Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile, StepMade } from '@picreation/plugin-api'
 import { drawsAlike, type Backends, type CallCheck, type Job, type Runner, type TaskCall } from './backend'
@@ -208,6 +210,19 @@ const restOf = ({ job, index, origin, named, told, press }: KeptRun): KeptRun =>
     ? {}
     : { told: told && shareOf(told, job.recipe.count - index, job.recipe.count - (job.skip ?? 0)) }),
   ...(press === undefined ? {} : { press }),
+})
+
+/** Those of `places` that cost nothing: where a step may go that the person was not told goes there. */
+const freeOf = (places: NamedPlaces = {}): NamedPlaces => Object.fromEntries(Object.entries(places).filter(([, place]) => !place.paid))
+
+/**
+ * Held run `kept` as the person lets it go, whose press said that making its pictures costs `price` and its edit steps
+ * what they were `shown`: it is held to that where nothing held it as it was started, as an agent's run.
+ */
+const letGo = (kept: KeptRun, price: ShownPrice | null | undefined, shown: ShownPlaces | undefined): KeptRun => ({
+  ...kept,
+  ...(kept.told === undefined && price !== undefined ? { told: price } : {}),
+  ...(!kept.named?.shown && shown ? { named: { tasks: freeOf(kept.named?.tasks), shown } } : {}),
 })
 
 /**
@@ -921,7 +936,8 @@ export class Session {
    * (`runSteps`). What a step paid for or ordered before costs nothing more (`#ordered`); a run under way that only waits
    * for a job costs what the job does, and one called off or over nothing more (`openCosts`). One that would stop now, as
    * the picture costs more than the `price` shown, costs that at most, should it have come down again by the time it is
-   * sent; nothing where none was shown. A `held` one costs what is left of it, which is refused while the place it runs at
+   * sent; nothing where none was shown. A `held` one keeps to what the person was shown as they started it before `shown`
+   * and `price`. It costs what is left of it, which is refused while the place it runs at
    * has yet to say its price; any other run under way costs what was noted of it at least (`#noted`), when a check fails
    * or while a plugin that starts cannot say. A call on a platform that tells no cost is named instead (`Unpriced`).
    */
@@ -939,7 +955,7 @@ export class Session {
     // run after the gate read what was open.
     const noted = recipe || kind === 'held' ? NOTHING : this.#noted(node, kind)
     const starting = this.#backends.starting()
-    const { untold, ...told } = await this.#told(node, kind, account, recipe, how, shown, price)
+    const { untold, asks: _, ...told } = await this.#told(node, kind, account, recipe, how, shown, price)
     if (!untold && !starting && !this.#backends.starting()) return told
     const { past } = beyond(told, noted)
     return { ...told, cost: sumCosts([...told.cost, ...past.cost]), unpriced: [...told.unpriced, ...past.unpriced] }
@@ -1003,8 +1019,8 @@ export class Session {
       const place = this.#backends.platforms.platformOf(kept.job.recipe.model, account)
       if (place === undefined) throw new KernelError('unavailable', '引擎正在启动：稍后再继续')
     }
-    // It holds to what the person was shown as they started it.
-    const [to, said] = kind === 'held' && kept ? [kept.named?.shown, kept.told] : [shown, price]
+    const { named, told: said } = kind === 'held' && kept ? letGo(kept, price, shown) : { named: { shown }, told: price }
+    const to = named?.shown
     if (kept && !kept.sent && kept.index >= kept.job.recipe.count) return this.#told(node, 'steps', account, undefined, how, to)
     // One under way is sent as it was queued, whatever its card says now.
     const job = kept ? kept.job : this.job(node, account)
@@ -1015,21 +1031,34 @@ export class Session {
       said !== undefined &&
       this.#pricing.priced(asked) &&
       (await dearer(asked, said, (r) => this.#pricing.check({ ...asked, recipe: r })).catch(() => null))
-    const { untold, ...made }: Making & Told = stops
-      ? { cost: said?.cost ? [said.cost] : [], unpriced: [], untold: false }
-      : await this.#makingCost(asked)
+    const {
+      untold,
+      asks: making,
+      ...made
+    }: Making & Told = stops ? { cost: said?.cost ? [said.cost] : [], unpriced: [], untold: false } : await this.#makingCost(asked)
     // A picture about to be added has no steps of its own.
     if (recipe) return { ...made, untold }
     const on = this.#stepsOf(node, (links) => links.filter((l) => l.step.on))
-    const { untold: more, ...steps } = await this.#stepsCost(node, account, to, new Map(on.map((step) => [step, (plan) => plan])), true)
+    const {
+      untold: more,
+      asks: after,
+      ...steps
+    } = await this.#stepsCost(node, account, to, new Map(on.map((step) => [step, (plan) => plan])), true)
     const all = together([made, steps])
-    return { ...all, cost: sumCosts(all.cost), generation: { making: made, steps }, untold: untold || more }
+    return {
+      ...all,
+      cost: sumCosts(all.cost),
+      generation: { making: made, steps },
+      untold: untold || more,
+      asks: { ...making, steps: { ...after?.steps } },
+    }
   }
 
   /** What making `job`'s pictures would cost now, or that nobody knows it, and where they would be made. */
   async #makingCost(job: Job): Promise<Making & Told> {
     const at = this.#backends.listed(job)
-    const cost = await estimate(job, this.#pricing)
+    const price = await estimate(job, this.#pricing)
+    const cost = price?.cost
     const unknown = cost ? undefined : this.#backends.unpriced(job)
     // Each picture is a request of its own.
     const requests = job.recipe.count - (job.skip ?? 0)
@@ -1038,7 +1067,8 @@ export class Session {
       unpriced: unknown ? Array.from({ length: requests }, () => unknown) : [],
       ...byTheHour(at, requests, cost),
       ...(at ? { at } : {}),
-      untold: cost === undefined,
+      untold: price === undefined,
+      ...(price ? { asks: { price, steps: {} } } : {}),
     }
   }
 
@@ -1105,13 +1135,16 @@ export class Session {
     const plans = new Map(this.#toMake.get(node))
     const checks = (await this.checkSteps(node, account, { shown, anew }).catch(() => [])).filter((c) => left.has(c.id))
     const stop = checks.findIndex((c) => c.blocker)
-    for (const c of stop < 0 ? checks : checks.slice(0, stop)) plans.set(c.id, planOf(c))
+    const may = stop < 0 ? checks : checks.slice(0, stop)
+    for (const c of may) plans.set(c.id, planOf(c))
     const told = [...left].flatMap(([id, of]) => {
       const plan = plans.get(id)
       return plan ? [{ ...plan, ...of(plan) }] : []
     })
     const all = together(told)
-    return { ...all, cost: sumCosts(all.cost), untold: told.length < left.size }
+    // One at a price nobody knows is in no sum, so what it costs is not said with it.
+    const steps = stepsShown(may.filter((c) => !c.unpriced?.length))
+    return { ...all, cost: sumCosts(all.cost), untold: told.length < left.size, asks: { steps } }
   }
 
   /**
@@ -1930,22 +1963,47 @@ export class Session {
     for (const [node, held] of this.#held) {
       if (held.priced) continue
       held.priced = priced
-      this.estimate(node, 'held', this.runs.origin(node)?.account).then(
-        ({ cost: [cost] }) => cost && this.runs.estimated(held.run, cost),
+      this.#askOf(node).then(
+        (ask) => ask && this.runs.estimated(held.run, ask.cost, ask.asks),
         () => undefined,
       )
     }
   }
 
   /**
+   * About what is left of held run `node` costs, as its 继续 says, and what of that the press carries (`RunState.asks`):
+   * not what the run is held to already, nor what that one price leaves out, as it is money of another currency.
+   */
+  async #askOf(node: string): Promise<{ cost: Cost; asks?: ShownRun } | undefined> {
+    const { cost: costs, asks } = await this.#told(node, 'held', this.runs.origin(node)?.account, undefined, undefined, undefined)
+    const [cost] = costs
+    const kept = this.#kept.list().find((k) => k.job.node === node)
+    if (!cost || !kept) return undefined
+    const isSaid = (c: Cost) => c.currency === cost.currency
+    const price = kept.told === undefined && asks?.price?.cost && isSaid(asks.price.cost) ? asks.price : undefined
+    const steps = kept.named?.shown ? [] : Object.entries(asks?.steps ?? {}).filter(([, step]) => step.cost.every(isSaid))
+    return { cost, ...(price || steps.length ? { asks: { ...(price && { price }), steps: Object.fromEntries(steps) } } : {}) }
+  }
+
+  /**
    * Lets the held runs of `nodes` go (`resume`), each `weighed` as the budget gate did and again by `more` as it is sent,
    * those `account` started: on a server, a held run of someone else's would spend their money, so it stays held for them.
+   * What the press said each costs, its steps in `shown` and its pictures in `prices`, holds one that nothing did (`letGo`).
    */
-  continueRuns(nodes: readonly string[], account: string | undefined, weighed?: Map<string, Estimate>, more?: WeighMore): void {
+  continueRuns(
+    nodes: readonly string[],
+    account: string | undefined,
+    weighed?: Map<string, Estimate>,
+    more?: WeighMore,
+    { shown = {}, prices = {} }: { shown?: Record<string, ShownPlaces>; prices?: Record<string, ShownPrice | null> } = {},
+  ): void {
     const own = nodes.filter((node) => !this.#accountNeeded || this.runs.origin(node)?.account === account)
     for (const node of own) {
       const held = this.#held.get(node)
-      if (held && !held.weighed) this.#held.set(node, { ...held, weighed: weighed?.get(node) ?? NOTHING, more })
+      if (!held || held.weighed) continue
+      this.#held.set(node, { ...held, weighed: weighed?.get(node) ?? NOTHING, more })
+      const kept = this.#kept.list().find((k) => k.job.node === node)
+      if (kept) this.#keep(letGo(kept, prices[node], shown[node]))
     }
     this.runs.unpause(own)
   }
@@ -2074,8 +2132,8 @@ export class Session {
       this.runs.spent(run, spent)
       return
     }
-    void estimate({ ...forRun(kept), skip: kept.index }, this.#pricing).then((cost) => {
-      if (cost) this.runs.estimated(run, cost)
+    void estimate({ ...forRun(kept), skip: kept.index }, this.#pricing).then((price) => {
+      if (price) this.runs.estimated(run, price.cost)
     })
   }
 
@@ -2099,7 +2157,10 @@ export class Session {
       if (still) this.#keep(kept)
     })
     const run: Run = async (signal, progress, preview, aside) => {
-      const { weighed: at = weighed, more = again } = this.#held.get(kept.job.node) ?? {}
+      const held = this.#held.get(kept.job.node)
+      const { weighed: at = weighed, more = again } = held ?? {}
+      // Kept again as the person let it go, with what they were shown then.
+      if (held) kept = this.#kept.list().find((k) => k.job.node === kept.job.node) ?? kept
       const { making, steps }: NonNullable<Estimate['generation']> = at.generation ?? { making: NOTHING, steps: at }
       // A run ahead of it in the queue may have made a new picture it uses, so each input takes what its source shows
       // now. Its recipe and its lines stay as queued: the budget gate weighed them and the queue checked their roles, and
@@ -2580,7 +2641,7 @@ export class Session {
     const own = this.#backends.named(recipe, origin?.account)
     const shown = this.#weighed.get(node)?.shown
     if (!shown) return { named: { tasks: own }, quoted: this.#backends.quoted(own, recipe, origin?.account).then((tasks) => ({ tasks })) }
-    const named = { tasks: Object.fromEntries(Object.entries(own).filter(([, place]) => !place.paid)), shown }
+    const named = { tasks: freeOf(own), shown }
     return { named, quoted: Promise.resolve(named) }
   }
 
@@ -2971,9 +3032,13 @@ export class Session {
   }
 }
 
-/** What the places say a run costs, and whether one of them could not say, as its check failed (`Session.estimate`). */
+/**
+ * What the places say a run costs, and whether one of them could not say, as its check failed (`Session.estimate`); and
+ * the same as a page that shows it carries it.
+ */
 interface Told extends Estimate {
   untold: boolean
+  asks?: ShownRun
 }
 
 /**

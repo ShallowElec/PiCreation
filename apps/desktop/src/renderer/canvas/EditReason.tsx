@@ -83,7 +83,7 @@ export function useRunReason(store: Store, page: EditPage, message: string | und
         status={statusOf(run, 'fresh', null, message)}
         run={run}
         className="bar-status"
-        {...(mayRun ? { onFix: (i: number) => void act.applyFix(store, node, i) } : {})}
+        {...(mayRun ? { onFix: (i, said) => void act.applyFix(store, node, i, said) } : {})}
       />
     </div>
   )

@@ -22,14 +22,12 @@ export interface Pricing {
  * a request of its own. Null for a model that costs nothing, without asking its backend, because a check can take seconds
  * (a local engine still loading) and a free run has nothing to show; undefined when the check fails or names no cost.
  */
-export async function estimate(job: Job, backends: Pricing): Promise<Cost | null | undefined> {
+export async function estimate(job: Job, backends: Pricing): Promise<(ShownPrice & { cost: Cost }) | null | undefined> {
   if (!backends.priced(job)) return null
   // A check that cannot be made leaves the run without an estimate; the run itself reports what goes wrong.
-  const cost = await backends.check(job).then(
-    (c) => c.cost,
-    () => undefined,
-  )
-  return cost && { ...cost, amount: cost.amount * (job.recipe.count - (job.skip ?? 0)) }
+  const one = await backends.check(job).catch(() => undefined)
+  const price = one && priceOf(job.recipe, job.recipe.count - (job.skip ?? 0), one)
+  return price?.cost && { ...price, cost: price.cost }
 }
 
 /** `requests` that cost `cost` together where `at` says, as an estimate names them when the price there is by the hour. */

@@ -2793,13 +2793,30 @@ describe('Session', () => {
       ask: async () => ({ action: 'decline' }),
       warn: () => {},
     })
-    const go = () => spend.run({ actor: 'user', kind: 'held', nodes: [id] })
+    const go = (prices = {}) => spend.run({ actor: 'user', kind: 'held', nodes: [id], prices })
     await expect(go()).rejects.toThrow('引擎正在启动：稍后再继续')
     starts = false
     session.pluginsChanged()
     await vi.waitUntil(() => runs().some((r) => r.state === 'queued' && r.cost?.amount === 0.25))
-    await expect(go()).rejects.toThrow('未继续：没有同意这笔花费')
+    await expect(go({ [id]: { cost: yuan(0.25) } })).rejects.toThrow('未继续：没有同意这笔花费')
     expect(sent).toEqual([])
+  })
+
+  it.each<[string, boolean, number, object]>([
+    ['goes on at the price its 继续 shows', true, 0.25, { made: 1, failed: [] }],
+    ['stops where that rose since', true, 0.4, { made: 0, failed: ['重试约 ¥0.40。运行前显示的是 ¥0.25'] }],
+    ['stops where that shows none yet', false, 0.25, { made: 0, failed: ['重试约 ¥0.25。运行前未显示价格'] }],
+  ])('a run held after a restart that was started at no price, as by an agent, %s', async (_, isShown, now, expected) => {
+    const { session, id, idle, runs } = await heldAfterRestart()
+    const asks = () => runs().flatMap((r) => (r.state === 'queued' && r.asks?.price ? [r.asks.price] : []))
+    await vi.waitUntil(() => asks().length)
+    const [shown] = asks()
+    price = now
+    const spend = new SpendGate({ session: () => session, budget: () => null, ask: () => expect.fail('asked'), warn: () => {} })
+    await spend.run({ actor: 'user', kind: 'held', nodes: [id], ...(isShown && shown ? { prices: { [id]: shown } } : {}) })
+    await idle()
+    const failed = runs().flatMap((r) => (r.state === 'failed' ? [r.message] : []))
+    expect({ made: readImage(session.bus.document.nodes[id])!.results.length, failed }).toEqual(expected)
   })
 
   it('on a server, lets a held run go only for the person who started it, as it spends their money', async () => {
@@ -4065,6 +4082,27 @@ describe('Session', () => {
       session.runs.unpause([id])
       await idle()
       expect(named).toEqual({ t: quotedAt(placed('cloud'), 0.04) })
+    })
+
+    it('holds the edit steps of a run started at no price to what its 继续 shows once a restart held it', async () => {
+      const first = await open()
+      const id = first.create({ ...params({ count: 1 }), steps: [step('t', FREE)] })
+      await first.session.close(true)
+      const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
+      const places = { tasks: quotedAt(placed('cloud'), 0.04) }
+      await kept.set({ job: { node: id, recipe: params({ count: 1 }).recipe!, inputs: [] }, results: [], index: 0, named: places })
+      const held: StepJob['named'][] = []
+      const check: SessionBackends['steps']['check'] = async ({ steps, named: to }) => {
+        if (to) held.push(to)
+        return steps.map((s) => ({ id: s.id, costs: [yuan(0.5)], shown: placed('cloud') }))
+      }
+      const { session, idle, runs } = await open(APP_NODE_TYPES, { ...backends, steps: { ...stepsOf(), check } })
+      session.resume()
+      const asks = () => runs().flatMap((r) => (r.state === 'queued' && r.asks ? [r.asks] : []))
+      await vi.waitUntil(() => asks().length)
+      session.continueRuns([id], undefined, undefined, undefined, { shown: { [id]: asks()[0]!.steps } })
+      await idle()
+      expect({ held, named }).toEqual({ held: [{ t: { places: placed('cloud'), cost: [yuan(0.5)] } }], named: { t: placed('cloud') } })
     })
 
     it('stops at a step that asks more since the card was given another model while its picture was made', async () => {
