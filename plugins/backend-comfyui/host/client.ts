@@ -61,6 +61,19 @@ const ANSWER_MS = 60_000
 /** How long a dropped connection is tried again, and how often: a network comes back, or a sleeping computer wakes. */
 const RECONNECT_MS = 60_000
 const RECONNECT_EVERY_MS = 2_000
+/**
+ * How long nothing is heard on a workflow's websocket before ComfyUI is asked how it stands. A network that goes without
+ * closing the connection says nothing either, and Node's WebSocket cannot ping.
+ */
+const QUIET_MS = 30_000
+/**
+ * How long after an interrupt a workflow that had not said it started is looked at again: longer than ComfyUI takes from
+ * taking a workflow off its queue to starting it.
+ */
+const STARTED_MS = 1_000
+/** After how many looks without an answer the person is told: one may fall into a node that takes long. */
+const UNANSWERED = 2
+const SILENT: Progress = { phase: 'ComfyUI 没有响应' }
 const RECONNECTING: Progress = { phase: '连接中断，正在重连' }
 
 /** Whether `error` says the server could not be reached, itself or by the proxy before it, rather than what it answered. */
@@ -70,6 +83,15 @@ const lost = () => failure('与 ComfyUI 的连接断开', 'comfy_connection_lost
 const refused = (error: unknown) => {
   const { cause } = error as { cause?: { cause?: { code?: unknown } } }
   return cause?.cause?.code === 'ECONNREFUSED'
+}
+
+/**
+ * Whether a question got no answer of ComfyUI's although its server, or a proxy before it, is there: it took too long,
+ * as one does whose nodes keep Python to themselves, or the proxy says so. A failed connection has its cause.
+ */
+const unanswered = (error: unknown) => {
+  const { cause } = error as { cause?: Partial<Error> }
+  return dropped(error) && (cause === undefined || cause.name === 'TimeoutError')
 }
 
 /** What gives up on an answer: the run called off, or `ms` gone by. */
@@ -209,7 +231,7 @@ export class Comfy {
     } catch (error) {
       // One that went while the workflow was sent may have gone after ComfyUI took it.
       if (!dropped(error)) {
-        if (follow.signal.aborted) this.#callOff(queued.prompt)
+        if (follow.signal.aborted) this.#callOff(queued.prompt, watch.started)
         throw error
       }
     } finally {
@@ -218,7 +240,7 @@ export class Comfy {
     const images = await this.#goOn(queued, follow)
     if (images) return images
     throw failure(
-      taken ? 'ComfyUI 重新启动过，没有保留这次生成，请重试' : '连接中断，ComfyUI 中没有找到这次生成，请重试',
+      taken ? 'ComfyUI 中没有找到这次生成，可能重新启动过或清空了队列，请重试' : '连接中断，ComfyUI 中没有找到这次生成，请重试',
       'comfy_connection_lost',
     )
   }
@@ -232,7 +254,7 @@ export class Comfy {
     return new Promise((resolve, reject) => {
       const stop = () => {
         reject(signal.reason)
-        const again = (id: unknown) => this.#callOff(typeof id === 'string' ? id : body.prompt_id)
+        const again = (id: unknown) => this.#callOff(typeof id === 'string' ? id : body.prompt_id, false)
         sent.then((answer) => again(answer?.prompt_id), again)
       }
       signal.addEventListener('abort', stop, { once: true })
@@ -291,14 +313,24 @@ export class Comfy {
   /**
    * Takes `prompt` off the queue if it is still waiting and stops it if it runs. An older ComfyUI stops whatever runs,
    * whichever id it is given, so it is asked for only while `prompt` is what runs: neither touches anyone else's work.
-   * And only once, as ComfyUI keeps that until a node looks, however long one takes to.
+   * And only once, as ComfyUI keeps that until a node looks, however long one takes to. But it forgets it as it starts a
+   * workflow, which runs by its queue a moment before: one that has not said it `started` is stopped again if it runs on.
    */
-  #callOff(prompt: string): void {
+  #callOff(prompt: string, started = true): void {
     const ask = <T>(path: string, body?: unknown) => this.json<T>(path, body, AbortSignal.timeout(SOCKET_OPEN_MS))
-    this.#persist(async () => {
-      await ask('/queue', { delete: [prompt] })
-      if (holds((await ask<Queue>('/queue')).queue_running, prompt)) await ask('/interrupt', { prompt_id: prompt })
-    }).catch((error: unknown) => this.#log(`could not call off ${prompt}: ${String(error)}`))
+    const stop = () =>
+      this.#persist(async () => {
+        await ask('/queue', { delete: [prompt] })
+        const runs = holds((await ask<Queue>('/queue')).queue_running, prompt)
+        if (runs) await ask('/interrupt', { prompt_id: prompt })
+        return runs
+      })
+    const twice = async () => {
+      if (!(await stop()) || started) return
+      await new Promise((resolve) => setTimeout(resolve, STARTED_MS))
+      await stop()
+    }
+    twice().catch((error: unknown) => this.#log(`could not call off ${prompt}: ${String(error)}`))
   }
 
   /**
@@ -321,24 +353,30 @@ export class Comfy {
     }
   }
 
+  /** What a workflow made or how it failed, once it has ended, and where it is until then; null when ComfyUI does not have it. */
+  async #stands(prompt: string, signal: CancelSignal): Promise<History | 'running' | 'waiting' | null> {
+    const ask = <T>(path: string) => this.json<T>(path, undefined, within(ANSWER_MS, signal))
+    const ended = async () => (await ask<Record<string, History>>(`/history/${prompt}`))[prompt]
+    const history = await ended()
+    if (history) return history
+    const queue = await ask<Queue>('/queue')
+    if (holds(queue.queue_running, prompt)) return 'running'
+    if (holds(queue.queue_pending, prompt)) return 'waiting'
+    // It may have finished between the two looks, leaving the queue for the history.
+    return (await ended()) ?? null
+  }
+
   /** `following` hears that the server still has the workflow and is listened to again. */
   async #pickUp(queued: Queued, follow: Follow, following?: () => void): Promise<Image[] | null> {
     // Listening starts first, so the end cannot slip by between looking at the history and at the queue.
     const watch = await this.#watch(queued, follow)
-    const ask = <T>(path: string) => this.json<T>(path, undefined, within(ANSWER_MS, follow.signal))
     try {
-      const history = await ask<Record<string, History>>(`/history/${queued.prompt}`)
-      if (history[queued.prompt]) return imagesOf(history[queued.prompt]!)
-      const queue = await ask<Queue>('/queue')
+      const at = await this.#stands(queued.prompt, follow.signal)
+      if (typeof at !== 'string') return at && imagesOf(at)
       // It says that it started a workflow only once, so one already running would read as waiting until its next step.
-      if (holds(queue.queue_running, queued.prompt)) follow.progress({ phase: '生成中' })
-      if (holds([...queue.queue_running, ...queue.queue_pending], queued.prompt)) {
-        following?.()
-        return await watch.images()
-      }
-      // It may have finished between the two looks, leaving the queue for the history.
-      const again = await ask<Record<string, History>>(`/history/${queued.prompt}`)
-      return again[queued.prompt] ? imagesOf(again[queued.prompt]!) : null
+      if (at === 'running') follow.progress({ phase: '生成中' })
+      following?.()
+      return await watch.images()
     } finally {
       watch.stop()
     }
@@ -410,14 +448,38 @@ export class Comfy {
   async #watch(queued: Queued, { signal, progress, preview }: Follow) {
     const socket = await this.#socket(queued.client, signal)
     let prompt = queued.prompt
+    let started = false
     let last: Progress = { phase: '排队中' }
     progress(last)
     // Previews are written one after another, so an older one never lands over a newer one.
     let writing = Promise.resolve()
+    let following = false
+    let quiet: NodeJS.Timeout | undefined
+    let look = () => {}
+    let silent = 0
+    const listen = () => {
+      clearTimeout(quiet)
+      if (following) quiet = setTimeout(look, QUIET_MS)
+    }
+    const heard = () => {
+      if (silent >= UNANSWERED) progress(last)
+      silent = 0
+      listen()
+    }
     const ended = new Promise<void>((resolve, reject) => {
+      look = () =>
+        void this.#stands(prompt, signal).then(
+          (at) => (at === null ? reject(lost()) : typeof at === 'string' ? heard() : resolve()),
+          (error: unknown) => {
+            if (!unanswered(error)) return dropped(error) ? reject(lost()) : heard()
+            if (++silent === UNANSWERED) progress(SILENT)
+            listen()
+          },
+        )
       signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
       socket.addEventListener('close', () => reject(lost()))
       socket.addEventListener('message', (event: MessageEvent) => {
+        heard()
         if (event.data instanceof ArrayBuffer) {
           const bytes = Buffer.from(event.data)
           if (!preview || bytes.length < 8 || bytes.readUInt32BE(0) !== PREVIEW) return
@@ -438,8 +500,10 @@ export class Comfy {
         }
         const { type, data } = message
         if (data?.['prompt_id'] !== prompt) return
-        if (type === 'execution_start') progress((last = { phase: '生成中' }))
-        else if (type === 'progress' && typeof data['value'] === 'number' && typeof data['max'] === 'number') {
+        if (type === 'execution_start') {
+          started = true
+          progress((last = { phase: '生成中' }))
+        } else if (type === 'progress' && typeof data['value'] === 'number' && typeof data['max'] === 'number') {
           const [value, max] = [data['value'], data['max']]
           if (Number.isFinite(value) && Number.isFinite(max) && max > 0)
             progress((last = { phase: '生成中', fraction: Math.min(1, Math.max(0, value / max)) }))
@@ -454,7 +518,13 @@ export class Comfy {
       set prompt(id: string) {
         prompt = id
       },
+      /** Whether the server said that it started the workflow. */
+      get started() {
+        return started
+      },
       images: async (): Promise<Image[]> => {
+        following = true
+        listen()
         await ended
         await writing
         const asked = this.json<Record<string, History>>(`/history/${prompt}`, undefined, within(ANSWER_MS, signal))
@@ -463,7 +533,11 @@ export class Comfy {
         })
         return imagesOf(history[prompt] ?? {})
       },
-      stop: () => socket.close(),
+      stop: () => {
+        following = false
+        clearTimeout(quiet)
+        socket.close()
+      },
     }
   }
 }

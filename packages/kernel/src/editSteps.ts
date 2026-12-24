@@ -36,7 +36,7 @@ import { pastShown } from './estimate'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { Paying } from './paid'
 import { PluginError, type InvokeOptions } from './pluginHost'
-import { maskBox, type Redrawn } from './redraw'
+import { maskBox, noted, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, PluginGone, RunFailure, Unwatched, type Aside, type RunOrigin } from './runs'
 import { STRUCK_REASON } from './shared/api'
@@ -336,6 +336,8 @@ interface RunScope {
   paying: Promise<void>[]
   /** What the redraws said of the pictures they drew (`Redrawn.note`), by their files: the plugin is not told. */
   notes: Map<string, string>
+  /** What the engine said of each file its other tasks made for it, if anything. */
+  heard: Map<string, string | undefined>
 }
 
 /**
@@ -473,6 +475,7 @@ export class EditSteps implements StepRuns {
         collects: !!hooks.collects,
         paying: [],
         notes: new Map(),
+        heard: new Map(),
       }
       const aside: Aside = (ask) => inTurn(scope, () => scope.aside(ask))
       this.#runs.set(run, scope)
@@ -504,8 +507,9 @@ export class EditSteps implements StepRuns {
         const valid = validMade(made, dir)
         stored = true
         const outputs = valid.outputs.map((o) => {
-          const note = scope.notes.get(o.path)
-          return note === undefined ? o : { ...o, note }
+          // A plugin may have made its output from several of the engine's files, so what was said of any may be of it.
+          const heard = scope.heard.has(o.path) ? [scope.heard.get(o.path)] : scope.heard.values()
+          return { ...o, ...noted([scope.notes.get(o.path), ...heard]) }
         })
         input = await hooks.store(ran, { outputs }, input.asset, charged(scope.spent, valid), scope.producer)
       } catch (error) {
@@ -636,6 +640,7 @@ export class EditSteps implements StepRuns {
     }
     const made = await this.#paid(scope, planned, (pay) => this.#d.backends.task(call, dir, scope.signal, scope.progress, pay))
     if (made.cost) scope.spent.push(made.cost)
+    for (const { file } of made.outputs) scope.heard.set(file, made.note)
     if (!CUTTING.has(task)) scope.producer ??= this.#d.backends.producer(call)
     return made
   }

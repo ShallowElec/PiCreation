@@ -157,8 +157,8 @@ describe('the ComfyUI client', () => {
       Socket.latest!.send('open')
       await vi.advanceTimersByTimeAsync(0)
     }
-    /** A run in the moment its connection drops, on a network that takes what is posted and answers the rest by `network.get`. */
-    const lost = async (signal = new AbortController().signal) => {
+    /** A run ComfyUI has taken, on a network that takes what is posted and answers the rest by `network.get`. */
+    const taken = async (signal = new AbortController().signal) => {
       vi.useFakeTimers()
       vi.stubGlobal('WebSocket', Socket)
       const posted: [string, unknown][] = []
@@ -179,14 +179,78 @@ describe('the ComfyUI client', () => {
       new Comfy('http://comfy.test', () => {}).run({}, { signal, progress }, () => {}).then(settled, settled)
       Socket.latest!.send('open')
       await vi.advanceTimersByTimeAsync(0)
+      return { posted, phases, network, ended: () => ended }
+    }
+    /** The same in the moment its connection drops. */
+    const lost = async (signal?: AbortSignal) => {
+      const run = await taken(signal)
       Socket.latest!.send('close')
       await vi.advanceTimersByTimeAsync(0)
-      return { posted, phases, network, ended: () => ended }
+      return run
     }
 
     afterEach(() => {
       vi.useRealTimers()
       vi.unstubAllGlobals()
+    })
+
+    it('notices a network that went without closing the connection, and goes on once it is back', async () => {
+      const { phases, network, ended } = await taken()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(phases.at(-1)).toBe('连接中断，正在重连')
+      network.get = done
+      await reconnect()
+      expect(ended()).toEqual([picture])
+    })
+
+    it('has the picture of a workflow whose end was never heard', async () => {
+      const { network, ended } = await taken()
+      network.get = running
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(ended()).toBe('not yet')
+      network.get = done
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(ended()).toEqual([picture])
+    })
+
+    it.each([
+      [
+        'whose answer does not come in time',
+        () => {
+          throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+        },
+      ],
+      ['behind a proxy that stops waiting', () => new Response('<h1>Gateway Time-out</h1>', { status: 504 })],
+    ])('waits on for a ComfyUI %s, says after the second time that it does not answer, and ends at once when cancelled', async (_, get) => {
+      const cancel = new AbortController()
+      const { phases, network, ended } = await taken(cancel.signal)
+      network.get = get
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(phases).toEqual(['排队中'])
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(ended()).toBe('not yet')
+      expect(phases).toEqual(['排队中', 'ComfyUI 没有响应'])
+      network.get = running
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(phases.at(-1)).toBe('排队中')
+      network.get = get
+      cancel.abort(new Error('cancelled'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(ended()).toMatchObject({ message: 'cancelled' })
+    })
+
+    // ComfyUI forgets an interrupt as it starts a workflow, a moment after its queue says that it runs.
+    it.each([
+      ['again when it had not said that it started and runs on', false, 2],
+      ['once when it had said that it started', true, 1],
+    ])('interrupts a workflow %s', async (_, started, times) => {
+      const cancel = new AbortController()
+      const { posted, network } = await taken(cancel.signal)
+      network.get = running
+      if (started) Socket.latest!.send('message', JSON.stringify({ type: 'execution_start', data: { prompt_id: 'p-1' } }))
+      cancel.abort(new Error('cancelled'))
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(posted.filter(([path]) => path === '/interrupt')).toHaveLength(times)
     })
 
     it('tries for a minute, saying so, then ends', async () => {

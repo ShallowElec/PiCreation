@@ -60,10 +60,13 @@ export function libraryModels(h: Holdings): LibraryModel[] {
     const has = (c: Choice) => c.id === id || entryOf(c, h.entries)?.id === id
     const models = info.models.filter((m) => m.id === id)
     const withAddOns = info.backends.filter((b) => [...b.offers.loras, ...b.offers.vaes, ...b.offers.controls].some(has))
+    const short = models.every((m) => m.unfit !== undefined || m.lacking?.length) ? models.find((m) => m.unfit === undefined) : undefined
+    const what = short?.lacking ?? []
     return {
       runsOn: unique([...models.map((m) => m.backend), ...withAddOns.map((b) => b.id)]),
       capabilities: unique(models.flatMap((m) => m.capabilities)),
       ...(models[0]?.unfit !== undefined && models.every((m) => m.unfit !== undefined) ? { unfit: models[0].unfit } : {}),
+      ...(what.length ? { lacking: { count: what.length, why: short?.note ?? `缺少 ${what.join('、')}` } } : {}),
     }
   }
   // Which family a text encoder or a VAE is for cannot be told from its tensors, so one of the kind counts unless it

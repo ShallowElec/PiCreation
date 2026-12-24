@@ -661,6 +661,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     naming,
     // A worker may run where sharp does not load, and its clients hand it pictures that are upright.
     options.worker ? undefined : upright,
+    shown,
   )
   const settings = (account: string): Settings => ({
     ...defaultSettings(runnableModels(backends.info(account))),

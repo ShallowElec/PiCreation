@@ -498,7 +498,8 @@ export const workerCalls = {
    * Whether backend `backend` would run `request`, as its `check` says; for a kernel client, not on a model people
    * brought that the admin has not approved.
    */
-  backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
+  /** `starting`: the backend may run it in a moment, as `reason` says. */
+  backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult & { starting?: true }>(),
   /**
    * Backend `backend`'s own form of `request`; null when it has none. A kernel client's on a model people brought that
    * the admin has not approved is refused, as it would show the graph of the file they brought.

@@ -23,7 +23,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
-import { STARTING, type BackendCalls, type Backends, type Call } from '../backend'
+import { Starting, STARTING, type BackendCalls, type Backends, type Call } from '../backend'
 import type { RemoteImporter } from '../imageFormats'
 import type { HeldModel } from '../modelLibrary'
 import { failureCode, RunFailure } from '../runs'
@@ -1846,7 +1846,8 @@ export class Machine {
   /** How the kernel reaches the worker's backends, each by its id here. */
   readonly calls: BackendCalls = {
     check: async (backend, request) => {
-      const checked = await this.#ask<CheckResult>('backendCheck', backend, request)
+      const { starting, ...checked } = await this.#ask<CheckResult & { starting?: true }>('backendCheck', backend, request)
+      if (starting) throw new Starting(checked.reason)
       const rate = this.#d.kernelClient ? this.#serverRate : null
       const known = this.#record.known?.find((b) => b.id === this.#remote(backend))
       if (!rate || known?.catalog.models.find((m) => m.id === request.model)?.processorOnly) return checked

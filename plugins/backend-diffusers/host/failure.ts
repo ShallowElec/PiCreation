@@ -92,6 +92,8 @@ function explain(code: string, said: string, data: Record<string, unknown>, para
   // The app's own first line says how it ended; its last lines below may be of an earlier run, so they say nothing certain.
   if (/^.*可能是内存不足/.test(said))
     return { code: 'exited', message: 'Diffusers 本地引擎意外退出，可能是内存不足，请关闭占用内存的程序后重试' }
+  if (/^.*被系统或其他程序结束/.test(said))
+    return { code: 'exited', message: 'Diffusers 本地引擎被系统或其他程序结束，内存不足时也会这样，请重试' }
   if (code === 'exited') return BY_CODE['exited']!
   if (SYSTEM_MEMORY.test(said)) return engine('系统内存不足，请关闭占用内存的程序后重试')
   if (code === 'out_of_memory' || /out of memory|OUT_OF_MEMORY|OutOfMemory/.test(said))

@@ -15,7 +15,7 @@ import { promisify } from 'node:util'
 import type { Choice, GenerateRequest, LibraryKind, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { requireScope } from './auth'
-import type { Backends } from './backend'
+import { Starting, type Backends } from './backend'
 import type { Components } from './components'
 import type { Contributions } from './contributions'
 import { belowFloor } from './diskFloor'
@@ -376,7 +376,12 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
       ...cut(b, 'problem', 'busy'),
       ...(b.key && 'reason' in b.key ? { key: cut(b.key, 'reason') } : {}),
       ...(b.library
-        ? { library: { ...cut(b.library, 'problem', 'unsupported'), items: b.library.items.map((i) => cut(i, 'problem', 'note', 'tip')) } }
+        ? {
+            library: {
+              ...cut(b.library, 'problem', 'unsupported'),
+              items: b.library.items.map((i) => cut(i, 'problem', 'detail', 'note', 'tip')),
+            },
+          }
         : {}),
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
     })),
@@ -734,8 +739,14 @@ export function workerRoutes({
     async backendCheck(backend, request, ctx) {
       const refused = unapproved(backend, request.model, ctx)
       if (refused !== undefined) return { ok: false, reason: refused }
-      const checked = await backends.checkOn(backend, asked(request))
-      return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
+      try {
+        const checked = await backends.checkOn(backend, asked(request))
+        return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
+      } catch (error) {
+        // Told apart from one that cannot run it, which over the wire is no more than unavailable too.
+        if (error instanceof Starting) return { ok: false, reason: told(worded(error).message), starting: true }
+        throw error
+      }
     },
     backendDescribe(backend, request, ctx) {
       const refused = unapproved(backend, request.model, ctx)

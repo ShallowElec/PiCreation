@@ -99,7 +99,7 @@ export interface Supervised {
   onLine(listener: (stream: 'stdout' | 'stderr', line: string) => void): () => void
   /**
    * Hears every end of it, whether it crashed, failed to start or was stopped, with why; returns how to stop. The first
-   * line of why is the app's, and says 可能是内存不足 where Linux killed it, as it does when the computer's memory runs
+   * line of why is the app's, and says 可能是内存不足 where Linux killed it because the computer's memory ran
    * out; the lines below it are the program's last ones.
    */
   onExit(listener: (error: Error) => void): () => void

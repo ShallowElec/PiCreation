@@ -11,6 +11,7 @@ interface Received {
   path: string
   headers: IncomingMessage['headers']
   json?: Record<string, unknown>
+  socket: IncomingMessage['socket']
 }
 type Handler = (received: Received) => unknown
 
@@ -88,7 +89,7 @@ async function webui(routes: Record<string, Handler>): Promise<{ url: string; re
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
       const body = Buffer.concat(chunks).toString('utf8')
-      const r: Received = { path: req.url ?? '/', headers: req.headers, ...(body ? { json: JSON.parse(body) } : {}) }
+      const r: Received = { path: req.url ?? '/', headers: req.headers, socket: req.socket, ...(body ? { json: JSON.parse(body) } : {}) }
       received.push(r)
       const route = routes[`${req.method} ${r.path.split('?')[0]}`]
       if (!route) return void res.writeHead(404).end('{"detail":"Not Found"}')
@@ -549,6 +550,100 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     await expect(backend.check(request, { url })).resolves.toEqual({ ok: true })
     await backend.generate(request, job({ url }).context)
     expect(received.find((r) => r.path === '/sdapi/v1/txt2img')?.json).not.toHaveProperty('scheduler')
+  })
+
+  it('waits for a picture longer than `fetch` waits for an answer to begin', async () => {
+    // Where Node keeps what `fetch` sends through; its limit is 5 minutes.
+    const limits = globalThis as unknown as Record<symbol, { constructor: new (options: { headersTimeout: number }) => never }>
+    const key = Symbol.for('undici.globalDispatcher.2')
+    const { url } = await webui({
+      ...generating('txt2img'),
+      'GET /never': () => new Promise(() => {}),
+      // Asked after the run, so the run's limit is over once this one's is.
+      'POST /sdapi/v1/txt2img': async () => {
+        await expect(fetch(`${url}/never`)).rejects.toMatchObject({ cause: { code: 'UND_ERR_HEADERS_TIMEOUT' } })
+        return { images: [Buffer.from(PICTURE).toString('base64')], info: '{}' }
+      },
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 5 })
+    await backend.refresh()
+    const usual = limits[key]!
+    limits[key] = new usual.constructor({ headersTimeout: 50 })
+    try {
+      const made = await backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)
+      expect(made.outputs).toHaveLength(1)
+    } finally {
+      limits[key] = usual
+    }
+  })
+
+  it('follows a proxy that sends the run on, and keeps the login from another host', async () => {
+    const { url, received } = await webui(generating('txt2img'))
+    const proxy = createServer((req, res) => void res.writeHead(307, { location: `${url}${req.url}` }).end()).listen(0, '127.0.0.1')
+    await new Promise((resolve) => proxy.once('listening', resolve))
+    try {
+      const at = { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, auth: 'me:secret' }
+      const backend = new WebUiBackend(credentials(at), { pollMs: 0 })
+      await backend.refresh()
+      const made = await backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job(at).context)
+      expect(made.outputs).toHaveLength(1)
+      expect(received.find((r) => r.path.endsWith('txt2img'))?.headers.authorization).toBeUndefined()
+    } finally {
+      proxy.closeAllConnections()
+      proxy.close()
+    }
+  })
+
+  it('tells an answer with a status there is none of as an error of the WebUI', async () => {
+    const { url } = await webui({ ...generating('txt2img'), 'POST /sdapi/v1/txt2img': () => new Failed(799, { detail: 'odd' }) })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)
+    await expect(run).rejects.toMatchObject({ code: 'engine_error', said: 'HTTP 799 odd' })
+  })
+
+  it.each([
+    ['before it answered', ''],
+    ['in the middle of its answer', 'HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n{"images":['],
+  ])('says the connection broke when the WebUI dies %s, with the system’s code', async (_, sent) => {
+    const { url } = await webui({
+      ...generating('txt2img'),
+      'POST /sdapi/v1/txt2img': ({ socket }) => {
+        socket.end(sent)
+        return new Promise(() => {})
+      },
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)
+    await expect(run).rejects.toMatchObject({
+      message: 'WebUI 在响应过程中断开了连接，请确认它仍在运行后重试',
+      said: expect.stringMatching(/^ECONNRESET: /),
+    })
+  })
+
+  it('ends a cancelled run although the WebUI is stuck and does not take the interrupt', async () => {
+    const cancel = new AbortController()
+    const never = () => new Promise(() => {})
+    const { url } = await webui({
+      ...LISTS,
+      'GET /sdapi/v1/progress': () => ({ progress: 0.1, eta_relative: 9, current_image: null }),
+      'POST /sdapi/v1/txt2img': () => {
+        cancel.abort(new Error('cancelled'))
+        return never()
+      },
+      'POST /sdapi/v1/interrupt': never,
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(50))
+    try {
+      const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }, cancel.signal).context)
+      await expect(run).rejects.toThrow('cancelled')
+    } finally {
+      limit.mockRestore()
+    }
   })
 
   it('interrupts the WebUI when the run is cancelled', async () => {

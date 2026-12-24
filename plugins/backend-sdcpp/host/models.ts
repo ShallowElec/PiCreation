@@ -421,6 +421,18 @@ const TENSORS: [string, string][] = [
   ['__index_timestep_zero__', 'qwen-image-edit'],
 ]
 
+/**
+ * The models a tensor of a GGUF file's gives away that this backend does not run alone. No language model has these. What
+ * follows Lumina 2's layout shares its refiners, so they do not tell which of them a file is.
+ */
+const NOT_RUN: [string, string][] = [
+  ['txt_norm.', 'Qwen-Image 和较早的 Qwen-Image-Edit'],
+  ['noise_refiner.', 'Z-Image、Lumina 2、OmniGen2 一类模型'],
+]
+
+/** What only a file that brings its text encoders has: sd-server loads such a one whole, whatever its family. */
+const ENCODERS = ['text_encoders.', 'cond_stage_model.']
+
 /** The families a GGUF file's name gives away, when its header names none. */
 const GGUF_NAMES: [RegExp, string][] = [
   [/flux/i, 'flux'],
@@ -479,7 +491,7 @@ export function wantsHeader(m: ModelEntry): m is ModelEntry & { format: 'gguf' |
   return (m.format === 'gguf' || m.format === 'safetensors') && READ.has(m.kind)
 }
 
-/** The family `m` runs as, with its id when it is one of the library's, when it is a model this backend runs. */
+/** The family `m` runs as, with its id when it is one of the library's, when it is a model this backend runs, or is known not to. */
 function familyOf(m: ModelEntry, header: ModelHeader | undefined): { id?: string; family: Family } | null {
   if (!wantsHeader(m) || m.kind === 'text-encoder' || m.kind === 'vae') return null
   if (m.format === 'safetensors') {
@@ -490,7 +502,11 @@ function familyOf(m: ModelEntry, header: ModelHeader | undefined): { id?: string
   // names it `flux`, or nothing, and Qwen-Image-Edit's as Qwen-Image, so its tensors are asked first.
   const told = TENSORS.find(([name]) => has(header?.tensors, name))?.[1]
   const id = told ?? m.architecture ?? architectureOf(header) ?? GGUF_NAMES.find(([pattern]) => named(m, pattern))?.[1]
-  if (id) return FAMILIES[id] ? { id, family: FAMILIES[id] } : null
+  if (id && FAMILIES[id]) return { id, family: FAMILIES[id] }
+  const whole = ENCODERS.some((name) => has(header?.tensors, name))
+  const other = whole ? undefined : NOT_RUN.find(([name]) => has(header?.tensors, name))?.[1]
+  if (other) return { family: { ...UNKNOWN_GGUF, variant: () => other } }
+  if (id) return null
   return m.kind === 'other' ? null : { family: UNKNOWN_GGUF }
 }
 

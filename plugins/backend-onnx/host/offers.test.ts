@@ -27,7 +27,8 @@ function library(entries: Partial<ModelEntry>[] = []) {
   const models = { dir: DIR, list: () => entries, onChange: () => () => {} }
   const offers = new Offers({ downloads, models, log: () => {} } as unknown as PluginContext)
   const item = () => offers.state().items.find((i) => i.id === sam!.id)
-  return { offers, item, asked, queue, cancel }
+  const refuse = (error: Error) => void (downloads.enqueue = () => Promise.reject(error))
+  return { offers, item, asked, queue, cancel, refuse }
 }
 
 it('offers a model with the size of all its files, its licence and what it can do', () => {
@@ -89,6 +90,15 @@ it('says why a download failed, and asks again for the same files, by which the 
   expect(item()).toMatchObject({ state: 'failed', ...why })
   offers.download(sam!.id)
   expect(asked.slice(4)).toEqual(asked.slice(0, 4))
+})
+
+it('says why the queue refused a download, with what the system said of it', async () => {
+  const { offers, item, refuse } = library()
+  refuse(Object.assign(new Error('磁盘空间不足'), { said: 'ENOSPC: no space left on device' }))
+  offers.download(sam!.id)
+  await vi.waitFor(() =>
+    expect(item()).toMatchObject({ state: 'failed', problem: '磁盘空间不足', detail: 'ENOSPC: no space left on device' }),
+  )
 })
 
 it('lists a model as installed once the model library knows its folder, wherever that is', () => {
