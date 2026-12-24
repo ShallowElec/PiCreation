@@ -15,6 +15,9 @@ RestartSec=5
 # Only the gateway hears SIGTERM: it stops its project kernels and its worker after their last saves, a minute each at most.
 KillMode=mixed
 TimeoutStopSec=150
+# Out of memory, Linux ends one process, such as an engine, and the rest can go on. By default systemd (243 and later)
+# would then stop the whole service, and every member's job with it.
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target

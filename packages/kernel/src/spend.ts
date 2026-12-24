@@ -318,6 +318,15 @@ export function beyond(agreed: Estimate, asked: Estimate): { past: Estimate; lef
   return { past: { cost: past, unpriced: unknown }, left: { cost: unpaid(room, cost), unpriced, hourly } }
 }
 
+/**
+ * What is still to come of a run's estimate once it was `charged` so much. What a generation was charged is taken off
+ * its pictures alone: one at a price nobody knew may cost any amount, and all of its edit steps come after them.
+ */
+export function toCome({ cost, generation }: Estimate, charged: Cost[]): Cost[] {
+  const steps = generation?.steps.cost ?? []
+  return [...unpaid(unpaid(cost, steps), charged), ...steps]
+}
+
 /** What an actor may still spend of its allowance; what it spent in other currencies cannot be weighed against it. */
 const left = ({ cap, used }: Allowance): Cost[] => [
   { ...cap, amount: cap.amount - used().reduce((sum, c) => sum + (c.currency === cap.currency ? c.amount : 0), 0) },
@@ -702,11 +711,8 @@ export class SpendGate {
         : []
     // What a run has made is in the ledger already, which `spent` reads. A generation's estimate still holds it, so only
     // the rest is to come; a run of steps is estimated at the steps not stored yet, which is the rest.
-    const toCome = (i: number): Cost[] => {
-      const cost = going[i]?.cost ?? []
-      return goingRuns[i]?.kind === 'steps' ? cost : unpaid(cost, charged[i] ?? [])
-    }
-    const under = [...goingNow.flatMap((_, i) => toCome(i)), ...held.flatMap((h) => h.cost)]
+    const rests = going.map((run, i) => (goingRuns[i]?.kind === 'steps' ? run.cost : toCome(run, charged[i] ?? [])))
+    const under = [...rests.flat(), ...held.flatMap((h) => h.cost)]
     const past = budget && pastBudget(budget, [...spent, ...under, ...unsettled], adds)
     // The person is asked about a price nobody knows, but not at every press once they chose that place for the task so:
     // that holds for one call at a time, while their budget is known not to be used up. Several, of one press or of one
@@ -718,7 +724,7 @@ export class SpendGate {
     // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
     // so far is in the ledger, which `used` reads, so only the rest of their estimates is added to it.
     const mine = [
-      ...goingNow.flatMap((_, i) => (ours[i] ? toCome(i) : [])),
+      ...rests.filter((_, i) => ours[i]).flat(),
       ...held.flatMap((h) => (h.actor === request.actor && (!whole || this.#spending.has(h)) ? h.cost : [])),
       ...open.flatMap((o) => (o.origin?.actor === request.actor ? (o.cost ?? []) : [])),
     ]

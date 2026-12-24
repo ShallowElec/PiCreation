@@ -327,7 +327,7 @@ export interface QueuedJob {
   kind: JobRequest['kind']
   model: string
   state: 'queued' | 'running'
-  /** While queued: its place in line as the queue would take the jobs now, 1 for the next to start. */
+  /** While queued: its place among the jobs that wait for the GPU, or for the processor, as they would start now, from 1. */
   position?: number
 }
 

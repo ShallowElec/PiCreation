@@ -1,9 +1,9 @@
 /**
- * A worker's jobs: the runs its clients submit for the accounts they act for, one at a time, each with a journal
- * `<jobs>/<job>.jsonl` of what happened to it. The journal outlives the client going away, the client restarting and
- * the worker restarting: a client replays a job from the first event it missed and fetches what the job made, which
- * the worker keeps in its store until the client acknowledges it, and a day longer. A client reaches only its own jobs;
- * the admin reaches every one.
+ * A worker's jobs: the runs its clients submit for the accounts they act for, one at a time on the GPU and one beside it
+ * on the processor alone, each with a journal `<jobs>/<job>.jsonl` of what happened to it. The journal outlives the
+ * client going away, the client restarting and the worker restarting: a client replays a job from the first event it
+ * missed and fetches what the job made, which the worker keeps in its store until the client acknowledges it, and a day
+ * longer. A client reaches only its own jobs; the admin reaches every one.
  *
  * The queue takes turns between accounts, as one person's many jobs would otherwise shut out another's one (see `next`).
  */
@@ -96,6 +96,8 @@ export interface JobsDeps {
   refused?(backend: string, model: string, account: Account): string | undefined
   /** The plugin of a backend, whose turns on the GPU a job on it holds. */
   pluginOf(backend: string): string | undefined
+  /** Whether `model` runs on the processor alone (`ModelChoice.processorOnly`), so its jobs wait for none on the GPU. */
+  processorOnly(backend: string, model: string): boolean
   /** The plugin whose turn on the GPU it is (`GpuArbiter`); `gpuChanged` says when that changes. */
   turn(): string | undefined
   now(): number
@@ -156,15 +158,23 @@ function filesOf(outputs: JobOutput[]): string[] {
   return files
 }
 
-/** The model of the job that ended last, and when. */
+/** The model of the job that ended last on the GPU, and when. */
 interface Ended {
   model: string
   at: number
 }
 
+/** Jobs that run one at a time. */
+interface Line {
+  running?: Running
+  /** When each account's last job started, by its id. */
+  started: Map<string, number>
+  ended?: Ended | undefined
+}
+
 /**
  * The job of `queued`, in the order they came, to start next: of the account whose last start (`started`) is longest
- * ago, its oldest. Just after a job of a model ended, the jobs of that model go first, chosen between the same way, so
+ * ago, its oldest. Just after a job of a model `ended`, the jobs of that model go first, chosen between the same way, so
  * the model need not be loaded again; unless any job has waited too long already.
  */
 function next(queued: Job[], started: ReadonlyMap<string, number>, ended: Ended | undefined, now: number): Job | undefined {
@@ -186,12 +196,12 @@ export class WorkerJobs {
   readonly #deps: JobsDeps
   readonly #jobs = new Map<string, Job>()
   #queue: Job[] = []
-  #running: Running | undefined
+  readonly #gpu: Line = { started: new Map() }
+  /** Of the models that run on the processor alone: an object is selected while a video holds the GPU. */
+  readonly #processor: Line = { started: new Map() }
+  readonly #lines = [this.#gpu, this.#processor]
   #n = 0
   #closed = false
-  /** When each account's last job started, by its id. */
-  readonly #started = new Map<string, number>()
-  #ended: Ended | undefined
   /** The admin paused the queue: no job starts. */
   #paused = false
   /** The machine shuts down soon (`closing`): the queue is paused and takes no job. */
@@ -412,32 +422,55 @@ export class WorkerJobs {
     return id
   }
 
+  /** What runs now, at most one of each line. */
+  #running(): Running[] {
+    return this.#lines.flatMap((line) => line.running ?? [])
+  }
+
+  /** The queued jobs of `line`. */
+  #waiting(line: Line): Job[] {
+    const beside = line === this.#processor
+    return this.#queue.filter(({ backend, request }) => this.#deps.processorOnly(backend, request.model) === beside)
+  }
+
   /** Whether a job runs, or waits its turn in a queue that is not closing. */
   busy(): boolean {
-    return this.#running !== undefined || (!this.#closing && this.#queue.length > 0)
+    return this.#running().length > 0 || (!this.#closing && this.#queue.length > 0)
   }
 
   #pump(): void {
-    if (this.#running || this.#closed || this.#paused) return
+    for (const line of this.#lines) this.#start(line)
+  }
+
+  #start(line: Line): void {
+    if (line.running || this.#closed || this.#paused) return
     const now = this.#deps.now()
-    const job = next(this.#queue, this.#started, this.#ended, now)
+    const job = next(this.#waiting(line), line.started, line.ended, now)
     if (!job) return
     this.#queue = this.#queue.filter((queued) => queued !== job)
-    this.#started.set(job.account.id, now)
-    void this.#run(job)
+    line.started.set(job.account.id, now)
+    void this.#run(job, line)
       .catch((error: unknown) => this.#deps.log(`job ${job.id} could not be recorded: ${String(error)}`))
       .finally(() => {
-        this.#running = undefined
-        this.#ended = { model: job.request.model, at: this.#deps.now() }
+        delete line.running
+        line.ended = this.#ended(line, job)
         this.#pump()
         this.#deps.activity?.()
       })
   }
 
-  async #run(job: Job): Promise<void> {
+  /**
+   * What the next job of `line` goes by as `job` ends (`next`). Nothing on the processor, whose models load quickly: a
+   * click would wait for every cut-out queued.
+   */
+  #ended(line: Line, { request }: Job): Ended | undefined {
+    return line === this.#gpu ? { model: request.model, at: this.#deps.now() } : undefined
+  }
+
+  async #run(job: Job, line: Line): Promise<void> {
     const running: Running = { job, stop: new AbortController(), gpuMs: 0 }
     // Before anything is waited for, so no other job starts while a refusal is recorded.
-    this.#running = running
+    line.running = running
     const refused = this.#deps.refused?.(job.backend, job.request.model, job.account)
     if (refused !== undefined) return this.#recordSurely(job, { type: 'failed', reason: refused, gpuSeconds: 0 })
     this.gpuChanged()
@@ -541,7 +574,7 @@ export class WorkerJobs {
    * looked up each time, as a job resumed at start may run before the plugins are found.
    */
   gpuChanged(): void {
-    const running = this.#running
+    const { running } = this.#gpu
     if (!running) return
     const plugin = this.#deps.pluginOf(running.job.backend)
     const held = plugin !== undefined && this.#deps.turn() === plugin
@@ -578,7 +611,7 @@ export class WorkerJobs {
 
   /** The newest preview of a running job; null when there is none. */
   preview(id: string, caller: Caller): Uint8Array | null {
-    return this.#running?.job.id === id && this.#owned(id, caller) ? (this.#running.preview ?? null) : null
+    return (this.#owned(id, caller) && this.#running().find((r) => r.job.id === id)?.preview) ?? null
   }
 
   /** The SHA-256 of file `index` of what job `id` made; null when it made no such file. */
@@ -589,7 +622,8 @@ export class WorkerJobs {
   /** Removes a queued job, journal and all; stops a running one, which then ends as cancelled. */
   async cancel(id: string, caller: Caller): Promise<void> {
     const job = this.#job(id, caller)
-    if (this.#running?.job === job) return this.#running.stop.abort(new Error('已取消'))
+    const running = this.#running().find((r) => r.job === job)
+    if (running) return running.stop.abort(new Error('已取消'))
     if (job.status !== 'queued') return
     this.#queue = this.#queue.filter((queued) => queued !== job)
     this.#jobs.delete(id)
@@ -605,8 +639,8 @@ export class WorkerJobs {
   /** Cancels every job of account `account` queued or running. */
   async cancelAccount(account: string): Promise<void> {
     const admin: Caller = { client: 'owner', admin: true }
-    const running = this.#running?.job
-    for (const job of [...(running ? [running] : []), ...this.#queue]) if (job.account.id === account) await this.cancel(job.id, admin)
+    for (const job of [...this.#running().map((r) => r.job), ...this.#queue])
+      if (job.account.id === account) await this.cancel(job.id, admin)
   }
 
   /** Starts no new job until `resume`. */
@@ -661,34 +695,32 @@ export class WorkerJobs {
       kind: job.request.kind,
       model: job.request.model,
     })
-    const running = this.#running?.job
     return {
       jobs,
       paused: this.#paused,
       queue: [
-        ...(running ? [{ ...shown(running), state: 'running' as const }] : []),
-        ...this.#order().map((job, i) => ({ ...shown(job), state: 'queued' as const, position: i + 1 })),
+        ...this.#running().map(({ job }) => ({ ...shown(job), state: 'running' as const })),
+        ...this.#lines.flatMap((line) => this.#order(line).map((job, i) => ({ ...shown(job), state: 'queued' as const, position: i + 1 }))),
       ],
     }
   }
 
   /**
-   * The queued jobs in the order `next` would start them if none came meanwhile, each as soon as the one before: an
-   * estimate, as how long each runs moves the window of its model.
+   * The queued jobs of `line` in the order `next` would start them if none came meanwhile, each as soon as the one
+   * before: an estimate, as how long each runs moves the window of its model.
    */
-  #order(): Job[] {
+  #order(line: Line): Job[] {
     const now = this.#deps.now()
-    const started = new Map(this.#started)
-    const running = this.#running?.job
-    let ended = running ? { model: running.request.model, at: now } : this.#ended
-    const left = [...this.#queue]
+    const started = new Map(line.started)
+    let ended = line.running ? this.#ended(line, line.running.job) : line.ended
+    const left = this.#waiting(line)
     const order: Job[] = []
     for (let job = next(left, started, ended, now); job; job = next(left, started, ended, now)) {
       order.push(job)
       left.splice(left.indexOf(job), 1)
       // Later than every real start, each of which was at `now` at the latest.
       started.set(job.account.id, now + order.length)
-      ended = { model: job.request.model, at: now }
+      ended = this.#ended(line, job)
     }
     return order
   }

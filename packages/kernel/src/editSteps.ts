@@ -97,8 +97,10 @@ export interface StepHooks {
   weighed?: Estimate
   /** What its checks said each step costs, by its id: an engine call past its step's plan leaves the later ones theirs. */
   planned?: Record<string, Estimate>
-  /** Hears what an engine call may cost past what the run was weighed at, as the gate lets it go: the run costs that too now. */
-  exceeds?(past: Estimate): void
+  /** Whether `step` is still to be made as its turn comes: the person may have switched it off or deleted it meanwhile. */
+  wanted?(step: ContributedStep): boolean
+  /** Hears what an engine call may cost as the gate lets it go, and what of that is `past` what the run was weighed at. */
+  lets?(call: Estimate, past: Estimate): void
   /** How the run asks the person, so that its question holds up no other run; left out where none waits behind it. */
   aside?: Aside
   /** What its checks named as it was started, which each step's engine calls go to (`TaskCall.named`), by the step's id. */
@@ -306,7 +308,7 @@ interface RunScope {
   room: Estimate
   /** What of it the steps after this one are planned to cost. */
   later: Estimate
-  exceeds: (past: Estimate) => void
+  lets: (call: Estimate, past: Estimate) => void
   /** The picture whose run it is, and each call at a price nobody knows that the run was let make so far, made or not. */
   node: string
   unpriced: Unpriced[]
@@ -392,7 +394,8 @@ export class EditSteps implements StepRuns {
 
   /**
    * Runs `job`'s steps that are on, in order, each reading what the one before it made; each step's outputs are stored
-   * before the next starts, so a step that fails leaves the ones before it done. Rejects with why a step cannot run.
+   * before the next starts, so a step that fails leaves the ones before it done. One no longer `wanted` is left out.
+   * Rejects with why a step cannot run.
    */
   async run(job: StepJob & { input: StepInput }, hooks: StepHooks): Promise<void> {
     const steps = job.steps.filter((s) => s.on)
@@ -400,6 +403,11 @@ export class EditSteps implements StepRuns {
     const room: Estimate = { ...(hooks.weighed ?? NOTHING) }
     const unpriced = [...room.unpriced]
     for (const [i, step] of steps.entries()) {
+      if (hooks.wanted?.(step) === false) {
+        // Others may have been let go on what it was to cost, so the steps after it do not have that to spend.
+        Object.assign(room, beyond(room, hooks.planned?.[step.id] ?? NOTHING).left)
+        continue
+      }
       const path = await this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
       const media = { ...this.#media(input), path }
@@ -431,7 +439,7 @@ export class EditSteps implements StepRuns {
         name: prepared.contribution.name,
         room,
         later: together(steps.slice(i + 1).map((s) => hooks.planned?.[s.id] ?? NOTHING)),
-        exceeds: (past) => hooks.exceeds?.(past),
+        lets: (call, past) => hooks.lets?.(call, past),
         node: job.node,
         unpriced,
         named: hooks.named[step.id] ?? {},
@@ -657,6 +665,7 @@ export class EditSteps implements StepRuns {
     const asked = REDRAWS.has(call.task)
       ? { recipe: call.model ? { ...recipe, model: call.model } : recipe, ...by }
       : taskOf(call, recipe, input.kind, origin.account, named)
+    let agreed = NOTHING
     let stood: boolean
     do {
       stood = false
@@ -686,8 +695,11 @@ export class EditSteps implements StepRuns {
         },
         unpriced: () => past.unpriced,
         spend: async () => {
-          scope.exceeds(past)
-          if (stood) Object.assign(scope.room, together([scope.room, costs]))
+          scope.lets(beyond(agreed, costs).past, past)
+          if (stood) {
+            Object.assign(scope.room, together([scope.room, costs]))
+            agreed = costs
+          }
           return []
         },
       })
