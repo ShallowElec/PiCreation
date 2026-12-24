@@ -109,6 +109,8 @@ interface Doubt {
   lit: boolean
   /** What was solid and came back as the ground, at the size the pictures are compared at. */
   gone: Mask
+  /** Where it is on clear ground. */
+  places: Mask
 }
 
 /** A part of this share of the hole that may be a thing taken for the ground is worth another drawing, or is kept `whole`. */
@@ -122,6 +124,8 @@ export interface Sure {
   lit?: boolean
   /** That what is `DOUBTFUL` stays solid and as it was drawn: its tint may be a little wrong, but it is no hole. */
   whole?: boolean
+  /** What is in doubt on the other ground too (`Doubt.places`): no thing is of either's colour, so that is a shadow, smoke or glass. */
+  shades?: Mask
 }
 
 /** What came of putting a picture back, and for a cut-out whose ground was told, the `doubt` about that. */
@@ -971,7 +975,11 @@ async function standing(c: Compared, hole: Mask, on: Colour, sure: Sure): Promis
   const now = reached(open, fades, c, 4)
   for (let i = 0; i < show.length; i++) if (open[i] && before[i] && !now[i]) show[i] = 255
   rebased()
-  return { show, differs: show, doubt: { share: 0, colour: WHITE, lit: false, gone: new Uint8Array(show.length) } }
+  return {
+    show,
+    differs: show,
+    doubt: { share: 0, colour: WHITE, lit: false, gone: new Uint8Array(show.length), places: new Uint8Array(show.length) },
+  }
 }
 
 /**
@@ -1091,16 +1099,12 @@ async function keyed(c: Compared, hole: Mask, off: Plane[], ground: number[], ke
     if (!deep[i]) its[i] = carried[i]!
     if (sure.lit && alpha[i]! < 240) its[i] = 0
   }
-  // What has much of the hue on clear ground, and is no shadow, which fades into it and is of its colour, may be a thing let through.
+  // What has much of the hue on clear ground may be a thing let through, a shadow of its colour too: only another ground tells.
   const clear = where(alpha.length, (i) => alpha[i]! < 16)
-  const fades = await fadingFrom(plain, clear, off, c)
   const flat = (i: number) => made.every((plane, n) => Math.abs(plane[i]! - local[n]![i]!) <= least)
   // Not on its edge, which has some of the hue round every thing.
-  const maybe = where(
-    alpha.length,
-    (i) => !!clear[i] && !!hole[i] && !!deep[i] && (!fades[i] || stands[i]! >= 0.5) && !flat(i) && through[i]! > KEYED.glow,
-  )
-  const dark = where(alpha.length, (i) => !!clear[i] && !!hole[i] && !fades[i] && !flat(i) && stands[i]! < 0.5)
+  const maybe = where(alpha.length, (i) => !!clear[i] && !!hole[i] && !!deep[i] && !flat(i) && through[i]! > KEYED.glow)
+  const dark = where(alpha.length, (i) => !!clear[i] && !!hole[i] && !flat(i) && stands[i]! < 0.5)
   const came = (i: number) =>
     !!hole[i] && !gone[i] && (alpha[i]! < 240 ? alpha[i]! < 16 && stands[i]! >= 0.5 : off.some((plane) => Math.abs(plane[i]!) > most))
   const part = [where(gone.length, (i) => !!gone[i] && !goes[i]), largest(maybe, c, Infinity), largest(dark, c, Infinity)].reduce((a, b) =>
@@ -1110,21 +1114,29 @@ async function keyed(c: Compared, hole: Mask, off: Plane[], ground: number[], ke
   const colour = sizeOf(part) ? made.map((plane) => plane.reduce((sum, v, i) => (part[i] ? sum + v : sum), 0) / sizeOf(part)) : ground
   // Where nothing came but what is like the ground, that may be a thing of its very colour.
   const none = sizeOf(where(alpha.length, (i) => came(i))) < LEAST * sizeOf(hole)
+  const enough = DOUBTFUL * sizeOf(hole)
+  const places = largest(
+    where(alpha.length, (i) => !!maybe[i] || !!dark[i]),
+    c,
+    enough,
+  )
   const doubt = {
     share: none ? 1 : sizeOf(part) / sizeOf(hole),
     colour: [colour[0]!, colour[1]!, colour[2]!] as const,
     lit: isPale(colour),
     gone,
+    places,
   }
-  const enough = DOUBTFUL * sizeOf(hole)
-  const doubtful = largest(
-    where(alpha.length, (i) => !!maybe[i] || !!dark[i]),
-    c,
-    enough,
-  )
-  if (sure.whole && sizeOf(doubtful) >= enough) {
-    const off = await distance(doubtful, c, KEYED.edge * c.unit)
-    for (let i = 0; i < off.length; i++) {
+  if (sure.whole) {
+    const shade = sure.shades && (await distance(sure.shades, c, KEYED.aside * c.unit))
+    const things = largest(
+      where(alpha.length, (i) => !!places[i] && !(shade && shade[i]! <= KEYED.aside * c.unit)),
+      c,
+      enough,
+    )
+    const off = await distance(things, c, KEYED.edge * c.unit)
+    const held = sizeOf(things) >= enough
+    for (let i = 0; held && i < off.length; i++) {
       if (off[i]! > KEYED.edge * c.unit || alpha[i]! >= 240 || !hole[i] || plain[i]) continue
       show[i] = 255
       its[i] = Math.max(0, hue(i, made))

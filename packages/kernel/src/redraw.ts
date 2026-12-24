@@ -756,7 +756,6 @@ export async function instruct(
     } else {
       let [came, on, sure]: [PutBack, Colour | null, Sure] = [await put(best, ground), ground, {}]
       const { doubt } = came
-      let told = false
       if (ground && again && doubt && doubt.share > DOUBTFUL) {
         // On another ground a thing of this one's hue is told for what it is. When that fails, the first is there all the same.
         const other = await sent(farthestFrom(doubt.colour, ground))
@@ -771,14 +770,16 @@ export async function instruct(
             ;[sure, and] = [agreed, { ...agreed, gone: doubt.gone }]
             ;[came, then] = [await put(best, ground, sure), await put(next, other.on, and)]
           }
-          // As much in doubt on either is no thing of one ground's colour but a shadow, smoke or glass.
-          const [one, two] = [came.doubt!.share, then.doubt!.share]
-          told = two > one / 2 && two < 2 * one
+          const [one, two] = [came.doubt!, then.doubt!]
+          ;[sure, and] = [
+            { ...sure, shades: two.places },
+            { ...and, shades: one.places },
+          ]
           const spoilt = next.left > Math.max(best.left, LEFT.share)
-          if (!spoilt && two < one) [best, came, on, sure] = [next, then, other.on, and]
+          if (!spoilt && two.share < one.share) [best, came, on, sure] = [next, then, other.on, and]
         }
       }
-      if (!told && (came.doubt?.share ?? 0) > DOUBTFUL) came = await put(best, on, { ...sure, whole: true })
+      if ((came.doubt?.share ?? 0) > DOUBTFUL) came = await put(best, on, { ...sure, whole: true })
       bitmap = came.bitmap
     }
     const { drawn, seed, left } = best

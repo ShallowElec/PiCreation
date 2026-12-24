@@ -571,9 +571,21 @@ describe('a selection shown to a model that takes no mask', () => {
       expect(Math.abs(seen[1]! - 150)).toBeLessThanOrEqual(8)
     })
 
+    const next = (x: number, y: number) => x > 110 && x < 180 && y > 300 && y < 420
+    const shirt = (x: number, y: number) => x > 200 && x < 310 && y > 240 && y < 400
+    const bag = (x: number, y: number) => x > 110 && x < 195 && y > 240 && y < 420
+    it.each<[string, Colour, Colour, typeof next]>([
+      ['an emerald hat and a red shirt', [15, 130, 80], [200, 40, 30], shirt],
+      ['a frog green hat and an indigo bag', [70, 150, 50], [83, 69, 156], bag],
+    ])('keeps a thing of the first ground’s hue whole beside another: %s', async (_, colour, other, where) => {
+      const { grounds, hat: seen } = await drawn((x, y) => (where(x, y) ? other : inHat(colour)(x, y)))
+      expect([grounds, seen[3]]).toEqual([[GREEN, BLUE], 255])
+      expect(Math.max(...colour.map((v, n) => Math.abs(v - seen[n]!)))).toBeLessThanOrEqual(8)
+    })
+
     it('leaves out the shadow of a thing that is drawn on either ground', async () => {
       const { grounds, beside } = await drawn((x, y, second) =>
-        x > 110 && x < 180 && y > 300 && y < 420 ? (second ? [25, 40, 72] : [15, 55, 29]) : inHat([200, 40, 40])(x, y),
+        next(x, y) ? (second ? [25, 40, 72] : [15, 55, 29]) : inHat([200, 40, 40])(x, y),
       )
       expect([grounds.length, beside]).toEqual([2, 0])
     })
