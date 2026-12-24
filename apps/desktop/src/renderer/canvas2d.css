@@ -2393,15 +2393,6 @@ body,
   opacity: 1;
 }
 
-.card2d.by-agent .card2d-box::before {
-  content: '';
-  position: absolute;
-  inset: -6px;
-  border-radius: 19px;
-  pointer-events: none;
-  box-shadow: 0 0 0 1.5px oklch(0.8 0.045 240 / 0.55);
-}
-
 /* Far away (`block`, `dot`), sized by the card's width so they read at the zoom they are drawn at. */
 .card2d[data-tier='block'] .card2d-media {
   height: 100%;

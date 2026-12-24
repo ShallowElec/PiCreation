@@ -1,0 +1,146 @@
+/**
+ * Where on the pages an agent is at work: each at one place at a time, which wears its colour and name (AgentMark.tsx).
+ * It is kept beside the store, with listeners by place, so an agent that moves ten times a second has the two marks
+ * drawn that changed and never a card, a page or the canvas.
+ */
+import { filmPlace } from '@picreation/kernel/shared/film'
+import type { AgentAtWork } from '@picreation/kernel/shared/live'
+import type { Store } from '../store'
+
+/** How long a place stays marked after the call there is over, so a quick one is seen, and how long it then fades. */
+export const LINGER_MS = 1500
+export const FADE_MS = 300
+
+interface Mark {
+  agent: string
+  name: string
+  hue: number
+  /** What it does there. */
+  word: string
+  more?: number | undefined
+  fading?: true
+}
+
+/** Off the hues of the lines' roles and of the states, so an agent's colour is taken for neither. */
+const HUES = [190, 300, 235]
+/** An agent's own colour, the same on every page and after every restart. */
+export const agentHue = (actor: string): number => HUES[[...actor].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % HUES.length]!
+
+/** What the person at the page calls it; on a server, another's by whose it is. */
+export const agentName = ({ name = 'Agent', person }: Pick<AgentAtWork, 'name' | 'person'>): string =>
+  person === undefined ? name : `${person}的 ${name}`
+
+/** What a shot, clip or sound of a film is marked by: its own id, as the pages that show it know no more of its record. */
+export const filmPiece = (id: string): string => `film:${id}`
+const placeOf = (id: string): string => (filmPlace(id) ? filmPiece(id.slice(id.lastIndexOf('/') + 1)) : id)
+
+const same = (a: Mark | undefined, b: Mark | undefined) =>
+  a === b || (!!a && !!b && (Object.keys({ ...a, ...b }) as (keyof Mark)[]).every((k) => a[k] === b[k]))
+
+class Marks {
+  /** Each agent's one mark, and where; the newest last. */
+  readonly #at = new Map<string, { place: string; mark: Mark }>()
+  readonly #shown = new Map<string, Mark>()
+  readonly #listeners = new Map<string, Set<() => void>>()
+  /** The step of each agent that is over and was seen, which a later list only repeats. */
+  readonly #over = new Map<string, string>()
+  readonly #timers = new Map<string, ReturnType<typeof setTimeout>>()
+  #agents: readonly AgentAtWork[] | undefined
+
+  take(agents: readonly AgentAtWork[]): void {
+    if (agents === this.#agents) return
+    // What was over before the page looked is no news.
+    const first = this.#agents === undefined
+    this.#agents = agents
+    for (const id of [...this.#at.keys(), ...this.#over.keys()]) if (!agents.some((a) => a.id === id)) this.#drop(id)
+    for (const agent of agents) {
+      const { id, step, stopped } = agent
+      if (!step?.target || stopped) {
+        this.#clear(id)
+        continue
+      }
+      if (step.over && (first || this.#over.get(id) === step.id)) {
+        this.#over.set(id, step.id)
+        continue
+      }
+      clearTimeout(this.#timers.get(id))
+      this.#timers.delete(id)
+      this.#put(id, placeOf(step.target.id), {
+        agent: id,
+        name: agentName(agent),
+        hue: agentHue(agent.actor),
+        word: agent.waiting ? '等你回答' : step.id.startsWith('run:') ? '正在生成' : step.title,
+        more: step.more,
+      })
+      if (!step.over) continue
+      this.#over.set(id, step.id)
+      this.#later(id, LINGER_MS, () => {
+        const now = this.#at.get(id)
+        if (!now) return
+        this.#put(id, now.place, { ...now.mark, fading: true })
+        this.#later(id, FADE_MS, () => this.#clear(id))
+      })
+    }
+  }
+
+  of(place: string): Mark | undefined {
+    return this.#shown.get(place)
+  }
+
+  listen(place: string, listener: () => void): () => void {
+    const listeners = this.#listeners.get(place) ?? new Set()
+    this.#listeners.set(place, listeners.add(listener))
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size && this.#listeners.get(place) === listeners) this.#listeners.delete(place)
+    }
+  }
+
+  #later(id: string, ms: number, then: () => void): void {
+    this.#timers.set(id, setTimeout(then, ms))
+  }
+
+  #drop(id: string): void {
+    this.#over.delete(id)
+    this.#clear(id)
+  }
+
+  #clear(id: string): void {
+    clearTimeout(this.#timers.get(id))
+    this.#timers.delete(id)
+    const was = this.#at.get(id)
+    this.#at.delete(id)
+    if (was) this.#show(was.place)
+  }
+
+  #put(id: string, place: string, mark: Mark): void {
+    const was = this.#at.get(id)
+    this.#at.delete(id)
+    this.#at.set(id, { place, mark })
+    if (was && was.place !== place) this.#show(was.place)
+    this.#show(place)
+  }
+
+  /** Of several agents at one place, the one that came last is shown. */
+  #show(place: string): void {
+    const mark = [...this.#at.values()].findLast((at) => at.place === place)?.mark
+    if (same(mark, this.#shown.get(place))) return
+    if (mark) this.#shown.set(place, mark)
+    else this.#shown.delete(place)
+    for (const listener of this.#listeners.get(place) ?? []) listener()
+  }
+}
+
+const kept = new WeakMap<Store, Marks>()
+
+/** The marks of `store`'s pages, which follow its agents from the first time they are asked for. */
+export function marksOf(store: Store): Marks {
+  const had = kept.get(store)
+  if (had) return had
+  const marks = new Marks()
+  kept.set(store, marks)
+  const take = () => marks.take(store.state.agents)
+  take()
+  store.subscribe(take)
+  return marks
+}

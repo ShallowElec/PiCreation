@@ -10,6 +10,8 @@ import { canMergeShots } from '@picreation/kernel/shared/joinShots'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
 import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useEffect, useId, useRef, useState, type DragEvent } from 'react'
+import { AgentMark } from '../agent/AgentMark'
+import { filmPiece } from '../agent/marks'
 import { Flyout } from '../chrome/Flyout'
 import { PanelButton } from '../chrome/PanelButton'
 import { SidePart } from '../chrome/Part'
@@ -474,6 +476,7 @@ export function BoardWorkspace({
         className={`story-shot board-row${hideStills ? ' no-still' : ''}${selected ? ' selected' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
         {...shotProps(shot, index)}
       >
+        <AgentMark store={store} place={filmPiece(shot.id)} />
         <div className="board-row-main">
           <div className="board-num-col">
             <span className="board-num mono">{num}</span>
@@ -542,6 +545,7 @@ export function BoardWorkspace({
         className={`story-shot board-grid-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
         {...shotProps(shot, index)}
       >
+        <AgentMark store={store} place={filmPiece(shot.id)} />
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
@@ -584,6 +588,7 @@ export function BoardWorkspace({
         className={`story-shot board-strip-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
         {...shotProps(shot, index)}
       >
+        <AgentMark store={store} place={filmPiece(shot.id)} />
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">

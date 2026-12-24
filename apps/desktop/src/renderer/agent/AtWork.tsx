@@ -1,0 +1,209 @@
+/**
+ * The agents at work, at the right end of the bar: one says its name, what it does, what it spent and 停止; of several,
+ * the first of the list, one that waits for an answer before all. It opens on a list of them all. Nothing shows while
+ * none is at work.
+ */
+import type { Place } from '@picreation/core'
+import type { AgentAtWork, AgentStopped } from '@picreation/kernel/shared/live'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import * as act from '../actions'
+import { api } from '../bridge'
+import { MenuButton } from '../home/MenuButton'
+import * as icon from '../icons'
+import { goTo } from '../pages'
+import { CANVAS, jump, placeAt, PLACE_NAMES, type Away, type Where } from '../places/places'
+import { holds, useStore, type Store } from '../store'
+import { Chip, CountBadge, Stat } from '../ui/labels'
+import { agentHue, agentName } from './marks'
+import { costsText } from './receiptText'
+import './atWork.css'
+
+/** What came of a stop, 「已停止：取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张」. */
+export function stoppedText({ cancelled, submitted, unsure, kept }: AgentStopped): string {
+  const parts = [
+    cancelled && `取消 ${cancelled} 个`,
+    submitted && `${submitted} 个已提交给平台、可能仍会计费`,
+    unsure && `${unsure} 个待确认`,
+    kept && `保留 ${kept} 张`,
+  ].filter(Boolean)
+  return parts.length ? `已停止：${parts.join('，')}` : '已停止'
+}
+
+/** What it does now, in a line: 「移动「灯塔」」. */
+export function doingText({ step, stopped, silent, runs }: AgentAtWork): string {
+  if (stopped) return stoppedText(stopped)
+  if (silent) return '2 分钟没有动静'
+  if (!step) return '正在思考'
+  const name = step.target?.name
+  const what = step.id.startsWith('run:') ? '正在生成' : step.title
+  const count = step.id.startsWith('run:') ? runs : (step.more ?? 0) + 1
+  return `${what}${name ? (name.includes('「') ? name : `「${name}」`) : ''}${count > 1 ? ` 等 ${count} 项` : ''}`
+}
+
+/** The page that shows where an agent works when it is not the canvas or the film's pages. */
+const AWAY: Partial<Record<Place, Where>> = {
+  models: { place: 'models' },
+  engines: { place: 'engines' },
+  plugins: { place: 'plugins' },
+  settings: { place: 'settings' },
+  members: { place: 'members' },
+  servers: { place: 'servers' },
+  activity: { place: 'activity' },
+}
+
+export function AtWork({ store }: { store: Store }) {
+  const agents = useStore(store, (s) => s.agents)
+  const [first] = agents
+  return (
+    <>
+      <Told agents={agents} />
+      {first && (
+        <span className="at-work">
+          <MenuButton
+            look="home-nav-btn at-work-button"
+            label={`Agent：${agentName(first)}`}
+            tip={false}
+            description={doingText(first)}
+            menuClass="flyout at-work-list"
+            menu={(close) => <AgentList store={store} agents={agents} close={close} />}
+          >
+            <Who agent={first} />
+            {first.waiting ? <Chip tone="warn">等你回答</Chip> : <span className="at-work-doing wide-word">{doingText(first)}</span>}
+            {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
+            {agents.length > 1 && <CountBadge count={agents.length} />}
+            <icon.ChevronDown />
+          </MenuButton>
+          {agents.length === 1 && <Stop store={store} agent={first} />}
+        </span>
+      )}
+    </>
+  )
+}
+
+const Who = ({ agent }: { agent: AgentAtWork }) => (
+  <span className="agent-who" style={{ '--agent': agentHue(agent.actor) } as CSSProperties}>
+    <i />
+    {agentName(agent)}
+  </span>
+)
+
+/** 停止, or 继续 for one that was stopped and may go on; nothing for whoever may not. */
+function Stop({ store, agent: { id, stopped, locked, actor } }: { store: Store; agent: AgentAtWork }) {
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  if (!mayEdit || locked) return null
+  if (!stopped)
+    return (
+      <button type="button" className="btn small" onClick={() => void api.stopAgent(id).catch(act.failed)}>
+        停止
+      </button>
+    )
+  // A turn of the built-in agent is over once stopped: it goes on with the next thing it is asked.
+  if (actor.startsWith('agent:')) return null
+  return (
+    <button type="button" className="btn small" onClick={() => void api.resumeAgent(id).catch(act.failed)}>
+      继续
+    </button>
+  )
+}
+
+function AgentList({ store, agents, close }: { store: Store; agents: readonly AgentAtWork[]; close(): void }) {
+  const following = useStore(store, (s) => s.following)
+  const manages = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
+  const go = (to: Where) => {
+    close()
+    jump(store, to)
+  }
+  return (
+    <>
+      <ul>
+        {agents.map((agent) => {
+          const { at, target } = agent.step ?? {}
+          const away = at && AWAY[at]
+          const card = at === 'canvas' ? target : undefined
+          return (
+            <li key={agent.id} className={agent.waiting ? 'waiting' : undefined}>
+              <header>
+                <Who agent={agent} />
+                {agent.waiting && <Chip tone="warn">等你回答</Chip>}
+                {!agent.stopped && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    aria-pressed={following === agent.id}
+                    onClick={() => {
+                      // Closed first: the press that closes it later would let go again.
+                      close()
+                      goTo(store, {})
+                      store.set({ following: following === agent.id ? null : agent.id, place: CANVAS })
+                    }}
+                  >
+                    <icon.Eye />
+                    跟随
+                  </button>
+                )}
+                <Stop store={store} agent={agent} />
+              </header>
+              {agent.task && <p className="at-work-task">{agent.task}</p>}
+              {card && !agent.stopped ? (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => {
+                    close()
+                    goTo(store, { card: card.id })
+                  }}
+                >
+                  {doingText(agent)}
+                </button>
+              ) : (
+                <p>{doingText(agent)}</p>
+              )}
+              {away && !agent.stopped && (
+                <button type="button" className="link" onClick={() => go(away)}>
+                  在{PLACE_NAMES[away.place as Away]}
+                </button>
+              )}
+              {agent.spent && (
+                <Stat label="已花" mono>
+                  {costsText(agent.spent, false) || '0'}
+                </Stat>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      <footer>
+        <button type="button" className="btn small" onClick={() => go({ place: 'activity' })}>
+          <icon.Clock />
+          全部活动
+        </button>
+        {manages && (
+          <button type="button" className="btn small" onClick={() => go(placeAt('external-agents'))}>
+            接入与管理
+          </button>
+        )}
+      </footer>
+    </>
+  )
+}
+
+/** Says to a screen reader that an agent began, was stopped or needs an answer, and none of its steps. */
+function Told({ agents }: { agents: readonly AgentAtWork[] }) {
+  const [said, setSaid] = useState('')
+  const before = useRef<ReadonlyMap<string, string> | null>(null)
+  useEffect(() => {
+    const now = new Map(
+      agents.map((a) => [a.id, `${agentName(a)} ${a.stopped ? '已停止' : a.waiting ? '需要你决定' : '开始工作'}`] as const),
+    )
+    const was = before.current
+    before.current = now
+    // Those already at work as the page opened are shown, not told; nor is one going on after an answer.
+    const news = was && [...now].filter(([id, word]) => was.get(id) !== word && (!was.has(id) || !word.endsWith('开始工作')))
+    if (news?.length) setSaid(news.map(([, word]) => word).join('，'))
+  }, [agents])
+  return (
+    <span className="sr-only" role="status">
+      {said}
+    </span>
+  )
+}

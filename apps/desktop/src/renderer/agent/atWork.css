@@ -1,0 +1,114 @@
+/* The agents at work, in the bar and in the list it opens (AtWork.tsx). */
+.at-work {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.at-work-doing {
+  overflow: hidden;
+  max-width: 260px;
+  color: var(--sr-t3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-work-spent {
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+
+.agent-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.agent-who i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: oklch(0.78 0.11 var(--agent));
+}
+
+.at-work-list {
+  box-sizing: border-box;
+  width: min(392px, calc(100vw - 16px));
+  padding: 8px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+.at-work-list ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.at-work-list li {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+}
+
+.at-work-list li.waiting {
+  background: var(--sr-warn-soft);
+}
+
+.at-work-list header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.at-work-list header > .agent-who {
+  overflow: hidden;
+  margin-right: auto;
+}
+
+.at-work-list p {
+  margin: 0;
+  color: var(--sr-t2);
+  overflow-wrap: anywhere;
+}
+
+.at-work-list .at-work-task {
+  color: var(--sr-t1);
+}
+
+.at-work-list [aria-pressed='true'] {
+  background: var(--sr-s5);
+  color: var(--sr-t1);
+}
+
+.at-work-list footer {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.at-work-list .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sr-t2);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.at-work-list .link:hover {
+  color: var(--sr-t1);
+  text-decoration: underline;
+}

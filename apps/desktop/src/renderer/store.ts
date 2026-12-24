@@ -26,7 +26,7 @@ import type {
   Settings,
   Update,
 } from '@picreation/kernel/shared/api'
-import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
+import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { actorOf, type Presence, type PrincipalInfo, type Scope } from '@picreation/kernel/shared/auth'
@@ -35,6 +35,7 @@ import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/s
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
+import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { pathsOf, renamedRecipe, type DownloadsState, type ModelsState } from '@picreation/kernel/shared/models'
 import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import { readWords } from '@picreation/kernel/shared/text'
@@ -235,8 +236,10 @@ export interface State {
   selected: ReadonlySet<string>
   /** The built-in agent's providers, turns and receipts; null until the kernel has told, and for a token that may not edit. */
   agent: AgentState | null
-  /** The pictures the agent has written to while a turn of it runs, which wear its contour; empty once none runs. */
-  agentTouched: ReadonlySet<string>
+  /** The agents at work in the project, those that wait for an answer first. */
+  agents: AgentAtWork[]
+  /** The agent at work the camera goes along with (`useFollow`), by its id. */
+  following: string | null
   /** What this page asked the agent, newest first, with the turn each went to; ↑ and ↓ walk it in the prompt line. */
   agentPrompts: readonly SentPrompt[]
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
@@ -450,6 +453,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   asks: (asks) => ({ asks }),
   log: ({ unseen }) => ({ unseenLogs: unseen }),
   agent: (agent) => ({ agent }),
+  agents: (agents) => ({ agents }),
   clients: (clients) => ({ clients }),
   closed: (closed) => ({ closed }),
   save: (saved) => ({ saved }),
@@ -463,12 +467,6 @@ function keepSlices(apply: (patch: Partial<State>) => void): void {
     if (slice) api.on(channel, (payload) => apply(slice(payload)))
   }
   for (const channel of Object.keys(SLICES) as Channel[]) keep(channel)
-}
-
-/** `before` with the pictures `broadcast` changed. */
-function touched(before: ReadonlySet<string>, broadcast: Broadcast): ReadonlySet<string> {
-  const ids = broadcast.changes.flatMap((c) => (c.table === 'nodes' ? [c.id] : []))
-  return ids.every((id) => before.has(id)) ? before : new Set([...before, ...ids])
 }
 
 /** The document after one broadcast: each changed record takes its new value or goes. */
@@ -486,6 +484,7 @@ const fromSession = (session: Session) => ({
   doc: session.document,
   runs: runMap(session.runs),
   openRequests: session.openRequests ?? [],
+  agents: session.agents ?? [],
   told: { settings: session.settings, preferences: session.preferences },
 })
 
@@ -558,7 +557,7 @@ export class Store {
       focus: NO_FOCUS,
       selected: NONE,
       agent: null,
-      agentTouched: NONE,
+      following: null,
       agentPrompts: [],
       openAgent: false,
       agentLine: false,
@@ -616,8 +615,6 @@ export class Store {
   set(patch: Partial<State>): void {
     if (this.#state.online && patch.online === false) this.cuts += 1
     this.#state = { ...this.#state, ...patch }
-    // A turn's contour lasts as long as some turn runs: the broadcasts do not say which turn wrote.
-    if (patch.agent && patch.agent.running.length === 0) this.#state.agentTouched = NONE
     if (patch.place?.place === 'canvas') this.#state.settingsQuery = ''
     for (const listener of this.#listeners) listener()
   }
@@ -638,9 +635,6 @@ export class Store {
       doc,
       rev: broadcast.rev,
       history,
-      ...(this.#state.agent?.running.length && broadcast.actor === builtinAgent(this.#state.principal.account)
-        ? { agentTouched: touched(this.#state.agentTouched, broadcast) }
-        : {}),
     })
   }
 

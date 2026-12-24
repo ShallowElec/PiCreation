@@ -1,0 +1,108 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import type { AgentAtWork } from '@picreation/kernel/shared/live'
+import { act, type ReactNode } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { AtWork, doingText, stoppedText } from './AtWork'
+
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('HTMLElement', class {})
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+// The fake DOM has no layout to open a menu by.
+vi.mock('../popover', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}))
+afterEach(() => vi.restoreAllMocks())
+
+const agent = (name: string, more: object = {}) =>
+  ({ id: `external:${name}`, actor: `external:${name}`, name, runs: 0, spent: [], ...more }) as AgentAtWork
+const moving = { step: { id: '1', title: '移动', at: 'canvas', target: { id: 'a', name: '灯塔' } } }
+
+function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'admin']) {
+  const session = {
+    project: { name: 'Sea', dir: '/sea' },
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    contributions: { entries: [] },
+    preferences: { keys: {} },
+    principal: { scopes },
+    agents,
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  return { store, ...mount(<AtWork store={store} />), say: (...list: AgentAtWork[]) => act(() => store.set({ agents: list })) }
+}
+
+it('takes no room while no agent is at work', () => {
+  expect(page([]).said()).toEqual([])
+})
+
+it('says who is at work, what it does and what it has spent, and stops it at one press', async () => {
+  const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
+  const { text, click } = page([agent('Codex', { ...moving, spent: [{ amount: 1.2, currency: 'CNY' }] })])
+  expect(text()).toMatch(/Codex移动「灯塔」.*1\.2/)
+  await click('停止')
+  expect(stop).toHaveBeenCalledWith('external:Codex')
+})
+
+it('lets an external agent that was stopped go on, and says what came of the stop', async () => {
+  const resume = vi.spyOn(api, 'resumeAgent').mockResolvedValue(undefined as never)
+  const { text, said, click } = page([agent('Codex', { stopped: { cancelled: 2, submitted: 1, unsure: 0, kept: 5 } })])
+  expect(text()).toContain('已停止：取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张')
+  expect(said()).not.toContain('停止')
+  await click('继续')
+  expect(resume).toHaveBeenCalledWith('external:Codex')
+})
+
+it.each([
+  ["another person's agent", [agent('Codex', { person: '小林', locked: true })], undefined],
+  ['an agent where one may only look', [agent('Codex')], ['view']],
+])('offers no stop for %s', (_, agents, scopes) => {
+  expect(page(agents, scopes).said()).not.toContain('停止')
+})
+
+it('follows an agent from the list, and leads to where it works when that is not the canvas', async () => {
+  const { store, click, said } = page([
+    agent('Claude Code', { waiting: true }),
+    agent('Codex', { step: { id: '1', title: '下载模型', at: 'models' } }),
+  ])
+  await click('Agent：Claude Code')
+  expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(4)
+  await click('跟随')
+  expect(store.state.following).toBe('external:Claude Code')
+  await click('Agent：Claude Code')
+  await click('在模型库')
+  expect(store.state.place).toMatchObject({ place: 'models' })
+})
+
+it('tells a screen reader that an agent begins, needs an answer and is stopped, and none of its steps', () => {
+  const { say, text } = page([])
+  say(agent('Codex', moving))
+  expect(text()).toMatch(/^Codex 开始工作/)
+  say(agent('Codex', { step: { ...moving.step, id: '2', title: '删除' } }))
+  expect(text()).toMatch(/^Codex 开始工作/)
+  say(agent('Codex', { waiting: true }))
+  expect(text()).toMatch(/^Codex 需要你决定/)
+  say(agent('Codex', { stopped: { cancelled: 0, submitted: 0, unsure: 0, kept: 0 } }))
+  expect(text()).toMatch(/^Codex 已停止/)
+})
+
+it.each([
+  [{ cancelled: 0, submitted: 0, unsure: 0, kept: 0 }, '已停止'],
+  [{ cancelled: 0, submitted: 0, unsure: 2, kept: 0 }, '已停止：2 个待确认'],
+])('says no number of a stop that is none: %j', (stopped, words) => {
+  expect(stoppedText(stopped)).toBe(words)
+})
+
+it.each([
+  ['nothing for two minutes', { silent: true, ...moving }, '2 分钟没有动静'],
+  ['several pictures being made', { runs: 3, step: { ...moving.step, id: 'run:a', title: '生成' } }, '正在生成「灯塔」 等 3 项'],
+  ['no call yet', {}, '正在思考'],
+])('says of an agent with %s what it does', (_, more, words) => {
+  expect(doingText(agent('Codex', more))).toBe(words)
+})

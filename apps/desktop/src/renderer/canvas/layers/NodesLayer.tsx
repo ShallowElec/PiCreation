@@ -163,7 +163,6 @@ export function NodesLayer({
   const entries = useStore(store, (s) => s.contributions.entries)
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
   const plugins = useStore(store, (s) => s.plugins.plugins)
-  const touched = useStore(store, (s) => s.agentTouched)
   // What the others with the project open have selected, each card by the first of them: one's own page is not one.
   const me = useStore(store, (s) => s.principal.id)
   const clients = useStore(store, (s) => s.clients)
@@ -257,7 +256,6 @@ export function NodesLayer({
             away={(!!takes && id !== drawnFrom && !takes.get(id)) || pickedAway(id)}
             pulse={pulsed?.id === id ? pulsed : null}
             dimmed={found !== null && !found.has(id)}
-            agent={touched.has(id)}
             seenBy={seen.get(id)}
             actions={actions}
             also={solo === id ? picks[id] : undefined}
@@ -282,7 +280,6 @@ export function NodesLayer({
         quiet={quiet}
         pulse={pulsed?.id === id ? pulsed : null}
         dimmed={found !== null && !found.has(id)}
-        agent={touched.has(id)}
       />
     )
   }

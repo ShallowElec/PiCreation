@@ -69,8 +69,6 @@ interface Props {
   pulse: Pulse | null
   /** A search is open that does not find it: it steps back, so what it finds stands out. */
   dimmed: boolean
-  /** The agent's running turn has written to it, so it wears the agent's contour. */
-  agent: boolean
 }
 
 /** While edit steps run, their noise veil stays thin enough for the picture they read to remain clear. */
@@ -202,7 +200,7 @@ export function useDecodedSrc(asset: string | undefined, url: string | undefined
   return same ? shown.url : first
 }
 
-function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {
+function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, quiet, pulse, dimmed }: Props) {
   // Edited on its own, a picture is looked at closely and shows its full file.
   const thumb = show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
@@ -302,7 +300,7 @@ function ImageNodeView({ node, p, rect, run, state, selected, zoom, lod, show, q
 
   // Out of date or not, the picture edited shows at full strength: its row of states says which are not made yet.
   const shell = {
-    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}`,
     'data-node': node.id,
     // Takes the keys' focus from a tool put away (`toPicture`).
     tabIndex: -1,

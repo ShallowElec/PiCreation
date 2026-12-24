@@ -22,6 +22,8 @@ import {
 } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
 import * as act from '../actions'
+import { AgentMark } from '../agent/AgentMark'
+import { filmPiece } from '../agent/marks'
 import { api, randomId } from '../bridge'
 import { IconMenu, MenuAction } from '../canvas/controls'
 import { PanelButton } from '../chrome/PanelButton'
@@ -826,6 +828,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
       />
       <div className="film-lower" style={{ height: height + 'vh' }} {...dropEvents(false)}>
         <Timeline
+          mark={(id) => <AgentMark store={store} place={filmPiece(id)} />}
           tools={
             !readOnly && (
               <>

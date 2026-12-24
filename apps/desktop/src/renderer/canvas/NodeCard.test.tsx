@@ -102,7 +102,6 @@ const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> =
     away={false}
     pulse={null}
     dimmed={false}
-    agent={false}
     actions={actions}
     {...props}
   />

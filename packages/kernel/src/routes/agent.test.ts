@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { KernelError } from '../shared/rpc'
 import type { Principal } from '../shared/auth'
 import { agentRoutes } from './agent'
 
@@ -22,10 +23,14 @@ it.each([
   const did: string[] = []
   const live = { ownerOf: () => 'a', stop: () => did.push('stop'), resume: () => did.push('resume') }
   const routes = agentRoutes(...([{}, { live }] as unknown as Parameters<typeof agentRoutes>))
-  for (const call of [routes.stopAgent, routes.resumeAgent]) {
-    const press = () => call('external:x', { principal })
-    if (may) press()
-    else expect(press).toThrow()
-  }
+  const refused = [routes.stopAgent, routes.resumeAgent].filter((call) => {
+    try {
+      call('external:x', { principal })
+      return false
+    } catch (error) {
+      return error instanceof KernelError
+    }
+  })
+  expect(refused).toHaveLength(may ? 0 : 2)
   expect(did).toEqual(may ? ['stop', 'resume'] : [])
 })

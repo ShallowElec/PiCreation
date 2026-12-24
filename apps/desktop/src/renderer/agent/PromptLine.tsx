@@ -182,7 +182,7 @@ function Running({ turn }: { turn: AgentTurn }) {
           {text}
         </Stat>
       </span>
-      <button className="pill" onClick={() => void api.agentAbort().catch(act.failed)}>
+      <button className="pill" onClick={() => void api.stopAgent(turn.turn).catch(act.failed)}>
         <icon.Stop />
         停止
       </button>

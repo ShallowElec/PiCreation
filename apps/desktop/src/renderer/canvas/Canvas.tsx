@@ -59,6 +59,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
+import { useFollow } from './hooks/useFollow'
 import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
@@ -553,6 +554,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     reviewing.closed()
   }
   useShowNode({ store, navigation, byId, cardById, setSelection, uncover, inspectorShown })
+  useFollow({ store, navigation, rectOf, covered: elsewhere })
   // A failed row of the queue asks for the step its run stopped on, which the editor opens on, as the card's 编辑 does.
   const { openPicture } = edit
   const editAsked = useStore(store, (s) => s.editNode)

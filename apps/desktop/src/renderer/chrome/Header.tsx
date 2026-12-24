@@ -3,7 +3,7 @@
  * its left the project: the way out to the project page, its name with what can be done with it, the episode once there
  * are two, and undo and redo, which the canvas has in its rail. Saving is silent; only a save that failed says so, and why.
  * In the window's middle the pages. At its right the people and the money, then the queue while it holds anything,
- * 设定与素材 and the external agents.
+ * 设定与素材 and the external agents, or while any agent is at work, what it does.
  */
 import type { Presence } from '@picreation/kernel/shared/auth'
 import { activeEpisode, type OpenFilm } from '@picreation/kernel/shared/film'
@@ -31,6 +31,7 @@ import { holds, useProjectSpent, useStore, type Store, type Workspace } from '..
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
+import { AtWork } from '../agent/AtWork'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -470,6 +471,7 @@ function PeopleSide({
 }) {
   const project = useStore(store, (s) => s.project)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
+  const working = useStore(store, (s) => s.agents.length > 0)
   const library = usePanel(store, 'left')
   const lacking = film.entities.filter(lacksPicture).length
   return (
@@ -497,7 +499,9 @@ function PeopleSide({
           </Chip>
         )}
       </PanelButton>
-      <AgentsButton store={store} tight={tight} />
+      {/* Its list leads to all the button does, which so gives it its room. */}
+      {!working && <AgentsButton store={store} tight={tight} />}
+      <AtWork store={store} />
     </div>
   )
 }

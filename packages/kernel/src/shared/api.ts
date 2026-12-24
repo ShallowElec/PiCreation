@@ -877,7 +877,7 @@ export interface Session {
   /** What the project has spent, as on `spent`. */
   spent: Cost[]
   /** As on `agents`. */
-  agents: AgentAtWork[]
+  agents?: AgentAtWork[]
   /** As on `filmJob`; null when there was none since the project opened, nor one that its opening interrupted. */
   filmJob: FilmJob | null
   settings: Settings
