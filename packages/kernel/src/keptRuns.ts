@@ -262,7 +262,7 @@ function readable(text: string): { entries: unknown[]; lost: string[] } {
         lost.push(entry)
       }
     }
-    isCut = drop(part.slice(read))
+    isCut = drop(part.slice(read)) || isCut
   }
   if (isCut || !text.trimEnd().endsWith(']')) lost.push('')
   return { entries, lost }
@@ -270,9 +270,10 @@ function readable(text: string): { entries: unknown[]; lost: string[] } {
 
 /**
  * Whether `entry`, which could not be read, may have been of a request that a platform charges for: only what a run, its
- * results or its failure is kept as surely is not, but for a run of an unreleased build, which kept its job beside it.
+ * results or its failure is kept as surely is not, but for a run of an unreleased build, which kept its job beside it,
+ * and for one that damage runs together with a paid request after it, whose platform or purpose still stands in it.
  */
-const mayBill = (entry: string): boolean => !/^\{"(job|finished|failed)":/.test(entry) || entry.includes('"lookup":')
+const mayBill = (entry: string): boolean => !/^\{"(job|finished|failed)":/.test(entry) || /"(lookup|to|of)":\{/.test(entry)
 
 /** What the name of the file that takes a damaged one's place has after that one's, until it does. */
 const NEXT = '.next'
@@ -322,12 +323,16 @@ export class KeptRuns {
 
   /**
    * Gives the project now in `to` the runs and failures kept in the data folder `dataDir` for the one that was in
-   * `from`, which moved there; with none kept, nothing changes. Only for a project not open, whose runs nothing saves.
+   * `from`, which moved there; with none kept, nothing changes. A damaged file put beside goes along, as it is all there
+   * is when the app was killed before the new one took its place. Only for a project not open, whose runs nothing saves.
    */
   static async move(dataDir: string, from: string, to: string): Promise<void> {
-    await rename(KeptRuns.fileOf(dataDir, from), KeptRuns.fileOf(dataDir, to)).catch((error: NodeJS.ErrnoException) => {
+    const [old, file] = [KeptRuns.fileOf(dataDir, from), KeptRuns.fileOf(dataDir, to)]
+    const beside = await besideOf(old)
+    await rename(old, file).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
     })
+    for (const name of beside) await rename(join(dirname(old), name), file + name.slice(basename(old).length))
   }
 
   /** Deletes what is kept in the data folder `dataDir` for the project that was in `project`, which is gone for good. */

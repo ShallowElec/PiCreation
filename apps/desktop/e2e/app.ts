@@ -79,16 +79,21 @@ type Closing = typeof globalThis & { isClosing?: boolean }
 /** What `answerWith` answered, in the app's own process. */
 type Answered = typeof globalThis & { answered?: string[] }
 
-/** Answers the app's native questions from now on with their button `label`, which `answered` then lists. */
+/** Answers the app's native questions from now on with their button `label`, which `answered` then lists; one without it is said in the app's output. */
 export const answerWith = (app: ElectronApplication, label: string) =>
-  app.evaluate(({ dialog }, label) => {
-    const said = globalThis as Answered
-    dialog.showMessageBox = (...given: unknown[]) => {
-      const { message, detail, buttons = [] } = given.at(-1) as Electron.MessageBoxOptions
-      ;(said.answered ??= []).push([message, detail, ...buttons].join(' '))
-      return Promise.resolve({ response: buttons.indexOf(label), checkboxChecked: false })
-    }
-  }, label)
+  app.evaluate(
+    ({ dialog }, { label, ASKED }) => {
+      const said = globalThis as Answered
+      dialog.showMessageBox = (...given: unknown[]) => {
+        const { message, detail, buttons = [] } = given.at(-1) as Electron.MessageBoxOptions
+        const asked = [message, detail, ...buttons].join(' ')
+        ;(said.answered ??= []).push(asked)
+        if (!buttons.includes(label)) console.error(ASKED + asked.replaceAll('\n', ' '))
+        return Promise.resolve({ response: buttons.indexOf(label), checkboxChecked: false })
+      }
+    },
+    { label, ASKED },
+  )
 
 /** The questions `answerWith` answered so far, each with its buttons. */
 export const answered = (app: ElectronApplication) => app.evaluate(() => (globalThis as Answered).answered ?? [])
