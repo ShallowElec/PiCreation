@@ -144,7 +144,7 @@ import type { DownloadsState, NetSettings } from './shared/models'
 import type { FirstRunInfo } from './shared/firstRun'
 import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
-import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
+import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedDefault } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
@@ -654,26 +654,29 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
     // On a server a call that names no one is no one's, and signs in with no one's keys.
-    options.principalHeader ? undefined : OWNER,
+    options.principalHeader ? null : OWNER,
     (plugin, message) => logs.add(plugin, 'warn', message),
     naming,
     // A worker may run where sharp does not load, and its clients hand it pictures that are upright.
     options.worker ? undefined : upright,
   )
-  const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
+  const settings = (account: string): Settings => ({
+    ...defaultSettings(runnableModels(backends.info(account))),
+    ...persons.get(account).settings,
+  })
   /**
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
-   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedSettings`), once every backend
+   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedDefault`), once every backend
    * has reported, as one still starting may offer it.
    */
   const renameDefaultModel = () => {
     const server = !!options.principalHeader && !backends.starting()
     for (const account of persons.accounts()) {
-      const chosen = persons.get(account).settings
-      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id), server)
-      if (renamed === chosen) continue
+      const chosen = persons.get(account).settings?.model
+      const model = chosen && renamedDefault(chosen, (kind, id) => backends.current(kind, id), server)
+      if (model === undefined || model === chosen) continue
       persons
-        .patch(account, { settings: renamed })
+        .patch(account, { settings: { model } })
         .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
     }
   }
@@ -1179,6 +1182,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const spend = new SpendGate({
     session: current,
     budget: (account) => preferences(account).budget,
+    agreed: (account, { task, on, model }) => {
+      const yes = preferences(account).taskModels[task]
+      return yes?.on === on && yes.model === model && yes.prices?.length === 0
+    },
     accountNeeded: options.principalHeader ?? false,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     warn: (message) => logs.add('kernel', 'warn', message),
@@ -1872,10 +1879,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
   }
 
-  // A person's own state changed at another of a server's kernels, or was first read here.
+  // A person's own state changed, on a server perhaps at another kernel, or was first read here.
   persons.on((account) => {
-    backends.reread(account)
-    renameDefaultModel()
+    if (gateway) {
+      backends.reread(account)
+      renameDefaultModel()
+    }
     emit('person', { account, settings: settings(account), preferences: preferences(account) })
   })
   /** Has the open project's owner see to the requests of people who may not open it any more; without any, nothing is asked. */

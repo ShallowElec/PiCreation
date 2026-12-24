@@ -5,11 +5,20 @@
  * model a new picture starts from. A blocked state is one of the app's set (the renderer's `BLOCKED` words), with a
  * clause of why.
  */
-import type { LibraryItem, ModelKind } from '@picreation/plugin-api'
-import type { BackendInfo, BackendModel, BackendSummary, EnvInfo } from './api'
+import type { LibraryItem, LibraryState, ModelKind } from '@picreation/plugin-api'
+import {
+  FAILED_REASON,
+  STRUCK_REASON,
+  type BackendInfo,
+  type BackendModel,
+  type BackendSummary,
+  type ComponentInfo,
+  type EnvInfo,
+} from './api'
 import { SERVER_MACHINE } from './calls/machines'
 import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
+import type { Lack } from './steps'
 
 /**
  * Why the page of `engine`, which runs `at` another machine than the page or kernel asking, cannot be opened from there:
@@ -314,6 +323,183 @@ export function localStart(backends: readonly BackendSummary[], envs: Envs, mach
     if (engine) alone ??= { backend, engine }
   }
   return alone
+}
+
+/**
+ * The engine tasks of the small tools, which an engine without a GPU does on any computer. The app takes nothing that
+ * costs for one by itself (`costsNothing`), whoever asks and however the engines stand: the person names it
+ * (`platformsFor`).
+ */
+export const SMALL_TOOLS: ReadonlySet<string> = new Set(['segment', 'remove-background', 'erase', 'depth'])
+
+/**
+ * Whether what model `m` does on backend `b` costs nothing: not on a platform, which gets the picture too, nor on a
+ * machine paid for by the time, nor on a server whose owner has set a price for its GPU.
+ */
+export const costsNothing = (b: { cloud?: boolean; billed?: boolean }, m: Pick<BackendModel, 'prices'>): boolean =>
+  !b.cloud && !b.billed && !m.prices?.some((p) => p.amount > 0)
+
+/** Whether `c`, the machine's Python, is of version `minor`, e.g. '3.12': an environment is built from no other. */
+const isPython = (c: ComponentInfo, minor: string) => !!c.path && !!c.version?.startsWith(`${minor}.`)
+
+const downloaded = (i: LibraryItem) => i.state === 'installed' || i.state === 'update'
+
+/**
+ * The model engine library `library` offers for engine task `task`: of several, one it has before one on its way,
+ * before one to fetch. Undefined with none, or where the engine does not run on its machine.
+ */
+export function modelForTask(library: LibraryState | undefined, task: string): LibraryItem | undefined {
+  if (!library || library.unsupported) return undefined
+  const able = library.items.filter((i) => i.kind === 'model' && i.capabilities?.some((c) => c === task))
+  return able.find(downloaded) ?? able.find((i) => i.state === 'downloading') ?? able[0]
+}
+
+/** The engine of the page's own machine (`ownMachine`) that can be set up to do task `task`, and its model for it. */
+export function engineForTask(
+  info: Pick<BackendInfo, 'backends'>,
+  task: string,
+): { backend: BackendSummary; model: LibraryItem } | undefined {
+  for (const backend of info.backends) {
+    const model = backend.cloud || !ownMachine(backend) ? undefined : modelForTask(backend.library, task)
+    if (model) return { backend, model }
+  }
+  return undefined
+}
+
+/** What the backends of a plugin whose process runs nothing say, as they tell nothing of what they do. */
+const DOWN = new Set<string | undefined>([FAILED_REASON, STRUCK_REASON])
+
+/**
+ * Why no engine of the page's own machine does small tool `task`, in the words of the one made for it: it does not run
+ * on this system, or what keeps it from running; or in those of one whose plugin did not start or crashed too often,
+ * which may be the one. Someone who may not install (`mayInstall`) is sent to the owner. `lacks` is how that engine
+ * stands. Undefined where none says so.
+ */
+export function engineProblem(
+  info: {
+    models: readonly Pick<BackendModel, 'backend' | 'capabilities'>[]
+    backends: readonly Pick<BackendSummary, 'id' | 'name' | 'ready' | 'cloud' | 'machine' | 'problem' | 'busy' | 'library'>[]
+  },
+  task: string,
+  mayInstall = true,
+): { name: string; problem: string; lacks: Lack } | undefined {
+  if (!SMALL_TOOLS.has(task)) return undefined
+  const does = (list: readonly { capabilities?: readonly string[] }[] = []) => list.some((x) => x.capabilities?.includes(task))
+  const has = (b: { id: string }) => does(info.models.filter((m) => m.backend === b.id))
+  // One that has the model and runs it is passed over for its price, which is no problem of its own.
+  const engines = info.backends.filter((b) => !b.cloud && ownMachine(b) && !(b.ready && has(b)))
+  const made = engines.filter((b) => does(b.library?.items) || has(b))
+  for (const b of made.length ? made : engines.filter((b) => DOWN.has(b.problem))) {
+    const own = mayInstall || !modelForTask(b.library, task) ? (b.problem ?? b.busy) : '联系所有者安装'
+    const problem = b.library?.unsupported ?? own
+    if (problem === undefined) continue
+    return { name: b.name, problem, lacks: b.library?.unsupported ? 'unsupported' : DOWN.has(b.problem) ? 'stopped' : 'uninstalled' }
+  }
+  return undefined
+}
+
+/** The backends that can do engine task `task` now: ready, with a key that was not refused where they want one. */
+const readyFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] => {
+  const offering = new Set(info.models.flatMap((m) => (m.capabilities.includes(task) ? [m.backend] : [])))
+  return info.backends.filter((b) => offering.has(b.id) && b.ready && !keyReason(b))
+}
+
+/** Whether a model of `b` that can do engine task `task` costs nothing there (`costsNothing`). */
+const freeFor = (info: Pick<BackendInfo, 'models'>, b: BackendSummary, task: string): boolean =>
+  info.models.some((m) => m.backend === b.id && m.capabilities.includes(task) && costsNothing(b, m))
+
+/**
+ * The backends that can do engine task `task` now where the person chose no model for it: on no machine paid for by the
+ * time, which runs only what is sent there, and for a small tool only where it costs nothing (`SMALL_TOOLS`).
+ */
+export const backendsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] =>
+  readyFor(info, task).filter((b) => !b.billed && (!SMALL_TOOLS.has(task) || freeFor(info, b, task)))
+
+/**
+ * The platforms that can do engine task `task` now, once the person names one of their models for it. A server's engine
+ * that does it only for a price is one of them, and comes first: the picture stays on the server.
+ */
+export const platformsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] => {
+  const paid = readyFor(info, task).filter((b) => !b.billed && !freeFor(info, b, task))
+  return [...paid.filter((b) => !b.cloud), ...paid.filter((b) => b.cloud)]
+}
+
+/** About what uv downloads for a Python, which nothing tells before it does: 20 to 35 MB by the system. */
+const PYTHON_BYTES = 30e6
+
+/** What an engine of this machine still has to fetch before it can do a task (`taskSetup`), with sizes in bytes. */
+export interface TaskSetup {
+  /**
+   * `missing`, some of it is neither here nor on its way; `coming`, all of it is on its way, or here and the engine has
+   * yet to take it up; `paused`, it would be but for a download the person paused; `failed`, some of it stopped, and
+   * `problem` says why.
+   */
+  state: 'missing' | 'coming' | 'paused' | 'failed'
+  /** Some of it is on its way, however the rest stands. */
+  moving: boolean
+  problem?: string
+  /** What uv or the system said of it, which `problem` puts into a sentence. */
+  detail?: string
+  /** All it lacks is a newer version of an environment it has, so this is no first use. */
+  update: boolean
+  /** What is neither here nor on its way: what starting it downloads. */
+  ask: number
+  /** What is not here, on its way or not, and the part of that still to come. */
+  whole: number
+  left: number
+  envs: EnvInfo[]
+  models: { backend: string; item: LibraryItem }[]
+}
+
+/**
+ * What the page's own machine lacks to do engine tasks `tasks`: for each that nothing ready does, the model of the
+ * engine that can be set up for it (`engineForTask`), the Python environment it runs on and, for one still to be
+ * built, uv and a Python of its version where the machine has none. Undefined when each can be done, when one can be
+ * neither done nor set up here, and until every backend has reported, as the one that does it may be missing. Sizes are
+ * those known by now, as uv's comes with the look for newer versions.
+ */
+export function taskSetup(
+  tasks: readonly string[],
+  info: Pick<BackendInfo, 'starting' | 'models' | 'backends'>,
+  envs: readonly EnvInfo[],
+  components: readonly ComponentInfo[],
+): TaskSetup | undefined {
+  if (info.starting) return undefined
+  const undone = tasks.flatMap((task) => (backendsFor(info, task).length ? [] : [engineForTask(info, task)]))
+  const engines = undone.flatMap((engine) => engine ?? [])
+  if (!undone.length || engines.length < undone.length) return undefined
+  const models = engines
+    .filter(({ model }, i) => !downloaded(model) && engines.findIndex((e) => e.model === model) === i)
+    .map(({ backend, model }) => ({ backend: backend.id, item: model }))
+  const lacking = envs.filter((e) => e.state !== 'ready' && engines.some(({ backend }) => backend.plugin === e.plugin))
+  // What building an environment brings first, where the machine has none that does.
+  const tools = components.filter((c) =>
+    c.id === 'uv' ? lacking.length > 0 && !c.path : c.id === 'python' && lacking.some((e) => e.python && !isPython(c, e.python)),
+  )
+  const building = lacking.some((e) => e.state === 'installing')
+  const part = (coming: boolean, size = 0, fraction = 0) => ({ coming, size, left: size * (1 - fraction) })
+  const parts = [
+    ...lacking.map((e) => part(e.state === 'installing', e.bytes, e.progress?.fraction)),
+    ...models.map(({ item }) => part(item.state === 'downloading' && !item.paused, item.size, item.progress?.fraction)),
+    // The environment being built says why where one of these fails.
+    ...tools.map((c) => part(building, c.id === 'python' ? PYTHON_BYTES : c.size, c.progress?.fraction)),
+  ]
+  const sum = (of: (p: (typeof parts)[number]) => number) => parts.reduce((total, p) => total + of(p), 0)
+  const failed = [...lacking, ...models.map((m) => m.item)].find((x) => x.state === 'failed')
+  const paused = models.filter(({ item }) => item.paused).length
+  const still = parts.filter((p) => !p.coming).length
+  return {
+    state: failed ? 'failed' : !still ? 'coming' : still === paused ? 'paused' : 'missing',
+    moving: still < parts.length,
+    ...(failed?.problem === undefined ? {} : { problem: failed.problem }),
+    ...(failed?.detail === undefined ? {} : { detail: failed.detail }),
+    update: !models.length && lacking.length > 0 && lacking.every((e) => e.state === 'outdated'),
+    ask: sum((p) => (p.coming ? 0 : p.left)),
+    whole: sum((p) => p.size),
+    left: sum((p) => p.left),
+    envs: lacking,
+    models,
+  }
 }
 
 /** A platform's model: blocked only while no platform that offers it has a key that is good or not checked yet. */

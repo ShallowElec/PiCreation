@@ -20,7 +20,8 @@
 .edit-page > .side-panel,
 .edit-page > .side-bar,
 .edit-stage > :not(.edit-head),
-.edit-head > * {
+.edit-head > :not(.marks-place),
+.edit-marks {
   pointer-events: auto;
 }
 
@@ -227,9 +228,27 @@
 
 /* ---- how to mark a part ---- */
 
-.edit-marks {
+/*
+ * As wide as the strip gets, with the brush in hand: its first buttons keep their place under the pointer while those
+ * after them come and go.
+ */
+.marks-place {
   grid-column: 2;
+  min-width: 574px;
+}
+
+.marks-place:empty {
+  display: none;
+}
+
+.marks-place:has(> .edit-marks > [aria-expanded]) {
+  min-width: 642px;
+}
+
+.edit-marks {
   position: relative;
+  width: max-content;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -312,16 +331,23 @@
   accent-color: var(--sr-star);
 }
 
-.mark-status {
+/* What a click is told, and what 选择对象 still needs. */
+.marks-below {
   position: absolute;
   top: calc(100% + 8px);
   left: 0;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  width: max-content;
+  max-width: min(410px, 100%);
+}
+
+.mark-status {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 10px;
-  width: max-content;
-  max-width: min(410px, 100%);
   padding: 8px 12px;
   border-radius: 10px;
   background: var(--sr-s2);
@@ -330,6 +356,14 @@
 }
 
 @container edit-head (width <= 908px) {
+  .marks-place {
+    min-width: 440px;
+  }
+
+  .marks-place:has(> .edit-marks > [aria-expanded]) {
+    min-width: 472px;
+  }
+
   .edit-marks > button > span {
     display: none;
   }
@@ -340,6 +374,14 @@
 }
 
 @container edit-head (width <= 708px) {
+  .marks-place {
+    min-width: 364px;
+  }
+
+  .marks-place:has(> .edit-marks > [aria-expanded]) {
+    min-width: 394px;
+  }
+
   .edit-marks {
     padding: 0 3px;
   }
@@ -372,7 +414,7 @@
 
 /* No room beside the way back and the view: the marks stand under them, clear of the tools. */
 @container edit-head (width <= 570px) {
-  .edit-marks {
+  .marks-place {
     grid-row: 2;
     grid-column: 1 / -1;
     justify-self: start;

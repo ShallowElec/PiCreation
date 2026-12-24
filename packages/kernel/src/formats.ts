@@ -266,25 +266,32 @@ const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条'
  * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one, and so does who made an
  * output, which its file says itself since format 6. A picture that followed a shot has the shot's words as its own
  * prompt then, which keeps it what it would be made from, and none says when it came to its shot or that its prompt was
- * once the shot's.
+ * once the shot's. A layout input is a control map there, so one that is a picture would be followed as it is.
  */
 function to5(file: Json): { file: Json; lost: string[] } {
-  const document = file['document']
-  if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: [] }
   const { lose, lost } = tally()
+  const maps = mapParams(file, (params) =>
+    mapRecipes(params, (recipe) => {
+      if (!isObject(recipe['control'])) return recipe
+      const { from, ...control } = recipe['control']
+      if (from === 'picture') lose('组参数的构图输入图片')
+      return { ...recipe, control }
+    }),
+  )
+  const document = maps['document'] as Json
   const typeOf = (node: unknown) => FILM_TYPES.find((type) => isObject(node) && node['type'] === type)
-  const entries = Object.entries(document['nodes'])
+  const entries = Object.entries(document['nodes'] as Json)
   for (const type of FILM_TYPES)
     for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
   const film = { nodes: document['nodes'], edges: {} } as ProjectDocument
-  const written = mapParams(file, ({ shotSince: _since, lastWords: _last, ...params }, id) => {
+  const written = mapParams(maps, ({ shotSince: _since, lastWords: _last, ...params }, id) => {
     const { text, follows } = promptOf(film, id)
     const own = follows ? { ...params, recipe: { ...(params['recipe'] as Json), prompt: text } } : params
     return mapOutputs(stepsTo5(own, lose), ({ producer: _producer, ...made }) => made)
   })
   const { nodes, ...rest } = written['document'] as Json
   const kept = Object.fromEntries(Object.entries(nodes as Json).filter(([, node]) => !typeOf(node)))
-  return { file: { ...file, version: 5, document: { ...rest, nodes: kept } }, lost: lost() }
+  return { file: { ...maps, version: 5, document: { ...rest, nodes: kept } }, lost: lost() }
 }
 
 /**

@@ -9,11 +9,13 @@ import { SettingsText } from '../chrome/settings/sections'
 import { Area, Lasso, Minus, ObjectSelect, Pencil, Plus } from '../icons'
 import { useKeyOf } from '../registry'
 import { Said } from '../said'
-import { useStore, type Store } from '../store'
-import { taskBlocker, toolIn } from './EditLayer'
+import { holds, useStore, type Store } from '../store'
+import { taskBlocker, toolIn, useToolNeeds } from './EditLayer'
 import { maskIn } from './editPage'
+import { FirstUse } from './FirstUse'
 import type { EditPage } from './hooks/useEditPage'
-import { BRUSH, eraseMask, findsObject, invertMask, sizeBrush, useMaskTool, type MaskMode } from './MaskTool'
+import { BRUSH, chooseMaskMode, eraseMask, findsObject, invertMask, sizeBrush, useMaskTool, type MaskMode } from './MaskTool'
+import { OBJECT_TASK, OBJECT_TASKS, ObjectPlace, runTaskOn, useTaskPlatform } from './objectPlace'
 
 const WAYS: { mode: MaskMode; name: string; command: 'maskBrush' | 'maskLasso' | 'maskObject'; icon: ReactNode }[] = [
   { mode: 'brush', name: '画笔', command: 'maskBrush', icon: <Pencil /> },
@@ -24,8 +26,11 @@ const WAYS: { mode: MaskMode; name: string; command: 'maskBrush' | 'maskLasso' |
 export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
   const { mode, size, erase, status } = useMaskTool()
   const keyOf = useKeyOf(store)
-  const cannotSelect = useStore(store, (s) => taskBlocker('segment', s.backend))
+  const cannotSelect = useStore(store, (s) => taskBlocker(OBJECT_TASK, s.backend, holds(s, 'admin')))
+  const platform = useTaskPlatform(store, OBJECT_TASK)
   const { link, c, writer } = page
+  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
+  const { both } = useToolNeeds(store, page, { ...link?.step.settings, ...patch })
   // The panel says what was not stored and stores it again; turned round meanwhile, the mask would lack it.
   const lost = useSyncExternalStore(writer.subscribe, writer.problem) !== undefined
   const tool = toolIn(c)
@@ -57,14 +62,25 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
       )}
       {open && (
         <>
-          {status && (
-            <div className="mark-status" role={status.bad ? 'alert' : 'status'}>
-              <span>
-                <SettingsText store={store} text={status.text} />
-              </span>
-              <Said text={status.detail} />
-            </div>
-          )}
+          <div className="marks-below">
+            {status && (
+              <div className="mark-status" role={status.bad ? 'alert' : 'status'}>
+                <span>
+                  <SettingsText store={store} text={status.text} />
+                </span>
+                <Said text={status.detail} />
+              </div>
+            )}
+            {mode === 'object' && !platform?.chosen && !both && (
+              <FirstUse
+                store={store}
+                tasks={OBJECT_TASKS}
+                name="选择对象"
+                elsewhere={platform && { ...platform, onUse: () => runTaskOn(store, OBJECT_TASK, platform.place) }}
+                onCancel={() => chooseMaskMode('brush')}
+              />
+            )}
+          </div>
           {WAYS.map((w) => {
             const off = w.mode === 'object' ? cannotSelect : undefined
             const on = mode === w.mode && !off
@@ -127,6 +143,12 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
           <button className="word" disabled={mask === null} onClick={() => set(null)}>
             清除
           </button>
+          {mode === 'object' && platform?.chosen && (
+            <>
+              <i />
+              <ObjectPlace store={store} platform={platform} />
+            </>
+          )}
         </>
       )}
     </div>

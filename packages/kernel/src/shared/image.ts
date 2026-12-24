@@ -155,11 +155,13 @@ export const recipeSchema = z.object({
   strength: z.number().min(0).max(1),
   /**
    * How a layout input steers the picture: which control adapter ('' for the backend's first), which kind of control
-   * image it is, how strongly, and over which share of the steps.
+   * image it follows, how strongly, and over which share of the steps. `from` is what the input is: a `picture`, such as
+   * a photo, whose depth is read first (`readsDepth`), or the `map` already, as in a recipe that does not say.
    */
   control: z.object({
     adapter: z.string(),
     kind: z.string(),
+    from: z.enum(['picture', 'map']).optional(),
     strength: z.number().min(0).max(10),
     start: z.number().min(0).max(1),
     end: z.number().min(0).max(1),
@@ -185,6 +187,18 @@ export const recipeSchema = z.object({
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
+/** Whether a run of `recipe` follows the depth read from its layout input, rather than that input as it is. */
+export const readsDepth = ({ control }: Pick<Recipe, 'control'>): boolean => control.kind === 'depth' && control.from === 'picture'
+
+/**
+ * `recipe` with its layout input taken for `from`, as a line drawn into its free layout port is for a picture. One that
+ * does not say takes it for a map, so a recipe put back on that reads as it did before.
+ */
+export function withLayout(recipe: Recipe, from: 'picture' | 'map' = 'picture'): Recipe {
+  const { from: _was, ...control } = recipe.control
+  return { ...recipe, control: from === 'picture' ? { ...control, from } : control }
+}
+
 /** The recipe's fields by the names the inspector shows, so that a recipe that does not fit says where in those words. */
 export const RECIPE_TITLES = {
   output: '类型',
@@ -208,7 +222,7 @@ export const RECIPE_TITLES = {
   strength: '重绘幅度',
   control: {
     title: 'ControlNet',
-    fields: { adapter: '模型', kind: '控制类型', strength: '构图权重', start: '介入时机', end: '终止时机' },
+    fields: { adapter: '模型', kind: '控制类型', from: '输入图片', strength: '构图权重', start: '介入时机', end: '终止时机' },
   },
   refs: '缺少的模型',
   plugins: '插件参数',
@@ -690,12 +704,17 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
 /**
  * What a picture is made from, to compare with what it was made from another time: its recipe as it runs (`runRecipe`)
  * and its inputs. How many a run makes is no part of any one result, as asking for more next time leaves this one as
- * it was made, and the inputs count in no order.
+ * it was made, and the inputs count in no order. Nor is what a layout input is (`Recipe.control`) where that changes
+ * nothing, as for a line drawn and taken away again.
  */
-export const madeFrom = (recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) => ({
-  recipe: { ...recipe, count: 0 },
-  inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
-})
+export function madeFrom(recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) {
+  const { from: _from, ...control } = recipe.control
+  const read = readsDepth(recipe) && inputs.some((i) => i.role === 'control')
+  return {
+    recipe: { ...recipe, count: 0, control: read ? recipe.control : control },
+    inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
+  }
+}
 
 /**
  * How picture `node`'s result shown was made, when it is older than its newest one and was made from other settings or
@@ -969,16 +988,27 @@ export function defaultRecipe(
 /** Whether a backend can run now: it is ready and has every credential it needs, and its platform did not refuse the key. */
 const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean => b.ready && !b.missing && b.key?.state !== 'invalid'
 
+/** Every capability that makes something, whatever its kind. */
+const MAKING = new Set<Capability>(Object.values(makers).flat())
+
 /**
- * The models of `info` that can run now: the backend that runs each can, its machine can run the model
+ * The models of `info` that can make something now: the backend that runs each can, its machine can run the model
  * (`ModelChoice.unfit`), and it lists nothing the model still lacks (`ModelChoice.lacking`), such as a workflow's node
- * pack, nor holds it back for its server's owner (`approval`).
+ * pack, nor holds it back for its server's owner (`approval`). One that only works on a picture there is, such as SAM
+ * selecting an object, is none of them: with that alone nothing can be generated.
  */
-export const runnableModels = <M extends { backend: string; lacking?: readonly string[]; approval?: string; unfit?: string }>(
+export const runnableModels = <
+  M extends { backend: string; capabilities: readonly Capability[]; lacking?: readonly string[]; approval?: string; unfit?: string },
+>(
   info: { models: M[] } & Pick<BackendInfo, 'backends'>,
 ): M[] =>
   info.models.filter(
-    (m) => m.unfit === undefined && !m.lacking?.length && !m.approval && info.backends.some((b) => b.id === m.backend && canRun(b)),
+    (m) =>
+      m.capabilities.some((c) => MAKING.has(c)) &&
+      m.unfit === undefined &&
+      !m.lacking?.length &&
+      !m.approval &&
+      info.backends.some((b) => b.id === m.backend && canRun(b)),
   )
 
 /** Different engines can offer different inputs for the same file. Until a location is chosen, check each separately. */
@@ -1006,9 +1036,6 @@ export function canStartFromPicture(info: BackendInfo, output: 'image' | 'video'
 
 /** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
 export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id
-
-/** Whether any backend can run now, a platform with its key as much as an engine on this machine. */
-export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.backends.some(canRun)
 
 /**
  * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or

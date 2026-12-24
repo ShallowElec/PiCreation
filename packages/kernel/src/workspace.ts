@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Install } from './shared/api'
-import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema } from './shared/prefs'
+import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema, withPreferences, type PreferencesPatch } from './shared/prefs'
 import { writeAtomic } from './project'
 
 /** What is a person's own (see `PersonStore`): the owner's at the top of the file, anyone else's under `people`. */
@@ -16,7 +16,8 @@ export const personSchema = z.object({
   recentProjects: z.array(z.string()).optional(),
   /** What each of `recentProjects` is called, by folder, as last read: one that is gone can no longer say. */
   projectNames: z.record(z.string(), z.string()).optional(),
-  settings: settingsSchema.optional(),
+  /** The defaults for new pictures the person chose; those not chosen are the app's (`defaultSettings`). */
+  settings: settingsSchema.partial().optional(),
   /** The backend each model runs on, as the person chose it, by model id. */
   runsOn: z.record(z.string(), z.string()).optional(),
   // Partial, so preferences saved before a new one existed still load; the defaults fill the rest. A minimap saved as
@@ -35,6 +36,18 @@ export const personSchema = z.object({
   favourites: z.array(z.string()).optional(),
 })
 export type Person = z.infer<typeof personSchema>
+export type PersonPatch = Omit<Partial<Person>, 'preferences'> & { preferences?: PreferencesPatch }
+
+/**
+ * `person` with what `patch` names, of the preferences and the defaults for new pictures only the keys it has, as another
+ * page may have changed the rest.
+ */
+export const patched = (person: Person, { preferences, settings, ...patch }: PersonPatch): Person => ({
+  ...person,
+  ...patch,
+  ...(settings ? { settings: { ...person.settings, ...settings } } : {}),
+  ...(preferences ? { preferences: withPreferences(person.preferences ?? {}, preferences) } : {}),
+})
 
 const prefsSchema = personSchema.extend({
   /** The local owner opted into the personal Colab CLI. No account secrets belong here. */

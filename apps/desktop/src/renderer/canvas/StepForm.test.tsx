@@ -54,7 +54,7 @@ const store = (backend: BackendInfo = offering) =>
       backend,
       settings: { model: '', tier: '', width: 512, height: 384, count: 1 },
       models: { models: [] },
-      preferences: {},
+      preferences: { taskModels: {} },
       contributions: { entries: [] },
       plugins: { plugins: [], problems: [] },
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
@@ -134,6 +134,60 @@ it('where a step’s model runs is a chip of its own, whose menu tells the kerne
   await page.click('选择位置')
   await page.click('云端')
   expect(runOn).toHaveBeenCalledWith('rmbg', 'cloud')
+})
+
+it('a small tool’s one model, a platform’s, is chosen from the menu where an engine here could do it, as nothing else takes it', async () => {
+  const onChange = vi.fn()
+  const item = { id: 'b', kind: 'model', name: 'BiRefNet', state: 'available', capabilities: ['remove-background'] }
+  const engine = { id: 'local', name: '本机', plugin: 'l', ready: false, library: { items: [item] } }
+  const models = {
+    ...offering,
+    models: [cutter('cloud:cloud:c', 'BiRefNet v2', 'cloud')],
+    backends: [engine, offering.backends[1]],
+  } as unknown as BackendInfo
+  const page = mount(
+    <StepSettings
+      store={store(models)}
+      step={cutOut}
+      settings={{ model: '' }}
+      input={null}
+      check={undefined}
+      models={models}
+      {...typing}
+      onChange={onChange}
+    />,
+  )
+  await page.click('自动')
+  await page.click('BiRefNet v2')
+  expect(onChange.mock.calls).toEqual([[{ model: 'cloud:cloud:c' }]])
+})
+
+it('自动 taken again ends the platform the card had the tool run on, for the next such step too', async () => {
+  const saved = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const model = 'cloud:cloud:c'
+  const models = { ...offering, models: [cutter(model, 'BiRefNet v2', 'cloud')] } as unknown as BackendInfo
+  const onChange = vi.fn()
+  const page = store(models)
+  const taskModels = { 'remove-background': { on: 'cloud', model }, segment: { on: 'cloud', model: 'sam' } }
+  page.set({ preferences: { taskModels } as unknown as Session['preferences'] })
+  const form = mount(
+    <StepSettings
+      store={page}
+      step={cutOut}
+      settings={{ model }}
+      input={null}
+      check={undefined}
+      models={models}
+      {...typing}
+      onChange={onChange}
+    />,
+  )
+  await form.click('BiRefNet v2')
+  await form.click('自动')
+  expect({ step: onChange.mock.calls, saved: saved.mock.calls.map(([p]) => p.taskModels) }).toEqual({
+    step: [[{ model: '' }]],
+    saved: [{ 'remove-background': null }],
+  })
 })
 
 it('a step kept on a model no longer offered can still pick the one model that can do it', async () => {

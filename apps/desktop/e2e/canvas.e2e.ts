@@ -28,6 +28,7 @@ const PROBING = [
   'picreation.a1111',
   'picreation.backend-diffusers',
   'picreation.backend-moss',
+  'picreation.backend-onnx',
   'picreation.backend-sdcpp',
   'picreation.comfyui',
 ]
@@ -1243,7 +1244,7 @@ test('double-clicking a picture outside its media opens its flat editor, where a
     await edit.getByRole('navigation', { name: '编辑工具' }).getByRole('button', { name: '裁剪' }).click()
     await edit.getByRole('button', { name: '右转 90°' }).click()
     await edit.getByRole('complementary', { name: '编辑面板' }).getByRole('button', { name: '完成' }).click()
-    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('顺时针 90°')
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toContainText('裁剪')
     await window.keyboard.press('Escape')
     await expect(edit).toHaveCount(0)
     // Turned a quarter, the landscape picture now stands upright on the canvas.
@@ -1388,7 +1389,7 @@ test('dragging a step card before another reorders the steps and undo puts them 
     const panel = editPanel(window)
     const names = editStates(window).locator('.state-name')
     const faces = editStates(window).locator('.state-face')
-    const [turned, asked] = ['顺时针 90°', '把天空换成黄昏']
+    const [turned, asked] = ['裁剪', '把天空换成黄昏']
     for (const [i, name] of ['裁剪', '指令编辑', '裁剪'].entries()) {
       await rail.getByRole('button', { name }).click()
       if (name === '裁剪') {
@@ -1540,7 +1541,10 @@ async function objectMode(window: Page) {
   const picture = node(window, '灯塔')
   await picture.locator('.card2d-title > svg').dblclick()
   await editRail(window).getByRole('button', { name: '局部重绘' }).click()
+  // Taken in hand, the tool has the engine look at the picture; past its answer, every ask is of a click.
+  const looked = window.waitForResponse('**/rpc/selectObject')
   await editPage(window).getByRole('button', { name: '选择对象' }).click()
+  await looked
   const panel = editPanel(window)
   const tool = window.locator('.mask-tool')
   /** Clicks the picture at a share of its width and height, once the page has brought it to its place. */
@@ -1681,7 +1685,9 @@ test('inverting the mask while an object is being found drops the answer and sto
     await click(0.2, 0.5)
     const invert = editPage(window).getByRole('button', { name: '反选' })
     await expect(invert).toBeEnabled()
+    const looked = window.waitForResponse('**/rpc/selectObject')
     await editPage(window).getByRole('button', { name: '选择对象' }).click()
+    await looked
     let hold: (route: Route) => void = () => undefined
     const held = new Promise<Route>((resolve) => (hold = resolve))
     await app.context().route('**/rpc/selectObject', (route) => hold(route))

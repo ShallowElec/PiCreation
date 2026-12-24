@@ -200,6 +200,7 @@ test('a LoRA imported while no engine is installed says 未安装 in its details
     'picreation.a1111',
     'picreation.backend-diffusers',
     'picreation.backend-moss',
+    'picreation.backend-onnx',
     'picreation.backend-sdcpp',
     'picreation.comfyui',
   ]

@@ -179,6 +179,18 @@ it('connects a picture into a taken port that takes one line in place of the lin
   )
 })
 
+it('connects a layout as a photo, whose depth is read first', async () => {
+  const at = (id: string) => ({ ...picture('a cat'), id })
+  const session = { document: { nodes: { a: at('a'), c: at('c') }, edges: {} }, rev: 1, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [{ id: 'd', name: 'Depth', kinds: ['depth'] }] }
+  const follows = { id: 'm', name: 'm', tiers: [], backend: 'k', capabilities: ['text-to-image', 'control'] }
+  store.set({ backend: { models: [follows], backends: [{ id: 'k', offers }] } as unknown as BackendInfo })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'f' }, rev: 2 })
+  await connect(store, 'a', 'c', 'control')
+  expect(execute).toHaveBeenCalledWith(expect.objectContaining({ command: 'edge.connectLayout', args: { from: 'a', to: 'c' } }))
+})
+
 it('connects a text into a picture’s prompt with its words going after the picture’s own', async () => {
   const words = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
   const session = { document: { nodes: { t: words, c: { ...picture('a cat'), id: 'c' } }, edges: {} }, rev: 1, runs: [] }

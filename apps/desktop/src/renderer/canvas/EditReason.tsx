@@ -17,7 +17,7 @@ import { atOnce, type StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, WaitAgain, type StepsPrice } from './RecipeBar'
 import { Away, Instead, OfferButton, RunStatus, useAway } from './RunStatus'
-import { blockerWords, insteadUpTo, isBusy, placesOf, stepName } from './stepState'
+import { blockerWords, insteadUpTo, isBusy, LACK_WORDS, placesOf, stepName } from './stepState'
 
 export function Reason({
   store,
@@ -91,7 +91,8 @@ export function useRunReason(store: Store, page: EditPage, message: string | und
 /**
  * What stands over the button of `step`, set to `settings`; null while nothing does. `off` is why the button would do
  * nothing: a line of its own where no other says it, as what the step still lacks, or that its engine is starting. A
- * run that would wait for an engine first says so, with the place it could go at once for money.
+ * run that would wait for an engine first says so, with the place it could go at once for money. What the step's card
+ * says it needs on this machine (`carded`, see FirstUse.tsx) is not said again.
  */
 export function useStepReason(
   store: Store,
@@ -100,6 +101,7 @@ export function useStepReason(
   settings: Step['settings'],
   kinds: StepKinds,
   off: string | undefined,
+  carded: boolean,
 ): ReactNode {
   const { c, run, link, writer, node, p } = page
   const { checks, problem, retry } = page.checks
@@ -107,6 +109,7 @@ export function useStepReason(
   const backend = useStore(store, (s) => s.backend)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const { links } = frames(p)
   const earlier = links.slice(
     0,
@@ -166,14 +169,15 @@ export function useStepReason(
         <Way label="重试" go={retry} />
       </Reason>
     )
-  const needed = c.data.needs.map((task) => taskBlocker(task, backend)).find((why) => why !== undefined)
-  if (needed !== undefined) return <Reason store={store} text={needed} />
+  const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((why) => why !== undefined)
+  if (needed !== undefined) return carded ? null : <Reason store={store} text={needed} />
 
   const check = checks.get(step.id)
   const held = check?.cause === 'waiting' ? earlier : stale
   const before = held.find((l) => l.step.on && checks.get(l.step.id)?.blocker !== undefined && checks.get(l.step.id)?.cause !== 'waiting')
   // What the step lacks itself, and an engine that is starting, are no trouble: the button's own line says them.
   const stopped = check?.cause !== undefined && check.cause !== 'starting' && !(check.cause === 'waiting' && before)
+  if (carded && check?.cause !== undefined && check.cause in LACK_WORDS) return null
   if (stopped && check.blocker !== undefined)
     return (
       <Reason store={store} text={blockerWords(check)?.tip ?? check.blocker} detail={check.detail} bad={check.cause === 'fault'}>
@@ -264,20 +268,24 @@ function Mend({
   check: StepCheck
   settings: Step['settings']
 }) {
+  const fallback = useStore(store, act.fallbackModel)
   const own = Object.entries(c.data.settings).find(([, f]) => f.type === 'model')?.[0]
   switch (check.cause) {
     case 'fault':
       return <Way label="重试" go={page.checks.retry} />
     case 'missing':
       if (own !== undefined && settings[own]) return <Way label="改用自动" go={() => page.writer.set({ [own]: '' })} />
-      if (page.doc.recipe) return <SwapModel store={store} ids={[page.node]} />
+      if (page.doc.recipe && fallback !== '') return <SwapModel store={store} ids={[page.node]} />
       return <Way label="去引擎与平台" go={() => jump(store, placeAt('engine'))} />
     case 'refused':
       // It draws with the picture's model, which 原图 changes. A size past the app's own limit is no model's fault.
       return own === undefined && page.doc.recipe && !(check.output && sizeBlocker(check.output)) ? (
         <Way label="更换模型" go={() => page.do.look(null)} />
       ) : null
-    // Mended before it, by the engine coming up, or in its own settings.
+    // Mended in the card of what it needs, before it, by the engine coming up, or in its own settings.
+    case 'uninstalled':
+    case 'unsupported':
+    case 'stopped':
     case 'waiting':
     case 'starting':
     case undefined:

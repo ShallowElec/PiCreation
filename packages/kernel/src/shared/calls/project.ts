@@ -1,7 +1,7 @@
 /** Calls that open, name, place, list and trash projects, say which app version ran before, and save what the user likes. */
 import { z } from 'zod'
 import type { Install, MovedProject, Navigation, ProjectSummary } from '../api'
-import { preferencesSchema, settingsSchema } from '../prefs'
+import { preferencesPatchSchema, settingsSchema } from '../prefs'
 import { absolutePath, call, type CallTable } from '../rpc'
 
 /**
@@ -51,6 +51,11 @@ export const projectCalls = {
   forgetProject: call('own', absolutePath('项目文件夹')).returns(),
   /** The app version run before this one, with the project format it wrote; null when no other ran here. */
   installs: call('view').returns<Install | null>(),
-  saveSettings: call('own', settingsSchema).returns(),
-  savePreferences: call('own', preferencesSchema).returns(),
+  /** Changes the defaults for new pictures named and leaves the others as they are, as `savePreferences` does. */
+  saveSettings: call('own', settingsSchema.partial()).returns(),
+  /**
+   * Changes the preferences named and leaves the others as they are, of `taskModels` the tasks named, null for one taken
+   * back; the person's pages hear all of them on `person`, and again as they were when they could not be kept.
+   */
+  savePreferences: call('own', preferencesPatchSchema).returns(),
 } satisfies CallTable

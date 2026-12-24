@@ -1,6 +1,7 @@
 /** What a run is about to cost, before it runs: the number a budget weighs and the runs show beside a priced job. */
 import type { CheckResult, Cost } from '@picreation/plugin-api'
 import type { Job } from './backend'
+import type { Hourly, Listed } from './shared/steps'
 
 /** What an estimate asks of the backends. */
 export interface Pricing {
@@ -23,3 +24,9 @@ export async function estimate(job: Job, backends: Pricing): Promise<Cost | null
   )
   return cost && { ...cost, amount: cost.amount * (job.recipe.count - (job.skip ?? 0)) }
 }
+
+/** `requests` that cost `cost` together where `at` says, as an estimate names them when the price there is by the hour. */
+export const byTheHour = (at: Listed | undefined, requests: number, cost: Cost | null | undefined): { hourly?: Hourly[] } =>
+  at && cost && at.prices.some((p) => p.per === 'hour')
+    ? { hourly: [{ ...at, requests, each: { ...cost, amount: cost.amount / requests } }] }
+    : {}

@@ -3,8 +3,9 @@
  * and the values each starts from, which the settings page also reads to mark a setting changed and to reset it.
  */
 import { z } from 'zod'
-import type { Settings, UpdatePolicy } from './api'
+import type { Preferences, Settings, UpdatePolicy } from './api'
 import { modelQuerySchema, pathIn, type CurrentIds } from './models'
+import { keptSchema } from './steps'
 
 export const settingsSchema = z.object({
   model: z.string(),
@@ -40,11 +41,28 @@ export const preferencesSchema = z.object({
   // Any section id: one a later version no longer has opens the place's first.
   modelsTab: z.string().min(1),
   recentAdds: z.array(z.string().min(1)),
+  taskModels: z.record(z.string(), keptSchema),
   advanced: z.boolean(),
   exportFolder: z.string(),
   aiMark: z.boolean(),
   formerProjects: z.string(),
 })
+
+/** A change of the preferences named, and of `taskModels` of the tasks named alone: null takes back the yes to one. */
+export const preferencesPatchSchema = preferencesSchema.partial().extend({
+  taskModels: z.record(z.string(), keptSchema.nullable()).optional(),
+})
+export type PreferencesPatch = z.infer<typeof preferencesPatchSchema>
+
+/**
+ * `kept` with what `patch` names. Each task of `taskModels` is changed alone: with all of them in every change, a yes to
+ * paying taken back on one page would come back with the next change of another that had not heard of it.
+ */
+export function withPreferences<P extends Partial<Preferences>>(kept: P, { taskModels, ...patch }: PreferencesPatch): P {
+  if (!taskModels) return { ...kept, ...patch }
+  const places = Object.entries({ ...kept.taskModels, ...taskModels }).filter(([, place]) => place !== null)
+  return { ...kept, ...patch, taskModels: Object.fromEntries(places) }
+}
 
 /**
  * Node sends requests through an http or https proxy only. Electron's sessions take the same proxy but not a user name
@@ -88,6 +106,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     modelsSort: 'name',
     modelsTab: 'models',
     recentAdds: [],
+    taskModels: {},
     advanced: false,
     exportFolder: '',
     aiMark: false,
@@ -108,15 +127,13 @@ export function defaultSettings(models: { id: string; tiers: string[] }[]): Sett
 }
 
 /**
- * `settings` with the default model named by its id now (`current`), as a project's recipes are once a backend names a
- * file its own way no more or the library hashes it; `settings` itself when it already is, or no backend knows it. On a
- * `server`, whose pages are sent no path, a default model no backend knows whose id holds one is dropped instead, so new
- * pictures take the first model.
+ * The default model `model` by its id now (`current`), as a project's recipes name theirs once a backend names a file its
+ * own way no more or the library hashes it; as it is when no backend knows it. On a `server`, whose pages are sent no
+ * path, one no backend knows whose id holds one is dropped instead, so new pictures take the first model.
  */
-export function renamedSettings(settings: Settings, current: CurrentIds, server = false): Settings {
-  const model = settings.model && current('model', settings.model)
-  if (model && model !== settings.model) return { ...settings, model }
-  return server && !model && pathIn(settings.model) ? { ...settings, model: '' } : settings
+export function renamedDefault(model: string, current: CurrentIds, server = false): string {
+  const now = model && current('model', model)
+  return now || (server && pathIn(model) ? '' : model)
 }
 
 export const updatePolicySchema = z.enum(['notify', 'auto', 'pinned'] as const satisfies readonly UpdatePolicy[])

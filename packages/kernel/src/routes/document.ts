@@ -172,14 +172,16 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       return backends.edit(s.runJob(node, accountOf(ctx.principal)), (asset) => s.project.assetPath(asset))
     },
     checkSteps: (node, options, ctx) => current().checkSteps(node, accountOf(ctx.principal), options),
-    // Each click selects on the model the app picks for the task, which may charge for it, so it is a spend of the person's.
-    selectObject: (asset, points, ctx) =>
+    // Each click selects on a model that may charge for it, so it is a spend of the person's.
+    selectObject: (asset, points, place, ctx) =>
       current().selectObject(
         asset,
         points,
         (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }),
         namedAccount(ctx.principal),
+        place,
       ),
+    depthMap: (asset, ctx) => current().depthMap(asset, namedAccount(ctx.principal)),
   }
 }
 

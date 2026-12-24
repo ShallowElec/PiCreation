@@ -17,7 +17,8 @@ import {
 import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
-import type { Preferences, Settings } from '@picreation/kernel/shared/api'
+import type { Settings } from '@picreation/kernel/shared/api'
+import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
@@ -33,7 +34,7 @@ import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } f
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
-import { holds, noteSending, type State, type Store } from '../store'
+import { holds, noteSaving, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
 import { saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
@@ -126,11 +127,13 @@ export function logPage(where: string, message: string, level: 'warn' | 'error' 
     .catch((e: unknown) => console.error('[log] could not log:', e))
 }
 
-/** Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch. */
-export function savePreferences(store: Store, patch: Partial<Preferences>): void {
-  const next = { ...store.state.preferences, ...patch }
-  store.set({ preferences: next })
-  void api.savePreferences(next).catch(failed)
+/**
+ * Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch and is sent
+ * only these, as another page may have changed others.
+ */
+export function savePreferences(store: Store, patch: PreferencesPatch): void {
+  store.set({ preferences: withPreferences(store.state.preferences, patch) })
+  void noteSaving(store, { preferences: patch }, api.savePreferences(patch)).catch(failed)
 }
 
 /** Has exports show 「AI 生成」 on what a model made, or not: one choice for every export, kept for the next time. */
@@ -142,9 +145,8 @@ export function setAiMark(store: Store, aiMark: boolean): void {
 
 /** Changes some of the defaults for new pictures, as `savePreferences` does the preferences. */
 export function saveSettings(store: Store, patch: Partial<Settings>): void {
-  const next = { ...store.state.settings, ...patch }
-  store.set({ settings: next })
-  void api.saveSettings(next).catch(failed)
+  store.set({ settings: { ...store.state.settings, ...patch } })
+  void noteSaving(store, { settings: patch }, api.saveSettings(patch)).catch(failed)
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */
@@ -242,7 +244,8 @@ export const createdId = (outcome: Outcome | Declined | Unsaved): string | null 
 
 /**
  * Connects picture or text `from` to picture `to` at `role`, or says why it cannot. A socket that takes one line and has
- * one gets the new line in its place, in the same undo step. A text's words go after the picture's own prompt.
+ * one gets the new line in its place, in the same undo step. A text's words go after the picture's own prompt, and a
+ * layout is taken for a picture whose depth is read first.
  */
 export async function connect(store: Store, from: string, to: string, role: Socket): Promise<void> {
   const { doc, backend } = store.state
@@ -253,6 +256,7 @@ export async function connect(store: Store, from: string, to: string, role: Sock
   }
   const replace = replacedLine(doc, to, role)?.id
   if (role === PROMPT) await sendSeen(store, 'edge.connectText', { from, to, mode: NEW_TEXT_MODE, ...(replace && { replace }) })
+  else if (role === 'control') await sendSeen(store, 'edge.connectLayout', { from, to, ...(replace && { replace }) })
   else await sendSeen(store, 'edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 

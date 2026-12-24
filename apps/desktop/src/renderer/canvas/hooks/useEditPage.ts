@@ -44,6 +44,7 @@ import {
   type StepDef,
 } from '../editPage'
 import { chooseMaskMode, findsObject, type MaskMode } from '../MaskTool'
+import { OBJECT_TASK, startOn } from '../objectPlace'
 import { isBusy, placesOf, runMaking, stepName, type RunningState, type StepsOffer } from '../stepState'
 import { StepWriter, type Sending } from '../stepWriter'
 import type { Editing, EditingState } from './useEditMode'
@@ -287,7 +288,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           ? { kind: hand.kind, version: link.step.version, settings: { ...link.step.settings, ...writer.patch() }, after: page.step }
           : undefined
       const free = without(e, page)
-      const taken = handOf(doc, kinds, who, c, free.step, free.had, tried)
+      const next = handOf(doc, kinds, who, c, free.step, free.had, tried)
+      const taken = { ...next, start: startOn(store.state, c, next.start) }
       put({ ...free, focused: false, hand: taken, marking: maskIn(c, setOf(doc, who, taken)) !== null })
     }
     const look = (step: string | null) => {
@@ -350,7 +352,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           if (!c) return
           take(kindName(c))
         }
-        chooseMaskMode(mode, mode === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
+        chooseMaskMode(mode, mode === 'object' ? taskBlocker(OBJECT_TASK, store.state.backend, holds(store.state, 'admin')) : undefined)
         change({ marking: true, held: false })
       },
       compare(from) {

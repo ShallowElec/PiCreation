@@ -1382,6 +1382,27 @@ input.number {
   gap: 10px;
 }
 
+/* The depth map read from a layout input, in the picture's shape from the start, so nothing moves as it comes. */
+.depth-map {
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  height: 120px;
+  max-width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--sr-s2);
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.depth-map img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
 /* A role as a tag, and a role's chip that changes it, in the role's colour as its line is. */
 .role-tag,
 .role-chip > .chip-wrap > .chip {
@@ -2663,11 +2684,13 @@ input.number {
 
 /* A failure's own words, under its sentence: selectable, and broken anywhere, as a path has no spaces. */
 .toast-detail {
+  display: block;
   flex-basis: 100%;
   margin-top: 6px;
   color: var(--sr-t3);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+  white-space: pre-line;
   user-select: text;
 }
 
@@ -5933,6 +5956,65 @@ input.frame-name {
 /* It has the keys' focus once its tool is put away: there is nothing else on the page a ring round it would tell it from. */
 .canvas.editing .node {
   outline: none;
+}
+
+/* What a tool still needs on this machine (FirstUse.tsx): how much it downloads, then how far that has got. */
+.first-use {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--sr-s2);
+  color: var(--sr-t2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/*
+ * The tool's name, why a download stopped and how far it is each take a line of their own; the rest shares one where it
+ * fits.
+ */
+.first-use :is(strong, .bad, .first-use-bar) {
+  flex-basis: 100%;
+}
+
+.first-use-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.first-use strong {
+  color: var(--sr-t1);
+}
+
+.first-use .ui-meter {
+  flex: 1;
+}
+
+.first-use .icon-button {
+  margin-left: auto;
+}
+
+/* On the card's own ground the quiet button would read as words. */
+.first-use .edit-action.quiet {
+  background: var(--sr-s4);
+}
+
+.first-use .edit-action.quiet:hover {
+  background: var(--sr-s5);
+}
+
+/* 详情 stands with the buttons, and what it opens under all of them. */
+.first-use .said-box {
+  order: 1;
+}
+
+.first-use .link {
+  color: var(--sr-t2);
+  font-size: 12.5px;
 }
 
 /* A field's name with a chip at its end, such as a crop's 比例 and 重置. */

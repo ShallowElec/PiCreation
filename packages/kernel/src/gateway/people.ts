@@ -8,15 +8,15 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeAtomic } from '../project'
 import { PERSON_FILES } from '../secrets'
-import { personSchema, type Person } from '../workspace'
+import { patched, personSchema, type Person, type PersonPatch } from '../workspace'
 
 export class People {
   readonly #root: string
   readonly #log: (line: string) => void
   readonly #people = new Map<string, Person>()
   readonly #loading = new Map<string, Promise<void>>()
-  /** Each person's file being written, one write after another, so an older one never lands last. */
-  readonly #saving = new Map<string, Promise<void>>()
+  /** The end of each person's last patch, which the next waits for, so that it builds on what that one saved. */
+  readonly #patching = new Map<string, Promise<void>>()
 
   constructor(root: string, log: (line: string) => void) {
     this.#root = root
@@ -28,19 +28,26 @@ export class People {
     return this.#people.get(account) ?? {}
   }
 
-  /** Sets the fields `patch` names on the person's state as it is now; answers the state after, once it is saved. */
-  async patch(account: string, patch: Partial<Person>): Promise<Person> {
-    await this.#load(account)
-    // From here to the write's start nothing waits, so the next patch builds on this one.
-    const person = personSchema.parse({ ...this.#people.get(account), ...patch })
-    this.#people.set(account, person)
-    const file = this.#file(account)
-    const write = () => writeAtomic(file, JSON.stringify(person, null, 2), 0o600)
+  /**
+   * Sets what `patch` names on the person's latest state (`patched`); answers the state after, once it is saved. One
+   * that cannot be saved changes nothing: what is known here is what the file holds.
+   */
+  patch(account: string, patch: PersonPatch): Promise<Person> {
+    const apply = async () => {
+      await this.#load(account)
+      const person = personSchema.parse(patched(this.#people.get(account) ?? {}, patch))
+      await writeAtomic(this.#file(account), JSON.stringify(person, null, 2), 0o600)
+      this.#people.set(account, person)
+      return person
+    }
+    const done = (this.#patching.get(account) ?? Promise.resolve()).then(apply)
     // One that failed was reported to its caller and does not stop the next.
-    const saved = (this.#saving.get(account) ?? Promise.resolve()).then(write, write)
-    this.#saving.set(account, saved)
-    await saved
-    return person
+    const ended = done.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.#patching.set(account, ended)
+    return done
   }
 
   /** Forgets what is kept of `account` in memory, as their folder moved, to be read again from where it is next time. */

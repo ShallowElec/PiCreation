@@ -1,15 +1,19 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
+import type { ProjectDocument } from '@picreation/core'
 import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
+  currentInputs,
   fitChange,
   inputEdges,
   pictureToCome,
   placeOf,
   readImage,
+  readsDepth,
   remakesSame,
   runRecipe,
   stepChain,
   sumCosts,
+  type Recipe,
 } from '@picreation/kernel/shared/image'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
@@ -21,7 +25,19 @@ import { useEditSteps } from '../../registry'
 import { lostJob, useStore, type Store } from '../../store'
 import { stateTip } from '../../ui/labels'
 import { useStepChecks } from '../EditLayer'
-import { blockerWords, checkStepsOnce, staleCosts, noteStepChecks, runStepOf, stepChecksKey, stepName, type RunStep } from '../stepState'
+import { unpricedRun } from '../RecipeBar'
+import {
+  blockerWords,
+  checkStepsOnce,
+  noteStepChecks,
+  runStepOf,
+  staleCosts,
+  stepChecksKey,
+  stepName,
+  sumSteps,
+  type RunStep,
+  type StepsSum,
+} from '../stepState'
 
 /** What a backend says about running a picture's recipe with one model: `model` is how that model is named. */
 export interface ModelCheck {
@@ -44,6 +60,21 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
   })
 }
 
+/**
+ * What the check of picture `id` reads besides where a layout input is a photo (`readsDepth`): which photo, as its depth
+ * map may be there already, and the engines that can read one now, as one just installed.
+ */
+const depthKey = (doc: ProjectDocument, info: BackendInfo, id: string, recipe: Recipe): unknown[] =>
+  readsDepth(recipe)
+    ? [
+        currentInputs(doc, id).find((i) => i.role === 'control')?.asset ?? null,
+        placesKey(
+          info,
+          info.models.filter((m) => m.capabilities.includes('depth')).map((m) => m.id),
+        ),
+      ]
+    : []
+
 /** How long a check waits after the last change, so typing or dragging a slider asks once. */
 const CHECK_AFTER_MS = 400
 
@@ -65,6 +96,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         others,
         inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
+        depthKey(doc, backend, id, recipe),
       ])
     : ''
   const [result, setResult] = useState<{ key: string; checks: ModelCheck[] } | null>(null)
@@ -103,7 +135,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
  * made; a picture without a recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it
  * from running, and nor does one whose run only waits for a job that was lost (`lostJob`).
  */
-export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[] } | null {
+export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[]; unpriced?: boolean } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const kinds = useEditSteps(store)
@@ -121,10 +153,11 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
       recipe,
       inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
       placesKey(backend, [recipe.model]),
+      depthKey(doc, backend, id, recipe),
     ]),
     stepsKeys,
   ])
-  const [result, setResult] = useState<{ seconds?: number; costs: Cost[] } | null>(null)
+  const [result, setResult] = useState<{ seconds?: number; costs: Cost[]; unpriced?: boolean } | null>(null)
   useEffect(() => {
     if (!recipes.length) return
     let live = true
@@ -135,14 +168,16 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
         return at === null ? Promise.resolve(NO_STEPS) : stepsCost(store, id, at, kinds).catch(() => NO_STEPS)
       })
       void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
-        const fine = settled.flatMap((s, i) =>
-          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS }] : [],
-        )
+        const fine = settled.flatMap((s, i) => {
+          const [model, count] = [recipes[i]?.recipe.model ?? '', Number(left.split(',')[i])]
+          return s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, model, count, steps: after[i] ?? NO_STEPS }] : []
+        })
         const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
         const costs = sumCosts(
           fine.flatMap(({ cost, count, steps }) => [...(cost ? [{ ...cost, amount: cost.amount * count }] : []), ...steps.costs]),
         )
-        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs })
+        const unpriced = fine.some(({ steps, model, cost }) => steps.unpriced || unpricedRun(store.state.backend, model, cost))
+        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, unpriced })
       })
     }, CHECK_AFTER_MS)
     return () => {
@@ -179,6 +214,8 @@ export function useQueuedStepChecks(store: Store): void {
 /** What a picture's run button runs of its edit steps after making it: what they take and cost, and where they stop. */
 export interface StepsEstimate {
   costs: Cost[]
+  /** One of them goes to a platform at a price nobody knows, which `costs` leaves out. */
+  unpriced?: boolean
   seconds?: number
   /** The first step that cannot run, by its name, and why, as its card says it: the run stops there. */
   stop?: { name: string; tip: string }
@@ -248,7 +285,7 @@ async function stepsCost(store: Store, id: string, key: string, kinds: ReturnTyp
   const words = blockerWords(blocked)
   const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
   return {
-    costs: sumCosts(ran.flatMap((c) => c.costs)),
+    ...sumSteps(ran),
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
     ...(words ? { stop: { name: stepName(kinds, kind), tip: words.tip } } : {}),
   }
@@ -270,8 +307,8 @@ export interface Failure {
   stuck: boolean
   /** That step's check has not come yet, so whether it is `stuck` is not known, and no 重试 is offered until it is. */
   checking: boolean
-  /** What the edit steps that running it again goes through cost together, by currency. */
-  costs: Cost[]
+  /** What the edit steps that running it again goes through cost together. */
+  costs: StepsSum
 }
 
 /**

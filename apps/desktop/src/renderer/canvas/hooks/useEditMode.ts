@@ -37,6 +37,7 @@ import { availability, editable, padOf, type StepKinds } from '../EditLayer'
 import { editArea, handOf, inUse, maskIn, opensOn, setOf, toolsOf, type Left, type Place } from '../editPage'
 import { besides, bounds, cardFootprint, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
+import { startOn } from '../objectPlace'
 import { moveStep } from '../StateRow'
 import { useEditPage } from './useEditPage'
 import type { Picture } from '../layers/NodesLayer'
@@ -192,13 +193,15 @@ export function useEditMode(m: EditMode) {
       if (!item || !canEdit(node)) return false
       const { p } = item
       const who = drafterOf(store.state)
-      const unavailable = availability(toolsOf(p, steps), store.state.backend)
+      // What is still to install runs nothing yet, so it is no tool to open on.
+      const unavailable = availability(toolsOf(p, steps), store.state.backend, false)
       const focused = focus && depth
       // In 3D it is looked at as used. Flat, the tool left on it is taken up.
       const { step, tool } = opensOn(p, steps, who, store.state.runs.get(node), unavailable, focused ? { state: inUse(p) } : asked)
       // Who may only look at the project gets the page without its tools.
       const c = tool && holds(store.state, 'edit') ? steps.get(tool) : undefined
-      const hand = c ? handOf(p, steps, who, c, step) : null
+      const taken = c && handOf(p, steps, who, c, step)
+      const hand = c && taken ? { ...taken, start: startOn(store.state, c, taken.start) } : null
       const back = editingRef.current?.back ?? view.open?.back ?? view.camera
       // Open, the panel would cover the lower half of the picture just asked for; its bar has the tool and the button.
       if (isSheet()) store.set({ inspectorFolded: true })

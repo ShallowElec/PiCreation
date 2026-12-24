@@ -23,7 +23,12 @@ export type MediaKind = 'image' | 'video' | 'audio'
  * `GenerateRequest.media`: `remove-background` cuts the subject out of a picture, onto transparency; `segment` makes a
  * mask (white is the object) of the object at `params.points`, each `{ x, y, include }` in the picture's pixels. Each
  * click of an object selection asks `segment` again with all the object's points, and the app keeps nothing between
- * the requests, so a backend whose model encodes the picture first (as SAM does) keeps that per input file itself;
+ * the requests, so a backend whose model encodes the picture first (as SAM does) keeps that per input file itself. With
+ * no points it does only that and answers with an empty mask: the app asks so before the first click, of a backend of the
+ * person's own machine that names no price, and a backend may refuse; `erase` takes a second file, a mask of the
+ * picture's size, white on what goes and black on the rest, and answers with the picture at the same size, what goes made
+ * up from what is round it: the app puts back only that, so the rest need not come back exact; `depth` answers with a
+ * picture of the same size in grays, each pixel the lighter the nearer it is, as a depth `control` takes it;
  * `video-interpolate` adds frames between a video's frames; `video-upscale` enlarges a video; `video-to-audio` gives a
  * video sound that fits it; `text-to-speech` speaks the prompt; `camera-angle` shows what is in a picture from where
  * `params` says the camera stands: `azimuth`, degrees round it from its front by way of its right side (90),
@@ -46,6 +51,8 @@ export type KnownCapability =
   | 'text-to-audio'
   | 'remove-background'
   | 'segment'
+  | 'erase'
+  | 'depth'
   | 'instruct-edit'
   | 'camera-angle'
   | 'video-interpolate'
@@ -155,6 +162,8 @@ export interface ModelChoice extends Choice {
   seconds?: number
   /** What a run usually costs, per tier, when the provider charges a known price. */
   prices?: Price[]
+  /** It runs on the processor alone, so a server that charges for the time on its GPU charges nothing for it. */
+  processorOnly?: true
   /** More fields of its own; a catalog with a field of a type `recipeFields` does not take is refused, naming it. */
   fields?: ModelField[]
   /**

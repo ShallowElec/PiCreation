@@ -178,6 +178,7 @@ const baseSpec = {
   cwd: z.string().refine(isAbsolute, 'an absolute folder').optional(),
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'an environment variable name'), z.string()).optional(),
   net: z.array(z.string().min(1)).optional(),
+  nice: z.int().min(0).max(19).optional(),
   components: z.array(z.string().min(1)).optional(),
   stop: z.strictObject({ line: z.string().optional(), graceMs: z.int().min(0).optional() }).optional(),
   log: z.strictObject({ stderr: z.enum(['python', 'plain']).optional(), skip: needles.optional() }).optional(),
@@ -376,7 +377,8 @@ class Launcher {
       if (!exitHooked) process.on('exit', killLive)
       exitHooked = true
       live.add(child)
-      if (this.#owner.nice !== undefined) giveWay(child, this.#owner.nice, (message) => this.log('warn', `${name}: ${message}`))
+      const nice = spec.nice ?? this.#owner.nice
+      if (nice !== undefined) giveWay(child, nice, (message) => this.log('warn', `${name}: ${message}`))
     }
     void ended.then(() => live.delete(child))
     // A write to a program that is going away fails (EPIPE) before its exit is seen; the next write says so.

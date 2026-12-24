@@ -177,6 +177,19 @@ export function timeLeft(seconds: number): string {
 export const bytes = (n: number | undefined): string => (n === undefined ? '' : sizeText(n))
 
 /**
+ * Bytes so far out of the whole, the whole as every other place gives a size (`bytes`), so one file has one size
+ * everywhere: 15.1 / 22.4 GB in one unit, as one figure, or 30 MB / 1.8 GB while the part done is in a smaller unit,
+ * so the first tens of megabytes of a few gigabytes count up rather than stay at 0.0.
+ */
+export function amount(done: number, size: number | undefined): string {
+  if (size === undefined) return bytes(done)
+  if (done <= 0) return `0 / ${bytes(size)}`
+  const [doneText, whole] = [bytes(done), bytes(size)]
+  const unit = (text: string) => text.slice(text.lastIndexOf(' '))
+  return unit(doneText) === unit(whole) ? `${doneText.slice(0, doneText.lastIndexOf(' '))} / ${whole}` : `${doneText} / ${whole}`
+}
+
+/**
  * A size a rule sets in whole gibibytes, such as the server's 2 GiB disk floor, as the rule says it, 2 GB, where `bytes`
  * would make an odd 2.1 GB of it; any other size as `bytes` says it.
  */

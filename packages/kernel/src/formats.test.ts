@@ -159,6 +159,12 @@ describe('downgrade', () => {
 
   it.each([
     {
+      to: 5,
+      params: { recipe: { ...recipe, control: { ...recipe.control, from: 'picture' } } },
+      edge: 'control',
+      lost: ['1 组参数的构图输入图片'],
+    },
+    {
       to: 2,
       params: {
         recipe: { ...recipe, output: 'video' },
