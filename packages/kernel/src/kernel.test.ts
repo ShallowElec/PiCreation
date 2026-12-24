@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
 import type { KernelReport, ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
+import { encodePng } from '../../provider-kit/test/fake.ts'
 import { lies, photo, UPRIGHT } from './fakePhoto'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
@@ -27,7 +28,10 @@ import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
+import { Unfinished } from './unfinished'
 import { patched, type Person } from './workspace'
+
+const png = (shade: number) => encodePng(Uint8Array.of(shade, 0, 0, 255), 1, 1)
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -822,6 +826,111 @@ it('charges at its start what a machine that no longer answers still owes, to th
   }
 })
 
+it('keeps every edit made while the project that is open is opened again', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    const { project } = await kernel.session()
+    const args = { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } }
+    let made = 0
+    const edit = async () => {
+      if ((await kernel.execute({ command: 'node.create', args })).ok) made++
+    }
+    for (let again = 0; again < 3; again++) {
+      let opening = true
+      const opened = kernel.openProject(project.dir).finally(() => (opening = false))
+      do {
+        await edit()
+        await new Promise((resolve) => setImmediate(resolve))
+      } while (opening)
+      await opened
+    }
+    await edit()
+    await kernel.close()
+    const { document } = JSON.parse(await readFile(join(project.dir, 'project.json'), 'utf8')) as { document: { nodes: object } }
+    expect(Object.keys(document.nodes)).toHaveLength(made)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it.each<[string, (project: string, data: string) => Promise<void>]>([
+  [
+    'its ledger has a cut line and cannot be written',
+    async (project) => {
+      await mkdir(join(project, 'agent'))
+      await writeFile(join(project, 'agent', 'ledger.jsonl'), '{"at":', { mode: 0o400 })
+    },
+  ],
+  ['its ledger cannot be read', (project) => mkdir(join(project, 'agent', 'ledger.jsonl'), { recursive: true }).then(() => undefined)],
+  [
+    'the list of projects cannot be written',
+    async (_, data) => {
+      await rm(join(data, 'prefs.json'), { force: true })
+      await mkdir(join(data, 'prefs.json', 'in-the-way'), { recursive: true })
+    },
+  ],
+])('keeps the project that is open when another does not open, as %s', async (_, breaks) => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    const { project } = await kernel.session()
+    const other = join(dir, '别处')
+    await mkdir(other)
+    await breaks(other, join(dir, 'data'))
+    await expect(kernel.openProject(other)).rejects.toThrow()
+    expect((await kernel.session()).project).toEqual(project)
+    expect((await kernel.listProjects()).map((p) => p.dir)).toEqual([project.dir])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('leaves no empty project behind for each new one that could not be opened', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  try {
+    const { project } = await kernel.session()
+    await rm(join(dir, 'data', 'prefs.json'), { force: true })
+    await mkdir(join(dir, 'data', 'prefs.json', 'in-the-way'), { recursive: true })
+    await expect(kernel.newProject()).rejects.toThrow()
+    expect([(await kernel.session()).project, await readdir(join(dir, 'projects'))]).toEqual([project, [basename(project.dir)]])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('takes away what a kernel that was killed had not finished writing, and nothing it did not note', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const projects = join(dir, 'projects')
+  const theirs = `.picreation-${randomUUID()}`
+  await mkdir(join(projects, theirs), { recursive: true })
+  // A note that cannot be read, met first.
+  const unreadable = '00000000-0000-4000-8000-000000000000'
+  await mkdir(join(dir, 'data', 'unfinished', unreadable), { recursive: true })
+  let left = ''
+  const written = Promise.withResolvers<void>()
+  void new Unfinished(join(dir, 'data', 'unfinished'), () => undefined).in(projects, async (path) => {
+    left = path
+    await mkdir(join(path, 'assets'), { recursive: true })
+    written.resolve()
+    // As one that is killed goes no further.
+    return new Promise(() => undefined)
+  })
+  await written.promise
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, version: '1.2.3', fakeBackend: true })
+  try {
+    await vi.waitFor(async () => expect(await readdir(join(dir, 'data', 'unfinished'))).toEqual([unreadable]))
+    expect([existsSync(left), existsSync(join(projects, theirs))]).toEqual([false, true])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('closes a different session for each of two project switches that overlap', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
@@ -852,10 +961,10 @@ it('reads the ledger of the project it opens only once the session before has cl
       order.push('read')
       return open(...args)
     })
-    // Read earlier, it would miss what the runs of that session spent as they stopped, when the project is the same.
+    // Read only earlier, it would miss what that session put down to this project as it closed.
     await mkdir(join(dir, 'a'))
     await kernel.openProject(join(dir, 'a'))
-    expect(order).toEqual(['closed', 'read'])
+    expect(order.slice(-2)).toEqual(['closed', 'read'])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -1402,7 +1511,7 @@ it('tells a server the ids of its share links once its project is open and each 
     sharesChanged,
   })
   try {
-    const asset = await kernel.importImage(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    const asset = await kernel.importImage(png(1))
     const params = { name: '灯塔', recipe: null, results: [{ asset, width: 1, height: 1 }], current: 0, size: 100, steps: [], outputs: {} }
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
@@ -1564,7 +1673,7 @@ it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string
   const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const before = (await kernel.session()).project.dir
-    const asset = await kernel.importImage(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    const asset = await kernel.importImage(png(1))
     const results = [{ asset, width: 1, height: 1 }]
     const params: ImageParams = { name: '灯塔', recipe: null, results, current: 0, size: 100, steps: [], outputs: {} }
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
@@ -1643,7 +1752,7 @@ it('recovers a same-disk rename interrupted before its shares and kept runs foll
   let kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const before = (await kernel.session()).project.dir
-    const asset = await kernel.importImage(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    const asset = await kernel.importImage(png(1))
     const params: ImageParams = {
       name: '灯塔',
       recipe: null,
@@ -1709,9 +1818,6 @@ describe('unused files', () => {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
   })
-
-  /** Bytes the project takes for a PNG, told apart by `shade`. */
-  const png = (shade: number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, shade)
 
   async function pictureOf(asset: string): Promise<string> {
     const params = { name: '灯塔', recipe: null, results: [{ asset, width: 1, height: 1 }], current: 0, size: 100, steps: [], outputs: {} }

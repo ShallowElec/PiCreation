@@ -568,9 +568,12 @@ export class Session {
     }
     this.#saveDocument = (retrying = false) => {
       clearTimeout(again)
+      const write = this.project.save(this.bus.document)
+      // It took the place of one that waits, which tells how the write went.
+      if (write === this.#lastWrite) return
+      this.#lastWrite = write
       if (saving++ === 0 && !retrying) saveState({ state: 'saving' })
-      this.#lastWrite = this.project.save(this.bus.document)
-      void this.#lastWrite.then(
+      void write.then(
         () => {
           for (const then of this.#unwritten) then()
           this.#unwritten.clear()

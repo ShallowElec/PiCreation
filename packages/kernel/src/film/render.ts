@@ -281,12 +281,14 @@ export async function preflightCut(
       warnings.push({ code: 'transition-clamped', message: '转场长度超过镜头，已按可用长度处理', item: clip.id })
     }
   }
-  for (const caption of cut.captions) {
-    if (!caption.text.trim()) errors.push({ code: 'empty-caption', message: '字幕内容为空', item: caption.id })
+  for (const caption of options?.captions === 'none' ? [] : cut.captions) {
+    if (!caption.text.trim()) {
+      warnings.push({ code: 'empty-caption', message: '空字幕不会导出', item: caption.id })
+      continue
+    }
     if (caption.start + caption.frames > durationFrames)
       errors.push({ code: 'caption-overflow', message: '字幕超出画面', item: caption.id })
-    if (options?.captions && options.captions !== 'none' && caption.review)
-      warnings.push({ code: 'caption-review', message: '字幕待复核', item: caption.id })
+    if (options?.captions && caption.review) warnings.push({ code: 'caption-review', message: '字幕待复核', item: caption.id })
   }
   for (const sound of sounds) {
     if (sound.source.kind === 'image') {
@@ -660,15 +662,20 @@ function layersOf(clips: ClipInput[], sounds: SoundInput[], cut: PlayedCut): Lay
   return layers.sort((a, b) => a.start - b.start)
 }
 
-/** The filters that mix `layers`, which FFmpeg reads from its input `first` on, into `[mix]`, the film's sound from frame `start`. */
-function mixOf(layers: Layer[], cut: PlayedCut, first = 0, start = 0): string {
+/**
+ * The filters that mix `layers`, which FFmpeg reads from its input `first` on, into `[mix]`, the film's sound from frame
+ * `start`, silent after the last of them for as long as `whole` seconds.
+ */
+function mixOf(layers: Layer[], cut: PlayedCut, first = 0, start = 0, whole?: number): string {
   const graph = layers.map((layer, i) => {
     const delay = `aresample=48000,adelay=${Math.round(seconds(layer.start - start, cut.fps) * 48_000)}S:all=1`
     return `[${first + i}:a]${[...layer.filters, delay].join(',')}[a${i}]`
   })
   const inputs = layers.map((_, i) => `[a${i}]`).join('')
   // Timed by its samples: `adelay` may send its silence without a time, and `amix` passes on the times of its first input.
-  graph.push(`${inputs}amix=inputs=${layers.length}:duration=longest:normalize=0,asetpts=N/SR/TB[mix]`)
+  graph.push(
+    `${inputs}amix=inputs=${layers.length}:duration=longest:normalize=0${whole === undefined ? '' : `,apad=whole_dur=${number(whole)}`},asetpts=N/SR/TB[mix]`,
+  )
   return graph.join(';')
 }
 
@@ -906,7 +913,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     ...['-f', 'concat', '-i', 'parts.txt', ...files(layers)],
     ...(embedded ? ['-i', captions] : []),
     ...['-map', '0:v', '-c:v', 'copy'],
-    ...(layers.length ? ['-filter_complex', mixOf(layers, cut, 1), '-map', '[mix]', '-c:a', audioEncoder!] : ['-an']),
+    ...(layers.length ? ['-filter_complex', mixOf(layers, cut, 1, 0, duration), '-map', '[mix]', '-c:a', audioEncoder!] : ['-an']),
     ...(embedded ? ['-map', `${1 + layers.length}:0`, '-c:s', options.format === 'mp4' ? 'mov_text' : 'webvtt'] : []),
     // Those of a clip or a sound, with its names for them, are not the film's.
     ...['-map_chapters', '-1'],
@@ -926,8 +933,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   if (inspection.width !== cut.width || inspection.height !== cut.height) throw new KernelError('unavailable', '导出分辨率与剪辑设置不一致')
   if (Math.abs(inspection.fps - cut.fps) > 0.001) throw new KernelError('unavailable', '导出帧率与剪辑设置不一致')
   if (Math.abs(inspection.frames - check.durationFrames) > 1) throw new KernelError('unavailable', '导出帧数与时间线不一致')
-  const soundEnd = seconds(Math.max(0, ...layers.map((layer) => layer.end)), cut.fps)
-  if (inspection.soundEnd < soundEnd - 1 / cut.fps) throw new KernelError('unavailable', '导出声音与时间线不一致')
+  if (layers.length && inspection.soundEnd < duration - 1 / cut.fps) throw new KernelError('unavailable', '导出声音与时间线不一致')
   if (Math.abs(inspection.duration - duration) > 1 / cut.fps + 0.001) {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }

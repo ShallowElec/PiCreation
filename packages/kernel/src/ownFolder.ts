@@ -182,6 +182,7 @@ const SHOWN: Shown = {
   exportProject: (exported, shown) => (exported.path === undefined ? exported : { ...exported, path: shown(exported.path) }),
   exportPictures: (result, shown) => ({ ...result, folder: shown(result.folder) }),
   saveSheet: (result, shown) => ({ ...result, folder: shown(result.folder) }),
+  saveFilm: (result, shown) => ({ ...result, folder: shown(result.folder) }),
   importProject: (report, shown) => ({ ...report, dir: shown(report.dir) }),
   openSampleBoard: (report, shown) => ({ ...report, dir: shown(report.dir) }),
   // The models' disk is the kernel's, in none of the person's folders.

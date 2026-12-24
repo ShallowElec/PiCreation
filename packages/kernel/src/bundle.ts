@@ -254,17 +254,23 @@ export async function writeBundle(bundle: Bundle, write: (chunk: Uint8Array) => 
   await zip.finish()
 }
 
-/** Writes `bundle` as the new file `path`, never over one; a write cut short leaves no file. */
-export async function saveBundle(bundle: Bundle, path: string): Promise<void> {
-  const handle = await open(path, 'wx')
-  let written = false
+/** Writes `bundle` at `temp`, then moves it to the new file `path` beside that, never over one. */
+export async function saveBundle(bundle: Bundle, temp: string, path: string): Promise<void> {
+  const handle = await open(temp, 'wx')
   try {
     // writeFile, unlike write, goes on until the whole piece is written.
     await writeBundle(bundle, (chunk) => handle.writeFile(chunk))
-    written = true
+    await handle.sync()
   } finally {
     await handle.close()
-    if (!written) await rm(path, { force: true })
+  }
+  // A rename would replace a file that took the name meanwhile, and not every disk has links, which would not.
+  await (await open(path, 'wx')).close()
+  try {
+    await rename(temp, path)
+  } catch (error) {
+    await rm(path, { force: true })
+    throw error
   }
 }
 
@@ -344,57 +350,52 @@ async function unpackChecked(archive: string, into: string, only: (path: string,
 
 /**
  * Unpacks the bundle `archive` into a new folder of `projects`, named by `freeName` after the project, and returns it
- * with the project's name, which is the folder's where the project's own was taken, document and the bundle's manifest. Everything is checked in a hidden folder beside it,
- * which is removed when anything fails, so a refused bundle leaves nothing behind.
+ * with the project's name, which is the folder's where the project's own was taken, document and the bundle's manifest.
+ * Everything is checked in `temp` first, a hidden folder of `projects` that is not there yet and that the caller removes
+ * when anything fails (`Unfinished`), so a refused bundle leaves nothing behind.
  */
 export async function unpackBundle(
   archive: string,
+  temp: string,
   projects: string,
   freeName: (base: string) => Promise<string>,
 ): Promise<{ dir: string; name: string; document: ProjectDocument; manifest: BundleManifest }> {
-  // In the projects folder, so the checked project is one rename from its place; the dot keeps it out of the library.
-  const temp = join(projects, `.import-${randomUUID()}`)
+  const manifestFits = atMost(MANIFEST, DOCUMENT_LIMIT)
+  await unpackChecked(archive, temp, (path, size) => path === MANIFEST && manifestFits(size))
+  const manifest = await readManifest(join(temp, MANIFEST))
+  // Before any of it is unpacked, as a workflow's JSON is read whole to be checked.
+  if (manifest.assets.some(({ id, bytes }) => id.endsWith('.json') && bytes > SOURCE_BYTES)) throw refused(SOURCE_TOO_LARGE)
+  const listed = new Map<string, SizeCheck>([
+    [MANIFEST, manifestFits],
+    [PROJECT, atMost(PROJECT, DOCUMENT_LIMIT)],
+    [LEDGER, atMost(LEDGER, LEDGER_LIMIT)],
+    ...manifest.assets.map(({ id, bytes }): [string, SizeCheck] => [`assets/${id}`, exactly(`assets/${id}`, bytes)]),
+  ])
+  await unpackChecked(archive, temp, (path, size) => {
+    const fits = listed.get(path)
+    if (!fits) throw refused(`项目文件里有清单上没有的文件：${path}`)
+    return fits(size)
+  })
+  for (const { id } of manifest.assets) await checkAsset(join(temp, 'assets', id), id)
+  await checkLedger(join(temp, LEDGER))
+  if ((await entrySize(join(temp, PROJECT), PROJECT)) === null) throw refused(`项目文件里缺少 ${PROJECT}`)
+  const text = await readFile(join(temp, PROJECT), 'utf8')
+  let file: ReturnType<typeof parseProjectFile>
   try {
-    const manifestFits = atMost(MANIFEST, DOCUMENT_LIMIT)
-    await unpackChecked(archive, temp, (path, size) => path === MANIFEST && manifestFits(size))
-    const manifest = await readManifest(join(temp, MANIFEST))
-    // Before any of it is unpacked, as a workflow's JSON is read whole to be checked.
-    if (manifest.assets.some(({ id, bytes }) => id.endsWith('.json') && bytes > SOURCE_BYTES)) throw refused(SOURCE_TOO_LARGE)
-    const listed = new Map<string, SizeCheck>([
-      [MANIFEST, manifestFits],
-      [PROJECT, atMost(PROJECT, DOCUMENT_LIMIT)],
-      [LEDGER, atMost(LEDGER, LEDGER_LIMIT)],
-      ...manifest.assets.map(({ id, bytes }): [string, SizeCheck] => [`assets/${id}`, exactly(`assets/${id}`, bytes)]),
-    ])
-    await unpackChecked(archive, temp, (path, size) => {
-      const fits = listed.get(path)
-      if (!fits) throw refused(`项目文件里有清单上没有的文件：${path}`)
-      return fits(size)
-    })
-    for (const { id } of manifest.assets) await checkAsset(join(temp, 'assets', id), id)
-    await checkLedger(join(temp, LEDGER))
-    if ((await entrySize(join(temp, PROJECT), PROJECT)) === null) throw refused(`项目文件里缺少 ${PROJECT}`)
-    const text = await readFile(join(temp, PROJECT), 'utf8')
-    let file: ReturnType<typeof parseProjectFile>
-    try {
-      file = parseProjectFile(JSON.parse(text) as RawProject)
-    } catch (error) {
-      // Nothing but the bundle's contents can make these fail, a newer format among them.
-      throw unusable(error)
-    }
-    await rm(join(temp, MANIFEST))
-    const asked = cleanName(manifest.name)
-    const free = await freeName(asked)
-    // A name taken already is taken by the project too, as its folder's: two of one name would not tell apart.
-    const name = free === asked ? file.name : free
-    if (name !== file.name) await writeFile(join(temp, PROJECT), JSON.stringify({ ...(JSON.parse(text) as RawProject), name }, null, 2))
-    const dir = join(projects, free)
-    await rename(temp, dir)
-    return { dir, name, document: file.document, manifest }
+    file = parseProjectFile(JSON.parse(text) as RawProject)
   } catch (error) {
-    await rm(temp, { recursive: true, force: true })
-    throw error
+    // Nothing but the bundle's contents can make these fail, a newer format among them.
+    throw unusable(error)
   }
+  await rm(join(temp, MANIFEST))
+  const asked = cleanName(manifest.name)
+  const free = await freeName(asked)
+  // A name taken already is taken by the project too, as its folder's: two of one name would not tell apart.
+  const name = free === asked ? file.name : free
+  if (name !== file.name) await writeFile(join(temp, PROJECT), JSON.stringify({ ...(JSON.parse(text) as RawProject), name }, null, 2))
+  const dir = join(projects, free)
+  await rename(temp, dir)
+  return { dir, name, document: file.document, manifest }
 }
 
 /** Where upload `id` is kept in `folder`. */
