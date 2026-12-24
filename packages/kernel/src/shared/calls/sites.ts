@@ -49,9 +49,9 @@ export const sitesCalls = {
   ).returns<ModelDownloadResult>({
     title: '下载模型',
     at: 'models',
-    risks: [],
+    risks: ['code', 'overwrite'],
     undo: { by: 'cancelSoonDownload' },
-    note: '服务器上由成员发起时，先请所有者批准',
+    note: '.safetensors 文件不含代码，.ckpt、.pt 等格式可能含有；模型库里已有这个文件时，只用网站上的资料换掉它的名称和说明；服务器上由成员发起时，先请所有者批准',
   }),
   /**
    * Downloads the library's file `id` again from where the app downloaded it, over the one there, as for one that is no
@@ -102,13 +102,13 @@ export const sitesCalls = {
   reproduceExample: call('admin', z.string(), z.int().nonnegative(), cookieSchema).returns<{ node: string; queued: string[] }>({
     title: '用示例的参数新建图片',
     at: 'canvas',
-    risks: [],
+    risks: ['code'],
     undo: 'step',
-    note: '缺少的模型会同时开始下载，撤销只去掉卡片',
+    note: '缺少的模型会同时开始下载，撤销只去掉卡片；.safetensors 文件不含代码，.ckpt、.pt 等格式可能含有',
   }),
   /** `lookupModel` for the library's model `id`, by its hash. */
   identifyModel: call('admin', z.string()).returns<SiteOffer | null>({
-    title: '识别模型来源',
+    title: '从网站识别',
     at: 'models',
     risks: ['send'],
     undo: 'look',
@@ -120,14 +120,20 @@ export const sitesCalls = {
    * checked for newer versions as a model downloaded from there is. Refused, changing nothing, once the offer expired.
    */
   adoptSiteSource: call('admin', z.string(), z.string()).returns({
-    title: '采用找到的来源',
+    title: '采用',
     at: 'models',
-    risks: [],
+    risks: ['overwrite'],
     undo: 'none',
-    note: '模型网站上的资料会并入这个模型',
+    note: '采用找到的来源：网站上的名称、说明等会换掉自己写的',
   }),
   /** Asks the sites the library's models came from for newer versions; what they have shows in `ModelsState.updates`. */
-  checkModelUpdates: call('admin').returns({ title: '检查模型更新', at: 'models', risks: [], undo: 'look' }),
+  checkModelUpdates: call('admin').returns({
+    title: '检查模型更新',
+    at: 'models',
+    risks: ['send'],
+    undo: 'look',
+    note: '把模型库里各模型在网站上的编号发给它们来自的网站',
+  }),
   /**
    * Signs the kernel out of the site `site`: removes the API token saved for it, and only that credential of its plugin.
    * A shell clears the site window's own session itself (`clearSiteSession`).

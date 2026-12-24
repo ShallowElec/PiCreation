@@ -142,7 +142,7 @@ export const documentCalls = {
   }),
   /** Asks the platform where the job of an open request stands, and fetches what it made when it is done. */
   checkRequest: call('run', z.uuid()).returns<JobStatus>({
-    title: '查询任务',
+    title: '查询平台',
     at: 'queue',
     risks: [],
     undo: 'none',
@@ -156,7 +156,7 @@ export const documentCalls = {
     note: '平台上的任务不会取消，可能仍在计费；还没取回的结果之后也取不回了',
   }),
   /** Writes the open requests down again, once that failed (`OpenRequest.unsaved`). */
-  saveRequests: call('run').returns({ title: '重新保存任务记录', at: 'queue', risks: [], undo: 'none' }),
+  saveRequests: call('run').returns({ title: '重新保存', at: 'queue', risks: [], undo: 'none', note: '把还没有保存的任务记录再保存一次' }),
   /**
    * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
    * that picture; `cancel` stops it. With `again`, the step given runs even when it is current, and its results join

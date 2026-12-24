@@ -78,9 +78,9 @@ export const projectCalls = {
   trashProject: call('own', absolutePath('项目文件夹')).returns<{ batch: string }>({
     title: '删除项目',
     at: 'projects',
-    risks: [],
+    risks: ['interrupt'],
     undo: { by: 'restoreProject' },
-    note: '移到回收站',
+    note: '移到回收站；在服务器上，正在使用它的成员会退出',
   }),
   /** Moves a trashed project back, under another name when its own was taken since. */
   restoreProject: call('own', z.string().regex(TRASH_BATCH, '回收站里没有这个项目')).returns({
@@ -93,9 +93,9 @@ export const projectCalls = {
   forgetProject: call('own', absolutePath('项目文件夹')).returns({
     title: '从列表移除',
     at: 'projects',
-    risks: [],
-    undo: { by: 'openProject' },
-    note: '项目的文件夹保留在原处',
+    risks: ['rights', 'interrupt'],
+    undo: 'none',
+    note: '项目的文件夹保留在原处；在服务器上，共享给成员的权限会一并失去，正在使用的人会退出',
   }),
   /** The app version run before this one, with the project format it wrote; null when no other ran here. */
   installs: call('view').returns<Install | null>({ plumbing: 'Which version ran before, for its notice' }),

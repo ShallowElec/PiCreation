@@ -1,7 +1,11 @@
 import type { Risk } from '@picreation/core'
 import { expect, it } from 'vitest'
 import { z } from 'zod'
+import { GATEWAY_CALLS } from './gateway'
 import { fieldRisks, risks, risksBy } from './actions'
+import { ADMIN_CALLS } from './admin'
+import { CALLS } from './api'
+import { workerCalls } from './calls/worker'
 import { type AgentMode, catalogue, gate, risksOf } from './catalogue'
 
 const actions = catalogue({})
@@ -29,8 +33,16 @@ it.each([
 
 it.each([
   ['savePreferences', [{ wheel: 'pan' }], []],
-  ['savePreferences', [{ autoUpdate: true }], ['code']],
-  ['savePreferences', [{ autoUpdate: false }], []],
+  ['savePreferences', [{ autoUpdate: true }], ['code', 'rights']],
+  ['savePreferences', [{ autoUpdate: false }], ['rights']],
+  ['savePreferences', [{ updateChannel: 'stable' }], ['rights']],
+  ['savePreferences', [{ aiMark: false }], ['rights']],
+  ['savePreferences', [{ pluginsNoticed: true }], ['rights']],
+  ['savePreferences', [{ remoteMachines: true }], ['money']],
+  ['savePreferences', [{ remoteMachines: false }], ['interrupt']],
+  ['saveNetSettings', [{ mirrors: 'off' }], ['send']],
+  ['saveNetSettings', [{ picks: {} }], ['send']],
+  ['saveNetSettings', [{ parallel: 3 }], []],
   ['savePreferences', [{ wheel: 'pan', budget: null }], ['rights']],
   ['savePreferences', [{ agent: { effort: 'low' } }], []],
   ['savePreferences', [{ agent: { turnCap: { amount: 5, currency: 'USD' } } }], ['rights']],
@@ -39,6 +51,18 @@ it.each([
   ['enablePlugin', ['acme.plugin', false], ['interrupt']],
   ['remote.set', [{ enabled: true }], ['expose']],
   ['libraryCall', ['remove', ['flux'], 'comfyui'], ['purge']],
+  ['machinesConnect', ['m1'], ['money']],
+  ['machineDownload', ['m1', 'flux'], ['send', 'money']],
+  ['runOn', ['flux', 'fal'], ['money']],
+  ['downloadModel', [{ offer: 'o1', files: ['f1'] }], ['code', 'overwrite']],
+  ['reproduceExample', ['o1', 0], ['code']],
+  ['exportFilm', [], ['code']],
+  ['colabEnded', ['job'], ['purge', 'money']],
+  ['forgetProject', ['/p'], ['rights', 'interrupt']],
+  ['trashProject', ['/p'], ['interrupt']],
+  ['adoptSiteSource', ['flux', 'o1'], ['overwrite']],
+  ['revokeShare', ['s1'], ['purge']],
+  ['checkModelUpdates', [], ['send']],
 ])('%s with %j risks %j', (id, args, expected) => {
   expect(risksOf(action(id), args)).toEqual(expected)
 })
@@ -57,6 +81,16 @@ it('has every argument of an action whose fields differ say what it risks', () =
   const byField = actions.filter((a) => a.byField)
   expect(byField.length).toBeGreaterThan(0)
   expect(byField.flatMap((a) => fieldRisks(a.args!).unsaid.map((path) => a.id + path))).toEqual([])
+})
+
+it('offers no plumbing, whatever effects it has', () => {
+  const tables = { ...CALLS, ...GATEWAY_CALLS, ...ADMIN_CALLS, ...workerCalls }
+  const plumbing = Object.entries(tables).flatMap(([id, { said }]) => ('title' in said ? [] : [id]))
+  expect(plumbing).toEqual(
+    expect.arrayContaining(['execute', 'serverWorker', 'pluginCall', 'cancelDownload', 'machinesAdd', 'machineTrust']),
+  )
+  const offered = new Set(actions.map((a) => a.id))
+  expect(plumbing.filter((id) => offered.has(id))).toEqual([])
 })
 
 it('gives an action the keys, the menus and the names of the other ways to it', () => {

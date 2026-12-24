@@ -2,6 +2,10 @@
  * Every action a person can take, generated from where each is defined: the calls, the document commands, the app's own
  * commands with their keys and menus, the shell's abilities and the settings index. Nothing is written here twice: a new
  * action is in it once it says what it is, which its definition does not compile without.
+ *
+ * Only what is in it may be offered to an agent, and nothing may carry out for one a call, a command or an ability that
+ * is not: some plumbing has every effect there is and says no risk of its own, such as `execute`, which takes any
+ * command, `serverWorker`, any call to a server's worker, or `cancelDownload`, a cancel nothing takes back.
  */
 import type { Action, CommandDef, Effect, Place, Risk, Said, Undo } from '@picreation/core'
 import { z } from 'zod'
@@ -10,6 +14,7 @@ import { ADMIN_CALLS } from './admin'
 import { CALLS } from './api'
 import { APP_COMMAND_ACTIONS, APP_COMMANDS, APP_KEYBINDINGS, APP_MENUS } from './appContributions'
 import type { Needs } from './auth'
+import { UPLOAD_ACTIONS } from './calls/assets'
 import { workerCalls } from './calls/worker'
 import { GATEWAY_CALLS } from './gateway'
 import type { CallTable } from './rpc'
@@ -32,12 +37,12 @@ export const PLACES: Readonly<Record<Place, string>> = {
 }
 
 /** What carries the action out; a setting is changed by the call of its `through`. */
-type Source = 'call' | 'gateway' | 'admin' | 'worker' | 'command' | 'page' | 'shell' | 'setting'
+type Source = 'call' | 'upload' | 'gateway' | 'admin' | 'worker' | 'command' | 'page' | 'shell' | 'setting'
 
 type JsonSchema = z.core.JSONSchema.BaseSchema
 
 export interface CatalogueEntry {
-  /** The name of its call or document command; `page.`, `shell.` or `setting.` and its name for the others. */
+  /** The name of its call or document command; `upload.`, `page.`, `shell.` or `setting.` and its name for the others. */
   id: string
   source: Source
   title: string
@@ -150,6 +155,8 @@ export function catalogue({ commands, shell, settings = {} }: CatalogueSources):
 
   for (const [source, table] of TABLES)
     for (const [id, def] of Object.entries(table)) add(source, id, def.said, { args: schemaOf(def.args), scope: def.scope })
+
+  for (const [path, said] of Object.entries(UPLOAD_ACTIONS)) add('upload', `upload.${path}`, said, { scope: 'edit' })
 
   for (const { id, title, effect, about, args } of commands ?? [])
     add('command', id, 'plumbing' in about ? about : { ...about, title, undo: 'step' }, { effect, args: schemaOf(args) })

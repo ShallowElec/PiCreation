@@ -1,12 +1,15 @@
 /**
  * Calls on the open project's files: bringing pictures and workflows in, and moving the files nothing uses to its trash and back.
- * Uploaded bytes are not a call: they are `POST /assets`.
+ * Uploaded bytes are not a call: they are `POST /assets` and the like (`UPLOAD_ACTIONS`).
  */
+import type { Said } from '@picreation/core'
 import { z } from 'zod'
 import type { FoundRecipe, PictureInfo } from '../api'
 import { ASSET_ID } from '../image'
 import type { FilmSource } from '../timeline'
 import { call, type CallTable } from '../rpc'
+
+const UPLOADED = '文件存进项目；放到画布上的卡片可以撤销'
 
 /** A batch of a project's trash of unused files: `<yyyymmddHHMMss>` in UTC, with `-<n>` when two were made in one second. */
 export const UNUSED_BATCH = /^(\d{14})(?:-\d+)?$/
@@ -21,6 +24,18 @@ const sourceText = z
   .string()
   .max(SOURCE_BYTES, { abort: true, error: SOURCE_TOO_LARGE })
   .refine((text) => new TextEncoder().encode(text).length <= SOURCE_BYTES, SOURCE_TOO_LARGE)
+
+/**
+ * What the bytes a page sends outside the calls do (`http.ts`), by their path: a file for the project is an action, and
+ * the others wait for the call that takes the upload.
+ */
+export const UPLOAD_ACTIONS: Readonly<Record<string, Said>> = {
+  assets: { title: '导入图片', at: 'canvas', risks: [], undo: 'none', note: UPLOADED },
+  media: { title: '导入视频或音频', at: 'canvas', risks: [], undo: 'none', note: UPLOADED },
+  materials: { plumbing: 'Sends a file for the library', of: 'addMaterials' },
+  'projects/import': { plumbing: 'Sends a project’s bundle', of: 'importProject' },
+  'plugin-archive': { plumbing: 'Sends a plugin’s archive', of: 'installPlugin' },
+}
 
 export const assetsCalls = {
   projectMedia: call('own', z.string().regex(/^[0-9a-f]{16}$/)).returns<FilmSource[]>({

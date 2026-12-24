@@ -30,7 +30,7 @@ export const backendsCalls = {
   runOn: call('run', z.string().min(1), z.string().min(1)).returns({
     title: '更改运行于',
     at: 'canvas',
-    risks: [],
+    risks: ['money'],
     undo: 'again',
     note: '之后这个模型都在这里运行；换成按量计费的平台后，生成会花钱',
   }),

@@ -340,7 +340,13 @@ export const machinesCalls = {
   }),
   machinesRename: call('admin', machineId, machineName).returns({ title: '重命名机器', at: 'engines', risks: [], undo: 'again' }),
   /** Connects to a machine. */
-  machinesConnect: call('admin', machineId).returns({ title: '连接机器', at: 'engines', risks: [], undo: { by: 'machinesDisconnect' } }),
+  machinesConnect: call('admin', machineId).returns({
+    title: '连接机器',
+    at: 'engines',
+    risks: ['money'],
+    undo: { by: 'machinesDisconnect' },
+    note: '按时计费的机器从连接起开始计费',
+  }),
   /** Stops talking to a machine; what runs there goes on, and its results are fetched once it is connected again. */
   machinesDisconnect: call('admin', machineId).returns({
     title: '断开机器',
@@ -392,9 +398,9 @@ export const machinesCalls = {
   ).returns<MachineInfo>({
     title: '添加机器',
     at: 'engines',
-    risks: ['code', 'rights'],
+    risks: ['code', 'rights', 'money'],
     undo: { by: 'machinesRemove' },
-    note: '先和服务商页面上的指纹核对；PiCreation 的密钥会装到机器上，再下载并启动远程程序，同时定下费用和花费上限',
+    note: '先和服务商页面上的指纹核对；PiCreation 的密钥会装到机器上，再下载并启动远程程序，同时定下费用和花费上限；装好后随即连接，按时计费的机器从这时开始计费',
   }),
   /**
    * Changes how machine `machine` is billed and shut down; null takes a rate or a cap away. A machine with a rate is
@@ -474,9 +480,9 @@ export const machinesCalls = {
   machineDownload: call('admin', machineId, z.string().min(1)).returns<string | null>({
     title: '下载到机器',
     at: 'models',
-    risks: ['send'],
+    risks: ['send', 'money'],
     undo: 'none',
-    note: '机器自己下载；需要登录的网站，经同意后会把登录信息发到这台机器',
+    note: '机器自己下载；需要登录的网站，经同意后会把登录信息发到这台机器；机器未连接时会先连接，按时计费的从这时开始计费',
   }),
   /**
    * Starts sending model `model`, a file of this machine's with no source to download from, to machine `machine`'s
@@ -486,9 +492,9 @@ export const machinesCalls = {
   machineUpload: call('admin', machineId, z.string().min(1)).returns<string | null>({
     title: '上传到机器',
     at: 'models',
-    risks: ['send'],
+    risks: ['send', 'money'],
     undo: 'none',
-    note: '把这台电脑上的模型文件发到这台机器',
+    note: '把这台电脑上的模型文件发到这台机器；机器未连接时会先连接，按时计费的从这时开始计费',
   }),
   /**
    * Makes call `name` of the worker of the server the kernel runs on, with `args`, as the worker's admin: what an

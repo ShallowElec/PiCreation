@@ -1,7 +1,7 @@
 /**
- * The actions of the desktop app alone, held to what `tools/reach.test.ts` in the kernel holds the others to. An agent's
- * tools run in the kernel, which has no way into the shell, so none of these has a route yet: a new one fails here until
- * it is on the list, and one that gets a route leaves it.
+ * The actions the kernel does not know, held to what `tools/reach.test.ts` there holds the others to: the shell's, which
+ * an agent's tools, running in the kernel, have no way to, and each setting. None has a route yet: a new one fails here
+ * until it is on its list. Whoever gives an agent a setting takes it off SETTINGS_WITHOUT, as the tools are not known here.
  */
 import { catalogue } from '@picreation/kernel/shared/catalogue'
 import { expect, it, vi } from 'vitest'
@@ -34,6 +34,35 @@ const NO_ROUTE = [
   'shell.openExternal',
 ]
 
+const SETTINGS_WITHOUT = [
+  'setting.updateChannel',
+  'setting.autoUpdate',
+  'setting.remoteMachines',
+  'setting.wheel',
+  'setting.minimap',
+  'setting.depthView',
+  'setting.motion',
+  'setting.still.glide',
+  'setting.still.coast',
+  'setting.still.flight',
+  'setting.still.develop',
+  'setting.still.unfold',
+  'setting.still.place',
+  'setting.still.sparkle',
+  'setting.model',
+  'setting.tier',
+  'setting.size',
+  'setting.count',
+  'setting.proxy',
+  'setting.bandwidth',
+  'setting.parallel',
+  'setting.mirrors',
+  'setting.agentProvider',
+  'setting.agentModel',
+  'setting.effort',
+  'setting.turnCap',
+]
+
 const actions = catalogue({ shell: SHELL_ACTIONS, settings: SETTINGS })
 const setting = (id: string) => actions.find((a) => a.id === `setting.${id}`)
 
@@ -41,13 +70,18 @@ it('counts every action of the shell among those an agent cannot do', () => {
   expect(actions.filter((a) => a.source === 'shell').map((a) => a.id)).toEqual(NO_ROUTE)
 })
 
+it('counts every setting among those an agent cannot change', () => {
+  expect(actions.filter((a) => a.source === 'setting').map((a) => a.id)).toEqual(SETTINGS_WITHOUT)
+})
+
 it.each([
   ['wheel', 'savePreferences', []],
   ['turnCap', 'savePreferences', ['rights']],
-  ['autoUpdate', 'savePreferences', ['code']],
+  ['autoUpdate', 'savePreferences', ['code', 'rights']],
   ['agentModel', 'savePreferences', ['send']],
   ['proxy', 'saveNetSettings', ['send']],
-  ['mirrors', 'saveNetSettings', []],
+  ['mirrors', 'saveNetSettings', ['send']],
+  ['parallel', 'saveNetSettings', []],
   ['size', 'saveSettings', []],
 ])('has the setting %s changed by %s, risking %j', (id, through, risks) => {
   expect(setting(id)).toMatchObject({ through: { action: through }, risks })

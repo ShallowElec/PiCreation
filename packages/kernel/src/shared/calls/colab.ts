@@ -90,8 +90,8 @@ export const colabCalls = {
   colabEnded: call('admin', z.string().min(1).max(128)).returns<ColabStatus>({
     title: '已终止',
     at: 'engines',
-    risks: [],
+    risks: ['purge', 'money'],
     undo: 'none',
-    note: '只应在确认 Colab 里的 GPU 已经停止之后使用',
+    note: '只应在确认 Colab 里的 GPU 已经停止之后使用：记录会删除，仍在运行的 GPU 会继续消耗额度，也不能再从这里释放',
   }),
 } satisfies CallTable

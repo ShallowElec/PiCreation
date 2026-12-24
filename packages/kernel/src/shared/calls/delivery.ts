@@ -66,8 +66,8 @@ export const deliveryCalls = {
   revokeShare: call('own', z.string()).returns({
     title: '撤销链接',
     at: 'export',
-    risks: [],
+    risks: ['purge'],
     undo: 'none',
-    note: '链接立即失效，访客无法再打开',
+    note: '链接立即失效，访客无法再打开；再创建的是另一个链接',
   }),
 } satisfies CallTable

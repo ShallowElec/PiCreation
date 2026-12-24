@@ -22,8 +22,8 @@ export const preferencesSchema = z.object({
   motion: z.enum(['system', 'off', 'slow', 'normal', 'fast']).meta(risks()),
   depthView: z.boolean().meta(risks()),
   still: z.array(z.enum(['glide', 'coast', 'flight', 'develop', 'unfold', 'place', 'sparkle'])).meta(risks()),
-  updateChannel: z.enum(['stable', 'nightly']).meta(risksBy({ stable: [], nightly: ['code'] })),
-  autoUpdate: z.boolean().meta(risksBy({ true: ['code'], false: [] })),
+  updateChannel: z.enum(['stable', 'nightly']).meta(risksBy({ stable: ['rights'], nightly: ['code', 'rights'] })),
+  autoUpdate: z.boolean().meta(risksBy({ true: ['code', 'rights'], false: ['rights'] })),
   budget: z
     .object({ amount: z.number().positive(), currency: z.string().min(1) })
     .nullable()
@@ -38,9 +38,11 @@ export const preferencesSchema = z.object({
   }),
   // An empty list is a command the user took every chord from.
   keys: z.record(z.string().min(1), z.array(z.string().min(1))).meta(risks()),
-  pluginsNoticed: z.boolean().meta(risks()),
+  // The person has read what a third-party plugin may do, which nobody else can say for them.
+  pluginsNoticed: z.boolean().meta(risks('rights')),
   navNoticed: z.boolean().meta(risks()),
-  remoteMachines: z.boolean().meta(risksBy({ true: [], false: ['interrupt'] })),
+  // Turned on, every machine is connected, a billed one at its rate.
+  remoteMachines: z.boolean().meta(risksBy({ true: ['money'], false: ['interrupt'] })),
   modelsView: z.enum(['grid', 'list']).meta(risks()),
   modelsSort: modelQuerySchema.shape.sort.unwrap().meta(risks()),
   // Any section id: one a later version no longer has opens the place's first.
@@ -50,7 +52,7 @@ export const preferencesSchema = z.object({
   taskModels: z.record(z.string(), keptSchema).meta(risks('money', 'rights')),
   advanced: z.boolean().meta(risks()),
   exportFolder: z.string().meta(risks()),
-  aiMark: z.boolean().meta(risks()),
+  aiMark: z.boolean().meta(risks('rights')),
   formerProjects: z.string().meta(risks()),
 })
 
@@ -88,8 +90,9 @@ export const netSchema = z.object({
   bandwidth: z.int().min(0).meta(risks()),
   parallel: z.int().min(1).max(8).meta(risks()),
   // Defaults, so settings saved before these existed still load.
-  mirrors: z.enum(['auto', 'off']).meta(risks()).default('auto'),
-  picks: z.record(z.string(), z.string()).meta(risks()).default({}),
+  // Where downloads come from, and who sees what is fetched.
+  mirrors: z.enum(['auto', 'off']).meta(risks('send')).default('auto'),
+  picks: z.record(z.string(), z.string()).meta(risks('send')).default({}),
 })
 
 export const DEFAULT_NET: z.infer<typeof netSchema> = { proxy: '', bandwidth: 0, parallel: 2, mirrors: 'auto', picks: {} }

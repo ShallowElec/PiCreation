@@ -253,7 +253,7 @@ const removeResults = defineCommand({
   id: 'image.removeResults',
   title: '删除结果',
   effect: 'destructive',
-  about: { at: 'canvas', risks: [] },
+  about: { at: 'canvas', risks: [], note: '共享项目里删除别人做的图片时，只有删除的人能撤销' },
   args: z.strictObject({ id: z.string(), assets: z.array(z.string()).min(1) }),
   run(tx, { id, assets }) {
     const node = tx.node(id)

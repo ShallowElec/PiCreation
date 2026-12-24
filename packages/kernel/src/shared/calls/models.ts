@@ -45,7 +45,13 @@ export const modelsCalls = {
   /** Moves models into the app's own folder or a folder used in place. */
   moveModels: call('admin', ids, absolutePath('目标文件夹')).returns({ title: '移动到文件夹', at: 'models', risks: [], undo: 'again' }),
   /** Reads models' files again for what they are, and asks their sites for newer versions. */
-  refreshModels: call('admin', ids).returns({ title: '重新读取资料', at: 'models', risks: [], undo: 'look' }),
+  refreshModels: call('admin', ids).returns({
+    title: '重新读取资料',
+    at: 'models',
+    risks: ['send'],
+    undo: 'look',
+    note: '也会检查更新：把模型在网站上的编号发给它们来自的网站',
+  }),
   /**
    * Stars models, or takes the stars off. A person of a server stars for themselves, as their preferences are theirs;
    * on a single-user kernel the stars are the library's, which only `admin` changes.

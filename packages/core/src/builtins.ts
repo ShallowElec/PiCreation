@@ -48,7 +48,7 @@ const deleteNodes = defineCommand({
   id: 'node.delete',
   title: '删除',
   effect: 'destructive',
-  about: { at: 'canvas', risks: [] },
+  about: { at: 'canvas', risks: [], note: '共享项目里删除别人做的图片时，只有删除的人能撤销' },
   args: z.strictObject({ ids: z.array(z.string()).min(1) }),
   run(tx, { ids }) {
     for (const id of ids) tx.node(id)
