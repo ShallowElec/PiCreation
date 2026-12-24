@@ -4,6 +4,7 @@ import { pictureFootprint } from '@picreation/kernel/shared/layout'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { onFirstGeneration } from '../activity'
 import { recipeStop } from '../canvas/CardControls'
 import { Store } from '../store'
 import { toast } from '../toast'
@@ -317,4 +318,25 @@ it('a sweep’s cells keep the axes their names were built from, for the names t
   await createSweep(sweepStore(recipe), 'p', cells, '网格', () => false)
   const { nodes } = execute.mock.calls.at(-1)?.[0].args as { nodes: { params: { gridAxes?: unknown } }[] }
   expect(nodes.slice(1).map((n) => n.params.gridAxes)).toEqual([gridAxes, gridAxes])
+})
+
+it('asks about image counting on the first image run, leaving video runs alone', async () => {
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [], backend } as unknown as Session, { state: 'idle' })
+  const ask = vi.fn(async () => undefined)
+  const stop = onFirstGeneration(ask)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'n' }, rev: 1 })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  try {
+    const draft = { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [] }
+    await createPicture(store, { ...draft, recipe: { ...lighthouse, output: 'video' } }, true)
+    expect(ask).not.toHaveBeenCalled()
+    await createPicture(store, draft, true)
+    await createPicture(store, draft, true)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledTimes(3)
+  } finally {
+    stop()
+    execute.mockRestore()
+    run.mockRestore()
+  }
 })

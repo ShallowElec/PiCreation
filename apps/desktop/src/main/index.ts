@@ -236,10 +236,11 @@ const keychain: Keychain = {
  * plugin host it forks runs on the same Node. Resolves with its port once it listens: `asked`, or the next free one
  * above it when that is taken.
  */
-async function startKernel(token: string, asked: number): Promise<number> {
+async function startKernel(token: string, asked: number, activity: 'launch' | 'resume'): Promise<number> {
   const node = nodeBinary()
   await checkNode(node)
   const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
+  const counts = app.isPackaged && process.env['PICREATION_ACTIVITY_ORIGIN']
   const args = [
     ...['--host', '127.0.0.1'],
     ...['--port', String(asked)],
@@ -263,6 +264,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...((await hasKeychain()) ? ['--keychain'] : []),
     ...['--app-version', app.getVersion()],
+    ...(counts ? ['--activity', activity] : []),
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
   const env = { ...process.env, PICREATION_TOKEN: token }
@@ -350,7 +352,7 @@ const colabStatus = () => callKernel<ColabStatus>('rpc/colabStatus', `Bearer ${t
 const localKernel = new LocalKernel({
   start: async () => {
     // Where it listened before: the address anything outside the app was given this launch.
-    port = await startKernel(token, local.listening)
+    port = await startKernel(token, local.listening, 'resume')
     local = { ...local, listening: port }
   },
   stop: stopKernel,
@@ -826,7 +828,7 @@ if (proxying) {
       }
       const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
       crashMarker.directory = app.getPath('userData')
-      port = await startKernel(token, asked)
+      port = await startKernel(token, asked, 'launch')
       void desktopFeedback({ action: 'info' }).catch(() => console.warn('[feedback] cannot restore recovery preferences'))
       local = { port: asked, asked, listening: port }
       servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {

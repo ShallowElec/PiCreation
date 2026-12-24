@@ -13,6 +13,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
+import type { ActivityOptions } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { accountOf, actorOf, namedAccount, OWNER, Principals, refusal } from './auth'
@@ -208,6 +209,7 @@ interface CommonOptions {
   pluginCatalogKey?: string
   /** The app's version, written into every project saved and shown to the user. */
   version: string
+  activity?: ActivityOptions
   /** Loads the built-in demo backend, which tests make pictures with; no user meets it otherwise. */
   fakeBackend?: boolean
   /** The built-in agent's models instead of those of the login providers, as tests do with a scripted one. */
@@ -583,7 +585,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
 
-  const feedback = await Feedback.open(dataDir, version)
+  const feedback = await Feedback.open(dataDir, version, options.activity)
   const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
   const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
   const nodeTypes = new NodeTypes(APP_NODE_TYPES)

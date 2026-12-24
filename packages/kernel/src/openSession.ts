@@ -77,6 +77,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
   const session: Session = new Session(
     project,
     {
+      ...(parts.feedback.activity && { activity: parts.feedback.activity }),
       runner: (assetPath) =>
         gpuRunner(backends.runner(assetPath), {
           model: (id, account) => {

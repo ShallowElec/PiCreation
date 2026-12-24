@@ -36,6 +36,7 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import { composePrompt, NEW_TEXT_MODE, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import type { RunState } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
+import { beforeGeneration } from '../activity'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
@@ -183,7 +184,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   for (const { from, role } of inputs) draw(from, NEW, role)
   if (feeds) draw(NEW, feeds.node, feeds.role)
   const id = await addPicture(position, params, lines)
-  if (id && start) await started([id])
+  if (id && start) await started([id], recipe.output === 'image')
   return id
 }
 
@@ -213,7 +214,7 @@ export async function createVariant(store: Store, id: string): Promise<string | 
     ...(p.textMode && { textMode: p.textMode }),
   }
   const created = await addPicture(at, params, sameInputs(store.state.doc, id, NEW))
-  if (created) await started([created])
+  if (created) await started([created], recipe.output === 'image')
   return created
 }
 
@@ -227,16 +228,23 @@ export interface ModelPick {
  * Starts the given pictures, with `options` as the kernel's `run` takes them; null, said in a toast, when the kernel
  * did not take them.
  */
-const started = (ids: string[], options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> =>
-  api.run(ids, options).catch((error: unknown) => {
+const started = async (ids: string[], hasImage: boolean, options?: Parameters<typeof api.run>[1]): Promise<{ grant?: string } | null> => {
+  const invitation = hasImage && beforeGeneration()
+  if (invitation) await invitation
+  return api.run(ids, options).catch((error: unknown) => {
     failed(error)
     return null
   })
+}
 
 /** Starts the given pictures; imported ones are skipped, since there is nothing to make. */
 export async function run(store: Store, ids: string[]): Promise<void> {
   const runnable = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
-  if (runnable.length) await started(runnable)
+  if (runnable.length)
+    await started(
+      runnable,
+      runnable.some((id) => readImage(store.state.doc.nodes[id])?.recipe?.output === 'image'),
+    )
 }
 
 /**
@@ -370,13 +378,19 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
     }
     return { key: `beside-${i}`, type: IMAGE, position, params }
   })
-  const first = await started([id], { planned })
+  const first = await started([id], recipe.output === 'image', { planned })
   if (!first) return []
   const edges = nodes.flatMap(({ key }) => sameInputs(store.state.doc, id, key))
   const outcome = await send('canvas.paste', { nodes, edges })
   if (!outcome.ok) return [id]
   const ids = (outcome.result as { ids: string[] }).ids
-  return (await started(ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
+  return (await started(
+    ids,
+    planned.some((p) => p.recipe.output === 'image'),
+    first.grant ? { grant: first.grant } : undefined,
+  ))
+    ? [id, ...ids]
+    : []
 }
 
 /** The room between the cards of a sweep's cells, all each draws included (`pictureFootprint`), in world units. */
@@ -448,7 +462,7 @@ export async function createSweep(
   // Told before the cells are added, so that the budget weighs only what starts.
   const going = placed.map(({ cell }) => !cell.blocked && runs(cell.recipe))
   const planned = placed.filter((_, i) => going[i]).map(({ cell }) => ({ on: id, recipe: cell.recipe }))
-  const granted = planned.length ? await started([], { planned }) : {}
+  const granted = planned.length ? await started([], false, { planned }) : {}
   if (!granted) return null
   const pictures = placed.map(({ id: key, type, position, params }) => ({
     key,
@@ -465,6 +479,11 @@ export async function createSweep(
   const [frame, ...ids] = (outcome.result as { ids: string[] }).ids
   if (!frame) return null
   const starts = ids.filter((_, i) => going[i])
-  if (starts.length) await started(starts, granted.grant ? { grant: granted.grant } : undefined)
+  if (starts.length)
+    await started(
+      starts,
+      planned.some((p) => p.recipe.output === 'image'),
+      granted.grant ? { grant: granted.grant } : undefined,
+    )
   return { frame, box: { ...at, w, h } }
 }

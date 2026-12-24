@@ -108,9 +108,21 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
   return {
     async exportPictures(options, given, job, ctx) {
       const folder = await jailed(ctx.principal, given)
+      const project = current().project
       const pictures = await picturesOf(options.pictures, options.metadata ? accountOf(ctx.principal) : undefined)
       const total = pictures.length
-      return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), making)
+      const count =
+        !ctx.remote && ctx.principal?.kind === 'owner' && pictures.some((p) => p.kind === 'image')
+          ? parts.feedback.activity?.exporting(project)
+          : undefined
+      try {
+        const result = await exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), making)
+        count?.(pictures.filter((p) => p.kind === 'image').map((p) => p.asset))
+        return result
+      } catch (error) {
+        count?.()
+        throw error
+      }
     },
     async saveSheet(options, given, ctx) {
       const dir = await jailed(ctx.principal, given)

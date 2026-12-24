@@ -20,6 +20,7 @@ import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import { NAMING } from './shared/delivery'
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
@@ -1636,6 +1637,69 @@ it('reports failed model indexing and project export without including local pat
     await kernel.close()
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('counts the actual local image run and its export without forwarding the owner credential or content', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+  const requests: { url: string; init: RequestInit }[] = []
+  const origin = 'https://counts.example'
+  const token = 'private-owner-credential'
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    activity: { origin, launch: true },
+    fakeBackend: true,
+    token,
+  })
+  try {
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      requests.push({ url, init })
+      return new Response(null, { status: 204 })
+    })
+    const principal = kernel.authenticate(token)!
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.backends.some((b) => b.ready))
+    const recipe = fitRecipe(defaultRecipe({ model: '', tier: '', width: 128, height: 96, count: 1 }, backend, 'private-prompt'), backend)
+    const params: ImageParams = { name: 'private-title', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} }
+    const created = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!created.ok) throw new Error(created.message)
+    const node = (created.result as { id: string }).id
+    await kernel.admin('feedback', [{ action: 'activity', choices: { usage: true, funnel: true } }])
+    await kernel.dispatch('run', [[node]], { principal })
+    const final = await sessionOnce(
+      kernel,
+      'runs',
+      (s) => s.runs.every((r) => r.state === 'failed') && (!!s.runs.length || !!readImage(s.document.nodes[node])?.results.length),
+    )
+    expect(final.runs).toEqual([])
+    const options = {
+      pictures: [{ node }],
+      format: 'png',
+      quality: 90,
+      size: { kind: 'original' },
+      naming: NAMING.name,
+      metadata: false,
+      mark: false,
+    }
+    await kernel.dispatch('exportPictures', [options, dir, 'private-job'], { principal })
+    expect(requests.map((r) => JSON.parse(String(r.init.body)))).toEqual([
+      { step: 1 },
+      { usage: 'generate_ok', version: '1.2.3', step: 2 },
+      { usage: 'export_ok', version: '1.2.3', step: 3 },
+    ])
+    for (const { url, init } of requests) {
+      expect(url).toBe(origin + '/v1/count')
+      expect(init.headers).toEqual({ 'Content-Type': 'application/json' })
+    }
+    expect(JSON.stringify(requests)).not.toContain('private')
+  } finally {
+    vi.unstubAllGlobals()
+    await kernel.close()
     await rm(dir, { recursive: true, force: true })
   }
 })

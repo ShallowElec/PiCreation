@@ -376,3 +376,15 @@ it('reuses an uncertain automatic delivery before sending the next independent f
   expect(received[1]!.body).toBe(received[0]!.body)
   expect(JSON.parse(received[2]!.body)).toMatchObject({ error: { kind: 'upload_failed' } })
 })
+
+it('keeps anonymous counting separate from diagnostics and private to desktop settings', async () => {
+  service.close()
+  const origin = 'https://counts.example'
+  service = await Feedback.open(dir, '1.2.3', { origin, launch: true })
+  expect((await web({ action: 'info' })).activity).toBeUndefined()
+  const grant = { action: 'activity', choices: { funnel: true, usage: false } } as const
+  await expect(web(grant)).rejects.toMatchObject({ code: 'forbidden' })
+  expect((await service.desktop({ action: 'info' })).activity).toEqual({ origin, usage: null, funnel: null })
+  expect(await service.desktop(grant)).toMatchObject({ enabled: null, activity: { usage: false, funnel: true } })
+  expect(received).toHaveLength(0)
+})

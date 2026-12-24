@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { FeedbackView } from '@picreation/kernel/shared/calls/feedback'
 import type { Session } from '@picreation/kernel/shared/api'
 import { mount } from '../fakeDom'
+import { beforeGeneration } from '../activity'
 import { Store } from '../store'
 import { FeedbackPrompt, FeedbackSettings } from './Feedback'
 
@@ -152,4 +153,23 @@ it('requires a recovery report to be previewed before it can be sent', async () 
   await page.click('预览恢复报告')
   expect(reported).toHaveBeenLastCalledWith({ action: 'previewCrash' })
   expect(page.said()).toContain('确认发送')
+})
+
+it.each(['本次跳过', '不再询问', '确认并生成'])('makes the first generation optional and leaves counters off on %s', async (button) => {
+  reported.mockResolvedValue({ ...enabled, enabled: false, activity: { origin: 'https://counts.example', usage: null, funnel: null } })
+  const page = mount(<FeedbackPrompt store={owner()} />)
+  await page.settle()
+  expect(page.text()).not.toContain('分享匿名统计')
+  let pending: Promise<void> | undefined
+  await page.settle(() => {
+    pending = beforeGeneration()
+  })
+  expect(page.text()).toContain('分享匿名统计')
+  expect(page.text()).toContain('https://counts.example')
+  expect(beforeGeneration()).toBe(pending)
+  await page.click(button)
+  await pending
+  expect(page.text()).not.toContain('分享匿名统计')
+  const changes = reported.mock.calls.filter(([command]) => command.action === 'activity')
+  expect(changes).toEqual(button === '本次跳过' ? [] : [[{ action: 'activity', choices: { usage: false, funnel: false } }]])
 })

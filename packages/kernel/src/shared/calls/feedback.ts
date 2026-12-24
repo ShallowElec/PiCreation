@@ -3,6 +3,10 @@ import { call, type CallTable } from '../rpc'
 
 export const feedbackCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('info') }),
+  z.strictObject({
+    action: z.literal('activity'),
+    choices: z.strictObject({ usage: z.boolean().optional(), funnel: z.boolean().optional() }),
+  }),
   z.strictObject({ action: z.literal('consent'), enabled: z.boolean(), kernel: z.boolean().optional(), crash: z.boolean().optional() }),
   z.strictObject({
     action: z.literal('preview'),
@@ -32,6 +36,7 @@ export interface FeedbackReceipt {
   reply: string
 }
 export interface FeedbackView {
+  activity?: { origin: string; usage: boolean | null; funnel: boolean | null }
   configured: boolean
   enabled: boolean | null
   kernel?: boolean | null

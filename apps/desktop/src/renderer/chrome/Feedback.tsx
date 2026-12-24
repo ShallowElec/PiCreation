@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FeedbackView } from '@picreation/kernel/shared/calls/feedback'
 import * as act from '../actions'
 import { feedback } from '../feedback'
+import { onFirstGeneration } from '../activity'
 import { holds, useStore, type Store } from '../store'
 import { Status } from '../ui/labels'
 import { Group, Row } from './settings/primitives'
@@ -54,9 +55,10 @@ export function FeedbackPrompt({ store }: { store: Store }) {
     if (view.kernel !== undefined) setKernel(view.kernel ?? true)
     if (view.crash !== undefined) setCrash(view.crash ?? true)
   }, [view])
-  if (!mayOwn || firstRun || dismissed || !view?.configured) return null
-  if (view.recovery) return <RecoveryPrompt call={call} />
-  if (view.enabled !== null) return null
+  if (!mayOwn || firstRun || !view?.configured) return null
+  if (!dismissed && view.recovery) return <RecoveryPrompt call={call} />
+  if (dismissed || view.enabled !== null)
+    return view.activity && (view.activity.funnel === null || view.activity.usage === null) ? <ActivityPrompt /> : null
   const save = (enabled: boolean) => {
     // Declining must leave the workbench usable even if the preferences cannot be saved.
     if (!enabled) setDismissed(true)
@@ -102,6 +104,78 @@ export function FeedbackPrompt({ store }: { store: Store }) {
           </button>
           <button type="button" className="pill primary" onClick={() => save(enabled)}>
             确认选择
+          </button>
+        </footer>
+      </section>
+    </div>
+  )
+}
+
+function ActivityPrompt() {
+  const [question, setQuestion] = useState<{ choices: NonNullable<FeedbackView['activity']>; done: () => void }>()
+  const [usage, setUsage] = useState(false)
+  const [funnel, setFunnel] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    const waiting = Promise.withResolvers<void>()
+    let active = true
+    const stop = onFirstGeneration(async () => {
+      const view = await feedback({ action: 'info' }).catch(act.failed)
+      if (!view) return
+      const { activity } = view
+      if (!active || !activity || (activity.usage !== null && activity.funnel !== null)) return
+      setQuestion({ choices: activity, done: waiting.resolve })
+      await waiting.promise
+    })
+    return () => {
+      active = false
+      stop()
+      waiting.resolve()
+    }
+  }, [])
+  if (!question) return null
+  const finish = () => {
+    setQuestion(undefined)
+    question.done()
+  }
+  const save = (allow: boolean) => {
+    setBusy(true)
+    const choices = {
+      ...(question.choices.usage === null && { usage: allow && usage }),
+      ...(question.choices.funnel === null && { funnel: allow && funnel }),
+    }
+    void feedback({ action: 'activity', choices }).catch(act.failed).finally(finish)
+  }
+  return (
+    <div className="feedback-prompt" role="dialog" aria-modal="true" aria-label="分享匿名统计">
+      <section>
+        <h2>愿意分享匿名统计吗？</h2>
+        <p>感谢你帮助改进 PiCreation。你可以分别选择，也可以跳过并继续生成。</p>
+        <p>
+          只向 {question.choices.origin} 发送步骤编号或使用次数及版本号，汇总后交给
+          Shitfind。不会上传凭证、设备标识、提示词、图片或项目内容。可在帮助与反馈中随时关闭。
+        </p>
+        {question.choices.usage === null && (
+          <label>
+            <input type="checkbox" checked={usage} onChange={(event) => setUsage(event.currentTarget.checked)} />
+            分享启动次数和图片生成、导出结果计数
+          </label>
+        )}
+        {question.choices.funnel === null && (
+          <label>
+            <input type="checkbox" checked={funnel} onChange={(event) => setFunnel(event.currentTarget.checked)} />
+            参与首次出图统计（开始生成 → 生成成功 → 导出成功）
+          </label>
+        )}
+        <footer>
+          <button type="button" className="pill" disabled={busy} onClick={() => save(false)}>
+            不再询问
+          </button>
+          <button type="button" className="pill" disabled={busy} onClick={finish}>
+            本次跳过
+          </button>
+          <button type="button" className="pill primary" disabled={busy} onClick={() => save(true)}>
+            确认并生成
           </button>
         </footer>
       </section>
@@ -189,9 +263,32 @@ export function FeedbackSettings({ store }: { store: Store }) {
         </Row>
       </Group>
     )
+  const note = '确认后，反馈将发送到 shitfind.com。故障摘要只含固定分类，不会上传敏感数据、项目内容或原始日志。'
   return (
-    <Group title="帮助与反馈" note="确认后，反馈将发送到 shitfind.com。故障摘要只含固定分类，不会上传敏感数据、项目内容或原始日志。">
+    <Group title="帮助与反馈" note={view.activity ? note + '匿名统计由 ' + view.activity.origin + ' 汇总后发送给 Shitfind。' : note}>
       <FeedbackConsent view={view} call={call} />
+      {view.activity &&
+        (['usage', 'funnel'] as const).map((key) => {
+          const label = key === 'usage' ? '分享匿名使用次数' : '参与首次出图统计'
+          return (
+            <Row
+              key={key}
+              label={label}
+              note={
+                key === 'usage'
+                  ? '仅发送正式版版本号和启动、图片生成或导出结果。不上传凭证或用户标识。'
+                  : '只统计开始生成、生成成功和导出成功的次数，不上传图片。'
+              }
+            >
+              <input
+                aria-label={label}
+                type="checkbox"
+                checked={view.activity?.[key] === true}
+                onChange={(event) => void call({ action: 'activity', choices: { [key]: event.currentTarget.checked } }).catch(act.failed)}
+              />
+            </Row>
+          )
+        })}
       <ManualFeedback view={view} call={call} />
       <Recovery view={view} call={call} />
       <Receipts view={view} call={call} />

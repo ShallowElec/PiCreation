@@ -72,6 +72,7 @@ import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
 import { LOCAL_LANE, laneAt, originAccount, RunFailure, RunQueue, Unwatched, type Lane, type Run, type RunOrigin } from './runs'
 import { accountOf, actorOf, isPerson, OWNER } from './auth'
+import type { Activity } from './activity'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
 import { KernelError } from './shared/rpc'
@@ -138,6 +139,7 @@ const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.accoun
  * kept, what a job would be sent as, and how a picture's recipe is written into its file.
  */
 export interface SessionBackends {
+  activity?: Activity
   runner(assetPath: (asset: string) => string | null): Runner
   /** The id a project names a model, LoRA, VAE or ControlNet by now, for one it may name it by from before; see Backends.current. */
   current: CurrentIds
@@ -1358,6 +1360,10 @@ export class Session {
       let call: Followed | undefined
       /** How many of its results came after it was called off. */
       let unseen = 0
+      const count =
+        fresh && kept.origin?.actor === 'user' && kept.job.recipe.output === 'image'
+          ? this.#backends.activity?.generation(this.project)
+          : undefined
       try {
         await this.#runner.generate(forRun(kept), {
           signal,
@@ -1395,6 +1401,7 @@ export class Session {
           },
         })
       } catch (error) {
+        count?.(signal.aborted ? 'cancelled' : 'failed')
         // What the requests before it made was paid for, so it stays when a later one fails or is cancelled.
         if (!kept.results.length || !this.finishGeneration(kept, kept.results.length - unseen) || signal.aborted) throw error
         const { message, fixes = [], code, request } = error as Partial<RunFailure> & Error
@@ -1407,7 +1414,14 @@ export class Session {
         // Cancelled while its plugin was still starting, nothing has told its platform.
         else if (!call && state !== undefined && signal.aborted && !(signal.reason instanceof Unwatched)) this.#callOffOld(kept)
       }
-      if (!this.finishGeneration(kept, kept.results.length - unseen) || signal.aborted) return
+      if (!this.finishGeneration(kept, kept.results.length - unseen) || signal.aborted) {
+        count?.('cancelled')
+        return
+      }
+      count?.(
+        kept.results.length ? 'ok' : 'failed',
+        kept.results.map((r) => r.asset),
+      )
       const chain = this.#staleChain(kept.job.node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return

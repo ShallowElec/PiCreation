@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { totalmem } from 'node:os'
 import { z } from 'zod'
 import { accountOf } from './auth'
+import { Activity, type ActivityOptions } from './activity'
 import { Diagnostics, summary, type Surface } from './diagnostics'
 import { feedbackProject, readFeedback, submitFeedback, type FeedbackProject } from './feedbackHttp'
 import type { SupervisedProcess } from './processes'
@@ -63,6 +64,7 @@ export class Feedback {
   readonly #refreshing = new Map<PrivateReceipt, Promise<void>>()
   readonly #closed = new AbortController()
   #kernel: Diagnostics | undefined
+  #activity: Activity | undefined
   #kernelChoice: Permission | undefined
   #saved: Secrets = {}
   #saving = Promise.resolve()
@@ -72,7 +74,7 @@ export class Feedback {
     this.#vault = machineVault(join(dir, 'feedback.bin'))
     this.#crashFile = join(dir, 'last_crash.json')
   }
-  static async open(dir: string, version: string): Promise<Feedback> {
+  static async open(dir: string, version: string, activity?: ActivityOptions): Promise<Feedback> {
     const service = new Feedback(dir, version, feedbackProject)
     try {
       service.#saved = await service.#vault.load()
@@ -82,9 +84,14 @@ export class Feedback {
       console.warn('[feedback] cannot open local feedback preferences')
       return new Feedback(dir, version)
     }
+    service.#activity = await Activity.open(dir, version, activity)
     return service
   }
+  get activity() {
+    return this.#activity
+  }
   close() {
+    this.#activity?.close()
     this.#closed.abort()
     this.#kernel?.stop()
     for (const profile of this.#profiles.values()) profile.diagnostics?.stop()
@@ -232,6 +239,10 @@ export class Feedback {
     switch (command.action) {
       case 'info':
         break
+      case 'activity':
+        if (!desktop || !this.#activity) throw denied()
+        await this.#activity.choose(command.choices)
+        break
       case 'consent': {
         if ((command.kernel !== undefined && !mayManage) || (command.crash !== undefined && !desktop)) throw denied()
         await this.#choose(key, p, source, config, command)
@@ -306,6 +317,7 @@ export class Feedback {
       lease: p.diagnostics?.lease,
       ...(mayManage ? { kernel: this.#saved['kernel'] ? !!this.#kernel : null } : {}),
       ...(desktop ? { crash: p.crash, recovery: !!(p.crash && (await this.#crash())) } : {}),
+      ...(desktop && this.#activity ? { activity: this.#activity.choices } : {}),
       ...(preview ? { preview } : {}),
       receipts: p.receipts.map(({ id, at, status, reply }): FeedbackReceipt => ({ id, at, status, reply })),
     }
