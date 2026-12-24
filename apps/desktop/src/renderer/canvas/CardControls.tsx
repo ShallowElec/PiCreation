@@ -834,13 +834,29 @@ export const FullWords = ({ label, text }: { label: string; text: string }) => (
   </div>
 )
 
-/** Why not all of setting `one` goes along with its card: a badge, and its tip; null where it does. */
-export function castLack(one: CastMember): { badge: string; tip: string } | null {
-  if (one.lacks === 'unsupported') return { badge: '不支持', tip: '不支持：这个模型不支持参考图' }
+/** Why not all of setting `one` goes along with its card: a badge, and its tip; null where it does. In part is no warning. */
+export function castLack(one: CastMember): { badge: string; tip: string; tone?: 'warn' } | null {
+  if (one.lacks === 'unsupported') return { badge: '不支持', tip: '不支持：这个模型不支持参考图', tone: 'warn' }
   if (one.lacks === 'full')
-    return { badge: '超上限', tip: `超上限：参考图已满，「${one.name}」带上 ${one.sent.length}/${one.pictures.length} 张` }
+    return one.sent.length
+      ? { badge: `${one.sent.length}/${one.pictures.length}`, tip: `参考图已满，「${one.name}」带上主图起 ${one.sent.length} 张` }
+      : { badge: '超上限', tip: `超上限：参考图已满，「${one.name}」没有带上`, tone: 'warn' }
   return one.pictures.length || one.kind === 'world' ? null : { badge: '缺图', tip: `「${one.name}」还没有参考图` }
 }
+
+/** That a card goes by an older version of setting `name`, and the way on to the one it is at. */
+export const OlderVersion = ({ name, update }: { name: string; update: (() => void) | undefined }) => (
+  <button
+    type="button"
+    className="cast-older"
+    disabled={!update}
+    aria-label={`更新「${name}」`}
+    data-tip={update ? `旧版：更新「${name}」` : undefined}
+    onClick={update}
+  >
+    旧版
+  </button>
+)
 
 /** Who setting `one` of a card is, and that what it is to be without goes nowhere where the model takes no such words. */
 export const castTip = (one: CastMember, takesNegative: boolean): string =>
@@ -872,6 +888,7 @@ export function CardInputs({
   linked,
   cast,
   takeOff,
+  update,
   takesNegative,
   hasPromptLink,
   expanded,
@@ -884,6 +901,8 @@ export function CardInputs({
   linked: readonly LinkedInput[]
   cast: readonly CastMember[]
   takeOff(entityId: string): void
+  /** Has the card go by the version a setting is at. */
+  update?: (entityId: string) => void
   takesNegative: boolean
   hasPromptLink: boolean
   expanded: boolean
@@ -1019,7 +1038,7 @@ export function CardInputs({
             return (
               <span
                 key={one.entityId}
-                className={`card2d-input-chip cast${one.lacks ? ' warn' : ''}`}
+                className={`card2d-input-chip cast${lack?.tone ? ' warn' : ''}`}
                 data-tip={lack?.tip ?? castTip(one, takesNegative)}
               >
                 {still ? (
@@ -1031,7 +1050,9 @@ export function CardInputs({
                 )}
                 <span className="card2d-input-name">{one.name}</span>
                 <small>{kindName[one.kind]}</small>
+                {!lack && one.pictures.length > 1 && <small>{one.pictures.length} 张</small>}
                 {lack && <span className="card2d-input-bad">{lack.badge}</span>}
+                {one.older && <OlderVersion name={one.name} update={mayEdit && update ? () => update(one.entityId) : undefined} />}
                 {mayEdit && (
                   <button
                     type="button"
@@ -2372,7 +2393,8 @@ export function DraftGo({
   blocked: PlaceBlocker | null
   issue?: string | null | undefined
   apart?: boolean
-  wordless?: boolean
+  /** That it has no words to be made from, or what to do about that. */
+  wordless?: boolean | string
   go(): void
   menu: readonly [boolean, (open: boolean) => void]
   put(model: string): void
@@ -2386,7 +2408,11 @@ export function DraftGo({
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
   const { estimated, unknownCost } = newEstimate(store, recipe, blocked || inputLabel ? null : cost)
   const estimate = estimateText(estimated, unknownCost)
-  const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost, rate)} ${key('run')}`
+  const tip =
+    blocked?.reason ??
+    (inputLabel ? issue : null) ??
+    (typeof wordless === 'string' ? wordless : null) ??
+    `生成${estimateTip(estimated, unknownCost, rate)} ${key('run')}`
   const took = estimate && <span className="card2d-estimate">{estimate}</span>
   return (
     <>
@@ -2397,7 +2423,7 @@ export function DraftGo({
           aria-label={blocked?.reason ?? (inputLabel ? issue : null) ?? '生成'}
           aria-description={tip}
           data-tip={tip}
-          disabled={wordless}
+          disabled={!!wordless}
           onClick={go}
         >
           <Generate />

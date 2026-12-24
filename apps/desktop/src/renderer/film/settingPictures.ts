@@ -1,6 +1,8 @@
 import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
-import type { Entity, EntityRevision, Film } from '@picreation/kernel/shared/film'
+import { readFilm, type Entity, type EntityRevision, type Film } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
+import { makePicture } from '../actions'
+import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
@@ -73,16 +75,61 @@ export function withCurrent<F extends Film>(film: F, entityId: string): F {
   return { ...film, episodes }
 }
 
+/** `film` with setting `entityId`, as it is now, described as `notes` say. */
+export const withNotes = <F extends Film>(film: F, entityId: string, notes: string): F => ({
+  ...film,
+  entities: film.entities.map((one) =>
+    one.id === entityId ? { ...one, revisions: one.revisions.map((r) => (r.id === one.current ? { ...r, notes } : r)) } : one,
+  ),
+})
+
+/** Shots of `film` in its storyboards that go by an older version of setting `entityId`. */
+export const olderShots = (film: Film, entityId: string): string[] => {
+  const current = film.entities.find(({ id }) => id === entityId)?.current
+  return film.episodes.flatMap(({ story, shots }) =>
+    shots.flatMap(({ id, references }) =>
+      references.some((ref) => ref.entityId === entityId && ref.revisionId !== current) && story.shots.some((shot) => shot.id === id)
+        ? [id]
+        : [],
+    ),
+  )
+}
+
+/** `film` with shot `shotId`, or without one every shot, that has setting `entityId` going by the version it is at. */
+export function withLatest<F extends Film>(film: F, entityId: string, shotId?: string): F {
+  const revisionId = film.entities.find(({ id }) => id === entityId)?.current
+  if (revisionId === undefined) return film
+  const episodes = film.episodes.map((episode) => ({
+    ...episode,
+    shots: episode.shots.map((shot) =>
+      shotId === undefined || shot.id === shotId
+        ? { ...shot, references: shot.references.map((ref) => (ref.entityId === entityId ? { ...ref, revisionId } : ref)) }
+        : shot,
+    ),
+  }))
+  return { ...film, episodes }
+}
+
+/** Has card `id` go by the version setting `entityId` is at: its shot, where it follows that, else the card alone. */
+export function updateOnCard(store: Store, id: string, entityId: string): void {
+  const p = readImage(store.state.doc.nodes[id])
+  const { film } = readFilm(store.state.doc.nodes)
+  const revisionId = film.entities.find((entity) => entity.id === entityId)?.current
+  if (!p || revisionId === undefined) return
+  if (p.cast) void send('image.setCast', { id, cast: p.cast.map((ref) => (ref.entityId === entityId ? { ...ref, revisionId } : ref)) })
+  else void changeFilm(store, (now) => withLatest(now, entityId, p.shotId))
+}
+
 /**
- * `film` with picture `source` given to setting `entityId`: in place, or as a new version `revisionId` where the one it is
- * at stays as it is (`isFrozen`). The shots that went by one without a picture go on to it, as they waited for it; those
+ * `film` with picture `source` as the main one of setting `entityId`, before those it has: in place, or as a
+ * new version `revisionId` where the one it is at stays as it is (`isFrozen`). The shots that went by one without a picture go on to it, as they waited for it; those
  * that have a picture keep it until somebody updates them.
  */
 export function withPicture<F extends Film>(film: F, nodes: Nodes, entityId: string, source: FilmSource, revisionId: string): F {
   const entity = film.entities.find(({ id }) => id === entityId)
   const current = entity?.revisions.find(({ id }) => id === entity.current)
-  if (!entity || !current || current.references.some(({ asset }) => asset === source.asset)) return film
-  const given: EntityRevision = { ...current, references: [...current.references, source] }
+  if (!entity || !current || current.references[0]?.asset === source.asset) return film
+  const given: EntityRevision = { ...current, references: [source, ...current.references.filter(({ asset }) => asset !== source.asset)] }
   const next: Entity = isFrozen(film, nodes, entity)
     ? { ...entity, revisions: [...entity.revisions, { ...given, id: revisionId, created: Date.now() }], current: revisionId }
     : { ...entity, revisions: entity.revisions.map((one) => (one === current ? given : one)) }
@@ -93,12 +140,44 @@ export function withPicture<F extends Film>(film: F, nodes: Nodes, entityId: str
 export async function givePicture(store: Store, entity: Entity, source: FilmSource): Promise<void> {
   const { nodes } = store.state.doc
   const id = randomId()
-  let older = false
+  let older = 0
   const given = await changeFilm(store, (film) => {
     const next = withPicture(film, nodes, entity.id, source, id)
-    older =
-      !!film.entities.find((one) => one.id === entity.id)?.revisions.some(pictured) && next.entities.some(({ current }) => current === id)
+    older = next.entities.some(({ current }) => current === id) ? olderShots(next, entity.id).length : 0
     return next
   })
-  if (given) toast(older ? `已存为「${entity.name}」的新版本，镜头仍用旧版本` : `已设为「${entity.name}」的参考图`)
+  if (!given) return
+  if (!older) return void toast(`已设为「${entity.name}」的主图`)
+  const update = { label: '全部更新', run: () => void changeFilm(store, (film) => withLatest(film, entity.id)) }
+  toast(`${older} 个镜头还在用「${entity.name}」的旧版`, 8000, update)
 }
+
+/** Which setting each picture made from a 说明 in this window is of, by its card. */
+const madeFor = new WeakMap<Store, Map<string, string>>()
+const madeOf = (store: Store) => madeFor.get(store) ?? madeFor.set(store, new Map()).get(store)!
+
+/** The cards that picture setting `entityId` as made here, and those made for another one, which are not offered to it. */
+export function madeHere(store: Store, entityId: string): { own: ReadonlySet<string>; others: ReadonlySet<string> } {
+  const of = (own: boolean) => new Set([...madeOf(store)].flatMap(([card, id]) => ((id === entityId) === own ? [card] : [])))
+  return { own: of(true), others: of(false) }
+}
+
+/** Makes a picture of setting `entity` as a card of the canvas; it is the setting's main one as it comes in, if that has none then. */
+export async function makeFor(store: Store, entity: Entity, ...how: DropFirst<Parameters<typeof makePicture>>): Promise<void> {
+  const card = await makePicture(store, ...how)
+  if (card === null) return
+  madeOf(store).set(card, entity.id)
+  const { documentId } = store.state
+  const look = () => {
+    const { nodes } = store.state.doc
+    const source = canvasMedia(store).find(({ nodeId }) => nodeId === card)
+    const isGone = store.state.documentId !== documentId
+    if (!isGone && !source) return
+    stop()
+    const now = readFilm(nodes).film.entities.find(({ id }) => id === entity.id)
+    if (!isGone && source && now && lacksPicture(now)) void givePicture(store, now, source)
+  }
+  const stop = store.subscribe(look)
+  look()
+}
+type DropFirst<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never

@@ -42,7 +42,8 @@ import { holds, useStore, type Store } from '../store'
 import { stateTip, Chip as Tag } from '../ui/labels'
 import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
 import { DenoiseEnds, hueOf, RoleItems, RoleTag } from './EdgeChip'
-import { castLack, castTip, chooseModel } from './CardControls'
+import { castLack, castTip, chooseModel, OlderVersion } from './CardControls'
+import { updateOnCard } from '../film/settingPictures'
 import { useCast } from './hooks/useCast'
 import { FirstUse, useTaskNeed } from './FirstUse'
 import { PipelineView } from './PipelineView'
@@ -364,11 +365,13 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
             </span>
             <span className="input-cast">
               <Tag>{kindName[one.kind]}</Tag>
+              {!lack && one.pictures.length > 1 && <Tag>{one.pictures.length} 张</Tag>}
               {lack && (
-                <Tag tone="warn" tip={lack.tip}>
+                <Tag {...(lack.tone && { tone: lack.tone })} tip={lack.tip}>
                   {lack.badge}
                 </Tag>
               )}
+              {one.older && <OlderVersion name={one.name} update={() => updateOnCard(store, id, one.entityId)} />}
             </span>
             <CancelButton small label={`去掉「${one.name}」`} onClick={() => void act.takeSettingOff(id, one.entityId)} />
           </div>
@@ -376,7 +379,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       })}
       {cast.some((one) => one.lacks === 'unsupported') && (
         <p className="quiet">
-          这个模型不支持参考图
+          这个模型不支持参考图{' '}
           <button type="button" className="link" onClick={() => chooseModel(store, id)}>
             换模型
           </button>

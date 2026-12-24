@@ -60,7 +60,8 @@ export interface ShotRefStatus {
   withNames: string[]
   /** Those of its settings that have no picture. */
   missing: Entity[]
-  olderNames: string[]
+  /** Those it has an older version of. */
+  older: Entity[]
   /** The model of its card takes no reference. */
   unsupported: boolean
   needsAttention: boolean
@@ -93,12 +94,12 @@ export function shotRefStatus(
   const withNames = names.map(({ name }) => name)
   const unsupported = !!cast?.some((one) => one.lacks === 'unsupported')
   const missing = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity)
-  const olderNames = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity.name)
+  const older = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity)
   const wantsRef = Boolean(shot.references.trim() || shot.people.trim() || shot.scene.trim())
   const labels = [
     ...(staleIds.length > 0 ? ['参考图已失效'] : []),
     ...(missing.length > 0 ? [`${missing.map(({ name }) => name).join('、')}缺图`] : []),
-    ...(olderNames.length > 0 ? [`${olderNames.join('、')}旧版`] : []),
+    ...(older.length > 0 ? [`${older.map(({ name }) => name).join('、')}旧版`] : []),
     ...(visualSettings.length === 0 && validCount === 0 && !staleIds.length && wantsRef ? ['缺参考图'] : []),
   ]
   return {
@@ -106,7 +107,7 @@ export function shotRefStatus(
     staleIds,
     withNames,
     missing,
-    olderNames,
+    older,
     unsupported,
     needsAttention: labels.length > 0,
     label: labels.join('，'),

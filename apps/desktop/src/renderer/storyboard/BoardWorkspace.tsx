@@ -17,7 +17,8 @@ import { SidePanel } from '../chrome/SidePanel'
 import { Item } from '../chrome/ViewMenu'
 import { SettingPicture } from '../film/SettingPicture'
 import { changeFilm } from '../film/project'
-import { givePicture, lacksPicture, withCurrent } from '../film/settingPictures'
+import { ScriptPeople } from '../film/ScriptPeople'
+import { givePicture, lacksPicture, withCurrent, withLatest } from '../film/settingPictures'
 import * as icon from '../icons'
 import type { Store } from '../store'
 import { Card, Chip, Status } from '../ui/labels'
@@ -192,12 +193,29 @@ export function BoardWorkspace({
         {named && <b>{entity.name}</b>}
         {named && <Status tone="warn">缺图</Status>}
         {lacksPicture(entity) ? (
-          <SettingPicture store={store} film={film} entity={entity} give={(source) => void givePicture(store, entity, source)} />
+          <SettingPicture writes store={store} film={film} entity={entity} give={(source) => void givePicture(store, entity, source)} />
         ) : (
           <button type="button" className="story-btn xs" onClick={() => void changeFilm(store, (now) => withCurrent(now, entity.id))}>
             更新版本
           </button>
         )}
+      </div>
+    ))
+  /** The settings `shots` have an older version of, each once, with the way on: for shot `only`, or for all shots. */
+  const outdated = (shots: readonly StoryShot[], only?: string) =>
+    mayEdit &&
+    [...new Map(shots.flatMap((shot) => refOf(shot).older).map((entity) => [entity.id, entity])).values()].map((entity) => (
+      <div key={entity.id} className="board-lacking">
+        <b>{entity.name}</b>
+        <Status tone="warn">旧版</Status>
+        <button
+          type="button"
+          className="story-btn xs"
+          aria-label={`更新「${entity.name}」`}
+          onClick={() => void changeFilm(store, (now) => withLatest(now, entity.id, only))}
+        >
+          {only === undefined ? '全部更新' : '更新版本'}
+        </button>
       </div>
     ))
   const missingCount = plan.shots.filter((shot) => refOf(shot).needsAttention).length
@@ -815,6 +833,7 @@ export function BoardWorkspace({
             {refStatus.unsupported && <Status tone="warn">不支持参考图</Status>}
           </div>
           {pictureless([detailShot], refStatus.missing.length > 1)}
+          {outdated([detailShot], detailShot.id)}
           {editable && choices.length > 0 && (
             <select
               aria-label="选择参考图"
@@ -1068,7 +1087,13 @@ export function BoardWorkspace({
             </div>
           </header>
 
-          {filter === 'missing' && pictureless(plan.shots)}
+          {filter === 'missing' && (
+            <>
+              {mayEdit && <ScriptPeople store={store} film={film} />}
+              {pictureless(plan.shots)}
+              {outdated(plan.shots)}
+            </>
+          )}
 
           {importOpen && mayEdit && (
             <section className="story-import-panel" aria-label="粘贴分镜表">

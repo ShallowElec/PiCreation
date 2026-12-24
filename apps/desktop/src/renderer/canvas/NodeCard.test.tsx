@@ -3072,21 +3072,58 @@ it('a card of a shot shows who comes along from it, and 去掉 leaves her out of
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
   const page = mount(soloCard(withLin(['text-to-image', 'references']), { id: 'n2' }))
-  expect(page.text()).toContain('林夏角色')
+  expect(page.text()).toContain('林夏人物')
   await page.click('去掉「林夏」')
   expect(commandsOf(execute)).toEqual([{ command: 'image.takeSettingOff', args: { id: 'n2', entityId: 'lin' } }])
+})
+
+it('a card with room for one of her two pictures says 1/2, and no 超上限', () => {
+  const store = withLin(['text-to-image', 'references'])
+  const models = store.state.backend.models.map((m) => ({ ...m, imageInputs: { mode: 'references', maxImages: 1 } }))
+  const { nodes } = store.state.doc
+  const more = [ASSET, `${'e'.repeat(64)}.png`].map((asset) => ({ asset, kind: 'image', name: '林夏' }))
+  const lin = Object.values(nodes).find(({ type }) => type === 'entity')!
+  const revisions = (lin.params['revisions'] as object[]).map((r) => ({ ...r, references: more }))
+  store.set({
+    backend: { ...store.state.backend, models } as never,
+    doc: { nodes: { ...nodes, [lin.id]: { ...lin, params: { ...lin.params, revisions } } }, edges: {} },
+  })
+  const page = mount(soloCard(store, { id: 'n2' }))
+  expect(page.text()).toContain('林夏人物1/2')
+  expect(page.text()).not.toContain('超上限')
+})
+
+it.each<[string, Partial<ImageParams>, object]>([
+  ['its shot', {}, { command: 'film.save', args: { put: [{ params: { references: [{ entityId: 'lin', revisionId: 'v2' }] } }] } }],
+  [
+    'itself alone, when it has its own',
+    { cast: [{ entityId: 'lin', revisionId: 'v1' }] },
+    { command: 'image.setCast', args: { id: 'n2', cast: [{ entityId: 'lin', revisionId: 'v2' }] } },
+  ],
+])('a card on an older version of her says 旧版, which updates %s', async (_, p, want) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null } as never)
+  const store = withLin(['text-to-image', 'references'], p)
+  const { nodes } = store.state.doc
+  const lin = Object.values(nodes).find(({ type }) => type === 'entity')!
+  const revisions = lin.params['revisions'] as object[]
+  const params = { ...lin.params, current: 'v2', revisions: [...revisions, { ...revisions[0], id: 'v2' }] }
+  store.set({ doc: { nodes: { ...nodes, [lin.id]: { ...lin, params } }, edges: {} } })
+  const page = mount(soloCard(store, { id: 'n2' }))
+  expect(page.text()).toContain('旧版')
+  await page.click('更新「林夏」')
+  await vi.waitFor(() => expect(execute.mock.lastCall?.[0]).toMatchObject(want))
 })
 
 it('a card whose model takes no reference says that of her, with the way to another model', async () => {
   const store = withLin(['text-to-image'])
   const page = mount(soloCard(store, { id: 'n2' }))
-  expect(page.text()).toMatch(/林夏角色不支持.*这个模型不支持参考图/)
+  expect(page.text()).toMatch(/林夏人物不支持.*这个模型不支持参考图/)
   await page.click('换模型')
   expect(store.state.choosingModel).toBe('n2')
 })
 
 it.each([
-  ['who she is', {}, '角色：林夏'],
+  ['who she is', {}, '人物：林夏'],
   ['that its model leaves out what she is to be without', { takes: ['prompt'] }, '不支持反向提示词：不带「林夏」的避免项'],
 ])('a card says of her %s', (_, more, tip) => {
   const store = withLin(['text-to-image', 'references'])

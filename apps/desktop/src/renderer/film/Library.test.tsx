@@ -4,7 +4,7 @@ import { mount } from '../fakeDom'
 import { Store, type State } from '../store'
 import { Library } from './Library'
 import { canvasMedia } from './settingPictures'
-import type { OpenFilm } from '@picreation/kernel/shared/film'
+import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
 
 const bridge = vi.hoisted(() => ({
   api: {
@@ -499,6 +499,41 @@ it('keeps a selected old setting version until the user explicitly updates this 
   await page.click('更新版本')
   const saved = edited()
   expect(saved.episodes[0]?.shots[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'new' }])
+})
+
+it('a person tells which picture is their main one and how many shots are on an older version, and 全部更新 moves those on', async () => {
+  const [front, side] = ['正面', '侧面'].map((name, i) => ({ asset: `${'de'[i]!.repeat(64)}.png`, kind: 'image' as const, name }))
+  const version = (id: string, references: Entity['revisions'][number]['references']) => ({
+    id,
+    created: 1,
+    notes: '',
+    avoid: '',
+    references,
+    variant: '',
+  })
+  const old = { references: [{ entityId: 'lin', revisionId: 'old' }] }
+  const versioned: OpenFilm = {
+    ...film,
+    entities: [
+      { id: 'lin', name: '林遥', kind: 'character', current: 'new', revisions: [version('old', [side!]), version('new', [front!, side!])] },
+    ],
+    episodes: [
+      {
+        ...film.episodes[0]!,
+        story: { title: '', script: '', shots: [shotOf('s', ''), shotOf('t', '')] },
+        shots: [
+          { id: 's', ...old },
+          { id: 't', ...old },
+        ],
+      },
+    ],
+  }
+  const { edited, page } = render({ film: versioned })
+  await page.click('设定')
+  expect(page.text()).toContain('正面主图移除侧面设为主图')
+  expect(page.text()).toContain('2 个镜头还在用旧版')
+  await page.click('全部更新')
+  expect(edited().episodes[0]!.shots.map(({ references }) => references[0]!.revisionId)).toEqual(['new', 'new'])
 })
 
 it('imports several selected files together and reports unsupported files without discarding valid ones', async () => {

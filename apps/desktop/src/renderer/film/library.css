@@ -50,7 +50,7 @@
   background: transparent;
   cursor: pointer;
 }
-.film-library button:hover,
+.film-library button:hover:not(.card2d-run),
 .film-library button[aria-pressed='true'] {
   background: var(--sr-s3, #302925);
 }
@@ -345,6 +345,15 @@
   gap: 6px;
   min-width: 0;
 }
+.setting-picture-notes {
+  height: 28px;
+  min-width: 220px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font-size: 12.5px;
+}
 .setting-picture-ways {
   display: flex;
   flex-wrap: wrap;
@@ -411,6 +420,7 @@
 }
 .film-library-naming {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   color: var(--sr-t1);

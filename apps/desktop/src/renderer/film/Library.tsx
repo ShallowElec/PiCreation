@@ -19,8 +19,9 @@ import { closesOnEscape, useEscapeBack } from '../modal'
 import { useForms, useUnsent } from '../panels'
 import { Said } from '../said'
 import { useStore, type Store } from '../store'
+import { ScriptPeople } from './ScriptPeople'
 import { SettingPicture } from './SettingPicture'
-import { canvasMedia, isFrozen, lacksPicture, takesPictures, withPicture } from './settingPictures'
+import { canvasMedia, givePicture, isFrozen, lacksPicture, olderShots, takesPictures, withLatest, withPicture } from './settingPictures'
 import { kindName } from './shotSettings'
 import './library.css'
 
@@ -641,6 +642,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
               </button>
             </form>
           )}
+          {!readOnly && <ScriptPeople store={store} film={film} />}
           {added !== null && naming.length > 0 && !readOnly && (
             <div className="film-library-naming" role="status">
               <span>
@@ -682,7 +684,15 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                     {lacksPicture(entity) && <em>缺图</em>}
                     {wrongReference(entity, current) && <em>参考类型不符</em>}
                   </header>
-                  {current.references.map((source) => (
+                  {!readOnly && olderShots(film, entity.id).length > 0 && (
+                    <div className="film-library-naming" role="status">
+                      <span>{olderShots(film, entity.id).length} 个镜头还在用旧版</span>
+                      <button type="button" onClick={() => void commit((now) => withLatest(now, entity.id))}>
+                        全部更新
+                      </button>
+                    </div>
+                  )}
+                  {current.references.map((source, index) => (
                     <div className="film-entity-ref" key={source.asset}>
                       {source.kind === 'image' ? (
                         <img alt={source.name} src={assetUrl(source.asset)} loading="lazy" />
@@ -690,6 +700,16 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                         <audio aria-label={source.name} controls preload="none" src={assetUrl(source.asset)} />
                       )}
                       <span>{source.name}</span>
+                      {takesPictures(entity) && current.references.length > 1 && index === 0 && <small>主图</small>}
+                      {!readOnly && takesPictures(entity) && index > 0 && (
+                        <button
+                          type="button"
+                          aria-label={`设为主图：${source.name}`}
+                          onClick={() => void givePicture(store, entity, source)}
+                        >
+                          设为主图
+                        </button>
+                      )}
                       {!readOnly && !frozen && (
                         <button type="button" aria-label={`移除参考：${source.name}`} onClick={() => setReference(entity, source, false)}>
                           移除

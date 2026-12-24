@@ -131,6 +131,7 @@ import { InputPorts } from './Ports'
 import { runLook } from './runLook'
 import { Instead } from './RunStatus'
 import { blockerWords, type RunStep } from './stepState'
+import { updateOnCard } from '../film/settingPictures'
 import { useCast } from './hooks/useCast'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown, type NotMade } from './hooks/useDraft'
@@ -802,6 +803,7 @@ function PictureCardView(props: CardProps) {
                   linked={linkedInputs}
                   cast={cast}
                   takeOff={(entityId) => void act.takeSettingOff(id, entityId)}
+                  update={(entityId) => updateOnCard(store, id, entityId)}
                   hasPromptLink={!!fromText}
                   expanded={solo}
                   mayEdit={mayEdit}

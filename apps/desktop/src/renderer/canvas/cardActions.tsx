@@ -363,11 +363,11 @@ export function cardActions(
         icon: <icon.Book />,
         choices: settings.map((entity) => {
           const current = entity.revisions.find(({ id }) => id === entity.current)
-          const has = current?.references.some(({ asset }) => asset === shown.asset)
+          const has = current?.references[0]?.asset === shown.asset
           return {
             label: entity.name,
             hint: kindName[entity.kind],
-            ...(has && { disabled: `已是「${entity.name}」的参考图` }),
+            ...(has && { disabled: `已是「${entity.name}」的主图` }),
             run: () =>
               void givePicture(store, entity, { asset: shown.asset, kind: 'image', name: p!.name, nodeId: first! }).catch(act.failed),
           }

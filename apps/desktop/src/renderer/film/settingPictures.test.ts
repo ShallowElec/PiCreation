@@ -3,7 +3,7 @@ import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { NodeRecord } from '@picreation/core'
 import { expect, it, vi } from 'vitest'
 import { storyOf, linOf } from '../storyboard/fakeStory'
-import { isFrozen, withPicture } from './settingPictures'
+import { isFrozen, olderShots, withLatest, withPicture } from './settingPictures'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
@@ -32,7 +32,7 @@ it.each<[string, string | undefined, boolean, { versions: string[][]; shot: stri
     'as a new version the shot does not take by itself, when it has a picture',
     file('a'),
     false,
-    { versions: [[file('a')], [file('a'), file('b')]], shot: 'v1' },
+    { versions: [[file('a')], [file('b'), file('a')]], shot: 'v1' },
   ],
 ])('a picture goes to a person a shot has %s', (_, asset, made, want) => {
   const { film, nodes } = filmOf(asset, made)
@@ -57,4 +57,12 @@ it.each([
 ])('the version of a person that a shot has %s', (_, asset, made, frozen) => {
   const { film, nodes } = filmOf(asset, made)
   expect(isFrozen(film, nodes, film.entities[0]!)).toBe(frozen)
+})
+
+it('the shots left on an older version of a person are told, and go on to the one she is at together', () => {
+  const { film, nodes } = filmOf(file('a'))
+  const next = withPicture(film, nodes, 'lin', picture, 'v2')
+  expect(olderShots(next, 'lin')).toEqual(['s1'])
+  const after = withLatest(next, 'lin')
+  expect([olderShots(after, 'lin'), after.episodes[0]!.shots[0]!.references]).toEqual([[], [{ entityId: 'lin', revisionId: 'v2' }]])
 })

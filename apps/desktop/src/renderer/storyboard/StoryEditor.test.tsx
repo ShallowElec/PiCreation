@@ -948,7 +948,7 @@ it('checks every matching visual setting without treating another entity referen
   const status = shotRefStatus(shot, new Set(), openFilm(configured, { cuts: {} }))
 
   expect(status.missing.map(({ name }) => name)).toEqual(['林遥'])
-  expect(status.olderNames).toEqual(['林遥'])
+  expect(status.older.map(({ name }) => name)).toEqual(['林遥'])
   expect(status.label).toBe('林遥缺图，林遥旧版')
   expect(status.label).not.toContain('防波堤')
   expect(status.label).not.toContain('录音机')
@@ -1180,4 +1180,23 @@ it.each([
   await shown.click('列表')
   await shown.click('缺参考')
   expect(shown.text().match(/镜头 \d/g)).toEqual(shows)
+})
+
+it('缺参考 offers the people the script has speak, and adds them all in one step', async () => {
+  const execute = takeCommands()
+  const shot = { ...makeShot({ action: '林夏回头', people: '林夏' }), id: 's1' }
+  const script = '林夏：等等。\n陈伯：没有船了。'
+  draftHarness.initial = { title: '潮声', script, shots: [shot] }
+  const nodes = storyOf('s1', '林夏回头')
+  const [story] = Object.values(nodes)
+  const document = { nodes: { [story!.id]: { ...story!, params: { ...story!.params, script } } }, edges: {} }
+  const store = storyStore({ document })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('缺参考 1')
+  expect(shown.said()).toContain('添加人物「陈伯」')
+  await shown.click('全部添加')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+  const { put } = execute.mock.lastCall![0].args as { put: { params: { name?: string; kind?: string } }[] }
+  expect(put.flatMap(({ params }) => (params.kind === 'character' ? [params.name] : []))).toEqual(['林夏', '陈伯'])
 })

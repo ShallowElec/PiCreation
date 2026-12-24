@@ -11,37 +11,50 @@ import { DraftGo } from '../canvas/CardControls'
 import { useNewPicture } from '../canvas/hooks/useNewPicture'
 import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
-import { canvasMedia, lacksPicture } from './settingPictures'
+import { changeFilm } from './project'
+import { canvasMedia, isFrozen, lacksPicture, madeHere, makeFor, withNotes } from './settingPictures'
 import './library.css'
 
 /**
  * The three ways to give setting `entity` a picture, where it is missed: one of the canvas or the film's materials, a file,
- * or one made from its 说明, which then stands first among those of the canvas. `give` takes the one chosen.
+ * or one made from its 说明, which is its main one by itself where it has none, and stands first among those of the canvas.
+ * `give` takes the one chosen. `writes` has the 说明 written here too, where nothing else on the page does.
  */
 export function SettingPicture({
   store,
   film,
   entity,
   give,
+  writes,
 }: {
   store: Store
   film: OpenFilm
   entity: Entity
   give(source: FilmSource): void
+  writes?: boolean
 }) {
   useStore(store, (s) => s.doc)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const [open, setOpen] = useState(() => lacksPicture(entity))
   const [problem, setProblem] = useState<Worded | null>(null)
   const [importing, setImporting] = useState(false)
-  const [made, setMade] = useState<string | null>(null)
+  const made = madeHere(store, entity.id)
+  // One that shows somebody else is not a picture of this one.
+  const taken = new Set(
+    film.entities.flatMap(({ id, revisions }) =>
+      id === entity.id ? [] : revisions.flatMap((r) => r.references.map(({ asset }) => asset)),
+    ),
+  )
   const list = useId()
   const current = entity.revisions.find(({ id }) => id === entity.current)
   const own = new Set(current?.references.map(({ asset }) => asset))
   const seen = new Set(own)
   const choices = [...canvasMedia(store), ...film.materials.map(({ source }) => source)]
-    .filter(({ kind, asset }) => kind === 'image' && !seen.has(asset) && seen.add(asset))
-    .toSorted((a, b) => Number(b.nodeId === made && made !== null) - Number(a.nodeId === made && made !== null))
+    .filter(
+      ({ kind, asset, nodeId = '' }) =>
+        kind === 'image' && !taken.has(asset) && !made.others.has(nodeId) && !seen.has(asset) && seen.add(asset),
+    )
+    .toSorted((a, b) => Number(made.own.has(b.nodeId ?? '')) - Number(made.own.has(a.nodeId ?? '')))
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const [file] = event.target.files ?? []
     event.target.value = ''
@@ -59,6 +72,15 @@ export function SettingPicture({
   }
   return (
     <div className="setting-picture" role="group" aria-label={`${entity.name} 参考图`}>
+      {writes && !isFrozen(film, store.state.doc.nodes, entity) && (
+        <input
+          className="setting-picture-notes"
+          aria-label={`${entity.name} 说明`}
+          placeholder="说明"
+          value={current?.notes ?? ''}
+          onChange={(event) => void changeFilm(store, (now) => withNotes(now, entity.id, event.target.value))}
+        />
+      )}
       <div className="setting-picture-ways">
         <button
           type="button"
@@ -79,7 +101,7 @@ export function SettingPicture({
             onChange={(event) => void upload(event)}
           />
         </label>
-        {mayRun && <FromNotes key={entity.current} store={store} entity={entity} made={made} setMade={setMade} />}
+        {mayRun && <FromNotes key={entity.current} store={store} entity={entity} made={made.own} />}
       </div>
       {open && choices.length > 0 && (
         <div className="setting-picture-choices" id={list}>
@@ -110,32 +132,29 @@ export function SettingPicture({
 }
 
 /** 生成 of a picture of `entity` from its 说明, as a card of the canvas. */
-function FromNotes({ store, entity, made, setMade }: { store: Store; entity: Entity; made: string | null; setMade(id: string): void }) {
+function FromNotes({ store, entity, made }: { store: Store; entity: Entity; made: ReadonlySet<string> }) {
   const { notes = '', avoid = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
   const [base, setBase] = useState(() => act.newRecipe(store))
   const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: avoid }
   const wordless = !notes.trim()
-  const running = useStore(store, (s) => {
-    const run = made === null ? undefined : s.runs.get(made)
-    return run?.state === 'queued' || run?.state === 'running'
-  })
+  const running = useStore(store, (s) => [...made].some((id) => ['queued', 'running'].includes(s.runs.get(id)?.state ?? '')))
   const { blocked, issue, menu, go, cost } = useNewPicture({
     store,
     recipe,
     inputs: [],
     change: setBase,
-    create: (cost) => void act.makePicture(store, recipe, cost).then((id) => id && setMade(id)),
+    create: (cost) => void makeFor(store, entity, recipe, cost),
   })
   if (running) return <span role="status">正在生成</span>
   return (
-    <span className="setting-picture-make" data-tip={wordless ? '先填写说明' : '用说明生成'}>
+    <span className="setting-picture-make">
       <DraftGo
         store={store}
         recipe={recipe}
         cost={cost}
         blocked={blocked}
         issue={issue}
-        wordless={wordless && !blocked && !issue}
+        wordless={wordless && !blocked && !issue && '先填写说明'}
         go={go}
         menu={menu}
         put={(model) => setBase((now) => fitChange(now, { model }, store.state.backend))}

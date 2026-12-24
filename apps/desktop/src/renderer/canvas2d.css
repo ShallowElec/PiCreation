@@ -1451,6 +1451,16 @@ body,
   white-space: nowrap;
 }
 
+.cast-older {
+  flex: none;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+  font-size: 11px;
+}
+
 /* Whom its shot brings along, not a line: a dashed edge, and its name and kind in place of a role. */
 .card2d-input-chip.cast {
   box-shadow: none;
