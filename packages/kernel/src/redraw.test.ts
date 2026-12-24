@@ -234,6 +234,18 @@ describe('an instruction edit', () => {
     expect([at(256), at(350)]).toEqual([blue, green])
   })
 
+  it('says that what the model did past the mask was taken away', async () => {
+    const input = { width: 512, height: 512, data: new Uint8Array(512 * 512 * 4).fill(255) }
+    // Stripes over most of what the model is shown, of which the mask is less than half as wide.
+    const engine: InstructEngine = async ({ width, height }) => {
+      const drawn = mask(width, height, { x: width >> 3, y: height >> 3, width: (width * 3) >> 2, height: (height * 3) >> 2 })
+      const data = drawn.data.map((v, i) => (i % 4 < 3 && v && (i >> 7) % 2 ? 40 : 255))
+      return { bitmap: { width, height, data } }
+    }
+    const [out] = await edit(input, mask(512, 512, { x: 200, y: 200, width: 100, height: 100 }), engine)
+    expect(out?.note).toBe('改动超出选区的部分已去掉，可放大选区后重试')
+  })
+
   it('an instruction keeps what the engine said of the picture', async () => {
     const [out] = await edit(picture(64, 48), null, async (reference) => ({ bitmap: reference, note: '尺寸有调整' }))
     expect(out?.note).toBe('尺寸有调整')

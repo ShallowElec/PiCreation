@@ -727,16 +727,16 @@ export async function instruct(
     const { drawn, seed, left } = best
     const back = await resized(codec, drawn.bitmap, box)
     let bitmap = back
+    let astray: boolean | undefined
     if (blendMask) {
-      const changed = hole
-        ? await faded(
-            kept,
-            shown?.margins ? await widened(kept, back, hole) : (await putBack(kept, back, hole, { erased: !!shown?.erased })).bitmap,
-            box,
-            input,
-          )
-        : // Not shown the selection, the model may change what is round it too, which says nothing of the light in it.
-          (await putBack(kept, back, blendMask, { within: true })).bitmap
+      let changed: Bitmap
+      if (hole && shown?.margins) changed = await faded(kept, await widened(kept, back, hole), box, input)
+      else {
+        // Not shown the selection, the model may change what is round it too, which says nothing of the light in it.
+        const put = await putBack(kept, back, hole ?? blendMask, { erased: !!shown?.erased, within: !hole })
+        changed = hole ? await faded(kept, put.bitmap, box, input) : put.bitmap
+        astray = put.astray && !shown?.erased
+      }
       if (kept === input) bitmap = changed
       else {
         bitmap = await copied(input)
@@ -754,6 +754,7 @@ export async function instruct(
         left > LEFT.share
           ? `${shown?.margins ? '新的部分' : '选区'}里可能残留标记色，可${spec.seed === null ? '重试或' : ''}换一个模型`
           : undefined,
+        astray ? '改动超出选区的部分已去掉，可放大选区后重试' : undefined,
       ]),
     })
   }

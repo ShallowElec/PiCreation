@@ -46,6 +46,13 @@ const WITHIN = 6
  * to 3.8 times their hole and 0.37 of the picture; a small hole may well get one of many times its size.
  */
 const SPILT = { times: 6, share: 0.45 }
+/**
+ * When a change goes on past the hole: what `differs` by more levels there and hangs together with it, more than `off`
+ * outside it, has other shapes than before on more than this `share` of the hole's size. Shapes are what is between
+ * the two blurs, compared `around` each pixel, 1 being the same; what is as faint as the root of `flat` is no shape. Where
+ * the change wanted out that share was 0.18 to 1.6 in 26 of 32 pictures, and in the 64 others 0.06 at most.
+ */
+const REACH = { differs: 30, off: 4, fine: 1.5, around: 10, alike: 0.2, flat: 16, share: 0.1 }
 /** In levels: with no hole, a picture half of which moved by more was changed as a whole. One thing changed gives 9 to 22, night or snow 51 to 170. */
 const MOVED = 33
 /** So was one of which more than this share changed. One thing takes up to 0.29, a change of the whole 0.41 to 1. */
@@ -88,7 +95,7 @@ interface Compared extends Size {
 
 export interface PutBack {
   bitmap: Bitmap
-  /** Set when the picture was spoilt far beyond the hole, so only the hole was taken: worth a word, and another seed. */
+  /** Set when what the model did went on past the hole and was cut there: worth a word. */
   astray?: true
 }
 
@@ -111,6 +118,8 @@ export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, {
 
   const { ground, moved } = await differences(c, inside)
   // Of clear ground no colour says that it changed, only that something stands there now.
+  if (clear) for (let i = 0; i < ground.length; i++) if (clear[i]) ground[i] = 0
+  const cut = !!inside && (within || !!clear) && (await goesOn(c, ground, inside))
   if (clear) for (let i = 0; i < ground.length; i++) if (clear[i] || !inside![i]) ground[i] = clear[i] && show[i]! >= 128 ? Infinity : 0
   let area = await taken(c, ground, inside)
   const taking = sizeOf(area)
@@ -141,7 +150,7 @@ export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, {
   }
   return {
     bitmap: await mixed(kept, made, c, edge, tone, alpha, !erased && !c.veil),
-    ...(spoilt ? { astray: true as const } : {}),
+    ...(cut || spoilt ? { astray: true as const } : {}),
   }
 }
 
@@ -531,6 +540,50 @@ function solved(a: Float64Array[], b: Float64Array[]): Float64Array[] {
     }
     return x
   })
+}
+
+/**
+ * Whether what the model did in the `hole` goes on past it: a thing drawn there reaches out, as a wide brim or longer
+ * hair does, or all of the picture got another light. A colour that ran over into a thing beside it, whose shape is still
+ * there, does not count: that was not asked for, and nothing looks cut.
+ */
+async function goesOn(c: Compared, ground: Plane, hole: Mask): Promise<boolean> {
+  const { unit, seen } = c
+  const moves: number[] = []
+  // Every seventh pixel tells the middle one as well as all of them.
+  for (let i = 0; i < hole.length; i += 7)
+    if (!hole[i] && (!seen || seen[i])) moves.push(Math.max(...c.kept.map((plane, n) => Math.abs(plane[i]! - c.made[n]![i]!))))
+  if (moves.length && median(Float64Array.from(moves)) > MOVED) return true
+  const past = await distance(hole, c, REACH.off * unit)
+  const joined = reached(
+    where(hole.length, (i) => !!hole[i] || ground[i]! > REACH.differs),
+    hole,
+    c,
+  )
+  const beside = where(hole.length, (i) => !!joined[i] && past[i]! > REACH.off * unit)
+  const enough = REACH.share * sizeOf(hole)
+  await turn()
+  if (sizeOf(beside) <= enough) return false
+
+  // The shapes there, without colour or light, and how alike they are around each pixel.
+  const shapes = async (planes: Plane[]) => {
+    const gray = planes[0]!.map((r, i) => 0.3 * r + 0.59 * planes[1]![i]! + 0.11 * planes[2]![i]!)
+    const [fine, coarse] = [await blur(gray, c, REACH.fine * unit), await blur(gray, c, REACH.around * unit)]
+    return fine.map((v, i) => v - coarse[i]!)
+  }
+  const [before, after] = [await shapes(c.kept), await shapes(c.made)]
+  const around = (a: Plane, b: Plane) =>
+    blur(
+      a.map((v, i) => v * b[i]!),
+      c,
+      REACH.around * unit,
+    )
+  const [own, fresh, both] = [await around(before, before), await around(after, after), await around(before, after)]
+  // Its shape is there still where a thing darker than its ground became lighter than it.
+  let other = 0
+  for (let i = 0; i < beside.length; i++)
+    if (beside[i] && 2 * Math.abs(both[i]!) + REACH.flat < REACH.alike * (own[i]! + fresh[i]! + REACH.flat)) other++
+  return other > enough
 }
 
 /**
