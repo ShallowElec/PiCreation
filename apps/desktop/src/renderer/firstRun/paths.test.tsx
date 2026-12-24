@@ -319,6 +319,15 @@ it('reads a plan’s files again on 重试, which then can start', async () => {
   expect(start).toHaveBeenCalledOnce()
 })
 
+it('looks at the machine again on 重试 after that failed, and then offers what it can run', async () => {
+  const store = firstRun()
+  vi.mocked(api.firstRun).mockRejectedValueOnce(new Error('spawn nvidia-smi: failed'))
+  const { page } = await ways(store)
+  expect(page.text()).toContain('操作未完成，请重试')
+  await page.click('重试')
+  expect([page.text().includes('操作未完成'), white(page)]).toEqual([false, ['下载 9.0 GB']])
+})
+
 it('a plan larger than the free space says what it needs and offers another folder in place of the download', async () => {
   const { page } = await ways({ free: 5.9e9 })
   // The engine's 2 GB and the model's 7 GB.

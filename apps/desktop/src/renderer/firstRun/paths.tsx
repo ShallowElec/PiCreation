@@ -32,9 +32,13 @@ type Lookup = FirstRunInfo | Error | undefined
 /** A start asked for: the kernel's call, which fails when nothing was queued, and what of the start a card follows. */
 export type StartAsk = Pick<AwaitedStart, 'plan' | 'env' | 'backend'> & { call: Promise<unknown> }
 
-/** What is known of the machine, asked once; `recheck` reads its models' disk again, moved to `dir` when given. */
+/**
+ * What is known of the machine, asked once, and once more by `again`, for when that failed; `recheck` reads its
+ * models' disk again, moved to `dir` when given.
+ */
 function useLookup() {
   const [lookup, setLookup] = useState<Lookup>()
+  const [asked, setAsked] = useState(0)
   useEffect(() => {
     let live = true
     api.firstRun().then(
@@ -44,14 +48,18 @@ function useLookup() {
     return () => {
       live = false
     }
-  }, [])
+  }, [asked])
+  const again = () => {
+    setLookup(undefined)
+    setAsked((n) => n + 1)
+  }
   const recheck = (dir?: string) => {
     const set = (disk: Partial<FirstRunInfo['disk']>) =>
       setLookup((l) => (l && !(l instanceof Error) ? { ...l, disk: { ...l.disk, ...disk } } : l))
     if (dir !== undefined) set({ path: dir })
     void api.libraryDisk().then(({ free, total }) => set({ freeBytes: free, totalBytes: total }), act.failed)
   }
-  return { lookup, recheck }
+  return { lookup, again, recheck }
 }
 
 /* ---- the cloud ---- */
@@ -607,10 +615,13 @@ const Way = ({
   </section>
 )
 
-const Failed = ({ why }: { why: Worded }) => (
+const Failed = ({ why, again }: { why: Worded; again(): void }) => (
   <>
     <span className="bad">{why.message}</span>
     <Said text={why.detail} />
+    <button className="link" onClick={again}>
+      重试
+    </button>
   </>
 )
 
@@ -651,6 +662,7 @@ function LocalWay({
   button,
   others,
   move,
+  again,
   recheck,
   started,
 }: {
@@ -661,6 +673,7 @@ function LocalWay({
   button: Ref<HTMLButtonElement>
   others(): void
   move(): void
+  again(): void
   recheck(): void
   started(ask: StartAsk): void
 }) {
@@ -677,7 +690,7 @@ function LocalWay({
   let next: Next | undefined
   if (lookup === undefined) line = '正在检测…'
   else if (!offer) {
-    line = lookup instanceof Error ? <Failed why={act.wordsOf(lookup)} /> : gpu ? '显存或内存不足' : '没有 NVIDIA 显卡'
+    line = lookup instanceof Error ? <Failed why={act.wordsOf(lookup)} again={again} /> : gpu ? '显存或内存不足' : '没有 NVIDIA 显卡'
     next = { word: '其他模型', run: others }
   } else if (offer.coming) {
     line = <Status tone="info">下载中</Status>
@@ -706,12 +719,7 @@ function LocalWay({
         </button>
       </>
     ) : unread !== undefined ? (
-      <>
-        <Failed why={unread.why} />
-        <button className="link" onClick={unread.again}>
-          重试
-        </button>
-      </>
+      <Failed why={unread.why} again={unread.again} />
     ) : (
       <span data-tip={estimate.tip} aria-description={estimate.tip}>
         免费，{estimate.text}
@@ -893,7 +901,7 @@ export function StartWays({
 }) {
   const member = useStore(store, (s) => s.server?.role === 'member')
   const server = useStore(store, (s) => !!s.server)
-  const { lookup, recheck } = useLookup()
+  const { lookup, again, recheck } = useLookup()
   const known = member || lookup instanceof Error ? undefined : lookup
   const offers = useOffers(store, known)
   const chosen = useStore(store, (s) => s.start.offer)
@@ -959,6 +967,7 @@ export function StartWays({
             }}
             others={() => go('models')}
             move={move}
+            again={again}
             recheck={() => recheck()}
             started={started}
           />
