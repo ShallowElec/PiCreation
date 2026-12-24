@@ -7,7 +7,8 @@
  */
 import { equal } from '@picreation/core'
 import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
-import { hintsAt, placeOf, stepChain, takesNoMask, type ImageParams } from '@picreation/kernel/shared/image'
+import type { PicturePick } from '@picreation/kernel/shared/delivery'
+import { currentResult, hintsAt, placeOf, stepChain, takesNoMask, type ImageParams } from '@picreation/kernel/shared/image'
 import { failedStep, stepsOf, worksAtOnce, type Step, type StepCheck, type StepResult } from '@picreation/kernel/shared/steps'
 import { STEP_GROUPS, stepKind } from '@picreation/plugin-api'
 import { randomId } from '../bridge'
@@ -355,6 +356,22 @@ export function standing<P extends Place>(p: ImageParams, place: P, trail: reado
 
 /** The state of picture `p` that is in use: its last step on that has a result, else the picture as made (null). */
 export const inUse = (p: ImageParams): string | null => stepChain(p).findLast((l) => l.step.on && l.used)?.step.id ?? null
+
+/**
+ * State `step` of picture `p`, which is `node`, to export as its page shows it: what that step made or, while it has made
+ * nothing, what it reads; null is the picture as made. Empty while there is no picture yet.
+ */
+export function pickOf(node: string, p: ImageParams, step: string | null): PicturePick[] {
+  const links = stepChain(p)
+  const at = links.findIndex((l) => l.step.id === step)
+  const link = links[at]?.used ? links[at] : links.slice(0, Math.max(at, 0)).findLast((l) => l.step.on && l.used)
+  if (link?.used) {
+    const { asset, made } = link.used
+    return [{ node, state: { step: link.step.id, asset, ...(made.at !== undefined && { at: made.at }) } }]
+  }
+  const made = currentResult(p)
+  return made ? [{ node, state: { step: null, asset: made.asset } }] : []
+}
 
 /** What opening a picture's page can ask for: a state to look at (null: the picture as made), and a tool by its kind. */
 export interface Asked {

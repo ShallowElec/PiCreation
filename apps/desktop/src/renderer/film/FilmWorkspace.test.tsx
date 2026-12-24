@@ -1,5 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import { activeCut, emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
@@ -383,9 +383,9 @@ function cutPage(focusShot: string) {
 
 /** 剪辑 on the cut an episode starts with, which nobody has edited, of shots of 3 s. What the page saves is in the project at once. */
 function followingPage() {
-  const shot = (id: string, duration = '3s') => {
-    const empty = { number: '', source: '', people: '', scene: '', sound: '', references: '' }
-    return { id, action: id, ...empty, duration, imageIds: [] }
+  const shot = (id: string, duration = '3s', sound = '') => {
+    const empty = { number: '', source: '', people: '', scene: '', references: '' }
+    return { id, action: id, ...empty, sound, duration, imageIds: [] }
   }
   const store = page(job({ state: 'done' }))
   /** The storyboard as somebody has it by now. */
@@ -535,4 +535,36 @@ it('keeps a caption being typed, whose caret it follows letter by letter', async
   await shown.click('字幕')
   await shown.enter('字幕文字', '雾散了')
   expect(shown.valueOf('字幕文字')).toBe('雾散了')
+})
+
+it('begins each new caption of a shot with the next line said in it, without who says it and how', async () => {
+  const { shown, shot, says } = followingPage()
+  await shown.settle(() => says(shot('s1', '3s', '雨声\n陈伯：（低声）这么晚了\n林夏：还有船吗'), shot('s2')))
+  const written: unknown[] = []
+  for (let n = 0; n < 3; n++) {
+    await shown.click('字幕')
+    written.push(shown.valueOf('字幕文字'))
+  }
+  expect(written).toEqual(['这么晚了', '还有船吗', ''])
+})
+
+it('takes a caption nothing was written in out again once another clip is chosen, in one edit', async () => {
+  const { store, shown, execute } = followingPage()
+  const captions = () => activeCut(readFilm(store.state.doc.nodes).film.episodes[0]!).captions.map(({ text }) => text)
+  await shown.click('字幕')
+  expect(captions()).toEqual([''])
+  execute.mockClear()
+  await shown.click('s2，72 帧')
+  await shown.settle()
+  expect([captions(), execute.mock.calls.length]).toEqual([[], 1])
+})
+
+it('leaves a caption an undo made blank while a redo can bring its words back', async () => {
+  const { store, shown, execute } = followingPage()
+  await shown.click('字幕')
+  await shown.settle(() => store.set({ history: { redo: '编辑剪辑' } }))
+  execute.mockClear()
+  await shown.click('s2，72 帧')
+  await shown.settle()
+  expect(execute).not.toHaveBeenCalled()
 })

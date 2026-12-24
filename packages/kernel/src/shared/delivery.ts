@@ -4,14 +4,48 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
-import { readImage, shownResult } from './image'
+import { currentResult, readImage, shownResult, stepChain, type ImageParams, type Result } from './image'
+import { resultsOf, type Step, type StepResult } from './steps'
 
 /**
  * One picture to deliver: a picture's node and, for a liked candidate that is not the one it shows, that result's index.
- * Without `result` it is what the picture shows, after its edit steps.
+ * Without `result` it is what the picture shows, after its edit steps; with `state`, that state of it, in use or not.
  */
-const pickSchema = z.strictObject({ node: z.string().min(1), result: z.int().min(0).optional() })
+const pickSchema = z.strictObject({
+  node: z.string().min(1),
+  result: z.int().min(0).optional(),
+  /** The result `asset` that step `step` made, in its run at `at`, or, with a null step, that the picture was made as. */
+  state: z.strictObject({ step: z.string().nullable(), asset: z.string(), at: z.number().optional() }).optional(),
+})
 export type PicturePick = z.infer<typeof pickSchema>
+export type PictureState = NonNullable<PicturePick['state']>
+
+/**
+ * `state` of picture `p`: its file, the result it began as, and each step it went through with what that made of it.
+ * Undefined once any of these is gone.
+ */
+export function stateIn(
+  p: ImageParams,
+  { step, asset, at }: PictureState,
+): { file: Result | StepResult; from: Result; through: { step: Step; made: StepResult }[] } | undefined {
+  const original = (asset: string) => [currentResult(p), ...p.results].find((r) => r?.asset === asset)
+  if (step === null) {
+    const from = original(asset)
+    return from && { file: from, from, through: [] }
+  }
+  const links = stepChain(p)
+  const last = links.findIndex((l) => l.step.id === step)
+  const file = resultsOf(links[last]?.output).find((r) => r.asset === asset && r.made.at === at)
+  if (!file) return undefined
+  // Back by what each was made from: the steps before may have other results in use since.
+  const through = [{ step: links[last]!.step, made: file }]
+  for (const { step, output, used } of links.slice(0, last).reverse()) {
+    const made = [used, ...resultsOf(output)].find((r) => r?.asset === through[0]!.made.made.input)
+    if (made) through.unshift({ step, made })
+  }
+  const from = original(through[0]!.made.made.input)
+  return from && { file, from, through }
+}
 
 export const FORMATS = ['png', 'jpeg', 'webp'] as const
 export type Format = (typeof FORMATS)[number]
