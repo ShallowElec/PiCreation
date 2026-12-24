@@ -167,6 +167,13 @@ it.each<[string, { cost?: ReturnType<typeof usd>; seconds?: number }, string, st
   expect(String(button?.['data-tip'])).toContain(tip)
 })
 
+it('变体 says in its tip that it leaves out the edit steps of the picture', () => {
+  vi.spyOn(api, 'check').mockReturnValue(new Promise(() => undefined))
+  const toolbar = mount(<CardTools store={stepped('灯塔', true)} id="p" verbs={{ variant: none, same: none, reference: none }} />)
+  const tips = toolbar.tagged('button').map((b) => String(b['data-tip']))
+  expect(tips.filter((tip) => tip.includes('换种子重新生成'))).toEqual([expect.stringContaining('不包含 1 个编辑步骤')])
+})
+
 it('a picture whose edit steps lost a job offers to wait for that alone', async () => {
   const reconnect = vi.spyOn(api, 'reconnect').mockResolvedValue(undefined as never)
   const store = page(['view', 'edit', 'run'], false)
