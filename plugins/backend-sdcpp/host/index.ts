@@ -10,6 +10,7 @@
  */
 import { randomInt } from 'node:crypto'
 import { copyFile, link, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { freemem } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type {
   Backend,
@@ -54,6 +55,14 @@ interface Video {
   frame_count: number
 }
 
+/**
+ * sd-server keeps more of the computer's own memory after every run, and gives it back only as it ends: FLUX.2 klein's
+ * grew by 5.3 GB over five runs, the most measured. After so many it is started again before the next one where less than
+ * another five may take is left. Loading the model again takes a few seconds, so where memory is plenty it runs on.
+ */
+const RUNS_MEASURED = 5
+const GROWTH = 6 * GIB
+
 /** The sd-server that runs: of which engine folder, for which model's options and LoRAs, and how to reach it once up. */
 interface Running {
   dir: string
@@ -62,6 +71,8 @@ interface Running {
   room?: Room
   program: Supervised
   ready(): Promise<Server>
+  /** How many runs it was started or used for. */
+  runs: number
   /** A model file it said it could not read. */
   unreadable?: string
 }
@@ -285,7 +296,12 @@ class SdcppBackend implements Backend {
     const asked = [...args, ...loras.map((l) => l.file)].join('\0')
     const running = this.#running
     const same = running?.dir === engine.dir && running.model === asked
-    if (same && (await this.#fits(running))) return running.ready()
+    const grown = same && running.runs >= RUNS_MEASURED && freemem() < GROWTH
+    if (same && !grown && (await this.#fits(running))) {
+      running.runs++
+      return running.ready()
+    }
+    if (grown) this.#context.log(`sd-server 已运行 ${running.runs} 次，内存所剩不多，重新启动以释放内存`)
     this.#running = null
     await running?.program.dispose()
     if (running?.room) this.#context.gpu.holding(0)
@@ -298,6 +314,7 @@ class SdcppBackend implements Backend {
       model: asked,
       ...(room ? { room } : {}),
       program: server.program,
+      runs: 1,
       ready: () =>
         server.ready().catch((error: Error) => {
           throw model ? unstarted(error, model.name) : error

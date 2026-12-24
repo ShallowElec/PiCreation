@@ -62,7 +62,7 @@ Not settled:
 - FLUX.2 klein 4B's figures were measured with CUDA on Linux, on an NVIDIA GPU with all but 5 to 10 GiB, and 48, of its memory held by another program: not with Vulkan, on Windows, on an AMD or Intel GPU or on an Apple chip.
 - Qwen-Image-Edit-2511 was measured on the same GPU with 11.1, 7.2 and 7.0 GiB free under the limits it is started with here: 20 to 30 s a picture, 43 s with three to follow. The server then holds up to 21.9 GB of the computer's memory, 18.6 GB of it the weights; how it runs on a computer of 16 GB is not measured.
 - Whether starting the server again for each change of model costs more than loading the model, and whether a run's first job reports the load as `preparing`, is not measured.
-- The server's own memory grew with every run, for klein from 2.9 to 8.2 GB over five; whether that ends is not known.
+- The server's own memory grew with every run, for klein from 2.9 to 8.2 GB over five; whether that ends, and what keeps it, is not known. So after five runs it is started again where less than 6 GiB of memory is left (`host/index.ts`).
 - The library's LoRAs are not offered for a recipe: the API takes them only from one `--lora-model-dir`.
 - Image-to-video, Wan 2.2 (TI2V 5B's own VAE, A14B's two experts), SD 3.5's separate text encoders, Flux Kontext's reference pictures and the other families sd.cpp runs are not offered; the ones above that share a family's names are listed as not supported, the other families not at all.
 - What a GGUF header names is not given back to the library, so other backends and 模型库 still see a GGUF file by its folder only.

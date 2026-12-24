@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { freemem, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -18,6 +18,8 @@ import type {
 } from '@picreation/plugin-api'
 import { activate } from './index.ts'
 import { GIB } from './memory.ts'
+
+vi.mock('node:os', { spy: true })
 
 const FAKE_SERVER = fileURLToPath(new URL('../test/fake-server.mjs', import.meta.url))
 
@@ -610,6 +612,23 @@ describe('runs', () => {
       reason: expect.stringContaining('缺少 T5-XXL、Flux VAE'),
     })
     await expect(backend.generate(request({ model: FLUX.path }), job())).rejects.toThrow('缺少 T5-XXL、Flux VAE')
+  })
+
+  it.each([
+    ['starts sd-server again after five runs when little memory is left', 4, [1, 1, 1, 1, 1, 2]],
+    ['keeps sd-server running while memory is plenty', 16, [1, 1, 1, 1, 1, 1]],
+  ])('%s', async (_, left, servers) => {
+    vi.mocked(freemem).mockReturnValue(left * GIB)
+    const { backend, programs } = await setUp('cpu', [SDXL])
+    const used = new Set<Supervised>()
+    const counts: number[] = []
+    for (let i = 0; i < 6; i++) {
+      await backend.generate(request({}), job())
+      for (const program of programs.keys()) used.add(program)
+      counts.push(used.size)
+    }
+    expect(counts).toEqual(servers)
+    vi.mocked(freemem).mockReset()
   })
 
   it('stops sd-server when another runtime needs the GPU, and starts it again at the next run', async () => {
