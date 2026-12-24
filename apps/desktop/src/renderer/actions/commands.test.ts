@@ -13,10 +13,12 @@ import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { inFull } from '../../shared/failure'
 import { api } from '../bridge'
+import { draftRect } from '../canvas/geometry'
 import { commandsOf } from '../fakeDom'
 import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
 import { register } from '../unsaved'
+import type { Added } from './added'
 import {
   connect,
   disconnect,
@@ -34,6 +36,7 @@ import {
   undo,
   undoTurn,
 } from './commands'
+import type { Arriving } from './incoming'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(), dismiss: vi.fn() }))
@@ -237,10 +240,10 @@ it.each([
 })
 
 it('adds a text asked for over a picture clear of it, so its port does not land on the picture’s', async () => {
-  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
+  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, history: {}, runs: [], principal: { id: 'me' } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 't' }, rev: 2 })
-  await createText(store, { x: 0, y: 128 })
+  createText(store, { x: 0, y: 128 })
   const { position } = (execute.mock.calls[0]?.[0] as { args: { position: { x: number; y: number } } }).args
   expect(intersects({ ...position, ...textBox('') }, { x: 0, y: 0, w: 256, h: 256 })).toBe(false)
 })
@@ -329,6 +332,20 @@ it.each([
     },
   )
   expect(vi.mocked(toast).mock.calls).toEqual(said)
+})
+
+it('pasted cards land clear of a card still being made there', async () => {
+  vi.spyOn(api, 'adoptAssets').mockResolvedValue([])
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  execute.mockClear()
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  const { params } = picture('灯塔')
+  const making = { at: { x: 0, y: 0 }, recipe: (params as ImageParams).recipe!, inputs: [] }
+  store.set({ contributions: { entries: [] }, backend: { models: [], backends: [] } as unknown as BackendInfo, making: [making] })
+  const copied = { kind: 'picreation/pictures' as const, nodes: [{ key: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }], edges: [] }
+  await paste(store, copied, { x: 0, y: 0 })
+  const [{ position }] = (execute.mock.calls[0]![0].args as { nodes: [NodeRecord] }).nodes
+  expect(intersects({ ...position, w: 256, h: 256 }, draftRect(making))).toBe(false)
 })
 
 it('pasting a card whose workflow file is in no project sends it without that file', async () => {
@@ -747,4 +764,64 @@ it.each([
   words = undefined
   await travel(withResults('a'))
   expect(sent).toHaveBeenCalledOnce()
+})
+
+const begun = { order: 1, since: undefined }
+const arriving = { key: 'k', name: '海面', rect: { x: 0, y: 0, w: 1, h: 1 }, begun }
+const adding = {
+  key: 'k',
+  begun,
+  asks: { command: 'node.create', args: {}, id: 'r' },
+  node: { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } },
+}
+const refused = { message: '磁盘空间不足', retry: () => undefined }
+it.each<[string, Partial<State>, Partial<State>, string[]]>([
+  ['a file comes in, once it has', { arriving: [arriving] }, { arriving: [] }, []],
+  [
+    'a file does not come in: nothing',
+    { arriving: [arriving] },
+    { arriving: [{ ...arriving, notMade: refused }] },
+    ['海面：未导入，未撤销'],
+  ],
+  ['a closed text is taken off, once it is', { added: [{ ...adding, node: undefined, closing: '提示词片段 1' }] }, { added: [] }, []],
+  ['a new text is made, once it is', { added: [adding] }, { added: [{ ...adding, id: 't', node: undefined }] }, []],
+  ['a new text is not made: nothing', { added: [adding] }, { added: [{ ...adding, notMade: refused }] }, ['提示词片段 1：未保存，未撤销']],
+])('撤销 pressed while %s is undone', async (_, before, after, said) => {
+  const session = { document: { nodes: {}, edges: {} }, rev: 0, history: {}, runs: [], principal: EDITS }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  store.set(before)
+  const pressed = undo(store)
+  // All it does by itself, it has done by the next task.
+  await new Promise((resolve) => setTimeout(resolve))
+  const early = undoing.mock.calls.length
+  store.set(after)
+  await pressed
+  expect([early, undoing.mock.calls.length, vi.mocked(toast).mock.calls.map(([text]) => text)]).toEqual([0, said.length ? 0 : 1, said])
+})
+
+it('撤销 pressed after a file did not come in takes back the step before it', async () => {
+  const session = { document: { nodes: {}, edges: {} }, rev: 0, history: {}, runs: [], principal: EDITS }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  store.set({ arriving: [{ ...arriving, notMade: refused }] })
+  await undo(store)
+  expect(undoing).toHaveBeenCalledTimes(1)
+})
+
+it.each<[string, Partial<Arriving>, number, Added[]?]>([
+  ['read, and a step was taken since, undoes that step at once', {}, 1],
+  ['read, and a text was added after a step taken since, waits for the text', {}, 0, [{ ...adding, begun: { order: 2, since: 4 } }]],
+  ['read, and the step taken since was undone, waits for the file', { begun: { order: 1, since: 4 } }, 0],
+  ['put on the canvas after a step taken since waits for the file, which is the newest', { asked: true }, 0],
+])('撤销 pressed while a file is being %s', async (_, patch, undoes, added = []) => {
+  const session = { document: { nodes: {}, edges: {} }, rev: 4, history: { undoRev: 4 }, runs: [], principal: EDITS }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  store.set({ arriving: [{ ...arriving, ...patch }], added })
+  const pressed = undo(store)
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(undoing).toHaveBeenCalledTimes(undoes)
+  store.set({ arriving: [], added: [] })
+  await pressed
 })

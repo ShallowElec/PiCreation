@@ -3,7 +3,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { mount } from '../../fakeDom'
-import { Store } from '../../store'
+import { Store, useStore } from '../../store'
 import { toast } from '../../toast'
 import { View } from '../view'
 import { EDITOR_TYPE, MODEL_TYPE } from '../incoming'
@@ -20,7 +20,7 @@ vi.hoisted(() => {
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 /** A canvas page whose person holds `scopes`, with its bringing hook exposed as its events see it. */
-function bringing(scopes: string[], session: object = {}) {
+function bringing(scopes: string[], session: object = {}, elsewhere = false) {
   const store = new Store({ runs: [], preferences: {}, principal: { scopes }, ...session } as unknown as Session, { state: 'idle' })
   const draft = vi.fn()
   const draftExact = vi.fn()
@@ -29,7 +29,7 @@ function bringing(scopes: string[], session: object = {}) {
     bring = useBringIn({
       store,
       view: new View(),
-      doc: { nodes: {}, edges: {} },
+      doc: useStore(store, (s) => s.doc) ?? { nodes: {}, edges: {} },
       items: [],
       byId: new Map(),
       solo: null,
@@ -40,7 +40,8 @@ function bringing(scopes: string[], session: object = {}) {
       ghost: null,
       feedDraft: vi.fn(),
       chooseInput: vi.fn(),
-      setSelection: () => undefined,
+      selectLater: () => () => undefined,
+      elsewhere,
       draft,
       draftExact,
       socketUnder: () => null,
@@ -75,6 +76,33 @@ it('a project file dropped on a project shared to be looked at only is still imp
   const imported = vi.spyOn(act.projects, 'importFile').mockResolvedValue(undefined)
   const { said } = dropped(['view', 'own'], { files: [new File([], '海边.picreation')], getData: () => '' })
   expect({ imported: imported.mock.calls.map(([file]) => file.name), said }).toEqual({ imported: ['海边.picreation'], said: [] })
+})
+
+/** A picture brought in, asked for at a place on the canvas; and it once it stands there. */
+const asked: act.Arriving = { key: 'k', name: '雨夜', rect: { x: 40, y: 0, w: 320, h: 240 }, asked: true }
+const standing = {
+  nodes: {
+    a: { id: 'a', type: IMAGE, position: { x: 40, y: 0 }, params: { name: '雨夜', recipe: null, results: [], current: 0, size: 320 } },
+  },
+  edges: {},
+}
+
+it.each<[string, Partial<act.Arriving>, number]>([
+  ['the kernel answers', {}, 1],
+  // Its picture may be moved or deleted later, and the card must not come back then.
+  ['its answer was lost', { notMade: { message: '操作未完成，请重试' } }, 0],
+])('the card of a file goes as its picture stands in its place, where %s', async (_, more, left) => {
+  const { store, page, bring } = bringing(['view', 'edit'])
+  await page.settle(() => store.set({ arriving: [{ ...asked, ...more }] }))
+  const before = bring()?.arriving.length
+  await page.settle(() => store.set({ doc: standing }))
+  expect([before, bring()?.arriving, store.state.arriving.length]).toEqual([1, [], left])
+})
+
+it('the cards of files being brought in wait while a picture is open over the canvas', async () => {
+  const { store, page, bring } = bringing(['view', 'edit'], {}, true)
+  await page.settle(() => store.set({ arriving: [asked] }))
+  expect(bring()?.arriving).toEqual([])
 })
 
 it('a model that only edits pictures is refused at the pointer over an empty canvas, with why', async () => {

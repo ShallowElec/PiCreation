@@ -511,8 +511,8 @@ export async function serve(
   }
 
   /**
-   * The open event streams and MCP exchanges by principal id, so a revoked or expired token's end; each removes itself
-   * as it closes.
+   * The open event streams, MCP exchanges and requests by principal id, so a revoked or expired token's end; each removes
+   * itself as it closes.
    */
   const streams = new Map<string, Set<{ principal: Principal; end(closed?: string): void }>>()
   const stopRevoke = kernel.onRevoke((id) => {
@@ -586,17 +586,13 @@ export async function serve(
   }
 
   /**
-   * Counts `res` among the open streams of `principal`, which its token's end destroys, until it closes. An event
-   * stream ends with `closed` as its last event when it is given.
+   * Counts `res` among what `principal` has open, until it closes; `end` is what the end of its token does to it, or with
+   * `closed` that of its person's access to the project.
    */
-  function track(res: ServerResponse, principal: Principal, events = false) {
+  function track(res: ServerResponse, principal: Principal, end: (closed?: string) => void = () => res.destroy()) {
     const open = streams.get(principal.id) ?? new Set()
     streams.set(principal.id, open)
-    const stream = {
-      principal,
-      end: (closed?: string) =>
-        events && closed !== undefined ? res.end(`event: closed\ndata: ${JSON.stringify(closed)}\n\n`) : res.destroy(),
-    }
+    const stream = { principal, end }
     open.add(stream)
     res.on('close', () => {
       open.delete(stream)
@@ -633,6 +629,8 @@ export async function serve(
       res.setHeader('www-authenticate', 'Bearer')
       return failCall(res, 401, 'forbidden', NO_AGENT_TOKEN)
     }
+    // Its client may have left while its person was read, as a page may (`events`).
+    if (res.destroyed) return
     // A call can wait minutes on the person; its client leaving, or its token revoked, stops it there.
     const exchange = new AbortController()
     res.on('close', () => exchange.abort())
@@ -645,6 +643,8 @@ export async function serve(
    * kernel while the stream is open.
    */
   function events(req: IncomingMessage, res: ServerResponse, client: string | null, principal: Principal, request: string | undefined) {
+    // Its page may have left, or a gateway ended it, while its person was read: its close, heard already, would never end it.
+    if (res.destroyed) return
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
@@ -670,7 +670,9 @@ export async function serve(
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
     const disconnect = client ? kernel.connect(client, principal) : null
-    track(res, principal, true)
+    track(res, principal, (closed) =>
+      closed === undefined ? res.destroy() : res.end(`event: closed\ndata: ${JSON.stringify(closed)}\n\n`),
+    )
     req.on('close', () => {
       clearInterval(beat)
       for (const stop of stops) stop()
@@ -972,6 +974,9 @@ export async function serve(
     // Past the dispatcher an agent could run commands it would be asked about, answer its own questions on the `asks`
     // channel, and do so from any machine the kernel listens to.
     if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
+    // What a token may do is looked up before all of the request came, which its sender can hold back for minutes: it ends
+    // with the token until then, and what came whole runs on. A gateway ends those of its people itself (`gateway/serve.ts`).
+    if (!get && principal.account === undefined) track(res, principal, () => void (req.complete || res.destroy()))
     if (first === 'files' && kernel.files && kernel.workerClients)
       return storeFile(req, res, kernel.files, kernel.workerClients, rest ?? '', principal)
     if (first === 'jobs' && kernel.jobs && kernel.files) return job(req, res, url, kernel.jobs, kernel.files, rest ?? '', principal)

@@ -142,7 +142,7 @@ export const useUnsavedWords = (): string =>
   useSyncExternalStore(subscribe, () => [...kept].flatMap((entry) => entry.words?.() ?? []).join('\n\n'))
 
 /** How long the page saves, in ms, before it says what is left: the desktop app waits a second longer for it to answer. */
-const LONGEST = 4000
+export const LONGEST = 4000
 export const inTime = (work: Promise<unknown> | null) => Promise.race([work, new Promise((resolve) => setTimeout(resolve, LONGEST))])
 
 /**

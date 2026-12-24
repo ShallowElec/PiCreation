@@ -17,6 +17,7 @@ import { storyOf } from '../storyboard/fakeStory'
 import { dropFiles, endsInEdit, register } from '../unsaved'
 import {
   applyFix,
+  continueRuns,
   createPicture,
   createSweep,
   createVariant,
@@ -421,6 +422,7 @@ function addedTo(): Store {
     runs: [],
     backend,
     models: { models: [] },
+    principal: { id: 'me' },
     plugins: { plugins: [], problems: [] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
@@ -444,6 +446,70 @@ it('does not start the first comparison when another model cannot take its share
   expect(await runWithModels(store, 'p', [{ model: 'b', tier: 'high' }])).toEqual([])
   expect(run).not.toHaveBeenCalled()
   expect(execute).not.toHaveBeenCalled()
+})
+
+it.each<[string, (store: Store) => Promise<unknown>, string]>([
+  ['生成', (store) => run(store, ['p']), '未生成'],
+  ['重新生成', (store) => runAnew(store, 'p', undefined), '未生成'],
+  ['运行', (store) => runSteps(store, 'p'), '未运行'],
+  ['继续', (store) => continueRuns(store, ['p']), '未生成'],
+  ['a fix', (store) => applyFix(store, 'p', 0), '未生成'],
+  ['a variant', (store) => createVariant(store, 'p'), '未生成'],
+  ['a comparison', (store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }]), '未生成'],
+  ['a grid', (store) => createSweep(store, 'p', [{ row: 0, col: 0, name: '1', recipe: lighthouse }], '种子', () => true), '未生成'],
+  [
+    'a new picture',
+    (store) => runDraft(store, 'new', { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [{ from: 't', role: PROMPT }] }, {}),
+    '未生成',
+  ],
+])('%s of a picture that a text feeds whose words the kernel did not take starts nothing, and says so', async (_, start, not) => {
+  const sends = (['run', 'runSteps', 'continueRuns', 'applyFix', 'execute'] as const).map((call) => vi.spyOn(api, call).mockReset())
+  vi.mocked(toast).mockClear()
+  const store = addedTo()
+  const node = { ...store.state.doc.nodes['t']!, params: { name: '提示词片段 1', text: '雾中' } }
+  const asks = { command: 'node.create', args: {}, id: 'r' }
+  store.set({ added: [{ key: 'k', asks, id: 't', node, notMade: { message: '操作未完成，请重试', retry: () => undefined } }] })
+  await start(store)
+  expect([sends.flatMap((s) => s.mock.calls), vi.mocked(toast).mock.calls]).toEqual([[], [[`提示词片段 1 未保存，${not}`]]])
+})
+
+it('a new picture made from one that waits for the words of its own text is started at once', async () => {
+  const asked = vi.spyOn(api, 'run').mockReset().mockResolvedValue({})
+  vi.mocked(toast).mockClear()
+  const store = addedTo()
+  const node = store.state.doc.nodes['t']
+  store.set({ added: [{ key: 'k', asks: { command: 'node.create', args: {}, id: 'r' }, id: 't', node }] })
+  const waiting = run(store, ['p'])
+  await runDraft(store, 'new', { at: { x: 0, y: 0 }, recipe: lighthouse, inputs: [{ from: 'p', role: 'reference' }] }, {})
+  expect([asked.mock.calls.map(([ids]) => ids), vi.mocked(toast).mock.calls]).toEqual([[['new']], []])
+  store.set({ added: [] })
+  await waiting
+})
+
+it('a picture that waits for the words of a text as the connection is lost does not start, and says so at once', async () => {
+  const asked = vi.spyOn(api, 'run').mockReset()
+  vi.mocked(toast).mockClear()
+  const store = addedTo()
+  store.set({ added: [{ key: 'k', asks: { command: 'node.create', args: {}, id: 'r' }, id: 't', node: store.state.doc.nodes['t'] }] })
+  const running = run(store, ['p'])
+  store.set({ online: false })
+  await running
+  expect([asked.mock.calls, vi.mocked(toast).mock.calls, store.state.starting.size]).toEqual([[], [['未连接，未生成']], 0])
+})
+
+it('a grid whose words changed while it waited for them is not made of the old ones, which it says', async () => {
+  const execute = vi.spyOn(api, 'execute').mockReset()
+  vi.mocked(toast).mockClear()
+  const store = addedTo()
+  const { t, p } = store.state.doc.nodes
+  store.set({ added: [{ key: 'k', asks: { command: 'node.create', args: {}, id: 'r' }, id: 't', node: t! }] })
+  const making = createSweep(store, 'p', [{ row: 0, col: 0, name: '1', recipe: lighthouse }], '种子', () => true)
+  await vi.waitFor(() => expect(store.state.starting.has('p')).toBe(true))
+  store.set({
+    doc: { ...store.state.doc, nodes: { p: p!, t: { ...t!, params: { ...t!.params, text: '雾中' } } } },
+    added: [{ ...store.state.added[0]!, node: undefined }],
+  })
+  expect([await making, execute.mock.calls, vi.mocked(toast).mock.calls]).toEqual([null, [], [['提示词已更新，请重新生成网格']]])
 })
 
 it.each([

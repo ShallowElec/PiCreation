@@ -419,9 +419,12 @@ export function useEditMode(m: EditMode) {
   // A text is a card, not a picture: one selected alone is brought as a selected picture is.
   const one = solo ?? card
   const writeText = useStore(store, (s) => s.writeText)
+  // Told by its card's key, it is the same one once the kernel has made it.
+  const added = useStore(store, (s) => s.added)
+  const oneKey = one && act.cardKey(added, one)
   const newText = useRef<string | null>(null)
-  if (one !== null && writeText === one) newText.current = one
-  else if (one !== newText.current) newText.current = null
+  if (one !== null && writeText === one) newText.current = oneKey
+  else if (oneKey !== newText.current) newText.current = null
   const shaped = drafting ? ghost : solo ? byId.get(solo)?.rect : card ? restOf(card) : undefined
   // Where the camera was before it came to the draft, and where that took it: leaving the draft goes back there, as
   // leaving a focus view does, unless the person has moved it since, which makes the view theirs.
@@ -431,7 +434,7 @@ export function useEditMode(m: EditMode) {
   if (!editing && !view.open) seenShape.current = shaped ? `${shaped.w}×${shaped.h}` : ''
   const shape = seenShape.current
   useLayoutEffect(() => {
-    const key = drafting ? `draft ${shape}` : one ? `${one} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
+    const key = drafting ? `draft ${shape}` : oneKey ? `${oneKey} ${shape} ${unfolded}` : soloFrame && `frame ${soloFrame} ${unfolded}`
     const canvas = rootRef.current
     // Until the canvas has been drawn, the view still has the size it was left at (`useCameraBinding`).
     const smaller = canvas !== null && (canvas.clientWidth < view.viewport.w || canvas.clientHeight < view.viewport.h)
@@ -475,7 +478,7 @@ export function useEditMode(m: EditMode) {
       const cam = view.camera
       // A new picture's card, or a new text, is written in, so it also comes near enough to read; a selected one keeps
       // the zoom it has, except in a narrow window, where one too big for the room above the sheet shrinks to fit it.
-      const writing = drafting || (one !== null && newText.current === one)
+      const writing = drafting || (oneKey !== null && newText.current === oneKey)
       if (framed && (shown.w > room.w || shown.h > room.h)) return
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
       const next =
@@ -494,7 +497,7 @@ export function useEditMode(m: EditMode) {
     }
     frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
-  }, [one, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store, editing])
+  }, [one, oneKey, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store, editing])
   /**
    * Leaves the draft with `leave`, and takes the camera back to where it came to the draft from, if it stands there still
    * and no other draft was begun while the kernel kept that one.

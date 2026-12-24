@@ -37,8 +37,11 @@ import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import { pathsOf, renamedRecipe, type DownloadsState, type ModelsState } from '@picreation/kernel/shared/models'
 import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
+import { readWords } from '@picreation/kernel/shared/text'
 import type { UpdateState } from '../shared/shell'
+import type { Added } from './actions/added'
 import type { Draft, RunsWith } from './actions/image'
+import type { Arriving } from './actions/incoming'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
 import { api, client, onConnection, standStill, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
@@ -312,6 +315,18 @@ export interface State {
    */
   making: readonly Draft[]
   /**
+   * The files being brought in, each on a card of its own until its picture stands on the canvas, or until one that did
+   * not come in is asked for again or given up (`importPictures`). They go with the page, which alone has the files.
+   */
+  arriving: readonly Arriving[]
+  /** The texts and notes added on this page, each on its card before the kernel has made it (`Added`). */
+  added: readonly Added[]
+  /**
+   * The pictures whose start waits on this page for words that feed them (`awaitedBy`), each with what it waits for: a card
+   * says 排队中 by it, and starting the picture again does nothing.
+   */
+  starting: ReadonlyMap<string, string>
+  /**
    * The page opened the sample board the app came with and no card of it has been run yet: while nothing can run,
    * what its pictures lack waits to be told until the person runs one (`quietSample`).
    */
@@ -499,6 +514,7 @@ export class Store {
   readonly #listeners = new Set<() => void>()
   /** Updates that arrive while the session is asked for again, applied once it is in. */
   #held: Update[] | null = null
+  readonly #leaving = new Set<() => void>()
   /** How often the page lost its connection: others may have changed anything since, which it hears of only once back. */
   cuts = 0
   /**
@@ -567,6 +583,9 @@ export class Store {
       awaitingStart: null,
       drafts: [],
       making: [],
+      arriving: [],
+      added: [],
+      starting: new Map(),
       quietSample: false,
       writePrompt: null,
       promptDraft: null,
@@ -583,6 +602,15 @@ export class Store {
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener)
     return () => this.#listeners.delete(listener)
+  }
+
+  /**
+   * Calls `leave` before the page goes to someone else signed in here: what only a part of the page holds yet it puts
+   * into the state, which is kept for the person it is of.
+   */
+  beforeHandover(leave: () => void): () => void {
+    this.#leaving.add(leave)
+    return () => this.#leaving.delete(leave)
   }
 
   set(patch: Partial<State>): void {
@@ -637,7 +665,7 @@ export class Store {
    * broadcasts its change separately, so the answer can come first.
    */
   caughtUp(): Promise<void> {
-    return this.#until(() => !this.#behind)
+    return this.until(() => !this.#behind)
   }
 
   /**
@@ -651,16 +679,17 @@ export class Store {
 
   /** Resolves once this copy shows the document at revision `rev` or later. */
   reached(rev: number): Promise<void> {
-    return this.#until(() => this.#state.rev >= rev)
+    return this.until(() => this.#state.rev >= rev)
   }
 
   /** A pending editor must remain usable if its broadcast never arrives before the connection drops. */
   async received(documentId: string, rev: number): Promise<boolean> {
-    await this.#until(() => this.#state.rev >= rev || !this.#state.online || this.#state.documentId !== documentId)
+    await this.until(() => this.#state.rev >= rev || !this.#state.online || this.#state.documentId !== documentId)
     return this.#state.rev >= rev && this.#state.documentId === documentId
   }
 
-  #until(done: () => boolean): Promise<void> {
+  /** Resolves once `done` holds, which is looked at as anything here changes. */
+  until(done: () => boolean): Promise<void> {
     return new Promise((resolve) => {
       const look = () => {
         if (!done()) return
@@ -687,6 +716,7 @@ export class Store {
       const session = await api.session()
       if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home, this)
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
+      if (changedPerson) for (const leave of this.#leaving) leave()
       this.ownRev = null
       this.set({
         ...fromSession(session),
@@ -697,6 +727,8 @@ export class Store {
               awaitingStart: null,
               drafts: [],
               making: [],
+              arriving: [],
+              added: [],
               unsent: {},
             }
           : {}),
@@ -825,22 +857,35 @@ export const drafterOf = ({ principal }: Pick<State, 'principal'>): string => pr
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
- * (`State.awaitingStart`), and the new pictures that are not made yet (`State.drafts`). The page loads anew with each
- * project it opens, and all of it is there again when the person comes back to this one, as from the sample. A project
- * without words is cleared away then, and a new one may get its folder.
+ * (`State.awaitingStart`), the new pictures that are not made yet (`State.drafts`), and the words on new texts that the
+ * kernel does not have yet (`State.added`). The page loads anew with each project it opens, and all of it is there again
+ * when the person comes back to this one, as from the sample. A project without words is cleared away then, and a new one
+ * may get its folder. Someone else who signs in here has their own, and the one before has theirs again once they are
+ * back.
  */
 export function keepStart(store: Store, storage: VisitStorage): void {
   const key = startKey(store.state.project.dir)
-  const kept = JSON.parse(storage.getItem(key) ?? '{}') as StartDraft & { by?: string; awaited?: AwaitedStart; drafts?: Draft[] }
-  const { by, recipe, picked, offer, awaited } = kept
-  if (by === personOf(store.state)) {
+  /** By the person. */
+  const read = () =>
+    JSON.parse(storage.getItem(key) ?? '{}') as Record<
+      string,
+      StartDraft & { awaited?: AwaitedStart; drafts?: readonly Draft[]; added?: readonly Added[] }
+    >
+  const take = () => {
+    const kept = read()[personOf(store.state)]
+    if (!kept) return
+    const { recipe, picked, offer, awaited } = kept
     // One an older version of the app wrote may not fit this one.
-    const read = recipeSchema.safeParse(recipe)
+    const own = recipeSchema.safeParse(recipe)
     const drafts = (kept.drafts ?? []).flatMap((left) => {
       const { success, data } = recipeSchema.safeParse(left.recipe)
       return success ? [{ ...left, recipe: data }] : []
     })
-    store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, drafts })
+    store.set({
+      start: { ...(own.success && { recipe: own.data, picked }), offer },
+      drafts,
+      added: (kept.added ?? []).filter(({ node }) => readWords(node)),
+    })
     // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
     // picture, or the next one written would wait on it instead.
     if (awaited && (awaited.picture || drafts.length)) {
@@ -852,17 +897,25 @@ export function keepStart(store: Store, storage: VisitStorage): void {
       store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
     }
   }
-  let { start, awaitingStart, drafts } = store.state
+  take()
+  let last = store.state
   store.subscribe(() => {
-    const now = store.state
-    if (now.start === start && now.awaitingStart === awaitingStart && now.drafts === drafts) return
-    ;({ start, awaitingStart, drafts } = now)
-    const kept = {
+    const [before, now] = [last, store.state]
+    last = now
+    if (personOf(now) !== personOf(before)) return take()
+    const { start, awaitingStart, drafts, added } = now
+    if (start === before.start && awaitingStart === before.awaitingStart && drafts === before.drafts && added === before.added) return
+    const words = added.flatMap(({ notMade: _, begun: __, ...a }) => (readWords(a.node)?.text.trim() ? [a] : []))
+    const kept = read()
+    const own = {
       ...(startWritten(now) && start),
       ...(drafts.length && { drafts }),
+      ...(words.length && { added: words }),
       ...(awaitingStart && { awaited: awaitingStart }),
     }
-    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify({ ...kept, by: personOf(store.state) }))
+    if (Object.keys(own).length) kept[personOf(now)] = own
+    else delete kept[personOf(now)]
+    if (Object.keys(kept).length) storage.setItem(key, JSON.stringify(kept))
     else storage.removeItem(key)
   })
 }

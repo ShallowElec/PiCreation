@@ -1,7 +1,6 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
 import { equal, type Actor, type Outcome, type Undone } from '@picreation/core'
 import {
-  cardRects,
   connectBlocker,
   isVideo,
   nameFromPrompt,
@@ -36,8 +35,9 @@ import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
 import { holds, noteSaving, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
-import { leftFiles, lostSoFar, saveAll } from '../unsaved'
+import { inTime, leftFiles, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
+import { allRects } from './added'
 import { explain, isOutdated, STEP_BY_STEP } from './refusal'
 
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
@@ -77,7 +77,7 @@ export function tell({ message, detail }: Worded): void {
 }
 
 /** Why a call failed, told at `where` on the page: what 「详情」 opens goes in 日志 too. */
-function worded(error: unknown, where: string): Worded {
+export function worded(error: unknown, where: string): Worded {
   const why = wordsOf(error)
   if (why.detail !== undefined) logPage(where, why.detail, 'warn')
   return why
@@ -297,7 +297,7 @@ const UNDO_TRIES = 3
  * again once it has what landed, up to `UNDO_TRIES` times. The kernel also refuses it when another step would be taken
  * back (`other_step`), as an older one is once this one has nothing left to take back.
  */
-async function undoStep(store: Store, rev: number): Promise<void> {
+export async function undoStep(store: Store, rev: number): Promise<void> {
   // The project may have been made view-only for the person since, which the kernel would refuse the undo for.
   if (!holds(store.state, 'edit')) return void toast(ASK_TO_EDIT)
   if (store.state.rev < rev) await store.reached(rev)
@@ -490,7 +490,7 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
   const pictures = missing.filter((id) => MEDIA_ID.test(id)).length
   if (pictures) toast(`有 ${pictures} 张图在原来的项目里找不到了，粘贴过来会是空的`)
   const { doc, backend, contributions } = store.state
-  const there = settledIn(placed(withoutSources(copied, missing), at, cardRects(doc), view), doc)
+  const there = settledIn(placed(withoutSources(copied, missing), at, allRects(store), view), doc)
   const nodes = namedHere(there, backend, stepFieldsOf(contributions.entries))
   const outcome = await send('canvas.paste', { nodes, edges: copied.edges })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
@@ -628,12 +628,46 @@ export async function written(store: Store, ids: readonly string[], then?: Then,
  * Sends `what` once everything typed is saved, where it is. It counts as on its way (`noteSending`) from now on: a run
  * waiting for the same is not to go by what this is about to take back.
  */
-const onceSaved = (then: Then, what: () => Promise<UndoOutcome>): Promise<UndoOutcome | void> =>
+const onceSaved = (then: Then, what: () => Promise<UndoOutcome | void>): Promise<UndoOutcome | void> =>
   noteSending(allSaved(then).then((isSaved) => (isSaved ? what().catch(failed) : undefined)))
+
+/**
+ * The files and new texts the person asked for that are not on the canvas, or not off it again, each with where it is.
+ * It `isLast` unless they took a step since, which only a file still being read lets by: the kernel does what it is asked
+ * in turn.
+ */
+const coming = ({ arriving, added, history }: State) => [
+  ...arriving.flatMap(({ name, begun, asked, notMade }) =>
+    begun ? [{ name, begun, isLast: asked || begun.since === history.undoRev, notMade, said: notMade ? '未导入' : '正在导入' }] : [],
+  ),
+  ...added.flatMap(({ id, node, closing, begun, notMade }) => {
+    if (!begun || id !== undefined) return []
+    return [
+      { name: closing ?? node?.params.name, begun, isLast: true, notMade, said: closing ? '正在移除' : notMade ? '未保存' : '正在新建' },
+    ]
+  }),
+]
+
+/**
+ * Waits for the files or the new text the person asked for last while they are on their way, unless a step of theirs
+ * since is the one to undo. Whether they have come; where not, a toast says that nothing was undone, as the step before
+ * would be.
+ */
+async function landed(store: Store): Promise<boolean> {
+  const [last] = coming(store.state)
+    .filter(({ notMade }) => !notMade)
+    .sort((a, b) => b.begun.order - a.begun.order)
+  if (!last?.isLast) return true
+  const left = () => coming(store.state).filter(({ begun }) => begun.order === last.begun.order)
+  await inTime(store.until(() => left().every(({ notMade }) => notMade)))
+  const [first] = left()
+  if (first) toast(`${String(first.name)}：${first.said}，未撤销`)
+  return !first
+}
 
 /** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
-  await undone(store, await onceSaved('撤销', () => api.undo()))
+  await undone(store, await onceSaved('撤销', async () => ((await landed(store)) ? api.undo() : undefined)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
