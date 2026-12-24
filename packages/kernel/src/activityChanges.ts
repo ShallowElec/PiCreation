@@ -1,6 +1,6 @@
 /** What an entry of 活动 says of changes and arguments: the names of cards, the fields that changed and their values, cut short. */
 import { equal, type Change, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import { z } from 'zod'
+import type { z } from 'zod'
 import type { ActivityChange, ActivityEntry, ActivityValue } from './shared/activity'
 import { filmName, filmPlace } from './shared/film'
 import { readImage, RECIPE_TITLES, shownResult, stillOf } from './shared/image'
