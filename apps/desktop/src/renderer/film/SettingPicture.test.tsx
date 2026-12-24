@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { filmId, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -68,7 +69,8 @@ function twoPeople(notes = '短发') {
   const session = {
     project: { name: '海', dir: '/projects/sea' },
     document: { nodes, edges: {} },
-    rev: 0,
+    // What the tests before had the kernel answer.
+    rev: 1,
     runs: [],
     backend,
     contributions: { entries: [] },
@@ -141,4 +143,162 @@ it.each([
   const entity = readFilm(nodes).film.entities[0]!
   await givePicture(store, entity, { asset: `${'b'.repeat(64)}.png`, kind: 'image', name: '定妆' })
   expect(said.mock.calls.map(([text]) => text)).toEqual([says])
+})
+
+/** The card 生成 of 林夏 makes on the page of `store`, in the words `notes`. */
+const cardOf = (store: Store, notes = '短发') => {
+  const recipe = { ...defaultRecipe(store.state.settings, store.state.backend, ''), prompt: `林夏：${notes}`, negative: '眼镜' }
+  const params = { name: '林夏', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  return { id: 'made', type: 'image', position: { x: 0, y: 0 }, params }
+}
+
+it('goes on with the same card when the answer to its start was lost', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const { store, nodes, execute, of } = twoPeople()
+  execute.mockReset().mockImplementation(async () => {
+    store.set({ doc: { nodes: { ...nodes, made: cardOf(store) }, edges: {} } })
+    return { ok: true, rev: 1, result: { id: 'made' } }
+  })
+  const ran = vi.spyOn(api, 'run').mockReset().mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValue({})
+  const page = of('林夏')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成')
+  await vi.waitFor(() => expect(page.text()).not.toContain('生成中'))
+  await page.click('生成')
+  await vi.waitFor(() => expect(ran).toHaveBeenCalledTimes(2))
+  expect(ran.mock.calls.map(([ids]) => ids)).toEqual([['made'], ['made']])
+  expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('is free again once its start is answered, though its run was stopped and its card undone before', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { store, nodes, execute, of } = twoPeople()
+  execute.mockReset().mockResolvedValue({ ok: true, rev: 1, result: { id: 'made' } })
+  const answer = Promise.withResolvers<{ grant?: string }>()
+  const ran = vi.spyOn(api, 'run').mockReset().mockReturnValue(answer.promise)
+  const page = of('林夏')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成')
+  await vi.waitFor(() => expect(ran).toHaveBeenCalled())
+  await page.settle(() => store.set({ runs: new Map([['made', { node: 'made', state: 'queued', kind: 'generate' }]]) }))
+  await page.settle(() => store.set({ runs: new Map(), doc: { nodes, edges: {} } }))
+  expect(page.text()).toContain('生成中')
+  await page.settle(() => answer.resolve({}))
+  expect(page.text()).not.toContain('生成中')
+})
+
+it('orders one picture however often 生成 is pressed, and says 生成中 until its run is over', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { store, nodes, execute, of } = twoPeople()
+  const [answer, answered] = [Promise.withResolvers<never>(), { ok: true, rev: 1, result: { id: 'made' } } as never]
+  execute.mockReset().mockReturnValue(answer.promise)
+  const ran = vi.spyOn(api, 'run').mockReset().mockResolvedValue({})
+  const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined as never)
+  const [board, library] = [of('林夏'), of('林夏')]
+  await board.settle(() => vi.advanceTimersByTime(400))
+  const press = board.tagged('button').find((b) => b.class === 'card2d-run')!
+  expect(press['disabled']).toBeUndefined()
+  await board.click('生成')
+  for (const page of [board, library]) expect(page.text()).toContain('生成中')
+  await board.settle(() => {
+    store.set({ doc: { nodes: { ...nodes, made: cardOf(store) }, edges: {} } })
+    answer.resolve(answered)
+  })
+  await vi.waitFor(() => expect(ran).toHaveBeenCalledTimes(1))
+  // The kernel has taken the run but not told of it yet: it runs a card once, whoever asks again.
+  await board.click('生成')
+  expect(ran.mock.calls.map(([ids]) => ids)).toEqual([['made'], ['made']])
+  await board.settle(() => store.set({ runs: new Map([['made', { node: 'made', state: 'queued', kind: 'generate' }]]) }))
+  await board.click('取消排队')
+  expect(cancel).toHaveBeenCalledWith('made')
+  await board.settle(() => store.set({ runs: new Map() }))
+  expect(board.text()).not.toContain('生成中')
+  expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('asks for the same picture again when the answer to the first press was lost', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const { execute, of } = twoPeople()
+  execute.mockReset().mockRejectedValue(new TypeError('fetch failed'))
+  const page = of('林夏')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成')
+  await vi.waitFor(() => expect(page.text()).not.toContain('生成中'))
+  await page.click('生成')
+  const asks = execute.mock.calls.map(([ask]) => ask)
+  expect(asks.length).toBeGreaterThan(2)
+  expect(new Set(asks.map((ask) => JSON.stringify(ask))).size).toBe(1)
+  expect(asks[0]).toHaveProperty('id')
+})
+
+/** 林夏, without a picture but in a shot made with her, whose 说明 thus stays as it is, and her part of the page. */
+function usedLin() {
+  const { store, execute, nodes } = twoPeople()
+  const asset = `${'d'.repeat(64)}.png`
+  const recipe = defaultRecipe(store.state.settings, store.state.backend, '')
+  const made = { recipe, inputs: [], cast: [{ entityId: 'lin', revisionId: 'v1', pictures: [] }] }
+  const params = {
+    name: '镜头 1',
+    recipe: null,
+    results: [{ asset, width: 8, height: 8, made }],
+    current: 0,
+    size: 320,
+    steps: [],
+    outputs: {},
+  }
+  const all = {
+    ...nodes,
+    ...storyOf('s1', '她回头'),
+    ...linOf(undefined, 's1'),
+    shot: { id: 'shot', type: 'image', position: { x: 0, y: 0 }, params },
+  }
+  store.set({ doc: { nodes: all, edges: {} } })
+  const film = openFilm(readFilm(all).film, { cuts: {} })
+  const lin = film.entities.find(({ name }) => name === '林夏')!
+  const part = (entity = lin) => <SettingPicture writes store={store} film={film} entity={entity} give={() => undefined} />
+  return { store, execute, lin, part, page: mount(part()) }
+}
+
+it('keeps the 说明 of a person whose shots were made, and writing it makes the next version', async () => {
+  const { execute, page } = usedLin()
+  await page.type('林夏 说明', '长发')
+  expect(execute).not.toHaveBeenCalled()
+  await page.click('保存新版本')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
+  expect(execute.mock.lastCall![0]).toMatchObject({
+    command: 'film.save',
+    args: { put: [{ params: { revisions: [{ id: 'v1', notes: '短发' }, { notes: '长发' }] } }, { id: 'shot/episode-1/s1' }] },
+  })
+})
+
+it('生成 beside a 说明 not saved yet saves it as the next version and makes the picture of it, in one undo step', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { execute, page } = usedLin()
+  execute.mockReset().mockResolvedValue({ ok: true, rev: 1, result: { id: 'made' } })
+  vi.spyOn(api, 'run').mockReset().mockResolvedValue({})
+  await page.type('林夏 说明', '长发')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2))
+  const [save, add] = execute.mock.calls.map(([ask]) => ask)
+  expect(save).toMatchObject({ command: 'film.save', args: { put: [{ params: { revisions: [{}, { notes: '长发' }] } }, {}] } })
+  expect(add).toMatchObject({ command: 'node.create', args: { params: { recipe: { prompt: '林夏：长发' } } } })
+  expect(save!.visit).toBeDefined()
+  expect(add!.visit).toBe(save!.visit)
+})
+
+it('keeps a 说明 being written when the person goes on to another version meanwhile', async () => {
+  const { lin, part, page } = usedLin()
+  await page.type('林夏 说明', '长发')
+  const next = { ...lin.revisions[0]!, id: 'v2', notes: '卷发' }
+  page.show(part({ ...lin, revisions: [...lin.revisions, next], current: 'v2' }))
+  expect(page.valueOf('林夏 说明')).toBe('长发')
+  expect(page.text()).toContain('保存新版本')
 })

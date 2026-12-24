@@ -834,13 +834,20 @@ export const FullWords = ({ label, text }: { label: string; text: string }) => (
   </div>
 )
 
-/** Why not all of setting `one` goes along with its card: a badge, and its tip; null where it does. In part is no warning. */
-export function castLack(one: CastMember): { badge: string; tip: string; tone?: 'warn' } | null {
+/** How many references the model of `recipe` takes, where it says; what `castLack` is told. */
+export const mostReferences = (backend: BackendInfo, { model, output }: Pick<Recipe, 'model' | 'output'>): number | undefined =>
+  modelInputs(backend, model, output).images.find(({ role }) => role === 'reference')?.max
+
+/**
+ * Why not all of setting `one` goes along with its card, whose model takes `most` references: a badge, and its tip; null
+ * where it does. In part is no warning.
+ */
+export function castLack(one: CastMember, most: number | undefined): { badge: string; tip: string; tone?: 'warn' } | null {
   if (one.lacks === 'unsupported') return { badge: '不支持', tip: '不支持：这个模型不支持参考图', tone: 'warn' }
   if (one.lacks === 'full')
     return one.sent.length
       ? { badge: `${one.sent.length}/${one.pictures.length}`, tip: `参考图已满，「${one.name}」带上主图起 ${one.sent.length} 张` }
-      : { badge: '超上限', tip: `超上限：参考图已满，「${one.name}」没有带上`, tone: 'warn' }
+      : { badge: '超上限', tip: `超上限：不带${one.name}的图${most === undefined ? '' : `，参考图最多 ${most} 张`}`, tone: 'warn' }
   return one.pictures.length || one.kind === 'world' ? null : { badge: '缺图', tip: `「${one.name}」还没有参考图` }
 }
 
@@ -1033,7 +1040,7 @@ export function CardInputs({
             </span>
           ))}
           {cast.map((one) => {
-            const lack = castLack(one)
+            const lack = castLack(one, mostReferences(backend, { model, output }))
             const [still] = one.pictures
             return (
               <span
@@ -2199,6 +2206,7 @@ export function RunButton({
   const starts = useStore(store, (s) => startsFrom(s.backend, blocked))
   const busy = run?.state === 'running' || run?.state === 'queued'
   const stopped = useStopped(store, id)
+  const ordering = useStore(store, (s) => s.starting.has(act.comparisonOf(id)))
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const declined = blocked?.fix === 'swap'
   const offTier = blocked?.fix === 'tier'
@@ -2207,6 +2215,7 @@ export function RunButton({
   const tip = blocked?.reason ?? lacking ?? input ?? refusal?.tip ?? `${label}${about}${stops} ${key('run')}`
   if (busy) return null
   if (stopped) return <Stopped said={stopped} />
+  if (ordering) return <Stopped said="生成中" icon={<Generate />} />
   return (
     <span className={`card2d-go${blocked || needs || inputLabel ? ' blocked' : ''}`} ref={at}>
       <button
@@ -2597,12 +2606,15 @@ export const useStopped = (store: Store, id: string): string | null =>
 
 const busyRun = (run: RunState | undefined) => run?.state === 'running' || run?.state === 'queued'
 
-/** A stopped run's word in its run button's place, greyed, which a second click of the stop does nothing on. */
-export function Stopped({ said }: { said: string }) {
+/**
+ * A stopped run's word in its run button's place, greyed, which a second click of the stop does nothing on; or, with
+ * its `icon`, that of one just ordered.
+ */
+export function Stopped({ said, icon = <Stop /> }: { said: string; icon?: ReactNode }) {
   return (
     <span className="card2d-go blocked">
       <span className="card2d-run" role="status">
-        <Stop />
+        {icon}
         <span className="card2d-value">{said}</span>
       </span>
     </span>

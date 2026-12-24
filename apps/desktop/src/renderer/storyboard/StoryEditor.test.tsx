@@ -7,6 +7,7 @@ import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { act, useState, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { ScriptPeople } from '../film/ScriptPeople'
 import { api } from '../bridge'
 import { Header } from '../chrome/Header'
 import { makePicture } from '../film/assemble'
@@ -1205,4 +1206,39 @@ it('缺参考 offers the people the script has speak who are not there yet in an
   await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
   const { put } = execute.mock.lastCall![0].args as { put: { params: { name?: string; kind?: string } }[] }
   expect(put.flatMap(({ params }) => (params.kind === 'character' ? [params.name] : []))).toEqual(['林夏', '陈伯', 'Mary'])
+})
+
+it('缺参考 offers the place of a shot that names no person, once and until there is a setting for it', async () => {
+  const execute = takeCommands()
+  const scene = '内景 码头，深夜，小雨。'
+  const shots = ['s1', 's2'].map((id) => ({ ...makeShot({ action: '海面', scene }), id }))
+  draftHarness.initial = { title: '潮声', script: '', shots }
+  const [story] = Object.values(storyOf('s1', '海面', { scene }))
+  const store = storyStore({ document: { nodes: { [story!.id]: { ...story!, params: { ...story!.params, shots } } }, edges: {} } })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('缺参考 2')
+  await shown.click('添加场景「码头」')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+  const { put } = execute.mock.lastCall![0].args as { put: { params: { kind?: string; references?: object[] } }[] }
+  expect(put.filter(({ params }) => params.kind)).toMatchObject([{ params: { name: '码头', kind: 'place' } }])
+  expect(put.filter(({ params }) => params.references?.length)).toHaveLength(2)
+})
+
+it.each([
+  ['内景 码头，深夜，小雨。', '码头'],
+  ['深夜，码头', '码头'],
+  ['场景一 码头', '码头'],
+  ['第一场 夜 码头', '码头'],
+  ['1. 码头 / 夜', '码头'],
+  ['码头-夜', '码头'],
+  ['日 内景 林夏的家', '林夏的家'],
+  ['INT./EXT. CAR - DAY', 'CAR'],
+  ['同上', undefined],
+  ['雨夜', undefined],
+  ['——', undefined],
+])('of the scene %s the place offered is %s', (scene, place) => {
+  const { film } = readFilm(storyOf('s1', '海面', { scene }))
+  const shown = mount(<ScriptPeople store={storyStore()} film={openFilm(film, { cuts: {} })} />)
+  expect(shown.said().filter((label) => label.startsWith('添加场景'))).toEqual(place ? [`添加场景「${place}」`] : [])
 })

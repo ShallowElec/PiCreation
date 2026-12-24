@@ -724,7 +724,8 @@ export const resumeEdits = (store: Store): void => writerOf(store).resume()
 export const changeCards = (store: Store, changes: readonly CardChange[]): boolean => writerOf(store).changeCards(changes)
 
 /** Edits the film from outside its pages, as `useFilm`'s `change` does; whether it may. */
-export const changeFilm = (store: Store, next: (film: OpenFilm) => OpenFilm): Promise<boolean> => writerOf(store).change(next)
+export const changeFilm = (store: Store, next: (film: OpenFilm) => OpenFilm, how?: Pick<How, 'visit'>): Promise<boolean> =>
+  writerOf(store).change(next, undefined, how)
 
 /**
  * A tool in the person's hand that is no step of its picture yet, as it was taken, to work on step `after`. `over` is the

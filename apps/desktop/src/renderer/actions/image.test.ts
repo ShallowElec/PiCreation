@@ -6,6 +6,7 @@ import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/ste
 import { TEXT } from '@picreation/kernel/shared/text'
 import { createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
 import { useDrawn, variantOf, type SaidCost, type SaidCosts } from '../canvas/prices'
@@ -880,4 +881,71 @@ it('makes no grid of the words its shot had before what was typed was saved', as
   expect(await grid(store)).toBeNull()
   expect(did).toEqual(['save'])
   expect(toast).toHaveBeenCalledWith('提示词已更新，请重新生成网格')
+})
+
+/** Orders of a set of pictures made of `p`: the ids the kernel gives its cards, and those of them that run. */
+const SETS: [string, (store: Store) => Promise<unknown>, string[], string[]][] = [
+  ['对比', (store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }]), ['b1'], ['b1']],
+  ['生成网格', grid, ['f', 'c0', 'c1'], ['c0', 'c1']],
+]
+/** A page whose kernel makes cards `ids`, with what it was asked to add and the cards it was asked to start. */
+function ordering(ids: string[]) {
+  const store = sweepStore(lighthouse)
+  const run = vi.spyOn(api, 'run').mockReset().mockResolvedValue({})
+  const execute = vi.spyOn(api, 'execute').mockReset().mockResolvedValue({ ok: true, result: { ids }, rev: 1 })
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  return { store, run, execute, asked: () => execute.mock.calls.map(([ask]) => ask), ran: () => run.mock.calls.flatMap(([cards]) => cards) }
+}
+
+it.each(SETS)('%s pressed again before the kernel answered orders no second set, and is free once it has', async (_, press, ids) => {
+  const { store, run, execute } = ordering(ids)
+  const answer = Promise.withResolvers<{ grant?: string }>()
+  run.mockReturnValueOnce(answer.promise)
+  const first = press(store)
+  await press(store)
+  expect(store.state.starting.size).toBe(1)
+  answer.resolve({})
+  await first
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(store.state.starting.size).toBe(0)
+  await press(store)
+  expect(new Set(execute.mock.calls.map(([ask]) => ask.id)).size).toBe(2)
+})
+
+it.each(SETS)('%s pressed again after a refusal is a new order', async (_, press, ids) => {
+  const { store, run, asked } = ordering(ids)
+  run.mockRejectedValueOnce(new KernelError('refused', '超出预算'))
+  await press(store)
+  expect([asked(), store.state.starting.size]).toEqual([[], 0])
+  await press(store)
+  expect(asked()).toHaveLength(1)
+})
+
+it.each(SETS)('%s whose cards the kernel never told of asks for the same ones when pressed again', async (_, press, ids, cards) => {
+  const { store, execute, asked, ran } = ordering(ids)
+  execute.mockRejectedValueOnce(new TypeError('fetch failed')).mockRejectedValueOnce(new TypeError('fetch failed'))
+  await press(store)
+  expect(ran().filter((id) => id !== 'p')).toEqual([])
+  // They were made, and stand where the page would put them now.
+  const { p } = store.state.doc.nodes
+  const there = Object.fromEntries(ids.map((id) => [id, { ...p!, id, position: { x: 340, y: 0 } }]))
+  store.set({ doc: { nodes: { p: p!, ...there }, edges: {} } })
+  await press(store)
+  expect(asked()).toHaveLength(3)
+  expect(new Set(asked().map((ask) => JSON.stringify(ask))).size).toBe(1)
+  expect(ran().filter((id) => id !== 'p')).toEqual(cards)
+})
+
+it.each(SETS)('%s whose start the kernel never told of starts only what did not start when pressed again', async (_, press, ids, cards) => {
+  const { store, run, asked, ran } = ordering(ids)
+  run.mockResolvedValueOnce({}).mockRejectedValueOnce(new TypeError('fetch failed'))
+  await press(store)
+  const { p } = store.state.doc.nodes
+  const made = { ...p!, params: { ...p!.params, results: [{ asset: `${'a'.repeat(64)}.png`, width: 8, height: 8 }] } }
+  const [done, ...left] = cards
+  store.set({ doc: { nodes: { p: made, ...Object.fromEntries(ids.map((id) => [id, { ...(id === done ? made : p!), id }])) }, edges: {} } })
+  run.mockClear()
+  await press(store)
+  expect(ran()).toEqual(left)
+  expect(new Set(asked().map(({ id }) => id)).size).toBe(1)
 })

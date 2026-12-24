@@ -1,9 +1,10 @@
-import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { kindOf, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import { readFilm, type Entity, type EntityRevision, type Film, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
-import { makePicture } from '../actions'
-import { send } from '../actions/commands'
+import { makePicture, once } from '../actions'
+import { allSaved, send } from '../actions/commands'
 import { randomId } from '../bridge'
+import type { SaidCost } from '../canvas/prices'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
 import { changeFilm } from './project'
@@ -75,13 +76,19 @@ export function withCurrent<F extends Film>(film: F, entityId: string): F {
   return { ...film, episodes }
 }
 
-/** `film` with setting `entityId`, as it is now, described as `notes` say. */
-export const withNotes = <F extends Film>(film: F, entityId: string, notes: string): F => ({
-  ...film,
-  entities: film.entities.map((one) =>
-    one.id === entityId ? { ...one, revisions: one.revisions.map((r) => (r.id === one.current ? { ...r, notes } : r)) } : one,
-  ),
-})
+/**
+ * `film` with setting `entityId` described as `notes` say: in place, or as a new version `next` where the one it is at stays
+ * as it is, which the shots that wait for its picture go on to.
+ */
+export function withNotes<F extends Film>(film: F, entityId: string, notes: string, next?: string): F {
+  const entities = film.entities.map((one) => {
+    if (one.id !== entityId) return one
+    if (next === undefined) return { ...one, revisions: one.revisions.map((r) => (r.id === one.current ? { ...r, notes } : r)) }
+    const current = one.revisions.find(({ id }) => id === one.current)!
+    return { ...one, revisions: [...one.revisions, { ...current, id: next, created: Date.now(), notes }], current: next }
+  })
+  return next === undefined ? { ...film, entities } : withCurrent({ ...film, entities }, entityId)
+}
 
 /**
  * How many shots of the open episode's storyboard go by an older version of setting `entityId`, how many of the others',
@@ -179,10 +186,25 @@ export function madeHere(store: Store, entityId: string): { own: ReadonlySet<str
   return { own: of(true), others: of(false) }
 }
 
-/** Makes a picture of setting `entity` as a card of the canvas; it is the setting's main one as it comes in, if that has none then. */
-export async function makeFor(store: Store, entity: Entity, ...how: DropFirst<Parameters<typeof makePicture>>): Promise<void> {
-  const card = await makePicture(store, ...how)
-  if (card === null) return
+/**
+ * Makes a picture of setting `entity` as a card of the canvas; it is the setting's main one as it comes in, if that has
+ * none then. Words written but not kept yet are first saved by `keep`, in one undo step with the card. Until the kernel
+ * answered, `State.starting` has the setting, and a second press orders nothing.
+ */
+export const makeFor = (
+  store: Store,
+  entity: Entity,
+  recipe: Recipe,
+  said: SaidCost | undefined,
+  keep?: (visit: string) => Promise<boolean>,
+): Promise<void> =>
+  once(store, entity.id, undefined, async () => {
+    const visit = keep && randomId()
+    if (visit && !((await keep(visit)) && (await allSaved('生成', [])))) return
+    await makePicture(store, recipe, said, { added: (card) => becomesMain(store, entity, card), visit })
+  })
+
+function becomesMain(store: Store, entity: Entity, card: string): void {
   madeOf(store).set(card, entity.id)
   const { documentId } = store.state
   const look = () => {
@@ -197,4 +219,3 @@ export async function makeFor(store: Store, entity: Entity, ...how: DropFirst<Pa
   const stop = store.subscribe(look)
   look()
 }
-type DropFirst<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never
