@@ -18,7 +18,7 @@ import { atOnce, type StepDef } from './editPage'
 import type { EditPage } from './hooks/useEditPage'
 import { priceText, priceTip, statusOf, SwapModel, useStepsPrice, WaitAgain, type StepsPrice } from './RecipeBar'
 import { Away, Instead, OfferButton, RunStatus, useAway } from './RunStatus'
-import { blockerWords, insteadUpTo, isBusy, LACK_WORDS, stepName } from './stepState'
+import { blockerWords, endedTip, insteadUpTo, isBusy, LACK_WORDS, stepName } from './stepState'
 
 export function Reason({
   store,
@@ -219,7 +219,7 @@ export function useStepReason(
     if (other)
       return (
         <>
-          <Reason store={store} text={stateTip(`${nameOf(other.step)}失败`, failed.message)} detail={failed.detail} bad>
+          <Reason store={store} text={nameOf(other.step) + endedTip(failed)} detail={failed.detail} bad={!failed.interrupted}>
             <Way label="查看" go={() => page.do.look(failed.step)} />
           </Reason>
           {quiet}

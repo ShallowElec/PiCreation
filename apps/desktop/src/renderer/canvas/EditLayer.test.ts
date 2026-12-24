@@ -354,7 +354,10 @@ it('a step says the run for another result of it failed, though the one it has i
   const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
   const output = { asset: '9.png', width: 4, height: 4, made: { input: '1.png', step: callOf(step) } }
   const [link] = chain('1.png', [step], { s: output })
-  expect([stepBadge(link!, undefined), stepBadge(link!, undefined, undefined, '显存不足')?.tip]).toEqual([null, '失败：显存不足'])
+  expect([stepBadge(link!, undefined), stepBadge(link!, undefined, undefined, { message: '显存不足' })?.tip]).toEqual([
+    null,
+    '失败：显存不足',
+  ])
 })
 
 it.each([
@@ -370,7 +373,10 @@ it('a step a run failed on says so while its engine starts again', () => {
   const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
   const check = { blocker: '正在启动引擎', cause: 'starting' as const }
   const [link] = chain('1.png', [step], {})
-  expect([stepBadge(link!, check)?.text, stepBadge(link!, check, undefined, '引擎意外退出')?.tip]).toEqual(['未启动', '失败：引擎意外退出'])
+  expect([stepBadge(link!, check)?.text, stepBadge(link!, check, undefined, { message: '引擎意外退出' })?.tip]).toEqual([
+    '未启动',
+    '失败：引擎意外退出',
+  ])
 })
 
 it.each([
