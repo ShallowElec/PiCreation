@@ -8,6 +8,7 @@
  * Lengths are pixels of a picture of a megapixel, about the most such a model draws. A larger one is compared at that
  * size, which loses nothing the model drew, and only mixed at its own.
  */
+import { above, type Colour, keyOf, WHITE } from './keyGround'
 import { setImmediate as turn } from 'node:timers/promises'
 import { copied, inBands, isOutline, type Bitmap } from './edits'
 import type { Box, Size } from './shared/steps'
@@ -72,15 +73,46 @@ const ENDS = [2, 8] as const
  */
 const LEAST = 0.001
 
+/**
+ * On a ground of a strong colour, its hue being more than `hue` levels: how `dark` a shadow on it gets and how `light`
+ * it shines, 1 being the ground itself. Something below the light of a `spot` with less than `black` of the hue such a
+ * shadow has is black itself, and so is what is shut in and below `pitch`. A thing may have the share `tint` of the hue
+ * at its rim, and that of the `glow` the ground throws on it from `deep` pixels in, and still show whole; over `turns`
+ * more it comes to show as much as it hides. Its `edge` is so wide, and something solid that `had` more of the hue stays.
+ */
+const KEYED = {
+  hue: 32,
+  dark: 0.15,
+  light: 1.15,
+  spot: 0.7,
+  pitch: 0.25,
+  black: 0.65,
+  tint: 0.1,
+  glow: 0.35,
+  turns: 0.3,
+  deep: 12,
+  edge: 5,
+  had: 0.35,
+}
+
 /** A mask, 1 where it holds, or a number for each pixel. */
 type Mask = Uint8Array
 type Plane = Float32Array
+
+/** How much of what a model drew over a cut-out shows, and `differs` from what shows there already; and the `ground` it drew it on, when that tells it by its colour. */
+interface Standing {
+  show: Plane
+  differs: Plane
+  ground?: Plane[]
+  /** The colours of the thing itself: at its edge those further in, elsewhere without the ground that shows through. */
+  inner?: Plane[]
+}
 
 /** Both pictures at the size they are compared at, their colours one plane each. */
 interface Compared extends Size {
   /** How many pixels a length of one is. */
   unit: number
-  /** As it shows on white (`smaller`). */
+  /** As it shows on what it was laid on (`smaller`). */
   kept: Plane[]
   made: Plane[]
   /** How much of the kept picture shows; undefined when all of it does. */
@@ -104,18 +136,27 @@ export async function putBack(
   kept: Bitmap,
   made: Bitmap,
   hole: Bitmap | null,
-  { within = false, erased = false } = {},
+  { within = false, erased = false, on = WHITE }: { within?: boolean; erased?: boolean; on?: Colour } = {},
 ): Promise<{ bitmap: Bitmap }> {
-  const c = await compared(kept, made)
+  const c = await compared(kept, made, on)
   // Whatever holds any of the hole is of it, or one thinner than a pixel of these would be none.
   const white = hole && (await smaller(hole, c, [0]))[0]!
   const inside = white && where(white.length, (i) => white[i]! > 0)
-  const show = inside && !erased ? (c.veil ?? (await standing(c, inside))) : undefined
+  const stands = inside && !erased && !c.veil ? await standing(c, inside, on) : undefined
+  const show = inside && !erased ? (c.veil ?? stands?.show) : undefined
+  // Told by its colour, the ground shows through smoke and glass too, of which a little is already something.
+  const least = stands?.ground ? 32 : 128
   const clear = show && c.alpha && where(show.length, (i) => c.alpha![i]! < 128)
 
   const { ground, moved } = await differences(c, inside)
   // Of clear ground no colour says that it changed, only that something stands there now.
-  if (clear) for (let i = 0; i < ground.length; i++) if (clear[i] || !inside![i]) ground[i] = clear[i] && show[i]! >= 128 ? Infinity : 0
+  if (clear)
+    for (let i = 0; i < ground.length; i++) {
+      if (!clear[i] && inside![i]) continue
+      // The soft rim of something taken away goes with it.
+      const rim = !!inside![i] && c.alpha![i]! >= 16 && !!stands && stands.differs[i]! >= 128
+      ground[i] = clear[i] && (show[i]! >= least || rim) ? Infinity : 0
+    }
   let area = await taken(c, ground, inside)
   const taking = sizeOf(area)
   if (!inside && (moved > MOVED || taking > MOST * area.length || !taking))
@@ -127,31 +168,33 @@ export async function putBack(
   if (spoilt) area = inside
   const edge = await fading(area, c)
   const held = inside && (within || spoilt || !!clear)
-  const alpha = show ? { hole: where(area.length, (i) => !!area[i] || !!inside![i]), alpha: show } : await shown(c, inside)
+  const alpha = show
+    ? { hole: where(area.length, (i) => !!area[i] || !!inside![i]), alpha: show, ground: stands?.ground, inner: stands?.inner }
+    : await shown(c, inside)
   if (held) {
     const deep = await depth(inside, c)
     for (let i = 0; i < edge.length; i++)
       if (edge[i] && (spoilt || !clear?.[i])) edge[i] = Math.min(edge[i]!, smooth(deep[i]! / (WITHIN * c.unit)))
     await turn()
   }
-  if (show && !c.veil) {
+  if (stands) {
     // Glass or a soft shadow of one's own came back laid on the ground: taken so, it would be laid on it twice.
     const own = c.alpha!
-    for (let i = 0; i < edge.length; i++) if (own[i]! > 0 && own[i]! < 240) edge[i]! *= show[i]! / 255
+    for (let i = 0; i < edge.length; i++) if (own[i]! > 0 && own[i]! < 240) edge[i]! *= stands.differs[i]! / 255
   }
   const tone = await correction(c, area, held ? MOVED : undefined)
   if (clear) {
     // A thing on clear ground has no light round it to go on from, only what the model moved of a figure beside it.
     let [all, bare] = [0, 0]
     for (let i = 0; i < area.length; i++) {
-      if (!area[i] || (clear[i] ? show[i]! < 128 : !inside![i])) continue
+      if (!area[i] || (clear[i] ? show[i]! < least : !inside![i])) continue
       all++
       if (clear[i]) bare++
     }
     for (const plane of tone.planes) for (let i = 0; i < plane.length; i++) plane[i]! *= 1 - bare / Math.max(1, all)
   }
   return {
-    bitmap: await mixed(kept, made, c, edge, tone, alpha, !erased && !c.veil),
+    bitmap: await mixed(kept, made, c, edge, tone, alpha, !erased && !c.veil && !stands?.ground),
   }
 }
 
@@ -210,12 +253,12 @@ function boxOf(mask: Mask, { width, height }: Size, by: number): Box | null {
   return { x, y, width: Math.min(width, right + by + 1) - x, height: Math.min(height, bottom + by + 1) - y }
 }
 
-async function compared(kept: Bitmap, made: Bitmap): Promise<Compared> {
+async function compared(kept: Bitmap, made: Bitmap, on: Colour = WHITE): Promise<Compared> {
   if (made.width !== kept.width || made.height !== kept.height)
     throw new Error(`引擎画出的图是 ${made.width}×${made.height}，要的是 ${kept.width}×${kept.height}`)
   const scale = Math.min(1, Math.sqrt(MEGAPIXEL / (kept.width * kept.height)))
   const size = { width: Math.round(kept.width * scale), height: Math.round(kept.height * scale) }
-  const [r, g, b, a] = await smaller(kept, size, [0, 1, 2, 3])
+  const [r, g, b, a] = await smaller(kept, size, [0, 1, 2, 3], on)
   const [red, green, blue, veil] = await smaller(made, size, [0, 1, 2, 3])
   const seen = a!.includes(0) ? where(a!.length, (i) => a![i]! > 0) : undefined
   const alpha = a!.some((v) => v < 255) ? a : undefined
@@ -232,10 +275,10 @@ async function compared(kept: Bitmap, made: Bitmap): Promise<Compared> {
 
 /**
  * The `channels` of `b` at `size`, no larger than its own, each pixel the mean of those it stands for. Colours are as
- * they show on white, where a model that knows no transparency gets the picture (`BackendCatalog.plainInputs`): by the
+ * they show on what a model that knows no transparency got the picture on (`BackendCatalog.plainInputs`), white if not told: by the
  * colours in the file every half-clear pixel would seem changed.
  */
-export async function smaller(b: Bitmap, size: Size, channels: number[]): Promise<Plane[]> {
+export async function smaller(b: Bitmap, size: Size, channels: number[], on: Colour = WHITE): Promise<Plane[]> {
   const { data } = b
   const planes = channels.map(() => new Float32Array(size.width * size.height))
   const across = Int32Array.from({ length: b.width }, (_, x) => Math.floor((x * size.width) / b.width))
@@ -248,7 +291,7 @@ export async function smaller(b: Bitmap, size: Size, channels: number[]): Promis
         for (let n = 0; n < channels.length; n++) {
           const channel = channels[n]!
           const v = data[from + channel]!
-          planes[n]![row + across[x]!]! += channel === 3 || alpha === 255 ? v : 255 - ((255 - v) * alpha) / 255
+          planes[n]![row + across[x]!]! += channel === 3 || alpha === 255 ? v : on[channel]! + ((v - on[channel]!) * alpha) / 255
         }
       }
     }
@@ -829,7 +872,7 @@ async function fadingFrom(from: Mask, clear: Mask, off: Plane[], c: Compared): P
  * asked for from the scene round it. A place of that colour shut in by what it drew, as the band of a hat, is part of the
  * thing. The kept picture is then compared as it shows on that colour too.
  */
-async function standing(c: Compared, hole: Mask): Promise<Plane | undefined> {
+async function standing(c: Compared, hole: Mask, on: Colour): Promise<Standing | undefined> {
   const { width, height, made, kept, alpha } = c
   if (!alpha) return undefined
   const clear = where(alpha.length, (i) => alpha[i]! < 16)
@@ -841,10 +884,18 @@ async function standing(c: Compared, hole: Mask): Promise<Plane | undefined> {
   const ground = made.map((plane) => median(Float64Array.from(some, (i) => plane[i]!)))
   await turn()
   // How far each pixel is off that colour, past what the kept picture has there: a soft edge or a shadow shows on it already.
-  const off = made.map((plane, n) => plane.map((v, i) => v - kept[n]![i]! + (1 - alpha[i]! / 255) * (255 - ground[n]!)))
+  const off = made.map((plane, n) => plane.map((v, i) => v - kept[n]![i]! + (1 - alpha[i]! / 255) * (on[n]! - ground[n]!)))
   await turn()
   const [least, most] = STANDS_OUT
   const apart = (i: number, from?: Plane[]) => Math.max(...off.map((plane, n) => Math.abs(plane[i]! - (from?.[n]![i] ?? 0))))
+  const rebased = () => {
+    for (const [n, plane] of kept.entries())
+      for (let i = 0; i < plane.length; i++) plane[i]! -= (1 - alpha[i]! / 255) * (on[n]! - ground[n]!)
+  }
+  if (above(keyOf(on), ...on) > 0 && above(keyOf(on), ground[0]!, ground[1]!, ground[2]!) > KEYED.hue) {
+    rebased()
+    return keyed(c, hole, off, ground, keyOf(on))
+  }
   const rim = (i: number) => !hole[i] || i < width || i >= width * (height - 1) || i % width === 0 || i % width === width - 1
   const faint = where(clear.length, (i) => !!clear[i] && rim(i) && apart(i) <= least)
   // A dark eye on black ground is no ground to begin from, or it would never be shut in by the head round it.
@@ -877,8 +928,110 @@ async function standing(c: Compared, hole: Mask): Promise<Plane | undefined> {
   await turn()
   const now = reached(open, fades, c, 4)
   for (let i = 0; i < show.length; i++) if (open[i] && before[i] && !now[i]) show[i] = 255
-  for (const [n, plane] of kept.entries()) for (let i = 0; i < plane.length; i++) plane[i]! -= (1 - alpha[i]! / 255) * (255 - ground[n]!)
-  return show
+  rebased()
+  return { show, differs: show }
+}
+
+/**
+ * The same for clear ground of a strong colour, the channel `key` above the others, which tells it from any thing: what is
+ * that colour, or that and darker, is ground or a shadow on it, and what has some of its hue lets it through, as hair,
+ * smoke and glass do. So ground shows between the legs of a thing, and where something solid was taken away.
+ */
+async function keyed(c: Compared, hole: Mask, off: Plane[], ground: number[], key: number): Promise<Standing | undefined> {
+  const { made, kept } = c
+  const alpha = c.alpha!
+  const [least, most] = STANDS_OUT
+  const plain = largest(
+    where(alpha.length, (i) => alpha[i]! < 16 && off.every((plane) => Math.abs(plane[i]!) <= least)),
+    c,
+  )
+  const near = await Promise.all(off.map((plane) => spread(plane, plain, c)))
+  const local = near.map((plane, n) => plane.map((v) => ground[n]! + v))
+  const [show, differs] = [new Float32Array(alpha.length), new Float32Array(alpha.length)]
+  const [stands, through, light] = [new Float32Array(alpha.length), new Float32Array(alpha.length), new Float32Array(alpha.length)]
+  let [all, bare] = [0, 0]
+  await inBands(c.height, c.width, (first, end) => {
+    for (let i = first * c.width; i < end * c.width; i++) {
+      const [r, g, b] = [made[0]![i]!, made[1]![i]!, made[2]![i]!]
+      const [gr, gg, gb] = [local[0]![i]!, local[1]![i]!, local[2]![i]!]
+      const level = (r * gr + g * gg + b * gb) / (gr * gr + gg * gg + gb * gb)
+      const lit = Math.max(KEYED.dark, Math.min(KEYED.light, level))
+      const apart = Math.max(Math.abs(r - lit * gr), Math.abs(g - lit * gg), Math.abs(b - lit * gb))
+      light[i] = lit
+      through[i] = Math.max(0, above(key, r, g, b)) / Math.max(1, above(key, gr, gg, gb))
+      // As dark as a shadow may be black fur or an eye, which has less of the hue than a shadow that dark.
+      const black = lit < KEYED.spot && through[i]! < KEYED.black * Math.max(level, 0.05)
+      stands[i] = black ? 1 : smooth((apart - least) / (most - least))
+      if (alpha[i]! >= 16) continue
+      all++
+      if (apart <= least) bare++
+    }
+  })
+  if (2 * bare < all) return undefined
+  // Something solid goes only where it was asked for, and not for a hue it had before.
+  const hue = (i: number, of: Plane[]) => above(key, of[0]![i]!, of[1]![i]!, of[2]![i]!)
+  const may = where(alpha.length, (i) => alpha[i]! < 240 || (!!hole[i] && hue(i, kept) < KEYED.had * hue(i, local)))
+  const open = where(alpha.length, (i) => !!may[i] && stands[i]! < 0.5)
+  const wide = largest(open, c)
+  await turn()
+  // A black nose has no hue to go by, but is shut in by the head round it.
+  for (let i = 0; i < open.length; i++) if (open[i] && !wide[i] && light[i]! < KEYED.pitch) [stands[i], through[i]] = [1, 0]
+  const lets = reached(
+    where(alpha.length, (i) => through[i]! > KEYED.glow),
+    wide,
+    c,
+  )
+  const away = await distance(wide, c, KEYED.deep * c.unit)
+  // On its edge a red thing and green ground make a brown that is neither: how much of each tells the colour further in.
+  const core = where(alpha.length, (i) => stands[i]! === 1 && through[i]! <= KEYED.glow && away[i]! > KEYED.edge * c.unit)
+  const solid = sizeOf(core) ? await Promise.all(made.map((plane) => spread(plane, core, c))) : undefined
+  const inner = made.map((plane) => Float32Array.from(plane))
+  await turn()
+  for (let i = 0; i < alpha.length; i++) {
+    const own = alpha[i]!
+    if (own >= 240) differs[i] = 255
+    else {
+      const moved = Math.max(...off.map((plane, n) => Math.abs(plane[i]! - near[n]![i]! * (1 - own / 255))))
+      // How much of the little that showed is left, as the rim of something taken away may be close to the ground's colour.
+      let [left, showed] = [0, 0]
+      for (let n = 0; n < 3; n++) {
+        const was = kept[n]![i]! - ground[n]!
+        left += (made[n]![i]! - local[n]![i]!) * was
+        showed += was * was
+      }
+      const gone = hole[i] && own >= 16 ? smooth(Math.max(0, Math.min(1, 1.5 - (2 * left) / Math.max(1, showed)))) : 0
+      differs[i] = 255 * Math.max(gone, smooth((moved - least) / (most - least)))
+    }
+    if (!may[i] || (own >= 240 && !wide[i] && away[i]! > KEYED.edge * c.unit)) {
+      show[i] = 255
+      continue
+    }
+    // Shut in by the thing round it, what has the hue is light the ground throws on it, and no gap.
+    const tint = KEYED.tint + (KEYED.glow - KEYED.tint) * smooth(Math.min(1, away[i]! / (KEYED.deep * c.unit)))
+    // Past that it is let through as it is, as thin smoke would be dark if it were taken for more.
+    let part = lets[i] ? Math.max(1 - through[i]!, Math.min(1, 1 - ((through[i]! - tint) * (tint + KEYED.turns)) / KEYED.turns)) : 1
+    const rim = solid && away[i]! <= KEYED.edge * c.unit
+    if (rim) {
+      let [dot, length] = [0, 0]
+      for (let n = 0; n < 3; n++) {
+        const over = solid[n]![i]! - local[n]![i]!
+        dot += (made[n]![i]! - local[n]![i]!) * over
+        length += over * over
+      }
+      part = Math.min(part, Math.max(0, dot / Math.max(1, length)))
+    }
+    // No thing is of a colour past black or white, which too small a share would make it.
+    for (let n = 0; n < 3; n++) {
+      const [m, g] = [made[n]![i]!, local[n]![i]!]
+      part = Math.max(part, m > g ? (m - g) / Math.max(1, 255 - g) : (g - m) / Math.max(1, g))
+    }
+    part = Math.min(1, part)
+    show[i] = 255 * stands[i]! * part
+    for (const [n, plane] of inner.entries())
+      plane[i] = rim ? solid[n]![i]! : (made[n]![i]! - (1 - part) * local[n]![i]!) / Math.max(part, 0.05)
+  }
+  await turn()
+  return { show, differs, ground: local, inner }
 }
 
 /** How much of the picture shows inside the `hole`, going by what is round it; undefined when all of it does or there is no hole. */
@@ -912,11 +1065,14 @@ async function mixed(
   c: Compared,
   edge: Plane | null,
   tone: Grid | null,
-  shows?: { hole: Mask; alpha: Plane },
+  shows?: { hole: Mask; alpha: Plane; ground?: Plane[] | undefined; inner?: Plane[] | undefined },
   least = false,
 ): Promise<Bitmap> {
   const { width, height } = kept
   const { data } = await copied(kept)
+  const ground = shows?.ground
+  const key = ground ? keyOf(ground.map((plane) => plane[0]!)) : 0
+  const pixel = [0, 0, 0]
   const [sx, sy] = [c.width / width, c.height / height]
   const [across, down] = [between(width, sx, 1, c.width), between(height, sy, 1, c.height)]
   const [far, deep] = tone ? [between(width, sx, tone.cell, tone.width), between(height, sy, tone.cell, tone.height)] : [across, down]
@@ -943,8 +1099,19 @@ async function mixed(
         const all = own * (1 - e) + (least ? Math.max(own, filled) : filled) * e
         // Each colour counts by how much of it shows, or the one a see-through pixel has in the file would be a dark rim.
         const share = all > 0 ? 1 - (own * (1 - e)) / all : e
+        if (shows && ground) {
+          // Out goes the ground that shows through, and of what is left the hue it threw on the thing, but what was there before.
+          const through = Math.min(0.95, 1 - filled / 255)
+          for (let n = 0; n < 3; n++) {
+            const clean = (made.data[i + n]! - through * read(ground[n]!, c.width, across, x, down, y)) / (1 - through)
+            // The less of the thing there is, the less its colour can be told from what is left.
+            pixel[n] = clean + (read(shows.inner![n]!, c.width, across, x, down, y) - clean) * smooth(Math.min(1, 2 * through))
+          }
+          const had = own < 240 ? 0 : Math.max(0, above(key, kept.data[i]!, kept.data[i + 1]!, kept.data[i + 2]!))
+          pixel[key]! -= Math.max(0, above(key, pixel[0]!, pixel[1]!, pixel[2]!) - had)
+        } else for (let n = 0; n < 3; n++) pixel[n] = made.data[i + n]!
         for (let n = 0; n < 3; n++) {
-          const drawn = made.data[i + n]! + (tone ? read(tone.planes[n]!, tone.width, far, x, deep, y) : 0)
+          const drawn = pixel[n]! + (tone ? read(tone.planes[n]!, tone.width, far, x, deep, y) : 0)
           data[i + n] = Math.max(0, Math.min(255, Math.round(kept.data[i + n]! * (1 - share) + drawn * share)))
         }
         data[i + 3] = Math.round(all)

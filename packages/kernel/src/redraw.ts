@@ -44,6 +44,7 @@ import {
   type Bitmap,
   type Codec,
 } from './edits'
+import { groundFor, laidOn } from './keyGround'
 import { putBack, smaller, widened, wider } from './putBack'
 import { sumCosts } from './shared/image'
 import { sizeBlocker, type Box, type Size } from './shared/steps'
@@ -685,6 +686,8 @@ export async function instruct(
     sizes?: Size[]
     shown?: Shown
     free?: boolean
+    /** Whether the engine reads colours alone (`BackendCatalog.plainInputs`), so what is see-through has to be laid on one. */
+    plain?: boolean
     progress(p: Progress & { fraction: number }): void
   },
 ): Promise<Redrawn[]> {
@@ -700,8 +703,10 @@ export async function instruct(
   // Nothing here writes on these, and a copy of all of a large photo would hold up everything else for a while.
   const within = (b: Bitmap) => (box.width === b.width && box.height === b.height ? b : crop(b, box))
   const kept = within(input)
-  const reference = await resized(codec, kept, size)
   const blendMask = mask && within(mask)
+  // What is taken out or added at the sides goes by what is round it, not by the ground.
+  const ground = tools.plain && blendMask && !shown?.margins && !shown?.erased ? await groundFor(kept, spec.prompt) : null
+  const reference = await resized(codec, ground ? await laidOn(kept, ground) : kept, size)
   // The gray beside a margin is the old picture; of a selection all that is not black counts, as with an erase.
   const part = blendMask && shown && (await solid(blendMask, shown.margins ? 255 : 1))
   const seen = part && (await marked(reference, await maskAt(codec, part, size), shown))
@@ -731,12 +736,14 @@ export async function instruct(
       const changed = hole
         ? await faded(
             kept,
-            shown?.margins ? await widened(kept, back, hole) : (await putBack(kept, back, hole, { erased: !!shown?.erased })).bitmap,
+            shown?.margins
+              ? await widened(kept, back, hole)
+              : (await putBack(kept, back, hole, { erased: !!shown?.erased, ...(ground ? { on: ground } : {}) })).bitmap,
             box,
             input,
           )
         : // Not shown the selection, the model may change what is round it too, which says nothing of the light in it.
-          (await putBack(kept, back, blendMask, { within: true })).bitmap
+          (await putBack(kept, back, blendMask, { within: true, ...(ground ? { on: ground } : {}) })).bitmap
       if (kept === input) bitmap = changed
       else {
         bitmap = await copied(input)

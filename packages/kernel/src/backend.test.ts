@@ -3138,6 +3138,21 @@ describe('Backends', () => {
         },
       )
 
+      it.each([
+        ['a selection of it is to change', true, [0, 177, 64]],
+        ['all of it is', false, [255, 255, 255]],
+      ])('goes to an engine that reads colours alone on a ground told from what is drawn when %s', async (_, selected, ground) => {
+        let seen: number[] = []
+        const generate = async (_backend: string, r: GenerateRequest) => {
+          seen = [...(await codec.read(r.references![0]!)).data.subarray(0, 4)]
+          throw new Error('seen')
+        }
+        const backends = editing({ generate }, ['instruct-edit'], {}, [], true)
+        const asked = { ...spec(), mask: selected ? painted(64) : null }
+        await expect(backends.instruct(m, OWNER_ACCOUNT, 'm', {}, asked, codec, hooks.signal, () => {})).rejects.toThrow('seen')
+        expect(seen).toEqual([...ground, 255])
+      })
+
       it.each(
         ['redraw', 'instruct'].flatMap((how) =>
           [
