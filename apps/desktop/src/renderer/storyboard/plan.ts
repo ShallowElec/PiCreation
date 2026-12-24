@@ -49,13 +49,16 @@ const spokenNames = voices.flatMap((voice) => names[voice])
 const knownNames = new Set(Object.values(names).flat())
 const contentNames = new Set([names.number, names.source, names.action, names.sound, spokenNames].flat())
 
+/** Voices of nobody who could be pictured. */
+const CROWD = words('电话 众人 所有人 os narrator')
 /** What a line of a script begins with that is no person, besides the fields of a table (`knownNames`). */
-const NOT_PEOPLE = new Set(
-  words(
-    '内景 外景 日 夜 字幕 转场 闪回 标题 片名 主题 梗概 导演 编剧 作者 备注 说明 道具 电话 众人 所有人' +
-      ' 大远景 远景 全景 中景 中近景 近景 特写 大特写 os narrator',
+const NOT_PEOPLE = new Set([
+  ...CROWD,
+  ...words(
+    '内景 外景 日 夜 字幕 转场 闪回 标题 片名 主题 梗概 导演 编剧 作者 备注 注意 说明 道具 服装 人物小传 开场 结尾' +
+      ' 大远景 远景 全景 中景 中近景 近景 特写 大特写',
   ),
-)
+])
 /** How a scene's heading and a cut begin: 第一场, 场景一, INT. HOUSE, FADE IN. */
 const headings = /^(?:第|场景|镜头|(?:int|ext|scene|act|episode|title|fade|cut)\b)/iu
 
@@ -69,11 +72,14 @@ export function speakersIn(script: string): string[] {
     const [, before = '', after = ''] = /^([^：:]{1,24})[:：](.*)$/u.exec(line) ?? []
     if (!(after.trim() || lines[i + 1]) || after.startsWith('//') || (/\d$/.test(before) && /^\d/.test(after))) return []
     const name = before.replace(notes, '').trim()
-    const isName = /^\p{L}[\p{L}\p{N}·.' ]{0,15}$/u.test(name) && !/(?:说|道|问|喊|答|叫|想|着)$/u.test(name) && !headings.test(name)
-    return isName && !knownNames.has(keyOf(name)) && !NOT_PEOPLE.has(keyOf(name)) ? [name] : []
+    const isName = /^\p{L}[\p{L}\p{N}·.' ]{0,15}$/u.test(name) && !/(?:说|道|问|喊|答|叫|想|着)$/u.test(name)
+    return isName && !isNobody(name) ? [name] : []
   })
   return [...new Set(found)]
 }
+
+/** Whether what a line begins with, before its colon, is a heading, a field or a voice of nobody. */
+const isNobody = (name: string): boolean => headings.test(name) || knownNames.has(keyOf(name)) || NOT_PEOPLE.has(keyOf(name))
 
 const notes = /[（(【[].*?[）)】\]]/gsu
 /** 时长（秒）, Shot Size and shot_size without what each table writes its own way. */
@@ -239,13 +245,15 @@ function manualShots(text: string): Shot[] {
     const speaker = spokenLine.exec(line)
     const speakerName = speaker?.[1]?.trim() ?? ''
     const offscreen = /^(画外音|旁白|os|vo)$|[（(]\s*(录音|画外音|旁白|电话音|语音|广播|os|vo)\s*[）)]$/i.test(speakerName)
+    const isVoice = offscreen || [...CROWD, ...spokenNames].includes(keyOf(speakerName))
+    const speaks = speaker && (isVoice || !isNobody(speakerName))
     const number = String(shots.length + 1)
     shots.push({
       ...emptyShot(number),
       action: line,
-      people: speaker && !offscreen ? speakerName : people,
+      people: speaks && !isVoice ? speakerName : people,
       scene,
-      sound: speaker ? `${speakerName}：${speaker[2]?.trim() ?? ''}` : '',
+      sound: speaks ? `${speakerName}：${speaker[2]?.trim() ?? ''}` : '',
       source: line,
     })
     actionSinceScene = true
