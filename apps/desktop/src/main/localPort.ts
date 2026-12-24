@@ -2,7 +2,10 @@
  * The loopback port the user chose for the kernel, kept by the shell in `local-port.json` because it is needed before
  * the kernel starts, when there is no kernel yet to read a preference from.
  */
+import { once } from 'node:events'
 import { readFile, rename, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { setTimeout as after } from 'node:timers/promises'
 import { LOCAL_PORT } from '../shared/shell'
 
 const valid = (port: unknown): port is number => Number.isInteger(port) && (port as number) >= 1024 && (port as number) <= 65535
@@ -25,4 +28,31 @@ export async function saveLocalPort(file: string, port: unknown): Promise<number
   await writeFile(`${file}.tmp`, JSON.stringify({ port }))
   await rename(`${file}.tmp`, file)
   return port
+}
+
+/** How long the kernel waits for its port when another program took it while it restarted, and how often it looks. */
+const FREE_MS = 5000
+const LOOK_MS = 250
+
+/**
+ * Waits until loopback port `port` is free, for FREE_MS at most or until the app is `quitting`. A page at another port
+ * is another origin's, which finds none of what was typed and not yet saved at this one.
+ */
+export async function portFree(port: number, quitting: () => boolean): Promise<void> {
+  for (let waited = 0; waited < FREE_MS && !quitting(); waited += LOOK_MS) {
+    const server = createServer().listen(port, '127.0.0.1')
+    const free = await once(server, 'listening').then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'EADDRINUSE') return false
+        throw error
+      },
+    )
+    if (free) {
+      server.close()
+      await once(server, 'close')
+      return
+    }
+    await after(LOOK_MS)
+  }
 }
