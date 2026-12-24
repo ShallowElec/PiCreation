@@ -2,6 +2,7 @@
  * What the panels of a picture's page share: the panel that folds to a bar, and what stands at its foot, the one bright
  * button or, in its place, what stops the run under way, and how far that is.
  */
+import { money } from '@picreation/kernel/shared/image'
 import { useEffect, useRef, type ReactNode } from 'react'
 import * as act from '../actions'
 import { mayContinue } from '../chrome/queue'
@@ -16,6 +17,7 @@ import { mediaOf } from './EditLayer'
 import { Reason } from './EditReason'
 import { useRunStep } from './hooks/useCheck'
 import type { EditPage } from './hooks/useEditPage'
+import { saidOf } from './prices'
 import { aboutSeconds, LATE, priceTip, startsInText, statusOf, useQueuePlace, type StepsPrice } from './RecipeBar'
 import './editPanel.css'
 
@@ -105,6 +107,7 @@ const STOPS_AFTER_MS = 500
 /** Stops the run under way, or takes it out of the queue; one held after a restart goes on with the bright button. */
 export function BusyAction({ store, page: { run, node } }: { store: Store; page: EditPage }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
+  const estimate = run?.state === 'queued' && run.cost ? money(run.cost) : undefined
   const came = useRef(Infinity)
   useEffect(() => {
     came.current = performance.now()
@@ -121,7 +124,14 @@ export function BusyAction({ store, page: { run, node } }: { store: Store; page:
         <Stop />
         {run?.state === 'queued' ? cancelLabel(run) : '停止'}
       </button>
-      {held && <Bright store={store} icon={<Spark />} label="继续" onPress={() => void act.continueRuns(store, [node])} />}
+      {held && (
+        <Bright
+          store={store}
+          icon={<Spark />}
+          label={estimate ? `继续 · ${estimate}` : '继续'}
+          onPress={() => void act.continueRuns(store, [node], saidOf(run))}
+        />
+      )}
     </span>
   )
 }

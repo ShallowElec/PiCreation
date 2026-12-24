@@ -37,6 +37,10 @@ export function useDrawn(store: Store, said: SaidCosts | null | undefined): void
 export const drawnCost = (store: Store, id: string): SaidCost | undefined =>
   [...(drawn.get(store) ?? [])].findLast((said) => id in said)?.[id]
 
+/** What the 继续 of each of `runs` that is held says that it costs, but for what it was held to as it was started (`RunState.asks`). */
+export const saidOf = (...runs: (RunState | undefined)[]): SaidCosts =>
+  Object.fromEntries(runs.flatMap((run) => (run?.state === 'queued' && run.asks ? [[run.node, run.asks]] : [])))
+
 /** The price that failed run `run` of a picture stopped on, which its check is asked for again after. */
 export const offered = (run: RunState | undefined): string =>
   run?.state === 'failed' && run.kind === 'generate' && run.retry ? JSON.stringify(run.retry) : ''

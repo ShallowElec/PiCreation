@@ -356,7 +356,9 @@ describe('RunQueue', () => {
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }
     runs.add('a', () => Promise.reject(new RunFailure('显存不足', { fixes: [free] })), LOCAL_LANE)
     await settle()
-    expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label }] }])
+    expect(states()).toEqual([
+      { node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label, runs: true }] },
+    ])
     expect(runs.fix('a', 0)).toEqual({ kind: 'generate', fix: free })
     runs.start(['a'])
     expect(runs.fix('a', 0)).toBeUndefined()

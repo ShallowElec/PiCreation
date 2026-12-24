@@ -71,7 +71,10 @@ export interface Spender {
  * itself makes sure, so it is not weighed, and nobody is asked.
  */
 export interface SpendRequest extends Spender, StepsRun {
-  /** `held` lets the held runs of `nodes` go on (`RunState.paused`), each weighed as it does at what is left of it. */
+  /**
+   * `held` lets the held runs of `nodes` go on (`RunState.paused`), each weighed as it does at what is left of it. One is
+   * held to what was said of it as it was started, before what is said here (`shown`, `prices`).
+   */
   kind: RunKind | 'held'
   nodes: string[]
   /**
@@ -92,7 +95,7 @@ export interface SpendRequest extends Spender, StepsRun {
    */
   shown?: Record<string, ShownPlaces>
   /**
-   * For a generation: what that page said making each of `nodes` costs, without its edit steps, by node. A run the person
+   * But for edit steps: what that page said making each of `nodes` costs, without its edit steps, by node. A run the person
    * starts stops before each picture whose price was not shown, or is another by the time it is sent, also one started by
    * a `grant`, which answers the budget alone.
    */
@@ -240,9 +243,15 @@ export interface Spending {
   runSteps(node: string, origin: RunOrigin, weighed: Estimate, how: StepsRun, shown?: ShownPlaces, more?: WeighMore): void
   /**
    * Lets those of the held runs of `nodes` go that `account` started; `weighed` is what the gate weighed each at. With
-   * `more`, each is weighed again as it is sent.
+   * `more`, each is weighed again as it is sent. `said` is what the person was told it costs, as `generate` takes it.
    */
-  continueRuns(nodes: string[], account: string | undefined, weighed: Map<string, Estimate>, more?: WeighMore): void
+  continueRuns(
+    nodes: string[],
+    account: string | undefined,
+    weighed: Map<string, Estimate>,
+    more?: WeighMore,
+    said?: { shown?: Record<string, ShownPlaces>; prices?: Record<string, ShownPrice | null> },
+  ): void
 }
 
 export interface SpendOptions {
@@ -483,19 +492,20 @@ export class SpendGate {
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       const more = isPerson(actor) ? undefined : { whole: allowance !== undefined && !agreed, weigh }
       // Not all of `request.nodes`: one queued or running was left out of the weighing, and may have ended since.
+      const nodes = [...each.keys()]
+      const told = <T>(of: (request: SpendRequest, node: string) => T | undefined): Record<string, T> =>
+        Object.fromEntries(
+          nodes.flatMap((node) => {
+            const said = request.kind === 'spend' ? undefined : of(request, node)
+            return said === undefined ? [] : [[node, said]]
+          }),
+        )
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
-      else if (request.kind === 'held') session.continueRuns([...each.keys()], request.account, each, more)
+      else if (request.kind === 'held')
+        session.continueRuns(nodes, request.account, each, more, { shown: told(shownOf), prices: told(priceOf) })
       else if (request.kind === 'steps')
         for (const [node, cost] of each) session.runSteps(node, origin, cost, request, shownOf(request, node), more)
       else {
-        const nodes = [...each.keys()]
-        const told = <T>(of: (request: SpendRequest, node: string) => T | undefined): Record<string, T> =>
-          Object.fromEntries(
-            nodes.flatMap((node) => {
-              const said = of(request, node)
-              return said === undefined ? [] : [[node, said]]
-            }),
-          )
         const how = { waiting, ...(request.anew ? { anew: true } : {}), shown: told(shownOf), prices: told(priceOf) }
         session.generate(nodes, origin, each, jobs, how, more)
         for (const others of this.#meanwhile) for (const node of nodes) others.add(node)
@@ -837,7 +847,7 @@ const shownOf = (request: SpendRequest, node: string): ShownPlaces | undefined =
 const agreedPrice = (request: SpendRequest, said: ShownPrice | undefined): ShownPrice | null | undefined =>
   said ?? (isPerson(request.actor) ? null : undefined)
 
-/** What `request` holds making `node` to; a held run is held to what was said as it was started. */
+/** What `request` holds making `node` to. */
 const priceOf = (request: SpendRequest, node: string): ShownPrice | null | undefined => agreedPrice(request, request.prices?.[node])
 
 /** Whose the held run `run` of a picture of `request` is: its own person's, who alone may let it go, or someone else's. */

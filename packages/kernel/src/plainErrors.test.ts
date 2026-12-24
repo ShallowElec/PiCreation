@@ -39,10 +39,12 @@ function isCaught(name: string, from: ts.Node, sure = false): boolean {
     if (!ts.isFunctionLike(node)) continue
     const parameter = node.parameters.find((one) => one.name.getText() === name)
     if (!parameter) continue
+    // Whatever type it is given there, a promise fails with anything.
+    if (hearsFailure(node)) return true
     const type = parameter.type?.getText()
     // One of these two is the app's own, in words already.
     if (type !== undefined && type !== 'unknown') return /(?<!^Kernel|^Command)Error$|Exception$/.test(type)
-    return hearsFailure(node) || ((type === 'unknown' || !sure) && /^(e|err|error|cause|reason|why)$/.test(name))
+    return (type === 'unknown' || !sure) && /^(e|err|error|cause|reason|why)$/.test(name)
   }
   return !sure && name === 'error' && madeOf(name, from) === undefined
 }
@@ -238,6 +240,7 @@ it.each([
   ['its message as that of an Error', 'run().catch((e: unknown) => say((e as Error).message))', 1],
   ['its message once it is an Error', 'try {} catch (e) { if (e instanceof Error) say(e.message) }', 1],
   ['its message as its type here has it', 'run().catch((e: Error) => say(e.message))', 1],
+  ['its message as the kernel’s, which its type here only claims', 'run().catch((e: KernelError) => say(e.message))', 1],
   ['its message taken out of it', 'try {} catch (e) { const { message } = e as Error; say(message) }', 1],
   ['its message once it is not the kernel’s', 'try {} catch (e) { if (e instanceof KernelError) stop(); else say(e.message) }', 1],
   ['its text', 'run().catch((e: unknown) => say(String(e)))', 1],

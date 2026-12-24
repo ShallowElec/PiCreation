@@ -5,7 +5,7 @@
 import type { CheckResult, Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { money, recipeSchema, type Recipe } from './image'
-import { costSchema, listedSchema, type Hourly } from './steps'
+import { costSchema, listedSchema, type Hourly, type StepCheck } from './steps'
 
 /** Where an engine task goes, as a check or a run named it (`Backends.named`), and what it asks there. */
 export interface NamedPlace {
@@ -56,6 +56,9 @@ export const shownSchema = z.record(
     hourly: z.array(hourlySchema).optional(),
   }),
 ) satisfies z.ZodType<ShownPlaces>
+/** Where the steps of `checks` go and what they cost, by step, as a run that they are shown for carries it. */
+export const stepsShown = (checks: readonly StepCheck[]): ShownPlaces =>
+  Object.fromEntries(checks.flatMap((c) => (c.shown ? [[c.id, { places: c.shown, cost: c.costs, hourly: c.hourly }]] : [])))
 
 /** What a check of a picture says: besides the answer, what an hour costs where it runs, on a server that charges by the time. */
 export interface JobCheck extends CheckResult {
@@ -83,6 +86,12 @@ export const shownPriceSchema = z.object({
   cost: costSchema.optional(),
   hourly: z.object({ rate: costSchema, card: placeSchema.shape.card.extend({ count: recipeSchema.shape.count }) }).optional(),
 }) satisfies z.ZodType<ShownPrice>
+
+/** What a page showed of a whole run of a picture: making it, where that costs something, and the edit steps after. */
+export interface ShownRun {
+  price?: ShownPrice
+  steps: ShownPlaces
+}
 
 /** The places of `shown`, without the tasks that wait. */
 export const placesShown = (shown: StepPlaces = {}): NamedPlaces =>
