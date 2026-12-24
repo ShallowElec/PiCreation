@@ -185,6 +185,37 @@ it('keeps separate owner links for each invitation and ends only the selected me
   expect(api.peerLeave).toHaveBeenCalledWith(room.room)
 })
 
+it('says why a link was lost while the dialog was closed, each time it is opened, and no more once it is made anew', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  vi.mocked(api.peerHost)
+    .mockResolvedValueOnce(room)
+    .mockResolvedValueOnce({ ...room, room: '2c52d611-5399-4bb2-befa-78b17d409002' })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.click('收起')
+  const [, , , lost] = link.mock.calls[0] as unknown as Parameters<typeof openPeerLink>
+  await shown.settle(() => lost(new KernelError('unavailable', '连接协作服务超时', { detail: 'ETIMEDOUT' })))
+  const said = []
+  for (let times = 0; times < 2; times++) {
+    await shown.click('协作')
+    said.push([shown.text().includes('连接协作服务超时'), shown.said().includes('详情')])
+    await shown.click('收起')
+  }
+  expect(said).toEqual([
+    [true, true],
+    [true, true],
+  ])
+  await shown.click('协作')
+  await shown.click('重新协作')
+  expect(shown.text()).not.toContain('连接协作服务超时')
+})
+
 it('requires the owner to type the member short code before approval and keeps a failed request available', async () => {
   const request = 'ccad730c-f07b-4939-b31f-f7d248e0e823'
   vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })

@@ -51,6 +51,8 @@ interface Collaboration {
   rejoiningWithDraft: boolean
   connection: Connection | null
   error: Worded | null
+  /** Why the link of one of the rooms was lost, for as long as that room is here. */
+  lost?: Worded | undefined
   open(mode: 'join' | 'room'): void
   close(): void
   host(permission: PeerPermission): Promise<void>
@@ -132,6 +134,8 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   const [busy, setBusy] = useState(false)
   const [approving, setApproving] = useState<string>()
   const [error, setError] = useState<Worded | null>(null)
+  /** Why the link of a room was lost, by the room, which stays paused from then on. */
+  const [lost, setLost] = useState<Readonly<Record<string, Worded>>>({})
   const [open, setOpen] = useState<'join' | 'room' | null>(null)
   const panel = useRef<HTMLDetailsElement>(null)
   const link = useRef<(() => void) | null>(null)
@@ -197,7 +201,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
         (reason) => {
           if (activeRoom.current?.room !== next.room) return
           setConnection('paused')
-          setError(errorMessage(reason))
+          setLost((was) => ({ ...was, [next.room]: errorMessage(reason) }))
         },
       )
     },
@@ -218,7 +222,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
           ),
         (reason) => {
           setMembers((members) => members.map((member) => (member.room.room === next.room ? { ...member, connection: 'paused' } : member)))
-          setError(errorMessage(reason))
+          setLost((was) => ({ ...was, [next.room]: errorMessage(reason) }))
         },
       )
       memberLinks.current.set(next.room, stopMember)
@@ -506,6 +510,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     rejoiningWithDraft,
     connection: room ? connection : (members[0]?.connection ?? null),
     error,
+    lost: [room, ...members.map((member) => member.room)].flatMap((one) => (one && lost[one.room]) ?? [])[0],
     open: show,
     close,
     host,
@@ -858,6 +863,8 @@ function CollaborationDialog({
           ) : null}
         </>
       )}
+      {collaboration.lost && <p className="collaboration-error">{collaboration.lost.message}</p>}
+      <Said text={collaboration.lost?.detail} />
       {collaboration.error && <p className="collaboration-error">{collaboration.error.message}</p>}
       <Said text={collaboration.error?.detail} />
     </dialog>
