@@ -31,7 +31,7 @@ import { holds, useProjectSpent, useStore, type Store, type Workspace } from '..
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
-import { AtWork } from '../agent/AtWork'
+import { AgentsSlot } from '../agent/AtWork'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -501,7 +501,7 @@ function PeopleSide({
       </PanelButton>
       {/* Its list leads to all the button does, which so gives it its room. */}
       {!working && <AgentsButton store={store} tight={tight} />}
-      <AtWork store={store} />
+      <AgentsSlot />
     </div>
   )
 }

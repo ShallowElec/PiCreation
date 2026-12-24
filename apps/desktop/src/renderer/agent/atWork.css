@@ -1,4 +1,53 @@
-/* The agents at work, in the bar and in the list it opens (AtWork.tsx). */
+/* The agents at work, in the bar or the corner and in the list it opens (AtWork.tsx). */
+.at-work-slot {
+  display: flex;
+  min-width: 0;
+}
+
+.at-work-slot:empty {
+  display: none;
+}
+
+/* Where the bar has it, so it stays put as a place comes in. */
+.at-work-corner {
+  position: fixed;
+  top: 8px;
+  right: 14px;
+  z-index: 3;
+}
+
+.at-work-corner > .at-work {
+  padding-right: 4px;
+  border-radius: 7px;
+  background: var(--sr-s1);
+}
+
+/* A page short of room says who it is, with 停止. */
+@media (width < 900px) {
+  :is(.at-work-corner, .home-nav) .at-work .wide-word {
+    display: none;
+  }
+}
+
+/* A place whose heading has no room over it for the corner makes some. */
+@media (height <= 860px), (width < 640px) {
+  .stage:has(~ .at-work-corner .at-work) .place-head {
+    padding-top: 48px;
+  }
+}
+
+@media (height <= 860px) {
+  .stage:has(~ .at-work-corner .at-work) .place {
+    --head: 104px;
+  }
+}
+
+.at-work-all {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px 0;
+}
+
 .at-work {
   display: flex;
   align-items: center;

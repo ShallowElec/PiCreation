@@ -7,7 +7,7 @@ import { AskCard } from '../ask/AskCard'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { AtWork, doingText, stoppedText } from './AtWork'
+import { AgentsFrame, AgentsSlot, doingText, stoppedText } from './AtWork'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
@@ -24,6 +24,7 @@ afterEach(() => vi.restoreAllMocks())
 
 const agent = (name: string, more: object = {}) =>
   ({ id: `external:${name}`, actor: `external:${name}`, name, colour: 0, runs: 0, spent: [], ...more }) as AgentAtWork
+const none = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 }
 const moving = { step: { id: '1', title: '移动', at: 'canvas', target: { id: 'a', name: '灯塔' } } }
 
 function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'admin']) {
@@ -38,7 +39,15 @@ function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'ad
     agents,
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  return { store, ...mount(<AtWork store={store} />), say: (...list: AgentAtWork[]) => act(() => store.set({ agents: list })) }
+  return {
+    store,
+    ...mount(
+      <AgentsFrame store={store}>
+        <i />
+      </AgentsFrame>,
+    ),
+    say: (...list: AgentAtWork[]) => act(() => store.set({ agents: list })),
+  }
 }
 
 it('takes no room while no agent is at work', () => {
@@ -55,7 +64,9 @@ it('says who is at work, what it does and what it has spent, and stops it at one
 
 it('lets an external agent that was stopped go on, and says what came of the stop', async () => {
   const resume = vi.spyOn(api, 'resumeAgent').mockResolvedValue(undefined as never)
-  const { text, said, click } = page([agent('Codex', { stopped: { cancelled: 2, submitted: 1, unsure: 0, downloads: 0, kept: 5 } })])
+  const { text, said, click } = page([
+    agent('Codex', { stopped: { cancelled: 2, submitted: 1, charged: 0, unsure: 0, downloads: 0, kept: 5 } }),
+  ])
   expect(text()).toContain('已停止取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张')
   expect(said()).not.toContain('停止')
   await click('继续')
@@ -63,7 +74,7 @@ it('lets an external agent that was stopped go on, and says what came of the sto
 })
 
 it('says that a stopped agent wants to begin a new task, beside 继续', () => {
-  const stopped = { cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 0, wants: true as const }
+  const stopped = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0, wants: true as const }
   const { text, said } = page([agent('Codex', { stopped })])
   expect(text()).toContain('Codex想开始新任务')
   expect(said()).toContain('继续')
@@ -76,7 +87,7 @@ it('does not let an agent go on at the second press of a double click on 停止'
   const now = vi.spyOn(Date, 'now').mockReturnValue(10_000)
   const { click, say } = page([agent('Codex', moving)])
   await click('停止')
-  say(agent('Codex', { stopped: { cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 0 } }))
+  say(agent('Codex', { stopped: none }))
   now.mockReturnValue(10_200)
   await click('继续')
   expect(resume).not.toHaveBeenCalled()
@@ -95,7 +106,7 @@ it.each([
 })
 
 it.each([
-  ['stopped', 'ui-chip', { stopped: { cancelled: 2, submitted: 0, unsure: 0, downloads: 0, kept: 5 } }],
+  ['stopped', 'ui-chip', { stopped: { cancelled: 2, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 5 } }],
   ['silent', 'at-work-doing', { silent: 0 }],
 ])('says an agent is %s in words the bar keeps when short of room', (_, look, more) => {
   const words = page([agent('Codex', more)]).tagged('span')
@@ -115,7 +126,7 @@ it('follows an agent from the list, and leads to where it works when that is not
     agent('Codex', { step: { id: '1', title: '下载模型', at: 'models' } }),
   ])
   await click('Agent：Claude Code')
-  expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(4)
+  expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(5)
   await click('跟随')
   expect(store.state.following).toBe('external:Claude Code')
   expect(text()).toContain('Claude Code跟随中')
@@ -132,8 +143,61 @@ it('lists an agent long silent in one line, with what it did last and how long a
   ])
   await click('Agent：Codex')
   expect(text()).toContain('Gemini上一步：整理4 分钟前')
-  expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(2)
+  expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(3)
   now.mockRestore()
+})
+
+it('stops one agent at two presses on one place, though the next agent is first by the second', async () => {
+  const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
+  stop.mockClear()
+  const { click, say } = page([agent('Codex', moving), agent('Gemini', moving)])
+  await click('停止')
+  say(agent('Gemini', moving), agent('Codex', { stopped: none }))
+  await click('停止')
+  expect(stop.mock.calls).toEqual([['external:Codex']])
+})
+
+it('goes on naming an agent under the pointer, whoever comes before it meanwhile', async () => {
+  const { fire, say, said } = page([agent('Codex', moving)])
+  await fire('pointerover', 'at-work')
+  say(agent('Gemini', { waiting: 'q' }), agent('Codex', moving))
+  expect(said()).toContain('Agent：Codex')
+})
+
+it('keeps the order of the open list, with one that came since at its end and one that left where it was', async () => {
+  const { click, say, text } = page([agent('Codex', moving), agent('Gemini', moving), agent('Kimi', moving)])
+  await click('Agent：Codex')
+  say(agent('Claude Code', { waiting: 'q' }), agent('Kimi', moving), agent('Codex', moving))
+  expect(text().slice(text().indexOf('全部停止'))).toMatch(/Codex.*Gemini已结束.*Kimi.*Claude Code/)
+})
+
+it('stops all agents that may be stopped at one press in the list', async () => {
+  const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
+  stop.mockClear()
+  const { click } = page([agent('Codex', moving), agent('Gemini', { locked: true }), agent('Kimi', { stopped: none }), agent('Claude')])
+  await click('Agent：Codex')
+  await click('全部停止')
+  expect(stop.mock.calls.flat()).toEqual(['external:Codex', 'external:Claude'])
+})
+
+it('is on every page once: in its bar, over a place, and on the page of all projects with the name of the open one', async () => {
+  const { store } = page([agent('Codex', moving)])
+  const frame = mount(
+    <AgentsFrame store={store}>
+      <header>
+        <AgentsSlot />
+      </header>
+    </AgentsFrame>,
+  )
+  const stops = () => frame.said().filter((name) => name === '停止')
+  const corner = () => frame.tagged('div').filter((div) => div.class === 'at-work-corner')
+  await frame.settle(() => store.set({ home: false }))
+  expect([stops(), corner()]).toEqual([['停止'], []])
+  await frame.settle(() => store.set({ place: { place: 'activity' } }))
+  expect([stops(), corner()]).toMatchObject([['停止'], [{}]])
+  await frame.settle(() => store.set({ home: true, place: { place: 'canvas' } }))
+  expect([stops(), corner()]).toEqual([['停止'], []])
+  expect(frame.text()).toContain('Codex「Sea」')
 })
 
 it('leads from 等你回答 to the question of that agent, before older ones', async () => {
@@ -162,13 +226,13 @@ it('tells a screen reader that an agent begins, needs an answer and is stopped, 
   expect(text()).toMatch(/^Codex 开始工作/)
   say(agent('Codex', { waiting: 'q' }))
   expect(text()).toMatch(/^Codex 需要你决定/)
-  say(agent('Codex', { stopped: { cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 0 } }))
+  say(agent('Codex', { stopped: none }))
   expect(text()).toMatch(/^Codex 已停止/)
 })
 
 it.each([
-  [{ cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 0 }, '已停止'],
-  [{ cancelled: 0, submitted: 0, unsure: 2, downloads: 0, kept: 0 }, '已停止：2 个待确认'],
+  [{ cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 }, '已停止'],
+  [{ cancelled: 0, submitted: 0, charged: 0, unsure: 2, downloads: 0, kept: 0 }, '已停止：2 个待确认'],
 ])('says no number of a stop that is none: %j', (stopped, words) => {
   expect(stoppedText(stopped)).toBe(words)
 })

@@ -2,12 +2,14 @@
 import type { Actor, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { AgentStopped } from './live'
 
 /**
  * `tool`, a call of an agent's; `edit`, a step of the undo history made otherwise, by a person or a plugin; `undo` and
- * `redo` of a step; `run`, what one picture's run made; `setting`, a change of a setting or a key.
+ * `redo` of a step; `run`, what one picture's run made; `setting`, a change of a setting or a key;
+ * `agent`, a person stopped an agent or let it go on.
  */
-export const activityKinds = ['tool', 'edit', 'undo', 'redo', 'run', 'setting'] as const
+export const activityKinds = ['tool', 'edit', 'undo', 'redo', 'run', 'setting', 'agent'] as const
 export type ActivityKind = (typeof activityKinds)[number]
 
 /** `refused`, not allowed; `declined`, a person said no; `unanswered`, nobody said anything. */
@@ -66,6 +68,8 @@ export interface ActivityEntry {
   waited?: number
   /** For an undo or redo, the entries whose step it was; for a run, the call that started it. */
   of?: string[]
+  /** For a stop of an agent, what became of its work. */
+  stopped?: AgentStopped
   /** What it did was undone since. */
   undone?: boolean
 }

@@ -23,13 +23,15 @@ export interface AgentStep {
 export interface AgentStopped {
   /** Runs called off that cost nothing. */
   cancelled: number
-  /** Runs a platform had already, and may charge for or has. */
+  /** Runs a platform had already, and may charge for. */
   submitted: number
+  /** Runs it did charge for that no picture came of here; one that came is among those `kept`. */
+  charged: number
   /** Runs whose platform has yet to say which of the two it is. */
   unsure: number
   /** Downloads of models it had started. */
   downloads: number
-  /** Pictures it had made. */
+  /** Pictures it had made, those that came in since the stop too. */
   kept: number
   /** It asked to begin a new task since, which waits for 继续. */
   wants?: true

@@ -298,13 +298,13 @@ describe('Dispatcher', () => {
     const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
     const call = (name: string) => dispatcher.call(name, {}, codex, { audience: 'mcp', tier: 'run' })
     const waiting = call('wait')
-    live.stop('external:codex')
+    live.stop('external:codex', { actor: 'user' })
     expect(await waiting).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了你在这里的工作，等用户点「继续」') })
     ran.length = 0
     expect(await call('look')).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了你在这里的工作，等用户点「继续」') })
     expect(ran).toEqual([])
     expect(session.activity!.list(1).entries[0]).toMatchObject({ outcome: 'refused', reason: '用户停止了这个 Agent' })
-    live.resume('external:codex')
+    live.resume('external:codex', { actor: 'user' })
     expect(await call('look')).not.toHaveProperty('isError')
   })
 

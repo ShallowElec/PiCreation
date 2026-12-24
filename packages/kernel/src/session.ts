@@ -3299,7 +3299,8 @@ export class Session {
     if (!this.#addResults(made.node, made.results, origin, made.shown)) return false
     this.#kept.finish(made, from).catch(this.#keepError)
     this.#onDisk(() => void this.#kept.written(made).catch(this.#keepError))
-    if (from.paid !== undefined) this.#paid.told()
+    // One the person had called off names no request, and is news all the same: what became of it.
+    if ('paid' in from) this.#paid.told()
     return true
   }
 
