@@ -6,7 +6,10 @@ import { Store } from '../store'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { CANVAS } from '../places/places'
+import { keep, toast } from '../toast'
 import { ExportDialog } from './ExportDialog'
+
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(() => 1), keep: vi.fn() }))
 
 /** What listens for keys on the window. */
 const keys = vi.hoisted(() => {
@@ -410,5 +413,23 @@ it('saves the film into a folder in the desktop app, and then says where it is a
   expect(save).toHaveBeenCalledWith('render', '/home/me/成片')
   expect(page.text()).toContain('/home/me/成片')
   await page.click('在文件夹中显示')
+  expect(reveal).toHaveBeenCalledWith('/home/me/成片')
+})
+
+it('says that a film was saved, and shows it there, when the dialog was closed as it was copied', async () => {
+  const reveal = vi.fn(() => Promise.resolve())
+  app.shell = { reveal }
+  const { page, done } = await exporting()
+  await done()
+  const copy = Promise.withResolvers<{ files: number; bytes: number; folder: string }>()
+  vi.spyOn(api, 'saveFilm').mockReturnValue(copy.promise)
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  await page.click('保存视频')
+  await page.settle(() => page.show(null))
+  vi.mocked(toast).mockClear()
+  await page.settle(() => copy.resolve({ files: 2, bytes: 2048, folder: '/home/me/成片' }))
+  const [text, , action] = vi.mocked(toast).mock.calls[0]!
+  expect([text, action?.label, vi.mocked(keep).mock.calls]).toEqual(['已保存「初剪」', '在文件夹中显示', [[1]]])
+  action!.run()
   expect(reveal).toHaveBeenCalledWith('/home/me/成片')
 })

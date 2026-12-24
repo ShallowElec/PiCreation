@@ -18,6 +18,7 @@ import type { Worded } from '@picreation/kernel/shared/reason'
 import { audible, captionLines, pictureLength, playedCut, type Cut } from '@picreation/kernel/shared/timeline'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as act from '../actions'
+import { ACTION_MS } from '../actions/projects'
 import { api } from '../bridge'
 import { runtimeAt } from '../chrome/settings/Components'
 import { folderFor, remember, SavedHere, Written } from '../chrome/ExportCard'
@@ -26,6 +27,7 @@ import { jump } from '../places/places'
 import { Said } from '../said'
 import { saveHere, serverSaves, serverShell, shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
+import { keep, toast, type ToastAction } from '../toast'
 import { Switch } from '../ui/inputs'
 import { Chip, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -250,17 +252,30 @@ function Stretches({ says, at }: { says: string; at: readonly { start?: number |
 function useSaving(store: Store, record: FilmExport) {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState<ExportResult | string | null>(null)
+  const here = useRef(false)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
+  /** Says what was saved, in a toast once the dialog was closed over it: a long film takes a while to copy. */
+  const say = (made: ExportResult | string, action?: ToastAction) => {
+    if (here.current) setSaved(made)
+    else keep(toast(`已保存「${record.name}」`, ACTION_MS, action))
+  }
   const save = async () => {
     setSaving(true)
     try {
       if (shell) {
         const folder = await folderFor(undefined)
         if (folder === null) return
-        setSaved(await api.saveFilm(record.id, folder))
+        const { reveal } = shell
+        say(await api.saveFilm(record.id, folder), { label: '在文件夹中显示', run: () => void reveal(folder).catch(act.failed) })
         remember(store, folder)
       } else if (serverSaves) {
         const name = await saveHere(await api.prepareFilm(record.id), false)
-        if (name !== null) setSaved(name)
+        if (name !== null) say(name)
       } else act.download(assetUrl(record.video.asset), `${record.name}.${extension(record)}`)
     } catch (error) {
       act.failed(error)
