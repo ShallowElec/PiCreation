@@ -107,6 +107,7 @@ import {
   againWords,
   awayTip,
   amounts,
+  heldCost,
   DurationItems,
   Estimate,
   othersOf,
@@ -2482,14 +2483,14 @@ export const cancelLabel = (run: RunState | undefined): string =>
  */
 export function BusyRun({ store, id, run, actions }: { store: Store; id: string; run: RunState | undefined; actions: CardActions }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
-  const estimate = run?.state === 'queued' && run.cost ? money(run.cost) : undefined
+  const estimate = heldCost(run)
   const said = saidOf(run)
   useDrawn(store, held ? said : null)
   const go = () => void act.continueRuns(store, [id], said)
   if (held)
     return (
       <span className="card2d-go">
-        <button className="card2d-run" data-tip={estimate && `继续，预计${estimate}`} onClick={go}>
+        <button className="card2d-run" data-tip={estimate ? `继续，预计${estimate}` : undefined} onClick={go}>
           <Play playing={false} />
           <span className="card2d-value">继续</span>
           {estimate && <span className="card2d-estimate">{estimate}</span>}

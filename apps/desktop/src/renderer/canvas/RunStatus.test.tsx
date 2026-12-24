@@ -47,8 +47,8 @@ const FAILED: RunState = {
   kind: 'generate',
   message: '显存不足',
   fixes: [
-    { label: '释放 ComfyUI', runs: true },
-    { label: '改用 768×768', runs: true },
+    { label: '释放 ComfyUI', runs: 'left' },
+    { label: '改用 768×768', runs: 'all' },
   ],
 }
 
@@ -164,6 +164,28 @@ it.each(Object.keys(PLACES))(
     expect(apply).toHaveBeenCalledWith('n', 1, { steps: { s: { places: { 'instruct-edit': null }, cost: [cost] } } })
   },
 )
+
+it('a fix of a partly made set says what those left cost, and one that changes the recipe what all do, keeping those made', async () => {
+  vi.useFakeTimers()
+  const apply = vi.spyOn(api, 'applyFix').mockResolvedValue(undefined)
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+  const store = storeWith(['view', 'edit', 'run'])
+  const card = store.state.doc.nodes['n']!
+  const params = card.params as { recipe: object }
+  store.set({
+    doc: { ...store.state.doc, nodes: { n: { ...card, params: { ...params, recipe: { ...params.recipe, count: 4 } } } } },
+    runs: new Map([['n', { ...FAILED, partial: { made: 2, of: 4 } }]]),
+  })
+  const page = mount(PLACES['card']!(store))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.said()).toEqual(expect.arrayContaining(['释放 ComfyUI · US$0.08', '改用 768×768 · US$0.16']))
+  expect(page.tagged('button').flatMap((b) => (b['data-tip']?.includes('保留') ? [b['data-tip']] : []))).toEqual([
+    '重新生成 4 张，已生成的 2 张保留',
+  ])
+  await page.click('改用 768×768 · US$0.16')
+  expect(apply).toHaveBeenCalledWith('n', 1, { price: { cost: usd(0.16) }, steps: {} })
+})
 
 it.each(Object.keys(PLACES))('the %s opens what the engine said in place behind 详情, to be copied', async (place) => {
   const writeText = vi.fn().mockResolvedValue(undefined)

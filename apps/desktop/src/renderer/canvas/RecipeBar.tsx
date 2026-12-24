@@ -1050,6 +1050,10 @@ export function checked(checks: readonly Pick<ModelCheck, 'result'>[], counts: r
 export const amounts = (costs: readonly Cost[], unpriced: boolean): string =>
   [...costs.map(money), ...(unpriced ? ['价格未知'] : [])].join(' + ')
 
+/** What the 继续 of `run`, which is held, says that it costs; empty while it names no price. */
+export const heldCost = (run: RunState | undefined): string =>
+  run?.state === 'queued' ? amounts(run.cost ? [run.cost] : [], run.unpriced ?? false) : ''
+
 /** About how long a run takes, as it reads beside its button. */
 export const aboutSeconds = (seconds: number): string => `约 ${Math.max(1, Math.round(seconds))} 秒`
 

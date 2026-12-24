@@ -20,11 +20,11 @@ describe('estimate', () => {
       'a priced model costs its check times the pictures it makes',
       'cloud',
       () => Promise.resolve({ ok: true, cost: { amount: 0.25, currency: 'CNY' } }),
-      { amount: 0.75, currency: 'CNY' },
+      { cost: { amount: 0.75, currency: 'CNY' } },
       1,
     ],
-    ['a priced model whose check names no cost has none', 'cloud', () => Promise.resolve({ ok: true }), undefined, 1],
-    ['a priced model whose check fails has none', 'cloud', () => Promise.reject(new Error('引擎启动中')), undefined, 1],
+    ['a priced model whose check names no cost has none', 'cloud', () => Promise.resolve({ ok: true }), {}, 1],
+    ['a priced model whose check fails has nothing to say of it', 'cloud', () => Promise.reject(new Error('引擎启动中')), undefined, 1],
     [
       'a model with no price has none, and its backend is not asked',
       'local',
@@ -41,7 +41,7 @@ describe('estimate', () => {
         return check()
       },
     })
-    expect(price && price.cost).toEqual(expected)
+    expect(price).toEqual(expected)
     expect(checked).toBe(calls)
   })
 })

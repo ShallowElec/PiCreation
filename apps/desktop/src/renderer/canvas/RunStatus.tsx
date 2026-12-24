@@ -7,7 +7,7 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
-import { money } from '@picreation/kernel/shared/image'
+import { money, readImage } from '@picreation/kernel/shared/image'
 import { offerWords } from '@picreation/kernel/shared/places'
 import type { MouseEvent, ReactNode } from 'react'
 import * as act from '../actions'
@@ -150,27 +150,36 @@ type OnFix = (index: number, said?: SaidCost) => void
 
 /**
  * What fixes failed run `run`. One that runs the picture again says what that costs together, its edit steps too, as
- * 重试 does: of the picture as it is, which one made smaller or shorter costs no more than.
+ * 重试 does: of the picture as it is, which one made smaller or shorter costs no more than. That one makes every picture
+ * the card asks for, and its tip says that those the run made stay.
  */
 function Fixes({ store, run, onFix }: { store: Store; run: Extract<RunState, { state: 'failed' }>; onFix: OnFix }) {
+  const recipe = readImage(useStore(store, (s) => s.doc.nodes[run.node]))?.recipe
   const again = run.fixes?.some((fix) => fix.runs) ? run : undefined
   const failure = useFailure(store, run.node, again)
-  const cost = useAgainCosts(store, again, failure)
-  const price = cost && amounts(cost.costs, cost.unpriced)
-  const said = run.kind === 'steps' ? failure && { steps: failure.places } : cost?.said[run.node]
-  return run.fixes?.map((fix, i) => (
-    <button
-      key={i}
-      className="chip"
-      onClick={() => {
-        if (fix.machine) jump(store, machineCard(fix.machine, 'cap'))
-        else if (fix.url) window.open(fix.url, '_blank', 'noopener')
-        else onFix(i, fix.runs && said)
-      }}
-    >
-      {fix.runs && price ? `${fix.label} · ${price}` : fix.label}
-    </button>
-  ))
+  const left = useAgainCosts(store, again, failure)
+  const all = useAgainCosts(store, run.partial && again, failure, true)
+  return run.fixes?.map((fix, i) => {
+    const kept = fix.runs === 'all' && run.partial
+    const cost = kept ? all : left
+    const price = fix.runs && cost && amounts(cost.costs, cost.unpriced)
+    const said = run.kind === 'steps' ? failure && { steps: failure.places } : cost?.said[run.node]
+    const unit = recipe?.output === 'video' ? '段' : '张'
+    return (
+      <button
+        key={i}
+        className="chip"
+        data-tip={kept ? `重新生成 ${recipe?.count} ${unit}，已生成的 ${kept.made} ${unit}保留` : undefined}
+        onClick={() => {
+          if (fix.machine) jump(store, machineCard(fix.machine, 'cap'))
+          else if (fix.url) window.open(fix.url, '_blank', 'noopener')
+          else onFix(i, fix.runs && said)
+        }}
+      >
+        {price ? `${fix.label} · ${price}` : fix.label}
+      </button>
+    )
+  })
 }
 
 /** Who sent the job that failed run `run` ended on, when that is someone else than the page's person (`orderedBy`). */
