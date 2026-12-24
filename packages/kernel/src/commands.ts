@@ -7,6 +7,7 @@ import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import {
+  imageParamsSchema,
   keptRecipe,
   OUT,
   PROMPT,
@@ -23,6 +24,27 @@ import { choicesOf, placeAfter, stepsOf, toolSchema, withDrafts, type Step } fro
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 import { shotCommands, storeFilm, takeOver } from './shotCommands'
 
+const castArgs = z.strictObject({ cast: imageParamsSchema.shape.cast, castOut: imageParamsSchema.shape.castOut })
+
+/** Has picture `id` go by the settings of its shot, less those of `castOut`, or by those of `cast` in their place. */
+function putCast(tx: Transaction, id: string, { cast, castOut }: z.infer<typeof castArgs>): void {
+  const node = tx.node(id)
+  if (!readImage(node)?.recipe) throw new CommandError('this picture has no recipe')
+  const { cast: _cast, castOut: _out, ...params } = node.params
+  tx.put('nodes', { ...node, params: { ...params, ...(cast && { cast }), ...(castOut?.length && { castOut }) } })
+}
+
+/** Which settings a picture is made with: what is its own of them, all of it, so that an empty one follows its shot again. */
+const setCast = defineCommand({
+  id: 'image.setCast',
+  title: '修改参考',
+  effect: 'edit',
+  args: castArgs.extend({ id: z.string() }),
+  run(tx, { id, ...cast }) {
+    putCast(tx, id, cast)
+  },
+})
+
 /**
  * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
  * The file the recipe's model was brought in by (`Recipe.source`) goes once the recipe names another model, in the same
@@ -32,7 +54,9 @@ import { shotCommands, storeFilm, takeOver } from './shotCommands'
  * a shot set to just what its shot says goes on following it (`keptRecipe`), and another prompt is no longer the last its
  * shot said.
  */
-function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string): void {
+function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string, cast?: z.infer<typeof castArgs>): void {
+  // Before the prompt, as what a card says that follows its shot tells of the settings it goes by.
+  if (cast) putCast(tx, id, cast)
   const node = tx.node(id)
   const p = readImage(node)
   if (!p?.recipe) throw new CommandError('this picture has no recipe')
@@ -53,9 +77,15 @@ const setRecipe = defineCommand({
   id: 'image.setRecipe',
   title: '修改参数',
   effect: 'edit',
-  args: z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()), name: z.string().optional() }),
-  run(tx, { id, recipe, name }) {
-    mergeRecipe(tx, id, recipe, name)
+  args: z.strictObject({
+    id: z.string(),
+    recipe: z.record(z.string(), z.json()),
+    name: z.string().optional(),
+    /** What is the picture's own of its settings from then on (`image.setCast`), as it takes back an older result's; left as it is without. */
+    cast: castArgs.optional(),
+  }),
+  run(tx, { id, recipe, name, cast }) {
+    mergeRecipe(tx, id, recipe, name, cast)
   },
 })
 
@@ -66,7 +96,7 @@ const setRecipes = defineCommand({
   effect: 'edit',
   args: z.strictObject({ items: z.array(setRecipe.args).min(1) }),
   run(tx, { items }) {
-    for (const { id, recipe, name } of items) mergeRecipe(tx, id, recipe, name)
+    for (const { id, recipe, name, cast } of items) mergeRecipe(tx, id, recipe, name, cast)
   },
 })
 
@@ -500,6 +530,7 @@ export const appCommands = (kindOf: StepKindOf) => [
   saveFilm,
   setRecipe,
   setRecipes,
+  setCast,
   setSteps(kindOf),
   putStep(kindOf),
   chooseVariant,

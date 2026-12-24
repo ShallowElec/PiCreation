@@ -24,9 +24,10 @@ import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
 import { cardRoom } from './layout'
 import { MEDIA_ID } from './mediaId'
+import { filmId, filmPlace } from './film'
 import { onCanvas } from './nodeTypes'
-import { shotAt } from './shotPlaces'
-import { shotWords } from './shotWords'
+import { cardSettings, settingsNamed, shotAt, type SettingRef, type ShotSetting } from './shotPlaces'
+import { shotWords, withAvoided, withSettings } from './shotWords'
 import { chain, costSchema, outputSchema, runsOf, shown, stepSchema, stepsOf, type Link, type StepResult } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
 
@@ -352,6 +353,10 @@ const provenanceSchema = z.object({
 })
 export type Provenance = z.infer<typeof provenanceSchema>
 
+const settingRef = z.strictObject({ entityId: z.string(), revisionId: z.string() })
+const madeCast = settingRef.extend({ pictures: z.array(asset) })
+export type MadeCast = z.infer<typeof madeCast>
+
 export const resultSchema = z.object({
   /** Absent for a picture. */
   kind: z.enum(mediaKinds).optional(),
@@ -381,7 +386,18 @@ export const resultSchema = z.object({
       ownPrompt: z.string().optional(),
       /** In place of `ownPrompt`, the words of the picture's shot, which it ran with as it had none of its own (`promptOf`). */
       followed: z.string().optional(),
+      /** Its own negative prompt, where `recipe` holds it joined with what its settings are to be without (`cast`). */
+      ownNegative: z.string().optional(),
+      /**
+       * The pictures it was made from. One of a setting names the setting's record as its node (`settingNode`), as no line
+       * brought it.
+       */
       inputs: z.array(inputSchema),
+      /**
+       * The people, places and things it was made with (`cardSettings`), each with its version and the pictures that had
+       * then, also those its model had no room for. None in a result of a card of no shot, or made before runs took them.
+       */
+      cast: z.array(madeCast).optional(),
       /** Absent when the backend told none and none was sent, as a platform that draws its own. */
       seed: z.int().optional(),
       cost: costSchema.optional(),
@@ -415,6 +431,13 @@ export const imageParamsSchema = z.object({
    * picture follows the shot again once that is back, unless somebody has written a prompt since.
    */
   lastWords: z.literal(true).optional(),
+  /**
+   * The settings it is made with in place of its shot's (`cardSettings`): as a card of no shot has them that was made from
+   * one, and one given back what an older result was made with.
+   */
+  cast: z.array(settingRef).optional(),
+  /** The settings, by id, that somebody took off this card alone. */
+  castOut: z.array(z.string()).optional(),
   /** `null` for an imported picture, which is never run. */
   recipe: recipeSchema.nullable(),
   results: z.array(resultSchema),
@@ -463,15 +486,18 @@ export function readImage(node: NodeRecord | undefined): ImageParams | null {
 }
 
 /**
- * What a new card that shows the same shot as card `p` takes of it: its name, and its shot when it has one. A variant, a
+ * What a new card that shows the same shot as card `p` takes of it: its name, its shot when it has one, and what is its own
+ * of the settings. A variant, a
  * copy on another model, a grid's cell and a video made of it (`videoOf`) show it; one made with it as a reference or
  * with its settings (做同款) shows something else. The storyboard, the cut and the export find a shot's pictures by
  * `shotId` alone, so a card that may show something else goes without. With the `prompt` of card `p`, which may be the
  * last its shot said, the new card follows that shot again when `p` does.
  */
-export const sameShot = (p: ImageParams, prompt?: string): Pick<ImageParams, 'name' | 'shotId' | 'lastWords'> => ({
+export const sameShot = (p: ImageParams, prompt?: string): Pick<ImageParams, 'name' | 'shotId' | 'lastWords' | 'cast' | 'castOut'> => ({
   name: p.name,
   ...(p.shotId !== undefined && { shotId: p.shotId }),
+  ...(p.cast && { cast: p.cast }),
+  ...(p.castOut && { castOut: p.castOut }),
   ...(p.lastWords && prompt === p.recipe?.prompt && { lastWords: p.lastWords }),
 })
 
@@ -485,12 +511,7 @@ export const setInMotion = (output: MediaKind, inputs: Inputs, asked?: string): 
   output === 'video' ? (inputs.findLast(({ role }) => role === 'first')?.from ?? asked) : undefined
 
 /** What a new card takes of the picture it sets in motion (`setInMotion`), as one of the same shot (`sameShot`). */
-export function videoOf(
-  doc: ProjectDocument,
-  output: MediaKind,
-  inputs: Inputs,
-  asked?: string,
-): Partial<Pick<ImageParams, 'name' | 'shotId'>> {
+export function videoOf(doc: ProjectDocument, output: MediaKind, inputs: Inputs, asked?: string): Partial<ReturnType<typeof sameShot>> {
   const source = setInMotion(output, inputs, asked)
   const p = source === undefined ? null : readImage(doc.nodes[source])
   return p ? sameShot(p) : {}
@@ -631,15 +652,35 @@ export function promptOf(
 ): { text: string; follows: boolean } {
   // Read without checking the rest, as cards ask on every change of the page.
   const shot = doc.nodes[node]?.params['shotId']
-  const says = recipe && !recipe.prompt.trim() && typeof shot === 'string' ? shotPrompt(doc, shot, recipe.output) : undefined
+  const says =
+    recipe && !recipe.prompt.trim() && typeof shot === 'string'
+      ? shotPrompt(doc, shot, recipe.output, cardSettings(doc.nodes, doc.nodes[node]?.params))
+      : undefined
   return says === undefined ? { text: recipe?.prompt ?? '', follows: false } : { text: says, follows: true }
 }
 
-/** The words of shot `id` as the prompt of an `output` for it; undefined for a sound and for a shot no storyboard has. */
-export function shotPrompt(doc: ProjectDocument, id: string | undefined, output: MediaKind): string | undefined {
+/**
+ * The words of shot `id` as the prompt of an `output` for it, with what its settings look like, or those of the card that
+ * says them; undefined for a sound and for a shot no storyboard has.
+ */
+export function shotPrompt(
+  doc: ProjectDocument,
+  id: string | undefined,
+  output: MediaKind,
+  settings?: readonly ShotSetting[],
+): string | undefined {
   const place = id === undefined || output === 'audio' ? undefined : shotAt(doc.nodes, id)
-  return place && shotWords(place.shot, place.settings, output)
+  return place && shotWords(place.shot, settings ?? place.settings, output)
 }
+
+/** The settings picture `node` is made with, of recipe `recipe` (`cardSettings`): none for a sound, in which nothing is seen. */
+export const settingsFor = (doc: ProjectDocument, node: string, recipe: Recipe): readonly ShotSetting[] =>
+  recipe.output === 'audio' ? [] : cardSettings(doc.nodes, doc.nodes[node]?.params)
+
+/** The node a setting is as an input of a picture: its own record. */
+export const settingNode = (entityId: string): string => filmId('entity', entityId)
+/** Whether an input's node is a setting's record rather than a picture a line comes from. */
+export const isSettingNode = (node: string): boolean => filmPlace(node)?.type === 'entity'
 
 /** `recipe` of picture `node` with what it says before a text's words join it as its prompt (`promptOf`). */
 export const wordedRecipe = (doc: ProjectDocument, node: string, recipe: Recipe): Recipe => ({
@@ -656,14 +697,15 @@ export const keptRecipe = (doc: ProjectDocument, node: string, recipe: Recipe): 
 
 /**
  * The recipe picture `node` runs with: `recipe`, its own, with the prompt it has or follows (`promptOf`), joined with the
- * words of the text that feeds it, if one does (`composePrompt`). The picture's own prompt stays as it is, so taking the
- * line away leaves it alone.
+ * words of the text that feeds it, if one does (`composePrompt`), and with what its `settings` look like and are to be
+ * without, as far as it does not say so. The picture's own prompt stays as it is, so taking the line away leaves it alone.
  */
-export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): Recipe {
+export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe, settings = settingsFor(doc, node, recipe)): Recipe {
   const { text } = promptOf(doc, node, recipe)
   const source = promptSource(doc, node)
-  const prompt = source ? composePrompt(text, source.text.text, source.mode) : text
-  return prompt === recipe.prompt ? recipe : { ...recipe, prompt }
+  const prompt = withSettings(source ? composePrompt(text, source.text.text, source.mode) : text, settings)
+  const negative = withAvoided(recipe.negative, settings)
+  return prompt === recipe.prompt && negative === recipe.negative ? recipe : { ...recipe, prompt, negative }
 }
 
 /**
@@ -678,9 +720,33 @@ export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): R
 export function ownRecipe(doc: ProjectDocument, node: string, made: NonNullable<Result['made']>): Recipe {
   const source = promptSource(doc, node)
   const own = readImage(doc.nodes[node])?.recipe?.prompt
-  if (source && replacesOwn(source.text.text, source.mode)) return { ...made.recipe, prompt: own ?? made.recipe.prompt }
-  const prompt = (source && (made.followed ?? made.ownPrompt ?? own)) ?? made.recipe.prompt
-  return keptRecipe(doc, node, { ...made.recipe, prompt })
+  const negative = made.ownNegative ?? made.recipe.negative
+  if (source && replacesOwn(source.text.text, source.mode)) return { ...made.recipe, negative, prompt: own ?? made.recipe.prompt }
+  const kept = made.followed ?? made.ownPrompt
+  // Without the words its settings added, which they add again.
+  const alone = kept !== undefined && withSettings(kept, settingsNamed(doc.nodes, made.cast ?? [])) === made.recipe.prompt
+  const prompt = (source ? (kept ?? own) : alone ? kept : undefined) ?? made.recipe.prompt
+  return keptRecipe(doc, node, { ...made.recipe, negative, prompt })
+}
+
+/**
+ * What of the settings is picture `node`'s own once it takes back result `made` of its own (`ownRecipe`): none where it goes
+ * by those the result was made with anyway, those to take off it where its shot has them all and more, else the result's.
+ * Undefined where the result tells none, which leaves the picture as it is.
+ */
+export function ownCast(
+  doc: ProjectDocument,
+  node: string,
+  made: Pick<NonNullable<Result['made']>, 'cast'>,
+): Pick<ImageParams, 'cast' | 'castOut'> | undefined {
+  if (!made.cast) return undefined
+  const refs = made.cast.map(({ entityId, revisionId }) => ({ entityId, revisionId }))
+  const shot = cardSettings(doc.nodes, { shotId: doc.nodes[node]?.params['shotId'] })
+  const has = (list: readonly SettingRef[], ref: SettingRef) =>
+    list.some((one) => one.entityId === ref.entityId && one.revisionId === ref.revisionId)
+  if (!refs.every((ref) => has(shot, ref))) return { cast: refs }
+  const castOut = shot.filter((ref) => !has(refs, ref)).map(({ entityId }) => entityId)
+  return castOut.length ? { castOut } : {}
 }
 
 /**
@@ -723,8 +789,10 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   const result = currentResult(p)
   if (!result) return 'empty'
   if (!result.made) return 'fresh'
-  const current = runRecipe(doc, node, p.recipe)
   const made = result.made
+  // One from before runs took the pictures of settings is still what its card makes, as far as it can tell.
+  const settings = made.cast ? settingsFor(doc, node, p.recipe) : []
+  const current = runRecipe(doc, node, p.recipe, settings)
   // Colab uses a fixed model and a separately confirmed base picture. The canvas recipe stays editable for local runs.
   let recipe: boolean
   let inputs: boolean
@@ -733,8 +801,8 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
       current.output !== 'image' || current.prompt.trim() !== made.recipe.prompt || (current.seed !== null && current.seed !== made.seed)
     inputs = made.inputs.some((input) => input.node !== node && shownAsset(doc, input.node) !== input.asset)
   } else {
-    const was = madeFrom(made.recipe, made.inputs)
-    const now = madeFrom(current, currentInputs(doc, node))
+    const was = madeFrom(made.recipe, made.inputs, made.cast)
+    const now = madeFrom(current, currentInputs(doc, node), settings)
     recipe = !equal(was.recipe, now.recipe)
     inputs = !equal(was.inputs, now.inputs)
   }
@@ -743,16 +811,23 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
 
 /**
  * What a picture is made from, to compare with what it was made from another time: its recipe as it runs (`runRecipe`)
- * and its inputs. How many a run makes is no part of any one result, as asking for more next time leaves this one as
+ * and its inputs, and the pictures of its settings, whichever its model had room for. How many a run makes is no part of any one result, as asking for more next time leaves this one as
  * it was made, and the inputs count in no order. Nor is what a layout input is (`Recipe.control`) where that changes
  * nothing, as for a line drawn and taken away again.
  */
-export function madeFrom(recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) {
+export function madeFrom(
+  recipe: Recipe,
+  inputs: readonly { role: string; node: string; asset: string | null }[],
+  cast: readonly { entityId: string; pictures: readonly string[] }[] = [],
+) {
   const { from: _from, ...control } = recipe.control
   const read = readsDepth(recipe) && inputs.some((i) => i.role === 'control')
   return {
     recipe: { ...recipe, count: 0, control: read ? recipe.control : control },
-    inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
+    inputs: [
+      ...inputs.filter((i) => !isSettingNode(i.node)).map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`),
+      ...cast.flatMap(({ entityId, pictures }) => pictures.map((asset) => `${entityId}|${asset}`)),
+    ].sort(),
   }
 }
 
@@ -772,7 +847,8 @@ export function olderMade(doc: ProjectDocument, node: string): NonNullable<Resul
 /** What picture `node` is made from as it is now (`madeFrom`); undefined for one that is not made from a recipe. */
 export function madeNow(doc: ProjectDocument, node: string): ReturnType<typeof madeFrom> | undefined {
   const p = readImage(doc.nodes[node])
-  return p?.recipe ? madeFrom(runRecipe(doc, node, p.recipe), currentInputs(doc, node)) : undefined
+  if (!p?.recipe) return undefined
+  return madeFrom(runRecipe(doc, node, p.recipe), currentInputs(doc, node), settingsFor(doc, node, p.recipe))
 }
 
 export const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }
@@ -783,6 +859,60 @@ export function connectedSockets(doc: ProjectDocument, node: string): Socket[] {
   if (promptSource(doc, node)) roles.push(PROMPT)
   return roles
 }
+
+/** What a setting of a picture comes to in a run of it. */
+export interface CastMember extends ShotSetting {
+  /** Its pictures that go along. */
+  sent: readonly string[]
+  /** Why not all of them do: its model takes none, or no more. None for a model the backends do not list, which cannot run. */
+  lacks?: 'unsupported' | 'full'
+}
+
+/** Whose pictures go first where a model takes only so many. */
+const CAST_ORDER = ['character', 'place', 'prop', 'style', 'world'] as const satisfies readonly ShotSetting['kind'][]
+
+/**
+ * The settings picture `node` is made with, of recipe `recipe`, with which of their pictures go along: after those its own
+ * lines bring, as many as its model takes. The one place that says so: a run, its price, the card and the storyboard, and
+ * the tools of an agent all ask here.
+ */
+export const castOf = (doc: ProjectDocument, node: string, recipe: Recipe, catalog: Offering): CastMember[] =>
+  castAmong(settingsFor(doc, node, recipe), connectedSockets(doc, node), recipe, catalog)
+
+/** `castOf` a picture of `settings`, which has `sockets` connected already, as one still being written is told by them. */
+export function castAmong(
+  settings: readonly ShotSetting[],
+  sockets: readonly Socket[],
+  { model, output }: Pick<Recipe, 'model' | 'output'>,
+  catalog: Offering,
+): CastMember[] {
+  const taken = sockets.filter((socket) => socket !== PROMPT)
+  const spec = modelInputs(catalog, model, output)
+  const slot = spec.images.find(({ role }) => role === 'reference')
+  const known = catalog.models.some((m) => m.id === model)
+  const fits = (): boolean => {
+    const next: Role[] = [...taken, 'reference']
+    const count = next.filter((role) => inputSlot(catalog, model, spec, role) === slot).length
+    return modelBlocker(catalog, model, next) === null && (slot?.max === undefined || count <= slot.max)
+  }
+  return settings
+    .toSorted((a, b) => CAST_ORDER.indexOf(a.kind) - CAST_ORDER.indexOf(b.kind))
+    .map((setting) => {
+      const sent = setting.pictures.filter(() => {
+        if (!known || !slot || !fits()) return false
+        taken.push('reference')
+        return true
+      })
+      const lacks = known && sent.length < setting.pictures.length ? (slot ? 'full' : 'unsupported') : undefined
+      return { ...setting, sent, ...(lacks && { lacks }) }
+    })
+}
+
+/** What feeds picture `node` in a run of `recipe`: what its lines bring, and the pictures of its settings (`castOf`). */
+export const runSockets = (doc: ProjectDocument, node: string, recipe: Recipe, info: Offering): Socket[] => [
+  ...connectedSockets(doc, node),
+  ...castOf(doc, node, recipe, info).flatMap(({ sent }) => sent.map(() => 'reference' as const)),
+]
 
 /** Why `node` cannot run now, or null when it can; `info` says whether its model takes words (`wordsTaken`). */
 export const runBlocker = (doc: ProjectDocument, node: string, info: Offering): string | null =>
@@ -809,9 +939,7 @@ export function blockerButWords(doc: ProjectDocument, node: string, info: Offeri
   const sent = sendable(doc, inputs)
   if (typeof sent === 'string') return sent
   if (!info.models.some((m) => m.id === p.recipe?.model)) return null
-  const connected: Socket[] = inputs.map((i) => i.role)
-  if (promptSource(doc, node)) connected.push(PROMPT)
-  return inputIssue(info, p.recipe.model, output, connected)
+  return inputIssue(info, p.recipe.model, output, runSockets(doc, node, p.recipe, info))
 }
 
 const isPicture = <T extends { asset: string | null }>(input: T): input is T & { asset: string } =>

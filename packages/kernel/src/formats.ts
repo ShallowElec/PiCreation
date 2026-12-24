@@ -9,7 +9,8 @@
 import { equal, type ProjectDocument } from '@picreation/core'
 import { APP } from './shared/aiLabel'
 import { filmTypeNames } from './shared/film'
-import { IMAGE, promptOf, readImage, stepChain } from './shared/image'
+import { IMAGE, promptOf, readImage, settingsFor, stepChain } from './shared/image'
+import { withAvoided, withSettings } from './shared/shotWords'
 import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
@@ -265,7 +266,8 @@ const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条'
 /**
  * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one, and so does who made an
  * output, which its file says itself since format 6. A picture that followed a shot has the shot's words as its own
- * prompt then, which keeps it what it would be made from, and none says when it came to its shot or that its prompt was
+ * prompt then, and any picture what its settings look like, which keeps it what it would be made from but for the pictures
+ * of those, and none says when it came to its shot or that its prompt was
  * once the shot's. A layout input is a control map there, so one that is a picture would be followed as it is.
  */
 function to5(file: Json): { file: Json; lost: string[] } {
@@ -284,9 +286,13 @@ function to5(file: Json): { file: Json; lost: string[] } {
   for (const type of FILM_TYPES)
     for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
   const film = { nodes: document['nodes'], edges: {} } as ProjectDocument
-  const written = mapParams(maps, ({ shotSince: _since, lastWords: _last, ...params }, id) => {
+  const written = mapParams(maps, ({ shotSince: _since, lastWords: _last, cast: _cast, castOut: _out, ...params }, id) => {
+    const recipe = readImage(film.nodes[id])?.recipe
+    const settings = recipe ? settingsFor(film, id, recipe) : []
     const { text, follows } = promptOf(film, id)
-    const own = follows ? { ...params, recipe: { ...(params['recipe'] as Json), prompt: text } } : params
+    const says = follows || settings.length
+    const words = says && recipe && { prompt: withSettings(text, settings), negative: withAvoided(recipe.negative, settings) }
+    const own = words ? { ...params, recipe: { ...(params['recipe'] as Json), ...words } } : params
     return mapOutputs(stepsTo5(own, lose), ({ producer: _producer, ...made }) => made)
   })
   const { nodes, ...rest } = written['document'] as Json
