@@ -214,6 +214,8 @@ export class Project {
   /** The app version written into the file with every save. */
   readonly #app: string
   #saving: Promise<void> = Promise.resolve()
+  /** The save that waits for the one under way: what it is to write, and when it did. */
+  #next: { document: ProjectDocument; name: string; saved: Promise<void> } | undefined
   readonly #warn: (message: string) => void
   /** The batch of the trash that holds each asset there, by id. Only this object moves files in and out while it is open. */
   #trashed = new Map<string, string>()
@@ -305,12 +307,24 @@ export class Project {
   }
 
   /**
-   * Saves the document. Saves run one after another, so an older document never lands after a newer one; a failed save
-   * rejects its own promise but does not stop the ones after it.
+   * Saves the document, which must not change after. Saves run one after another, so an older document never lands after
+   * a newer one, and while one runs only the newest document waits: a save asked for meanwhile takes the place of the one
+   * waiting, and both settle with that write, by when the file has the newer document. A failed save rejects its own
+   * promise but does not stop the ones after it.
    */
   save(document: ProjectDocument): Promise<void> {
-    const data = JSON.stringify({ version: FORMAT, app: this.#app, name: this.name, document }, null, 2)
-    const saved = this.#saving.then(() => writeAtomic(join(this.dir, PROJECT_FILE), data))
+    if (this.#next) {
+      Object.assign(this.#next, { document, name: this.name })
+      return this.#next.saved
+    }
+    const saved: Promise<void> = this.#saving.then(() => {
+      this.#next = undefined
+      return writeAtomic(
+        join(this.dir, PROJECT_FILE),
+        JSON.stringify({ version: FORMAT, app: this.#app, name: next.name, document: next.document }, null, 2),
+      )
+    })
+    const next = (this.#next = { document, name: this.name, saved })
     this.#saving = saved.catch(() => undefined)
     return saved
   }

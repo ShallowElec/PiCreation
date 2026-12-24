@@ -32,6 +32,7 @@ export async function unpackProject(
     workspace,
     persons,
     projects,
+    unfinished,
     leave,
     openProject,
     backends,
@@ -41,7 +42,7 @@ export async function unpackProject(
     logs,
   }: Pick<
     KernelParts,
-    'workspace' | 'persons' | 'projects' | 'leave' | 'openProject' | 'backends' | 'plugins' | 'library' | 'gateway' | 'logs'
+    'workspace' | 'persons' | 'projects' | 'unfinished' | 'leave' | 'openProject' | 'backends' | 'plugins' | 'library' | 'gateway' | 'logs'
   >,
   archive: string,
   by: CallContext,
@@ -51,7 +52,9 @@ export async function unpackProject(
   const folder = await jailed(by.principal, workspace.projectsOf(persons.get(account), root))
   await refuseFolderGone(folder, await jailed(by.principal, workspace.ownOf(root)))
   const leaving = await leave(by)
-  const { dir, name, document, manifest } = await unpackBundle(archive, folder, (base) => projects.freeName(base, folder, account))
+  const { dir, name, document, manifest } = await unfinished.in(folder, (temp) =>
+    unpackBundle(archive, temp, folder, (base) => projects.freeName(base, folder, account)),
+  )
   const opened = await projects
     .newIn(dir)
     .then(() => openProject(dir, name, by, leaving))
@@ -77,7 +80,7 @@ export async function unpackProject(
 }
 
 export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof bundleCalls> {
-  const { version, dataDir, current, projects, backends, library, contributions, steps, logs } = parts
+  const { version, dataDir, current, projects, unfinished, backends, library, contributions, steps, logs } = parts
 
   /** The project in `dir`, and its document as its file has it: a bundle is read from the file. */
   async function saved(dir: string): Promise<{ project: Project; document: ProjectDocument }> {
@@ -123,7 +126,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
       const base = `${project.name} ${day(new Date())}`
       if (folder !== undefined) {
         const path = join(folder, `${await freeName(folder, base, BUNDLE_EXTENSION)}.${BUNDLE_EXTENSION}`)
-        await saveBundle(bundle, path)
+        await unfinished.in(folder, (temp) => saveBundle(bundle, temp, path))
         return { path }
       }
       const name = `${cleanName(base)}.${BUNDLE_EXTENSION}`
