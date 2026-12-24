@@ -404,11 +404,12 @@ const FILLS = 2 / 3
  * near a colour, but not evenly: at most 5 % of it is. So more than `share` of what was marked may be a mark left. A flat
  * sign or a ground of such a colour, rightly made, looks the same, so that is only ever said of a picture.
  *
- * Where nothing new is asked for, a haze of the mark's hue counts too, a pixel from `tinge` levels on (`tingeOf`), unless
- * the rest of the picture has more than `known` of that hue. So 27 of the 29 marks klein left were found, against 22 by
- * the even colour alone, and none in the other 235 answers (2026-12-24). Of a thing that was asked for, the hue says nothing.
+ * Where nothing new is asked for, a haze of the mark's hue counts too, a pixel from `tinge` levels on (`tingeOf`),
+ * unless the rest of the picture has more than `known` of that hue, as a few roses in it (at most 0.0001 of those
+ * judged had). So 27 of the 29 marks klein left were found, against 22 by the even colour alone, and none in the other
+ * 235 answers (2026-12-24). Of a thing that was asked for, the hue says nothing.
  */
-const LEFT = { near: 80, even: 8, share: 0.1, tinge: 40, known: 0.01 }
+const LEFT = { near: 80, even: 8, share: 0.1, tinge: 40, known: 0.001 }
 
 /** How much larger than its native size a picture still goes to the model whole. */
 const WHOLE = 1.1

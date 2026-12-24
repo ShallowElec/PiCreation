@@ -579,7 +579,7 @@ describe('a selection shown to a model that takes no mask', () => {
       ['a thing was asked for, which may have that colour', FILL, null, undefined],
     ])('as a haze of its colour is told where %s', async (_, shown, own, note) => {
       const input = ground()
-      if (own) for (let i = 0; i < SIDE * 40; i++) input.data.set(own, i * 4)
+      if (own) for (let i = 0; i < SIDE ** 2 / 400; i++) input.data.set(own, i * 4)
       const haze: Fill = (x, y) => [140 + (x % 50), 60 + (y % 30), 130 + (x % 50)]
       expect((await tried([haze], false, { shown, input })).made[0]?.[2]).toBe(note)
     })
