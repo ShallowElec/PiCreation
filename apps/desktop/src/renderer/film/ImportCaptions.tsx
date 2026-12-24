@@ -1,5 +1,10 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Cut } from '@picreation/kernel/shared/timeline'
+import { wordsOf } from '../../shared/failure'
+import { useUnsent } from '../panels'
+import { Said } from '../said'
+import type { Store } from '../store'
 import {
   applyCaptionImport,
   isCaptionImportCurrent,
@@ -10,16 +15,18 @@ import {
 import './subtitleImport.css'
 
 export interface ImportCaptionsProps {
+  store: Store
   cut: Cut
   onChange(next: Cut): void
 }
 
 /** Independent subtitle import waits for a deliberate append or replace confirmation before changing the cut. */
-export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
-  const [text, setText] = useState('')
+export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
+  const [text, setText] = useUnsent(store, `captions ${cut.id}`, '')
   const [prepared, setPrepared] = useState<PreparedCaptionImport | null>(null)
   const [choice, setChoice] = useState<CaptionImportMode | null>(null)
-  const [error, setError] = useState('')
+  const [error, setProblem] = useState<Worded | null>(null)
+  const setError = (message: string) => setProblem(message ? { message } : null)
   const [notice, setNotice] = useState('')
   const locked = cut.locked.includes('captions')
   const previewCurrent = prepared ? isCaptionImportCurrent(cut, prepared) : false
@@ -29,7 +36,7 @@ export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
     setPrepared(null)
     setChoice(null)
     setNotice('')
-    setError('字幕预览已失效')
+    setProblem({ message: '字幕预览已失效' })
   }, [prepared, previewCurrent])
 
   const resetPreview = () => {
@@ -49,12 +56,14 @@ export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
       setPrepared(next)
       setChoice(cut.captions.length ? null : 'append')
       setError('')
-      setNotice(`${next.format.toUpperCase()} · ${next.captions.length} 条${next.rounded ? ` · ${next.rounded} 条已对齐` : ''}`)
+      setNotice(
+        `${next.format.toUpperCase()} · ${next.captions.length} 条${next.rounded ? ` · ${next.rounded} 条已对齐` : ''}${next.skipped ? ` · 跳过 ${next.skipped} 条` : ''}`,
+      )
     } catch (reason) {
       setPrepared(null)
       setChoice(null)
       setNotice('')
-      setError(reason instanceof Error ? reason.message : '字幕文件无法导入')
+      setProblem(wordsOf(reason, '无法读取字幕，请检查格式'))
     }
   }
   const file = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -64,8 +73,8 @@ export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
     try {
       setText(await selected.text())
       resetPreview()
-    } catch {
-      setError('字幕文件无法读取')
+    } catch (reason) {
+      setProblem(wordsOf(reason, '无法读取字幕文件，请重新选择'))
     }
   }
   const apply = () => {
@@ -73,6 +82,7 @@ export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
     try {
       onChange(applyCaptionImport(cut, prepared, choice))
       setNotice(choice === 'append' ? `已追加 ${prepared.captions.length} 条` : `已替换为 ${prepared.captions.length} 条`)
+      setText('')
       setPrepared(null)
       setChoice(null)
       setError('')
@@ -80,7 +90,7 @@ export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
       setPrepared(null)
       setChoice(null)
       setNotice('')
-      setError(reason instanceof Error ? reason.message : '字幕无法应用')
+      setProblem(wordsOf(reason, '无法导入字幕，请重试'))
     }
   }
   const cancel = () => {
@@ -145,9 +155,10 @@ export function ImportCaptions({ cut, onChange }: ImportCaptionsProps) {
         </div>
       )}
       {error && (
-        <p className="film-caption-import-error" role="alert">
-          {error}
-        </p>
+        <div className="film-caption-import-error" role="alert">
+          {error.message}
+          <Said text={error.detail} />
+        </div>
       )}
       {notice && (
         <p className="film-caption-import-note" role="status">

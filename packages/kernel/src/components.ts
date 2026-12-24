@@ -13,10 +13,12 @@ import type { ComponentId } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import type { ComponentInfo } from './shared/api'
 import { APP } from './shared/nodeTypes'
+import { messageOf, worded, type Worded } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
-import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
+import { installFailure } from './installFailure'
+import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet, type Unusable } from './runtimes'
 
 /** A component as the index declares it: by the app or a plugin turned on, with what settings list it by. */
 export interface DeclaredComponent {
@@ -53,11 +55,11 @@ interface Status {
   ours: Found | null
   latest?: { version: string; size: number }
   job?: { done: Promise<void>; abort: AbortController; fraction: number; bytesPerSecond?: number; etaSeconds?: number }
-  problem?: string
+  problem?: Worded
   /** Why the last look for it failed. */
-  unlooked?: string
+  unlooked?: Worded
   /** Why it cannot be used on this machine at all, e.g. the NVIDIA driver is missing or too old. */
-  unusable?: { reason: string; link?: string } | null
+  unusable?: Unusable | null
   /** The bytes the app's own download takes, which removing it frees. */
   disk?: number
 }
@@ -74,14 +76,13 @@ interface Entry {
   looked?: Promise<void>
 }
 
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 /**
  * The bytes the app's own download of `e` takes, `ours` being what was found of it: the files under its folder, links
- * not followed, as removing it deletes that folder. None for a plugin's runtime, whose folder the kernel does not know.
+ * not followed, as removing it deletes that folder. None for a plugin's runtime, whose folder the kernel does not know,
+ * nor for one that came with the app.
  */
 async function diskOf({ dir }: Pick<Entry, 'dir'>, ours: Found | null): Promise<number | undefined> {
-  if (!dir || !ours) return undefined
+  if (!dir || !ours || ours.bundled) return undefined
   const files = (await readdir(dir, { recursive: true, withFileTypes: true })).filter((f) => f.isFile())
   const sizes = await Promise.all(files.map(async (f) => (await stat(join(f.parentPath, f.name))).size))
   return sizes.reduce((sum, size) => sum + size, 0)
@@ -132,6 +133,9 @@ export function pluginRuntime(call: ComponentCall): Provided {
   }
 }
 
+/** Why it failed, as `ComponentInfo` tells it. */
+const toldAs = ({ message, detail }: Worded) => ({ problem: message, ...(detail === undefined ? {} : { detail }) })
+
 export class Components {
   readonly #gpu: Pick<Gpu, 'forget'>
   readonly #entries = new Map<ComponentId, Entry>()
@@ -150,12 +154,13 @@ export class Components {
     machine: Machine = thisMachine,
     gpu: Pick<Gpu, 'devices' | 'forget'> = new Gpu(machine),
     elsewhere?: string,
+    shippedFfmpeg?: string,
   ) {
     this.#elsewhere = elsewhere
     this.#gpu = gpu
     this.#changed = changed
     this.#plugins = plugins
-    for (const r of runtimes(machine, root, net, gpu)) {
+    for (const r of runtimes(machine, root, net, gpu, shippedFfmpeg)) {
       const runtime = { ...r, remove: () => rm(r.dir, { recursive: true, force: true }) }
       this.#entries.set(r.id, { id: r.id, owner: APP, runtime, dir: r.dir, status: { system: null, ours: null } })
     }
@@ -188,7 +193,7 @@ export class Components {
         : {}),
       ...(s.latest && !s.ours ? { size: s.latest.size } : {}),
       ...(s.ours && s.disk !== undefined ? { disk: s.disk } : {}),
-      ...(s.problem ? { problem: s.problem } : {}),
+      ...(s.problem && !s.unusable ? toldAs(s.problem) : {}),
     }
     if (s.job) {
       const { fraction, bytesPerSecond, etaSeconds } = s.job
@@ -198,16 +203,19 @@ export class Components {
         progress: { fraction, ...(bytesPerSecond ? { bytesPerSecond } : {}), ...(etaSeconds ? { etaSeconds } : {}) },
       }
     }
+    if (s.ours?.bundled) return { ...base, state: 'bundled' }
     if (s.ours) {
       const update = s.latest && s.ours.version && newer(s.latest.version, s.ours.version)
       return { ...base, state: update ? 'update' : 'installed', ...(update ? { latest: s.latest!.version, size: s.latest!.size } : {}) }
     }
     // A library on the machine is of no use either without a driver that runs it.
-    if (s.unusable)
-      return { ...base, state: 'unavailable', problem: s.unusable.reason, ...(s.unusable.link ? { link: s.unusable.link } : {}) }
+    if (s.unusable) {
+      const { reason, detail, link } = s.unusable
+      return { ...base, state: 'unavailable', ...toldAs({ message: reason, ...(detail && { detail }) }), ...(link ? { link } : {}) }
+    }
     if (s.system) return { ...base, state: 'system' }
     if (s.problem) return { ...base, state: 'failed' }
-    return { ...base, state: 'missing', ...(s.unlooked ? { problem: s.unlooked } : {}) }
+    return { ...base, state: 'missing', ...(s.unlooked ? toldAs(s.unlooked) : {}) }
   }
 
   #emit(): void {
@@ -258,8 +266,8 @@ export class Components {
       (error: unknown) => {
         // What an earlier look found may be gone since, and `need` must not give it.
         ;[s.ours, s.system, s.unusable, s.disk] = [null, null, null, undefined]
-        s.unlooked = messageOf(error)
-        console.warn(`[components] could not look for ${e.id}: ${s.unlooked}`)
+        s.unlooked = worded(error)
+        console.warn(`[components] could not look for ${e.id}: ${messageOf(error)}`)
       },
     )
     return e.looked
@@ -309,18 +317,28 @@ export class Components {
     await (e.looked ?? this.#look(e))
     // A failed look knows nothing of what is installed, and installing on it would download again what may be there.
     if (s.unlooked) await this.#look(e)
-    if (s.unlooked) throw new Error(s.unlooked)
-    // The app's download is given even when it does not fit: downloading it again would give the same.
+    if (s.unlooked) throw new KernelError('unavailable', s.unlooked.message, { detail: s.unlooked.detail })
+    // The app's own is given even when it does not fit: downloading it again would give the same.
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found
-    if (s.unusable) throw new Error(s.unusable.reason)
+    if (s.unusable) throw new KernelError('unavailable', s.unusable.reason, { detail: s.unusable.detail })
     // `install` names the runtime for the page that installs it; whoever needs it here names what failed in its own
     // words, so its failure is passed on bare, not as 「…」没有装好 inside the caller's own.
     await this.install(id).catch((error: unknown) => {
-      throw new Error(s.problem ?? messageOf(error))
+      const { message, detail } = s.problem ?? worded(error)
+      throw new KernelError('unavailable', message, { cause: error, detail })
     })
-    if (!s.ours) throw new Error(s.problem ?? `${id} 没有装好`)
+    if (!s.ours) throw new KernelError('unavailable', s.problem?.message ?? `${id} 没有装好`, { detail: s.problem?.detail })
     return s.ours
+  }
+
+  /** What `found` gives as it is on the machine now, null when it would download first. */
+  async present(id: ComponentId): Promise<Found | null> {
+    this.#here()
+    const e = await this.#provided(id)
+    await (e.looked ?? this.#look(e))
+    const { ours, system, job } = e.status
+    return job ? null : (ours ?? system)
   }
 
   /**
@@ -354,11 +372,11 @@ export class Components {
         await this.#measure(e)
       })
       .catch((error: unknown) => {
-        s.problem = messageOf(error)
-        console.warn(`[components] ${id} did not install: ${s.problem}`)
+        s.problem = installFailure(error, '安装时出错：重试')
+        console.warn(`[components] ${id} did not install: ${messageOf(error)}`)
         if (abort.signal.aborted) return
         const name = this.#plugins.declared().find((d) => d.id === id)?.data.name ?? id
-        throw new KernelError('unavailable', `「${name}」没有装好：${s.problem}`)
+        throw new KernelError('unavailable', `「${name}」没有装好：${s.problem.message}`, { cause: error, detail: s.problem.detail })
       })
       .finally(() => {
         delete s.job
@@ -370,10 +388,11 @@ export class Components {
     return job.done
   }
 
-  /** Deletes what the app or the plugin downloaded; a runtime found on the machine is never touched. */
+  /** Deletes what the app or the plugin downloaded; a runtime found on the machine or come with the app is never touched. */
   async remove(id: ComponentId): Promise<void> {
     this.#here()
     const { runtime, status: s } = this.#entryOf(id)
+    if (s.ours?.bundled) return
     s.job?.abort.abort()
     await s.job?.done
     await runtime.remove()

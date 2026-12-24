@@ -29,17 +29,19 @@ let dir: string
 let session: Session
 /** What each run waits for before it makes its pictures; settled unless a test holds the runs. */
 let hold: Promise<void>
+/** What a run called off waits for before it ends, as its platform is told; settled unless a test holds it. */
+let ending = Promise.resolve()
 
 /**
  * A backend that makes `count` small PNGs per run once `hold` settles. Models `cloud` and `penny` have a price: a check
- * says ¥0.25 and ¥0.003 a picture; model `local` is free.
+ * says ¥0.25 and ¥0.003 a picture; model `local` is free, and `open` a platform's at a price nobody knows.
  */
 const backends: SessionBackends = {
   runner: () => ({
     async generate(job, hooks) {
       await new Promise<void>((resolve, reject) => {
         void hold.then(resolve)
-        hooks.signal.addEventListener('abort', () => reject(new Error('cancelled')))
+        hooks.signal.addEventListener('abort', () => void ending.then(() => reject(new Error('cancelled'))))
       })
       const { width, height, count, seed } = job.recipe
       for (let i = 0; i < count; i++) {
@@ -51,14 +53,24 @@ const backends: SessionBackends = {
       }
     },
   }),
-  check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
-  priced: (job) => job.recipe.model !== 'local',
+  check: async ({ recipe: { model } }) => ({ ok: true, ...(model !== 'open' && { cost: yuan(model === 'penny' ? 0.003 : 0.25) }) }),
+  listed: ({ recipe: { model } }) => ({
+    on: 'fal',
+    model,
+    prices: ['local', 'open'].includes(model) ? [] : [{ tier: '', per: 'run', ...yuan(model === 'penny' ? 0.003 : 0.25) }],
+  }),
+  unpriced: (job) => (job.recipe.model === 'open' ? { task: 'generate', on: 'fal', model: 'open', platform: 'fal' } : undefined),
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
+  platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+  running: () => true,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
+  named: () => ({}),
+  quoted: async (named) => named,
   newRecipe: unused,
   current: () => undefined,
   starting: () => false,
@@ -108,6 +120,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   await session.close()
   await rm(dir, { recursive: true, force: true })
 })
@@ -116,7 +129,7 @@ afterEach(async () => {
  * The run tools over a session with a picture of each of `models`, which the model knows as p1, p2… The person answers
  * questions as `answers` say, one each, in order; a yes takes each field's default unless `values` say otherwise.
  */
-async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer['action'] | AskValues)[] } = {}) {
+async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer['action'] | AskValues)[]; account?: string } = {}) {
   let ids = 0
   session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
@@ -127,6 +140,7 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
       llmSpent: () => undefined,
       spent: () => undefined,
       save: () => undefined,
+      openRequests: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
     () => `id${++ids}`,
@@ -185,7 +199,14 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     error: unused,
     newId: unused,
   })
-  const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
+  const caller = {
+    actor: 'agent:a' as Actor,
+    turn: 't1',
+    client: 'tab',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+    ...(o.account === undefined ? {} : { account: o.account }),
+  }
   const call = (name: string, args: unknown = {}) => dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'run' })
   await call('look')
   const plan = (items: string[]) => call('propose_plan', { summary: '画灯塔', steps: [{ text: '生成灯塔', effect: 'run', items }] })
@@ -204,6 +225,25 @@ describe('generate', () => {
     expect(queued()).toEqual(nodes)
   })
 
+  it('tells the agent, and the person asked for its plan, that the price of a platform is not known', async () => {
+    const { asked, call, plan } = await setup(['open'], { answers: ['accept', 'accept'] })
+    await plan(['p1'])
+    expect((await call('generate', { items: ['p1'] })).text).toContain('Estimate: an unknown price on fal.')
+    expect(asked[0]?.details?.slice(1)).toEqual([
+      { type: 'costs', rows: [{ label: '生成灯塔', cost: [], unpriced: true }], total: [] },
+      { type: 'text', text: 'fal 的价格未知，开始这些运行时可能还会再问。' },
+    ])
+  })
+
+  it('says what it would cost, and in a plan, with the keys and choices of the person the agent works for', async () => {
+    const priced = vi.spyOn(backends, 'priceable')
+    const { call, plan } = await setup(['cloud'], { answers: ['accept'], account: 'ann' })
+    await plan(['p1'])
+    await call('generate', { items: ['p1'] })
+    expect(priced.mock.calls.filter(([asked]) => asked.account !== 'ann')).toEqual([])
+    expect(priced).toHaveBeenCalled()
+  })
+
   it.each([
     ['a paid run asks first, and a no starts nothing', 'cloud', 1, false],
     ['a free run starts without asking', 'local', 0, true],
@@ -213,6 +253,19 @@ describe('generate', () => {
     await call('generate', { items: ['p1'] })
     expect(asked).toHaveLength(questions)
     expect(queued()).toEqual(started ? nodes : [])
+  })
+
+  it('runs a picture anew whose run was just called off once that has ended, at its estimate, and does not tell of it as under way', async () => {
+    const { nodes, call } = await setup(['cloud'], { answers: ['accept', 'accept'] })
+    hold = new Promise(() => undefined)
+    await call('generate', { items: ['p1'] })
+    const ends = Promise.withResolvers<void>()
+    ending = ends.promise
+    session.runs.cancel(nodes[0]!)
+    const again = call('generate', { items: ['p1'] })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    ends.resolve()
+    expect((await again).text).toMatch(/^Estimate: [^\n]*0\.25[^\n]*\nr2 for p1: running/)
   })
 
   it('asks once what the turn spent leaves too little of the plan’s cap', async () => {
@@ -279,6 +332,28 @@ describe('wait_for_run', () => {
     expect(result.images?.map((i) => i.mime)).toEqual(Array(4).fill('image/webp'))
   })
 
+  it('links every picture a run of edit steps made, with what the run cost once', async () => {
+    const { nodes, call } = await setup(['local'])
+    await call('generate', { items: ['p1'] })
+    await call('wait_for_run', { runs: ['r1'] })
+    const step = { id: 's', on: true, kind: 'acme.steps:redraw', version: 1, settings: {} }
+    session.execute({ command: 'image.setSteps', args: { id: nodes[0], steps: [step] } }, undefined)
+    await call('look', {})
+    vi.spyOn(backends.steps, 'contribution').mockReturnValue(null)
+    vi.spyOn(backends.steps, 'check').mockResolvedValue([{ id: 's', costs: [] }])
+    vi.spyOn(backends.steps, 'run').mockImplementation(async (job, hooks) => {
+      const outputs = [10, 20].map((r) => ({ path: join(dir, `edited-${r}.png`), kind: 'image' as const, width: 64, height: 64 }))
+      for (const [i, { path }] of outputs.entries())
+        await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 10 * i, g: 0, b: 0 } } }).toFile(path)
+      await hooks.store(job.steps[0]!, { outputs }, job.input.asset, [yuan(0.2)])
+    })
+    await call('generate', { items: ['p1'], what: 'steps' })
+    const { text, images } = await call('wait_for_run', { runs: ['r2'] })
+    expect([text.match(/2 new results/)?.length, text.match(/picreation:/g)?.length, text.match(/cost/g)?.length, images?.length]).toEqual([
+      1, 2, 1, 2,
+    ])
+  })
+
   it('gives up at its timeout and says which runs are still under way', async () => {
     const { call } = await setup(['local'])
     hold = new Promise(() => undefined)
@@ -293,7 +368,7 @@ describe('wait_for_run', () => {
 
   it('returns at once on a run held after a restart, and says the person continues or cancels it', async () => {
     const { nodes, call } = await setup(['local'])
-    session.runs.add(nodes[0] as string, () => new Promise(() => undefined), LOCAL_LANE, undefined, undefined, true)
+    session.runs.add(nodes[0] as string, () => new Promise(() => undefined), LOCAL_LANE, undefined, undefined, { kind: 'generate' })
     const started = await call('generate', { items: ['p1'] })
     expect(started.text).toMatch(/^r1 for p1: paused after a restart: the person continues or cancels it in the queue\.$/m)
     const result = await call('wait_for_run', { runs: ['r1'], timeout_s: 1 })

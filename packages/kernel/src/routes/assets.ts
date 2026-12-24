@@ -1,5 +1,4 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import type { AssetFile } from '../assetUsage'
 import { accountOf, namedAccount, refusal } from '../auth'
@@ -10,18 +9,18 @@ import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import { Project, PROJECT_FILE, parseProjectFile, sourceId } from '../project'
 import type { RawProject } from '../formats'
-import { filmSchema } from '../shared/film'
-import { FILM } from '../shared/nodeTypes'
+import { readFilm } from '../shared/film'
 import type { FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
-import { defaultRecipe, kindOf, readImage, type Recipe } from '../shared/image'
+import { defaultRecipe, readImage, type Recipe } from '../shared/image'
+import { isFull, messageOf } from '../shared/reason'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import { mediaOf } from '../shared/shots'
+import { asBroughtIn } from '../upright'
 
 /** The file type of a stored picture, by its extension. */
 const PICTURE_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 const total = (files: AssetFile[]) => ({ count: files.length, bytes: files.reduce((sum, f) => sum + f.bytes, 0) })
 
@@ -68,7 +67,7 @@ export function assetsRoutes({
   }
 
   return {
-    importUrl: async (url) => current().project.putAsset(await fetchPicture(url)),
+    importUrl: async (url) => current().project.putAsset(await asBroughtIn(await fetchPicture(url))),
     async pictureInfo(asset, ctx) {
       const path = current().project.assetPath(asset)
       if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -115,27 +114,13 @@ export function assetsRoutes({
       const add = ({ nodeId: _, ...value }: FilmSource) => {
         if (!items.has(value.asset)) items.set(value.asset, value)
       }
-      const film = filmSchema.safeParse(doc.nodes[FILM]?.params)
-      if (film.success) {
-        for (const m of film.data.materials) add(m.source)
-        for (const e of film.data.episodes) {
-          for (const t of e.takes) add(t.source)
-          for (const f of e.exports) add(f.video)
-        }
-      }
+      const { film } = readFilm(doc.nodes)
+      for (const m of film.materials) add(m.source)
+      for (const e of film.episodes) for (const f of e.exports) add(f.video)
       for (const node of Object.values(doc.nodes)) {
         const p = readImage(node)
         if (!p) continue
-        for (const r of p.results)
-          add({
-            name: p.name,
-            asset: r.asset,
-            kind: kindOf(r),
-            width: r.width,
-            height: r.height,
-            ...(r.duration ? { duration: r.duration } : {}),
-            ...(r.poster ? { poster: r.poster } : {}),
-          })
+        for (const r of p.results) add(mediaOf(p.name, r))
       }
       return [...items.values()]
     },
@@ -153,6 +138,8 @@ export function assetsRoutes({
           const put = id.endsWith('.json') ? s.project.putSource(await readFile(at, 'utf8')) : s.project.putFile(at)
           return (await put) === id
         } catch (error) {
+          // No copy fits on a full disk, and the file is there all the same.
+          if (isFull(error)) throw error
           // Another project may hold a good copy; the id is missing only when none does.
           warn(`could not take ${file} for a pasted picture: ${messageOf(error)}`)
           return false
@@ -194,15 +181,15 @@ export function assetsRoutes({
 export function importImage({ current }: KernelParts): (bytes: Uint8Array) => Promise<string> {
   return async (bytes) => {
     if (!(bytes instanceof Uint8Array)) throw new KernelError('invalid', 'expected the picture as bytes')
-    return current().project.putAsset(bytes)
+    return current().project.putAsset(await asBroughtIn(bytes))
   }
 }
 
 /** Large uploads belong to the session that accepted their first byte, even if another project opens. */
-export function importMedia({ current }: KernelParts) {
+export function importMedia({ current, temp }: KernelParts) {
   return async (body: AsyncIterable<Uint8Array>): Promise<string> => {
     const session = current()
-    const dir = await mkdtemp(join(tmpdir(), 'picreation-media-'))
+    const dir = await mkdtemp(join(temp, 'picreation-media-'))
     try {
       const file = join(dir, 'upload')
       await writeFile(file, body, { mode: 0o600 })

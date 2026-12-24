@@ -15,6 +15,7 @@ import {
   kindOf,
   pictureTargets,
   placeOf,
+  promptOf,
   readImage,
   runnableModels,
   stillOf,
@@ -24,7 +25,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { APP, typeOf } from '@picreation/kernel/shared/nodeTypes'
 import { videoBlocker } from '@picreation/kernel/shared/standing'
-import { capabilityTags, priceText, runSeconds } from '../labels'
+import { capabilityTags, pricesText, runSeconds } from '../labels'
 import { chordText, type KeyBinding } from '../keymap'
 import { availability } from './EditLayer'
 import { search } from './search'
@@ -120,6 +121,8 @@ export interface AddSources {
   backend: BackendInfo
   /** The Python environments of this machine's plugins, which say whether an engine is installed. */
   envs: readonly EnvInfo[]
+  /** The page may install what an edit step still needs, which the step then offers itself (`taskBlocker`). */
+  mayInstall: boolean
   /** The contributions index. */
   entries: readonly Contribution[]
   context: WhenContext
@@ -144,7 +147,7 @@ const TEXT_TO_IMAGE = '从提示词生成图片'
 /** How many pictures on the canvas it lists at most. */
 const PICTURES = 8
 /** The app's commands that run from their keys alone: Escape and the digits read the key pressed, A opens this panel. */
-const KEYS_ONLY: ReadonlySet<string> = new Set(['escape', 'add', 'savedView', 'layer'])
+const KEYS_ONLY: ReadonlySet<string> = new Set(['escape', 'add', 'savedView'])
 
 /** What a picture is now: a video when its current result or its recipe is one. */
 function mediaOf(p: ImageParams): MediaKind {
@@ -184,7 +187,8 @@ const imageRow = (about: AddRow['about']): AddRow => ({
   about,
 })
 
-const importRow: AddRow = {
+/** Also what the empty canvas's 导入图片或视频 does (Canvas.tsx). */
+export const importRow: AddRow = {
   key: 'node:import',
   section: 'nodes',
   name: '导入图片…',
@@ -277,9 +281,6 @@ const noteRow: AddRow = {
   about: { text: '写给人看的备注，不参与生成' },
 }
 
-/** What the empty canvas's starters add (Starters.tsx), as the panel's rows of the same names do. */
-export const starterRows = (s: Project): AddRow[] => [imageRow({ text: TEXT_TO_IMAGE }), videoRow(s), textRow, importRow]
-
 function nodeRows(s: AddSources): AddRow[] {
   const plugins = s.entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes' && e.enabled && e.plugin !== APP)
   return [
@@ -324,13 +325,6 @@ function modelFacts(s: Project, m: BackendModel, at = placeOf(s.backend, m.id)):
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
   const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
   const prices = where ? (here.prices ?? []) : []
-  const lowest = prices.reduce((min, p) => (min && min.amount <= p.amount ? min : p), prices[0])
-  const priceLabel = () => {
-    if (!lowest) return where && !where.cloud && !where.billed ? '免费' : '价格未知'
-    if (prices.every((p) => !p.amount)) return '免费'
-    if (prices.some((p) => p.per !== lowest.per || p.currency !== lowest.currency)) return '按档位计费'
-    return priceText(lowest) + (prices.some((p) => p.amount > lowest.amount) ? '起' : '')
-  }
   const seconds = runSeconds(here, results)
   return {
     // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
@@ -338,7 +332,7 @@ function modelFacts(s: Project, m: BackendModel, at = placeOf(s.backend, m.id)):
     about: {
       tags: capabilityTags(here.capabilities),
       place: where?.name ?? '第一次用时选择',
-      cost: priceLabel(),
+      cost: !prices.length && where && !where.cloud && !where.billed ? '免费' : pricesText(prices),
       ...(seconds === undefined ? {} : { seconds }),
     },
   }
@@ -402,15 +396,16 @@ const SELECT_FIRST = { image: '先选中一张图片', video: '先选中一个�
 
 /**
  * The edit steps that edit picture `node`'s kind of media; without one, all of them, each saying what to select: a
- * picture, or for a video step a video. Those no backend here can run say why, as the edit timeline's do.
+ * picture, or for a video step a video. Those no backend here can run say why, as the page's tools do.
  */
 function stepRows(s: AddSources, node: string | null): AddRow[] {
   const p = node ? readImage(s.doc.nodes[node]) : null
   const media = p && mediaOf(p)
   const steps = s.entries.filter(
-    (e): e is Contribution<'editSteps'> => e.kind === 'editSteps' && e.enabled && (!media || e.data.media.some((m) => m === media)),
+    (e): e is Contribution<'editSteps'> =>
+      e.kind === 'editSteps' && e.enabled && !e.data.retired && (!media || e.data.media.some((m) => m === media)),
   )
-  const unable = availability(steps, s.backend)
+  const unable = availability(steps, s.backend, s.mayInstall)
   const locked = node && p && !s.canEdit(node) ? '这张图现在不能编辑' : undefined
   return steps.map((e): AddRow => {
     const reason = unable.get(stepKind(e.plugin, e.id))
@@ -491,6 +486,7 @@ function pictureRows(s: AddSources): AddRow[] {
         if (!p) return []
         const shown = currentResult(p)
         const still = shown && stillOf(shown)
+        const { text } = promptOf(doc, id, p.recipe)
         return [
           {
             key: `picture:${id}`,
@@ -500,7 +496,7 @@ function pictureRows(s: AddSources): AddRow[] {
             category: mediaOf(p) === 'video' ? 'video' : 'image',
             ...(why ? { disabled: why } : {}),
             action: own ? { do: 'connect', node: id } : { do: 'go', node: id },
-            about: { ...(p.recipe?.prompt ? { text: p.recipe.prompt } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
+            about: { ...(text ? { text } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
           },
         ]
       })

@@ -76,6 +76,7 @@ const entries = [
   entry('commands', 'cutout', 'tidyUp', { title: '收拾抠图', effect: 'edit' }),
   entry('editSteps', 'cutout', 'remove-bg', { name: '去背景', media: ['image'], needs: ['segment'], description: '把主体抠出来' }),
   entry('editSteps', 'motion', 'interpolate', { name: '插帧', media: ['video'], needs: ['video-interpolate'] }),
+  entry('editSteps', 'cutout', 'old', { name: '旧抠图', media: ['image'], needs: ['segment'], retired: true }),
   entry('nodeTypes', 'notes', 'sticky', { name: '便签', version: 1 }),
 ]
 
@@ -97,6 +98,7 @@ function rows(
     doc: o.doc ?? doc,
     backend: o.backend ?? backend,
     envs: [],
+    mayInstall: true,
     entries,
     context: { canvas: true, 'scope.edit': true },
     keymap: keymapOf(entries),

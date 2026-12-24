@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { FieldTitles } from '../issues'
 import { fieldKey, fieldTypes } from './fields'
-import { defineKind } from './kind'
+import { defineKind, iconOf } from './kind'
 
 const { title, description } = fieldTypes.text.shape
 const required = {
@@ -16,8 +16,21 @@ const required = {
  * declaring the field and never draws one of its own.
  */
 export const stepFieldSchema = z.discriminatedUnion('type', [
-  fieldTypes.text.omit({ default: true }).extend({ placeholder: z.string().optional(), ...required }),
-  fieldTypes.number.omit({ default: true }).extend({ format: z.enum(['plain', 'percent', 'signed', 'factor', 'seconds']).optional() }),
+  fieldTypes.text.omit({ default: true }).extend({
+    placeholder: z.string().optional(),
+    ...required,
+    /**
+     * For what a redraw through a mask is to draw: in place of the two above where the step's model takes no mask
+     * (`ModelChoice.selection`). It paints what it reads into the selection, and the picture's own description would
+     * put the whole scene there.
+     */
+    unmasked: z.strictObject({ placeholder: z.string().min(1), required: z.string().min(1) }).optional(),
+  }),
+  fieldTypes.number.omit({ default: true }).extend({
+    format: z.enum(['plain', 'percent', 'signed', 'factor', 'seconds']).optional(),
+    /** How far a redraw through a mask moves from what is there: not shown for a model that takes no mask (`ModelChoice.selection`). */
+    strength: z.literal(true).optional(),
+  }),
   fieldTypes.boolean.omit({ default: true }),
   // Number values too, so a step's settings can stay numbers where they are numbers, such as a rotation in degrees.
   fieldTypes.choice
@@ -85,14 +98,57 @@ function valueSchema(field: StepField): z.ZodType {
   }
 }
 
+/** The app's own icons an edit step may name; the app draws each in its own style. */
+export const STEP_ICONS = [
+  'adjust',
+  'crop',
+  'cutout',
+  'enlarge',
+  'erase',
+  'expand',
+  'extend',
+  'frames',
+  'instruct',
+  'redraw',
+  'sound',
+  'trim',
+  'voice',
+] as const
+
+export type StepIcon = (typeof STEP_ICONS)[number]
+
+/** Whether a step's `icon` names one of the app's icons rather than a file of the plugin. */
+export const isStepIcon = (icon: string): icon is StepIcon => (STEP_ICONS as readonly string[]).includes(icon)
+
+/**
+ * What a step is for, in the order the editor's rail has the groups: change what is in the picture, reframe it, take
+ * its parts apart, improve it, or move the camera and the light.
+ */
+export const STEP_GROUPS = ['change', 'frame', 'separate', 'improve', 'camera'] as const
+
+export type StepGroup = (typeof STEP_GROUPS)[number]
+
 export const editStepContributionSchema = z
   .strictObject({
     id: z.string().regex(/^[a-z][a-z0-9-]*$/, 'a step id is lower case letters, digits and dashes, starting with a letter'),
     /** Chinese, shown on the step's card. */
     name: z.string().min(1),
-    /** Chinese, the hint in the add menu. */
+    /** Chinese, the tool's hint on hover. */
     description: z.string().optional(),
-    /** The card's colour on the timeline. */
+    /** Over its name in the editor's rail: one of STEP_ICONS, or an SVG or PNG file named from the plugin folder. */
+    icon: iconOf(STEP_ICONS).optional(),
+    /** Where in the rail it stands; one without a group is listed under the rail's 更多. */
+    group: z.enum(STEP_GROUPS).optional(),
+    /** Its place in the group: lower comes first; steps without one follow. */
+    order: z.number().optional(),
+    /** Chinese, the word on the button that runs it, such as 重绘 for 局部重绘; its name when absent. */
+    verb: z.string().min(1).optional(),
+    /**
+     * Offered for no new step, by the rail or to the agent, as others have taken its place. The steps that have it keep
+     * their name and settings, and run as before.
+     */
+    retired: z.literal(true).optional(),
+    /** Its colour. The app tells steps apart by picture and name, and draws none. */
     hue: z.int().min(0).max(359),
     /** The version of its settings; a runner whose settings change bumps it and migrates older ones. */
     version: z.int().min(1),
@@ -170,10 +226,18 @@ export const stepTitles = (c: Pick<EditStepContribution, 'settings'>): FieldTitl
     }),
   )
 
-/** The `required` text of the first field, in declaration order, left empty in `settings`; null when none is. */
-export function fieldBlocker(c: Pick<EditStepContribution, 'settings'>, settings: Record<string, unknown>): string | null {
+/**
+ * The `required` text of the first field, in declaration order, left empty in `settings`; null when none is. `unmasked`
+ * when its model takes no mask, which needs words of the step's own.
+ */
+export function fieldBlocker(
+  c: Pick<EditStepContribution, 'settings'>,
+  settings: Record<string, unknown>,
+  unmasked = false,
+): string | null {
   for (const [key, f] of Object.entries(c.settings)) {
-    if (!('required' in f) || !f.required) continue
+    const required = (unmasked && f.type === 'text' && f.unmasked?.required) || ('required' in f && f.required)
+    if (!required) continue
     const v = settings[key]
     const empty =
       f.type === 'text'
@@ -181,7 +245,7 @@ export function fieldBlocker(c: Pick<EditStepContribution, 'settings'>, settings
         : f.type === 'pad'
           ? !v || Object.values(v as Record<string, number>).every((n) => n === 0)
           : v == null
-    if (empty) return f.required
+    if (empty) return required
   }
   return null
 }

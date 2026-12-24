@@ -189,7 +189,7 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
   }
 })
 
-test('a machine paid for by the time shows a pill beside ✦ with its cost and idle countdown, kept on from there, leading to its card on a page the row does not cover', async () => {
+test('a machine paid for by the time shows a pill in the header with its cost and idle countdown, kept on from there, leading to its card on a page the row does not cover', async () => {
   const home = newHome()
   const port = await freePort()
   const worker = await startWorker(join(home, 'worker'), workerPlugins(home), port)
@@ -211,16 +211,23 @@ test('a machine paid for by the time shows a pill beside ✦ with its cost and i
     const pill = window.locator('.billing-pill', { hasText: '测试机' })
     await expect(pill).toContainText('¥0.')
     await expect(pill).toContainText('15 分钟')
+    // The app's smallest window has room for it too.
+    const size = (width: number, height: number) =>
+      app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), [width, height] as const)
+    await size(1024, 640)
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
     await pill.getByRole('button', { name: '保持开机 +15 分钟' }).click()
     await expect(pill).toContainText('30 分钟')
+    await size(1440, 900)
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1440)
 
     await pill.locator('.billing-pill-main').click()
     const place = window.getByRole('region', { name: '引擎与平台' })
     const card = place.locator('.machine-card', { hasText: '测试机' })
     await expect(card).toBeInViewport()
     await expect(card).toContainText('计费中')
-    // The pill is taller than the star, and the page still ends as far above the row as above the star alone, so the
-    // row covers none of it.
+    // There the pill stands beside the star, which it is taller than, and the page still ends as far above the row as
+    // above the star alone, so the row covers none of it.
     await expect.poll(async () => (await place.boundingBox())?.x).toBe(0)
     const [row, page] = [(await window.locator('.corner').boundingBox())!, (await place.boundingBox())!]
     expect(row.height).toBeGreaterThan(44)

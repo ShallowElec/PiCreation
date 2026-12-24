@@ -3,6 +3,7 @@
  * building commands themselves, so every way to do a thing (button, shortcut, drag) does it the same way.
  */
 export {
+  allSaved,
   bringIntoSight,
   chooseVariant,
   connect,
@@ -12,12 +13,12 @@ export {
   joinText,
   keepLiked,
   keepLikedBlocker,
-  latestPrompt,
   like,
   likeResult,
+  logPage,
   move,
   paste,
-  reason,
+  putStep,
   redo,
   removable,
   remove,
@@ -29,38 +30,62 @@ export {
   runPluginCommand,
   savePreferences,
   saveSettings,
+  setAiMark,
   setCurrent,
   setRecipe,
   setRecipes,
   setSteps,
+  tell,
   tidy,
   undo,
   undoTurn,
+  written,
 } from './commands'
+export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
-  allRects,
   applyFix,
+  askedForLess,
   cancelRuns,
+  continueRuns,
   createPicture,
   createSweep,
   createVariant,
+  draftPicture,
+  draftPrompt,
   draftTextMode,
   fallbackModel,
+  goneInputs,
+  hearDrafts,
+  hiddenWords,
   modelRecipe,
   newRecipe,
   NODE_SIZE,
+  ownModel,
+  patchDraft,
   pictureEdit,
+  picturesAt,
+  retryPicture,
+  retrySteps,
   run,
+  runAnew,
+  runDraft,
   runSteps,
+  runsWith,
   runWithModels,
+  startedAgain,
   stopRun,
   swapModel,
+  watchChanges,
+  watchConnection,
+  watchPress,
   type Draft,
   type ModelPick,
+  type Press,
   type RecipeEdit,
+  type RunsWith,
 } from './image'
-export { importPictures, placeIncoming } from './incoming'
+export { giveUp, importPictures, inMemory, placeIncoming, replacePicture, seenFromKernel, type Arriving } from './incoming'
 export {
   bringProjects,
   copyImage,
@@ -74,7 +99,8 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { createNote, createText, latestText, setText, textFor } from './text'
+export { allRects, cardKey, named, withAdded, type Added } from './added'
+export { createNote, createText, dropAdded, setText, textFor, writeAdded } from './text'
 export { saveView } from './views'
 export {
   catalogOffer,
@@ -85,5 +111,5 @@ export {
   updateFromCatalog,
   type CatalogOffer,
 } from './plugins'
-export { importedReport, projects } from './projects'
+export { beforeOpening, importedReport, projects } from './projects'
 export { sites } from './sites'

@@ -52,12 +52,12 @@ function setup(answer: (caller: CallerContext) => ToolResult = () => ({ text: 'd
     version: '1.2.3',
     registry,
     dispatcher,
-    client: () => 'tab-a',
+    client: (account) => `${account}-tab`,
     spent: (actor) => {
       spent.push(actor)
       return [{ amount: 1, currency: 'CNY' }]
     },
-    assetPath: () => null,
+    assetPath: async () => null,
     skills: NO_SKILLS,
     warn: () => undefined,
   })
@@ -134,7 +134,7 @@ describe('the MCP server', () => {
       name: 'render',
       args: { note: 'a' },
       actor: 'external:a1',
-      client: 'tab-a',
+      client: 'owner-tab',
       turn: 'turn-1',
     })
     expect([scope.allowance?.cap, scope.allowance?.used(), spent]).toEqual([
@@ -144,12 +144,12 @@ describe('the MCP server', () => {
     ])
   })
 
-  it("puts a call of a server's agent down to its person, by their name rather than its token's", async () => {
+  it("puts a call of a server's agent down to its person, by their name rather than its token's, for the page they are at", async () => {
     const { mcp, called } = setup()
     const principal: Principal = { ...agent(['view', 'run']), account: 'ann', accountName: 'Ann' }
     await modern(mcp, principal, 'tools/call', { name: 'render', arguments: {} })
     const [{ caller }] = called as [Called]
-    expect([caller.account, caller.accountName]).toEqual(['ann', 'Ann'])
+    expect([caller.account, caller.accountName, caller.client]).toEqual(['ann', 'Ann', 'ann-tab'])
   })
 
   it('answers a task handle the agent was not given with an error result, calling nothing', async () => {

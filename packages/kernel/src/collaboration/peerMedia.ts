@@ -6,9 +6,11 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { BUNDLE_LIMIT } from '../bundle'
 import type { Session } from '../session'
-import { MEDIA_ID } from '../shared/image'
+import { MEDIA_ID } from '../shared/mediaId'
+import { inWords } from '../shared/reason'
 import type { FilmSource } from '../shared/timeline'
 import { peerMedia } from './document'
+import type { Owner } from './sync'
 
 const PREFIX = 'media:'
 const CHUNK = 40 * 1024
@@ -54,7 +56,7 @@ interface MemberTransfer {
 
 /** Files move only after an approved member explicitly asks for a timeline source. */
 export class PeerFiles {
-  readonly #owner?: () => Session
+  readonly #owner?: Pick<Owner, 'current' | 'opened'>
   readonly #member?: () => Session
   readonly #out: string[] = []
   readonly #available = new Map<string, boolean>()
@@ -63,7 +65,7 @@ export class PeerFiles {
   #memberTransfer?: MemberTransfer
   #closed = false
 
-  constructor(options: { owner?: () => Session; member?: () => Session }) {
+  constructor(options: { owner?: Pick<Owner, 'current' | 'opened'>; member?: () => Session }) {
     this.#owner = options.owner
     this.#member = options.member
   }
@@ -160,7 +162,7 @@ export class PeerFiles {
 
   async #receiveRequest(value: z.infer<typeof requestFrame>) {
     const session = this.#ownerSession()
-    if (!peerMedia(session).some((source) => source.asset === value.asset)) throw new Error('媒体未获批准')
+    if (!peerMedia(session, this.#owner!.opened()).some((source) => source.asset === value.asset)) throw new Error('媒体未获批准')
     const path = session.project.assetPath(value.asset)
     if (!path) throw new Error('媒体不存在')
     const facts = await lstat(path)
@@ -206,7 +208,7 @@ export class PeerFiles {
         await this.#commit(transfer)
       }
     } catch (error) {
-      await this.#failMember(error instanceof Error ? error.message : '媒体下载失败')
+      await this.#failMember(inWords(error) ?? '媒体下载失败')
       throw error
     }
   }
@@ -275,7 +277,7 @@ export class PeerFiles {
 
   #ownerSession() {
     if (this.#closed || !this.#owner) throw new Error('协作已暂停')
-    return this.#owner()
+    return this.#owner.current()
   }
 
   #memberSession() {

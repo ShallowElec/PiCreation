@@ -26,6 +26,8 @@ describe('agent tokens', () => {
     const loaded = new AgentTokens(join(dir, 'agent-tokens.json'), () => undefined)
     await loaded.load()
     expect(loaded.verify(token)).toMatchObject({ id: info.id, account: 'a', scopes: ['view', 'edit'] })
+    // `verify` notes when a token was used without anyone waiting for it.
+    await loaded.close()
   })
 
   it.each([
@@ -36,6 +38,13 @@ describe('agent tokens', () => {
     const { info, token } = await tokens.add('a', request(60_000))
     await end(info.id)
     expect(tokens.verify(token)).toBeNull()
+  })
+
+  it('has written down when a token was last used once it is closed', async () => {
+    const { token } = await tokens.add('a', request())
+    tokens.verify(token)
+    await tokens.close()
+    expect(await readFile(join(dir, 'agent-tokens.json'), 'utf8')).toContain('lastSeen')
   })
 
   it('refuses a token beyond the limit of an account, and not of another', async () => {

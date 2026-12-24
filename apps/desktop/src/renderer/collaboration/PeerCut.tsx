@@ -1,12 +1,15 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { PeerItem } from '@picreation/kernel/shared/calls/collaboration'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { audible, cutSchema, pictureLength, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
+import type { Worded } from '@picreation/kernel/shared/reason'
+import { audible, cutSchema, pictureLength, playedCut, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { wordsOf } from '../../shared/failure'
 import { timecode } from '../film/assemble'
 import { Inspector } from '../film/Inspector'
 import { Monitor } from '../film/Monitor'
 import { Timeline } from '../film/Timeline'
+import { Said } from '../said'
 import { PeerAssets } from './PeerMedia'
 import './peer.css'
 
@@ -35,8 +38,9 @@ export function PeerCut({ item, value, editable, onChange, onFocus }: Props) {
   const requireSource = (source: FilmSource) => {
     if (!ready.has(source.asset)) missing.set(source.asset, source.name || '未命名素材')
   }
-  for (const clip of cut.clips) if (!clip.excluded && clip.source) requireSource(clip.source)
-  for (const sound of cut.sounds) if (audible(cut, sound.track)) requireSource(sound.source)
+  const { clips, sounds } = playedCut(cut)
+  for (const clip of clips) if (clip.source) requireSource(clip.source)
+  for (const sound of sounds) if (audible(cut, sound.track)) requireSource(sound.source)
   const warning = missing.size ? `缺少 ${missing.size} 个素材` : ''
   return (
     <>
@@ -91,8 +95,10 @@ function SharedTimeline({
   const [frame, setFrame] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [selected, select] = useState<string>()
-  const [error, setError] = useState('')
+  const [error, setProblem] = useState<Worded | null>(null)
+  const setError = (message: string) => setProblem(message ? { message } : null)
   const length = pictureLength(cut)
+  const played = useMemo(() => playedCut(cut), [cut])
   const pause = useCallback(() => setPlaying(false), [])
   const seek = (f: number) => {
     pause()
@@ -123,7 +129,7 @@ function SharedTimeline({
     try {
       update(editCut(cut, action))
     } catch (e) {
-      setError(e instanceof Error ? e.message : '无法修改剪辑')
+      setProblem(wordsOf(e, '无法编辑片段，请重试'))
     }
   }
   return (
@@ -145,7 +151,8 @@ function SharedTimeline({
         <time>
           {timecode(frame, cut.fps)} / {timecode(length, cut.fps)}
         </time>
-        {error && <span role="alert">{error}</span>}
+        {error && <span role="alert">{error.message}</span>}
+        <Said text={error?.detail} />
         <button type="button" className="pill" onClick={() => dialog.current?.close()}>
           返回协作
         </button>
@@ -156,18 +163,10 @@ function SharedTimeline({
             {warning}，请返回协作获取素材
           </p>
         ) : (
-          <Monitor cut={cut} frame={Math.max(0, Math.min(frame, length - 1))} playing={playing} onSeek={setFrame} onPause={pause} />
+          <Monitor cut={played} frame={Math.max(0, Math.min(frame, length - 1))} playing={playing} onSeek={setFrame} onPause={pause} />
         )}
         {selected && (
-          <Inspector
-            cut={cut}
-            selected={selected}
-            onChange={update}
-            onEdit={edit}
-            readOnly={!editable}
-            onClose={() => select(undefined)}
-            takes={[]}
-          />
+          <Inspector cut={cut} selected={selected} onChange={update} onEdit={edit} readOnly={!editable} onClose={() => select(undefined)} />
         )}
       </div>
       <Timeline

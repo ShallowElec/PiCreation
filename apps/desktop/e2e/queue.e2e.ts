@@ -4,15 +4,12 @@ import { draftAt, launch, makePicture, newHome, resizeCopiedRecipes, test } from
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
 
-/**
- * Opens the queue from the tool rail and waits until it has unfolded: it drops in as starry's `motion.flyout` says, so a
- * box read meanwhile sits above where the panel stays.
- */
+/** The header's queue: how much is in it, and what opens it. */
+const pill = (window: Page) => window.locator('.queue-pill button')
+
 async function openQueue(window: Page) {
-  await window.getByRole('button', { name: /^队列/ }).click()
-  await window
-    .locator('.flyout', { has: window.locator('.queue-head') })
-    .evaluate((panel) => Promise.all(panel.getAnimations().map((a) => a.finished)).then(() => undefined))
+  await pill(window).click()
+  await expect(window.locator('.queue-head')).toBeVisible()
 }
 
 /** The run button on the card of the picture made from `prompt`, which shows only while it is neither queued nor running. */
@@ -110,10 +107,10 @@ test('the queue counts runs as its rows do, and a row selects its picture as the
     await expect(draft).toHaveCount(0)
     // The draft closes before its create and run requests finish. Let draftAt dismiss the first inspector.
     await expect(window.locator('.inspector')).toBeVisible()
-    const queue = window.getByRole('button', { name: /^队列/ })
-    await expect(queue).toHaveAttribute('aria-label', '队列：1 项生成中')
+    await expect(pill(window)).toHaveAttribute('aria-description', '1 项生成中')
     await makePicture(window, [0.7, 0.3], '海边的小屋')
-    await expect(queue).toHaveAttribute('aria-label', '队列：1 项生成中，1 项排队中')
+    await expect(pill(window)).toHaveAttribute('aria-description', '1 项生成中，1 项排队中')
+    await expect(pill(window)).toHaveText('生成中2')
     await openQueue(window)
     await window.getByRole('button', { name: '雾中灯塔', exact: true }).click()
     await expect(window.locator('.node.selected')).toContainText('雾中灯塔')
@@ -122,11 +119,10 @@ test('the queue counts runs as its rows do, and a row selects its picture as the
   }
 })
 
-test('移除 on a failed run takes it off the queue and the failure mark off the rail', async () => {
+test('移除 on a failed run takes it off the queue, and the queue off the header with nothing left in it', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    // Above the empty canvas's starters, which a double-click lower down can land on and start a video instead.
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await expect(runButton(window, '雾中灯塔')).toBeVisible()
     // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
@@ -141,14 +137,14 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
     await expect(cards).toHaveCount(2)
     await expect(cards.first()).not.toHaveClass(/\bselected\b/)
     await window.keyboard.press('Control+Enter')
-    const queue = window.getByRole('button', { name: /^队列/ })
-    await expect(queue.locator('.mark')).toHaveText('!')
+    await expect(pill(window)).toHaveText('失败1')
 
     await openQueue(window)
     const failed = window.locator('.run', { hasText: '失败' })
     await failed.getByRole('button', { name: '移除' }).click()
     await expect(failed).toHaveCount(0)
-    await expect(queue.locator('.mark')).toHaveCount(0)
+    await window.mouse.move(8, 8)
+    await expect(pill(window)).toHaveCount(0)
   } finally {
     await app.close()
   }
@@ -194,7 +190,7 @@ test('after a restart the queue’s head keeps 继续全部 and 全部取消 tog
   }
 })
 
-test('a queue that fills while it is open grows upwards from above ✦, never over it', async () => {
+test('a queue that fills while it is open keeps its head where it was, under the header', async () => {
   const app = await launch(undefined, SLOW)
   try {
     const window = await app.firstWindow()
@@ -208,25 +204,22 @@ test('a queue that fills while it is open grows upwards from above ✦, never ov
     }
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+a')
-    // Short, so the rows added below fill the room between the rail's foot, where the queue opens, and ✦.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
     await openQueue(window)
     const rows = window.locator('.flyout .run')
     await expect(rows).toHaveCount(1)
-    // Off the rail's button, which would take Ctrl+Enter as a press, so the keys reach the canvas.
+    const panel = window.locator('.queue-panel')
+    const before = await panel.boundingBox()
+    // Off the row the keyboard is at, which would take Ctrl+Enter as a press, so the keys reach the canvas.
     await window.locator('.queue-head h3').click()
     await window.keyboard.press('Control+Enter')
     await expect(rows).toHaveCount(4)
-    const panel = window.locator('.flyout', { has: window.locator('.queue-head') })
-    const star = await window.locator('.corner .star').boundingBox()
-    if (!star) throw new Error('✦ is not laid out')
-    await expect
-      .poll(async () => {
-        const box = await panel.boundingBox()
-        return box && { inWindow: box.y >= 0, clearOfStar: box.y + box.height <= star.y }
-      })
-      .toEqual({ inWindow: true, clearOfStar: true })
+    const [header, after] = await Promise.all([window.locator('.frame-header').boundingBox(), panel.boundingBox()])
+    if (!header || !before || !after) throw new Error('the queue is not laid out')
+    expect({ under: after.y >= header.y + header.height - 8, moved: after.y - before.y, grew: after.height > before.height }).toEqual({
+      under: true,
+      moved: 0,
+      grew: true,
+    })
   } finally {
     await app.close()
   }

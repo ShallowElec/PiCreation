@@ -42,6 +42,9 @@ export const pathsOf = (m: LibraryEntry): string[] => (m.path === undefined ? m.
 export const sourceOf = (m: LibraryEntry): string | undefined =>
   m.format !== 'folder' && m.sha256 !== undefined ? m.source.url : undefined
 
+/** The address the app downloads file `m` of its own folder from again: the one it came from, unless none is known. */
+export const againFrom = (m: LibraryEntry): string | undefined => (m.downloaded && m.format !== 'folder' ? m.source.url : undefined)
+
 /** The library's entry for a file or folder, which may be listed under another of its copies. */
 export const entryFor = <E extends LibraryEntry>(models: E[], file: string): E | undefined =>
   models.find((m) => m.path === file || m.copies.includes(file))
@@ -411,10 +414,10 @@ export const modelTypeSchema = z.strictObject({ kind: kindSchema.optional(), arc
 export type ModelType = z.infer<typeof modelTypeSchema>
 
 /**
- * How a model of the 模型库 stands: `partial` lacks parts it needs (`LibraryModel.missing`), `incomplete` is a model
- * folder without weights its configs call for, `update` has a newer version on its site, `unrecognised` is a file
- * nothing could name, `identifying` a model folder whose identity is still being worked out from its weights, until
- * which a recipe on another machine cannot name it.
+ * How a model of the 模型库 stands: `partial` lacks parts it needs (`LibraryModel.missing`), `incomplete` is a file cut
+ * short, or a model folder without weights its configs call for, `update` has a newer version on its site,
+ * `unrecognised` is a file nothing could name, `identifying` a model folder whose identity is still being worked out
+ * from its weights, until which a recipe on another machine cannot name it.
  */
 export type ModelState = 'ready' | 'partial' | 'incomplete' | 'downloading' | 'identifying' | 'update' | 'unrecognised'
 
@@ -488,6 +491,10 @@ export interface LibraryModel {
   runsOn: string[]
   /** What those backends can run it for. */
   capabilities: Capability[]
+  /** Why none of them can run it here (`ModelChoice.unfit`), as the first says it. */
+  unfit?: string
+  /** With none that can run it as it is, how many things one of them still lacks for it (`ModelChoice.lacking`), and which. */
+  lacking?: { count: number; why: string }
   /** A platform's model: each platform that offers it, with what a run costs and about how many seconds it takes there. */
   platforms?: { backend: string; prices?: Price[]; seconds?: number }[]
   missing?: MissingPart[]

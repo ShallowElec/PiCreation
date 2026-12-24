@@ -48,6 +48,7 @@ import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
 import { refusal } from '../auth'
+import type { FaultSink } from '../faults'
 import {
   attemptLimit,
   body,
@@ -67,10 +68,11 @@ import { CALLS, PROTOCOL } from '../shared/api'
 import { RESERVE } from '../shared/calls/machines'
 import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
-import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type SignedOutWhy } from '../shared/gateway'
+import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type ProjectRole, type SignedOutWhy } from '../shared/gateway'
 import { isWorkerAsk } from '../gatewayLink'
-import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
-import { NEW_PROJECT } from '../workspace'
+import { DISK_FULL } from '../shared/reason'
+import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
+import { told } from '../told'
 import { Accounts, type Account } from './accounts'
 import { agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
@@ -164,7 +166,10 @@ export interface GatewayOptions {
 
 export interface Gateway {
   url: string
-  /** Pauses the worker's queue and, with `wait`, waits for its running jobs, as before the gateway stops for an update. */
+  /**
+   * Pauses the worker's queue, exports no other film and, with `wait`, waits for the jobs and films under way, as before
+   * the gateway stops for an update.
+   */
   finishJobs(wait: boolean): Promise<void>
   close(): Promise<void>
 }
@@ -187,11 +192,12 @@ const BUSY = `尝试次数过多：${SERVER_WINDOW_MS / 60_000} 分钟后再试`
 const FOREIGN = '只接受来自本服务器页面的请求'
 const NO_PROJECT = '没有这个项目'
 const SERVER_FULL = '服务器正忙：稍后再试'
-const PAUSED = '这个项目已暂停：重新打开页面'
 const WRONG_PAIR_CODE = '配对码不对或已失效：在已经登录的设备上重新生成。'
 const DESKTOP_PAIR = '配对码在桌面应用的「加入同事的服务器」或本服务器的「我已有账号」页面输入'
 const NO_EXTENSION = '需要重新配对'
-const DISK_FULL = '服务器磁盘空间不足'
+const UPDATING = '服务器正在更新，请稍后重试'
+/** As the worker answers a run once its queue is closed. */
+const CLOSING = '服务器即将关闭，不再接受新任务'
 const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
 const AGENT_ONLY = 'Agent 令牌只能用于项目的 MCP：/p/<项目>/mcp'
 /**
@@ -209,6 +215,8 @@ const MEMBER_SITES_CALLS = new Set(
 const JOIN = /^([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 /** How often idle project kernels are looked for. */
 const IDLE_SWEEP_MS = 60_000
+/** How long `close` waits for what is still being written, as on a network folder that no longer answers. */
+const CLOSE_WAIT_MS = 10_000
 /** Where a part's upload goes when whole: a project's pictures, its project files, or a plugin for the server's worker. */
 const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/media|\/projects\/import|\/plugin-archive)$/
 const TOO_LARGE_PICTURE = '图片超过 4 GB'
@@ -274,9 +282,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const now = options.now ?? Date.now
   const run = options.run ?? execRun
   await mkdir(root, { recursive: true, mode: 0o700 })
-  const unlock = await takeLock(join(root, '.lock'), false).catch((error: unknown) => {
-    if (error instanceof Held) throw new Error(`另一个 PiCreation 服务器（pid ${error.holder.pid}）正在使用 ${root}`)
-    throw error
+  const lock = join(root, '.lock')
+  const unlock = await takeLock(lock, 'home').catch((error: unknown) => {
+    if (!(error instanceof Held)) throw error
+    const { sure, holder } = error
+    const who = holder.elsewhere ? `「${holder.host}」上的 PiCreation 服务器` : `另一个 PiCreation 服务器（pid ${holder.pid}）`
+    const using = `${who}${sure ? '正在' : '可能正在'}使用 ${root}`
+    throw new Error(sure ? using : `${using}。确认没有别的服务器在运行后，删除 ${lock}，再启动`, { cause: error })
   })
   try {
     const accounts = new Accounts(join(root, 'accounts.json'))
@@ -328,8 +340,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       ? new HaltRule({
           settings: halting,
           call: (call, args) => worker.call(call, args),
+          films: () => kernels.films(),
           now,
-          closing: (at) => kernels.announce({ type: 'server-closing', at, reason: 'cap' }),
+          closing: (at) => {
+            kernels.closeFilms(CLOSING)
+            kernels.announce({ type: 'server-closing', at, reason: 'cap' })
+          },
           log,
         })
       : null
@@ -339,6 +355,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       args: [
         '--server-name',
         name,
+        '--disk-floor',
+        String(RESERVE),
         ...(options.web ? ['--web', options.web] : []),
         ...(options.sampleBoard ? ['--sample-board', options.sampleBoard] : []),
         ...plugins,
@@ -348,14 +366,23 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
-      asked: (project, ask) => (isWorkerAsk(ask) ? workerAdmin.answer(project.id, ask) : lifecycle.answer(project, ask)),
+      asked: (project, ask) => (isWorkerAsk(ask) ? workerAdmin.answer(project.id, ask) : finished(lifecycle.answer(project, ask))),
       cancelled: () => accounts.list().flatMap((account) => (account.disabled ? [account.id] : [])),
       shared: (project, ids) =>
-        void projects
-          .share(project, ids)
-          .catch((error: unknown) => log(`could not keep the share links of ${project.id}: ${String(error)}`)),
+        void finished(projects.share(project, ids)).catch((error: unknown) =>
+          log(`could not keep the share links of ${project.id}: ${String(error)}`),
+        ),
     })
     const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
+    /** The requests being answered, and what is written for a page or a kernel that may be gone before it is done. */
+    const writing = new Set<Promise<unknown>>()
+    /** `work`, which `close` waits for. */
+    const finished = <T>(work: Promise<T>): Promise<T> => {
+      writing.add(work)
+      const done = () => void writing.delete(work)
+      work.then(done, done)
+      return work
+    }
     /** Each account's first project while it is being made, so two first visits at once make one. */
     const making = new Map<string, Promise<ProjectEntry>>()
     /** The self-signed certificate's fingerprints, which people compare before they trust the server. */
@@ -416,6 +443,22 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for (const res of open.get(id) ?? []) res.destroy()
       queueMicrotask(() => revoking.delete(id))
     }
+    /** The requests passed on to the projects' kernels and not answered yet, by whom, where to and what they are (`passOn`). */
+    const passing = new Map<ServerResponse, { account: string; project: string; events: boolean; upload: boolean }>()
+    /**
+     * Ends what `account` has under way with their rights from before, which went ahead of it, as they are `role` in
+     * `project` now, or with null nothing any more; without `project`, as they are disabled. That is what has not come
+     * whole, unless they may do more now; what came whole runs on to its end, but for an event stream its kernel has not
+     * opened yet, which would go on until its page closes. An open one the kernel ends itself, saying why.
+     */
+    const endPending = (account: string, project?: string, role: ProjectRole | null = null) => {
+      for (const [res, to] of passing) {
+        if (to.account !== account) continue
+        // The folder of a project no longer shared with them went ahead of a call to another too. An upload names no path.
+        if (project !== undefined && to.project !== project && (role !== null || to.upload)) continue
+        if (to.events ? !res.headersSent : role !== 'edit' && !res.req.complete) res.destroy()
+      }
+    }
     // Before the handlers listen to revocations too, so a device signed out is gone before anyone is told of it.
     const stopRevoke = devices.onRevoke(close)
     const stopAgentRevoke = agentTokens.onRevoke(close)
@@ -436,6 +479,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         people,
         worker,
         archive: new Archive(root),
+        lessened: endPending,
         online,
         presenceChanged: (notify) => {
           presenceChanged = notify
@@ -449,6 +493,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         projects,
         kernels,
         workerAccounts: (project) => worker.nameAccounts(project),
+        roleChanged: endPending,
         shared: (account, project) => streams.emit('projectShared', (c) => (c.account.id === account ? project : undefined)),
         log,
       }),
@@ -490,11 +535,32 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         }
       })
     }
-    /** The id of the request to `project`'s kernel that `res` answers, as `person`'s, until the answer ends (`WorkerAdmin`). */
-    const requestOf = (res: ServerResponse, project: string, person: Person | AgentPerson, events = false) => {
+    /**
+     * Passes `req` on as `path` to `kernel`, the one of `project`, as `person`'s, whose device or agent token has it open
+     * until it is answered. One given up while it waited goes no further: its close, heard already, would never let go.
+     */
+    const passOn = (
+      req: IncomingMessage,
+      res: ServerResponse,
+      path: string,
+      project: string,
+      kernel: { port: number; token: string },
+      person: Person | AgentPerson,
+      {
+        events = false,
+        upload = false,
+        body,
+      }: { events?: boolean; upload?: boolean; body?: { stream: Readable; length: number } | undefined } = {},
+    ) => {
+      if (res.destroyed) return
+      track(res, 'agent' in person ? person.agent.id : person.device.id)
+      passing.set(res, { account: person.account.id, project, events, upload })
       const request = workerAdmin.open(project, person, events)
-      res.on('close', request.close)
-      return request.id
+      res.on('close', () => {
+        passing.delete(res)
+        request.close()
+      })
+      forward(req, res, path, kernel.port, { token: kernel.token, person, request: request.id }, body)
     }
 
     /** The device token a program's request carries, a desktop window's too. */
@@ -688,7 +754,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (!device || !account || account.disabled) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       if (account.role !== 'owner' && !MEMBER_SITES_CALLS.has(call))
         return turnAway(req, res, 'forbidden', '只有服务器所有者的浏览器扩展能读取模型页和下载模型')
-      const project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      const project = await lifecycle.last(account.id)
       if (!project) return turnAway(req, res, 'not-found', '还没有打开项目：先在 PiCreation 里打开一个')
       let state: KernelState
       try {
@@ -699,8 +765,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       if (state.phase !== 'ready')
         return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目没有运行：重新打开页面')
+      // The device may have been signed out, or its person disabled, while the kernel started, as for an agent (`agentMcp`).
+      if (!devices.get(device.id) || accounts.get(account.id)?.disabled !== false) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       kernels.called(project.id)
-      track(res, device.id)
       const person: Person = {
         device: { id: device.id, name: device.name, kind: device.kind },
         account: { id: account.id, name: account.name },
@@ -708,11 +775,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         root: join(root, 'people', account.id),
         ...(account.role === 'owner' ? { serverOwner: true } : {}),
       }
-      forward(req, res, `/p/${project.id}/rpc/${call}`, state.port, {
-        token: state.token,
-        person,
-        request: requestOf(res, project.id, person),
-      })
+      passOn(req, res, `/p/${project.id}/rpc/${call}`, project.id, state, person)
     }
 
     /**
@@ -760,7 +823,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         kernels.called(id)
         rule?.activity()
       }
-      track(res, agent.id)
       const { scopes, limits, expiresAt } = agent
       const person: AgentPerson = {
         agent: { id: agent.id, name: agent.name },
@@ -770,25 +832,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         ...(limits ? { limits } : {}),
         expiresAt,
       }
-      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request: requestOf(res, id, person) })
+      passOn(req, res, `${url.pathname}${url.search}`, id, state, person)
     }
 
     /**
-     * Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. A device
-     * that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
+     * Sends `account` on to the project it opened last, or the newest it owns; one is made when none is there, as on its
+     * first visit. A device that just signed in (`joined`) gets the cookie that has the page say so (`joinedCookie`).
      */
     async function home(res: ServerResponse, account: Account, joined: boolean) {
-      let project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      let project = await lifecycle.last(account.id)
       if (!project) {
-        const made =
-          making.get(account.id) ??
-          (async () => {
-            const folder = join('people', account.id, 'projects', NEW_PROJECT)
-            await mkdir(join(root, folder), { recursive: true })
-            const entry = await projects.add(NEW_PROJECT, account.id, folder)
-            log(`made the first project ${entry.id} of ${account.name} (${account.id})`)
-            return entry
-          })().finally(() => making.delete(account.id))
+        const made = making.get(account.id) ?? lifecycle.create(account.id, true).finally(() => making.delete(account.id))
         making.set(account.id, made)
         project = await made
       }
@@ -858,7 +912,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           kernels.retry(id)
           return res.writeHead(303, { location: base }).end()
         }
-        if (page) return failedPage(res, project.name, state.message, base)
+        if (page) {
+          const remedy = who.account.role === 'owner' ? state.remedy : undefined
+          return failedPage(res, project.name, remedy ? `${state.message}。${remedy}` : state.message, base)
+        }
         return json(res, 503, { error: state.message, code: 'unavailable' })
       }
       if (state.phase === 'starting') {
@@ -868,14 +925,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       // Its page, opened: the project the person opened last, which `/` sends them on to.
       if (page)
-        lifecycle
-          .opened(who.account.id, project)
-          .catch((error: unknown) => log(`could not remember the project opened last: ${String(error)}`))
+        finished(lifecycle.opened(who.account.id, project)).catch((error: unknown) =>
+          log(`could not remember the project opened last: ${String(error)}`),
+        )
       // Below the floor the server takes no more pictures, projects and plugins in: they would fill what everyone saves
       // to. An upload in parts is checked whole too: the kernel writes all of it again.
-      if ((body || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)) {
+      const upload = (body !== undefined || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)
+      if (upload) {
         const length = body ? body.length : Number(req.headers['content-length']) || 0
         if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
+        // They may have been disabled, or this device signed out, meanwhile, as for an agent (`agentMcp`).
+        if (!signedIn(req)) return notSignedIn(req, res)
       }
       // An event stream is no one using the project, whichever way it is opened.
       if (req.method !== 'GET' && req.method !== 'HEAD' && rest !== '/events') {
@@ -885,9 +945,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The project may have been unshared from them while the disk was checked.
       const person = personIn(project, who)
       if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
-      track(res, who.device.id)
-      const request = requestOf(res, id, person, rest === '/events')
-      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request }, body)
+      passOn(req, res, `${url.pathname}${url.search}`, id, state, person, { events: rest === '/events', upload, body })
     }
 
     /**
@@ -1001,7 +1059,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         // desktop app keeps its pages from sending.
         const shell = bearerOf(req) !== undefined && who.device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined
         const page = origin === own
-        if (call !== undefined) return gatewayCall(call, req, res, { ...who, ...(shell && { shell }), ...(page && { page }) }, handlers)
+        const signedOut = () => {
+          if (signedIn(req)) return false
+          notSignedIn(req, res)
+          return true
+        }
+        if (call !== undefined)
+          return gatewayCall(call, req, res, { ...who, ...(shell && { shell }), ...(page && { page }) }, handlers, signedOut)
         streams.open(res, who)
         track(res, who.device.id, true)
         return
@@ -1022,9 +1086,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     server.on('request', (req: IncomingMessage, res: ServerResponse) => {
-      handle(req, res).catch((error: unknown) => {
+      finished(handle(req, res)).catch((error: unknown) => {
         log(`${req.method} ${new URL(req.url ?? '/', 'http://gateway').pathname} failed: ${String(error)}`)
-        if (!res.headersSent) json(res, 500, { error: error instanceof Error ? error.message : String(error), code: 'internal' })
+        const { code, message, detail } = told(error, true)
+        if (!res.headersSent) json(res, STATUS[code], { error: message, code, detail })
         else res.end()
       })
     })
@@ -1070,6 +1135,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     await worker.start()
     const sweep = setInterval(() => {
       void kernels.stopIdle()
+      if (kernels.films()) rule?.filming()
       pairing.sweep()
       uploads.sweep().catch((error: unknown) => log(`could not remove old uploads: ${String(error)}`))
       // Its pages hear once the disk falls below the floor, or rises above it again.
@@ -1078,7 +1144,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     sweep.unref()
     return {
       url,
-      finishJobs: (wait) => finishJobs((call, args) => worker.call(call, args), wait, log),
+      finishJobs: (wait) => {
+        kernels.closeFilms(UPDATING)
+        return finishJobs(
+          (call, args) => worker.call(call, args),
+          () => kernels.films(),
+          wait,
+          log,
+        )
+      },
       close: async () => {
         clearInterval(sweep)
         stopRenewing()
@@ -1094,6 +1168,14 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         rule?.close()
         // After the kernels, whose runs it finishes no more and whose last calls it answers.
         await worker.close()
+        // While the root is this gateway's alone.
+        let timer: NodeJS.Timeout | undefined
+        const late = new Promise<'late'>((resolve) => {
+          timer = setTimeout(() => resolve('late'), CLOSE_WAIT_MS)
+        })
+        const saved = Promise.all([devices.close(), agentTokens.close(), Promise.allSettled(writing)])
+        if ((await Promise.race([saved, late])) === 'late') log('stopped before everything was written: a file did not take it in time')
+        clearTimeout(timer)
         await unlock()
       },
     }
@@ -1146,7 +1228,7 @@ function systemUser(): string {
  * `kernel`, the kernel's own `cli.js`, and answers 0; or until SIGUSR2 with `<root>/update.json` asks it to stop for
  * an update (`update.ts`), and answers `UPDATE_EXIT`.
  */
-export async function serveCommand(argv: string[], print: (line: string) => void, kernel: string): Promise<number> {
+export async function serveCommand(argv: string[], print: (line: string) => void, kernel: string, faults?: FaultSink): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -1191,6 +1273,10 @@ export async function serveCommand(argv: string[], print: (line: string) => void
     logging = logging
       .then(() => appendFile(logFile, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }))
       .catch((error: unknown) => print(`could not write ${logFile}: ${String(error)}`))
+  }
+  if (faults) {
+    faults.log = log
+    faults.last = () => logging
   }
   // Before the gateway takes the root's lock, by which `update` finds it.
   const asks = new UpdateAsks()

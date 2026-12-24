@@ -159,8 +159,9 @@ test('in a browser, opening a project picks its folder in the file browser, whic
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
-    await page.getByRole('button', { name: '打开其他位置的项目…' }).click()
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await page.getByRole('button', { name: '打开', exact: true }).click()
+    await page.getByRole('menuitem', { name: '打开文件夹…' }).click()
     const files = page.getByRole('dialog', { name: '打开项目' })
     await expect(files.getByRole('option', { name: /未命名项目/ })).toBeVisible()
     await expect(page.getByRole('button', { name: '在文件夹中显示' })).toHaveCount(0)
@@ -175,7 +176,7 @@ test('in a browser, the project menu’s greyed 在文件夹中显示 says why b
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '项目菜单' }).click()
+    await page.locator('button.header-project').click()
     const reveal = page.getByRole('button', { name: '在文件夹中显示' })
     const above = reveal.locator('xpath=preceding-sibling::*[1]')
     await reveal.hover()
@@ -196,8 +197,9 @@ test('in a browser, a long chosen folder path ellipsizes in the file browser and
     const long = join(home, 'a-folder-whose-name-alone-runs-to-sixty-characters-in-length')
     mkdirSync(long)
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
-    await page.getByRole('button', { name: '打开其他位置的项目…' }).click()
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    await page.getByRole('button', { name: '打开', exact: true }).click()
+    await page.getByRole('menuitem', { name: '打开文件夹…' }).click()
     const files = page.getByRole('dialog', { name: '打开项目' })
     await files.getByRole('button', { name: '输入路径' }).click()
     await files.getByRole('textbox', { name: '路径' }).fill(long)
@@ -213,7 +215,7 @@ test('in a browser, a long chosen folder path ellipsizes in the file browser and
   }
 })
 
-test('a shared project’s island keeps whose it is and 仅查看 whole inside its card, however long its name', async ({ page }) => {
+test('a shared project’s card keeps whose it is and 仅查看 whole inside it, however long its name', async ({ page }) => {
   const { close } = await open(page)
   try {
     // The projects as a server lists them to a member, another person's shared to view only: this kernel has no
@@ -224,12 +226,11 @@ test('a shared project’s island keeps whose it is and 仅查看 whole inside i
       await route.fulfill({ json: shared })
     })
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
-    const island = page.locator('.island').filter({ hasText: 'xycloud' })
-    await expect(island).toBeVisible()
-    // The island's own box is its card: its label hangs below it.
-    const card = await island.boundingBox()
-    const chips = island.locator('.island-label .ui-chip').filter({ hasText: /^(xycloud|仅查看)$/ })
+    await page.getByRole('button', { name: '项目', exact: true }).click()
+    const shown = page.locator('.home-card').filter({ hasText: 'xycloud' })
+    await expect(shown).toBeVisible()
+    const card = await shown.boundingBox()
+    const chips = shown.locator('.ui-chip').filter({ hasText: /^(xycloud|仅查看)$/ })
     await expect(chips).toHaveCount(2)
     for (const chip of await chips.all()) {
       const cut = await chip.evaluate((e) => e.scrollWidth > e.clientWidth)
@@ -391,7 +392,7 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
 
       await unfoldPlaces(viewer)
       await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
-      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|所有项目/ })).toHaveCount(0)
+      await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|^项目$/ })).toHaveCount(0)
 
       // A picture dropped in is refused, saying how to get to edit, and nothing new starts where a viewer double-clicks.
       const dataTransfer = await viewer.evaluateHandle((png) => {
@@ -614,8 +615,8 @@ test.describe('on a touch screen', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.touchscreen.tap(1200, 300)
-      await page.touchscreen.tap(1200, 300)
+      // Chrome takes two taps for a double tap within 300 ms, and a page just opened may answer the first later than that.
+      await Promise.all([page.touchscreen.tap(1200, 300), page.touchscreen.tap(1200, 300)])
       await expect(page.locator('.draft-card .card2d-field')).toBeFocused()
       await page.keyboard.type('雾中灯塔')
       await page.keyboard.press('Enter')

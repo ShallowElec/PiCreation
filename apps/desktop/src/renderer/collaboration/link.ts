@@ -24,7 +24,7 @@ export function openPeerLink(
   api: Api,
   initialRoom: PeerRoom,
   onUpdate: (value: PeerUpdate, connection: Connection) => void,
-  onError: (message: string) => void,
+  onError: (error: unknown) => void,
 ): () => void {
   let room = initialRoom
   let current: PeerUpdate = { state: room, signals: [], outgoing: [] }
@@ -58,7 +58,7 @@ export function openPeerLink(
   }
   const fail = (error: unknown) => {
     if (!live || paused) return
-    onError(error instanceof Error ? error.message : '协作连接已暂停')
+    onError(error)
     pause()
   }
 
@@ -136,7 +136,7 @@ export function openPeerLink(
       fail(error)
     } finally {
       polling = false
-      if (live && !paused) timer = setTimeout(poll, POLL_MS)
+      if (live && !paused) timer = setTimeout(() => void poll(), POLL_MS)
     }
   }
 

@@ -1,7 +1,7 @@
 /** Only the local desktop speaks this API. A peer gets a small project view and never a kernel token. */
 import { z } from 'zod'
 import { call, type CallTable } from '../rpc'
-import { MEDIA_ID } from '../image'
+import { MEDIA_ID } from '../mediaId'
 import { sourceSchema } from '../timeline'
 
 const permission = z.enum(['view', 'edit'])
@@ -37,6 +37,8 @@ export const peerItem = z.strictObject({
   kind: z.enum(['script', 'shot', 'text', 'position', 'cut']),
   name: z.string().max(256),
   value: z.string().max(100000),
+  /** The owner's app cannot read what is stored there: it has no value to show, and takes none. */
+  closed: z.boolean().optional(),
 })
 export type PeerItem = z.infer<typeof peerItem>
 

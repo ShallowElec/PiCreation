@@ -66,7 +66,8 @@ const LOCAL: BackendCatalog = {
   controls: [],
 }
 
-describe.skipIf(process.platform !== 'linux' || !sshd)('machines over SSH against a real sshd (Linux only; skipped without sshd)', () => {
+// On Linux only, and skipped without sshd. Each test installs or starts programs, and may wait `WAIT` for one to come up.
+describe.skipIf(process.platform !== 'linux' || !sshd)('machines over SSH against a real sshd', { timeout: 30_000 }, () => {
   let dir: string
   let sshdProcess: ChildProcess | undefined
   let sshdLog = ''
@@ -179,7 +180,7 @@ sleep 600 & wait
       generate: () => Promise.reject(new Error('not this one')),
     })
     backends.catalog('local', LOCAL)
-    home = new SshHome(join(dir, 'ssh'), vaultOf('key'))
+    home = new SshHome(join(dir, 'ssh'), vaultOf('key'), () => undefined)
     const ssh = {
       home,
       workerArgs: ['--fake-backend'],

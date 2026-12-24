@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LOCK, takeLock } from '../lock'
+import { system } from '../processMark'
 import type { JobList } from '../shared/calls/worker'
 import { DEFAULT_NET } from '../shared/prefs'
 import { answerRequest, finishJobs, serverNet, serveUntil, updateCommand, UpdateAsks, type UpdateRequest } from './update'
@@ -143,7 +144,8 @@ it('the gateway stopping for an update pauses the queue and waits until no job r
   vi.useFakeTimers({ now: 0 })
   const { calls, call } = worker(60_000)
   let finished = false
-  void finishJobs(call, true, () => undefined).then(() => (finished = true))
+  const films = () => 0
+  void finishJobs(call, films, true, () => undefined).then(() => (finished = true))
 
   await vi.advanceTimersByTimeAsync(55_000)
   expect(finished).toBe(false)
@@ -152,25 +154,42 @@ it('the gateway stopping for an update pauses the queue and waits until no job r
   expect(calls[0]).toBe('queuePause')
 })
 
-it('--now stops without waiting for the job running', async () => {
+it.each([
+  ['runs no job', worker(0).call],
+  ['does not answer', () => Promise.reject(new Error('fetch failed'))],
+])('the gateway stopping for an update waits until no film is made, also while the worker %s', async (_, call) => {
+  vi.useFakeTimers({ now: 0 })
+  let finished = false
+  const films = () => (Date.now() < 60_000 ? 1 : 0)
+  void finishJobs(call, films, true, () => undefined).then(() => (finished = true))
+
+  await vi.advanceTimersByTimeAsync(55_000)
+  expect(finished).toBe(false)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(finished).toBe(true)
+})
+
+it('--now stops without waiting for the job running or the film being made', async () => {
   const { calls, call } = worker(Infinity)
 
-  await finishJobs(call, false, () => undefined)
+  const films = () => 1
+  await finishJobs(call, films, false, () => undefined)
   expect(calls).toEqual(['queuePause'])
 })
 
-it('the gateway stops for an update after 10 minutes with a job still running', async () => {
+it('the gateway stops for an update after 10 minutes with a job still running and a film still being made', async () => {
   vi.useFakeTimers({ now: 0 })
   const { call } = worker(Infinity)
   const lines: string[] = []
   let finished = false
-  void finishJobs(call, true, (line) => lines.push(line)).then(() => (finished = true))
+  const films = () => 1
+  void finishJobs(call, films, true, (line) => lines.push(line)).then(() => (finished = true))
 
   await vi.advanceTimersByTimeAsync(9 * 60_000)
   expect(finished).toBe(false)
   await vi.advanceTimersByTimeAsync(2 * 60_000)
   expect(finished).toBe(true)
-  expect(lines).toEqual([expect.stringContaining('1 jobs still running')])
+  expect(lines).toEqual([expect.stringContaining('2 jobs still running')])
 })
 
 const asking = (request: Partial<UpdateRequest> = {}) =>
@@ -248,9 +267,9 @@ it('a gateway stopped while it waits for the jobs does not update', async () => 
 
 /**
  * A gateway holding `root`'s lock that, on SIGUSR2, exits without answering (`gone`) or answers that it could not put
- * the release in place (`error`).
+ * the release in place (`error`). Without `marked`, its lock is one from before locks told a process from another.
  */
-async function fakeGateway(answer: 'gone' | 'error'): Promise<void> {
+async function fakeGateway(answer: 'gone' | 'error', marked = true): Promise<void> {
   const script = `
     const { readFileSync, renameSync, writeFileSync } = process.getBuiltinModule('node:fs')
     const [file, answer] = process.argv.slice(1)
@@ -267,21 +286,36 @@ async function fakeGateway(answer: 'gone' | 'error'): Promise<void> {
   const child = spawn(process.execPath, ['-e', script, join(root, 'update.json'), answer], { stdio: ['ignore', 'pipe', 'inherit'] })
   gateway = child
   await new Promise((resolve) => child.stdout.once('data', resolve))
-  // The lock as the gateway's start leaves it: as this process's, with the gateway's pid.
+  // The lock as the gateway's start leaves it: as this process's, with the gateway's pid and mark.
   const lock = join(root, LOCK)
-  const unlock = await takeLock(lock, false)
+  const unlock = await takeLock(lock)
   const held = await readFile(lock, 'utf8')
   await unlock()
-  await writeFile(lock, held.replace(/^\d+/, String(child.pid)))
+  const mark = marked ? ` ${await system.mark(child.pid!)}` : ''
+  await writeFile(lock, held.replace(/^\d+/, String(child.pid)).replace(/^(\d+) .*$/m, `$1${mark}`))
 }
 
+it('update asks nothing of a process that may be another program than the gateway, which its signal would end', async () => {
+  await fakeGateway('gone', false)
+
+  await expect(update(await tarball('v2'), '--now')).rejects.toThrow(`无法确认进程 ${gateway!.pid} 是不是服务器`)
+  await expect(readFile(join(root, 'update.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('update leaves an install whose server another computer may run, as its disk may be shared', async () => {
+  await writeFile(join(root, LOCK), '104\nstudio-id\n0 server\nstudio\n')
+
+  await expect(update(await tarball('v2'), '--now')).rejects.toThrow(/无法确认「studio」上的服务器是否还在运行.*\.lock/)
+  expect(await versionIn('app')).toBe('// v1\n')
+})
+
 it.each([
-  ['exits without answering', 'gone' as const, /没有换版本就退出了/],
-  ['cannot put the release in place', 'error' as const, /无法换用这个版本.*disk full/],
+  ['exits without answering', 'gone' as const, { message: expect.stringContaining('没有换版本就退出了') as unknown }],
+  ['cannot put the release in place', 'error' as const, { message: '服务器无法换用这个版本，仍用原来的', cause: 'disk full' }],
 ])('update with a gateway that %s fails and leaves the version in place', async (_, answer, said) => {
   await fakeGateway(answer)
 
-  await expect(update(await tarball('v2'), '--now')).rejects.toThrow(said)
+  await expect(update(await tarball('v2'), '--now')).rejects.toMatchObject(said)
   expect(await versionIn('app')).toBe('// v1\n')
   await expect(access(join(install, '.staged'))).rejects.toThrow(/ENOENT/)
   await expect(access(join(root, 'update.json'))).rejects.toThrow(/ENOENT/)

@@ -25,7 +25,7 @@ export const testServer = (options: Partial<McpOptions>): Mcp =>
     dispatcher: { call: () => Promise.reject(new Error('no tool is called')), taskTurn: () => 'turn' },
     client: () => undefined,
     spent: () => [],
-    assetPath: () => null,
+    assetPath: async () => null,
     skills: NO_SKILLS,
     warn: () => undefined,
     ...options,
@@ -44,7 +44,7 @@ type Message = { result?: Record<string, unknown>; error?: { message: string }; 
  * answer, and the notifications sent before it when it came as an event stream.
  */
 export async function modern(
-  mcp: Mcp,
+  mcp: Pick<Mcp, 'fetch'>,
   principal: Principal,
   method: string,
   params: Record<string, unknown> = {},

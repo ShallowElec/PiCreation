@@ -67,16 +67,17 @@ describe('matchKey', () => {
     ['Mod+Y', press('y', MOD), on('canvas'), 'redo'],
     ['Mod+Z in the depth view', press('z', MOD), on('depth'), 'undo'],
     ['Shift+1, which types !', press('!', { code: 'Digit1', shiftKey: true }), on('canvas'), 'fitAll'],
+    ['Shift+1 fits the picture on its page', pressing('Shift+1'), on('canvas', 'selection', 'edit'), 'fitAll'],
     ['Delete', press('Delete'), on('canvas', 'selection'), 'remove'],
     ['Backspace', press('Backspace'), on('canvas', 'selection'), 'remove'],
     ['L', press('l'), on('canvas', 'selection'), 'like'],
     ['F, which shows only the liked pictures, as in review', press('f'), on('canvas', 'selection'), 'onlyLiked'],
     ['Shift+G on a selection, which opens its grid of settings', press('G', { shiftKey: true }), on('canvas', 'selection'), 'sweep'],
     [
-      'Enter while editing, which applies the chosen step rather than open focus over it',
+      'Enter while editing, which puts away a tool that works at once rather than open focus over it',
       press('Enter'),
       on('canvas', 'selection', 'edit'),
-      'applyStep',
+      'putToolAway',
     ],
     ['C', press('c'), on('canvas', 'selection'), 'compare'],
     ['R', press('r'), on('canvas', 'selection'), 'review'],
@@ -84,9 +85,19 @@ describe('matchKey', () => {
     ['Enter in review', press('Enter'), on('review'), 'reviewPick'],
     ['→ in review', press('ArrowRight'), on('review'), 'reviewNext'],
     ['Mod++, which needs Shift on a US keyboard', press('+', { ...MOD, shiftKey: true }), on('canvas'), 'zoomIn'],
-    ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
-    ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
-    ['Shift+P in the library', press('P', { shiftKey: true }), on('library'), 'library'],
+    ['⌥3 on the number pad', press('3', { code: 'Numpad3', altKey: true }), on('canvas'), 'savedView'],
+    [
+      '4 on the number pad with NumLock off, which types ArrowLeft',
+      press('ArrowLeft', { code: 'Numpad4' }),
+      on('canvas', 'edit'),
+      'previousStep',
+    ],
+    ['→ on a picture’s page in 3D, which goes to the next state', press('ArrowRight'), on('depth', 'edit'), 'nextStep'],
+    ['Enter on a picture’s page in 3D, which takes the older result chosen', press('Enter'), on('depth', 'edit'), 'focusUse'],
+    ['3 on a picture’s page in 3D, which chooses the third card', press('3'), on('depth', 'edit'), 'focusCard'],
+    ['Mod+Enter on a picture’s page in 3D', press('Enter', MOD), on('depth', 'edit'), 'run'],
+    ['I on a picture’s page in 3D, which folds its panel', press('i'), on('depth', 'edit'), 'inspector'],
+    ['Shift+P, which goes to the project page', press('P', { shiftKey: true }), on('canvas'), 'library'],
     ['Mod+, which opens 设置, as in most apps', press(',', MOD), on('canvas', 'selection'), 'settings'],
     ['Mod+] on a selection, which brings it to the front', press(']', MOD), on('canvas', 'selection'), 'toFront'],
     ['Mod+[ on a selection, which sends it to the back', press('[', MOD), on('canvas', 'selection'), 'toBack'],
@@ -111,11 +122,10 @@ describe('matchKey', () => {
   })
 
   it.each([
-    ['a layer digit outside the depth view', press('1'), on('canvas', 'selection')],
+    ['a digit alone, which shows no saved view', press('1'), on('canvas', 'selection')],
     ['L with nothing selected', press('l'), on('canvas')],
     ['] outside edit mode', press(']'), on('canvas', 'selection')],
     ['Delete in the depth view', press('Delete'), on('depth')],
-    ['Delete in the library', press('Delete'), on('library')],
     ['N in review, which keeps the camera still', press('n'), on('review')],
     ["a plugin's key whose command's when is false", press('p'), on('canvas')],
     ["Mod+Z on a viewer's page", press('z', MOD), viewing('canvas')],
@@ -131,8 +141,6 @@ describe('matchKey', () => {
     ['Mod+D', press('d', MOD)],
     ['Shift+T', press('T', { shiftKey: true })],
     ['Mod+A', press('a', MOD)],
-    // It would show the whole canvas, the edited picture a speck in it with nothing to bring it back.
-    ['Shift+1', pressing('Shift+1')],
   ])('runs no canvas command on the picture being edited: %s', (_, event) => {
     expect(matchKey(event, on('canvas', 'selection', 'edit'), APP_KEYS)).toBeUndefined()
   })

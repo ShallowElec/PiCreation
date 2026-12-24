@@ -17,13 +17,13 @@ Start from `canvas_view` when the request points at the canvas ("these", "这组
 
 | Tool              | Use it to                                                                                                                                                                                 |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_pictures` | Add pictures with recipes, near the view or beside given items, optionally fed by lines from existing ones.                                                                               |
+| `create_pictures` | Add pictures with recipes, near the view or beside given items, optionally fed by lines from existing ones; `variantOf` makes another version of one.                                     |
 | `edit_recipes`    | Change the recipes of several pictures at once: replace or append to the prompt, model, size, count, seed.                                                                                |
 | `connect`         | Draw, remove or re-role a line between two pictures (reference, init, control), and set its strength; or feed a text into a picture's prompt, after, before or in place of its own words. |
 | `edit_texts`      | Add texts, optionally feeding pictures at once, after their own prompts, or change a text's words or name.                                                                                |
 | `arrange`         | Move, align and distribute pictures, group them into a named frame, rename them.                                                                                                          |
 | `set_liked`       | Like or unlike results.                                                                                                                                                                   |
-| `edit_steps`      | Add, change or remove edit steps (inpaint, outpaint, upscale, adjust, and those plugins add) on pictures.                                                                                 |
+| `edit_steps`      | Add, change or remove edit steps (inpaint, erase, outpaint, crop, upscale, tone, and those plugins add) on pictures.                                                                      |
 | `delete_items`    | Delete pictures, frames or texts. Asks the person unless an approved plan named them.                                                                                                     |
 | `show`            | Move the person's camera to pictures, or open a comparison of 2–4 of them. Changes nothing in the document.                                                                               |
 
@@ -33,6 +33,8 @@ Examples:
 
 - "把这组都换成夜景": `edit_recipes {"items": ["p1","p2","p3","p4"], "prompt": {"append": ", at night"}}`; then generate them if the person wants results.
 - "用这张当参考再画一张猫": `create_pictures {"pictures": [{"prompt": "a cat", "inputs": [{"from": "p5", "role": "reference"}]}]}`.
+- "镜头 3 再出一版夜景": `create_pictures {"pictures": [{"prompt": "a lighthouse at night", "variantOf": "p3"}], "beside": ["p3"]}`: it is for the same shot and keeps the model, size, LoRAs and inputs of `p3`. Leave out of `prompt` the words a text adds to that of `p3`: it adds them to the new one too, and the answer names it.
+- "让镜头 3 动起来": `create_pictures {"pictures": [{"output": "video", "inputs": [{"from": "p3", "role": "first"}]}], "beside": ["p3"]}`: without a prompt it follows the shot's words, and without a size or length it takes those of the film and the shot.
 - "这几张都加上同一段风格：水彩，柔和的光": `edit_texts {"texts": [{"create": "水彩，柔和的光", "feeds": ["p1","p2","p3"]}]}`; to put it first in one of them, `connect {"links": [{"from": "x1", "to": "p2", "role": "prompt", "join": "before"}]}`.
 - "比较这三张": `show {"items": ["p1","p2","p3"], "compare": true}`.
 - "放大一倍": `edit_steps {"item": "p3", "ops": [{"add": "upscale", "settings": {"factor": 2}}]}`; to run it at once, `edit_picture {"picture": "p3", "add": [{"step": "picreation.steps-basic:upscale", "settings": {"factor": 2}}], "run": true}`.
@@ -45,8 +47,11 @@ Examples:
 | `generate`     | Start runs for pictures, or run their edit steps; returns run handles at once.                                 |
 | `edit_picture` | Add or remove edit steps and run them in one call; says each step's cost, or why it cannot run.                |
 | `wait_for_run` | Wait up to a minute for runs; returns their state, and results as small images with links to the originals.    |
+| `recover_run`  | Find out what became of a picture's paid request whose end is not known, at no cost; it never orders another.  |
 
 A plan the person accepts sets the cap the turn may spend and the deletions it may make without asking again. A declined plan means do not do it. After `generate`, call `wait_for_run` only when the reply depends on the results; the person sees runs finish on the canvas.
+
+A run that lost its platform may still be done and paid for there. `generate` and `edit_picture` refuse such a picture until its request is settled: call `recover_run`. When that cannot tell, ask the person, who alone can have another ordered.
 
 ## External agents only
 

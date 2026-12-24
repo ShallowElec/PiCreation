@@ -3,7 +3,8 @@ import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { assetsOf, copy, namedHere, placed, transfer, type Copied } from './clipboard'
+import { storyOf } from '../storyboard/fakeStory'
+import { assetsOf, copy, namedHere, placed, settledIn, transfer, type Copied } from './clipboard'
 import { incoming } from './incoming'
 import { intersects } from './geometry'
 
@@ -14,6 +15,20 @@ const copied = (params: Record<string, unknown>): Copied => ({
   edges: [],
 })
 
+it('copies a card with its edit steps and without what a tool on it was set to and did not run', () => {
+  const step = { id: 's', on: true, kind: 'acme.steps:tone', version: 1, settings: {} }
+  const params = {
+    name: '图',
+    recipe: null,
+    results: [],
+    current: 0,
+    size: 256,
+    steps: [step, { ...step, id: 'd', on: false, draft: 'owner' }],
+  }
+  const doc: ProjectDocument = { nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  expect(copy(doc, ['a'], () => ({ settings: {} }))?.nodes[0]?.params['steps']).toEqual([step])
+})
+
 describe('the files a copied picture brings along', () => {
   it.each([
     ['a video result and its poster', { results: [{ asset: file('1', 'mp4'), poster: file('2') }] }, [file('1', 'mp4'), file('2')]],
@@ -21,6 +36,20 @@ describe('the files a copied picture brings along', () => {
       "every variant a step's run made, not only the one shown",
       { outputs: { s: { asset: file('3'), variants: [{ asset: file('3') }, { asset: file('4') }, { asset: file('5') }] } } },
       [file('3'), file('4'), file('5')],
+    ],
+    [
+      'the masks a step and its older results were made with, which choosing one brings back',
+      {
+        steps: [{ settings: { mask: file('b'), strength: 1 } }],
+        outputs: {
+          s: {
+            asset: file('3'),
+            made: { step: { settings: { mask: file('b') } } },
+            variants: [{ asset: file('3') }, { asset: file('4'), made: { step: { settings: { mask: file('e') } } } }],
+          },
+        },
+      },
+      [file('b'), file('3'), file('4'), file('e')],
     ],
     [
       "a video step's output and variants with their posters",
@@ -98,6 +127,37 @@ it.each([
   ['with the text that describes it', ['p', 't']],
 ])('a picture copied %s keeps the values of plugins’ recipe fields', (_, ids) => {
   expect(copiedRecipe(ids)?.plugins).toEqual(PLUGINS)
+})
+
+describe('a copied card that follows a shot of a film', () => {
+  const doc = described()
+  const p = doc.nodes['p']!
+  const film = {
+    nodes: {
+      p: {
+        ...p,
+        params: { ...p.params, shotId: 's1', shotSince: 5, lastWords: true, recipe: { ...copiedRecipe(['p', 't']), prompt: '' } },
+      },
+      ...storyOf('s1', '船靠岸'),
+    },
+    edges: {},
+  } as unknown as ProjectDocument
+  const copied = copy(film, ['p'], () => undefined)!
+
+  it.each<[string, ProjectDocument, { shotId?: string; prompt: string }]>([
+    ['goes on following it where the shot is', film, { shotId: 's1', prompt: '' }],
+    ['is of no shot elsewhere, with what the shot said as its own prompt', described(), { prompt: '船靠岸' }],
+  ])('%s', (_, into, { prompt, ...shot }) => {
+    const [{ params, ...node }] = settledIn(copied.nodes, into) as [Copied['nodes'][number]]
+    const { shotId, recipe } = params as unknown as ImageParams
+    // When it came to its shot, and whose words its prompt is, are told of the card itself, not of a copy.
+    expect(Object.keys(params)).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(shotSince|lastWords)$/)]))
+    expect({ words: 'words' in node, shotId, prompt: recipe?.prompt }).toEqual({ words: false, shotId: undefined, ...shot, prompt })
+  })
+
+  it('gives other apps what the shot says', () => {
+    expect(transfer(copied).text).toBe('船靠岸')
+  })
 })
 
 describe('copied cards on the system clipboard', () => {

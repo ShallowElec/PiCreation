@@ -1,10 +1,14 @@
+import { ChildProcess } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LogLevel } from '@picreation/plugin-api'
+import { oomKills } from './oomKills'
 import { jsonLines } from './plugin-host/process'
 import { pluginEnvironment, ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
+
+vi.mock('./oomKills', { spy: true })
 
 let dir: string
 let supervisor: ProcessSupervisor | undefined
@@ -78,6 +82,10 @@ function start(deps: Partial<ProcessDeps> = {}): ProcessSupervisor {
 const json = (more: object = {}) => ({ name: 'json', command: process.execPath, args: [join(dir, 'json.mjs')], ...more })
 const lines = (more: object = {}) => ({ name: 'lines', command: process.execPath, args: [join(dir, 'lines.mjs')], ...more })
 
+/** A program that is not there. */
+const absent = () => ({ name: 'absent', command: join(dir, 'absent'), args: [] })
+const ABSENT = /^absent 无法启动：找不到要用的文件或文件夹，它可能已被移走或删除\nspawn \S+ ENOENT$/
+
 /** Makes the program crash and resolves with why it ended. */
 function crash(program: SupervisedProcess): Promise<Error> {
   return new Promise((resolve) => {
@@ -100,6 +108,18 @@ function alive(pid: number): boolean {
 }
 
 const pids = (owner: string) => supervisor!.list(owner).map((p) => p.pid!)
+
+/** Does `work`, and has `ms` pass while every program hangs in a driver, where not even a kill ends it; then ends them. */
+async function whileHung(ms: number, work: () => unknown): Promise<void> {
+  const kill = vi.spyOn(ChildProcess.prototype, 'kill').mockReturnValue(true)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  work()
+  await vi.advanceTimersByTimeAsync(ms)
+  vi.useRealTimers()
+  const hung = new Set(kill.mock.contexts as ChildProcess[])
+  kill.mockRestore()
+  for (const child of hung) child.kill('SIGKILL')
+}
 
 describe('ProcessSupervisor', () => {
   it('a supervised process becomes ready on its http route', async () => {
@@ -131,6 +151,16 @@ describe('ProcessSupervisor', () => {
     program.write('go')
     await ready
     expect(program.state()).toBe('ready')
+  })
+
+  it.each<[string, object, Partial<ProcessDeps>]>([
+    ['never-ran', {}, { net: { env: () => Promise.reject(new Error('下载失败：网络不可用')) } }],
+    ['never-ran', { command: '/no/such/program' }, {}],
+    ['timed-out', { ready: { line: 'never', timeoutMs: 1 } }, {}],
+    ['exited', { args: ['-e', 'process.exit(1)'], ready: { line: 'never' } }, {}],
+  ])('ready tells a start that failed as %s, for %o, and so it does while it waits to start again', async (code, spec, deps) => {
+    const program = start(deps).supervise(A, 'h', lines({ restart: { initialMs: 60_000 }, ...spec }))
+    for (let i = 0; i < 2; i++) await expect(program.ready()).rejects.toMatchObject({ code })
   })
 
   it('a crash is retried only after the backoff, which doubles', async () => {
@@ -208,6 +238,16 @@ describe('ProcessSupervisor', () => {
     await expect(answer).rejects.toThrow('镜像测速失败')
   })
 
+  it('a program the system cannot start says why in words, and what the system said below them, in the log and not in settings', async () => {
+    const logged: string[] = []
+    const programs = start({ log: (_, level, message) => logged.push(`${level} ${message}`) })
+    const kept = programs.supervise(A, 'kept', absent())
+    await expect(kept.ready()).rejects.toThrow(ABSENT)
+    expect(kept.info().lastError).toBe('absent 无法启动：找不到要用的文件或文件夹，它可能已被移走或删除')
+    await expect(programs.run(A, 'once', absent(), () => {})).rejects.toThrow(ABSENT)
+    expect(logged.filter((line) => /^warn spawn \S+ ENOENT$/.test(line))).toHaveLength(2)
+  })
+
   it('children stop with their plugin', async () => {
     const processes = start()
     await Promise.all([
@@ -269,6 +309,21 @@ describe('ProcessSupervisor', () => {
     const all = [...pids('test.a'), ...pids('test.b')]
     await processes.close()
     expect(all.map(alive)).toEqual([false, false])
+  })
+
+  it('closing waits 15 seconds at most for a program that hangs in a driver, where not even a kill ends it', async () => {
+    const processes = start()
+    await processes.supervise(A, 'h', lines()).ready()
+    const closed = vi.fn()
+    await whileHung(15_000, () => processes.close().then(closed))
+    expect(closed).toHaveBeenCalled()
+  })
+
+  it('a program that hangs when its time to become ready is up does not count as ready', async () => {
+    const program = start().supervise(A, 'h', lines({ ready: { line: 'never', timeoutMs: 1_000 } }))
+    let ready!: Promise<unknown>
+    await whileHung(20_000, () => (ready = program.ready()))
+    await expect(ready).rejects.toThrow('没有就绪')
   })
 
   it('a child gets the Net service’s variables, its libraries’ folders and the kernel’s environment, but not its token', async () => {
@@ -347,6 +402,32 @@ describe('ProcessSupervisor', () => {
     expect(out).toEqual(heard)
   })
 
+  it.each([
+    ['linux for want of memory', 'linux', [7, 8], 'lines 意外退出，可能是内存不足（信号 SIGKILL）'],
+    [
+      'linux by hand or for memory before the system does',
+      'linux',
+      [7, 7],
+      'lines 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',
+    ],
+    ['a linux that does not count', 'linux', [undefined, undefined], 'lines 意外退出，可能是内存不足（信号 SIGKILL）'],
+    ['darwin', 'darwin', [undefined, undefined], 'lines 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）'],
+  ])('a program something else killed on %s ends saying so', async (_, platform, counts, why) => {
+    vi.mocked(oomKills).mockReturnValueOnce(counts[0]).mockReturnValueOnce(counts[1])
+    const own = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: platform })
+    try {
+      const program = start().supervise(A, 'h', lines())
+      await program.ready()
+      const ended = new Promise<Error>((resolve) => program.onExit(resolve))
+      process.kill(program.info().pid!, 'SIGKILL')
+      expect((await ended).message).toBe(why)
+    } finally {
+      Object.defineProperty(process, 'platform', own)
+      vi.mocked(oomKills).mockReset()
+    }
+  })
+
   it('a failure keeps only the start of each long stderr line', async () => {
     await writeFile(join(dir, 'long.mjs'), "console.error('x'.repeat(100_000)); process.exit(1)")
     const program = start().supervise(A, 'h', {
@@ -356,6 +437,26 @@ describe('ProcessSupervisor', () => {
       ready: { line: 'never' },
     })
     await expect(program.ready()).rejects.toThrow(/已退出（代码 1）\nx{4096}$/)
+  })
+
+  it('has a program give way to all others, and keeps what it says out of the log, as its owner asks', async () => {
+    const log = vi.fn()
+    const says = `console.log(os.getPriority()); console.error('Header missing')`
+    const out: string[] = []
+    const { tail } = await start({ log }).run(
+      { ...A, nice: 19, quiet: true },
+      'h',
+      { name: 'ffmpeg', command: process.execPath, args: ['-e', says] },
+      (stream, line) => stream === 'stdout' && out.push(line),
+    )
+    expect([out, tail, log.mock.calls]).toEqual([['19'], ['Header missing'], []])
+  })
+
+  it('has a program give way to all others as its spec asks', async () => {
+    const out: string[] = []
+    const spec = { name: 'small', command: process.execPath, args: ['-e', 'console.log(os.getPriority())'], nice: 19 }
+    await start().run(A, 'h', spec, (stream, line) => stream === 'stdout' && out.push(line))
+    expect(out).toEqual(['19'])
   })
 
   it('unlocked installs are logged', async () => {

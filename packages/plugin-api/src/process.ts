@@ -25,6 +25,8 @@ export interface ProcessSpec {
    * gets the proxy and, for each, the variables of the mirror the Net service chose. An unknown id adds nothing.
    */
   net?: string[]
+  /** How much it gives way to other programs, as `nice` counts it, up to 19; as much as the kernel when left out. */
+  nice?: number
   /** Shared libraries it loads, each needed first and its folder put where the system's loader looks. */
   components?: ComponentId[]
   /** Finds a free port on 127.0.0.1 for it, which replaces `{port}` in `args`. */
@@ -72,20 +74,34 @@ export type ProcessState =
   /** It exited or failed to start; `ready()` starts it again. */
   | 'exited'
 
+/** Why a program is not up, as `code` on the error of its `ready()`. */
+export type StartFailure =
+  /** It never ran: its shared libraries, its environment or a free port could not be had, or the system did not run it. */
+  | 'never-ran'
+  /** It ran, and was stopped as it was not up in the time its `ready` gives it. */
+  | 'timed-out'
+  /** It ran, and ended by itself. */
+  | 'exited'
+
 /** One program the kernel supervises for the plugin; it starts at the first `ready()`. */
 export interface Supervised {
   readonly name: string
   state(): ProcessState
   /**
    * Starts it if it is not running and resolves once it is up, with its port; rejects when it fails to start, with its
-   * last lines of stderr, and, during a restart wait, with why it went down.
+   * last lines of stderr, and, during a restart wait, with why it went down: which way, its `code` says (`StartFailure`).
+   * One stopped on request has none.
    */
   ready(): Promise<{ port?: number }>
   /** Writes `line` and a line break to its stdin; a line written while it starts goes in once it has been spawned. */
   write(line: string): void
   /** Hears each line it writes, without its line break, cut at 1,048,576 characters; returns how to stop. */
   onLine(listener: (stream: 'stdout' | 'stderr', line: string) => void): () => void
-  /** Hears every end of it, whether it crashed, failed to start or was stopped, with why; returns how to stop. */
+  /**
+   * Hears every end of it, whether it crashed, failed to start or was stopped, with why; returns how to stop. The first
+   * line of why is the app's, and says 可能是内存不足 where Linux killed it because the computer's memory ran
+   * out; the lines below it are the program's last ones.
+   */
   onExit(listener: (error: Error) => void): () => void
   /** Asks it to stop as `stop` says, and resolves once it has exited. */
   stop(): Promise<void>

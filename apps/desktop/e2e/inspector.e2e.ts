@@ -20,15 +20,15 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(760 * 0.55, 0)
     const [star, panel] = [await window.locator('.corner .star').boundingBox(), await sheet.boundingBox()]
     expect(star && panel && star.y + star.height <= panel.y).toBe(true)
-    // Editing shows no sheet, so the timeline keeps to the bottom edge instead of standing where the sheet would be.
+    // Editing takes the whole page. Its own panel and state row replace the canvas sheet.
     const picture = node(window, '雾中灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.click()
     await window.keyboard.press('e')
-    await expect(sheet).toHaveCount(0)
-    const timeline = window.locator('.timeline')
-    await expect(timeline).toBeVisible()
-    await expect.poll(async () => (await timeline.boundingBox())?.y).toBeGreaterThan(760 * 0.55)
+    const edit = window.locator('.edit-page')
+    await expect(edit).toBeVisible()
+    await expect(edit.getByRole('complementary', { name: '编辑面板' })).toBeVisible()
+    await expect(edit.getByRole('list', { name: '编辑步骤' })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -48,8 +48,8 @@ test('in an 800 × 640 page with the sheet open, the rail fits between the proje
     const sheet = window.getByRole('complementary', { name: '参数面板' })
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(640 * 0.55, 0)
     const box = (selector: string) => window.locator(selector).boundingBox()
-    const [rail, bar, star, panel] = await Promise.all([box('.rail'), box('.project-cluster'), box('.corner .star'), sheet.boundingBox()])
-    if (!rail || !bar || !star || !panel) throw new Error('the rail, the project bar, ✦ or the sheet is missing')
+    const [rail, bar, star, panel] = await Promise.all([box('.rail'), box('.frame-header'), box('.corner .star'), sheet.boundingBox()])
+    if (!rail || !bar || !star || !panel) throw new Error('the rail, the header, ✦ or the sheet is missing')
     expect(rail.y).toBeGreaterThanOrEqual(bar.y + bar.height)
     expect(rail.y + rail.height).toBeLessThanOrEqual(star.y)
     expect(star.y + star.height).toBeLessThanOrEqual(panel.y)
@@ -173,9 +173,8 @@ test('an edit step’s model menu opens whole beside the step’s settings, and 
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.click()
     await window.keyboard.press('e')
-    await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '指令编辑' }).click()
-    await window.locator('[data-tip^="模型：自动"]').click()
+    const panel = window.getByRole('complementary', { name: '编辑面板' })
+    await panel.locator('[data-tip^="模型：自动"]').click()
     await expect(window.locator('.menu')).toBeVisible()
     expect(await drawnWhole(window)).toBe(true)
     const row = window.locator('.menu .picker-row[aria-label]:not([aria-disabled])').first()

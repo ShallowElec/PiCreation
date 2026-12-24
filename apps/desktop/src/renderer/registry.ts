@@ -10,8 +10,9 @@ import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import type { StepFields } from '@picreation/kernel/shared/exported'
 import { SCOPES, type Scope } from '@picreation/kernel/shared/auth'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
-import { reason } from './actions/commands'
+import { wordsOf } from '../shared/failure'
 import { api } from './bridge'
 import { chordText, keymapOf, withKeys, type KeyBinding } from './keymap'
 import { useStore, type Focus, type State, type Store } from './store'
@@ -25,18 +26,16 @@ export interface PageContext {
 }
 
 /**
- * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `review`,
- * `depth` or `library` instead of it; `downloads` while there are any; `scope.<scope>` for each scope the page's token
- * holds; `presence` while someone else is there.
+ * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), `depth` with
+ * `edit` while a picture's page shows it in 3D, or `review` instead of them; `downloads` while there are any;
+ * `scope.<scope>` for each scope the page's token holds; `presence` while someone else is there.
  */
 export function whenContext(focus: Omit<Focus, 'comparing'>, page: PageContext): WhenContext {
   const mode = focus.review
     ? { review: true }
     : focus.depth
-      ? { depth: true }
-      : focus.library
-        ? { library: true }
-        : { canvas: true, selection: focus.selection, edit: focus.edit, mask: focus.mask }
+      ? { depth: true, edit: focus.edit }
+      : { canvas: true, selection: focus.selection, edit: focus.edit, mask: focus.mask }
   const scopes = Object.fromEntries(page.scopes.map((scope) => [`scope.${scope}`, true]))
   return { ...mode, downloads: page.downloads, ...scopes, presence: page.others }
 }
@@ -45,10 +44,10 @@ export function whenContext(focus: Omit<Focus, 'comparing'>, page: PageContext):
  * Every context a page whose token holds every scope can be in: each focus, with and without downloads and others. Two
  * bindings of one chord conflict when both hold in one of them (keymap.ts `holderOf`).
  */
-export const EVERY_CONTEXT: readonly WhenContext[] = Array.from({ length: 256 }, (_, n) =>
+export const EVERY_CONTEXT: readonly WhenContext[] = Array.from({ length: 128 }, (_, n) =>
   whenContext(
-    { depth: !!(n & 1), library: !!(n & 2), selection: !!(n & 4), edit: !!(n & 8), mask: !!(n & 16), review: !!(n & 32) },
-    { downloads: !!(n & 64), scopes: SCOPES, others: !!(n & 128) },
+    { depth: !!(n & 1), selection: !!(n & 2), edit: !!(n & 4), mask: !!(n & 8), review: !!(n & 16) },
+    { downloads: !!(n & 32), scopes: SCOPES, others: !!(n & 64) },
   ),
 )
 
@@ -135,14 +134,14 @@ export function useKeyOf(store: Store): (command: AppCommand) => string {
  * checks, so the rules come from the kernel, read again whenever the index changes. Null until they are in; `problem`
  * says why they could not be read.
  */
-export function useSiteRules(store: Store): { rules: SiteShellRule[] | null; problem?: string } {
+export function useSiteRules(store: Store): { rules: SiteShellRule[] | null; problem?: Worded } {
   const { entries } = useStore(store, (s) => s.contributions)
-  const [read, setRead] = useState<{ rules: SiteShellRule[] | null; problem?: string }>({ rules: null })
+  const [read, setRead] = useState<{ rules: SiteShellRule[] | null; problem?: Worded }>({ rules: null })
   useEffect(() => {
     let current = true
     api.siteRules().then(
       (rules) => current && setRead({ rules }),
-      (error: unknown) => current && setRead({ rules: null, problem: reason(error) }),
+      (error: unknown) => current && setRead({ rules: null, problem: wordsOf(error) }),
     )
     return () => {
       current = false

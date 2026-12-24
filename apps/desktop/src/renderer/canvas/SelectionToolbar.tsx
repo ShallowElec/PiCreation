@@ -7,15 +7,19 @@
  */
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { readImage, stepChain } from '@picreation/kernel/shared/image'
+import { staleSteps } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import * as icon from '../icons'
 import { useNarrow } from '../narrow'
-import { useKeyOf, useMenu } from '../registry'
+import { useEditSteps, useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
 import { cardActions, lined, type CardAction, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
+import { useStepChecks } from './EditLayer'
 import { toolbarSpot } from './geometry'
+import { useLostCheck } from './hooks/useCheck'
 import type { View } from './view'
 
 /** Screen px the toolbar keeps from what is selected. */
@@ -96,7 +100,7 @@ export function MoreMenu({
               label={command.data.title}
               onPick={() => {
                 close()
-                act.runPluginCommand(contributionId(command))
+                void act.runPluginCommand(contributionId(command))
               }}
             />
           ))}
@@ -116,7 +120,7 @@ export function ActionButton({ action: a, compact = false }: { action: CardActio
     <icon.IconButton
       label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
       {...(named && { name: a.label })}
-      onClick={() => a.run(null)}
+      onClick={(e) => a.run(e.currentTarget)}
     >
       {(!named || a.id === 'imageToVideo' || a.id === 'compare') && a.icon}
     </icon.IconButton>
@@ -155,10 +159,14 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
   useStore(store, (s) => s.backend)
   useStore(store, (s) => s.envs)
   useStore(store, (s) => s.preferences.exportFolder)
+  // 继续 names what the steps out of date cost, once they are checked.
+  const p = readImage(node)
+  useStepChecks(store, id, p && staleSteps(stepChain(p)).length > 0 ? p : null, useEditSteps(store))
   const narrow = useNarrow()
   const key = useKeyOf(store)
+  const check = useLostCheck(store, id)
   if (!node) return null
-  const actions = cardActions(store, [id], verbs, key)
+  const actions = cardActions(store, [id], verbs, key, null, check)
   // On a phone, 图生视频 wins the last free spot over 做同款; if it is unavailable, 做同款 remains visible.
   const demoteSame = narrow && actions.some((a) => a.id === 'imageToVideo')
   return (

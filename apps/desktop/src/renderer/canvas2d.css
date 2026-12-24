@@ -60,7 +60,7 @@ body,
  * (comparing, editing, searching, liked only, in depth) treat it as they treat a picture.
  */
 .node.card2d,
-.card2d.draft-card {
+.card2d:is(.draft-card, .making-card) {
   --t: 1;
   box-sizing: border-box;
   transform-style: flat;
@@ -86,9 +86,9 @@ body,
 
 /*
  * A new picture's card (DraftCard) is not a `.node` yet: placed as one, it stays over the cards around it, and its
- * chips' menus open past its edge, as a hovered card's do.
+ * chips' menus open past its edge, as a hovered card's do. So it is while the kernel is asked for it.
  */
-.card2d.draft-card {
+.card2d:is(.draft-card, .making-card) {
   position: absolute;
   left: 0;
   top: 0;
@@ -186,17 +186,11 @@ body,
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.88);
 }
 
-.stage.contrast-backdrop .starters :is(h2, .starter-hint, .starters-empty) {
+.stage.contrast-backdrop .starters :is(h2, .starters-empty) {
   color: #fff;
   text-shadow:
     0 1px 1px rgb(0 0 0 / 0.94),
     0 0 6px rgb(0 0 0 / 0.82);
-}
-
-.stage.contrast-backdrop .starter-sample {
-  background: rgb(0 0 0 / 0.56);
-  color: #fff;
-  box-shadow: 0 1px 5px rgb(0 0 0 / 0.48);
 }
 
 .card2d-tag {
@@ -415,8 +409,41 @@ body,
   background: var(--sr-star);
 }
 
+/* Over the card's box rather than in its media, it stands where a run's state does. */
+.card2d-state.making {
+  left: 9px;
+  top: 9px;
+}
+
+/* Nothing counts how far it is, so its dot breathes, as the star does while something is under way. */
+.card2d-state.making::before {
+  animation: mark-breathe 1.8s ease-in-out infinite;
+}
+
+:root[data-motion='off'] .card2d-state.making::before,
+:root.gpu-busy .card2d-state.making::before {
+  animation: none;
+}
+
 .card2d-state.failed {
   color: var(--sr-err);
+}
+
+/* What a run waits for, cut to the picture's width, the whole of it in its tip, and under it what may be pressed instead. */
+.card2d-state.waits {
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+}
+
+.card2d-state.waits > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card2d-instead {
+  position: absolute;
+  left: 8px;
+  top: 36px;
 }
 
 /* At `compact` the badge is a dot in its state's colour, its words in its tip (RunDot), as a title row's warning is. */
@@ -514,6 +541,14 @@ body,
   flex-direction: column;
   gap: 8px;
   padding: 9px 12px 10px;
+}
+
+/* What the picture above did not follow of its request (`Made.note`), cut to a line. */
+.card2d-note {
+  overflow: hidden;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .card2d-line {
@@ -621,6 +656,23 @@ body,
   display: none;
 }
 
+/* The way back to the words of the card's shot stands at the end of its line, clear of the prompt. */
+.prompt-field.one-line .prompt-restore {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  padding: 0;
+}
+
+.node.card2d .card2d-line .prompt-field.one-line:has(.prompt-restore) {
+  padding-right: 32px;
+}
+
+.prompt-field.one-line:has(.prompt-restore) .prompt-rest {
+  right: 32px;
+}
+
 /* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
 .card2d-controls {
   display: flex;
@@ -719,10 +771,9 @@ body,
 
 /*
  * On a card every chip with a value shows ⌄, which the row measures (CardControls); ⚙, an icon, and 缺 N 项, a badge
- * on the run button, go without. The edit timeline's round ＋ has room for its sign alone.
+ * on the run button, go without.
  */
-.card2d .chip:not(:has(> .card2d-value)) > .chip-chevron,
-.timeline > .chip-wrap > .chip > .chip-chevron {
+.card2d .chip:not(:has(> .card2d-value)) > .chip-chevron {
   display: none;
 }
 
@@ -953,6 +1004,16 @@ body,
   gap: var(--over-gap);
 }
 
+/* A card of words says below its box what a picture's says over its media: how the kernel gets on with making it. */
+.card2d-under {
+  margin-top: 8px;
+}
+
+.card2d-under .card2d-state {
+  position: static;
+  width: max-content;
+}
+
 /* Above a video's length and scrubber, as the count is. */
 .card2d .clip-length ~ .card2d-over {
   bottom: var(--over-video);
@@ -1123,6 +1184,10 @@ body,
   text-overflow: ellipsis;
 }
 
+.card2d-reason.opens {
+  cursor: pointer;
+}
+
 .card2d-error .chip {
   order: 2;
   height: var(--over-chip);
@@ -1135,6 +1200,15 @@ body,
   order: 1;
   background: #ffffff10;
   color: var(--sr-t1);
+}
+
+/* Under the chips, over the whole band; on media too short for it, what is over the media scrolls. */
+.card2d-error .said-box {
+  order: 4;
+}
+
+.card2d-over:has(.said-box) {
+  overflow-y: auto;
 }
 
 /* The count of results, at the end of the chips, where the band covers its corner of the media. */
@@ -1215,6 +1289,7 @@ body,
 
 .prompt-full-toggle,
 .prompt-copy,
+.prompt-restore,
 .prompt-summary .chip {
   display: inline-flex;
   align-items: center;
@@ -1242,7 +1317,8 @@ body,
   color: var(--sr-type-text);
 }
 
-.prompt-summary svg {
+.prompt-summary svg,
+.prompt-restore svg {
   width: 14px;
   height: 14px;
 }
@@ -1251,7 +1327,8 @@ body,
   transform: rotate(-90deg);
 }
 
-.prompt-summary button:hover {
+.prompt-summary button:hover,
+.prompt-restore:hover {
   background: var(--sr-chip);
   color: var(--sr-t1);
 }
@@ -2406,7 +2483,7 @@ body,
 }
 
 /*
- * The chrome's clusters (chrome/Corners.tsx, TopClusters.tsx, ViewMenu.tsx): floating on the canvas, outside the world,
+ * The chrome's clusters (chrome/Corners.tsx, ViewMenu.tsx): floating on the canvas, outside the world,
  * each a pill of `chrome` with a 1 px border and one static shadow; no blur behind them.
  */
 .cluster {
@@ -2530,161 +2607,6 @@ body,
   top: 44px;
 }
 
-.project-cluster {
-  left: 12px;
-  top: 12px;
-  height: 38px;
-  padding-right: 6px;
-}
-
-.workspace-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.workspace-tabs.cluster {
-  top: 12px;
-  left: 50%;
-  height: 38px;
-  padding: 3px;
-  transform: translateX(-50%);
-}
-
-.workspace-tab {
-  height: 30px;
-  padding: 0 13px;
-  border-radius: 999px;
-  color: var(--sr-t3);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    background var(--sr-quick),
-    color var(--sr-quick);
-}
-
-.workspace-tab:hover:not(:disabled) {
-  color: var(--sr-t1);
-  background: oklch(0.975 0.014 85 / 0.06);
-}
-
-.workspace-tab.active {
-  background: var(--sr-s3);
-  color: var(--sr-t1);
-  font-weight: 600;
-}
-
-.workspace-tab:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.project-name {
-  max-width: 20em;
-  overflow: hidden;
-  padding: 0 6px;
-  color: var(--sr-t1);
-  font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Room round the save dot, so its tip comes up without aiming at 8 px. */
-.save-dot {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-}
-
-.project-cluster input.rename {
-  width: 14em;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 8px;
-  outline: none;
-  background: var(--sr-field);
-  color: var(--sr-t1);
-  font-size: 13px;
-}
-
-.project-cluster > .flyout {
-  left: 0;
-  top: calc(100% + 8px);
-}
-
-.people-cluster {
-  right: 12px;
-  top: 12px;
-  min-height: 38px;
-  gap: 10px;
-  padding: 3px 12px;
-}
-
-/* The cluster is the surface: a pill in it is only what it holds, not a second floating card. */
-.people-cluster .billing-pill {
-  padding-block: 0;
-  background: none;
-  backdrop-filter: none;
-  box-shadow: none;
-}
-
-/* Where the library is, beside the way back, in the project's words. */
-.library-title {
-  margin: 0;
-  padding: 0 6px;
-  color: var(--sr-t1);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.presence {
-  position: relative;
-  display: flex;
-  padding-left: 6px;
-}
-
-.presence .person {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-left: -6px;
-  border: 2px solid var(--sr-chrome);
-  border-radius: 50%;
-  background: oklch(var(--sr-line-lit) var(--hue));
-  color: var(--sr-star-ink);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.presence .person.more {
-  background: var(--sr-chip);
-  color: var(--sr-t2);
-}
-
-.spend {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.spend .ui-stat {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.spend .ui-meter-track {
-  width: 64px;
-  height: 3px;
-}
-
 /* The zoom pill in the bottom-right corner, under the minimap; its view menu opens above it, at its right edge. */
 .zoom-cluster {
   right: 16px;
@@ -2727,26 +2649,53 @@ body,
 }
 
 /*
- * The empty canvas's starters (canvas/Starters.tsx), in the middle of the window. They rise into place as they come; the
- * gaps between them let presses through to the canvas, so a double-click there still makes a picture.
+ * The room for what an empty canvas starts with: clear of the tool rail on both sides, so that is centred, and of what
+ * stands along the window's top and foot. The space above the panel, not the panel's own height, says where its head is:
+ * about the middle of the window for what it shows at first. So the panel grows downwards with its head in place, and
+ * what would reach below the room takes from that space, which it gives back.
  */
-.starters {
+.start-room {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  translate: -50% -50%;
+  inset: 58px 72px 72px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  width: min(768px, calc(100% - 144px));
   pointer-events: none;
+}
+
+.start-room::before {
+  content: '';
+  flex: 0 1 calc(46% - 191px);
+}
+
+/* One line that the canvas is empty has nothing below it to leave room for. */
+.start-room:has(.starters-empty)::before {
+  flex-basis: 46%;
+}
+
+/*
+ * What an empty canvas starts with (canvas/Starters.tsx). It scrolls where the window has no room for all of it
+ * (useWheel.ts); a press in its gaps still reaches the canvas it is drawn in, so a double-click there makes a picture.
+ * Its padding keeps the edges' focus rings from being cut off.
+ */
+.starters {
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(728px, 100%);
+  max-height: 100%;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
   animation: starters-in var(--sr-gentle) var(--sr-drift) backwards;
 }
 
 @keyframes starters-in {
   from {
-    translate: -50% calc(-50% + 48px);
+    translate: 0 48px;
   }
 }
 
@@ -2754,151 +2703,549 @@ body,
   animation: none;
 }
 
-.starters button {
-  pointer-events: auto;
+/* The share card and the add panel come up where this stands: it steps aside while one shows, and is as it was after. */
+body:has(.deliver-card, .add-panel) .starters {
+  visibility: hidden;
 }
 
 .starters-empty {
   margin: 0;
   font-size: 14px;
+  text-align: center;
   color: var(--sr-t3);
 }
 
 .starters h2 {
-  margin: 0 0 4px;
-  font-size: 22px;
-  line-height: 28px;
+  margin: 0 0 6px;
+  font-size: 23px;
+  line-height: 32px;
+  font-weight: 650;
+  text-align: center;
+  color: var(--sr-t1);
+}
+
+.start-ask {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 16px 14px;
+  border-radius: 16px;
+  background: var(--sr-s1);
+}
+
+.start-words {
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+  min-height: 58px;
+  max-height: 156px;
+  margin: 0 0 6px;
+  padding: 0;
+  overflow-y: auto;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--sr-t1);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 26px;
+  resize: none;
+}
+
+.start-words::placeholder,
+p.start-words {
+  color: var(--sr-t3);
+}
+
+/* A new picture's own controls, with room for all of them: each as wide as what it says, and 生成 at the end. */
+.start-row .card2d-shared,
+.start-row .card2d-shared > .chip-wrap {
+  flex: 0 1 auto;
+}
+
+.start-row > .card2d-estimate {
+  margin-inline: auto 6px;
+}
+
+.start-row > .card2d-estimate + .card2d-go {
+  margin-left: 0;
+}
+
+/* Without words 生成 has nothing to make: the whole of it is dimmed, not its word alone. */
+.card2d-go:has(> .card2d-run:disabled) {
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+}
+
+/* The ways to start, side by side, in the panel or in a run button's menu (firstRun/start.tsx). */
+.start-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 10px;
+}
+
+.start-ask > .start-ways {
+  margin-top: 6px;
+}
+
+.start-way {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 11px;
+  padding: 13px 14px;
+  border-radius: 11px;
+  background: var(--sr-s2);
+}
+
+.start-way > svg {
+  grid-row: 1 / span 2;
+  width: 20px;
+  height: 20px;
+  color: var(--sr-t2);
+}
+
+.start-way h3 {
+  justify-self: start;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sr-t1);
+}
+
+.start-line {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--sr-t3);
+}
+
+.start-line .bad {
+  color: var(--sr-err);
+}
+
+.start-way > .btn {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+
+.start-way > .btn:not(.primary) {
+  background: var(--sr-s4);
+}
+
+.start-way > .btn:not(.primary):hover:not(:disabled) {
+  background: var(--sr-s5);
+}
+
+/* The rest of what this computer is offered, a step back: one line under the ways. */
+.start-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 12px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--sr-t3);
+}
+
+.start-under > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.start-under a:has(> .ui-chip) {
+  text-decoration: none;
+}
+
+.start-path {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.start-model {
+  font-weight: 500;
+  color: var(--sr-t2);
+}
+
+.start-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* What else makes pictures here, under the other models: far enough apart that each reads as a way of its own. */
+.start-under.start-else {
+  column-gap: 20px;
+}
+
+/* The platforms, or the other models, in the ways' place, under the way back to them. */
+.start-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin: 0 0 6px -7px;
+  padding: 0 10px 0 4px;
+  border-radius: 7px;
+  color: var(--sr-t1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.start-back:hover {
+  background: var(--sr-s2);
+}
+
+.start-back svg {
+  width: 16px;
+  height: 16px;
+}
+
+.start-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-item {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 50px;
+  padding: 0 10px 0 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--sr-t3);
+}
+
+.start-item.used,
+.start-item[role='radio']:hover:not(:disabled),
+.start-item[aria-checked='true'] {
+  background: var(--sr-s2);
+}
+
+.start-item[aria-checked='true'] {
+  box-shadow: inset 0 0 0 1px var(--sr-s5);
+}
+
+.start-name {
+  flex: none;
+  min-width: 124px;
   font-weight: 600;
   color: var(--sr-t1);
 }
 
-.starter-cards {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 16px;
+.start-price {
+  flex: none;
+  min-width: 78px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
-/* Each starter as large as what it holds: its tile beside its name, and why it cannot be used under the name. */
-.starter {
+.start-price .ui-mono {
+  font-size: 13px;
+  color: var(--sr-t2);
+}
+
+.start-key {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.start-key input {
   box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px 10px 10px;
-  border: 1px solid var(--sr-field);
-  border-radius: 14px;
-  background: var(--sr-card);
-  color: var(--sr-t1);
-  font-size: 14px;
-  text-align: left;
-}
-
-.starter:hover:not([aria-disabled='true']) {
-  border-color: var(--sr-line-hi);
-}
-
-.starter[aria-disabled='true'] {
-  cursor: default;
-}
-
-.starter[aria-disabled='true'] :is(.add-tile, .starter-name) {
-  opacity: 0.45;
-}
-
-.starter .add-tile {
-  width: 32px;
+  flex: 1;
+  min-width: 0;
   height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--sr-s1);
+  color: var(--sr-t1);
+  font: inherit;
 }
 
-.starter .add-tile svg {
-  width: 18px;
-  height: 18px;
+.start-key input::placeholder {
+  color: var(--sr-t3);
 }
 
-.starter-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.start-item .btn {
+  background: var(--sr-s3);
 }
 
-.starter small {
+.start-item .btn:hover:not(:disabled) {
+  background: var(--sr-s4);
+}
+
+.start-steps,
+.start-note {
+  margin: 6px 14px 10px;
   font-size: 12px;
-  color: var(--sr-t4);
+  line-height: 20px;
+  color: var(--sr-t3);
 }
 
-.starter-add,
-.starter-sample,
-.starter-story {
-  display: flex;
+.start-steps {
+  padding-left: 18px;
+}
+
+.start-more {
+  align-self: flex-start;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 36px;
+  gap: 6px;
+  height: 34px;
   padding: 0 14px;
   border-radius: 8px;
-  color: var(--sr-t2);
+  color: var(--sr-t3);
   font-size: 13px;
 }
 
-.starter-add {
-  background: var(--sr-chip);
-}
-
-.starter-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 8px;
-  pointer-events: auto;
-}
-
-.starter-story {
-  border: 1px solid var(--sr-field);
-  background: color-mix(in srgb, var(--sr-card) 82%, var(--sr-accent));
-}
-
-.starter-add:hover,
-.starter-sample:hover:not(:disabled),
-.starter-story:hover {
-  background: var(--sr-field);
+.start-more:hover {
   color: var(--sr-t1);
 }
 
-.starter-add kbd {
-  font: inherit;
-  font-size: 11px;
-  color: var(--sr-t4);
+.start-more[aria-expanded='true'] > svg {
+  rotate: 180deg;
 }
 
-.starter-hint {
-  margin: 0;
-  font-size: 13px;
-  color: var(--sr-t4);
+/* In the app's palette, as everywhere else, not the browser's blue; each keeps to one line. */
+:is(.start-ask, .start-menu) .link {
+  color: var(--sr-star);
+  font-size: inherit;
+  white-space: nowrap;
 }
 
-/* On a phone or in a short window: smaller cards and gaps, so the starters keep to the middle. */
-@media (width < 640px), (height < 500px) {
-  .starters,
-  .starter-cards {
-    gap: 12px;
+:is(.start-ask, .start-menu) .link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+/* 确认清除 in the colour of what it undoes, and its 取消 as quiet as the row's other words. */
+:is(.start-ask, .start-menu) .link.bad {
+  color: var(--sr-err);
+}
+
+:is(.start-ask, .start-menu) .link.quiet-link {
+  color: var(--sr-t3);
+}
+
+:is(.start-ask, .start-menu) > .engine-offer {
+  margin: 12px 4px 0;
+}
+
+/* The other beginnings: each a picture of what it makes, its word over the foot of it. */
+.start-pictures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.start-picture {
+  position: relative;
+  height: 150px;
+  overflow: hidden;
+  border-radius: 13px;
+  background: var(--sr-s1);
+  color: var(--sr-t1);
+  text-align: left;
+  transition: background var(--sr-quick);
+}
+
+.start-picture:hover:not(:disabled) {
+  background: var(--sr-s2);
+}
+
+.start-picture::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 30%, oklch(from var(--sr-void) l c h / 0.86));
+}
+
+.start-word {
+  position: absolute;
+  z-index: 1;
+  left: 14px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.start-word svg {
+  width: 16px;
+  height: 16px;
+}
+
+.start-script {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 16px 18px;
+  font-size: 12px;
+  line-height: 19px;
+  color: var(--sr-t2);
+}
+
+.start-script b {
+  font-weight: 600;
+  color: var(--sr-t1);
+}
+
+.start-script i {
+  margin-right: 14px;
+  font-style: normal;
+  color: var(--sr-t3);
+}
+
+/* Two shots: a still each, over the first of its words. */
+.start-shots {
+  position: absolute;
+  inset: 14px 16px auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.start-shots i {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 5px;
+  background: url('./canvas/start/shot-1.webp') center / cover;
+  opacity: 0.9;
+}
+
+.start-shots i + i {
+  background-image: url('./canvas/start/shot-2.webp');
+}
+
+.start-shots i::before,
+.start-shots i::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: calc(100% + 5px);
+  width: 90%;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--sr-s4);
+}
+
+.start-shots i::after {
+  top: calc(100% + 13px);
+  width: 60%;
+}
+
+/* Three pictures, the middle one over the others. */
+.start-files i {
+  position: absolute;
+  left: 20px;
+  top: 20px;
+  width: 104px;
+  height: 78px;
+  border-radius: 7px;
+  background: url('./canvas/start/file-1.webp') center / cover;
+  box-shadow:
+    0 0 0 2px var(--sr-s1),
+    0 6px 18px #0008;
+  opacity: 0.95;
+  rotate: -7deg;
+}
+
+.start-files i:nth-child(2) {
+  z-index: 1;
+  left: calc(50% - 52px);
+  top: 13px;
+  background-image: url('./canvas/start/file-2.webp');
+  rotate: none;
+}
+
+.start-files i:nth-child(3) {
+  left: auto;
+  right: 20px;
+  background-image: url('./canvas/start/file-3.webp');
+  rotate: 6deg;
+}
+
+/* 海边灯塔 of the sample board, as on the project page (home.css). */
+.start-picture.sample::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('./home/sample.webp') center / cover;
+  opacity: 0.62;
+  transition: opacity var(--sr-quick);
+}
+
+.start-picture.sample:hover:not(:disabled)::before {
+  opacity: 0.8;
+}
+
+:root[data-motion='off'] :is(.start-picture, .start-picture::before) {
+  transition: none;
+}
+
+/* On a phone or in a narrow window everything goes under each other, and the panel scrolls. */
+@media (width < 640px) {
+  .start-room {
+    inset-inline: 56px;
   }
 
-  .starters {
-    width: calc(100% - 112px);
+  .start-row,
+  .start-item {
+    flex-wrap: wrap;
   }
 
-  .starter {
-    gap: 8px;
-    padding: 8px 12px 8px 8px;
+  .start-way > .btn {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-content: center;
+    margin-top: 8px;
   }
 
-  .starter .add-tile {
-    width: 24px;
-    height: 24px;
+  .start-item {
+    gap: 8px 14px;
+    padding-block: 10px;
   }
 
-  .starter .add-tile svg {
-    width: 14px;
-    height: 14px;
+  .start-key {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .start-pictures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .start-picture {
+    height: 120px;
   }
 }
 
@@ -2961,18 +3308,6 @@ body,
   #root:has(.canvas > .inspector) .agent-dock {
     --agent-right: 608px;
   }
-}
-
-/*
- * A focus view's bar holds the bottom's middle, and while its groups are empty, what fills them the two lines over it:
- * the line and its receipt go above both, 12 px clear.
- */
-#root:has(.focus-groups) .agent-dock {
-  bottom: 68px;
-}
-
-#root:has(.focus-hint) .agent-dock {
-  bottom: 120px;
 }
 
 .agent-dock .flyout.receipt {
@@ -3100,21 +3435,6 @@ body,
   .canvas:has(> .inspector) > .inspector {
     max-height: calc(100% - 128px);
   }
-
-  /* Editing hides the zoom pill, and the inspector reaches the window's foot beside the timeline, its 输出 in view. */
-  .canvas.editing > .inspector {
-    max-height: calc(100% - 76px);
-  }
-}
-
-/*
- * The edit timeline keeps clear of the inspector, which would otherwise cover its end and its add chip (shell.css
- * `.edit-bar`). In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing
- * 原图 never moves it; with the inspector folded to its tab it is centred under the picture again, as a timeline too
- * long for the middle of a narrow window would else stay off to the picture's left, with nothing at its right.
- */
-.canvas:is(.editing, :has(> .inspector)):not(:has(> .inspector-tab)) .edit-bar {
-  --edit-room: 352px;
 }
 
 .inspector-head {
@@ -3335,12 +3655,6 @@ body,
   color: var(--sr-t1);
 }
 
-/* In a focus view: a history entry's picture, what made it, and the way to make it current again. */
-.inspector-still {
-  width: 100%;
-  border-radius: 10px;
-}
-
 .inspector-stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3414,9 +3728,9 @@ body,
 }
 
 /*
- * The focus view (canvas/FocusScene.tsx): the picture looked into and its groups, in the world, so the camera's one
- * transform moves them all. Built while its picture is selected and shown once it opens; the cards around it leave the
- * scene meanwhile, so none stands in front of the older results, and a click beside the view goes back to the canvas.
+ * The 3D view of a picture's page (canvas/FocusScene.tsx): the picture and the cards around it, in the world, so the
+ * camera's one transform moves them all. Built while its picture is selected and shown once it opens; the canvas's other
+ * cards leave the scene meanwhile, so none stands in front of the older results.
  */
 .focus-scene {
   position: absolute;
@@ -3444,9 +3758,8 @@ body,
 }
 
 /*
- * Flattening into the editor, the groups slide out past the window's edges as the camera goes there: the inputs and their
- * wires to the left, the older results to the right and back, the plugins' cards down. The steps stay: the editor's
- * timeline takes their place along the bottom. Esc slides them back in.
+ * As the page lays the picture flat, what stands around it slides out past the window's edges as the camera goes there:
+ * the inputs and their wires to the left, the older results to the right and back, the plugins' cards down.
  */
 .focus-wires,
 .focus-card {
@@ -3483,19 +3796,13 @@ body,
   cursor: pointer;
 }
 
-.focus-card > img,
-.focus-card > .focus-empty {
+.focus-card > img {
   display: grid;
   place-items: center;
   width: 100%;
   height: 100%;
   border-radius: 11px;
   object-fit: cover;
-}
-
-.focus-empty-word {
-  color: var(--sr-t2);
-  font-size: 13px;
 }
 
 /*
@@ -3523,99 +3830,19 @@ body,
   opacity: 1;
 }
 
-/* A clip's play and pause, bottom left over its scrubber, opposite its length; a control, at its size on a card. */
+/* A clip's play and pause, at the picture's top right: over its scrubber, the row of states would lie over it. */
 .focus-play {
   position: absolute;
-  left: 8px;
-  bottom: 14px;
+  top: 8px;
+  right: 8px;
   zoom: var(--control, 1);
   border-radius: 999px;
   background: #0e0c09c8;
 }
 
-/*
- * The picture's run button, under it as on its card; a failed run's reason is over the picture's foot (.focus-reason),
- * as a second line here would push the button onto the step cards: these controls keep their size on screen, so the
- * smaller the view, the more room a line takes in the world. The row's 10 px offset and 30 px height are focus.ts
- * RUN_ROW, which the step cards stand clear of. It is no wider than the room under the picture (--run-room, focus.ts
- * RUN_SIDE), so it stays clear of the inputs at its left, however low the lowest reaches.
- */
-.focus-run {
-  position: absolute;
-  left: 50%;
-  top: calc(100% + 10px);
-  translate: -50% 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  /* Its own width, not what is left of the picture's right of its middle, which would wrap the button's words. */
-  width: max-content;
-  max-width: var(--run-room, none);
-  cursor: default;
-  zoom: var(--control, 1);
-}
-
-/*
- * Over the foot of the picture, as wide as it and on two lines at most, its chips at the end of the last: the whole of it
- * shows in its tip, and the inspector's 状态 says it at length. It keeps its size on screen, as the run button does.
- */
-.focus-reason {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 6px 6px 12px;
-  border-radius: 12px;
-  background: var(--sr-err-soft);
-  color: var(--sr-t1);
-  font-size: 13px;
-  line-height: 18px;
-  cursor: default;
-  zoom: var(--control, 1);
-}
-
-/* A run the app was closed on did not fail: the row says so on a neutral fill. */
-.focus-reason.interrupted {
-  background: var(--sr-s3);
-}
-
-/*
- * Over a clip, above its play button (14 + 26 px on screen, .focus-play) and its length and scrubber (34 px of world, the
- * length 22 px tall 12 px up), as a card's band is (.card2d-over): this row's px are screen px (--control), so world px
- * are divided by --control.
- */
-.focus-card.main .clip-length ~ .focus-reason {
-  bottom: max(48px, calc(42px / var(--control, 1)));
-}
-
-.focus-reason-why {
-  flex: 1;
-  min-width: 0;
-}
-
-.focus-reason-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
-}
-
-.focus-reason .chip {
-  flex: none;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: #ffffff10;
-}
-
-/* Tabs and names keep at least their size at 100 % on screen (FocusScene.tsx sets --ui). */
+/* Tabs keep at least their size at 100 % on screen (FocusScene.tsx sets --ui). */
 .focus-tab,
-.focus-corner,
-.focus-name {
+.focus-corner {
   zoom: var(--ui, 1);
 }
 
@@ -3632,7 +3859,7 @@ body,
   outline-offset: 3px;
 }
 
-/* A tab on a card's top edge: an input's role in its colour, the state the picture shows, a chosen older result's number. */
+/* A tab on a card's top edge: an input's role in its colour, a plugin card's title, a chosen older result's number. */
 .focus-tab {
   position: absolute;
   left: 10px;
@@ -3670,7 +3897,7 @@ body,
 
 /*
  * The chosen older result's top right corner: the chips for what it was made with differently, each with its icon and
- * name, then its number. As wide as they are, past a narrow card's left edge: held to a portrait card's width, the
+ * name, 设为当前, then its number. As wide as they are, past a narrow card's left edge: held to a portrait card's width, the
  * chips were squeezed to a character a line.
  */
 .focus-corner {
@@ -3692,6 +3919,25 @@ body,
   display: flex;
   gap: 3px;
   margin-bottom: 4px;
+}
+
+.focus-use {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-bottom: 2px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: var(--sr-t1);
+  color: var(--sr-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.focus-use svg {
+  width: 13px;
+  height: 13px;
 }
 
 .focus-diff {
@@ -3750,70 +3996,6 @@ body,
   height: 100%;
 }
 
-/* A step's name and state under its card. */
-.focus-name {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(100% + 6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  color: var(--sr-t2);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.focus-state {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--sr-mute);
-}
-
-.focus-state.ok {
-  background: var(--sr-ok);
-}
-
-.focus-state.warn {
-  background: var(--sr-warn);
-}
-
-.focus-state.danger {
-  background: var(--sr-err);
-}
-
-/* The step a run is on is lit as the card's running badge is; one it comes to later is a ring, not yet filled. */
-.focus-state.running {
-  background: var(--sr-star);
-}
-
-.focus-state.queued {
-  background: none;
-  box-shadow: inset 0 0 0 1.5px var(--sr-t3);
-}
-
-/*
- * With motion reduced the camera cuts instead of flying, and the card that arrives is marked by a ring that closes in on
- * it: a change of size where it is, not a fade.
- */
-.focus-ring {
-  position: absolute;
-  inset: -2px;
-  border: 2px solid var(--sr-star);
-  border-radius: 14px;
-  pointer-events: none;
-  animation: focus-ring 200ms ease-out forwards;
-}
-
-@keyframes focus-ring {
-  from {
-    inset: -24px;
-    border-radius: 36px;
-  }
-}
-
 /* An older result's recipe, to read: a field it was made with differently is marked, its values then and now on hover. */
 .inspector-recipe {
   display: grid;
@@ -3836,225 +4018,6 @@ body,
   padding: 4px 8px;
   border-radius: 8px;
   background: color-mix(in oklch, var(--sr-star) 14%, transparent);
-}
-
-/* A picture's edit steps, one row each: what it made and its name, which open it, then its state and its controls. */
-.inspector-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0 0 8px;
-  padding: 0;
-  list-style: none;
-}
-
-.inspector-steps li {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.inspector-steps li.off .inspector-step-open {
-  opacity: 0.5;
-}
-
-.inspector-step-open {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 3px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-
-.inspector-step-open:hover:not(:disabled) {
-  background: oklch(1 0 0 / 0.06);
-}
-
-.inspector-step-open img,
-.inspector-step-open .step-empty {
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 6px;
-  object-fit: cover;
-  box-shadow: inset 0 0 0 2px oklch(0.72 0.12 var(--hue));
-}
-
-/* Its name over its state, so the name keeps the row's width beside the controls. */
-.inspector-step-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-}
-
-.inspector-step-name {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 前移 is 后移's chevron turned over. */
-.inspector-step-up svg {
-  rotate: 180deg;
-}
-
-/*
- * A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. Its
- * fields line up with the section's own, and the inspector scrolls it: its foot stays at the inspector's bottom
- * meanwhile, and the scrollbar keeps its room, so the rows of choices do not wrap as it comes and goes. The inspector
- * is as tall as it can be while it holds one, and the panel fills it, so its foot, and 运行到这一步 in it, stand at the
- * bottom whatever the settings above take: a field left by a click on that button does not move it from under the
- * pointer as what the field changed comes in.
- */
-@media (min-width: 900px) {
-  .inspector:has(.step-panel) {
-    height: 100%;
-  }
-}
-
-.inspector-section:has(.step-panel) {
-  flex: 1 0 auto;
-  display: flex;
-  flex-direction: column;
-}
-
-.inspector-fields:has(> .step-panel),
-.inspector .step-panel {
-  flex: 1 0 auto;
-}
-
-.inspector .step-panel {
-  --step-inline: 0px;
-  position: static;
-  width: auto;
-  max-height: none;
-  background: none;
-  box-shadow: none;
-}
-
-.inspector .step-body {
-  flex: none;
-  overflow: visible;
-}
-
-.inspector .step-foot {
-  position: sticky;
-  bottom: -16px;
-  margin-top: auto;
-  padding-bottom: 16px;
-  background: var(--sr-chrome);
-}
-
-.inspector-body:has(.step-panel) {
-  scrollbar-gutter: stable;
-}
-
-.inspector .step-panel h3 {
-  display: none;
-}
-
-/* The groups of the focus view along the bottom: a key, a name and a count each. */
-.focus-groups {
-  left: 50%;
-  bottom: 16px;
-  translate: -50% 0;
-  height: 40px;
-}
-
-/* With every group empty, what fills them, over the bar: in two short lines, as one line ran under the inspector. */
-.focus-hint {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 12px);
-  translate: -50% 0;
-  width: max-content;
-  max-width: min(420px, calc(100vw - 176px));
-  margin: 0;
-  color: var(--sr-t3);
-  font-size: 13px;
-  line-height: 1.5;
-  text-align: center;
-  text-wrap: balance;
-}
-
-/* Beside the inspector, centred in the room the focus view is fitted into: 88 px from the left, 368 from the right
-   (focus.ts), whose middle is 140 px left of the window's. */
-@media (min-width: 900px) {
-  .canvas:has(> .inspector) .focus-hint {
-    translate: calc(-50% - 140px) 0;
-    max-width: min(420px, calc(100vw - 456px));
-  }
-}
-
-/* The way back to the canvas, in words, where the project's name stands. */
-.focus-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px 0 6px;
-  border-radius: 999px;
-  color: var(--sr-t1);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.focus-back:hover {
-  background: var(--sr-chip);
-}
-
-.focus-back kbd {
-  color: var(--sr-t4);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 400;
-}
-
-.focus-groups button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  color: var(--sr-t2);
-  font-size: 13px;
-}
-
-.focus-groups button[aria-disabled='true'] {
-  color: var(--sr-mute);
-  cursor: default;
-}
-
-.focus-groups button.on {
-  background: var(--sr-chip);
-  color: var(--sr-t1);
-}
-
-/* The group's key as a keycap, an outlined square, so it never reads as the filled round count after the name. */
-.focus-groups kbd {
-  box-sizing: border-box;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 4px;
-  box-shadow: inset 0 0 0 1px var(--sr-line-hi);
-  color: var(--sr-t3);
-  font: inherit;
-  font-size: 11px;
-  line-height: 18px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
 }
 
 /*
@@ -4128,31 +4091,6 @@ body,
     display: none;
   }
 
-  .canvas:is(.editing, :has(> .inspector)) .edit-bar {
-    --edit-room: 110px;
-  }
-
-  /* Editing shows no sheet, so the bar lifts only when one is there. */
-  .canvas:has(> .inspector) .edit-bar {
-    bottom: 45%;
-  }
-
-  /*
-   * A focus view's groups stand above the sheet, as the view's picture and run button are fitted above them (focus.ts
-   * `focusArea`); the Agent's line keeps above them as it does without a sheet.
-   */
-  .canvas:has(> .inspector) .focus-groups {
-    bottom: calc(45% + 16px);
-  }
-
-  #root:has(.canvas > .inspector):has(.focus-groups) .agent-dock {
-    bottom: calc(45% + 68px);
-  }
-
-  #root:has(.canvas > .inspector):has(.focus-hint) .agent-dock {
-    bottom: calc(45% + 120px);
-  }
-
   /* ⌄: the chevron points at the edge the sheet folds to. */
   .inspector-fold svg {
     rotate: none;
@@ -4210,10 +4148,6 @@ body,
 
   .canvas:has(> .inspector-tab) .minimap {
     bottom: 100px;
-  }
-
-  .canvas:has(> .inspector-tab) .edit-bar {
-    bottom: 40px;
   }
 }
 

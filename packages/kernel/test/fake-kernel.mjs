@@ -1,8 +1,9 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
 // IPC and answers every request with the launch token by echoing it as JSON, with its arguments, the worker's address, the token in
 // its `--worker-token-file`, its `--plugin-catalog` and its `--sample-board`, except `<base>events` and `GET <base>mcp`, event streams
-// that send one event at once, with the id the gateway gave the request, and never end, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
-// runs and agent turns under way, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
+// that send one event at once, with the id the gateway gave the request, and never end (`<base>events?late` opens only once the
+// gateway says that someone's rights changed, as one that message overtook, and is a line in `heard` meanwhile), `POST <base>busy`, whose JSON `{ runs, turns, films, exports, unsaved }` it reports as its
+// runs, agent turns, film jobs and exports under way and whether its changes could not be saved, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
 // asks it sends at once, as a kernel serving two pages may, and answers an array. An ask whose `request` is `'this'`
 // cites the request it came in, by the id the gateway gave it. As a kernel keeps a site's offers,
@@ -11,13 +12,15 @@
 // gateway, answering `{ queued: ['download-<id>'], already: [] }`, or 404 as an offer gone stale. A share link's requests,
 // `<base>s/…`, it echoes without the launch token too, as a kernel serves them to anyone with the share's key.
 // Each message the gateway pushes it adds as a line to `heard` in its data folder, and it
-// answers a rename at once. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before it would
-// leave, it prints why and exits instead of starting; told to shut down, it leaves `shut-down` there, with why it was
-// closed if it was told, or with FAKE_KERNEL_STUCK set does nothing, as a kernel that hangs on its way out.
+// answers a rename at once; `POST <base>program` starts a program that runs until its connection to the port in the body
+// closes, and `POST <base>crash` ends the kernel without a word. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before it would
+// leave, it prints why, or with FAKE_KERNEL_REMEDY set reports both, and exits instead of starting; told to shut down,
+// it leaves `shut-down` there, with why it was closed if it was told, or with FAKE_KERNEL_STUCK set does nothing, as a kernel that hangs on its way out.
 //
 // Started with `--worker`, it is the server's worker instead (see `fakeWorker`).
+import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -96,7 +99,10 @@ function fakeWorker() {
   })
   server.listen(Number(values.port), '127.0.0.1', () => {
     const { port } = server.address()
-    writeFileSync(join(values.data, 'worker.json'), JSON.stringify({ port, token, protocol: 3, version: '0.0.0', pid: process.pid }))
+    // Whole under another name first, as `publishWorker` does, so a test never reads half of it.
+    const file = join(values.data, 'worker.json')
+    writeFileSync(`${file}.tmp`, JSON.stringify({ port, token, protocol: 3, version: '0.0.0', pid: process.pid }))
+    renameSync(`${file}.tmp`, file)
     process.send({ type: 'ready', port })
   })
   const stop = () => {
@@ -120,6 +126,7 @@ function fakeKernel() {
       'person-store': { type: 'string' },
       'vault-key': { type: 'string' },
       'server-name': { type: 'string' },
+      'disk-floor': { type: 'string' },
       host: { type: 'string' },
       port: { type: 'string' },
       'next-free-port': { type: 'boolean' },
@@ -133,6 +140,8 @@ function fakeKernel() {
   })
   const failure = process.env['FAKE_KERNEL_FAIL'] || (existsSync(join(values.data, '.lock')) && 'the data folder is in use')
   if (failure) {
+    const remedy = process.env['FAKE_KERNEL_REMEDY']
+    if (remedy) return process.send({ type: 'failed', message: failure, remedy }, () => process.exit(1))
     console.error(failure)
     process.exit(1)
   }
@@ -140,6 +149,12 @@ function fakeKernel() {
   const stuck = Boolean(process.env['FAKE_KERNEL_STUCK'])
   const waiting = new Map()
   let next = 0
+  /** What opens each `events?late` that came. */
+  const late = []
+  const hear = (message) => {
+    mkdirSync(values.data, { recursive: true })
+    appendFileSync(join(values.data, 'heard'), `${JSON.stringify(message)}\n`)
+  }
   /** The offers this kernel made, by id. */
   const offers = new Map()
   /** Asks the gateway `ask`, resolving with `{ value }` or `{ error }`. */
@@ -153,10 +168,15 @@ function fakeKernel() {
 
   const server = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
-    if (req.url === `${values.base}events` || (req.method === 'GET' && req.url === `${values.base}mcp`)) {
-      res.writeHead(200, { 'content-type': 'text/event-stream' })
-      res.write(`event: hello\ndata: ${JSON.stringify({ request: req.headers['x-picreation-request'] ?? null })}\n\n`)
-      return
+    const isLate = req.url === `${values.base}events?late`
+    if (isLate || req.url === `${values.base}events` || (req.method === 'GET' && req.url === `${values.base}mcp`)) {
+      const open = () => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.write(`event: hello\ndata: ${JSON.stringify({ request: req.headers['x-picreation-request'] ?? null })}\n\n`)
+      }
+      if (!isLate) return open()
+      late.push(open)
+      return hear({ type: 'late' })
     }
     const chunks = []
     req.on('data', (chunk) => chunks.push(chunk))
@@ -166,6 +186,11 @@ function fakeKernel() {
         process.send({ type: 'busy', ...JSON.parse(body) })
         return res.writeHead(204).end()
       }
+      if (req.method === 'POST' && req.url === `${values.base}program`) {
+        spawn(process.execPath, ['-e', `require('node:net').connect(${Number(body)}, '127.0.0.1').resume()`], { stdio: 'ignore' })
+        return res.writeHead(204).end()
+      }
+      if (req.method === 'POST' && req.url === `${values.base}crash`) process.exit(1)
       if (req.method === 'POST' && req.url === `${values.base}shares`) {
         process.send({ type: 'shares', ids: JSON.parse(body) })
         return res.writeHead(204).end()
@@ -225,10 +250,14 @@ function fakeKernel() {
       waiting.get(message.id)?.({ value: message.value, error: message.error })
       return waiting.delete(message.id)
     }
-    mkdirSync(values.data, { recursive: true })
     if (message.type === 'rename') process.send({ type: 'answer', id: message.id })
-    if (message.type !== 'shutdown') return appendFileSync(join(values.data, 'heard'), `${JSON.stringify(message)}\n`)
+    if (message.type !== 'shutdown') {
+      hear(message)
+      if (message.type === 'revokeAccount') for (const open of late.splice(0)) open()
+      return
+    }
     if (stuck) return
+    mkdirSync(values.data, { recursive: true })
     writeFileSync(join(values.data, 'shut-down'), message.closed ?? '')
     process.exit(0)
   })

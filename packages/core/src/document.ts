@@ -60,14 +60,46 @@ export function equal(a: unknown, b: unknown): boolean {
 export const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+export type Item = Record<string, unknown> & { id: string }
+
+/** Whether `value` is a list whose items an `id` tells apart, wherever they stand in it. */
+export const isItems = (value: unknown): value is Item[] =>
+  Array.isArray(value) &&
+  value.every((item) => isPlainObject(item) && typeof item['id'] === 'string') &&
+  new Set(value.map((item: Item) => item.id)).size === value.length
+
+export const byId = (items: readonly Item[]): Map<string, Item> => new Map(items.map((item) => [item.id, item]))
+
+/**
+ * `next` with every part that `before` holds an equal of taken from there, so that a record written many times, as one
+ * edited all day is, keeps in history only what each write changed. Equal text is one string in memory then too.
+ */
+export function share(before: unknown, next: unknown): unknown {
+  if (before === next) return before
+  if (Array.isArray(before) && Array.isArray(next)) {
+    // Past an item added or taken out, the items after it still find theirs.
+    const items = isItems(before) && isItems(next) ? byId(before) : undefined
+    const parts = next.map((part: unknown, i) => share(items ? items.get((part as Item).id) : before[i], part))
+    return parts.length === before.length && parts.every((part, i) => part === before[i]) ? before : parts
+  }
+  if (!isPlainObject(before) || !isPlainObject(next)) return next
+  const parts = Object.entries(next).map(([key, part]) => [key, share(before[key], part)] as const)
+  const same = parts.length === Object.keys(before).length && parts.every(([key, part]) => part === before[key])
+  return same ? before : Object.fromEntries(parts)
+}
+
+/** What `deepFreeze` has been through: nothing in it can change any more, so it need not go there again. */
+const frozen = new WeakSet<object>()
+
 /**
  * Freezes a value and everything in it, so nobody can change the document behind the bus's back. It walks into objects
- * that are already frozen too, because a frozen object can still hold unfrozen ones.
+ * others have frozen too, because a frozen object can still hold unfrozen ones.
  */
 export function deepFreeze<T>(value: T): T {
-  if (typeof value === 'object' && value !== null) {
+  if (typeof value === 'object' && value !== null && !frozen.has(value)) {
     Object.freeze(value)
     for (const child of Object.values(value)) deepFreeze(child)
+    frozen.add(value)
   }
   return value
 }

@@ -6,13 +6,15 @@ import { z } from 'zod'
 import type { Needs, Principal } from './auth'
 
 /** Why a call failed, from a closed set a client can act on; each stands for one HTTP status. */
-export type ErrorCode = 'invalid' | 'forbidden' | 'not-found' | 'conflict' | 'refused' | 'unavailable' | 'internal'
+export type ErrorCode = 'invalid' | 'forbidden' | 'not-found' | 'conflict' | 'folder-gone' | 'refused' | 'unavailable' | 'internal'
 
 export const STATUS: Record<ErrorCode, number> = {
   invalid: 400,
   forbidden: 403,
   'not-found': 404,
   conflict: 409,
+  // The projects folder a person chose is not there: they choose another, or bring its disk back.
+  'folder-gone': 410,
   refused: 422,
   unavailable: 503,
   internal: 500,
@@ -23,15 +25,23 @@ export const STATUS: Record<ErrorCode, number> = {
  * page again starts it, so a page that hears it stops trying. Not an ErrorCode, since no kernel says it.
  */
 export const PAUSED_CODE = 'paused'
+/** What it says with that. */
+export const PAUSED = '这个项目已暂停：重新打开页面'
 
-/** A failure the kernel can name. Anything else a call throws is a bug, and answers `internal`. */
+/**
+ * A failure the kernel can name. Anything else a call throws is a bug, and answers `internal`. `detail` is what the
+ * system said of it (`reason.ts`), which the page shows behind 「详情」: it travels beside the message, as the `cause` it
+ * comes from stays in the process.
+ */
 export class KernelError extends Error {
   readonly code: ErrorCode
+  readonly detail: string | undefined
 
-  constructor(code: ErrorCode, message: string) {
-    super(message)
+  constructor(code: ErrorCode, message: string, { detail, ...options }: ErrorOptions & { detail?: string | undefined } = {}) {
+    super(message, options)
     this.name = 'KernelError'
     this.code = code
+    this.detail = detail
   }
 }
 

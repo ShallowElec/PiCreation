@@ -8,6 +8,7 @@
 import { rm } from 'node:fs/promises'
 import { rewriteWith, type MirrorRules } from '../net/mirrors'
 import type { HostKeyInfo, MachineInfo, MachineInstallStep, MachineProbe, SshTarget, SshTransportConfig } from '../shared/calls/machines'
+import { because, messageOf, worded } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { authorize, install, probe, start, sshRemote, type Probe } from '../ssh/bootstrap'
 import { ssh, SshError } from '../ssh/command'
@@ -168,16 +169,19 @@ export interface MachineDraftsDeps {
   now?(): number
 }
 
+/** What may not be written to, as GNU's and busybox's programs and the shells name it. */
+const NOT_WRITABLE = /can(?:no|')t create (?:directory |regular file )?['‘"]?(\/[^'’":]*)['’"]?: Permission denied/i
+
 /** A failure of ssh in words for the person adding the machine; any other error is the kernel's own and passes. */
 export function sshFailure(error: unknown): unknown {
   if (!(error instanceof SshError)) return error
-  if (error.kind === 'auth') return new KernelError('refused', `登录被拒绝：密码不对，或这台机器不允许这样登录（${error.message}）`)
-  if (error.kind === 'hostKey') return new KernelError('conflict', `这台机器出示的主机密钥和刚才看到的不一样（${error.message}）`)
-  if (error.kind === 'temporary') return new KernelError('unavailable', `连不上这台机器：${error.message}`)
-  return new KernelError('refused', error.message)
+  if (error.kind === 'auth') return new KernelError('refused', '登录被拒绝：密码不对，或这台机器不允许这样登录', { cause: error })
+  if (error.kind === 'hostKey') return new KernelError('conflict', '这台机器出示的主机密钥和刚才看到的不一样', { cause: error })
+  if (error.kind === 'temporary') return because('连不上这台机器', error)
+  const folder = NOT_WRITABLE.exec(error.message)?.[1]
+  if (folder) return new KernelError('refused', `没有权限写入这台机器上的「${folder}」`, { cause: error })
+  return because('这台机器上的命令没有成功', error, 'refused')
 }
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export class MachineDrafts {
   readonly #d: MachineDraftsDeps
@@ -230,8 +234,7 @@ export class MachineDrafts {
       keys = await scanHostKeys(target.host, target.port)
     } catch (error) {
       // Its sentence already says what to check.
-      if (error instanceof HostUnreachable) throw new KernelError('unavailable', error.message)
-      throw new KernelError('unavailable', `读不到这台机器的主机密钥：${message(error)}`)
+      throw error instanceof HostUnreachable ? error : because('读不到这台机器的主机密钥', error)
     }
     const id = newMachineId()
     const { name, ...at } = target
@@ -365,7 +368,10 @@ export class MachineDrafts {
       finish()
     } catch (error) {
       const failed = sshFailure(error)
-      this.#d.progress({ draft: id, step: steps.current?.step ?? 'node', state: 'failed', error: message(failed) })
+      const step = steps.current?.step ?? 'node'
+      const { message, detail } = worded(failed)
+      this.#d.progress({ draft: id, step, state: 'failed', error: message, ...(detail && { detail }) })
+      console.warn(`[machines] step ${step} of adding a machine failed: ${messageOf(failed)}`)
       draft.installing = false
       throw failed
     }

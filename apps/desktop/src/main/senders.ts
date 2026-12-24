@@ -8,11 +8,13 @@
  * other servers and the accounts there. A call is told apart by the origin of the frame that sent it, which a page cannot choose.
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { inFull } from '../shared/failure'
 import { shellChannels } from '../shared/shell'
 
 export type Page = 'local' | 'server'
 
-type Channel = Exclude<keyof typeof shellChannels, 'updateState'>
+/** Without those the app calls the page on. */
+type Channel = Exclude<keyof typeof shellChannels, 'updateState' | 'save'>
 
 const AUDIENCE: Record<Channel, Page | 'both'> = {
   pickPath: 'local',
@@ -72,6 +74,15 @@ export const pageAt = (origin: string | undefined, shown: Shown): Page | null =>
 
 type Handler = (event: IpcMainInvokeEvent, ...args: never[]) => unknown
 
+/** What `handler` answers, or its failure as a page is told it (`inFull`), with all of it behind that for Electron's line in the log. */
+async function answer(handler: () => unknown): Promise<unknown> {
+  try {
+    return await handler()
+  } catch (error) {
+    throw new Error(inFull(error), { cause: error })
+  }
+}
+
 /**
  * Registers a handler for each channel, answering only the pages its audience names; `pageOf` says which page sent a
  * call, null for none of the window's.
@@ -87,7 +98,7 @@ export function serve(
     ipc.handle(shellChannels[channel], (event, ...args: unknown[]) => {
       const page = pageOf(event)
       if (!page || (audience !== 'both' && audience !== page)) throw new Error(`${shellChannels[channel]} is not open to this page`)
-      return handler(event, ...args)
+      return answer(() => handler(event, ...args))
     })
   }
 }

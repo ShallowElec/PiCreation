@@ -30,6 +30,15 @@ export const pluginImage = z
   .regex(/\.(svg|png)$/, 'an icon file is a .svg or .png file')
   .refine(insidePlugin, 'an icon file must be inside the plugin folder')
 
+/** An icon a contribution names: one of `names`, the app's own, or a picture inside the plugin folder. */
+export const iconOf = (names: readonly string[]) =>
+  z
+    .string()
+    .refine(
+      (icon) => names.includes(icon) || pluginImage.safeParse(icon).success,
+      `an icon is one of ${names.join(', ')}, or a .svg or .png file inside the plugin folder`,
+    )
+
 /** Whether every entry of a kind declared as a list has an id of its own. */
 export const uniqueIds = (list: { id: string }[]) => new Set(list.map((e) => e.id)).size === list.length
 

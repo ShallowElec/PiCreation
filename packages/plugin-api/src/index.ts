@@ -11,6 +11,7 @@ export type {
   GenerateRequest,
   JobContext,
   JobState,
+  JobStatus,
   KnownCapability,
   Limits,
   Made,
@@ -24,6 +25,7 @@ export type {
   Progress,
   RequestDescription,
   RunError,
+  SelectionWay,
 } from './backend'
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'
 export { loginProviderSchema, modelPattern, type LoginProvider } from './contributions/agentProviders'
@@ -32,12 +34,17 @@ export {
   assetFields,
   editStepContributionSchema,
   fieldBlocker,
+  isStepIcon,
   settingsSchema,
+  STEP_GROUPS,
+  STEP_ICONS,
   stepFieldSchema,
   stepKind,
   stepTitles,
   type EditStepContribution,
   type StepField,
+  type StepGroup,
+  type StepIcon,
 } from './contributions/editSteps'
 export type { Exporter, ExportMeta, ExportProvenance, ExportRecipe } from './contributions/exporters'
 export { fieldSchema, type Field } from './contributions/fields'
@@ -74,13 +81,16 @@ export type {
   ModelCard,
   ModelEntry,
   ModelFormat,
+  ModelHeader,
   ModelKind,
   ModelLibrary,
+  ModelOffer,
   ModelQuery,
   ModelSource,
+  OfferedFile,
 } from './models'
 export type { DocumentEdge, DocumentNode, DocumentSnapshot, LogLevel, PluginContext, PluginModule } from './plugin'
-export type { JsonEvent, JsonLineClient, ProcessService, ProcessSpec, ProcessState, RunSpec, Supervised } from './process'
+export type { JsonEvent, JsonLineClient, ProcessService, ProcessSpec, ProcessState, RunSpec, StartFailure, Supervised } from './process'
 export type { Json, ProviderHooks } from './provider'
 export type {
   ComponentFound,

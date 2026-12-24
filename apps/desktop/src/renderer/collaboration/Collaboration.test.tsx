@@ -9,6 +9,7 @@ import { mount } from '../fakeDom'
 import { covered } from '../modal'
 import { Store } from '../store'
 import { CollaborationButton, CollaborationProvider } from './Collaboration'
+import type { openPeerLink } from './link'
 
 const clipboard = vi.hoisted(() => ({ writeText: vi.fn(() => Promise.resolve()) }))
 vi.hoisted(() => {
@@ -177,8 +178,42 @@ it('keeps separate owner links for each invitation and ends only the selected me
   expect(api.peerHost).toHaveBeenNthCalledWith(2, 'view')
   expect(link).toHaveBeenCalledTimes(2)
   expect(shown.text()).toContain('成员 2')
+  const [, , , lost] = link.mock.calls[1] as unknown as Parameters<typeof openPeerLink>
+  await shown.settle(() => lost(new KernelError('unavailable', '连接协作服务超时')))
+  expect(shown.text()).toContain('连接协作服务超时')
   await shown.click('结束')
   expect(api.peerLeave).toHaveBeenCalledWith(room.room)
+})
+
+it('says why a link was lost while the dialog was closed, each time it is opened, and no more once it is made anew', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  vi.mocked(api.peerHost)
+    .mockResolvedValueOnce(room)
+    .mockResolvedValueOnce({ ...room, room: '2c52d611-5399-4bb2-befa-78b17d409002' })
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  await shown.click('收起')
+  const [, , , lost] = link.mock.calls[0] as unknown as Parameters<typeof openPeerLink>
+  await shown.settle(() => lost(new KernelError('unavailable', '连接协作服务超时', { detail: 'ETIMEDOUT' })))
+  const said = []
+  for (let times = 0; times < 2; times++) {
+    await shown.click('协作')
+    said.push([shown.text().includes('连接协作服务超时'), shown.said().includes('详情')])
+    await shown.click('收起')
+  }
+  expect(said).toEqual([
+    [true, true],
+    [true, true],
+  ])
+  await shown.click('协作')
+  await shown.click('重新协作')
+  expect(shown.text()).not.toContain('连接协作服务超时')
 })
 
 it('requires the owner to type the member short code before approval and keeps a failed request available', async () => {
@@ -331,6 +366,44 @@ it('only submits a conflict with overwrite after its explicit confirmation', asy
   expect(api.peerSubmit).not.toHaveBeenCalled()
   await shown.click('确认覆盖项目版本')
   expect(api.peerSubmit).toHaveBeenCalledWith(room.room, true, 1)
+})
+
+it('offers no field for a script the owner’s app cannot read, and no way to write over it', async () => {
+  vi.mocked(api.peerSettings).mockResolvedValue({ available: true, enabled: true, origin: 'https://collab.example.com' })
+  link.mockImplementationOnce(((_api: Api, initial: PeerRoom, onUpdate: (value: PeerUpdate, connection: 'direct') => void) => {
+    onUpdate(
+      {
+        state: { ...initial, owner: false, permission: 'edit' },
+        signals: [],
+        outgoing: [],
+        draft: { key: 'scene', value: '雨停了。', status: 'conflict' },
+        document: {
+          project: '海边灯塔',
+          document: 'd71f8790-7d78-4b4d-bcd1-1d554789dbb7',
+          rev: 1,
+          name: '第一场',
+          items: [{ key: 'scene', kind: 'script', name: '「第 1 集」的剧本', value: '', closed: true }],
+        },
+      },
+      'direct',
+    )
+    return () => undefined
+  }) as typeof link)
+  const shown = mount(
+    <CollaborationProvider store={page()}>
+      <CollaborationButton />
+    </CollaborationProvider>,
+  )
+  await shown.settle()
+  await shown.click('协作')
+  await shown.click('邀请协作')
+  for (const view of ['剧本', '分镜']) {
+    await shown.click(view)
+    expect(shown.text()).toContain('无法读取「第 1 集」的剧本')
+    expect(shown.tagged('textarea').map((field) => field['aria-label'])).toEqual(['我的修改', '项目版本'])
+  }
+  await shown.click('覆盖项目版本')
+  expect(shown.said()).not.toContain('确认覆盖项目版本')
 })
 
 it('keeps a typed draft through a stale poll and shows the member’s short code', async () => {

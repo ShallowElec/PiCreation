@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachineInfo, MachineState, MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -82,6 +83,7 @@ function place(remoteMachines = true, scroll?: PlaceScroll, scopes = ['view', 'e
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const engines = <Engines store={store} />
@@ -115,6 +117,7 @@ it('adds personal Google Colab only for the local owner and asks the CLI before 
     name: '我的 Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const { shown } = place()
@@ -137,6 +140,7 @@ it('keeps removal unavailable until each pending Colab GPU is released', async (
     name: 'Google Colab',
     cli: 'unknown',
     pending: [],
+    held: [],
     busy: false,
   })
   const { shown } = place()
@@ -145,14 +149,73 @@ it('keeps removal unavailable until each pending Colab GPU is released', async (
     added: true,
     name: 'Google Colab',
     cli: 'unknown',
-    pending: ['job-1'],
+    pending: [{ id: 'job-1' }],
+    held: [],
     busy: false,
   })
   await shown.settle()
   expect(status).toHaveBeenCalled()
-  expect(shown.text()).toContain('释放未确认')
-  await shown.click('释放 GPU')
+  expect(shown.text()).toContain('GPU 未释放')
+  expect(shown.said()).not.toContain('已终止')
+  await shown.click('释放')
   expect(release).toHaveBeenCalledWith('job-1')
+})
+
+it.each<[string, string, Partial<ColabStatus>]>([
+  [
+    'the CLI cannot be used',
+    '无法检查 Google Colab CLI',
+    { cli: 'missing', message: '无法检查 Google Colab CLI', detail: 'spawn colab EACCES' },
+  ],
+  [
+    'its tasks cannot be read',
+    '无法读取任务记录',
+    { unread: { message: '无法读取任务记录', detail: 'spawn colab EACCES' }, blocked: true },
+  ],
+])('says why %s, with what the system said behind 详情', async (_, why, more) => {
+  const colab = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: [], held: [], busy: false }
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...colab, ...more })
+  await shown.settle()
+  expect(shown.text()).toContain(why)
+  expect(shown.text()).not.toContain('EACCES')
+  await shown.click('详情')
+  expect(shown.text()).toContain('spawn colab EACCES')
+})
+
+it('leaves a Colab GPU nobody can tell of for the person to end there, and takes their word for it', async () => {
+  const colab = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: [], held: [], busy: false }
+  const error = '无法确认是否已释放，请在 Colab 的「管理会话」中查看'
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...colab, pending: [{ id: 'job-1', error }] })
+  const ended = vi.spyOn(api, 'colabEnded').mockResolvedValue(colab)
+  await shown.settle()
+  expect(shown.text()).toContain(error)
+  expect(shown.links()).toContainEqual({ name: '打开 Colab', href: 'https://colab.research.google.com/' })
+
+  await shown.click('已终止')
+
+  expect(ended).toHaveBeenCalledExactlyOnceWith('job-1')
+  expect(shown.text()).not.toContain(error)
+})
+
+it.each([
+  ['is being given back', { releasing: true as const }, '释放中'],
+  ['may still come', { releasing: true as const, confirming: true as const }, '正在确认释放'],
+])('says on the Colab card that a GPU %s, not that it generates', async (_, gpu, label) => {
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({
+    available: true,
+    added: true,
+    name: 'Google Colab',
+    cli: 'unknown',
+    pending: [],
+    held: [{ id: 'job-1', ...gpu }],
+    busy: true,
+  })
+  await shown.settle()
+  expect(shown.text()).toContain(label)
+  expect(shown.text()).not.toContain('生成中')
 })
 
 it('warns on each card when the keys are not in the system keychain', async () => {
@@ -338,7 +401,7 @@ it.each<[string, number, string | undefined]>([
   ['one its lines cut has the whole of it as its tip', 120, '连不上 192.0.2.1:2222：检查地址和端口'],
 ])('an error on a machine card: %s', async (_, scrollHeight, tip) => {
   const text = '连不上 192.0.2.1:2222：检查地址和端口'
-  const shown = mount(<Problem text={text} />)
+  const shown = mount(<Problem why={text} />)
   await shown.fire('pointerover', 'machine-problem', {}, { scrollHeight, clientHeight: 20 })
   expect(shown.tagged('p')[0]?.['data-tip']).toBe(tip)
 })

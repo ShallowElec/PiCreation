@@ -42,8 +42,9 @@ describe('Black Forest Labs', () => {
     const state = { operation: 'flux', job: { id: submit.id, polling: submit.polling_url } }
     const { made } = await runOn(backend, { model: 'flux-pro-1.1' }, { state })
     expect(fake.received.map((r) => r.method)).toEqual(['GET', 'GET', 'GET'])
-    // Without a cost in the kept state, the estimate stands in.
-    expect(made.cost).toEqual({ amount: 0.04, currency: 'USD' })
+    // Without a cost in the kept state none is said, and the app goes by the price the job was sent at.
+    expect(made.outputs).toHaveLength(1)
+    expect(made.cost).toBeUndefined()
   })
 
   it('sends Fill the picture and the mask as base64, white where it draws again', async () => {
@@ -120,6 +121,13 @@ describe('Black Forest Labs', () => {
   ])('reports %s', async (_, routes, message) => {
     const backend = await bfl({ ...job('flux-pro-1.1'), ...routes })
     await expect(runOn(backend, { model: 'flux-pro-1.1' })).rejects.toThrow(message)
+  })
+
+  it('does not take a job Black Forest Labs no longer finds to have cost nothing', async () => {
+    const backend = await bfl({ ...job('flux-pro-1.1'), [poll]: { json: { id: submit.id, status: 'Task not found', result: null } } })
+    const heard: string[] = []
+    await expect(runOn(backend, { model: 'flux-pro-1.1' }, { heard })).rejects.toMatchObject({ code: 'missing' })
+    expect(heard).toEqual(['sending', 'submitted'])
   })
 
   it('tells the balance in dollars from the credits left', async () => {

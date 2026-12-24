@@ -1,9 +1,12 @@
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import { intersects } from '@picreation/kernel/shared/layout'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { draftRect } from '../canvas/geometry'
 import { Store } from '../store'
 import { applyShots, referenceChoices, type StoryPlan } from './apply'
+import { storyOf } from './fakeStory'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', {})
@@ -66,7 +69,7 @@ it('lists only generated still images as reference choices', () => {
   ])
 })
 
-it('adds unrun shot cards, notes, a frame and deduplicated reference wires in one command', async () => {
+it('adds unrun shot cards with no prompt of their own, notes, a frame and deduplicated reference wires in one command', async () => {
   const store = page({
     ready: {
       id: 'ready',
@@ -77,7 +80,10 @@ it('adds unrun shot cards, notes, a frame and deduplicated reference wires in on
   })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
 
-  await expect(applyShots(store, plan(['ready', 'ready']), { x: 400, y: 300 })).resolves.toEqual(['shot'])
+  await expect(applyShots(store, plan(['ready', 'ready']), { x: 400, y: 300 })).resolves.toEqual({
+    frame: 'frame',
+    pictures: ['shot'],
+  })
 
   expect(execute).toHaveBeenCalledTimes(1)
   expect(execute.mock.calls[0]?.[0]).toMatchObject({
@@ -85,7 +91,7 @@ it('adds unrun shot cards, notes, a frame and deduplicated reference wires in on
     args: {
       nodes: [
         { type: 'frame', params: { name: '夜航' } },
-        { type: IMAGE, params: { name: '镜头 12', shotId: 'station', recipe: { prompt: '船靠岸，阿澈，雨夜码头' }, results: [] } },
+        { type: IMAGE, params: { name: '镜头 12', shotId: 'station', recipe: { prompt: '' }, results: [] } },
         { type: 'note', params: { text: expect.stringContaining('声音：海浪') } },
         { type: 'note', params: { name: '夜航·剧本', text: '船靠岸。' } },
       ],
@@ -94,17 +100,34 @@ it('adds unrun shot cards, notes, a frame and deduplicated reference wires in on
   })
 })
 
+it('starts the card of a shot in the shape of its film', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  await applyShots(page(storyOf('station', '船靠岸')), plan(), { x: 0, y: 0 })
+  const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; params: object }[] }
+  expect(nodes.find(({ type }) => type === IMAGE)?.params).toMatchObject({ recipe: { width: 1344, height: 768 } })
+})
+
+it('puts its frame clear of a picture still being made there', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const store = page()
+  const making = { at: { x: 0, y: 0 }, recipe, inputs: [] }
+  store.set({ making: [making] })
+  await applyShots(store, plan(), { x: 0, y: 0 })
+  const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; position: { x: number; y: number } }[] }
+  const { position } = nodes.find(({ type }) => type === IMAGE)!
+  expect(intersects({ ...position, w: 320, h: 320 }, draftRect(making))).toBe(false)
+})
+
+it('writes under a shot the length it has on the board, not one that was proposed for less than is said in it', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const spoken = { ...plan().shots[0]!, sound: '林晚：船要开了，我们得走了，快一点，再晚就来不及了。' }
+  await applyShots(page(), { ...plan(), shots: [spoken] }, { x: 0, y: 0 })
+  const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; params: { text?: string } }[] }
+  expect(nodes.find(({ type }) => type === 'note')?.params.text).toContain('时长：6.5s')
+})
+
 it('rejects a reference that is no longer a generated still before sending a command', async () => {
   const execute = vi.spyOn(api, 'execute')
   await expect(applyShots(page(), plan(['gone']), { x: 0, y: 0 })).rejects.toThrow('镜头 12 的参考图已失效，请重新选择')
   expect(execute).not.toHaveBeenCalled()
-})
-
-it('keeps sentence punctuation out of the joins in an editable prompt', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
-  const shots = [{ ...plan().shots[0]!, action: '阿澈走了。', people: '阿澈', scene: '码头' }]
-  await applyShots(page(), { ...plan(), shots }, { x: 0, y: 0 })
-  const request = execute.mock.calls[0]?.[0]
-  const nodes = request?.args as { nodes: { type: string; params: { recipe?: { prompt: string } } }[] }
-  expect(nodes.nodes.find((node) => node.type === IMAGE)?.params.recipe?.prompt).toBe('阿澈走了，阿澈，码头')
 })

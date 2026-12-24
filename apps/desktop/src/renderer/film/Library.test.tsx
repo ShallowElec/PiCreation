@@ -1,7 +1,9 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { Store, type State } from '../store'
 import { canvasMedia, Library } from './Library'
-import type { Film } from '@picreation/kernel/shared/film'
+import type { OpenFilm } from '@picreation/kernel/shared/film'
 
 const bridge = vi.hoisted(() => ({
   api: {
@@ -15,18 +17,19 @@ const bridge = vi.hoisted(() => ({
 }))
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 vi.mock('../bridge', () => bridge)
 const asset = `${'a'.repeat(64)}.png`
-const film: Film = {
+const film: OpenFilm = {
   activeEpisode: 'e',
   episodes: [
     {
       id: 'e',
       name: '第 1 集',
+      story: { title: '', script: '', shots: [] },
       history: [],
       activeCut: 'cut',
       cuts: [
@@ -45,7 +48,6 @@ const film: Film = {
           sync: [],
         },
       ],
-      takes: [],
       shots: [{ id: 's', references: [] }],
       reviews: [],
       exports: [],
@@ -56,11 +58,16 @@ const film: Film = {
   ],
   entities: [],
 }
-const store = { state: { doc: { nodes: {} } } } as never
+/** A page's store that holds `state` besides what every one does. */
+const storeOf = ({ state }: { state: Partial<State> }) => {
+  const store = new Store({ document: { nodes: {}, edges: {} }, runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set(state)
+  return store
+}
 const render = (over: Partial<React.ComponentProps<typeof Library>> = {}) => {
   const onChange = vi.fn().mockResolvedValue(true)
   const props = {
-    store,
+    store: storeOf({ state: {} }),
     film,
     onChange,
     readOnly: false,
@@ -69,7 +76,12 @@ const render = (over: Partial<React.ComponentProps<typeof Library>> = {}) => {
     shotId: 's',
     ...over,
   }
-  return { props, onChange, page: mount(<Library {...props} />) }
+  /** What the last edit makes of the film shown. */
+  const edited = (): OpenFilm => {
+    const next = vi.mocked(props.onChange).mock.lastCall![0]
+    return typeof next === 'function' ? next(props.film) : next
+  }
+  return { props, onChange, edited, page: mount(<Library {...props} />) }
 }
 
 it('uses a material and carries its FilmSource in the media drag type', async () => {
@@ -82,7 +94,7 @@ it('uses a material and carries its FilmSource in the media drag type', async ()
 it('uses large visual cards with a contextual action while audio keeps a real listening control', async () => {
   const video = `${'d'.repeat(64)}.mp4`
   const audio = `${'e'.repeat(64)}.wav`
-  const mediaFilm: Film = {
+  const mediaFilm: OpenFilm = {
     ...film,
     materials: [
       { ...film.materials[0]!, id: 'video', source: { asset: video, kind: 'video', name: '很长的渡轮靠岸镜头名称' } },
@@ -97,6 +109,75 @@ it('uses large visual cards with a contextual action while audio keeps a real li
   expect(page.text()).toContain('添加音频')
   await page.click('替换画面')
   expect(props.onUse).toHaveBeenCalledWith(mediaFilm.materials[0]!.source)
+})
+
+it('a material changed and not saved is as it was typed when the panel is opened again, until 取消', async () => {
+  const props = { store: storeOf({ state: {} }) }
+  const first = render(props).page
+  await first.click('展开管理器')
+  await first.click('编辑 防波堤')
+  await first.type('防波堤 名称', '夜晚防波堤')
+  first.show(null)
+  const { page } = render(props)
+  await page.click('展开管理器')
+  expect(page.valueOf('防波堤 名称')).toBe('夜晚防波堤')
+  await page.click('取消')
+  await page.click('编辑 防波堤')
+  expect(page.valueOf('防波堤 名称')).toBe('防波堤')
+})
+
+it('saves of a material only what was changed, over what someone else changed since', async () => {
+  const { props, onChange, page } = render()
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 合集', '开场')
+  const [material] = film.materials
+  const theirs = { ...material!, source: { ...material!.source, name: '退潮' }, tags: ['海边', '夜景'] }
+  page.show(<Library {...props} film={{ ...film, materials: [theirs] }} />)
+  const shown = ['名称', '标签', '合集'].map((field) => page.valueOf(`退潮 ${field}`))
+  await page.click('保存')
+  const change = onChange.mock.lastCall![0] as (film: OpenFilm) => OpenFilm
+  expect([shown, change({ ...film, materials: [theirs] }).materials]).toEqual([
+    ['退潮', '海边，夜景', '开场'],
+    [{ ...theirs, collection: '开场' }],
+  ])
+})
+
+it('keeps no form in which nothing is changed, though it stays open', async () => {
+  const { props, page } = render()
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 名称', '夜晚防波堤')
+  await page.type('防波堤 名称', '防波堤')
+  expect([props.store.state.unsent, page.valueOf('防波堤 名称')]).toEqual([{}, '防波堤'])
+})
+
+it('takes no words in a material’s form while it is saved, which would be lost', async () => {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const { page } = render({ onChange: () => promise })
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  const names = ['名称', '标签', '合集', '来源'].map((field) => `防波堤 ${field}`)
+  const open = () => page.tagged('input').filter((field) => names.includes(field['aria-label']!) && !('readOnly' in field)).length
+  const before = open()
+  await page.click('保存')
+  const saving = open()
+  expect(page.said()).toContain('正在保存')
+  await page.settle(() => resolve(false))
+  expect([before, saving, open()]).toEqual([4, 0, 4])
+})
+
+it('takes words in a material’s form again once the connection is lost, and keeps them when its save is answered late', async () => {
+  const { promise, resolve } = Promise.withResolvers<boolean>()
+  const { props, page } = render({ onChange: () => promise })
+  await page.click('展开管理器')
+  await page.click('编辑 防波堤')
+  await page.type('防波堤 合集', '开场')
+  await page.click('保存')
+  await page.settle(() => props.store.set({ online: false }))
+  await page.type('防波堤 来源', '外景')
+  await page.settle(() => resolve(true))
+  expect(page.valueOf('防波堤 来源')).toBe('外景')
 })
 
 it('shows each unfiled canvas result once with its name, preview and canvas origin', async () => {
@@ -159,19 +240,19 @@ it('shows each unfiled canvas result once with its name, preview and canvas orig
     },
   } as never
   expect(canvasMedia(fromCanvas).map((source) => source.name)).toEqual(['海面', '重复海面', '渡轮', '已入库'])
-  const { onChange, page } = render({ store: fromCanvas })
+  const { onChange, edited, page } = render({ store: storeOf(fromCanvas) })
   expect(page.said()).toEqual(expect.arrayContaining(['加入素材 海面']))
   expect(page.said()).toContain('加入素材 渡轮')
   expect(page.tagged('video')).toEqual(expect.arrayContaining([expect.objectContaining({ 'aria-label': '刷帧 渡轮' })]))
 
   await page.click('加入素材 海面')
   await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  const saved = edited()
   expect(saved.materials.at(-1)).toMatchObject({ source: { asset: canvas, name: '海面' }, origin: '画布' })
 })
 
 it('edits material metadata with deduplicated tags without changing its source', async () => {
-  const { onChange, page } = render()
+  const { onChange, edited, page } = render()
   await page.click('展开管理器')
   await page.click('编辑 防波堤')
   await page.type('防波堤 名称', '夜晚防波堤')
@@ -182,7 +263,7 @@ it('edits material metadata with deduplicated tags without changing its source',
   await page.type('防波堤 来源', '画布')
   await page.click('保存')
   await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  const saved = edited()
   expect(saved.materials[0]).toEqual({
     ...film.materials[0],
     source: { ...film.materials[0]!.source, name: '夜晚防波堤' },
@@ -194,7 +275,7 @@ it('edits material metadata with deduplicated tags without changing its source',
 
 it('keeps a failed material edit for retry and removes only the library entry after confirmation', async () => {
   const onChange = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-  const { page } = render({ onChange })
+  const { edited, page } = render({ onChange })
   await page.click('展开管理器')
   await page.click('编辑 防波堤')
   await page.type('防波堤 名称', '新名称')
@@ -207,16 +288,60 @@ it('keeps a failed material edit for retry and removes only the library entry af
   expect(onChange).toHaveBeenCalledTimes(1)
   await page.click('确认移出')
   await vi.waitFor(() => expect(onChange).toHaveBeenCalledTimes(2))
-  const saved = onChange.mock.calls[1]?.[0] as Film
+  const saved = edited()
   expect(saved.materials).toEqual([])
   expect(saved.episodes).toEqual(film.episodes)
+})
+
+it.each<[string, (page: ReturnType<typeof render>['page']) => unknown, string]>([
+  [
+    'a picture by its address',
+    async (page) => {
+      bridge.api.importUrl.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      await page.type('图片网址', 'https://example.test/cover.png')
+      await page.click('导入')
+    },
+    '导入失败，请重试',
+  ],
+  [
+    'files',
+    (page) => {
+      bridge.api.importImage.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      const picture = { name: '封面.png', type: 'image/png', arrayBuffer: async () => new ArrayBuffer(1) }
+      return page.fire('change', '导入媒体', {}, { files: [picture], value: '' })
+    },
+    '1 个失败；封面.png：无法导入，请重试',
+  ],
+])('says that %s could not be imported, with the browser’s own words behind 详情', async (_, bring, said) => {
+  const { page } = render()
+  await bring(page)
+  await vi.waitFor(() => expect(page.text()).toContain(said))
+  expect(page.text()).not.toContain('Failed to fetch')
+  await page.click('详情')
+  expect(page.text()).toContain('Failed to fetch')
+})
+
+it('says which file of another project could not be had, and adds none', async () => {
+  bridge.api.listProjects.mockResolvedValueOnce([{ key: 'other', name: '灯塔', dir: '/projects/other' }])
+  const source = { asset: `${'b'.repeat(64)}.png`, kind: 'image', name: '退潮' }
+  bridge.api.projectMedia.mockResolvedValueOnce([source])
+  bridge.api.adoptAssets.mockResolvedValueOnce([source.asset])
+  const { onChange, page } = render()
+  await page.click('展开管理器')
+  await page.fire('change', '选择其他项目', {}, { value: 'other' })
+  await page.click('加入素材')
+  expect(page.text()).toContain('无法从原来的项目取得「退潮」，请用「导入媒体」加入')
+  expect(onChange).not.toHaveBeenCalled()
+  // Once it can be had, what was said of it goes.
+  await page.click('加入素材')
+  expect([onChange.mock.calls.length, page.text().includes('无法从原来的项目')]).toEqual([1, false])
 })
 
 it('keeps a failed URL import for retry without storing its address', async () => {
   const address = 'https://example.test/private/cover.png?token=not-saved'
   const imported = `${'f'.repeat(64)}.png`
   bridge.api.importUrl.mockRejectedValueOnce(new Error('网络错误')).mockResolvedValueOnce(imported)
-  const { onChange, page } = render()
+  const { onChange, edited, page } = render()
   await page.type('图片网址', address)
   await page.click('导入')
   await vi.waitFor(() => expect(page.text()).toContain('导入失败：网络错误'))
@@ -224,7 +349,7 @@ it('keeps a failed URL import for retry without storing its address', async () =
 
   await page.click('导入')
   await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  const saved = edited()
   expect(saved.materials.at(-1)).toMatchObject({ source: { asset: imported, name: 'cover' }, origin: '网址' })
   expect(JSON.stringify(saved)).not.toContain(address)
 })
@@ -272,11 +397,11 @@ it('keeps a canvas video asset while carrying its playback metadata', () => {
   expect(canvasMedia(fromCanvas)).toEqual([{ asset: video, kind: 'video', name: '渡轮', nodeId: 'node', poster, duration: 4 }])
 })
 it('adds an entity with a frozen initial revision', async () => {
-  const { onChange, page } = render()
+  const { edited, page } = render()
   await page.click('设定')
   await page.type('新设定名称', '林遥')
   await page.click('添加')
-  expect(onChange.mock.calls[0]?.[0].entities[0]).toMatchObject({
+  expect(edited().entities[0]).toMatchObject({
     name: '林遥',
     kind: 'character',
     revisions: [{ notes: '', references: [] }],
@@ -284,7 +409,7 @@ it('adds an entity with a frozen initial revision', async () => {
 })
 
 it('binds the first setting from a storyboard shot without replacing any story data', async () => {
-  const unbound: Film = {
+  const unbound: OpenFilm = {
     ...film,
     entities: [
       {
@@ -297,17 +422,17 @@ it('binds the first setting from a storyboard shot without replacing any story d
     ],
     episodes: [{ ...film.episodes[0]!, shots: [] }],
   }
-  const { onChange, page } = render({ film: unbound })
+  const { edited, page } = render({ film: unbound })
   await page.click('设定')
   expect(page.text()).toContain('缺图')
   expect(page.text()).toContain('未用于此镜')
   await page.click('用于此镜')
-  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  const saved = edited()
   expect(saved.episodes[0]?.shots).toEqual([{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }] }])
 })
 
 it('adds a picture only to the chosen visual setting while leaving a voice without a picture warning', async () => {
-  const settings: Film = {
+  const settings: OpenFilm = {
     ...film,
     entities: [
       {
@@ -326,20 +451,20 @@ it('adds a picture only to the chosen visual setting while leaving a voice witho
       },
     ],
   }
-  const { onChange, page } = render({ film: settings })
+  const { onChange, edited, page } = render({ film: settings })
   await page.click('设定')
   expect(page.text()).toContain('缺图')
   expect(page.text()).not.toContain('待补声音')
   await page.click('展开管理器')
   await page.click('添加图片：防波堤')
   await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  const saved = edited()
   expect(saved.entities.find((entity) => entity.id === 'lin')?.revisions[0]?.references).toEqual([film.materials[0]?.source])
   expect(saved.entities.find((entity) => entity.id === 'voice')?.revisions[0]?.references).toEqual([])
 })
 
 it('keeps a selected old setting version until the user explicitly updates this shot', async () => {
-  const versioned: Film = {
+  const versioned: OpenFilm = {
     ...film,
     entities: [
       {
@@ -357,34 +482,22 @@ it('keeps a selected old setting version until the user explicitly updates this 
       {
         ...film.episodes[0]!,
         shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'old' }] }],
-        takes: [
-          {
-            id: 'take',
-            shotId: 's',
-            source: { asset, kind: 'image', name: '已选画面' },
-            created: 1,
-            references: [{ entityId: 'lin', revisionId: 'old' }],
-            notes: '',
-            by: '本机',
-          },
-        ],
       },
     ],
   }
-  const { onChange, page } = render({ film: versioned })
+  const { edited, page } = render({ film: versioned })
   await page.click('设定')
   expect(page.text()).toContain('旧版本')
   await page.click('更新版本')
-  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  const saved = edited()
   expect(saved.episodes[0]?.shots[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'new' }])
-  expect(saved.episodes[0]?.takes[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'old' }])
 })
 
 it('imports several selected files together and reports unsupported files without discarding valid ones', async () => {
   const first = `${'b'.repeat(64)}.png`
   const second = `${'c'.repeat(64)}.png`
   bridge.api.importImage.mockResolvedValueOnce(first).mockResolvedValueOnce(second)
-  const { onChange, page } = render()
+  const { onChange, edited, page } = render()
   const files = [
     { name: '海面.png', type: 'image/png', arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(0)) },
     { name: '录音.pdf', type: 'application/pdf', arrayBuffer: vi.fn() },
@@ -392,14 +505,14 @@ it('imports several selected files together and reports unsupported files withou
   ] as unknown as File[]
   await page.fire('change', '导入媒体', {}, { files })
   await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
-  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  const saved = edited()
   expect(saved.materials.map((material) => material.source.asset)).toEqual([asset, first, second])
   expect(page.text()).toContain('1 个失败')
   expect(page.text()).toContain('无法读取媒体信息')
 })
 
 it('shows the selected reference and removes it without deleting its material', async () => {
-  const settings: Film = {
+  const settings: OpenFilm = {
     ...film,
     entities: [
       {
@@ -411,18 +524,18 @@ it('shows the selected reference and removes it without deleting its material', 
       },
     ],
   }
-  const { onChange, page } = render({ film: settings })
+  const { edited, page } = render({ film: settings })
   await page.click('设定')
   expect(page.tagged('img')).toContainEqual(expect.objectContaining({ alt: '防波堤' }))
   expect(page.said()).not.toContain('添加图片：防波堤')
   await page.click('移除参考：防波堤')
-  const next = onChange.mock.calls[0]?.[0] as Film
+  const next = edited()
   expect(next.entities[0]!.revisions[0]!.references).toEqual([])
   expect(next.materials).toEqual(film.materials)
 })
 
 it('freezes a referenced setting revision and copies it before later edits', async () => {
-  const frozen: Film = {
+  const frozen: OpenFilm = {
     ...film,
     entities: [
       {
@@ -437,7 +550,7 @@ it('freezes a referenced setting revision and copies it before later edits', asy
     ],
     episodes: [{ ...film.episodes[0]!, shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }] }] }],
   }
-  const { onChange, page } = render({ film: frozen })
+  const { edited, page } = render({ film: frozen })
   await page.click('设定')
   await page.click('管理')
   expect(page.tagged('textarea').find((textarea) => textarea['aria-label'] === '林遥 说明')).toEqual(
@@ -447,7 +560,7 @@ it('freezes a referenced setting revision and copies it before later edits', asy
   expect(page.said()).not.toContain('移除参考：林遥')
   expect(page.said()).not.toContain('添加图片：防波堤')
   await page.click('保存新版本')
-  const saved = onChange.mock.calls.at(-1)?.[0] as Film
+  const saved = edited()
   const entity = saved.entities[0]!
   expect(entity.revisions).toEqual([
     expect.objectContaining({ id: 'rev-1', notes: '旧说明' }),

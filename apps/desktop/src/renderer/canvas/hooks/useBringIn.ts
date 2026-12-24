@@ -1,21 +1,20 @@
 import type { ProjectDocument } from '@picreation/core'
 import { readImage, shownResult, type Recipe, type Role } from '@picreation/kernel/shared/image'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { duration } from '../../motion'
 import { canDragOut, dragOut, prepareDragOut } from '../../shell'
 import { sparkleOutline } from '../../sparkle'
-import { holds, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { ASK_TO_EDIT } from '../../ui/labels'
 import { toWorld, type Point, type Rect } from '../camera'
 import { bounds, bringInto, intersects, pictureFootprint, TOOLBAR_EDGE } from '../geometry'
-import { incoming, MODEL_TYPE, type Incoming } from '../incoming'
+import { EDITOR_TYPE, incoming, MODEL_TYPE, type Incoming } from '../incoming'
 import type { Dropping, Picture } from '../layers/NodesLayer'
-import type { LibraryState } from '../library/Library'
 import type { View } from '../view'
 import type { useInputChoice } from '../InputChoice'
-import { DRAFT } from './useDraft'
+import { DRAFT, type DraftState } from './useDraft'
 import type { PictureDrop, Sockets } from './useLinking'
 
 /**
@@ -34,8 +33,6 @@ interface Bring {
   /** The one selected picture, if what is selected is one picture: the one a window on a server gets ready to drag out. */
   solo: string | null
   rootRef: RefObject<HTMLDivElement | null>
-  /** Whether the library shows, and its way to bring a project file in at a point of the sky. */
-  projectsRef: RefObject<Pick<LibraryState, 'shown' | 'bring'>>
   /** The picture being edited, the pictures being compared and the picture being written, each null when there is none. */
   editingRef: RefObject<unknown>
   comparingRef: RefObject<unknown>
@@ -43,7 +40,9 @@ interface Bring {
   ghost: Rect | null
   feedDraft(from: string, role: Role): void
   chooseInput: ReturnType<typeof useInputChoice>['request']
-  setSelection(ids: ReadonlySet<string>): void
+  selectLater: DraftState['selectLater']
+  /** A picture is open or edited, or pictures are compared: what waits for its picture shows once the canvas does. */
+  elsewhere: boolean
   /** Starts a new picture at `at` with `recipe`. */
   draft(at: Point, recipe: Recipe): void
   /** Starts a new picture at exactly `at`, without moving it clear of another card. */
@@ -63,13 +62,12 @@ export interface BringIn {
    * picture: where what is brought in or added goes, its card measured with that bar, when there is room.
    */
   inView(): Rect
-  /**
-   * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
-   * library shows.
-   */
+  /** Pasting or dropping does nothing while a picture is open, edited or compared, or a new one is being written. */
   busyElsewhere(): boolean
   /** While something is dragged over the canvas: the glow where it will land, and the picture it would feed, if any. */
   dropping: Dropping | null
+  /** The files being brought in whose pictures the document does not have yet, for their cards. */
+  arriving: readonly act.Arriving[]
   /** For the canvas: dropping onto it, and dragging a picture's file out of it. */
   handlers: {
     onDragStart(e: React.DragEvent): void
@@ -86,23 +84,7 @@ export interface BringIn {
 
 /** Pictures, recipes and words brought in by a paste or a drop, and pictures dragged out to other apps. */
 export function useBringIn(b: Bring): BringIn {
-  const {
-    store,
-    view,
-    doc,
-    items,
-    byId,
-    solo,
-    rootRef,
-    projectsRef,
-    editingRef,
-    comparingRef,
-    draftRef,
-    setSelection,
-    draft,
-    socketUnder,
-    local,
-  } = b
+  const { store, view, doc, items, byId, solo, rootRef, editingRef, comparingRef, draftRef, selectLater, draft, socketUnder, local } = b
 
   const inView = useCallback((): Rect => {
     const { camera: c, viewport: v } = view
@@ -111,11 +93,51 @@ export function useBringIn(b: Bring): BringIn {
   }, [view])
 
   const busyElsewhere = (target?: string) =>
-    !!(view.open || editingRef.current || comparingRef.current || (draftRef.current && target !== DRAFT) || projectsRef.current.shown)
+    !!(view.open || editingRef.current || comparingRef.current || (draftRef.current && target !== DRAFT))
 
   /**
-   * Pictures that appear while something is brought in, or that it said it made, rise into place one after another
-   * with a little starlight. They are animated when they first show, before the browser paints them.
+   * Brings `cards` in sight, measured as they were placed: titles and bars too, in the same room. Those that found no
+   * place in it bring the camera along, so nothing is brought in unseen.
+   */
+  const follow = useCallback(
+    (cards: readonly Rect[]) => {
+      const box = bounds(cards.map(pictureFootprint))
+      const moved = box && bringInto(box, inView(), view.camera)
+      if (moved) view.glide(moved, 360)
+    },
+    [inView, view],
+  )
+  /** Has `cards`, found on the page, rise into place one after another with a little starlight. */
+  const rise = useCallback(
+    (cards: readonly string[]) => {
+      const ms = duration('develop', 560)
+      if (!ms) return
+      cards.forEach((card, i) => {
+        const pile = rootRef.current?.querySelector(card)
+        if (!pile) return
+        const delay = Math.min(i, 8) * 70
+        pile.animate(
+          [
+            { opacity: 0, transform: 'translateY(18px) scale(0.92)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          { duration: ms, delay, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
+        )
+        setTimeout(
+          () => {
+            const box = pile.getBoundingClientRect()
+            sparkleOutline({ x: box.x, y: box.y, w: box.width, h: box.height }, 12)
+          },
+          delay + ms * 0.4,
+        )
+      })
+    },
+    [rootRef],
+  )
+
+  /**
+   * Pictures that appear while something is pasted, or that it said it made, rise as they first show, before the
+   * browser paints them.
    */
   const bringing = useRef(0)
   const awaited = useRef(new Set<string>())
@@ -126,49 +148,47 @@ export function useBringIn(b: Bring): BringIn {
     known.current = ids
     if (!before) return
     const arrived = [...ids].filter((id) => !before.has(id) && (bringing.current > 0 || awaited.current.has(id)))
-    // Pictures that found no room in sight bring the camera along, so they are never brought in unseen, measured as they
-    // were placed: titles and bars too, in the same room.
-    const box = bounds(arrived.flatMap((id) => byId.get(id)?.rect ?? []).map(pictureFootprint))
-    const moved = box && !projectsRef.current.shown && bringInto(box, inView(), view.camera)
-    if (moved) view.glide(moved, 360)
-    const ms = duration('develop', 560)
-    arrived.forEach((id, i) => {
-      awaited.current.delete(id)
-      // The picture being edited, or a card (NodeCard).
-      const pile = rootRef.current?.querySelector(`[data-node="${CSS.escape(id)}"] :is(.pile, .card2d-stack)`)
-      if (!ms || !pile) return
-      const delay = Math.min(i, 8) * 70
-      pile.animate(
-        [
-          { opacity: 0, transform: 'translateY(18px) scale(0.92)' },
-          { opacity: 1, transform: 'none' },
-        ],
-        { duration: ms, delay, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
-      )
-      setTimeout(
-        () => {
-          const box = pile.getBoundingClientRect()
-          sparkleOutline({ x: box.x, y: box.y, w: box.width, h: box.height }, 12)
-        },
-        delay + ms * 0.4,
-      )
-    })
-  }, [items, byId, inView, view, projectsRef, rootRef])
+    follow(arrived.flatMap((id) => byId.get(id)?.rect ?? []))
+    for (const id of arrived) awaited.current.delete(id)
+    // The picture being edited, or a card (NodeCard).
+    rise(arrived.map((id) => `[data-node="${CSS.escape(id)}"] :is(.pile, .card2d-stack)`))
+  }, [items, byId, follow, rise])
 
-  /** Waits for what bringing something in made, animates it in as it shows, and selects it. */
-  const arrive = useCallback(
-    async (made: Promise<string[]>, select = true) => {
-      bringing.current++
-      try {
-        const ids = await made
-        for (const id of ids) if (!known.current?.has(id)) awaited.current.add(id)
-        if (select && ids.length) setSelection(new Set(ids))
-      } finally {
-        bringing.current--
-      }
-    },
-    [setSelection],
+  /** Waits for what a paste made, animates it in as it shows, and selects it. */
+  const arrive = async (made: Promise<string[]>) => {
+    const select = selectLater()
+    bringing.current++
+    try {
+      const ids = await made
+      for (const id of ids) if (!known.current?.has(id)) awaited.current.add(id)
+      select(ids)
+    } finally {
+      bringing.current--
+    }
+  }
+
+  const sent = useStore(store, (s) => s.arriving)
+  const { elsewhere } = b
+  const arriving = useMemo(
+    () => (elsewhere ? [] : sent.filter((a) => !(a.asked && act.picturesAt(doc, a.rect).length))),
+    [sent, doc, elsewhere],
   )
+  // One whose picture stands there though the kernel's answer was lost came in after all.
+  useEffect(() => {
+    for (const a of sent) if (a.asked && a.notMade && act.picturesAt(doc, a.rect).length) act.giveUp(store, a.key)
+  }, [store, sent, doc])
+  /**
+   * The files shown so far, by whether their shape was known. The card of one rises as it is dropped, and its picture
+   * then stands in the card's place as if it had been there; a card that takes its picture's shape stays in sight.
+   */
+  const shown = useRef<Map<string, boolean> | null>(null)
+  useLayoutEffect(() => {
+    const before = shown.current
+    shown.current = new Map([...(before ?? []), ...arriving.map((a) => [a.key, !!a.shape] as const)])
+    if (!before) return
+    follow(arriving.filter((a) => before.get(a.key) !== !!a.shape).map((a) => a.rect))
+    rise(arriving.filter((a) => !before.has(a.key)).map((a) => `[data-arriving="${a.key}"] .card2d-stack`))
+  }, [arriving, follow, rise])
 
   const modelDrop = (at: Point, dimensions: Pick<Recipe, 'width' | 'height'>) => {
     const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * dimensions.height) / dimensions.width }
@@ -183,24 +203,25 @@ export function useBringIn(b: Bring): BringIn {
     else if (what.kind === 'project') void act.projects.importFile(what.file).catch(act.failed)
     else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
     else if (what.kind === 'pictures') {
-      if (!into) return void arrive(act.importPictures(store, what.sources, { at }, inView()))
+      if (!into) {
+        const select = (made: Promise<string[]>) => void made.then(selectLater())
+        return select(act.importPictures(store, what.sources, { at }, inView(), select))
+      }
       b.chooseInput({ ...into, count: what.sources.length }, (role) => {
         if (role === 'prompt') return
         const target = landing({ ...into, zone: role })
         const current = draftRef.current
-        const made = act.importPictures(store, what.sources, target, inView())
-        if (!target.draft || !current) return void arrive(made)
-        void arrive(
-          made.then((ids) => {
+        const take = (made: Promise<string[]>) => {
+          if (!target.draft || !current) return void made.then(selectLater())
+          void made.then((ids) => {
             // A slow import can outlive the draft, or its inputs may have changed while the files were read.
             const active = draftRef.current
             if (active?.at === current.at && active.inputs === current.inputs && active.recipe.model === current.recipe.model) {
               for (const id of ids) b.feedDraft(id, role)
             } else if (ids.length) toast('草稿已更改，图片已导入')
-            return ids
-          }),
-          false,
-        )
+          })
+        }
+        take(act.importPictures(store, what.sources, target, inView(), take))
       })
     } else if (what.kind === 'model') {
       const recipe = act.modelRecipe(store, what.model)
@@ -215,12 +236,8 @@ export function useBringIn(b: Bring): BringIn {
     e.preventDefault()
     const { items: dragged, types } = e.dataTransfer
     const files = [...dragged].filter((i) => i.kind === 'file').length
-    // Only a project file lands on the library's sky, but only the drop tells a file's name, so any file is let in.
-    if (projectsRef.current.shown) {
-      e.dataTransfer.dropEffect = files ? 'copy' : 'none'
-      return
-    }
-    const model = types.includes(MODEL_TYPE)
+    const editor = types.includes(EDITOR_TYPE)
+    const model = editor || types.includes(MODEL_TYPE)
     const count = files || (model || ['text/uri-list', 'text/html', 'text/plain'].some((t) => types.includes(t)) ? 1 : 0)
     const world = toWorld(view.camera, local(e))
     const into = model ? null : socketUnder(world, e.clientX, e.clientY)
@@ -238,9 +255,10 @@ export function useBringIn(b: Bring): BringIn {
     if (model) {
       // Drag data is protected until drop, so use the new-picture dimensions that every model starts from here.
       const { width, height } = store.state.settings
-      const { rect, invalid } = modelDrop(world, { width, height })
+      const { rect, invalid: taken } = modelDrop(world, { width, height })
+      const invalid: Dropping['invalid'] = editor ? '只能编辑图片' : taken ? '已有卡片' : undefined
       if (invalid) e.dataTransfer.dropEffect = 'none'
-      const next = { rects: [rect], into: null, model: true, ...(invalid && { invalid: '已有卡片' as const }) }
+      const next = { rects: [rect], into: null, model: true, ...(invalid && { invalid }) }
       if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
       return
     }
@@ -266,8 +284,7 @@ export function useBringIn(b: Bring): BringIn {
     const what = incoming([...data.files], (type) => data.getData(type))
     const at = toWorld(view.camera, local(e))
     const into = what?.kind === 'pictures' ? socketUnder(at, e.clientX, e.clientY) : null
-    if (what?.kind === 'project' && projectsRef.current.shown) projectsRef.current.bring(what.file, at)
-    else if (what && !busyElsewhere(into?.node)) {
+    if (what && !busyElsewhere(into?.node)) {
       // A project file comes in as a project of its own and leaves this one as it is, so a page that may open projects
       // (`own`) brings it in where it only looks. One that may edit but not open projects is refused by the kernel in its
       // words; one that may do neither is told it only looks, as for anything else.
@@ -322,6 +339,7 @@ export function useBringIn(b: Bring): BringIn {
     inView,
     busyElsewhere,
     dropping,
+    arriving,
     handlers: { onDragStart, onDragOver, onDragEnter, onDragLeave, onDrop },
     armDragOut,
     releaseDragSource,

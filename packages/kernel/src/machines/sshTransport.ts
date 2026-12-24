@@ -17,6 +17,7 @@ import { bundleFolder, putBundle, removeBundles, serveStart, sshRemote, start, s
 import { classify, forward, SshError, type Connection, type Forward } from '../ssh/command'
 import { WORKER_PROTOCOL } from '../worker'
 import type { Bundle } from './bundle'
+import { saying } from '../shared/reason'
 import { Unreachable } from './client'
 import type { MachineRecord } from './machine'
 import type { Connected, Transport, WorkerUpdates } from './transport'
@@ -189,15 +190,12 @@ export class SshTransport implements Transport {
   #failure(error: unknown): Error {
     if (error instanceof KeychainNeeded || error instanceof Managed) return error
     if (error instanceof SshError && (error.kind === 'auth' || error.kind === 'hostKey')) {
-      return new Error(
-        error.kind === 'auth' ? `远程机器不再接受这台电脑的密钥：${error.message}` : `远程机器的主机密钥变了：${error.message}`,
-      )
+      return new Error(error.kind === 'auth' ? '远程机器不再接受这台电脑的密钥' : '远程机器的主机密钥变了', { cause: error })
     }
-    const reason = error instanceof Error ? error.message : String(error)
     const now = this.#now()
     this.#failingSince ??= now
-    if (now - this.#failingSince >= GRACE_MS) return new Error(`三小时内一直连不上远程机器：${reason}`)
-    return new Unreachable(`连不上远程机器：${reason}`, { cause: error })
+    if (now - this.#failingSince >= GRACE_MS) return new Error(saying('三小时内一直连不上远程机器', error), { cause: error })
+    return new Unreachable(saying('连不上远程机器', error), { cause: error })
   }
 
   async connect(): Promise<Connected> {
@@ -274,7 +272,7 @@ export class SshTransport implements Transport {
           await this.#start(machine, next)
         } catch (error) {
           if (!(error instanceof SshError && error.kind === 'other')) throw this.#failure(error)
-          throw new Error(`远程机器上的新版本没有启动：${error.message}`, { cause: error })
+          throw new Error(saying('远程机器上的新版本没有启动', error), { cause: error })
         }
         this.#config = next
         this.#running = next.worker

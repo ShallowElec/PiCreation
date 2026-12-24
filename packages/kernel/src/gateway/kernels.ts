@@ -5,17 +5,24 @@
  * runs its pictures on the server's worker, as a client of its own (`KernelsOptions.workerArgs`).
  *
  * A kernel starts when the gateway opens its project, and the server holds at most `max` of them. A kernel is busy
- * while it reports runs or agent turns under way (`KernelReport` `busy`), or while a page made a call that changes
- * something in the last 10 minutes: a page left open with its event stream alone is not. When the server is full, the
- * kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no such call for
- * `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its last save;
- * one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the gateway's close,
- * for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
+ * while it reports runs, agent turns, film jobs or exports under way (`KernelReport` `busy`), or while a page made a
+ * call that changes something in the last 10 minutes: a page left open with its event stream alone is not. While its
+ * last changes could not be saved, which it tries again meanwhile, it counts as idle 10 minutes later than else. When the
+ * server is full, the kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no
+ * such call for `idleMs` and nothing under way stops (`stopIdle`). One that ends by itself is started again, as often as
+ * `Restarts` allows, for the pages open on its project. Stopping tells it `shutdown`, which it does after its
+ * last save; one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the
+ * gateway's close, for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
+ *
+ * Off Windows a kernel leads a process group of its own, which is killed once it has exited: one that was killed itself
+ * leaves its programs running, its FFmpeg beside that of the project whose turn is next. Ctrl+C at the gateway's
+ * terminal so reaches no kernel, and each stops as the gateway tells it to.
  *
  * Each kernel gets the gateway's IPC channel and stops when it goes, as the gateway's own children; a gateway started
  * again waits for the lock on a kernel's folder (`dataFolderHeld`) before it starts the folder's kernel anew. Over the
  * channel a kernel asks the gateway what is not its own to answer (`GatewayLink`, `KernelsOptions.asked`): a person's
- * state, the other projects, and the calls an owner's page makes on the server's worker as its admin (`workerAdmin.ts`).
+ * state, the other projects, and the calls an owner's page makes on the server's worker as its admin (`workerAdmin.ts`);
+ * and it asks for the server's turn to export a film (`FilmTurns`).
  */
 import { fork, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -23,16 +30,25 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { KernelReport, ShellMessage } from '../cli'
-import type { GatewayAnswer, GatewayAsk } from '../gatewayLink'
-import { dataFolderHeld } from '../lock'
+import type { GatewayAnswer, GatewayAsk, TurnAsk } from '../gatewayLink'
+import type { Busy } from '../kernel'
+import { dataFolderHeld, LOCK } from '../lock'
+import { inWords, messageOf, worded } from '../shared/reason'
+import { Restarts } from '../shared/restarts'
 import { KernelError } from '../shared/rpc'
+import { told } from '../told'
+import { withoutPaths } from '../withoutPaths'
+import { FilmTurns } from './filmTurns'
 import type { ProjectEntry } from './projects'
 
 export type KernelState =
   | { phase: 'starting' }
   | { phase: 'ready'; port: number; token: string }
-  /** `message` is why, in the kernel's last words: what it reported, or the last line it printed. */
-  | { phase: 'failed'; message: string }
+  /**
+   * `message` is why, in the kernel's last words: what it reported, or the last line it printed. `remedy` is what only
+   * someone at the server can do about it, for its owner and its log, as it names a path there.
+   */
+  | { phase: 'failed'; message: string; remedy?: string }
 
 /** Refuses a kernel while the server runs as many as it may, none of them idle. */
 export class Full extends Error {
@@ -58,8 +74,8 @@ export interface KernelsOptions {
   log(line: string): void
   /** The time in ms, for when calls were made; `Date.now` unless a test moves it. */
   now?: () => number
-  /** Answers what the kernel of `project` asks; a `KernelError` it throws is the kernel's to pass on. */
-  asked(project: ProjectEntry, ask: GatewayAsk): Promise<GatewayAnswer>
+  /** Answers what the kernel of `project` asks besides turns; a `KernelError` it throws is the kernel's to pass on. */
+  asked(project: ProjectEntry, ask: Exclude<GatewayAsk, TurnAsk>): Promise<GatewayAnswer>
   /** Hears the ids of the share links of `project`, as its kernel reports them at start and after each change. */
   shared(project: ProjectEntry, ids: string[]): void
   /**
@@ -71,6 +87,8 @@ export interface KernelsOptions {
 
 /** How long a kernel counts as in use after a page's call that changes something. */
 const ACTIVE_MS = 10 * 60_000
+/** How much longer a kernel runs on while its last changes could not be saved: for good, it would hold its place. */
+const UNSAVED_MS = 10 * 60_000
 /** How long a kernel has to report it is ready, and how long the one before it is waited for before it starts. */
 const START_MS = 30_000
 const LOCK_POLL_MS = 250
@@ -83,8 +101,10 @@ interface Kernel {
   child?: ChildProcess
   /** When a page last made a call that changes something; when it started, before any. */
   lastCall: number
-  runs: number
-  turns: number
+  /** What it last reported under way. */
+  busy: Busy
+  /** Since when its last changes could not be saved, while they are not. */
+  unsavedAt?: number | undefined
   /** The last line it printed, which says why when it stops before it is ready. */
   lastLine: string
   exited: Promise<void>
@@ -94,12 +114,21 @@ interface Kernel {
   started: PromiseWithResolvers<void>
 }
 
+const underWay = ({ busy }: Kernel): boolean => busy.runs > 0 || busy.turns > 0 || busy.films > 0 || busy.exports.length > 0
+
+/** From when `kernel`, with nothing under way, is idle, as one is `after` its last call. */
+const idleFrom = ({ lastCall, unsavedAt }: Kernel, after: number): number =>
+  unsavedAt === undefined ? lastCall + after : Math.max(lastCall + after, unsavedAt) + UNSAVED_MS
+
 export class Kernels {
   readonly #o: KernelsOptions
   readonly #now: () => number
   readonly #kernels = new Map<string, Kernel>()
+  readonly #filmTurns = new FilmTurns()
   /** The kernels being stopped, by project, until they exited: one of a project starts only after. */
   readonly #stopping = new Map<string, Promise<void>>()
+  /** How often each project's kernel was started again, by project. */
+  readonly #restarts = new Map<string, Restarts>()
   /** What every kernel is told once it is ready (`announce`). */
   readonly #announced: ShellMessage[] = []
   #closed = false
@@ -129,15 +158,17 @@ export class Kernels {
       project,
       state: { phase: 'starting' },
       lastCall: this.#now(),
-      runs: 0,
-      turns: 0,
+      busy: { runs: 0, turns: 0, films: 0, exports: [], unsaved: false },
       lastLine: '',
       exited: Promise.resolve(),
       waiting: new Map(),
       started: Promise.withResolvers(),
     }
     this.#kernels.set(project.id, kernel)
-    this.#start(kernel, freed).catch((error: unknown) => this.#fail(kernel, error instanceof Error ? error.message : String(error)))
+    this.#start(kernel, freed).catch((error: unknown) => {
+      const { message, ...rest } = worded(error, true)
+      this.#fail(kernel, message, rest)
+    })
     return kernel.state
   }
 
@@ -238,11 +269,28 @@ export class Kernels {
     return done
   }
 
+  /** Whether taking `project` away from `at`, its folder, would cut off an export: one of it, or one its kernel makes. */
+  exporting(project: string, at: string): boolean {
+    return [...this.#kernels.values()].some(({ project: { id }, busy }) =>
+      id === project ? busy.exports.length > 0 : busy.exports.includes(at),
+    )
+  }
+
+  /** How many film jobs the kernels have under way, which work this machine without the worker knowing. */
+  films(): number {
+    return [...this.#kernels.values()].reduce((sum, { busy }) => sum + busy.films, 0)
+  }
+
+  /** Has no other film exported, as the server stops soon: an export that waits, or is asked for later, ends with `why`. */
+  closeFilms(why: string): void {
+    this.#filmTurns.close(why)
+  }
+
   /** Stops the kernels idle for `idleMs`; the gateway calls it every minute. */
   async stopIdle(): Promise<void> {
     const now = this.#now()
     const idleMs = this.#o.idleMs()
-    const idle = [...this.#kernels.values()].filter((k) => k.state.phase === 'ready' && !k.runs && !k.turns && now - k.lastCall >= idleMs)
+    const idle = [...this.#kernels.values()].filter((k) => k.state.phase === 'ready' && !underWay(k) && now >= idleFrom(k, idleMs))
     for (const kernel of idle) this.#o.log(`stopping the kernel of project ${kernel.project.id}, idle`)
     await Promise.all(idle.map((kernel) => this.#stop(kernel)))
   }
@@ -254,7 +302,7 @@ export class Kernels {
   }
 
   #busy(kernel: Kernel): boolean {
-    return kernel.state.phase === 'starting' || kernel.runs > 0 || kernel.turns > 0 || this.#now() - kernel.lastCall < ACTIVE_MS
+    return kernel.state.phase === 'starting' || underWay(kernel) || this.#now() < idleFrom(kernel, ACTIVE_MS)
   }
 
   /**
@@ -278,6 +326,8 @@ export class Kernels {
     if (this.#kernels.get(id) === kernel) this.#kernels.delete(id)
     const { child } = kernel
     if (child && child.exitCode === null && child.signalCode === null) {
+      if (kernel.unsavedAt !== undefined)
+        this.#o.log(`project ${id} has changes that could not be saved: they are lost unless its kernel saves them as it stops`)
       if (kernel.state.phase === 'ready' && child.connected)
         this.#send(kernel, closed === undefined ? { type: 'shutdown' } : { type: 'shutdown', closed })
       // Until it is ready a kernel hears no shutdown; its signal's default ends it.
@@ -295,10 +345,26 @@ export class Kernels {
     return stopped
   }
 
-  #fail(kernel: Kernel, message: string): void {
-    kernel.state = { phase: 'failed', message }
+  /** Starts the kernel of `project`, which went on its own, again, so that the pages open there keep what is typed in them. */
+  #again(project: ProjectEntry): void {
+    const { id } = project
+    const restarts = this.#restarts.get(id) ?? new Restarts()
+    this.#restarts.set(id, restarts)
+    if (this.#closed || !restarts.again(this.#now())) return
+    this.ready(project).then(
+      // Forgotten if it did not start: its pages say it is paused, and one opened then starts it and says why it fails.
+      () => this.retry(id),
+      (error: unknown) => this.#o.log(`the kernel of project ${id} was not started again: ${messageOf(error)}`),
+    )
+  }
+
+  /** Has `kernel` failed: `message` for whoever opens the project, and `detail`, what the system or it said, for the log. */
+  #fail(kernel: Kernel, message: string, { detail, remedy }: { detail?: string; remedy?: string } = {}): void {
+    kernel.state = { phase: 'failed', message: withoutPaths(message, []), ...(remedy ? { remedy } : {}) }
     kernel.started.resolve()
-    this.#o.log(`the kernel of project ${kernel.project.id} did not start: ${message}`)
+    this.#o.log(
+      `the kernel of project ${kernel.project.id} did not start: ${message}${detail ? `: ${detail}` : ''}${remedy ? `。${remedy}` : ''}`,
+    )
   }
 
   /** Starts `kernel` once `freed`, the kernel it takes the place of, has exited. */
@@ -311,9 +377,13 @@ export class Kernels {
     // or left by one before it, saves to the folder until it exits.
     const before = Promise.all([freed, this.#stopping.get(id)]).then(() => true)
     while (!(await Promise.race([before, delay(LOCK_POLL_MS, false)]))) if (this.#now() >= until) return this.#fail(kernel, '项目关闭超时')
-    while (await dataFolderHeld(data)) {
-      if (this.#now() >= until) return this.#fail(kernel, `${data} 被另一个进程占用`)
-      await delay(LOCK_POLL_MS)
+    for (let held; (held = await dataFolderHeld(data)); await delay(LOCK_POLL_MS)) {
+      if (this.#now() < until) continue
+      const who = `另一个进程（pid ${held.holder.pid}）`
+      if (held.sure) return this.#fail(kernel, `${who}正在使用这个项目`)
+      return this.#fail(kernel, `${who}可能正在使用这个项目`, {
+        remedy: `确认它不是 PiCreation 后，删除 ${join(data, LOCK)}，再点「重试」`,
+      })
     }
     if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
     const worker = await this.#o.workerArgs(kernel.project)
@@ -348,9 +418,21 @@ export class Kernels {
       serialization: 'json',
       env: { ...process.env, PICREATION_TOKEN: token },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      // On Windows it would open a console window of its own.
+      detached: process.platform !== 'win32',
     })
     kernel.child = child
-    kernel.exited = new Promise((resolve) => child.once('exit', () => resolve()))
+    kernel.exited = new Promise((resolve) => {
+      child.once('exit', () => resolve())
+      child.on('error', (error) => {
+        this.#o.log(`the kernel of project ${id}: ${error.message}`)
+        // One that never began gives no `exit`.
+        if (child.pid !== undefined) return
+        clearTimeout(late)
+        this.#fail(kernel, '服务器暂时无法启动这个项目，请稍后重试')
+        resolve()
+      })
+    })
     for (const stream of [child.stdout, child.stderr])
       if (stream)
         createInterface({ input: stream }).on('line', (line) => {
@@ -358,7 +440,7 @@ export class Kernels {
         })
     const late = setTimeout(() => {
       if (kernel.state.phase !== 'starting') return
-      this.#fail(kernel, `项目启动超时${kernel.lastLine && `：${kernel.lastLine}`}`)
+      this.#fail(kernel, '项目启动超时', { detail: kernel.lastLine })
       child.kill('SIGTERM')
     }, START_MS)
     child.on('message', (report: KernelReport) => {
@@ -371,42 +453,50 @@ export class Kernels {
         for (const account of this.#o.cancelled()) this.#send(kernel, { type: 'cancelAccount', account })
       } else if (report.type === 'failed' && kernel.state.phase === 'starting') {
         clearTimeout(late)
-        this.#fail(kernel, report.message)
+        this.#fail(kernel, report.message, report)
       } else if (report.type === 'shares') {
         this.#o.shared(kernel.project, report.ids)
       } else if (report.type === 'busy') {
-        kernel.runs = report.runs
-        kernel.turns = report.turns
+        kernel.busy = report
+        kernel.unsavedAt = report.unsaved ? (kernel.unsavedAt ?? this.#now()) : undefined
+        if (!report.films) this.#filmTurns.end(kernel)
       } else if (report.type === 'ask') {
-        const { id: asked } = report
-        this.#o.asked(kernel.project, report.ask).then(
+        const { id: asked, ask } = report
+        const answer: Promise<GatewayAnswer> = ask.op === 'filmTurn' ? this.#filmTurns.wait(kernel) : this.#o.asked(kernel.project, ask)
+        answer.then(
           (value) => this.#send(kernel, { type: 'answer', id: asked, value }),
           (error: unknown) => {
             if (!(error instanceof KernelError)) this.#o.log(`could not answer the kernel of project ${id}: ${String(error)}`)
-            const refused =
-              error instanceof KernelError
-                ? { code: error.code, message: error.message }
-                : { code: 'internal' as const, message: String(error) }
-            this.#send(kernel, { type: 'answer', id: asked, error: refused })
+            const { code, message, detail } = told(error)
+            this.#send(kernel, { type: 'answer', id: asked, error: { code, message, detail } })
           },
         )
       } else if (report.type === 'answer') {
         const waiting = kernel.waiting.get(report.id)
         kernel.waiting.delete(report.id)
-        if (report.error) waiting?.reject(new KernelError(report.error.code, report.error.message))
+        if (report.error) waiting?.reject(new KernelError(report.error.code, report.error.message, { detail: report.error.detail }))
         else waiting?.resolve()
       }
     })
-    child.on('error', (error) => this.#o.log(`the kernel of project ${id}: ${error.message}`))
+    // Its last messages, an ask for a turn among them, may come after its exit, but not after this.
+    child.once('disconnect', () => this.#filmTurns.end(kernel))
     child.once('exit', (code, signal) => {
       clearTimeout(late)
+      try {
+        if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL')
+      } catch (error) {
+        // Most leave nothing running.
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+          this.#o.log(`could not end what the kernel of project ${id} left running: ${String(error)}`)
+      }
       for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '项目已停止运行：重新打开'))
       kernel.waiting.clear()
-      if (kernel.state.phase === 'starting') this.#fail(kernel, kernel.lastLine || `项目已停止运行（${code ?? signal}）`)
+      if (kernel.state.phase === 'starting')
+        this.#fail(kernel, inWords(kernel.lastLine, true) ?? `项目已停止运行（${code ?? signal}）`, { detail: kernel.lastLine })
       else if (kernel.state.phase === 'ready' && this.#kernels.get(id) === kernel) {
-        // It went on its own: the next request starts it again.
         this.#kernels.delete(id)
         this.#o.log(`the kernel of project ${id} exited (${code ?? signal})${kernel.lastLine && `: ${kernel.lastLine}`}`)
+        this.#again(kernel.project)
       }
     })
   }

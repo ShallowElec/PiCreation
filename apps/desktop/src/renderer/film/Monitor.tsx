@@ -1,13 +1,15 @@
 /** The programme monitor renders project assets at the same cut frame model used by the editor and exporter. */
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { audible, type Cut } from '@picreation/kernel/shared/timeline'
+import type { Worded } from '@picreation/kernel/shared/reason'
+import { audible, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
-import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSourceTime } from './playback'
+import { Said } from '../said'
+import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSource } from './playback'
 import { MonitorAudio } from './monitorAudio'
 import './monitor.css'
 
 export interface MonitorProps {
-  cut: Cut
+  cut: PlayedCut
   frame: number
   playing: boolean
   onSeek(frame: number): void
@@ -44,7 +46,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   const audio = useRef(new MonitorAudio())
   const currentFrame = useRef(frame)
   const running = useRef(new Map<Media, Promise<void>>())
-  const [mediaErrors, setMediaErrors] = useState<Record<string, string>>({})
+  const [mediaErrors, setMediaErrors] = useState<Record<string, Worded>>({})
 
   const stableMediaRef = useCallback(
     (
@@ -83,7 +85,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   }, [])
 
   const showMediaError = useCallback((id: string, name: string, message?: string) => {
-    setMediaErrors((current) => ({ ...current, [id]: message ? `${name}：${message}` : `${name} 无法播放` }))
+    setMediaErrors((current) => ({ ...current, [id]: { message: `「${name}」无法播放`, ...(message && { detail: message }) } }))
   }, [])
 
   useEffect(() => setMediaErrors({}), [cut])
@@ -91,14 +93,14 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   const syncMedia = useCallback(
     (at: number, run: boolean) => {
       const layers = activeVisuals(cut, at)
-      const align = (media: Media, time: number) => {
+      const align = (media: Media, time: number, runs = run) => {
         // A seek interrupts decoding. Let a playing source coast through small paint/decoder offsets.
-        const advancing = run && running.current.has(media)
+        const advancing = runs && running.current.has(media)
         if (advancing && media.seeking) return
         seekMedia(media, time, advancing ? Math.max(2 / cut.fps, 0.08) * media.playbackRate : 0.001)
       }
-      const transport = (media: Media) => {
-        if (!run) {
+      const transport = (media: Media, runs = run) => {
+        if (!runs) {
           media.pause()
           running.current.delete(media)
           return
@@ -125,8 +127,10 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
         media.playbackRate = layer.clip.speed
         audio.current.set(media, layer.frozen ? 0 : layer.clip.volume, run)
         media.muted = !dialogue || layer.frozen
-        align(media, visualSourceTime(layer, at, cut.fps, layer.frozen))
-        transport(media)
+        // A video played at its end would begin again.
+        const { time, held } = visualSource(layer, at, cut.fps)
+        align(media, time, run && !held)
+        transport(media, run && !held)
       }
 
       const activeSound = new Map(activeSounds(cut, at).map(({ sound, volume }) => [sound.id, { sound, volume }]))
@@ -138,6 +142,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
           running.current.delete(media)
           continue
         }
+        media.playbackRate = entry.sound.speed
         audio.current.set(media, entry.volume, run)
         media.muted = false
         align(media, soundSourceTime(entry.sound, at, cut.fps))
@@ -257,10 +262,11 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
             onError={(event) => showMediaError(sound.id, sound.source.name, event.currentTarget.error?.message)}
           />
         ))}
-        {Object.entries(mediaErrors).map(([id, message]) => (
-          <p key={id} className="film-monitor-error" role="alert">
+        {Object.entries(mediaErrors).map(([id, { message, detail }]) => (
+          <div key={id} className="film-monitor-error" role="alert">
             {message}
-          </p>
+            <Said text={detail} />
+          </div>
         ))}
         {captions.length > 0 && (
           <div className="film-monitor-captions" style={{ '--caption-size': `${cut.captionSize ?? 4.4}cqh` } as CSSProperties}>

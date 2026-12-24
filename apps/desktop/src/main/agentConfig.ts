@@ -17,9 +17,13 @@ export interface Connection {
   token: string
 }
 
-/** A configuration's text with a connection in it, and `replaced`, the token of the one it held before, if it did. */
+/**
+ * A configuration's text with a connection in it, whether that was `added` rather than renewed, and `replaced`, the token
+ * of the one it held before, if it did.
+ */
 export interface Edited {
   text: string
+  added: boolean
   replaced?: string
 }
 
@@ -164,7 +168,7 @@ export function codexConfig(file: string, current: string, connection: Connectio
     // An inline table takes nothing from outside it: the one of all servers, or an entry of ours that has no token.
     if (!isDeepStrictEqual(CODEX.read(text), wanted)) throw new Conflict(entry === undefined ? 'manual' : 'taken', file)
   }
-  return { text, replaced }
+  return { text, added: entry === undefined, replaced }
 }
 
 /** A member of an object in JSON source: the white space before it, its key, and where its value starts and ends. */
@@ -219,12 +223,12 @@ function put(source: string, [key = '', ...rest]: readonly string[], value: unkn
 
 /** Claude Code's `.claude.json`, `current`, blank when there is none yet. */
 export function claudeConfig(file: string, current: string, connection: Connection): Edited {
-  const { root, changes, replaced } = planFor(CLAUDE, file, current, connection)
+  const { root, entry, changes, replaced } = planFor(CLAUDE, file, current, connection)
   const wanted = changes.reduce((all, [path, value]) => set(all, path, value), root)
   const text =
     Object.keys(root).length === 0
       ? `${JSON.stringify(wanted, null, 2)}\n`
       : changes.reduce((edited, [path, value]) => put(edited, path, value), current)
   if (!isDeepStrictEqual(CLAUDE.read(text), wanted)) throw new Error('Claude Code 的配置编辑后与预期不符，未写入')
-  return { text, replaced }
+  return { text, added: entry === undefined, replaced }
 }

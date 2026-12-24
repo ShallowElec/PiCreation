@@ -1,47 +1,51 @@
 import { createHash } from 'node:crypto'
+import { equal } from '@picreation/core'
 import type { Session } from '../session'
 import { peerDocument, type PeerItem } from '../shared/calls/collaboration'
-import { activeEpisode, activeCut, filmSchema, replaceEpisode } from '../shared/film'
-import { FILM } from '../shared/nodeTypes'
+import {
+  activeCut,
+  activeEpisode,
+  filmId,
+  filmName,
+  filmPlace,
+  openFilm,
+  readFilm,
+  replaceEpisode,
+  type Episode,
+  type Opened,
+} from '../shared/film'
+import { followCut, storedCut } from '../shared/followCut'
 import { peerCut } from '../shared/peerFilm'
-import { IMAGE, kindOf, readImage, shownResult } from '../shared/image'
-import { STORY, storySchema } from '../shared/story'
-import type { FilmSource } from '../shared/timeline'
+import { IMAGE, NOTHING_OFFERED, readImage, shownResult } from '../shared/image'
+import { filmChange } from '../shared/reviews'
+import { mediaOf } from '../shared/shots'
+import type { Cut, FilmSource, StoredCut } from '../shared/timeline'
 import { readWords } from '../shared/text'
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 
-const unique = (sources: readonly FilmSource[]) => [...new Map(sources.map((source) => [JSON.stringify(source), source])).values()]
-const sourceOf = (node: ReturnType<typeof readImage>): FilmSource | undefined => {
-  if (!node) return
-  const shown = shownResult(node)
-  if (!shown) return
-  return {
-    asset: shown.asset,
-    kind: kindOf(shown),
-    name: node.name,
-    width: shown.width,
-    height: shown.height,
-    ...(shown.duration ? { duration: shown.duration } : {}),
-    ...('poster' in shown && shown.poster ? { poster: shown.poster } : {}),
-  }
+const unique = (sources: readonly FilmSource[]) =>
+  [...Map.groupBy(sources, ({ asset }) => asset).values()].flatMap((same) =>
+    same.filter((source, i) => same.findIndex((other) => equal(other, source)) === i),
+  )
+const sourceOf = (image: ReturnType<typeof readImage>): FilmSource | undefined => {
+  const shown = image && shownResult(image)
+  return shown ? mediaOf(image.name, shown) : undefined
 }
+/** `cut` as a peer sees it. An edit is taken while this says what it was made of, so it follows from the document alone. */
+const seen = (session: Session, episode: Episode, cut: StoredCut): Cut => followCut(session.bus.document, episode, cut, NOTHING_OFFERED)
+
 /** Media addresses only. The transfer channel resolves and verifies the content locally. */
-export function peerMedia(session: Session): FilmSource[] {
-  const film = filmSchema.safeParse(session.bus.document.nodes[FILM]?.params)
-  const episode = film.success ? activeEpisode(film.data) : undefined
-  const fromFilm = episode
-    ? [
-        ...episode.takes.map((take) => take.source),
-        ...episode.cuts.flatMap((cut) => [
-          ...cut.clips.flatMap((clip) => (clip.source ? [clip.source] : [])),
-          ...cut.sounds.map((sound) => sound.source),
-        ]),
-        ...episode.exports.flatMap((item) => [item.video, ...item.stills]),
-      ]
-    : []
+export function peerMedia(session: Session, opened: Opened): FilmSource[] {
+  const episode = activeEpisode(openFilm(readFilm(session.bus.document.nodes).film, opened))
   return unique([
-    ...fromFilm,
+    ...episode.cuts
+      .map((cut) => seen(session, episode, cut))
+      .flatMap((cut) => [
+        ...cut.clips.flatMap((clip) => (clip.source ? [clip.source] : [])),
+        ...cut.sounds.flatMap((sound) => (sound.source ? [sound.source] : [])),
+      ]),
+    ...episode.exports.flatMap((item) => [item.video, ...item.stills]),
     ...Object.values(session.bus.document.nodes).flatMap((node) => {
       const source = sourceOf(readImage(node))
       return source ? [source] : []
@@ -49,26 +53,39 @@ export function peerMedia(session: Session): FilmSource[] {
   ])
 }
 
-/** Construct the view field by field. In particular, no project paths, recipes or plugin state travel here. */
-export function snapshot(session: Session, project: string) {
+/**
+ * Construct the view field by field. In particular, no project paths, recipes or plugin state travel here. Of a series the
+ * peer sees the episode and cut that are open here; the keys name the episode, so an edit never lands in another.
+ */
+export function snapshot(session: Session, project: string, opened: Opened) {
   const items: PeerItem[] = []
   const { nodes } = session.bus.document
-  const film = filmSchema.safeParse(nodes[FILM]?.params)
-  const episode = film.success ? activeEpisode(film.data) : undefined
-  const story = nodes[STORY]
-  if (!story || story.type === STORY) {
-    const plan = story ? storySchema.parse(story.params) : { title: '', script: '', shots: [] }
-    items.push({ key: STORY, kind: 'script', name: (plan.title || '剧本').slice(0, 256), value: plan.script })
-    for (const [index, shot] of plan.shots.entries()) {
-      items.push({ key: 'shot:' + shot.id, kind: 'shot', name: (shot.number || '镜头 ' + (index + 1)).slice(0, 256), value: shot.action })
-    }
+  const { film, unreadable } = readFilm(nodes)
+  const episode = activeEpisode(openFilm(film, opened))
+  // Shown empty, what cannot be read would look as if it were there to be filled in.
+  const closed = (id: string) => (unreadable.includes(id) ? { name: filmName(nodes, id).slice(0, 256), value: '', closed: true } : {})
+  const { story } = episode
+  items.push({
+    key: 'story:' + episode.id,
+    kind: 'script',
+    name: (story.title || '剧本').slice(0, 256),
+    value: story.script,
+    ...closed(filmId('story', episode.id)),
+  })
+  for (const [index, shot] of story.shots.entries()) {
+    const name = (shot.number || '镜头 ' + (index + 1)).slice(0, 256)
+    items.push({ key: 'shot:' + episode.id + '/' + shot.id, kind: 'shot', name, value: shot.action })
   }
-  if (episode)
+  // The first episode and cut of a film nobody has started are only there to be filled, and not worth a mention.
+  const started = Object.keys(nodes).some((id) => (filmPlace(id)?.type ?? 'story') !== 'story')
+  const cut = seen(session, episode, activeCut(episode))
+  if (started || cut.clips.length)
     items.push({
-      key: 'cut:' + activeCut(episode).id,
+      key: 'cut:' + episode.id + '/' + cut.id,
       kind: 'cut',
-      name: activeCut(episode).name.slice(0, 256),
-      value: JSON.stringify(activeCut(episode)),
+      name: cut.name.slice(0, 256),
+      value: JSON.stringify(cut),
+      ...closed(filmId('cut', episode.id, cut.id)),
     })
   let number = 0
   for (const node of Object.values(nodes)) {
@@ -105,8 +122,8 @@ export function snapshot(session: Session, project: string) {
     rev: session.bus.rev,
     name: session.project.name.slice(0, 256),
     items,
-    media: peerMedia(session),
-    ...(episode ? { episode: episode.name } : {}),
+    media: peerMedia(session, opened),
+    ...(started ? { episode: episode.name } : {}),
     layout,
     edges,
   })
@@ -115,7 +132,7 @@ export function snapshot(session: Session, project: string) {
 export const editType = (kind: PeerItem['kind']) =>
   kind === 'position' ? 'node.move' : kind === 'shot' ? 'shot.set' : kind === 'cut' ? 'cut.set' : 'text.set'
 
-function changeFor(session: Session, item: PeerItem, value: string) {
+function changeFor(session: Session, item: PeerItem, value: string, opened: Opened) {
   const id = item.key.slice(item.key.indexOf(':') + 1)
   if (item.kind === 'position') {
     const pair = value.split(',')
@@ -124,31 +141,30 @@ function changeFor(session: Session, item: PeerItem, value: string) {
     return { command: 'node.move', args: { moves: [{ id, position: { x: Number(pair[0]), y: Number(pair[1]) } }] } }
   }
   if (item.kind === 'text') return { command: 'node.setParams', args: { id, params: { text: value } } }
-  if (item.kind === 'cut') {
-    const film = filmSchema.parse(session.bus.document.nodes[FILM]?.params)
-    const episode = activeEpisode(film)
-    const current = episode.cuts.find((cut) => cut.id === id)
-    if (!current) throw new Error('剪辑已删除')
-    const cut = peerCut(value, id, peerMedia(session), current)
-    return {
-      command: 'film.save',
-      args: { film: replaceEpisode(film, { ...episode, cuts: episode.cuts.map((item) => (item.id === id ? cut : item)) }) },
-    }
+  const { nodes } = session.bus.document
+  const { film } = readFilm(nodes)
+  const episode = film.episodes.find((candidate) => candidate.id === id.split('/')[0])
+  if (!episode) throw new Error('剧集已删除')
+  const edited = episodeWith(session, episode, item.kind, id.slice(episode.id.length + 1), value, opened)
+  return { command: 'film.save', args: filmChange(session.bus.document, film, replaceEpisode(film, edited), NOTHING_OFFERED, Date.now()) }
+}
+
+function episodeWith(session: Session, episode: Episode, kind: PeerItem['kind'], id: string, value: string, opened: Opened): Episode {
+  const { story, cuts } = episode
+  if (kind === 'script') return { ...episode, story: { ...story, script: value } }
+  if (kind === 'shot') {
+    if (!story.shots.some((shot) => shot.id === id)) throw new Error('镜头已删除')
+    return { ...episode, story: { ...story, shots: story.shots.map((shot) => (shot.id === id ? { ...shot, action: value } : shot)) } }
   }
-  const story = session.bus.document.nodes[STORY]
-  const plan = story ? storySchema.parse(story.params) : { title: '', script: '', shots: [] }
-  if (item.kind === 'script') plan.script = value
-  else {
-    const shot = plan.shots.find((s) => s.id === id)
-    if (!shot) throw new Error('镜头已删除')
-    shot.action = value
-  }
-  return { command: 'story.save', args: plan }
+  const current = cuts.find((cut) => cut.id === id)
+  if (!current) throw new Error('剪辑已删除')
+  const next = storedCut(peerCut(value, id, peerMedia(session, opened), seen(session, episode, current)))
+  return { ...episode, cuts: cuts.map((cut) => (cut === current ? next : cut)) }
 }
 
 /** The caller reselects the item from this revision's local projection immediately before dispatch. */
-export async function writeItem(session: Session, peer: string, item: PeerItem, value: string) {
-  const change = changeFor(session, item, value)
+export async function writeItem(session: Session, peer: string, item: PeerItem, value: string, opened: Opened) {
+  const change = changeFor(session, item, value, opened)
   const result = session.execute(
     { ...change, documentId: session.documentId, baseRev: session.bus.rev },
     {

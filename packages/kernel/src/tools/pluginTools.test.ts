@@ -11,7 +11,7 @@ import { Ledger } from '../ledger'
 import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
 import { pluginApi, type PluginApiServices } from '../pluginApi'
-import { PluginHost, type HostEvents } from '../pluginHost'
+import { PluginError, PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import { SpendGate } from '../spend'
@@ -30,13 +30,19 @@ const unused = () => {
 const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
-  priced: () => false,
+  listed: () => undefined,
+  unpriced: () => undefined,
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
+  platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+  running: () => true,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
+  named: () => ({}),
+  quoted: async (named) => named,
   newRecipe: unused,
   current: () => undefined,
   starting: () => false,
@@ -98,6 +104,7 @@ async function setup(o: {
       llmSpent: () => undefined,
       spent: () => undefined,
       save: () => undefined,
+      openRequests: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
     () => `id${++ids}`,
@@ -407,6 +414,17 @@ describe('PluginTools', () => {
     })
   })
 
+  it('tells the model what a tool’s code failed with as well as the words for it', async () => {
+    const { call } = await setup({
+      tools: [declared('cut_out', 'edit')],
+      invoke: () => Promise.reject(new PluginError('操作未完成，请重试', 'test.paint', 'engine_error', [], 'items.map is not a function')),
+    })
+    expect(await call('paint_cut_out', { items: ['p1'] })).toEqual({
+      isError: true,
+      text: 'paint_cut_out failed: items.map is not a function',
+    })
+  })
+
   it('leaves out a tool whose name another tool has, and says so', async () => {
     const { registry, warnings } = await setup({
       tools: [declared('cut_out', 'edit', 'a.paint'), declared('cut_out', 'edit', 'b.paint')],
@@ -437,6 +455,7 @@ describe('a plugin tool through the plugin host', () => {
       library: () => {},
       status: () => {},
       log: () => {},
+      ownFolders: () => [],
       shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
       api: async (_, method, args) => (method === 'agentTools.execute' ? api.call(caller, method, args) : undefined),
       emit: () => {},

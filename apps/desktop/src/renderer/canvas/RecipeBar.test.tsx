@@ -1,8 +1,10 @@
+import type { NodeRecord } from '@picreation/core'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, BackendSummary, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
-import { defaultRecipe, IMAGE, PROMPT, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import type { JobCheck, ShownPrice } from '@picreation/kernel/shared/places'
 import { chain } from '@picreation/kernel/shared/steps'
 import { TEXT, type TextMode } from '@picreation/kernel/shared/text'
 import { useState } from 'react'
@@ -10,15 +12,17 @@ import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
-import { mount } from '../fakeDom'
+import { OFFERED } from '../chrome/settings/Models'
+import { commandsOf, mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
+import { storyOf } from '../storyboard/fakeStory'
 import { CANVAS, placeAt } from '../places/places'
 import { useDraft, type DraftState } from './hooks/useDraft'
 import { NOTHING } from './hooks/useScene'
 import { DraftCard, PictureCard } from './NodeCard'
-import { CompareMenu, declared, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
+import { CompareMenu, RemovePart, shapeOf, SizeItems, statusOf, TierItems, useQueuePlace } from './RecipeBar'
 import { noteStepChecks, runStepOf, stepChecksKey } from './stepState'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -33,6 +37,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('HTMLElement', class {})
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 const offered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: ['high'], capabilities: ['text-to-image'] })
@@ -86,6 +91,7 @@ function drafting(
   {
     recipe,
     inputs = [],
+    moves,
     also,
     create = () => undefined,
     cancel = () => undefined,
@@ -94,6 +100,7 @@ function drafting(
   }: {
     recipe?: act.Draft['recipe']
     inputs?: act.Draft['inputs']
+    moves?: string
     also?: act.ModelPick[]
     create?: () => void
     cancel?: () => void
@@ -108,6 +115,7 @@ function drafting(
       recipe: recipe ?? act.newRecipe(store),
       inputs,
       ...(also && { also }),
+      ...(moves && { moves }),
     }))
     seen.draft = draft
     seen.change = setDraft
@@ -323,7 +331,7 @@ it('a new picture with no model that can run opens the ways to start on its card
   expect({
     made: create.mock.calls.length,
     place: store.state.place,
-    ways: ['用云端', '在本机运行'].map((w) => page.text().includes(w)),
+    ways: ['这台电脑', '云端平台'].map((w) => page.headings().includes(w)),
   }).toEqual({
     made: 0,
     place,
@@ -545,6 +553,56 @@ it('picking another model drops the ref of a model dragged from the 模型库', 
   expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
 })
 
+it('a new picture given another model drops the file its workflow was brought in by, which the kernel refuses with that model', async () => {
+  noFavourites()
+  const store = firstRun()
+  store.set({ backend: { ...reported(true), models: [model('sketch', 'local'), model('flow', 'local')] } as unknown as BackendInfo })
+  const source = { model: 'flow', plugin: 'p', asset: `${'a'.repeat(64)}.json` }
+  const { page, seen } = drafting(store, { recipe: { ...act.newRecipe(store, '灯塔'), model: 'flow', source } })
+  await page.settle()
+  await page.click('flow')
+  await page.fire('click', 'sketch')
+  expect([seen.draft?.recipe.model, seen.draft?.recipe.source]).toEqual(['sketch', undefined])
+})
+
+const film = (id: string) => ({ ...model(id, 'local'), capabilities: ['image-to-video'] })
+
+/** A new video of a shot of 6 s, as 图生视频 begins one on `sketch`, but for what somebody `picked`, where `models` run. */
+function shotVideo(store: Store, models: object[], picked: Partial<Recipe> = {}) {
+  const params = { name: '镜头 1', shotId: 's1', recipe: null, results: [], current: 0, size: 320 }
+  const nodes = {
+    p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+    ...storyOf('s1', '船靠岸', { duration: '6s', held: true }),
+  }
+  store.set({ backend: { ...reported(true), models } as unknown as BackendInfo, doc: { nodes, edges: {} } })
+  const recipe = { ...act.newRecipe(store), model: 'sketch', output: 'video' as const, duration: 6, ...picked }
+  return drafting(store, { recipe, inputs: [{ from: 'p', role: 'first' }], moves: 'p' })
+}
+
+it('a new video of a shot begun before any model could run covers the shot on the one it is given', async () => {
+  const store = firstRun()
+  const { page, seen } = shotVideo(store, [])
+  await page.settle()
+  const models = [{ ...film('other'), limits: { durations: [5, 10] } }]
+  const settings = { ...store.state.settings, model: 'other' }
+  await page.settle(() => store.set({ settings, backend: { ...reported(true), models } as unknown as BackendInfo }))
+  expect(seen.draft?.recipe).toMatchObject({ model: 'other', output: 'video', duration: 10 })
+})
+
+it.each<[string, object, Partial<Recipe>, Partial<Recipe>]>([
+  ['which makes only 5 or 10 s, covers the shot', { limits: { durations: [5, 10] } }, {}, { duration: 10 }],
+  ['which makes any length, covers the shot', {}, {}, { duration: 6 }],
+  ['keeps the length somebody picked', {}, { duration: 8 }, { duration: 8 }],
+  ['keeps the size somebody picked', {}, { width: 512, height: 512 }, { width: 512, height: 512, duration: 6 }],
+])('a new video of a shot of 6 s given another model %s', async (_, limits, picked, expected) => {
+  noFavourites()
+  const { page, seen } = shotVideo(firstRun(), [film('sketch'), { ...film('other'), ...limits }], picked)
+  await page.settle()
+  await page.click('sketch')
+  await page.fire('click', 'other')
+  expect(seen.draft?.recipe).toMatchObject({ model: 'other', ...expected })
+})
+
 const HELD = 'c'.repeat(64)
 
 /**
@@ -727,10 +785,9 @@ it.each<[string, string[], string[]]>([
     expect(page.said().filter((s) => GONE.includes(s) || s.startsWith('改到') || s === '换成默认模型')).toEqual(offers)
     await page.click(offers.at(-2)!)
     expect(runOn).toHaveBeenCalledExactlyOnceWith(`sha256:${HELD}`, `${engines.at(-1)}@${ROOM}`)
-    expect(execute).toHaveBeenCalledExactlyOnceWith({
-      command: 'image.setRecipe',
-      args: { id: 'n', recipe: expect.objectContaining({ model: `sha256:${HELD}` }) },
-    })
+    expect(commandsOf(execute)).toEqual([
+      { command: 'image.setRecipe', args: { id: 'n', recipe: expect.objectContaining({ model: `sha256:${HELD}` }) } },
+    ])
   },
 )
 
@@ -740,7 +797,7 @@ it('a picture whose model only a site may have offers only 换成默认模型, w
   expect(page.said().filter((s) => GONE.includes(s) || s.startsWith('改到'))).toEqual([])
   await page.click('换成默认模型')
   const swapped = { id: 'n', recipe: expect.objectContaining({ model: 'sketch' }) }
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped] } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: swapped }])
 })
 
 it('a picture whose model is missing where no model can run greys 换成默认模型 as 未安装 and leads to the 引擎与平台', async () => {
@@ -809,6 +866,20 @@ it('a card on a model its engine lists as lacking two things counts both, names 
   }).toEqual({ rows: [true, true], ways: ['去引擎与平台', '去引擎与平台'], place: { ...placeAt('engine', 'p'), from: CANVAS } })
 })
 
+it('a card on a model file that lacks a part leads to where the 模型库 gets it', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const klein = { ...model('klein', 'local'), file: '/models/klein.gguf', lacking: ['Qwen3 4B'] }
+  const listed = { ...backend, models: [...backend.models, klein] } as BackendInfo
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, listed), model: 'klein' }
+  const params = { name: '雨夜', recipe, results: [], current: 0, size: 260 }
+  store.set({ backend: listed, doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  const page = await lacksOpen(store)
+  expect(page.text()).toContain('缺少：Qwen3 4B')
+  await page.click('去模型库')
+  expect(store.state.place).toEqual({ ...OFFERED, from: CANVAS })
+})
+
 it('a row of what a model lacks shows the model’s note on hover, as on a ComfyUI of the user’s own', async () => {
   const store = firstRun()
   const backend = reported(true)
@@ -871,8 +942,7 @@ it.each([
   await page.click(REMOVE[kind])
   expect(ways).toEqual([REMOVE[kind]])
   // Only the fields that change are sent: the LoRA the recipe has stays.
-  const sent = execute.mock.calls.map(([request]) => request)
-  expect(sent).toEqual([{ command: 'image.setRecipes', args: { items: [{ id: 'n', recipe: { refs: [], ...cleared } }] } }])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: { id: 'n', recipe: { refs: [], ...cleared } } }])
 })
 
 it('移除 on a page that may only view is greyed as 仅查看, and changes nothing', async () => {
@@ -892,8 +962,14 @@ it('移除 on a page that may only view is greyed as 仅查看, and changes noth
 it.each([
   ['waits, as a platform that queues it says, shows no share done', '排队中', { text: '排队中', bad: false }],
   ['makes shows how far it has got', '采样', { text: '采样', bad: false, progress: 0.08 }],
-])('a run under way that %s', (_, phase, line) => {
-  expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase }, 'fresh')).toEqual(line)
+  ['asks the person says so, with no share done', '等待确认', { text: '等待确认', bad: false }, { asking: true as const }],
+])('a run under way that %s', (_, phase, line, asks: { asking?: true } = {}) => {
+  expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase, ...asks }, 'fresh')).toEqual(line)
+})
+
+it('a run held after a restart says about what the rest of it costs', () => {
+  const cost = { amount: 1.2, currency: 'USD' }
+  expect(statusOf({ node: 'n1', state: 'queued', kind: 'generate', paused: true, cost }, 'fresh')).toMatchObject({ cost, bad: false })
 })
 
 it.each([
@@ -903,15 +979,126 @@ it.each([
   expect(statusOf({ node: 'n1', state: 'running', kind, progress: 0.5 }, 'fresh')?.text).toBe(text)
 })
 
-it.each([
-  ['a run', 'run', 'image', 0.5],
-  ['a second of a video, for each second it lasts', 'second', 'video', 0.5 * 5],
-  ['a megapixel, for those of its size', 'megapixel', 'image', 0.5 * 2],
-] as const)('a new picture’s run button tells the price of %s', (_, per, output, amount) => {
-  const priced = { ...model('m', 'local'), prices: [{ tier: 'high', per, amount: 0.5, currency: 'CNY' }] }
-  const info = { ...reported(true), models: [priced] } as unknown as BackendInfo
-  const recipe = { ...defaultRecipe({ model: 'm', tier: 'high', width: 1024, height: 2048, count: 1 }, info, '猫'), output, duration: 5 }
-  expect(declared(info, { nodes: {}, edges: {} }, recipe)?.costs).toEqual([{ amount, currency: 'CNY' }])
+/** A first run's page whose one model `sketch` runs on a platform that declares 0.13 for a picture of its first size. */
+function onPlatform() {
+  const store = firstRun()
+  const prices = [{ tier: 'high', per: 'run', amount: 0.13, currency: 'USD' }]
+  const backends = [{ id: 'local', name: '云端', plugin: 'p', ready: true, cloud: true, offers: offered }]
+  store.set({ backend: { ...reported(true), models: [{ ...model('sketch', 'local'), prices }], backends } as unknown as BackendInfo })
+  return store
+}
+const large = { model: 'sketch', tier: 'high', width: 2048, height: 2048, count: 2 }
+
+it.each<[string, JobCheck, string]>([
+  ['what its platform asks for one of its size, as its card’s will', { ok: true, cost: { amount: 0.23, currency: 'USD' } }, 'US$0.46'],
+  ['that the price is not known where its platform names none', { ok: true }, '价格未知'],
+])('a new picture’s run button says %s, once asked', async (_, answer, says) => {
+  vi.useFakeTimers()
+  const store = onPlatform()
+  const asked = vi.spyOn(api, 'checkNew').mockClear().mockResolvedValue(answer)
+  const { page, seen } = drafting(store, { recipe: { ...act.newRecipe(store, '猫'), ...large } })
+  await page.settle()
+  const before = page.text().includes('US$') || page.text().includes('价格未知')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  // Its words decide no price, so more of them ask nothing anew and leave the price there.
+  await page.settle(() => seen.change((d) => ({ ...d, recipe: { ...d.recipe, prompt: '雾中的猫' } })))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect({ before, says: page.text().includes(says), asked: asked.mock.calls.map(([r]) => [r.width, r.count]) }).toEqual({
+    before: false,
+    says: true,
+    asked: [[2048, 2]],
+  })
+})
+
+it('a new picture’s run button drops its price as the size changes, until that size has its own', async () => {
+  vi.useFakeTimers()
+  const store = onPlatform()
+  const asks = async (r: Recipe) => ({ ok: true, cost: { amount: r.width === 2048 ? 0.23 : 0.13, currency: 'USD' } })
+  vi.spyOn(api, 'checkNew').mockImplementation(asks as typeof api.checkNew)
+  const { page, seen } = drafting(store, { recipe: { ...act.newRecipe(store, '猫'), ...large, count: 1 } })
+  const says: (string | undefined)[] = []
+  const see = () => says.push(page.text().match(/US\$[\d.]+/)?.[0])
+  await page.settle(() => vi.advanceTimersByTime(400))
+  see()
+  await page.settle(() => seen.change((d) => ({ ...d, recipe: { ...d.recipe, width: 1024, height: 1024 } })))
+  see()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  see()
+  vi.useRealTimers()
+  expect(says).toEqual(['US$0.23', undefined, 'US$0.13'])
+})
+
+it('a new picture’s run button names its price once the picture that feeds it is made', async () => {
+  vi.useFakeTimers()
+  const store = onPlatform()
+  const feeds = (results: object[]) => {
+    const params = { name: '海', recipe: null, results, current: 0, size: 260 }
+    store.set({ doc: { nodes: { q: { id: 'q', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  }
+  feeds([])
+  const { backend } = store.state
+  store.set({ backend: { ...backend, models: backend.models.map((m) => ({ ...m, capabilities: ['text-to-image', 'references'] })) } })
+  const asked = vi.spyOn(api, 'checkNew').mockResolvedValue({ ok: false, reason: '需要参考图' })
+  const { page } = drafting(store, {
+    recipe: { ...act.newRecipe(store, '猫'), ...large },
+    inputs: [{ from: 'q', role: 'reference' }],
+  })
+  await page.settle(() => vi.advanceTimersByTime(400))
+  const before = page.text().includes('US$')
+  asked.mockResolvedValue({ ok: true, cost: { amount: 0.23, currency: 'USD' } })
+  await page.settle(() => feeds([{ asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }]))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect([before, page.text().includes('US$0.46')]).toEqual([false, true])
+})
+
+it('a new picture’s run button names its price once a check that failed can be made, asked less often each time', async () => {
+  vi.useFakeTimers()
+  const asked = vi.spyOn(api, 'checkNew').mockClear().mockRejectedValue(new Error('fetch failed'))
+  const { page } = drafting(onPlatform(), { recipe: { ...act.newRecipe(onPlatform(), '猫'), ...large } })
+  const calls: number[] = []
+  for (const ms of [400, 800, 1600, 1600]) {
+    await page.settle(() => vi.advanceTimersByTime(ms))
+    calls.push(asked.mock.calls.length)
+  }
+  asked.mockResolvedValue({ ok: true, cost: { amount: 0.23, currency: 'USD' } })
+  await page.settle(() => vi.advanceTimersByTime(1600))
+  const said = page.text().includes('US$0.46')
+  await page.settle(() => vi.advanceTimersByTime(60_000))
+  vi.useRealTimers()
+  expect({ calls, said, after: asked.mock.calls.length }).toEqual({ calls: [1, 2, 3, 3], said: true, after: 4 })
+})
+
+it('a new picture compared with another model names no price while only one of the two could be checked', async () => {
+  vi.useFakeTimers()
+  const store = onPlatform()
+  const { backend } = store.state
+  store.set({ backend: { ...backend, models: backend.models.flatMap((m) => [m, { ...m, id: 'other', name: 'other' }]) } })
+  const asks = async (r: Recipe) => {
+    if (r.model === 'other') throw new Error('fetch failed')
+    return { ok: true, cost: { amount: 0.23, currency: 'USD' } }
+  }
+  const asked = vi.spyOn(api, 'checkNew').mockImplementation(asks as typeof api.checkNew)
+  const recipe = { ...act.newRecipe(store, '猫'), ...large, count: 1 }
+  const { page } = drafting(store, { recipe, also: [{ model: 'other', tier: 'high' }] })
+  await page.settle(() => vi.advanceTimersByTime(400))
+  const half = page.text().includes('US$')
+  asked.mockResolvedValue({ ok: true, cost: { amount: 0.23, currency: 'USD' } })
+  await page.settle(() => vi.advanceTimersByTime(800))
+  vi.useRealTimers()
+  expect([half, page.text().includes('US$0.46')]).toEqual([false, true])
+})
+
+it('a new picture on this computer is ready to press at once, no price asked for', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const asked = vi.spyOn(api, 'checkNew').mockClear()
+  const create = vi.fn()
+  const { page } = drafting(store, { recipe: { ...act.newRecipe(store, '猫'), model: 'sketch', tier: 'high' }, create })
+  await page.settle()
+  await page.click('生成')
+  expect([create.mock.calls.length, asked.mock.calls.length]).toEqual([1, 0])
 })
 
 /** A picture's edit steps `ids`, none run yet, each a 局部重绘, and how they are named. */
@@ -924,22 +1111,35 @@ const inpaints = (ids: string[]) => ({
   kinds: new Map([['test.edit:inpaint', { data: { name: '局部重绘' } } as unknown as Contribution<'editSteps'>]]),
 })
 
-it('a run of edit steps under way reads the step it is on, not the engine’s phase', () => {
-  const { links, kinds } = inpaints(['s1'])
-  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase: '采样', step: { index: 0, count: 1 } } as const
-  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe('局部重绘')
+it.each([
+  ['采样', 1, '局部重绘'],
+  // Nothing moves then, and the step's name would read as a hang.
+  ['启动引擎', 1, '启动引擎'],
+  ['加载模型', 1, '加载模型'],
+  ['连接中断，正在重连', 2, '连接中断，正在重连 1/2'],
+])('a run of edit steps whose engine says %s, of %i, reads %s', (phase, count, text) => {
+  const { links, kinds } = inpaints(['s1', 's2'].slice(0, count))
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.3, phase, step: { id: 's1', index: 0, count } } as const
+  expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe(text)
 })
 
 it('a run of edit steps under way names its place and has the time left of this step and those after it', () => {
   const { links, kinds } = inpaints(['s1', 's2'])
-  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, etaSeconds: 10, step: { index: 0, count: 2 } } as const
+  const run = {
+    node: 'n1',
+    state: 'running',
+    kind: 'steps',
+    progress: 0.2,
+    etaSeconds: 10,
+    step: { id: 's1', index: 0, count: 2 },
+  } as const
   const line = statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map([['s2', { seconds: 20 }]]), false))
   expect({ text: line?.text, eta: line?.eta }).toEqual({ text: '局部重绘 1/2', eta: 30 })
 })
 
 it('a run of edit steps after the picture it made counts that picture as its first pass', () => {
   const { links, kinds } = inpaints(['s1', 's2'])
-  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, step: { index: 0, count: 2, base: true } } as const
+  const run = { node: 'n1', state: 'running', kind: 'steps', progress: 0.2, step: { id: 's1', index: 0, count: 2, base: true } } as const
   expect(statusOf(run, 'fresh', null, undefined, runStepOf(links, run, kinds, new Map(), false))?.text).toBe('局部重绘 2/3')
 })
 
@@ -993,38 +1193,83 @@ it('comparison checks every model’s required inputs and still lets an incompat
   expect(toggle).toHaveBeenCalledWith(pick)
 })
 
+/** A canvas of new pictures alone, which hands `see` what is written on it at each render. */
+function Drafts({ store, see }: { store: Store; see(now: DraftState): void }) {
+  const [selection, setSelection] = useState(NOTHING)
+  const drafting = useDraft({
+    store,
+    runs: new Map(),
+    byId: new Map(),
+    selection,
+    setSelection,
+    elsewhere: false,
+    compare: () => undefined,
+    pulse: () => undefined,
+  })
+  see(drafting)
+  const { draft, ghost } = drafting
+  return draft && ghost ? (
+    <DraftCard
+      store={store}
+      draft={draft}
+      rect={ghost}
+      change={drafting.changeDraft}
+      create={(start, others, cost) => void drafting.finishDraft(start, others, cost)}
+      cancel={drafting.cancelDraft}
+      leave={() => void drafting.leaveDraft()}
+    />
+  ) : null
+}
+
+const yuan = (amount: number): ShownPrice => ({ cost: { amount, currency: 'CNY' } })
+const other = { model: 'other', tier: 'high' }
+it.each<[string, 'once' | 'early' | false, act.ModelPick[], Record<string, ShownPrice>, (ShownPrice | undefined)[]?]>([
+  ['pressed carries the price its button said', 'once', [], { a: yuan(1) }],
+  ['compared with another model carries what its button said of each', 'once', [other], { a: yuan(1) }, [yuan(0.4)]],
+  ['pressed before its button says a price carries none', 'early', [other], {}, [undefined]],
+  ['started by itself, as a model can run at last, carries none, which nobody agreed to', false, [], {}],
+])('a new picture %s', async (_, pressed, also, prices, copies) => {
+  const store = firstRun()
+  store.set({ rev: 1 })
+  const priced = (id: string) => ({ ...model(id, 'local'), prices: [{ tier: 'high', per: 'run', amount: 0.5, currency: 'CNY' }] })
+  const info = { ...reported(true), models: [priced('sketch'), priced('other')] } as unknown as BackendInfo
+  const [waiting, able] = [{ ...reported(false), models: [] } as unknown as BackendInfo, info]
+  store.set({ backend: pressed ? able : waiting })
+  // The kernel makes the picture, which the page's copy then shows, and none of the other model's beside it.
+  vi.spyOn(api, 'execute').mockImplementation(async ({ command, args }) => {
+    if (command !== 'node.create') return { ok: false, code: 'declined', rev: 1 } as never
+    const { position, params } = args as Pick<NodeRecord, 'position' | 'params'>
+    store.set({ doc: { edges: {}, nodes: { a: { id: 'a', type: IMAGE, position, params } } } })
+    return { ok: true, rev: 1, result: { id: 'a' } }
+  })
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const asks = async (r: Recipe) => ({ ok: true, ...yuan(r.model === 'other' ? 0.2 : 0.5) })
+  vi.spyOn(api, 'checkNew').mockImplementation(asks as typeof api.checkNew)
+  vi.useFakeTimers()
+  let drafting = {} as DraftState
+  const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
+  const recipe = { ...act.newRecipe(store, '雾中灯塔'), ...(pressed && { model: 'sketch', tier: 'high' }), count: 2 }
+  await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], recipe))
+  await page.settle(() => drafting.changeDraft((d) => ({ ...d, also })))
+  if (pressed === 'once') await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  if (pressed) await page.fire('click', 'card2d-run')
+  else {
+    await page.settle(() => awaitStart(store, { call: new Promise(() => undefined) }))
+    await page.settle(() => store.set({ backend: able }))
+  }
+  await page.settle()
+  const [ids, options] = run.mock.calls[0] ?? []
+  expect([run.mock.calls.length, ids, options?.prices ?? {}, options?.planned?.map((p) => p.price)]).toEqual([1, ['a'], prices, copies])
+})
+
 it('a new picture run with a model picked in 对比 that needs the words it lacks flashes ⚙ and marks that model in 对比', async () => {
   const store = firstRun()
   const info = reported(true)
   // `wordless` takes only a size, as a workflow that marks no prompt does; `sketch`, picked in 对比, takes words.
   store.set({ backend: { ...info, models: [...info.models, { ...model('wordless', 'local'), takes: ['size'] }] } as BackendInfo })
   let drafting = {} as DraftState
-  const Canvas = () => {
-    const [selection, setSelection] = useState(NOTHING)
-    drafting = useDraft({
-      store,
-      runs: new Map(),
-      byId: new Map(),
-      selection,
-      setSelection,
-      elsewhere: false,
-      compare: () => undefined,
-      pulse: () => undefined,
-    })
-    const { draft, ghost } = drafting
-    return draft && ghost ? (
-      <DraftCard
-        store={store}
-        draft={draft}
-        rect={ghost}
-        change={drafting.changeDraft}
-        create={(start, others) => void drafting.finishDraft(start, others)}
-        cancel={drafting.cancelDraft}
-        leave={() => void drafting.leaveDraft()}
-      />
-    ) : null
-  }
-  const page = mount(<Canvas />)
+  const page = mount(<Drafts store={store} see={(now) => (drafting = now)} />)
   await page.settle(() => drafting.startDraft({ x: 0, y: 0 }, [], { ...act.newRecipe(store), model: 'wordless', tier: 'high', prompt: '' }))
   await page.settle(() => drafting.changeDraft((d) => ({ ...d, also: [{ model: 'sketch', tier: 'high' }] })))
   await page.click('生成')
@@ -1112,6 +1357,17 @@ it.each([
   const recipe = defaultRecipe({ model: 'flux', tier: 'high', width: 1024, height: 768, count: 1 }, { ...offered, models: [] } as never)
   const page = mount(<SizeItems model={flux as never} recipe={recipe} set={() => undefined} close={() => undefined} />)
   expect(page.tagged('input').map((i) => i['data-tip'])).toEqual(tips)
+})
+
+it('the size menu takes a size typed under 自定义 in multiples of the grid its model draws on, and says so', async () => {
+  const klein = { ...model('klein', 'local'), limits: { grid: 16, pixels: { native: 2 ** 20, max: 2 ** 20 } } }
+  const recipe = defaultRecipe({ model: 'klein', tier: 'high', width: 1024, height: 1000, count: 1 }, { ...offered, models: [] } as never)
+  const set = vi.fn()
+  const page = mount(<SizeItems model={klein as never} recipe={recipe} set={set} close={() => undefined} />)
+  expect(page.tagged('input').map((i) => i['data-tip'])).toEqual(['可填 64–1040，向下取到 16 的倍数', '可填 64–1024，向下取到 16 的倍数'])
+  await page.type('宽', '1000')
+  await page.press('宽', 'Enter')
+  expect(set).toHaveBeenCalledExactlyOnceWith({ width: 992 })
 })
 
 it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {
@@ -1221,12 +1477,12 @@ it.each<[string, RunState[], boolean, { position: number; startsIn?: number }]>(
     document: { nodes, edges: {} },
     runs,
     backend: { models: [], backends: [], runsOn: {} },
+    plugins: { plugins: [] },
     contributions: { entries: [] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const p = readImage(store.state.doc.nodes.a)!
-  if (checked)
-    noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state.backend), [{ id: 's1', costs: [], seconds: 20 }])
+  if (checked) noteStepChecks(store.state.contributions.entries, 'a', stepChecksKey(p, store.state), [{ id: 's1', costs: [], seconds: 20 }])
   const Place = () => <span>{JSON.stringify(useQueuePlace(store, 'd'))}</span>
   expect(JSON.parse(mount(<Place />).text())).toEqual(place)
 })

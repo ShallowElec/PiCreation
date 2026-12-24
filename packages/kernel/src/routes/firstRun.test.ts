@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { readManifest, type GpuDevice, type Manifest } from '@picreation/plugin-api'
 import { expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from '../appManifest'
@@ -8,19 +7,10 @@ import { Clients } from '../clients'
 import { Contributions } from '../contributions'
 import type { GatewayLink } from '../gatewayLink'
 import type { ModelLibrary } from '../modelLibrary'
-import type * as FirstRun from '../firstRun'
 import type { EnvInfo } from '../shared/api'
 import type { Principal } from '../shared/auth'
 import type { SiteFileGroup, SiteStep } from '../shared/sites'
-import { Workspace } from '../workspace'
 import { firstRunRoutes } from './firstRun'
-
-/** The folders whose disk the first run measured, in order. */
-const measured = vi.hoisted(() => [] as string[])
-vi.mock('../firstRun', async (actual) => {
-  const real = await actual<typeof FirstRun>()
-  return { ...real, diskOf: (path: string) => (measured.push(path), real.diskOf(path)) }
-})
 
 const GiB = 2 ** 30
 const PAGE = 'https://huggingface.co/stabilityai/sdxl-turbo'
@@ -66,13 +56,13 @@ function serve({
   site = 'answers',
   manifest = MANIFEST,
   sampleBoard,
-  projects,
   gateway,
   clients = new Clients(
     () => {},
     () => {},
   ),
   project = { name: '未命名项目', dir: '/srv/people/a/projects/未命名项目' },
+  paying,
 }: {
   env?: EnvInfo['state']
   groups?: SiteFileGroup[]
@@ -80,14 +70,14 @@ function serve({
   site?: 'answers' | 'silent'
   manifest?: Manifest
   sampleBoard?: string
-  /** The person's projects folder, else the workspace's. */
-  projects?: string
   /** The server's gateway that started the kernel. */
   gateway?: Pick<GatewayLink, 'ask'>
   /** The pages open on the project. */
   clients?: Clients
   /** The open project, which holds nothing. */
   project?: { name: string; dir: string }
+  /** The account with a paid request still open in it. */
+  paying?: string | undefined
 } = {}) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   contributions.rebuild([{ manifest, builtIn: true, enabled: true }])
@@ -115,10 +105,12 @@ function serve({
       envs,
       network: { upstreamOf: async () => 'huggingface' },
       queue,
-      persons: { get: () => ({ projects }) },
-      workspace: new Workspace('/no/such/workspace', '/no/such/prefs.json'),
       projects: { isOpen: () => gateway !== undefined, removeEmpty: vi.fn() },
-      current: vi.fn(() => ({ project, bus: { document: { nodes: {}, edges: {} } } })) as never,
+      current: vi.fn(() => ({
+        project,
+        bus: { document: { nodes: {}, edges: {} } },
+        openRequests: (of: string) => (of === paying ? [{}] : []),
+      })) as never,
       gateway: gateway as GatewayLink | undefined,
       clients,
       sampleBoard,
@@ -146,13 +138,6 @@ it('tells the plans, the folders found and the disk while the model site does no
     found: [{ tool: 'ComfyUI' }],
     disk: { path: tmpdir() },
   })
-})
-
-it('tells the space left on the disk of the person’s projects folder', async () => {
-  const { routes } = serve({ projects: tmpdir() })
-  const { projectsDisk } = await routes.firstRun({})
-  expect(projectsDisk.totalBytes).toBeGreaterThan(0)
-  expect(projectsDisk.freeBytes).toBeLessThanOrEqual(projectsDisk.totalBytes)
 })
 
 it.each([
@@ -225,22 +210,12 @@ const MEMBER: Principal = {
 }
 const askedGateway = () => ({ ask: vi.fn(() => new Promise<never>(() => {})) })
 
-it.each<[string, string | undefined, string | undefined, string]>([
-  ['the folder they chose', '/data/mine', '/srv/people/a', '/data/mine'],
-  ['on a server, the one in their own folder', undefined, '/srv/people/a', join('/srv/people/a', 'projects')],
-  ['on their own computer, the kernel’s', undefined, undefined, '/no/such/workspace'],
-])('measures the disk of the person’s projects folder: %s', async (_, projects, root, folder) => {
-  const { routes } = serve({ projects })
-  measured.length = 0
-  await routes.firstRun(root === undefined ? {} : { principal: { ...MEMBER, root } })
-  expect(measured).toContain(folder)
-})
-
-it.each<[string, Principal, (clients: Clients) => void, boolean]>([
+it.each<[string, Principal, (clients: Clients) => void, boolean, string?]>([
   ['deletes the person’s own empty project once the page that asked has left and no other page is open', MEMBER, () => {}, true],
   ['keeps the empty project while another page has it open', MEMBER, (c) => void c.connect('other-tab', MEMBER), false],
   ['keeps an empty project shared with the person, which is its owner’s', { ...MEMBER, projectOwner: '阿明' }, () => {}, false],
-])('on a server, opening the sample from an empty 未命名项目 %s', async (_, principal, before, deleted) => {
+  ['keeps an empty project where a paid request of the person’s is still open', MEMBER, () => {}, false, 'a'],
+])('on a server, opening the sample from an empty 未命名项目 %s', async (_, principal, before, deleted, paying) => {
   const gateway = askedGateway()
   const clients = new Clients(
     () => {},
@@ -248,8 +223,8 @@ it.each<[string, Principal, (clients: Clients) => void, boolean]>([
   )
   const leave = clients.connect('tab', principal)
   before(clients)
-  const { routes } = serve({ gateway, clients, sampleBoard: '/app/sample.picreation' })
-  await routes.openSampleBoard({ principal, client: 'tab' })
+  const { routes } = serve({ gateway, clients, paying, sampleBoard: '/app/sample.picreation' })
+  await routes.openSampleBoard(undefined, { principal, client: 'tab' })
   // Not while the page that asked is still there, waiting for the answer to go to the sample.
   expect(gateway.ask).not.toHaveBeenCalled()
   leave()

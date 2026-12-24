@@ -9,6 +9,7 @@ import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
 import type { EditSteps } from './editSteps'
+import type { FindFfmpeg } from './film/ffmpeg'
 import type { GatewayLink } from './gatewayLink'
 import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
@@ -20,6 +21,7 @@ import type { Machines } from './machines/machines'
 import type { MachineModels } from './machines/models'
 import type { MachineServing } from './machines/serving'
 import type { ServerTunnels } from './machines/tunnels'
+import type { Materials } from './materials/materials'
 import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
@@ -47,11 +49,26 @@ import type { DownloadsState, NetSettings } from './shared/models'
 import type { Views } from './views'
 import type { Workspace } from './workspace'
 
+/** What a person answered before the project that is open closes for another. */
+export interface Leaving {
+  /** The session whose changes, which cannot be saved, are given up. */
+  givenUp: Session | null
+  /** It closes without waiting for what a platform is still answering. */
+  now: boolean
+}
+
 export interface KernelParts {
   version: string
   /** The path the kernel is served under, which the addresses it hands out start with. */
   base: string
   dataDir: string
+  /**
+   * The folder in `dataDir` for files too large for the system's, which may be in memory. The kernel removes what is named
+   * `picreation-…` in it as it starts.
+   */
+  temp: string
+  /** `KernelOptions.diskFloor`; 0 for none. */
+  diskFloor: number
   emit<C extends Channel>(channel: C, payload: Events[C]): void
   prefs: PrefsStore
   /** Each person's own part of the preferences file (`person.ts`). */
@@ -63,11 +80,16 @@ export interface KernelParts {
   current(): Session
   /**
    * Opens the project in `dir` in place of the open one, and tells the pages to load it and who of `by`'s call opened
-   * it. On a server, has the gateway register it instead, and answers the address of its page (`Navigation`).
+   * it. On a server, has the gateway register it instead, and answers the address of its page (`Navigation`). Asks `by`
+   * first what is to be asked before the open one closes, unless that was done (`leaving`).
    */
-  openProject(dir: string, name: string, by: CallContext): Promise<Navigation | null>
+  openProject(dir: string, name: string, by: CallContext, leaving?: Leaving): Promise<Navigation | null>
+  /** Asks that alone, for a caller that makes the project to open: refused, it is to leave none behind. */
+  leave(by: CallContext): Promise<Leaving>
   logs: Logs
   components: Components
+  /** Finds the FFmpeg the project's film is worked with. */
+  ffmpeg: FindFfmpeg
   /** The Python environments the plugins declare. */
   envs: PythonEnvs
   /** Turns on the GPU the local runtimes share. */
@@ -86,6 +108,8 @@ export interface KernelParts {
   /** The tunnels to servers the desktop app reaches over SSH. */
   tunnels: ServerTunnels
   library: ModelLibrary
+  /** 素材库 of the person at this computer; not open on a server or a worker. */
+  materials: Materials
   queue: Downloads
   /** The downloads as pages see them: this machine's queue, then each remote machine's. */
   downloads(): DownloadsState

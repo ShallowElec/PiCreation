@@ -1,15 +1,18 @@
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { once } from 'node:events'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
+import { Server as NetServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { basePath, platform, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
 import type { KernelReport, ShellMessage } from './cli'
@@ -20,22 +23,27 @@ import type { AskRequest, PendingAsk } from './shared/ask'
 import { ROLES, type Presence, type Principal, type Scope } from './shared/auth'
 import {
   CALLS,
+  materialThumbUrl,
+  materialUrl,
   PROTOCOL,
+  thumbUrl,
   type BackendInfo,
   type ContributionsState,
   type LogBatch,
   type LogState,
   type ImportReport,
-  type PersonNews,
   type ProjectSummary,
+  type PersonNews,
   type Session,
   type Update,
 } from './shared/api'
+import { filmId } from './shared/film'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
+import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
-import type { Person } from './workspace'
+import { patched, type Person } from './workspace'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -336,6 +344,22 @@ describe('the HTTP layer', () => {
     }
   })
 
+  it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and the system’s own beside them', async (code) => {
+    const full = Object.assign(new Error(`${code}: no room, open '/home/ming/prefs.json'`), { code })
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
+    const logged = vi.spyOn(console, 'error').mockReturnValue()
+    try {
+      const res = await fetch(`http://127.0.0.1:${own.port}/rpc/fail`, { method: 'POST', headers: auth })
+      const said = { error: '磁盘空间不足，腾出空间后重试', code: 'unavailable', detail: full.message }
+      expect([res.status, await res.json()]).toEqual([503, said])
+      expect(logged.mock.calls).toEqual([['[rpc]', 'fail', full]])
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
+
   // The messages quote a machine's user and address, as an ssh failure does, which the log is not to hold.
   const refused = new KernelError('unavailable', '远程机器不再接受这台电脑的密钥：root@203.0.113.7: Permission denied (publickey).')
   const away = new Unreachable('连不上远程机器：ssh: connect to host 203.0.113.7 port 22: Connection timed out')
@@ -442,6 +466,16 @@ describe('the HTTP layer', () => {
     expect(Buffer.from(await (await thumb()).arrayBuffer())).toEqual(marked)
   })
 
+  it('serves the thumbnail of a photo upright, though one of it was kept as the camera stored it', async () => {
+    const id = await kernel.importImage(new Uint8Array(await photo(6).jpeg().toBuffer()))
+    await mkdir(join(dir, 'data', 'thumbs', '256'), { recursive: true })
+    await photo(6)
+      .webp()
+      .toFile(join(dir, 'data', 'thumbs', '256', `${id}.webp`))
+    const made = await fetch(`${base}/${thumbUrl(id)}`, { headers: auth })
+    expect(await lies(Buffer.from(await made.arrayBuffer()))).toEqual(UPRIGHT)
+  })
+
   it.each(['300/', '2048/', ''])('answers 404 for a thumbnail at /thumbs/%s<id>, a width it is not made in', async (width) => {
     const { id } = (await (await fetch(`${base}/assets`, { method: 'POST', headers: auth, body: PNG })).json()) as { id: string }
     expect((await fetch(`${base}/thumbs/${width}${id}`, { headers: auth })).status).toBe(404)
@@ -464,12 +498,79 @@ describe('the HTTP layer', () => {
     )
     const { body } = await call('listProjects')
     const listed = (body as ProjectSummary[]).find((p) => p.dir === other)
-    expect(listed?.layout[0]?.thumb).toBe(id)
+    expect(listed?.cover).toBe(id)
     const thumb = (key: string, asset: string) => fetch(`${base}/library/${key}/thumbs/256/${asset}`, { headers: auth })
     const served = await thumb(listed!.key, id)
     expect([served.status, served.headers.get('content-type')]).toEqual([200, 'image/webp'])
     expect((await thumb('0123456789abcdef', id)).status).toBe(404)
     expect((await thumb(listed!.key, 'project.json')).status).toBe(404)
+  })
+
+  it('takes a file for 素材库, tells its pages, and serves it by its hash whole, in ranges and small', async () => {
+    const wide = await sharp({ create: { width: 600, height: 300, channels: 3, background: '#a06030' } })
+      .png()
+      .toBuffer()
+    const { upload } = (await (await fetch(`${base}/materials`, { method: 'POST', headers: auth, body: wide })).json()) as {
+      upload: string
+    }
+    const hash = createHash('sha256').update(wide).digest('hex')
+    await nextEvent<MaterialsState>(
+      'materials',
+      (state) => state.counts.all > 0,
+      async () =>
+        expect((await call('addMaterials', [{ upload, name: '沙丘.png' }])).body).toEqual([{ id: expect.any(String), was: 'new' }]),
+    )
+    expect((await call('queryMaterials', { text: '沙丘' })).body).toMatchObject({ tiles: [{ name: '沙丘', hash }], total: 1 })
+    const at = (path: string, headers = {}) => fetch(`${base}/${path}`, { headers: { ...auth, ...headers } })
+    const whole = await at(materialUrl(hash))
+    expect([whole.headers.get('content-type'), Buffer.from(await whole.arrayBuffer())]).toEqual(['image/png', wide])
+    const part = await at(materialUrl(hash), { range: 'bytes=10-19' })
+    expect([part.status, Buffer.from(await part.arrayBuffer())]).toEqual([206, wide.subarray(10, 20)])
+    const small = await at(materialThumbUrl(hash, 256))
+    expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(256)
+    for (const none of [materialUrl('0'.repeat(64)), 'materials/index.sqlite']) expect((await at(none)).status).toBe(404)
+    // One that is not there now may be soon.
+    const later = await at(materialThumbUrl('0'.repeat(64), 256))
+    expect([later.status, later.headers.get('cache-control')]).toEqual([404, 'no-store'])
+  })
+
+  it('serves the files of a folder linked to 素材库 from there, and what small picture it has while the folder is away', async () => {
+    const [folder, elsewhere] = [join(dir, 'linked'), join(dir, 'elsewhere')]
+    await mkdir(folder)
+    const grass = await sharp({ create: { width: 2000, height: 10, channels: 3, background: '#206040' } })
+      .png()
+      .toBuffer()
+    await writeFile(join(folder, '草地.png'), grass)
+    // A file written just now would be left alone for a moment.
+    await utimes(join(folder, '草地.png'), 1, 1)
+    const hash = createHash('sha256').update(grass).digest('hex')
+    const id = (await call('linkMaterials', folder)).body
+    const stands = (state: object) =>
+      vi.waitFor(async () => expect((await call('openMaterials')).body).toMatchObject({ left: 0, folders: [state] }), { timeout: 4_000 })
+    const at = (path: string) => fetch(`${base}/${path}`, { headers: auth })
+    await stands({ id, path: folder, count: 1 })
+    expect(Buffer.from(await (await at(materialUrl(hash))).arrayBuffer())).toEqual(grass)
+    await rename(folder, elsewhere)
+    await stands({ missing: true, count: 1 })
+    expect((await at(materialUrl(hash))).status).toBe(404)
+    const small = await at(materialThumbUrl(hash, 1024))
+    expect([small.headers.get('cache-control'), (await sharp(await small.arrayBuffer()).metadata()).width]).toEqual(['no-store', 512])
+    await call('relocateMaterials', id, elsewhere)
+    await stands({ path: elsewhere, count: 1 })
+    expect((await at(materialThumbUrl(hash, 1024))).headers.get('cache-control')).toContain('immutable')
+    await call('unlinkMaterials', id)
+    expect((await call('openMaterials')).body).toMatchObject({ folders: [] })
+  })
+
+  it('serves an SVG of 素材库 so that no script in it runs when it is opened by itself', async () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+    const { upload } = (await (await fetch(`${base}/materials`, { method: 'POST', headers: auth, body: svg })).json()) as { upload: string }
+    await call('addMaterials', [{ upload }])
+    const { headers } = await fetch(`${base}/${materialUrl(createHash('sha256').update(svg).digest('hex'))}`, { headers: auth })
+    expect([headers.get('content-type'), headers.get('content-security-policy')]).toEqual([
+      'image/svg+xml',
+      expect.stringMatching(/^default-src 'none';.*\bsandbox$/),
+    ])
   })
 
   it('serves the skills MCP offers as files with the token, and no other file', async () => {
@@ -522,6 +623,18 @@ describe('the HTTP layer', () => {
     }
   })
 
+  it('listens on the next port when Windows keeps the one asked for from it', async () => {
+    const listen = vi.spyOn(NetServer.prototype, 'listen')
+    listen.mockImplementationOnce(function (this: NetServer) {
+      process.nextTick(() => this.emit('error', Object.assign(new Error('listen EACCES'), { code: 'EACCES' })))
+      return this
+    })
+    const next = await serve(kernel, { host: '127.0.0.1', port: server.port - 1, nextFree: true })
+    listen.mockRestore()
+    await next.close()
+    expect(next.port).toBeGreaterThan(server.port)
+  })
+
   it('fails on a taken port when not told to look further', async () => {
     await expect(serve(kernel, { host: '127.0.0.1', port: server.port })).rejects.toMatchObject({ code: 'EADDRINUSE' })
   })
@@ -540,6 +653,27 @@ describe('the HTTP layer', () => {
       () => call('run', [id]),
     )
     expect(made(update)).toMatchObject({ width: 256, height: 256 })
+  })
+
+  it('finds in 素材库 what a run made in the open project, and keeps it when asked', { timeout: 20_000 }, async () => {
+    const params = picture('雾中的灯塔', await backendReady)
+    const created = await call('execute', { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const node = (created.body as { result: { id: string } }).result.id
+    await call('run', [node])
+    const result = await vi.waitFor(
+      async () => {
+        await call('openMaterials')
+        const { tiles } = (await call('queryMaterials', { in: 'results', text: '雾中的灯塔' })).body as MaterialsPage
+        expect(tiles).toMatchObject([{ name: '雾中的灯塔', state: 'ready', width: 256 }])
+        return tiles[0]!
+      },
+      { timeout: 15_000, interval: 100 },
+    )
+    expect((await fetch(`${base}/${materialUrl(result.hash)}`, { headers: auth })).status).toBe(200)
+    const [kept] = (await call('addMaterials', [{ result: result.id }])).body as { id: string }[]
+    expect((await call('readMaterials', [kept!.id])).body).toMatchObject([
+      { name: '雾中的灯塔', recipe: { prompt: '雾中的灯塔' }, sources: [{ how: 'result', project: { node } }] },
+    ])
   })
 
   it('gives pages what a plugin logs, with its level, on the event stream and when asked', { timeout: 20_000 }, async () => {
@@ -587,7 +721,7 @@ describe('the HTTP layer', () => {
     const update = await nextEvent<Update>(
       'update',
       (u) => made(u) !== undefined,
-      () => call('run', [id]),
+      () => call('run', [id], { prices: { [id]: { cost: { amount: 0.5, currency: 'CNY' } } } }),
     )
     const url = `${base}/assets/${made(update)?.asset}`
     const whole = Buffer.from(await (await fetch(url, { headers: auth })).arrayBuffer())
@@ -842,6 +976,13 @@ describe('tokens and their scopes', () => {
     await (await openStream(undefined, token)).close()
   })
 
+  it('keeps 素材库 from someone the project is only shared with', async () => {
+    const { token } = await makeToken([...ROLES.editor])
+    const headers = { authorization: `Bearer ${token}` }
+    expect((await fetch(`${base}/materials`, { method: 'POST', headers, body: PNG })).status).toBe(403)
+    expect((await fetch(`${base}/${materialUrl('0'.repeat(64))}`, { headers })).status).toBe(403)
+  })
+
   it.each([
     [['view', 'edit'], 'node.create', 200],
     [['view', 'run'], 'node.create', 403],
@@ -871,6 +1012,20 @@ describe('tokens and their scopes', () => {
     const { token } = await makeToken([...ROLES.member])
     const { preferences } = (await call('session')).body as Session
     expect((await callAs(token, 'savePreferences', preferences)).status).toBe(200)
+  })
+
+  it('tells every page of a person what one of them changed of their preferences, the machine’s too', async () => {
+    const other = await openStream('tab-other')
+    try {
+      const { preferences } = (await call('session')).body as Session
+      const changed = { recentAdds: ['text'], pluginsNoticed: !preferences.pluginsNoticed }
+      expect((await call('savePreferences', changed)).status).toBe(200)
+      const { preferences: heard } = await other.next<PersonNews>('person', () => true)
+      expect(heard).toEqual({ ...preferences, ...changed })
+      await call('savePreferences', { recentAdds: preferences.recentAdds, pluginsNoticed: preferences.pluginsNoticed })
+    } finally {
+      await other.close()
+    }
   })
 
   it.each(['viewer', 'editor'] as const)('sends a %s only the channels it may see, no admin one', async (role) => {
@@ -978,6 +1133,23 @@ describe('tokens and their scopes', () => {
     expect(await callAs(token, 'session')).toEqual({ status: 401, body: expired })
   })
 
+  it('runs no call of a device removed before its body came', async () => {
+    const { principal, token } = await makeToken([...ROLES.editor])
+    const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '迟到的便签', text: '' } } }
+    const late = request(`${base}/rpc/execute`, { method: 'POST', headers: { authorization: `Bearer ${token}`, expect: '100-continue' } })
+    const ended = once(late, 'response').then(
+      () => 'answered',
+      () => 'cut',
+    )
+    late.flushHeaders()
+    // The kernel asks for the body as it takes the request, whose token it looks up at once.
+    await once(late, 'continue')
+    expect((await call('revokeDevice', principal.id)).status).toBe(200)
+    late.end(JSON.stringify([note]))
+    expect(await ended).toBe('cut')
+    expect(JSON.stringify(((await call('session')).body as Session).document)).not.toContain('迟到的便签')
+  })
+
   it('closes the event stream of a token that expires, and refuses the token from then on', async () => {
     // Only the clock and the server's sweep of its streams are faked; the sockets run as they do.
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
@@ -1036,6 +1208,39 @@ describe('a gateway naming the person a request is for', () => {
     gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
   })
   afterAll(() => gated.close())
+
+  it('tells a person that the server’s disk is full, which only its owner can make room on, and none of its folders', async () => {
+    const full = Object.assign(new Error("ENOSPC: no space left on device, open '/srv/owner/models/index.db'"), { code: 'ENOSPC' })
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
+    const logged = vi.spyOn(console, 'error').mockReturnValue()
+    try {
+      const answer = await at(own.url, TOKEN, person('小明', [...ROLES.member]), 'fail')
+      const detail = "ENOSPC: no space left on device, open 'index.db'"
+      expect(answer).toEqual({ status: 503, body: { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'unavailable', detail } })
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
+
+  it.each([
+    ['a member, whose folder it is not', 'member', 'flux'],
+    ['its owner', 'owner', '/srv/模型/flux'],
+  ] as const)('names a folder of a server’s in a sentence as %s may know it, and leaves its other slashes', async (_, role, folder) => {
+    const said = (at: string) => `图片/视频（9:16/3:4，2026/12/23）不能放在 ${at}`
+    const refused = new KernelError('refused', said('/srv/模型/flux'))
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(refused) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
+    const logged = vi.spyOn(console, 'warn').mockReturnValue()
+    try {
+      const { body } = await at(own.url, TOKEN, person('小明', [...ROLES[role]]), 'fail')
+      expect(body).toEqual({ error: said(folder), code: 'refused' })
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
 
   it.each([
     ['the launch token, to a kernel told to heed it: the person', true, 'launch', 200, '小明'],
@@ -1110,13 +1315,13 @@ describe('a gateway naming the person a request is for', () => {
     expect([(body as Session).principal.root, (body as Session).app.projects]).toEqual(['.', './projects'])
   })
 
-  it('names a path of a member’s own folder from it in the words of a failure', async () => {
+  it('names a path of a member’s own folder from it in what the system said of a failure', async () => {
     await mkdir(join(dir, '小明'), { recursive: true })
     // A link to itself, which the system refuses in words that quote it.
     await symlink('loop', join(dir, '小明', 'loop'))
     const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'loop')
-    const { error } = body as { error: string }
-    expect([error.includes('./loop'), error.includes(dir)]).toEqual([true, false])
+    const { error, detail } = body as { error: string; detail: string }
+    expect([error, detail.includes('./loop'), detail.includes(dir)]).toEqual(['操作未完成，请重试', true, false])
   })
 
   it.each([
@@ -1133,11 +1338,20 @@ describe('a gateway naming the person a request is for', () => {
   const outside = join(tmpdir(), 'elsewhere')
   /** Every call that takes a path on the kernel's machine, with that path outside the person's folder. */
   const PATH_CALLS: [string, keyof typeof CALLS, unknown[]][] = [
+    ['addMaterials', 'addMaterials', [[{ upload: '00000000-0000-4000-8000-000000000000' }, { path: join(outside, 'x.png') }]]],
     [
       'exportPictures',
       'exportPictures',
       [
-        { pictures: [{ node: 'n' }], format: 'png', quality: 90, size: { kind: 'original' }, naming: '{name}', metadata: false },
+        {
+          pictures: [{ node: 'n' }],
+          format: 'png',
+          quality: 90,
+          size: { kind: 'original' },
+          naming: '{name}',
+          metadata: false,
+          mark: false,
+        },
         outside,
         'job',
       ],
@@ -1147,9 +1361,11 @@ describe('a gateway naming the person a request is for', () => {
     ['importModels', 'importModels', [[outside]]],
     ['importProject', 'importProject', [{ path: join(outside, 'x.picreation') }]],
     ['installPlugin', 'installPlugin', [outside]],
+    ['linkMaterials', 'linkMaterials', [outside]],
     ['listFolder', 'listFolder', [outside]],
     ['moveModels', 'moveModels', [['m'], outside]],
     ['moveProjects', 'moveProjects', [outside]],
+    ['relocateMaterials', 'relocateMaterials', ['00000000-0000-4000-8000-000000000000', outside]],
     ['relocateProjects', 'relocateProjects', [[outside], outside]],
     ['projectsIn', 'projectsIn', [outside]],
     ['openProject', 'openProject', [outside]],
@@ -1157,7 +1373,7 @@ describe('a gateway naming the person a request is for', () => {
     [
       'saveSheet',
       'saveSheet',
-      [{ pictures: [{ node: 'n' }], title: '', columns: 4, tile: 256, background: 'dark', format: 'png' }, outside],
+      [{ pictures: [{ node: 'n' }], title: '', columns: 4, tile: 256, background: 'dark', format: 'png', mark: false }, outside],
     ],
     ['saveRecipes', 'saveRecipes', [['n'], outside]],
     ['savePluginSetting of a file', 'savePluginSetting', ['acme.paths-only', 'workflow', join(outside, 'flow.json')]],
@@ -1224,6 +1440,15 @@ describe('a gateway naming the person a request is for', () => {
     expect((await at(gated.url, TOKEN, a, 'savePreferences', { ...mine, sky: !mine.sky })).status).toBe(200)
     const sky = async (header: string | null) => ((await at(gated.url, TOKEN, header, 'session')).body as Session).preferences.sky
     expect([await sky(a), await sky(b), await sky(null)]).toEqual([!mine.sky, mine.sky, mine.sky])
+  })
+
+  it('keeps both of two defaults for new pictures one person changed on two pages, and leaves the others', async () => {
+    const member = person('a', [...ROLES.member])
+    const settings = async () => ((await at(gated.url, TOKEN, member, 'session')).body as Session).settings
+    const before = await settings()
+    const changes = [{ count: 4 }, { width: 512 }]
+    const saved = await Promise.all(changes.map((change) => at(gated.url, TOKEN, member, 'saveSettings', change)))
+    expect([saved.map((s) => s.status), await settings()]).toEqual([[200, 200], { ...before, count: 4, width: 512 }])
   })
 
   it('saves a member’s own preferences and leaves the machine’s as they are, however old the page’s copy', async () => {
@@ -1354,7 +1579,12 @@ describe('a gateway naming the person a request is for', () => {
         ...picture('灯塔', await backendReady),
         results: [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }],
         startedBy: { account: 'b', name: '小红' },
+        shotId: 's1',
       }
+      const words = { action: '灯塔', number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '' }
+      const story = { title: '', script: '', shots: [{ id: 's1', ...words, imageIds: [] }] }
+      const film = { put: [{ id: filmId('story', 'episode-1'), params: story }], remove: [] }
+      await at(served.url, TOKEN, b, 'execute', { command: 'film.save', args: film })
       const create = { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }
       const made = ((await at(served.url, TOKEN, b, 'execute', create)).body as { result: { id: string } }).result.id
       const page = await openStream('tab-a', TOKEN, served.url.replace(/\/$/, ''), { 'x-picreation-principal': a })
@@ -1377,17 +1607,21 @@ describe('a gateway naming the person a request is for', () => {
         exists: async () => (await document()).nodes[made] !== undefined,
         results: async () => readImage((await document()).nodes[made])?.results.length,
         deleting: () => asA('execute', { command: 'node.delete', args: { ids: [made] } }),
+        takingOut: () => asA('execute', { command: 'shot.delete', args: { shots: ['s1'] } }),
+        replacing: () => asA('execute', { command: 'shot.replace', args: { episode: 'episode-1', shots: [] } }),
         removing: () => asA('execute', { command: 'image.removeResults', args: { id: made, assets: [`${'a'.repeat(64)}.png`] } }),
       }
     }
 
     it.each([
-      ['取消 keeps it', 'decline', { ok: false, code: 'declined' }, true],
-      ['删除 deletes it', 'accept', { ok: true }, false],
-    ] as const)('asks at their page a person deleting a picture someone else started: %s', async (_, action, outcome, stays) => {
-      const { page, answer, exists, deleting } = await othersPicture()
+      ['取消 keeps it', 'deleting', 'decline', { ok: false, code: 'declined' }, true],
+      ['删除 deletes it', 'deleting', 'accept', { ok: true }, false],
+      ['取消 keeps it with its shot', 'takingOut', 'decline', { ok: false, code: 'declined' }, true],
+      ['删除 deletes it with a shot table read over its own', 'replacing', 'accept', { ok: true }, false],
+    ] as const)('asks at their page a person deleting a picture someone else started: %s', async (_, by, action, outcome, stays) => {
+      const { page, answer, exists, ...ways } = await othersPicture()
       try {
-        const deleted = deleting()
+        const deleted = ways[by]()
         expect(await answer(action)).toBe('这是 小红 做的图，删除后他不能撤销')
         expect(await deleted).toMatchObject(outcome)
         expect(await exists()).toBe(stays)
@@ -1436,8 +1670,11 @@ describe('a gateway naming the person a request is for', () => {
       for (const listener of listeners) listener(message)
     }
     const people = new Map<string, Person>()
+    /** What the gateway waits for before it answers who someone is. */
+    let personHeld = Promise.resolve()
     /** Each person's projects in the gateway's index, beside the open one, which 阿明 shared. */
     const indexed = new Map<string, string[]>()
+    const theirs = (account: string) => (indexed.get(account) ?? []).map((dir) => ({ dir, name: basename(dir) }))
     const gateway = new GatewayLink(
       (report) => {
         if (report.type === 'answer') return void answered.push(report)
@@ -1446,9 +1683,9 @@ describe('a gateway naming the person a request is for', () => {
         asked.push(ask)
         if (ask.op === 'open') {
           // As the gateway registers a folder only in the person's own folder, as theirs (`Lifecycle`).
-          const theirs = !relative(join(dir, ask.account), ask.dir).startsWith('..')
-          if (theirs) indexed.set(ask.account, [...(indexed.get(ask.account) ?? []), ask.dir])
-          const answer = theirs
+          const own = !relative(join(dir, ask.account), ask.dir).startsWith('..')
+          if (own) indexed.set(ask.account, [...(indexed.get(ask.account) ?? []), ask.dir])
+          const answer = own
             ? { value: { navigate: '/p/fedcba9876543210/' } }
             : { error: { code: 'refused' as const, message: OUTSIDE_ERROR.error } }
           return void queueMicrotask(() => push({ type: 'answer', id: report.id, ...answer }))
@@ -1457,13 +1694,13 @@ describe('a gateway naming the person a request is for', () => {
           ask.op === 'person'
             ? (people.get(ask.account) ?? {})
             : ask.op === 'patch'
-              ? { ...people.get(ask.account), ...ask.patch }
+              ? patched(people.get(ask.account) ?? {}, ask.patch)
               : ask.op === 'create'
                 ? { navigate: '/p/0123456789abcdef/' }
                 : ask.op === 'list'
-                  ? [{ dir: dirOf(), owner: '阿明' }, ...(indexed.get(ask.account) ?? []).map((dir) => ({ dir }))]
+                  ? [{ dir: dirOf(), name: '海边', owner: '阿明' }, ...theirs(ask.account)]
                   : null
-        queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
+        void (ask.op === 'person' ? personHeld : Promise.resolve()).then(() => push({ type: 'answer', id: report.id, value }))
       },
       (listener) => listeners.push(listener),
     )
@@ -1471,6 +1708,9 @@ describe('a gateway naming the person a request is for', () => {
     /** The sample board the app came with, outside every person's folder. */
     const sampleOf = () => join(dir, 'sample.picreation')
     beforeAll(async () => {
+      await mkdir(dirOf(), { recursive: true })
+      const empty = { version: FORMAT, name: '海边', document: { nodes: {}, edges: {} } }
+      await writeFile(join(dirOf(), 'project.json'), JSON.stringify(empty))
       project = await createKernel({
         dataDir: join(dir, 'gateway-data'),
         projectsDir: join(dir, 'gateway-projects'),
@@ -1566,6 +1806,29 @@ describe('a gateway naming the person a request is for', () => {
       }
     })
 
+    it('counts no one as present whose page left before their stream opened', async () => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      personHeld = promise
+      const leaves = new AbortController()
+      const stream = fetch(`${served.url}events?client=tab-left`, {
+        headers: { authorization: `Bearer ${TOKEN}`, 'x-picreation-principal': person('left', [...ROLES.member]) },
+        signal: leaves.signal,
+      })
+      await vi.waitFor(() => expect(asked).toContainEqual({ op: 'person', account: 'left' }))
+      leaves.abort()
+      await expect(stream).rejects.toThrow()
+      // Answered by when the kernel heard that the page's connection closed, which was before.
+      await fetch(`${served.url}hello`)
+      resolve()
+      const page = await pageOf(person('a', [...ROLES.member]), 'tab-a')
+      try {
+        const present = await page.next<Presence[]>('clients', (list) => list.some((p) => p.account === 'a'))
+        expect(present.map((p) => p.account)).not.toContain('left')
+      } finally {
+        await page.close()
+      }
+    })
+
     it('lists a person with pages on two devices once, with both devices and what their pages selected', async () => {
       const header = (device: string) => person('a', [...ROLES.member], device)
       const pages = [await pageOf(header('laptop'), 'tab-laptop'), await pageOf(header('phone'), 'tab-phone')]
@@ -1601,9 +1864,7 @@ describe('a gateway naming the person a request is for', () => {
       indexed.set('c', [unreadable])
       people.set('c', { recentProjects: [unreadable] })
       const { body } = await at(served.url, TOKEN, person('c', [...ROLES.member]), 'listProjects')
-      expect(body).toContainEqual(
-        expect.objectContaining({ dir: './projects/坏', problem: expect.stringContaining('./projects/坏/project.json') }),
-      )
+      expect(body).toContainEqual(expect.objectContaining({ dir: './projects/坏', problem: '需要文件，不是文件夹' }))
       expect(JSON.stringify(body)).not.toContain(dir)
     })
 
@@ -1637,7 +1898,15 @@ describe('a gateway naming the person a request is for', () => {
         'is refused writing into a project shared with them',
         'exportPictures',
         [
-          { pictures: [{ node: 'n' }], format: 'png', quality: 90, size: { kind: 'original' }, naming: '{name}', metadata: false },
+          {
+            pictures: [{ node: 'n' }],
+            format: 'png',
+            quality: 90,
+            size: { kind: 'original' },
+            naming: '{name}',
+            metadata: false,
+            mark: false,
+          },
           '../gateway-projects/海边',
           'job',
         ],
@@ -1808,6 +2077,14 @@ describe('the MCP endpoint', () => {
     ],
   ])('answers %s with %i', async (_, status, headers) => {
     expect((await post(await headers(), 'tools/list')).status).toBe(status)
+  })
+
+  it('gives an agent the file of a photo as it shows, not as the camera stored it', async () => {
+    const asset = await kernel.importImage(new Uint8Array(await photo(6).jpeg().toBuffer()))
+    const headers = { authorization: `Bearer ${(await agentToken(['view'])).token}` }
+    const { messages } = await post(headers, 'resources/read', { uri: `picreation://asset/${asset}` })
+    const { contents } = messages[0]?.result as { contents: { blob: string }[] }
+    expect(await lies(Buffer.from(contents[0]?.blob ?? '', 'base64'))).toEqual(UPRIGHT)
   })
 
   it.each<[string, (token: string) => [string, RequestInit]]>([

@@ -53,6 +53,12 @@ export function idleLook(m: MachineInfo, now: number): IdleLook | null {
 /** Minutes left as the countdown says them, the last one included: 12 分钟, then 1 分钟 down to the end. */
 const minutesLeft = (ms: number) => `${Math.ceil(ms / 60_000)} 分钟`
 
+/** The idle countdown in words, for a tip; empty with none. */
+export function idleWords(idle: IdleLook | null): string {
+  if (idle?.kind === 'counting') return `${minutesLeft(idle.left)}后空闲关机`
+  return idle?.kind === 'busy' ? '生成中' : idle?.kind === 'due' ? '关机中' : ''
+}
+
 /** The idle countdown as a ring and the minutes left, 生成中 while a job holds it, or 关机中 once due. */
 export function IdleCountdown({ idle, size }: { idle: IdleLook; size?: number }) {
   switch (idle.kind) {
@@ -66,7 +72,7 @@ export function IdleCountdown({ idle, size }: { idle: IdleLook; size?: number })
       return (
         <span className="machine-idle">
           <Ring value={idle.left} max={idle.of} {...(size ? { size } : {})} />
-          <span className="ui-mono">{minutesLeft(idle.left)}</span>
+          <span className="ui-digits">{minutesLeft(idle.left)}</span>
         </span>
       )
   }
@@ -233,7 +239,7 @@ export function IdleShutdown({
         <IconButton label="少 5 分钟" small disabled={disabled || minutes <= 5} onClick={() => onMinutes(minutes - 5)}>
           −
         </IconButton>
-        <span className="ui-mono">{minutes} 分钟</span>
+        <span className="ui-digits">{minutes} 分钟</span>
         <IconButton label="多 5 分钟" small disabled={disabled || minutes >= 240} onClick={() => onMinutes(minutes + 5)}>
           +
         </IconButton>

@@ -1,14 +1,36 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
-import type { EditAction } from '@picreation/kernel/shared/editCut'
-import type { Take } from '@picreation/kernel/shared/film'
-import type { Caption, Cut, FilmClip, FilmSource, SoundClip, Track } from '@picreation/kernel/shared/timeline'
-import { markCaptionsForReview, nextTimelineId, selectedTimelineItem, sourceEnd, splitCaption, tracksLocked } from './clipProperties'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
+import type { Worded } from '@picreation/kernel/shared/reason'
+import { lengthText } from '@picreation/kernel/shared/shotLength'
+import type { Version } from '@picreation/kernel/shared/shots'
+import {
+  detached,
+  framesLeft,
+  inPointAfter,
+  laidOut,
+  playedCut,
+  shortBy,
+  type Caption,
+  type Cut,
+  type DrawnSound,
+  type FilmClip,
+  type FilmSource,
+  type PlayedCaption,
+  type SoundClip,
+  type SourceWindow,
+  tied,
+  type Track,
+} from '@picreation/kernel/shared/timeline'
+import { markCaptionsForReview, selectedTimelineItem, soundName, splitCaption, tracksLocked } from './clipProperties'
 import {
   applySoundCaptionImport,
   prepareSoundCaptionImport,
   prepareSoundCaptionTranscription,
   type PreparedSoundCaptionImport,
 } from './soundSubtitleImport'
+import { wordsOf } from '../../shared/failure'
+import { SidePanel } from '../chrome/SidePanel'
+import { Said } from '../said'
 import './inspector.css'
 
 export interface InspectorProps {
@@ -19,21 +41,36 @@ export interface InspectorProps {
   readOnly: boolean
   onShot?(id: string): void
   onClose(): void
-  takes: Take[]
+  /** What the selected clip's shot has made, in the order 分镜 numbers its versions. */
+  versions?: readonly Pick<Version, 'source' | 'inUse'>[]
   /** Project-owned audio choices. The current source remains selectable if it was later removed from the library. */
   soundSources?: readonly FilmSource[]
   onDetachAudio?(clip: FilmClip): Promise<void>
-  onTranscribe?(sound: SoundClip, language: 'auto' | 'zh' | 'en', signal: AbortSignal): Promise<string>
+  /** The clips' own sounds of which nothing is heard. */
+  silent?: readonly string[]
+  onTranscribe?(sound: DrawnSound, language: 'auto' | 'zh' | 'en', signal: AbortSignal): Promise<string>
 }
 
 const clipTracks: Track[] = ['picture']
 const captionTracks: Track[] = ['captions']
-const soundTracks = (sound: SoundClip): Track[] => [sound.track]
+const soundTracks = (sound: DrawnSound): Track[] => [sound.track]
 const soundTrackName: Record<SoundClip['track'], string> = { dialogue: '对白', ambience: '环境', effects: '音效', music: '配乐' }
-const sourceFrames = (cut: Cut, source: FilmClip['source']) =>
-  source?.duration === undefined ? undefined : Math.floor(source.duration * cut.fps)
 const seconds = (frame: number, fps: number) => `${(frame / fps).toFixed(2)} 秒`
 const range = (start: number, frames: number, fps: number) => `${seconds(start, fps)}–${seconds(start + frames, fps)}`
+/** How many frames of the cut `frames` of a file last: at least one, so that no arrow of a field is without effect. */
+const lasting = (frames: number, speed: number) => Math.sign(frames) * Math.ceil(Math.abs(frames) / speed - 1e-6)
+/** How long `item` is when it begins at the frame `start` of its file, as near to it as whole frames of the cut come. */
+const lengthFrom = (item: SourceWindow & { speed: number }, start: number, fps: number) => {
+  const first = Math.ceil((item.inFrame + 1) / item.speed - 1e-6) - 1
+  const longest = Math.min(item.frames + first, framesLeft({ ...item, inFrame: 0 }, fps))
+  return Math.min(item.frames - lasting(start - item.inFrame, item.speed), longest)
+}
+/** The same when it ends at the frame `end` of its file. */
+const lengthTo = (item: SourceWindow & { speed: number }, end: number, fps: number) => {
+  const frames = item.frames + lasting(end - inPointAfter(item, item.frames), item.speed)
+  const inFile = end - item.inFrame <= framesLeft({ ...item, speed: 1 }, fps)
+  return inFile ? Math.min(frames, framesLeft(item, fps)) : frames
+}
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -47,6 +84,11 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   )
 }
 
+/**
+ * A number. What is typed counts on Enter or on leaving the field, so that 96 over 120 is one edit and not also one to 9;
+ * a step of the arrows counts at once. Escape puts the value back. With `why` it is greyed and says that, which `disabled`
+ * would keep from the pointer and the keyboard.
+ */
 function NumberField({
   label,
   value,
@@ -54,6 +96,7 @@ function NumberField({
   max,
   step = 1,
   disabled,
+  why,
   unit,
   onValue,
 }: {
@@ -63,24 +106,56 @@ function NumberField({
   max?: number
   step?: number
   disabled: boolean
+  why?: string | undefined
   unit?: string
   onValue(value: number): void
 }) {
+  const [typed, setTyped] = useState<string>()
+  const input = useRef<HTMLInputElement>(null)
+  const latest = useRef<(text: string) => void>(undefined)
+  latest.current = (text) => {
+    setTyped(undefined)
+    if (text.trim() && Number(text) !== value) onValue(Number(text))
+  }
+  // The browser's own `change` comes at just those times; React's `onChange` is its `input`, which comes with every digit.
+  // A field that goes away, as when another clip is selected, is left as well: that is told here before it is taken from the
+  // page, where Chromium would send a `change` too.
+  useLayoutEffect(() => {
+    const field = input.current!
+    const send = () => latest.current?.(field.value)
+    field.addEventListener('change', send)
+    return () => {
+      field.removeEventListener('change', send)
+      send()
+    }
+  }, [])
   return (
     <Field label={label} hint={unit}>
       <input
+        ref={input}
         type="number"
         aria-label={label}
-        value={value}
+        value={typed ?? value}
         min={min}
         max={max}
         step={step}
         disabled={disabled}
-        onChange={(event) => onValue(Number(event.currentTarget.value))}
+        readOnly={!!why}
+        aria-disabled={why ? 'true' : undefined}
+        aria-description={why}
+        data-tip={why}
+        onChange={(event) => setTyped(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || typed === undefined) return
+          event.stopPropagation()
+          setTyped(undefined)
+        }}
       />
     </Field>
   )
 }
+
+const KIND = { clip: '画面', sound: '声音', caption: '字幕' } as const
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -103,12 +178,14 @@ export function Inspector({
   readOnly,
   onShot,
   onClose,
-  takes,
+  versions = [],
   soundSources = [],
   onDetachAudio,
+  silent,
   onTranscribe,
 }: InspectorProps) {
-  const [error, setError] = useState('')
+  const [error, setProblem] = useState<Worded | null>(null)
+  const setError = (message: string) => setProblem(message ? { message } : null)
   const [captionCaret, setCaptionCaret] = useState<Record<string, number>>({})
   const [detaching, setDetaching] = useState(false)
   const [replacement, setReplacement] = useState<Record<string, string>>({})
@@ -116,7 +193,7 @@ export function Inspector({
   const [transcriptionLanguage, setTranscriptionLanguage] = useState<'auto' | 'zh' | 'en'>('auto')
   const [transcribingSound, setTranscribingSound] = useState<string>()
   const transcription = useRef<{ soundId: string; cutId: string; controller: AbortController } | undefined>(undefined)
-  const selectedItem = selectedTimelineItem(cut, selected)
+  const selectedItem = useMemo(() => selectedTimelineItem(cut, selected), [cut, selected])
   const locked = (...tracks: Track[]) => readOnly || tracksLocked(cut, tracks)
   const fail = (message: string) => setError(message)
   const cancelTranscription = () => {
@@ -153,7 +230,7 @@ export function Inspector({
       onEdit(action)
       setError('')
     } catch (reason) {
-      fail(reason instanceof Error ? reason.message : '无法应用编辑')
+      setProblem(wordsOf(reason, '无法编辑片段，请重试'))
     }
   }
   const applyChange = (next: Cut, tracks: readonly Track[]) => {
@@ -162,20 +239,21 @@ export function Inspector({
       onChange(next)
       setError('')
     } catch (reason) {
-      fail(reason instanceof Error ? reason.message : '无法保存编辑')
+      setProblem(wordsOf(reason, '无法编辑片段，请重试'))
     }
   }
   const updateClip = (clip: FilmClip, patch: Partial<FilmClip>) =>
     applyChange({ ...cut, clips: cut.clips.map((item) => (item.id === clip.id ? { ...item, ...patch } : item)) }, clipTracks)
-  const updateSound = (sound: SoundClip, patch: Partial<SoundClip>, extraTracks: Track[] = []) =>
+  const updateSound = (sound: DrawnSound, patch: Partial<SoundClip>, extraTracks: Track[] = []) =>
     applyChange({ ...cut, sounds: cut.sounds.map((item) => (item.id === sound.id ? { ...item, ...patch } : item)) }, [
       ...soundTracks(sound),
       ...extraTracks,
     ])
-  const updateCaption = (caption: Caption, patch: Partial<Caption>) =>
+  const updateCaption = (caption: PlayedCaption, patch: Partial<Caption>) =>
     applyChange({ ...cut, captions: cut.captions.map((item) => (item.id === caption.id ? { ...item, ...patch } : item)) }, captionTracks)
-  const setCaptionText = (caption: Caption, text: string) => updateCaption(caption, { text, review: true })
-  const importSoundCaptions = async (sound: SoundClip, event: ChangeEvent<HTMLInputElement>) => {
+  const writeCaption = (caption: PlayedCaption, text: string) =>
+    applyEdit({ type: 'writeCaption', caption: caption.id, text }, captionTracks)
+  const importSoundCaptions = async (sound: DrawnSound, event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0]
     event.currentTarget.value = ''
     if (!file) return
@@ -186,10 +264,10 @@ export function Inspector({
       setError('')
     } catch (reason) {
       setSoundCaptionImport(null)
-      fail(reason instanceof Error ? reason.message : '字幕文件无法导入')
+      setProblem(wordsOf(reason, '无法读取字幕文件，请重新选择'))
     }
   }
-  const applySoundCaptions = (sound: SoundClip) => {
+  const applySoundCaptions = (sound: DrawnSound) => {
     const prepared = soundCaptionImport?.soundId === sound.id ? soundCaptionImport.prepared : undefined
     if (!prepared) return
     try {
@@ -197,10 +275,10 @@ export function Inspector({
       setSoundCaptionImport(null)
     } catch (reason) {
       setSoundCaptionImport(null)
-      fail(reason instanceof Error ? reason.message : '字幕无法导入')
+      setProblem(wordsOf(reason, '无法导入字幕，请重试'))
     }
   }
-  const transcribeSound = async (sound: SoundClip) => {
+  const transcribeSound = async (sound: DrawnSound) => {
     if (!onTranscribe || locked(sound.track, 'captions')) return
     cancelTranscription()
     const controller = new AbortController()
@@ -216,7 +294,7 @@ export function Inspector({
     } catch (reason) {
       if (!controller.signal.aborted && transcription.current === active) {
         setSoundCaptionImport(null)
-        fail(reason instanceof Error ? reason.message : '本机转写失败')
+        setProblem(wordsOf(reason, '转写失败，请重试'))
       }
     } finally {
       if (transcription.current === active) {
@@ -227,23 +305,18 @@ export function Inspector({
   }
   const renderClip = (clip: FilmClip) => {
     const unavailable = locked(...clipTracks)
-    const available = sourceFrames(cut, clip.source)
-    const end = sourceEnd(clip.inFrame, clip.frames, clip.speed)
+    const rangeless = unavailable || clip.source?.kind !== 'video'
+    const sourceOut = inPointAfter(clip, clip.frames)
+    const version = versions.findIndex(({ source }) => source.asset === clip.source?.asset)
+    const inUse = versions.findIndex(({ inUse }) => inUse)
+    const short = shortBy(clip, cut.fps)
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
-      if (available !== undefined && sourceEnd(value, clip.frames, clip.speed) > available) return fail('源素材余量不足')
-      updateClip(clip, { inFrame: value })
+      applyEdit({ type: 'trimStart', clip: clip.id, frames: lengthFrom(clip, value, cut.fps) }, clipTracks)
     }
     const setSourceEnd = (value: number) => {
       if (!Number.isInteger(value) || value <= clip.inFrame) return fail('源出点必须晚于源入点')
-      const frames = Math.floor((value - clip.inFrame) / clip.speed)
-      if (frames < 1) return fail('镜头至少保留一帧')
-      applyEdit({ type: 'rippleTrim', clip: clip.id, frames }, clipTracks)
-    }
-    const setSpeed = (value: number) => {
-      if (!Number.isFinite(value) || value < 0.1 || value > 8) return fail('速度范围为 0.1 到 8')
-      if (available !== undefined && sourceEnd(clip.inFrame, clip.frames, value) > available) return fail('源素材余量不足')
-      updateClip(clip, { speed: value })
+      applyEdit({ type: 'rippleTrim', clip: clip.id, frames: lengthTo(clip, value, cut.fps) }, clipTracks)
     }
     return (
       <>
@@ -257,8 +330,8 @@ export function Inspector({
           {clip.excluded && <p className="film-inspector-note">已从成片排除</p>}
         </Section>
         <Section title={`素材 · 帧 · ${cut.fps} fps`}>
-          <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={unavailable} onValue={setSourceIn} />
-          <NumberField label="源出" unit="帧" value={end} min={clip.inFrame + 1} disabled={unavailable} onValue={setSourceEnd} />
+          <NumberField label="源入" unit="帧" value={clip.inFrame} min={0} disabled={rangeless} onValue={setSourceIn} />
+          <NumberField label="源出" unit="帧" value={sourceOut} min={clip.inFrame + 1} disabled={rangeless} onValue={setSourceEnd} />
           <NumberField
             label="时长"
             unit="帧"
@@ -267,7 +340,27 @@ export function Inspector({
             disabled={unavailable || Boolean(clip.excluded)}
             onValue={(frames) => applyEdit({ type: 'rippleTrim', clip: clip.id, frames }, clipTracks)}
           />
-          <NumberField label="速度" value={clip.speed} min={0.1} max={8} step={0.1} disabled={unavailable} onValue={setSpeed} />
+          <NumberField
+            label="速度"
+            value={clip.speed}
+            min={0.1}
+            max={8}
+            step={0.1}
+            disabled={rangeless}
+            onValue={(speed) => applyEdit({ type: 'setSpeed', clip: clip.id, speed }, clipTracks)}
+          />
+          {short > 0 && (
+            <>
+              <p className="film-inspector-warning" role="status">
+                素材短 {lengthText(short / cut.fps)}，停在最后一帧
+              </p>
+              <ActionRow>
+                <button type="button" disabled={unavailable} onClick={() => applyEdit({ type: 'cutToSource', clip: clip.id }, clipTracks)}>
+                  缩短到素材长度
+                </button>
+              </ActionRow>
+            </>
+          )}
         </Section>
         <Section title="画面调整">
           <Field label="适配">
@@ -324,6 +417,13 @@ export function Inspector({
               max={4}
               step={0.05}
               disabled={unavailable}
+              why={
+                !detached(cut).has(clip.id)
+                  ? undefined
+                  : detached({ sounds: [...laidOut(cut).sounds.values()].map(({ item }) => item) }).has(clip.id)
+                    ? '声音在自己的轨道上，在那里调音量'
+                    : '原声已被剪掉，点「分离音频」恢复'
+              }
               onValue={(volume) => (volume < 0 || volume > 4 ? fail('音量范围为 0 到 4') : updateClip(clip, { volume }))}
             />
             <NumberField
@@ -352,26 +452,27 @@ export function Inspector({
             </select>
           </Field>
         </Section>
-        {clip.shotId && takes.some((take) => take.shotId === clip.shotId) && (
-          <Section title="镜头版本">
-            <Field label="选片">
+        {versions.length > 0 && (
+          <Section title="版本">
+            <Field label={clip.follows ? '跟随镜头' : '锁定版本'}>
               <select
-                aria-label="选片"
-                value={takes.find((take) => take.shotId === clip.shotId && take.source.asset === clip.source?.asset)?.id ?? ''}
+                aria-label="版本"
+                value={clip.follows ? 'follow' : version}
                 disabled={unavailable}
                 onChange={(event) => {
-                  const take = takes.find((item) => item.id === event.currentTarget.value)
-                  if (take) applyEdit({ type: 'replaceTake', clip: clip.id, source: take.source }, clipTracks)
+                  const follows = event.currentTarget.value === 'follow'
+                  const source = versions[follows ? inUse : Number(event.currentTarget.value)]?.source
+                  if (follows) applyEdit({ type: 'followShot', clip: clip.id, ...(source && { source }) }, clipTracks)
+                  else if (source) applyEdit({ type: 'replaceTake', clip: clip.id, source }, clipTracks)
                 }}
               >
-                <option value="">当前：{clip.source?.name ?? '无素材'}</option>
-                {takes
-                  .filter((take) => take.shotId === clip.shotId)
-                  .map((take) => (
-                    <option value={take.id} key={take.id}>
-                      {take.source.name}
-                    </option>
-                  ))}
+                <option value="follow">{inUse < 0 ? '跟随镜头' : `使用中：版本 ${inUse + 1}`}</option>
+                {!clip.follows && version < 0 && <option value={-1}>当前：{clip.source?.name ?? '无素材'}</option>}
+                {versions.map(({ source }, i) => (
+                  <option value={i} key={source.nodeId + source.asset}>
+                    版本 {i + 1}
+                  </option>
+                ))}
               </select>
             </Field>
           </Section>
@@ -388,13 +489,7 @@ export function Inspector({
                     () => setDetaching(false),
                     (error: unknown) => {
                       setDetaching(false)
-                      fail(
-                        error instanceof Error &&
-                          /^[\u4e00-\u9fff， 、A-Za-z0-9]{2,40}$/.test(error.message) &&
-                          /[\u4e00-\u9fff]/.test(error.message)
-                          ? error.message
-                          : '分离音频失败',
-                      )
+                      setProblem(wordsOf(error, '分离音频失败，请重试'))
                     },
                   )
                 }}
@@ -467,19 +562,20 @@ export function Inspector({
     )
   }
 
-  const renderSound = (sound: SoundClip) => {
+  const renderSound = (sound: DrawnSound) => {
+    const linkedTo = tied(cut.sounds.find((item) => item.id === sound.id)!.start)?.[0] ?? ''
     const captionLinks = cut.captions.filter((caption) => caption.soundId === sound.id)
     const unavailable = locked(...soundTracks(sound))
     const transcriptTracks = [...soundTracks(sound), ...(captionLinks.length ? captionTracks : [])]
     const audioSources = [sound.source, ...soundSources].filter(
-      (source, index, sources) =>
-        source.kind === 'audio' &&
-        (source.asset === sound.source.asset || source.duration !== undefined) &&
-        sources.findIndex((item) => item.asset === source.asset) === index,
+      (source, index, sources): source is FilmSource =>
+        source !== undefined &&
+        (source.asset === sound.source?.asset || (source.kind === 'audio' && source.duration !== undefined)) &&
+        sources.findIndex((item) => item?.asset === source.asset) === index,
     )
     const requested = replacement[sound.id]
     const replacementSource = audioSources.find((source) => source.asset === requested) ?? sound.source
-    const replacing = replacementSource.asset !== sound.source.asset
+    const replacing = replacementSource !== undefined && replacementSource.asset !== sound.source?.asset
     const replacementUnavailable = locked(...transcriptTracks)
     const captionImportUnavailable = locked(sound.track, 'captions')
     const preparedImport = soundCaptionImport?.soundId === sound.id ? soundCaptionImport.prepared : undefined
@@ -499,14 +595,17 @@ export function Inspector({
       updateSound(sound, { track }, [track])
     }
     const duplicate = () => {
-      const { linkedClip: _linked, ...copy } = sound
-      const track = cut.sounds.filter((s) => s.track === sound.track).sort((a, b) => a.start - b.start)
+      const { source, ...copy } = sound
+      if (!source) return fail('声音缺少素材')
+      const track = playedCut(cut)
+        .sounds.filter((s) => s.track === sound.track)
+        .sort((a, b) => a.start - b.start)
       let start = sound.start + sound.frames
       for (const item of track) {
         if (item.start >= start + sound.frames) break
         start = Math.max(start, item.start + item.frames)
       }
-      applyEdit({ type: 'addSound', sound: { ...copy, id: nextTimelineId(cut, 'audio'), start } }, soundTracks(sound))
+      applyEdit({ type: 'addSound', sound: { ...copy, source, id: nextTimelineId(cut, 'audio'), start } }, soundTracks(sound))
     }
     const createCaption = () => {
       if (!sound.transcript?.trim()) return fail('先填写转写')
@@ -525,19 +624,17 @@ export function Inspector({
         captionTracks,
       )
     }
-    const removeSound = () => {
-      if (locked(...transcriptTracks)) return fail(readOnly ? '仅查看，不能编辑' : '关联轨道已锁定')
-      const captions = cut.captions.map((caption) =>
-        caption.soundId === sound.id ? { ...caption, soundId: undefined, review: true } : caption,
-      )
-      applyChange({ ...cut, sounds: cut.sounds.filter((item) => item.id !== sound.id), captions }, transcriptTracks)
-    }
     return (
       <>
         <Section title="声音">
-          <p className="film-inspector-name">{sound.source.name}</p>
+          <p className="film-inspector-name">{soundName(sound)}</p>
           <p className="film-inspector-note">{soundTrackName[sound.track]}</p>
           <p className="film-inspector-timing">时间线 {range(sound.start, sound.frames, cut.fps)}</p>
+          {silent?.includes(sound.id) && (
+            <p className="film-inspector-warning" role="status">
+              声音待复核：画面没有原声
+            </p>
+          )}
           <ActionRow>
             <button
               type="button"
@@ -554,10 +651,11 @@ export function Inspector({
           <Field label="素材">
             <select
               aria-label="配音素材"
-              value={replacementSource.asset}
+              value={replacementSource?.asset ?? ''}
               disabled={replacementUnavailable}
               onChange={(event) => setReplacement((current) => ({ ...current, [sound.id]: event.currentTarget.value }))}
             >
+              {!sound.source && <option value="">无素材</option>}
               {audioSources.map((source) => (
                 <option value={source.asset} key={source.asset}>
                   {source.name}
@@ -601,10 +699,10 @@ export function Inspector({
           <NumberField
             label="源出"
             unit="帧"
-            value={sound.inFrame + sound.frames}
+            value={inPointAfter(sound, sound.frames)}
             min={sound.inFrame + 1}
             disabled={unavailable}
-            onValue={(end) => applyEdit({ type: 'trimSound', sound: sound.id, frames: end - sound.inFrame }, soundTracks(sound))}
+            onValue={(end) => applyEdit({ type: 'trimSound', sound: sound.id, frames: lengthTo(sound, end, cut.fps) }, soundTracks(sound))}
           />
           <NumberField
             label="时长"
@@ -669,16 +767,24 @@ export function Inspector({
           <Field label="关联画面">
             <select
               aria-label="关联画面"
-              value={sound.linkedClip ?? ''}
+              value={linkedTo}
               disabled={unavailable}
-              onChange={(event) => updateSound(sound, { linkedClip: event.currentTarget.value || undefined })}
+              onChange={(event) => {
+                const clip = event.currentTarget.value
+                applyEdit(
+                  clip ? { type: 'linkSound', sound: sound.id, clip } : { type: 'unlinkSound', sound: sound.id },
+                  soundTracks(sound),
+                )
+              }}
             >
               <option value="">不关联</option>
-              {cut.clips.map((clip) => (
-                <option value={clip.id} key={clip.id}>
-                  {clip.name}
-                </option>
-              ))}
+              {cut.clips
+                .filter((clip) => !clip.excluded || clip.id === linkedTo)
+                .map((clip) => (
+                  <option value={clip.id} key={clip.id}>
+                    {clip.name}
+                  </option>
+                ))}
             </select>
           </Field>
         </Section>
@@ -690,7 +796,7 @@ export function Inspector({
             readOnly={unavailable}
             onChange={(event) => setTranscript(event.currentTarget.value)}
           />
-          {captionLinks.some((caption) => caption.review) && (
+          {playedCut(cut).captions.some((caption) => caption.soundId === sound.id && caption.review) && (
             <p className="film-inspector-warning" role="status">
               字幕待复核
             </p>
@@ -733,7 +839,12 @@ export function Inspector({
                 onChange={(event) => void importSoundCaptions(sound, event)}
               />
             </label>
-            <button type="button" className="film-inspector-danger" disabled={locked(...transcriptTracks)} onClick={removeSound}>
+            <button
+              type="button"
+              className="film-inspector-danger"
+              disabled={locked(...transcriptTracks)}
+              onClick={() => applyEdit({ type: 'deleteSound', sound: sound.id }, transcriptTracks)}
+            >
               删除声音
             </button>
           </ActionRow>
@@ -744,6 +855,7 @@ export function Inspector({
                 {preparedImport.rounded ? ` · 对齐 ${preparedImport.rounded} 条` : ''}
               </p>
               {preparedImport.outside > 0 && <p className="film-inspector-warning">超范围 {preparedImport.outside} 条，未导入</p>}
+              {preparedImport.skipped > 0 && <p className="film-inspector-warning">无效 {preparedImport.skipped} 条，未导入</p>}
               {preparedImport.duplicates > 0 && <p className="film-inspector-note">重复 {preparedImport.duplicates} 条，未导入</p>}
               <div className="film-inspector-cues">
                 {preparedImport.captions.map((cue, index) => (
@@ -784,10 +896,10 @@ export function Inspector({
     )
   }
 
-  const renderCaption = (caption: Caption) => {
+  const renderCaption = (caption: PlayedCaption) => {
     const unavailable = locked(...captionTracks)
     const split = () => {
-      const next = splitCaption(cut, caption, captionCaret[caption.id] ?? -1)
+      const next = splitCaption(cut, caption.id, captionCaret[caption.id] ?? -1)
       if (!next) return fail('请在可拆分的字幕文字中放置光标')
       applyChange(next, captionTracks)
     }
@@ -820,7 +932,7 @@ export function Inspector({
             aria-label="字幕文字"
             value={caption.text}
             readOnly={unavailable}
-            onChange={(event) => setCaptionText(caption, event.currentTarget.value)}
+            onChange={(event) => writeCaption(caption, event.currentTarget.value)}
             onSelect={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
             onMouseUp={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
           />
@@ -833,7 +945,9 @@ export function Inspector({
                 type="checkbox"
                 checked={Boolean(caption.review)}
                 disabled={unavailable}
-                onChange={(event) => updateCaption(caption, { review: event.currentTarget.checked })}
+                onChange={(event) =>
+                  event.currentTarget.checked ? updateCaption(caption, { review: true }) : writeCaption(caption, caption.text)
+                }
               />
               待复核
             </label>
@@ -852,32 +966,19 @@ export function Inspector({
   }
 
   return (
-    <aside className="film-inspector" aria-label="检视器">
-      <header>
-        <strong>
-          {selectedItem?.kind === 'clip'
-            ? '画面'
-            : selectedItem?.kind === 'sound'
-              ? '声音'
-              : selectedItem?.kind === 'caption'
-                ? '字幕'
-                : '检视器'}
-        </strong>
-        <button type="button" aria-label="关闭检视器" onClick={onClose}>
-          ×
-        </button>
-      </header>
-      <div className="film-inspector-body">
+    <SidePanel label="检视器" name={selectedItem ? KIND[selectedItem.kind] : '检视器'} close={onClose}>
+      <div className="film-inspector" key={selected}>
         {selectedItem?.kind === 'clip' && renderClip(selectedItem.item)}
         {selectedItem?.kind === 'sound' && renderSound(selectedItem.item)}
         {selectedItem?.kind === 'caption' && renderCaption(selectedItem.item)}
         {!selectedItem && <p className="film-inspector-note">未找到片段</p>}
         {error && (
-          <p className="film-inspector-error" role="alert">
-            {error}
-          </p>
+          <div className="film-inspector-error" role="alert">
+            {error.message}
+            <Said text={error.detail} />
+          </div>
         )}
       </div>
-    </aside>
+    </SidePanel>
   )
 }

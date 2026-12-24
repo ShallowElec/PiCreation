@@ -8,7 +8,9 @@
  * on a server, to `POST /plugin-archive`, which answers `{ source }` for `installPlugin` (`Kernel.uploadPluginArchive`).
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
- * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A plugin's page module and the
+ * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A file for 素材库 is posted to
+ * `POST /materials`, which answers `{ upload }` for `addMaterials`; its files are `GET /materials/<hash>/file`, with byte
+ * ranges, and small pictures of them `GET /materials/<hash>/thumbs/<width>`. A plugin's page module and the
  * files beside it are `GET /plugins/<id>[@<tag>]/ui/<path>`, the files `Kernel.pluginFile` allows. The skills
  * external agents are offered over MCP are also files, `GET /skills/<skill>/<path>`, and zips of a whole one,
  * `GET /skills/<skill>.zip`, for clients that install skills as files.
@@ -88,8 +90,10 @@ import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Events, type Hello, type Update
 import type { Principal, Scope } from './shared/auth'
 import { ASSET_TYPES } from './shared/image'
 import { ACCOUNT_HEADER } from './shared/calls/worker'
+import { inWords, UNKNOWN } from './shared/reason'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 import { isThumbWidth } from './shared/thumbs'
+import { told } from './told'
 
 export interface ServeOptions {
   /** 127.0.0.1 to serve this machine only; another address or 0.0.0.0 to serve a network. */
@@ -201,7 +205,8 @@ const json = (res: ServerResponse, status: number, value: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value ?? null))
 const fail = (res: ServerResponse, status: number, error: string) => json(res, status, { error })
 /** A failed call: the message, and the code a client acts on. */
-const failCall = (res: ServerResponse, status: number, code: ErrorCode, error: string) => json(res, status, { error, code })
+const failCall = (res: ServerResponse, status: number, code: ErrorCode, error: string, detail?: string) =>
+  json(res, status, { error, code, detail })
 
 /**
  * Turns away a request without the token: a person who opened the address in a browser reads why on a page, a
@@ -506,8 +511,8 @@ export async function serve(
   }
 
   /**
-   * The open event streams and MCP exchanges by principal id, so a revoked or expired token's end; each removes itself
-   * as it closes.
+   * The open event streams, MCP exchanges and requests by principal id, so a revoked or expired token's end; each removes
+   * itself as it closes.
    */
   const streams = new Map<string, Set<{ principal: Principal; end(closed?: string): void }>>()
   const stopRevoke = kernel.onRevoke((id) => {
@@ -526,6 +531,13 @@ export async function serve(
       }
   }, EXPIRY_SWEEP_MS)
   sweep.unref()
+
+  /**
+   * Answers with what the person is told of `error`; on a server a full disk is one they cannot make room on, and only its
+   * `owner` is told a folder of it.
+   */
+  const failed = (res: ServerResponse, { code, message, detail }: KernelError) => failCall(res, STATUS[code], code, message, detail)
+  const failure = (error: unknown, owner = false) => told(error, principalHeader !== undefined, owner)
 
   /** Answers 403 with why, unless `principal` has `scope`. */
   const allowed = (res: ServerResponse, principal: Principal, scope: Scope) => {
@@ -552,15 +564,13 @@ export async function serve(
       }
       json(res, 200, await kernel.dispatch(name, args, ctx))
     } catch (error) {
+      const answer = failure(error, principal.scopes.includes('admin'))
       // Expected failures, such as a remote machine being away, are one line each; only a bug's stack helps. The line
       // gives the code and not the message, which may quote a machine's address and user, as an ssh failure does.
-      if (error instanceof KernelError || error instanceof Unreachable) {
-        const code = error instanceof KernelError ? error.code : 'unavailable'
-        console.warn(`[rpc] ${name}: ${code}`)
-        return failCall(res, STATUS[code], code, error.message)
-      }
-      console.error('[rpc]', name, error)
-      failCall(res, 500, 'internal', error instanceof Error ? error.message : String(error))
+      if ((error instanceof KernelError && error.code !== 'internal') || error instanceof Unreachable)
+        console.warn(`[rpc] ${name}: ${answer.code}`)
+      else console.error('[rpc]', name, error)
+      failed(res, answer)
     }
   }
 
@@ -569,25 +579,20 @@ export async function serve(
     try {
       json(res, 200, await kernel.admin(name, JSON.parse((await body(req, RPC_BODY_LIMIT)).toString('utf8') || '[]')))
     } catch (error) {
-      if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
       if (error instanceof SyntaxError || error instanceof TooLarge) return failCall(res, 400, 'invalid', error.message)
-      console.error('[admin]', name, error)
-      failCall(res, 500, 'internal', error instanceof Error ? error.message : String(error))
+      if (!(error instanceof KernelError)) console.error('[admin]', name, error)
+      failed(res, failure(error, true))
     }
   }
 
   /**
-   * Counts `res` among the open streams of `principal`, which its token's end destroys, until it closes. An event
-   * stream ends with `closed` as its last event when it is given.
+   * Counts `res` among what `principal` has open, until it closes; `end` is what the end of its token does to it, or with
+   * `closed` that of its person's access to the project.
    */
-  function track(res: ServerResponse, principal: Principal, events = false) {
+  function track(res: ServerResponse, principal: Principal, end: (closed?: string) => void = () => res.destroy()) {
     const open = streams.get(principal.id) ?? new Set()
     streams.set(principal.id, open)
-    const stream = {
-      principal,
-      end: (closed?: string) =>
-        events && closed !== undefined ? res.end(`event: closed\ndata: ${JSON.stringify(closed)}\n\n`) : res.destroy(),
-    }
+    const stream = { principal, end }
     open.add(stream)
     res.on('close', () => {
       open.delete(stream)
@@ -616,7 +621,7 @@ export async function serve(
         // Their budget and keys, which what the agent spends weighs on.
         await kernel.loadPerson(accountOf(principal))
       } catch (error) {
-        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        if (error instanceof KernelError) return failed(res, failure(error))
         throw error
       }
     }
@@ -624,6 +629,8 @@ export async function serve(
       res.setHeader('www-authenticate', 'Bearer')
       return failCall(res, 401, 'forbidden', NO_AGENT_TOKEN)
     }
+    // Its client may have left while its person was read, as a page may (`events`).
+    if (res.destroyed) return
     // A call can wait minutes on the person; its client leaving, or its token revoked, stops it there.
     const exchange = new AbortController()
     res.on('close', () => exchange.abort())
@@ -636,6 +643,8 @@ export async function serve(
    * kernel while the stream is open.
    */
   function events(req: IncomingMessage, res: ServerResponse, client: string | null, principal: Principal, request: string | undefined) {
+    // Its page may have left, or a gateway ended it, while its person was read: its close, heard already, would never end it.
+    if (res.destroyed) return
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
@@ -661,7 +670,9 @@ export async function serve(
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
     const disconnect = client ? kernel.connect(client, principal) : null
-    track(res, principal, true)
+    track(res, principal, (closed) =>
+      closed === undefined ? res.destroy() : res.end(`event: closed\ndata: ${JSON.stringify(closed)}\n\n`),
+    )
     req.on('close', () => {
       clearInterval(beat)
       for (const stop of stops) stop()
@@ -695,7 +706,7 @@ export async function serve(
     } catch (error) {
       // A client that went away mid-file is not a failure of the worker's.
       if (res.destroyed) return
-      if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+      if (error instanceof KernelError) return failed(res, failure(error))
       throw error
     }
   }
@@ -766,10 +777,10 @@ export async function serve(
     }
   }
 
-  /** A thumbnail, or 404 when there is none; its address names its picture by hash, so it is kept for good. */
-  function thumb(res: ServerResponse, bytes: Uint8Array | null) {
-    if (!bytes) return fail(res, 404, 'no such picture')
-    res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': IMMUTABLE }).end(bytes)
+  /** A thumbnail, or 404 when there is none yet; its address names its picture by hash, so it is kept for good if it is `lasting`. */
+  function thumb(res: ServerResponse, bytes: Uint8Array | null | undefined, lasting = true) {
+    if (!bytes) return fail(res.setHeader('cache-control', 'no-store'), 404, 'no such picture')
+    res.writeHead(200, { 'content-type': TYPES['.webp'], 'cache-control': lasting ? IMMUTABLE : 'no-store' }).end(bytes)
   }
 
   async function picture(req: IncomingMessage, res: ServerResponse, kind: string, id: string) {
@@ -780,6 +791,21 @@ export async function serve(
     }
     const path = kernel.assetPath(id)
     if (!path || !(await sendFile(req, res, path, TYPES[extname(id)] ?? 'application/octet-stream'))) fail(res, 404, 'no such picture')
+  }
+
+  /** A file of 素材库, or a small picture of it. */
+  async function material(req: IncomingMessage, res: ServerResponse, rest: string) {
+    const [, hash = '', w] = rest.match(/^([0-9a-f]{64})\/(?:file|thumbs\/(\d+))$/) ?? []
+    if (w !== undefined) {
+      const width = Number(w)
+      const shown = isThumbWidth(width) ? await kernel.materialThumbnail(hash, width) : null
+      return thumb(res, shown?.bytes, shown?.lasting)
+    }
+    const file = await kernel.materialFile(hash)
+    // Files come from any web page, and an SVG opened by itself would run its scripts with this page's token.
+    res.setHeader('content-security-policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox")
+    res.setHeader('x-content-type-options', 'nosniff')
+    if (!file || !(await sendFile(req, res, file.path, file.type))) fail(res, 404, 'no such material')
   }
 
   /** A share link's requests: the page, the share's data and pictures, and likes; all need the share's key. */
@@ -826,7 +852,7 @@ export async function serve(
       try {
         await access.like(picture, viewer, liked, name)
       } catch (error) {
-        return fail(res, 400, error instanceof Error ? error.message : String(error))
+        return fail(res, 400, inWords(error) ?? UNKNOWN)
       }
       return json(res, 200, access.view(viewer))
     }
@@ -935,7 +961,7 @@ export async function serve(
         // What is theirs is the gateway's, and read before anything of theirs is answered or pushed to them.
         await kernel.loadPerson(accountOf(principal))
       } catch (error) {
-        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        if (error instanceof KernelError) return failed(res, failure(error))
         throw error
       }
     }
@@ -948,6 +974,9 @@ export async function serve(
     // Past the dispatcher an agent could run commands it would be asked about, answer its own questions on the `asks`
     // channel, and do so from any machine the kernel listens to.
     if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
+    // What a token may do is looked up before all of the request came, which its sender can hold back for minutes: it ends
+    // with the token until then, and what came whole runs on. A gateway ends those of its people itself (`gateway/serve.ts`).
+    if (!get && principal.account === undefined) track(res, principal, () => void (req.complete || res.destroy()))
     if (first === 'files' && kernel.files && kernel.workerClients)
       return storeFile(req, res, kernel.files, kernel.workerClients, rest ?? '', principal)
     if (first === 'jobs' && kernel.jobs && kernel.files) return job(req, res, url, kernel.jobs, kernel.files, rest ?? '', principal)
@@ -956,13 +985,15 @@ export async function serve(
       if (!allowed(res, principal, 'edit')) return
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
     }
-    if (req.method === 'POST' && pathname === '/media') {
-      if (!allowed(res, principal, 'edit')) return
+    if (req.method === 'POST' && (pathname === '/media' || pathname === '/materials')) {
+      const forProject = pathname === '/media'
+      if (!allowed(res, principal, forProject ? 'edit' : 'own')) return
       if (Number(req.headers['content-length']) > BUNDLE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_MEDIA)
+      const file = limited(req, BUNDLE_LIMIT, TOO_LARGE_MEDIA)
       try {
-        return json(res, 200, { id: await kernel.importMedia(limited(req, BUNDLE_LIMIT, TOO_LARGE_MEDIA)) })
+        return json(res, 200, forProject ? { id: await kernel.importMedia(file) } : { upload: await kernel.uploadMaterial(file) })
       } catch (error) {
-        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        if (error instanceof KernelError) return failed(res, failure(error))
         if (error instanceof TooLarge) return failCall(res, 413, 'invalid', error.message)
         throw error
       }
@@ -984,9 +1015,9 @@ export async function serve(
     }
     const eventStream = pathname === '/events' && (get || req.method === 'POST')
     if (!get && !eventStream) return fail(res, 405, 'not allowed')
-    // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
+    // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs, as 素材库's do.
     const scope =
-      first === 'library'
+      first === 'library' || first === 'materials'
         ? 'own'
         : ['events', 'assets', 'thumbs', 'export', 'previews', 'plugins', 'skills'].includes(first ?? '')
           ? 'view'
@@ -1010,6 +1041,7 @@ export async function serve(
       const width = Number(w)
       return thumb(res, key && asset && isThumbWidth(width) ? await kernel.libraryThumbnail(key, asset, width) : null)
     }
+    if (first === 'materials' && rest) return material(req, res, rest)
     if (first === 'plugins' && rest) return pluginFile(res, rest)
     // The skills MCP offers, as files to install into an agent's client by hand.
     if (first === 'skills' && rest) {
@@ -1031,7 +1063,7 @@ export async function serve(
   server.on('request', (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch((error: unknown) => {
       console.error('[http]', req.method, req.url, error)
-      if (!res.headersSent) fail(res, 500, error instanceof Error ? error.message : String(error))
+      if (!res.headersSent) failed(res, failure(error))
       else res.end()
     })
   })
@@ -1045,7 +1077,9 @@ export async function serve(
     }
     let tried = port
     const taken = (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EADDRINUSE' || !nextFree || tried >= Math.min(port + NEXT_FREE_TRIES, 65535)) return failed(error)
+      // Windows refuses a port it keeps for another program with the latter.
+      const isTaken = error.code === 'EADDRINUSE' || error.code === 'EACCES'
+      if (!isTaken || !nextFree || tried >= Math.min(port + NEXT_FREE_TRIES, 65535)) return failed(error)
       server.once('error', taken)
       server.listen(++tried, host)
     }
@@ -1069,7 +1103,11 @@ export async function serve(
         stopRenewing()
         stopRevoke()
         stopAccounts()
-        server.close((error) => (error ? reject(error) : resolve()))
+        server.close((error) => {
+          // A process that ends for a fault closes it at once, and a stop asked for meanwhile still has its last save to make.
+          if (error && (error as NodeJS.ErrnoException).code !== 'ERR_SERVER_NOT_RUNNING') reject(error)
+          else resolve()
+        })
         // The event streams never end on their own.
         server.closeAllConnections()
       }),

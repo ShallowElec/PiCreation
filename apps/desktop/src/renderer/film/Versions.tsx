@@ -1,21 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Cut, FilmClip, SoundClip } from '@picreation/kernel/shared/timeline'
+import { laidOut, type Cut, type DrawnSound, type FilmClip, type StoredCut } from '@picreation/kernel/shared/timeline'
 import type { Episode, Review } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
+import type { Worded } from '@picreation/kernel/shared/reason'
+import { reviewFrame, reviewPlace } from '@picreation/kernel/shared/reviews'
+import { wordsOf } from '../../shared/failure'
 import { randomId } from '../bridge'
+import { SidePanel } from '../chrome/SidePanel'
+import { useForms, useUnsent } from '../panels'
+import { Said } from '../said'
+import type { Store } from '../store'
 import { timecode } from './assemble'
+import { soundName } from './clipProperties'
 import './versions.css'
 
 type Difference = { kind: '剪辑' | '画面' | '声音' | '字幕'; frame: number; text: string }
 type ReviewScope = 'current' | 'all'
-
-const clipStarts = (cut: Cut) => {
-  let start = 0
-  return cut.clips.map((clip) => {
-    const value = start
-    if (!clip.excluded) start += clip.frames
-    return value
-  })
-}
 
 type Change = { kind: Difference['kind']; text: string }
 
@@ -37,9 +37,11 @@ const clipChanges = (left: FilmClip, right: FilmClip): Change[] => [
     : []),
 ]
 
-const soundChanges = (left: SoundClip, right: SoundClip) => [
-  ...(left.source.asset !== right.source.asset ? ['素材不同'] : []),
-  ...(left.start !== right.start || left.inFrame !== right.inFrame || left.frames !== right.frames ? ['时间不同'] : []),
+const soundChanges = (left: DrawnSound, right: DrawnSound) => [
+  ...(left.source?.asset !== right.source?.asset ? ['素材不同'] : []),
+  ...(left.start !== right.start || left.inFrame !== right.inFrame || left.frames !== right.frames || left.speed !== right.speed
+    ? ['时间不同']
+    : []),
   ...(left.track !== right.track || left.volume !== right.volume || left.fadeIn !== right.fadeIn || left.fadeOut !== right.fadeOut
     ? ['混音不同']
     : []),
@@ -54,7 +56,8 @@ export function compareCuts(left: Cut, right: Cut): Difference[] {
   if (left.fps !== right.fps) differences.push({ kind: '剪辑', frame: 0, text: '帧率不同' })
   if (left.captionSize !== right.captionSize) differences.push({ kind: '字幕', frame: 0, text: '字幕样式不同' })
   if (!sameItems(left.muted, right.muted)) differences.push({ kind: '声音', frame: 0, text: '静音不同' })
-  const starts = clipStarts(left)
+  const [mine, theirs] = [laidOut(left), laidOut(right)]
+  const starts = [...mine.clips.values()].map((clip) => clip.start)
   const max = Math.max(left.clips.length, right.clips.length)
   for (let index = 0; index < max; index++) {
     const a = left.clips[index],
@@ -63,21 +66,20 @@ export function compareCuts(left: Cut, right: Cut): Difference[] {
     if (!a || !b) differences.push({ kind: '剪辑', frame, text: a ? 'A 多出镜头' : 'B 多出镜头' })
     else for (const change of clipChanges(a, b)) differences.push({ kind: change.kind, frame, text: `${a.name}：${change.text}` })
   }
-  const sounds = new Map(right.sounds.map((item) => [item.id, item]))
-  for (const sound of left.sounds) {
-    const match = sounds.get(sound.id)
-    if (!match) differences.push({ kind: '声音', frame: sound.start, text: `${sound.source.name}：B 缺少声音` })
+  const { sounds, captions } = theirs
+  for (const { drawn: sound } of mine.sounds.values()) {
+    const match = sounds.get(sound.id)?.drawn
+    if (!match) differences.push({ kind: '声音', frame: sound.start, text: `${soundName(sound)}：B 缺少声音` })
     else {
       for (const change of soundChanges(sound, match))
-        differences.push({ kind: '声音', frame: sound.start, text: `${sound.source.name}：${change}` })
+        differences.push({ kind: '声音', frame: sound.start, text: `${soundName(sound)}：${change}` })
       sounds.delete(sound.id)
     }
   }
-  for (const sound of sounds.values())
-    differences.push({ kind: '声音', frame: atRate(sound.start, right.fps, left.fps), text: `${sound.source.name}：B 新增声音` })
-  const captions = new Map(right.captions.map((item) => [item.id, item]))
-  for (const caption of left.captions) {
-    const match = captions.get(caption.id)
+  for (const { drawn: sound } of sounds.values())
+    differences.push({ kind: '声音', frame: atRate(sound.start, right.fps, left.fps), text: `${soundName(sound)}：B 新增声音` })
+  for (const { drawn: caption } of mine.captions.values()) {
+    const match = captions.get(caption.id)?.drawn
     if (!match || match.start !== caption.start || match.frames !== caption.frames || match.text !== caption.text)
       differences.push({
         kind: '字幕',
@@ -86,7 +88,7 @@ export function compareCuts(left: Cut, right: Cut): Difference[] {
       })
     captions.delete(caption.id)
   }
-  for (const caption of captions.values())
+  for (const { drawn: caption } of captions.values())
     differences.push({ kind: '字幕', frame: atRate(caption.start, right.fps, left.fps), text: `${caption.text || '字幕'}：B 新增字幕` })
   return differences.sort((a, b) => a.frame - b.frame)
 }
@@ -95,8 +97,12 @@ const formatDate = (value: number) =>
   new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const reviewLabel: Record<Review['status'], string> = { open: '待修改', changed: '待复核', approved: '已通过' }
 
+const NO_COMMENT: Pick<Review, 'text' | 'time' | 'clip'> = { text: '', time: 0 }
+
 export function Versions({
+  store,
   episode,
+  seen,
   frame,
   author,
   readOnly,
@@ -105,37 +111,41 @@ export function Versions({
   onReview,
   onClose,
 }: {
+  store: Store
   episode: Episode
+  /** A cut of the episode with what its clips play. */
+  seen(cut: StoredCut): Cut
   frame: number
   author: string
   readOnly: boolean
   onChange(episode: Episode): Promise<boolean>
   onSeek(frame: number): void
-  /** Lets the editor switch the source version and preserve the review's time in seconds before seeking. */
+  /** Lets the editor open the version the review is of before it seeks to the review's time. */
   onReview?(review: Review, cut: Cut): void
   onClose(): void
 }) {
   const active = episode.cuts.find((cut) => cut.id === episode.activeCut)!
-  const [drafts, setDrafts] = useState<Record<string, { name: string; language: string }>>({})
+  const names = useForms<{ name: string; language: string }>(store, `cut names ${episode.id}`)
   const [compareId, setCompareId] = useState(() => episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
   const [scope, setScope] = useState<ReviewScope>('current')
-  const [comment, setComment] = useState('')
-  const [assignee, setAssignee] = useState('')
+  /** A comment stays at the picture its words were begun at, wherever the playhead goes while they are written. */
+  const [comment, setComment] = useUnsent(store, `comment ${episode.id}`, NO_COMMENT)
+  const [assignee, setAssignee] = useUnsent(store, `assignee ${episode.id}`, '')
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const draft = drafts[active.id] ?? { name: active.name, language: active.language ?? '' }
+  const [error, setProblem] = useState<Worded | null>(null)
+  const setError = (message: string) => setProblem(message ? { message } : null)
+  const named = { name: active.name, language: active.language ?? '' }
+  const draft = names.filled(active.id, named)
+  const cuts = useMemo(() => new Map(episode.cuts.map((cut) => [cut.id, seen(cut)])), [seen, episode.cuts])
+  const shown = cuts.get(active.id)!
+  const here = reviewPlace(shown, frame)
+  const at = comment.text ? reviewFrame(comment, shown, episode) : frame
 
   useEffect(() => {
     if (!episode.cuts.some((cut) => cut.id === compareId)) setCompareId(episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
   }, [active.id, compareId, episode.cuts])
 
-  const changeDraft = (next: Partial<{ name: string; language: string }>) =>
-    setDrafts((all) => ({ ...all, [active.id]: { ...draft, ...next } }))
-  const clearDraft = (id: string) =>
-    setDrafts((all) => {
-      const { [id]: _, ...rest } = all
-      return rest
-    })
+  const changeDraft = (next: Partial<typeof named>) => names.fill(active.id, named, next)
 
   const save = async (next: Episode) => {
     if (readOnly || saving) return false
@@ -146,24 +156,28 @@ export function Versions({
       else setError('')
       return done
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '保存失败，请重试')
+      setProblem(wordsOf(reason, '保存失败，请重试'))
       return false
     } finally {
       setSaving(false)
     }
   }
   const switchCut = async (id: string) => {
-    if (id === active.id || !episode.cuts.some((cut) => cut.id === id) || readOnly) return false
+    if (id === active.id || !episode.cuts.some((cut) => cut.id === id)) return false
     const previous = active.id
-    const changed = await save({ ...episode, activeCut: id })
+    const changed = await onChange({ ...episode, activeCut: id })
     if (changed) setCompareId(previous)
     return changed
   }
   const duplicate = async () => {
     const trimmed = draft.name.trim()
     if (!trimmed) return setError('请输入版本名称')
-    const copy: Cut = { ...active, id: randomId(), name: trimmed, ...(draft.language.trim() ? { language: draft.language.trim() } : {}) }
-    if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) setCompareId(active.id)
+    const language = draft.language.trim()
+    const copy = storedCut({ ...shown, id: randomId(), name: trimmed, ...(language && { language }) })
+    if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) {
+      names.drop(active.id)
+      setCompareId(active.id)
+    }
   }
   const rename = async () => {
     const trimmed = draft.name.trim()
@@ -178,52 +192,46 @@ export function Versions({
         ),
       })
     )
-      clearDraft(active.id)
+      names.drop(active.id)
   }
   const compare = episode.cuts.find((cut) => cut.id === compareId) ?? active
-  const differences = useMemo(() => compareCuts(active, compare), [active, compare])
+  const differences = useMemo(() => compareCuts(cuts.get(active.id)!, cuts.get(compare.id)!), [cuts, active, compare])
   const reviews = episode.reviews.filter((review) => scope === 'all' || review.cutId === active.id)
   const addReview = async () => {
-    const text = comment.trim()
+    const { text: words, ...place } = comment
+    const text = words.trim()
     if (!text) return setError('请输入审阅意见')
     const review: Review = {
       id: randomId(),
       cutId: active.id,
       created: Date.now(),
-      frame,
+      ...place,
       text,
       author,
       assignee: assignee.trim(),
       status: 'open',
     }
-    if (await save({ ...episode, reviews: [...episode.reviews, review] })) setComment('')
+    if (await save({ ...episode, reviews: [...episode.reviews, review] })) setComment(NO_COMMENT)
   }
   const updateReview = async (review: Review, status: Review['status']) => {
     await save({ ...episode, reviews: episode.reviews.map((item) => (item.id === review.id ? { ...item, status } : item)) })
   }
   const openReview = async (review: Review) => {
-    const cut = episode.cuts.find((item) => item.id === review.cutId)
+    const cut = cuts.get(review.cutId)
     if (!cut) return setError('原版本已删除')
     if (onReview) return onReview(review, cut)
-    if (cut.id === active.id) return onSeek(review.frame)
-    if (await switchCut(cut.id)) onSeek(review.frame)
+    if (cut.id === active.id || (await switchCut(cut.id))) onSeek(reviewFrame(review, cut, episode))
   }
   return (
-    <aside className="film-versions" aria-label="版本与审阅">
-      <header>
-        <strong>版本与审阅</strong>
-        <button type="button" aria-label="关闭版本与审阅" onClick={onClose}>
-          ×
-        </button>
-      </header>
-      <div className="film-versions-body">
+    <SidePanel label="版本与审阅" name="版本与审阅" close={onClose}>
+      <div className="film-versions">
         <section className="film-versions-section">
           <label>
             当前版本
             <select
               aria-label="当前版本"
               value={active.id}
-              disabled={readOnly || saving}
+              disabled={saving}
               onChange={(event) => void switchCut(event.currentTarget.value)}
             >
               {episode.cuts.map((cut) => (
@@ -266,12 +274,7 @@ export function Versions({
           <h3>对比</h3>
           <label>
             A
-            <select
-              aria-label="A 版本"
-              value={active.id}
-              disabled={readOnly || saving}
-              onChange={(event) => void switchCut(event.currentTarget.value)}
-            >
+            <select aria-label="A 版本" value={active.id} disabled={saving} onChange={(event) => void switchCut(event.currentTarget.value)}>
               {episode.cuts.map((cut) => (
                 <option value={cut.id} key={cut.id}>
                   {cut.name}
@@ -295,7 +298,7 @@ export function Versions({
             </select>
           </label>
           <div className="film-versions-switch">
-            <button type="button" disabled={readOnly || saving || compare.id === active.id} onClick={() => void switchCut(compare.id)}>
+            <button type="button" disabled={saving || compare.id === active.id} onClick={() => void switchCut(compare.id)}>
               切到 B
             </button>
             <span>播放头保持 {timecode(frame, active.fps)}</span>
@@ -326,10 +329,13 @@ export function Versions({
           </div>
           <textarea
             aria-label="审阅意见"
-            value={comment}
+            value={comment.text}
             disabled={readOnly || saving}
             placeholder={`在 ${timecode(frame, active.fps)} 添加意见`}
-            onChange={(event) => setComment(event.currentTarget.value)}
+            onChange={(event) => {
+              const text = event.currentTarget.value
+              setComment(text ? { ...(comment.text ? comment : here), text } : NO_COMMENT)
+            }}
           />
           <label>
             指派
@@ -341,31 +347,33 @@ export function Versions({
               onChange={(event) => setAssignee(event.currentTarget.value)}
             />
           </label>
-          <button
-            type="button"
-            className="film-versions-request"
-            disabled={readOnly || saving || !comment.trim()}
-            onClick={() => void addReview()}
-          >
-            请求修改
-          </button>
+          <div className="film-versions-actions">
+            <button type="button" disabled={readOnly || saving || !comment.text.trim()} onClick={() => void addReview()}>
+              在 {timecode(at, active.fps)} 请求修改
+            </button>
+            {at !== frame && (
+              <button type="button" disabled={readOnly || saving} onClick={() => setComment({ text: comment.text, ...here })}>
+                改到 {timecode(frame, active.fps)}
+              </button>
+            )}
+          </div>
           {reviews.length === 0 ? (
             <p className="film-versions-empty">还没有审阅意见</p>
           ) : (
             <ol className="film-versions-reviews">
               {reviews.map((review) => {
-                const cut = episode.cuts.find((item) => item.id === review.cutId)
-                const label = cut ? `${cut.name} · ${timecode(review.frame, cut.fps)}` : '原版本已删除'
+                const cut = cuts.get(review.cutId)
+                const time = cut && timecode(reviewFrame(review, cut, episode), cut.fps)
+                const label = cut ? `${cut.name} · ${time}` : '原版本已删除'
                 return (
                   <li key={review.id}>
                     <button
                       type="button"
                       className="film-versions-review-main"
-                      disabled={readOnly && review.cutId !== active.id}
                       aria-label={`定位审阅 ${label}`}
                       onClick={() => void openReview(review)}
                     >
-                      <time>{cut ? timecode(review.frame, cut.fps) : '—'}</time>
+                      <time>{time ?? '—'}</time>
                       <span>{review.text}</span>
                     </button>
                     <small>
@@ -402,11 +410,12 @@ export function Versions({
           )}
         </section>
         {error && (
-          <p className="film-versions-error" role="alert">
-            {error}
-          </p>
+          <div className="film-versions-error" role="alert">
+            {error.message}
+            <Said text={error.detail} />
+          </div>
         )}
       </div>
-    </aside>
+    </SidePanel>
   )
 }

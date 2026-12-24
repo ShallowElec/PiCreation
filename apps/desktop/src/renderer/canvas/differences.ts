@@ -7,12 +7,17 @@ import { equal, type ProjectDocument } from '@picreation/core'
 import type { ModelField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import {
+  currentResult,
+  freshness,
   inputEdges,
+  isStale,
   ownRecipe,
   readImage,
+  readsDepth,
   RECIPE_TITLES,
   roleName,
   runRecipe,
+  wordedRecipe,
   type Recipe,
   type Result,
 } from '@picreation/kernel/shared/image'
@@ -81,7 +86,10 @@ const SETTINGS: Partial<Record<keyof Recipe, Setting>> = {
   duration: { label: RECIPE_TITLES.duration, show: (r) => `${r.duration} 秒` },
   fps: { label: RECIPE_TITLES.fps, show: (r) => `${r.fps} 帧/秒` },
   strength: { label: RECIPE_TITLES.strength },
-  control: { label: RECIPE_TITLES.control.title, show: (r) => `${r.control.kind || '默认'} ${r.control.strength}` },
+  control: {
+    label: RECIPE_TITLES.control.title,
+    show: (r) => `${r.control.kind || '默认'} ${r.control.strength}${readsDepth(r) ? ' 照片' : ''}`,
+  },
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -201,6 +209,24 @@ export function snippetDifference(doc: ProjectDocument, id: string, made: NonNul
   return { kind: 'prompt', field: 'prompt', label: '提示词片段不同' }
 }
 
+/**
+ * What changed of picture `id`'s recipe and inputs since the result it shows was made, by name, 「提示词、种子已更改」;
+ * null while it still matches them (`freshness`).
+ */
+export function changedSince(doc: ProjectDocument, id: string, field: Names['field']): string | null {
+  const fresh = freshness(doc, id)
+  if (!isStale(fresh)) return null
+  const p = readImage(doc.nodes[id])
+  const result = p && currentResult(p)
+  // Only the names are told, so the values are not read; how many a run makes is no part of any one result (`madeFrom`).
+  const values = { model: () => '', vae: () => '', node: () => '', field }
+  const found = result && p.recipe ? resultDifferences(doc, id, result, p.recipe, values).filter((d) => d.field !== 'count') : []
+  const names = new Set(found.map((d) => (d.kind === 'settings' ? d.label : diffName[d.kind])))
+  // The same inputs, one of which shows another picture now.
+  if (fresh !== 'stale-recipe' && !names.has(diffName.inputs)) names.add('输入图片')
+  return names.size ? `${[...names].join('、')}已更改` : '提示词或参数已更改'
+}
+
 /** Whether an older result's inputs differ from the picture's current input lines. */
 export function inputsDiffer(doc: ProjectDocument, id: string, made: NonNullable<Result['made']>): boolean {
   const now = inputEdges(doc, id).map(({ edge, role }) => ({ node: edge.from.node, role }))
@@ -220,13 +246,13 @@ export function resultDifferences(doc: ProjectDocument, id: string, result: Resu
 
 /**
  * Picture `id`'s own recipe, with the inputs it would use, as a result made from it: what the older result it shows is
- * marked against (`resultDifferences`). Its prompt is the picture's own, not joined with the words of a text that feeds
- * it, as 用这张的参数 sets the picture's own.
+ * marked against (`resultDifferences`). Its prompt is the picture's own, or its shot's words it follows, not joined with
+ * the words of a text that feeds it, as 用这张的参数 sets the picture's own.
  */
-export function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result {
+function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result {
   // `differences` tells inputs apart by their picture and role, not by the file each shows, which a source may lack yet.
   const inputs = inputEdges(doc, id).map(({ edge, role }) => ({ role, node: edge.from.node, asset: '' }))
-  const made = { recipe, inputs, seed: recipe.seed ?? undefined }
+  const made = { recipe: wordedRecipe(doc, id, recipe), inputs, seed: recipe.seed ?? undefined }
   return { asset: '', width: recipe.width, height: recipe.height, made }
 }
 
@@ -237,7 +263,8 @@ export function asRun(doc: ProjectDocument, id: string, recipe: Recipe): Result 
  */
 function asSet(doc: ProjectDocument, id: string, result: Result): Result {
   const { made } = result
-  return made ? { ...result, made: { ...made, recipe: ownRecipe(doc, id, made), seed: made.recipe.seed ?? undefined } } : result
+  if (!made) return result
+  return { ...result, made: { ...made, recipe: wordedRecipe(doc, id, ownRecipe(doc, id, made)), seed: made.recipe.seed ?? undefined } }
 }
 
 /** The chips for `diffs`: one per kind that differs, in order, at most three, the third saying how many more when they are more. */

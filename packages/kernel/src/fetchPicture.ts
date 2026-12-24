@@ -4,7 +4,9 @@
  * what comes back must be a picture, which a GIF, AVIF, HEIF or TIFF becomes by turning into a PNG of its first frame.
  */
 import { loadSharp } from './loadSharp'
+import { relabelled } from './shared/aiLabel'
 import { statusProblem } from './shared/http'
+import { saying } from './shared/reason'
 
 export interface FetchLimits {
   /** The most bytes taken; a larger picture is refused, by its Content-Length or as it arrives. */
@@ -42,7 +44,7 @@ export async function fetchPicture(url: string, limits: FetchLimits = FETCH_LIMI
     throw error
   }
   const response = await fetch(address, { redirect: 'follow', signal }).catch((error: unknown) =>
-    timedOut(new Error(`图片下载失败：${String((error as Error).cause ?? error)}`)),
+    timedOut(new Error(saying('图片下载失败', error), { cause: error })),
   )
   if (!response.ok || !response.body) throw new Error(`图片下载失败：${statusProblem(address.host, response.status)}`)
   const type = response.headers.get('content-type') ?? ''
@@ -74,5 +76,5 @@ export async function fetchPicture(url: string, limits: FetchLimits = FETCH_LIMI
     .then((m) => m.format as string)
     .catch(() => null)
   if (!format || !CONVERTED.has(format)) throw new Error('这个地址不是 PNG、JPEG、WebP、GIF 或 AVIF 图片')
-  return new Uint8Array(await sharp(bytes).png().toBuffer())
+  return new Uint8Array(await relabelled(await sharp(bytes).autoOrient().png().toBuffer(), bytes))
 }

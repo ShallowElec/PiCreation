@@ -1,43 +1,4 @@
-/*
- * Independent Projects Home page (Design Draft 03 aesthetic on Starry warm-graphite tokens)
- * and the visible 「项目」 return button on the canvas top-left cluster.
- */
-
-/* ---- Visible return button in canvas ProjectCluster ---- */
-
-.project-home {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 28px;
-  padding: 0 8px 0 5px;
-  border-radius: 7px;
-  color: var(--sr-t2);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    background var(--sr-quick),
-    color var(--sr-quick);
-}
-
-.project-home:hover {
-  background: oklch(0.975 0.014 85 / 0.08);
-  color: var(--sr-t1);
-}
-
-.project-home svg {
-  width: 15px;
-  height: 15px;
-}
-
-.project-sep {
-  color: var(--sr-t4);
-  font-size: 12px;
-  user-select: none;
-}
-
-/* ---- Independent Projects Home page ---- */
+/* The project page (Design Draft 03 aesthetic on Starry warm-graphite tokens). */
 
 .projects-home {
   position: fixed;
@@ -67,63 +28,39 @@
 
 .home-topbar {
   flex: none;
-  height: 48px;
-  display: grid;
-  grid-template-columns: minmax(160px, 1fr) minmax(200px, 420px) minmax(160px, 1fr);
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 0 clamp(16px, 2.2vw, 32px);
+  height: 48px;
+  padding: 0 24px;
   background: var(--sr-s0);
-  border-bottom: 1px solid oklch(0.975 0.014 85 / 0.06);
 }
 
 .home-brand {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+  min-width: 0;
+  color: var(--sr-t1);
   font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--sr-t1);
-  min-width: 0;
-}
-
-.home-brand > svg {
-  flex: none;
-  color: var(--sr-star);
-}
-
-.home-search {
-  display: flex;
-  justify-content: center;
-  min-width: 0;
-}
-
-.home-search .ui-search {
-  max-width: 420px;
-  padding: 0 12px;
-  border-radius: 8px;
-}
-
-.home-search .ui-search input {
-  padding: 6px 0;
-  font-size: 13px;
 }
 
 .home-nav {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 4px;
   min-width: 0;
+  margin-right: -10px;
 }
 
 .home-nav-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 9px;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
   border-radius: 7px;
   color: var(--sr-t2);
   font-size: 13px;
@@ -143,55 +80,59 @@
   height: 15px;
 }
 
+/* Room is kept for its scrollbar, so the head stays where it is as a search or a filter leaves fewer projects. */
 .home-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
+/* It ends above ✦ and the row that unfolds from it, so scrolled to its end no card's foot stands under them. */
 .home-inner {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: min(2160px, 100%);
+  min-height: 100%;
   margin: 0 auto;
-  padding: clamp(20px, 2.4vw, 40px) clamp(24px, 3.8vw, 72px) 56px;
+  padding: 0 64px calc(16px + var(--corner-height, 40px) + 32px);
 }
 
+/* Its end keeps its place as the person's groups wrap beside it. */
 .home-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-bottom: 22px;
-}
-
-.home-head-left {
-  display: flex;
-  align-items: baseline;
-  gap: 20px;
-  flex-wrap: wrap;
+  gap: 14px 22px;
+  min-height: 84px;
 }
 
 .home-head h1 {
+  flex: none;
   margin: 0;
-  font-size: clamp(23px, 1.9vw, 31px);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
+  font-size: 25px;
+  font-weight: 650;
 }
 
 .home-filters {
   display: flex;
+  flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 4px 14px;
+  min-width: 0;
 }
 
 .home-filter {
+  max-width: 14em;
   height: 30px;
-  padding: 0 11px;
-  border-radius: 7px;
-  color: var(--sr-t3);
+  padding: 0 10px;
+  border-radius: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sr-t2);
   font-size: 13px;
   transition:
     background var(--sr-quick),
@@ -199,94 +140,65 @@
 }
 
 .home-filter:hover {
-  background: var(--sr-s1);
   color: var(--sr-t1);
 }
 
-.home-filter.active {
-  background: var(--sr-s2);
+.home-filter[aria-pressed='true'] {
+  background: var(--sr-s3);
   color: var(--sr-t1);
-  font-weight: 500;
 }
 
-.home-head-right {
+.home-head-end {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 14px;
+  margin-left: auto;
 }
 
-.home-layout-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
+.home-head .ui-search {
+  flex: none;
+  box-sizing: border-box;
+  width: 260px;
+  height: 34px;
+  padding: 0 11px;
+  gap: 8px;
   border-radius: 8px;
   background: var(--sr-s1);
 }
 
-.home-layout-seg button {
+.home-head .ui-search:focus-within {
+  background: var(--sr-s2);
+}
+
+.home-head .ui-search input {
+  padding: 0;
+  font-size: 13px;
+}
+
+.home-menu-button {
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 26px;
-  border-radius: 6px;
-  color: var(--sr-t3);
 }
 
-.home-layout-seg button svg {
-  width: 15px;
-  height: 15px;
-}
-
-.home-layout-seg button:hover {
-  color: var(--sr-t1);
-}
-
-.home-layout-seg button.active {
-  background: var(--sr-s3);
-  color: var(--sr-t1);
-}
-
-.home-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
+.home-sort {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
   border-radius: 8px;
+  color: var(--sr-t2);
+}
+
+.home-sort:hover,
+.home-sort[aria-expanded='true'] {
   background: var(--sr-s2);
   color: var(--sr-t1);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    background var(--sr-quick),
-    color var(--sr-quick);
 }
 
-.home-btn svg {
-  width: 15px;
-  height: 15px;
-}
-
-.home-btn:hover:not(:disabled) {
-  background: var(--sr-s3);
-}
-
-.home-btn.active {
-  background: var(--sr-s3);
-}
-
-.home-btn.primary {
-  background: var(--sr-star);
-  color: var(--sr-star-ink);
-  font-weight: 600;
-}
-
-.home-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.04);
+.home-sort svg {
+  width: 16px;
+  height: 16px;
 }
 
 .home-loading {
@@ -295,343 +207,483 @@
   font-size: 14px;
 }
 
-.home-organize {
+.home-no-match {
   display: flex;
+  flex: 1;
+  flex-direction: column;
   align-items: center;
-  gap: 12px 18px;
-  flex-wrap: wrap;
-  margin: -8px 0 22px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--sr-s1);
-  color: var(--sr-t3);
-  font-size: 12px;
-}
-
-.home-organize-add,
-.home-organize-groups {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.home-organize label {
+  justify-content: center;
+  gap: 16px;
   color: var(--sr-t2);
-  font-weight: 500;
-  white-space: nowrap;
+  font-size: 15px;
 }
 
-.home-organize input {
-  width: 148px;
-  height: 30px;
-  box-sizing: border-box;
-  padding: 0 9px;
-  border-radius: 7px;
-  background: var(--sr-s0);
-  color: var(--sr-t1);
-  font-size: 13px;
+.home-no-match p {
+  margin: 0;
 }
 
-.home-organize input:focus-visible {
-  outline: 1.5px solid var(--sr-star);
-  outline-offset: 1px;
-}
-
-.home-organize .home-btn {
-  height: 30px;
-}
-
-.home-organize p {
-  margin: 0 0 0 auto;
-  white-space: nowrap;
-}
-
-.home-group-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 5px 0 8px;
-  border-radius: 7px;
-  background: var(--sr-s2);
-  color: var(--sr-t2);
-  font-size: 12px;
-}
-
-.home-group-tag button {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  color: var(--sr-t3);
-}
-
-.home-group-tag button:hover {
-  background: var(--sr-s3);
-  color: var(--sr-t1);
-}
-
-/* ---- Balanced Gallery Grid & List View ---- */
+/* ---- The covers: two in the first row, then three to a row, one alone as wide as half of it ---- */
 
 .home-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(22px, 2.2vw, 36px) clamp(18px, 1.8vw, 28px);
-}
-
-.home-grid.few-5,
-.home-grid.few-4,
-.home-grid.few-3,
-.home-grid.few-12 {
   grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 26px 22px;
 }
 
-.home-grid.few-5 > .home-card:nth-child(-n + 2) {
-  grid-column: span 3;
-}
-
-.home-grid.few-5 > .home-card:nth-child(n + 3) {
+.home-grid > * {
   grid-column: span 2;
+  --cover: 16 / 9;
 }
 
-.home-grid.few-4 > .home-card {
+.home-grid > :nth-child(-n + 2) {
   grid-column: span 3;
-}
-
-.home-grid.few-3 > .home-card {
-  grid-column: span 2;
-}
-
-.home-grid.few-12 > .home-card {
-  grid-column: span 3;
-}
-
-@media (min-width: 1480px) {
-  .home-grid.many,
-  .home-grid.few-4 {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .home-grid.few-4 > .home-card {
-    grid-column: auto;
-  }
-}
-@media (min-width: 2100px) {
-  .home-grid.many,
-  .home-grid.few-5 {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-  .home-grid.few-5 > .home-card:nth-child(n) {
-    grid-column: auto;
-  }
-}
-
-@media (max-width: 980px) {
-  .home-grid,
-  .home-grid.few-5,
-  .home-grid.few-4,
-  .home-grid.few-3,
-  .home-grid.few-12 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .home-grid > .home-card {
-    grid-column: auto !important;
-  }
-}
-
-@media (max-width: 640px) {
-  .home-topbar {
-    grid-template-columns: auto 1fr auto;
-  }
-
-  .home-brand span,
-  .home-nav-btn span {
-    display: none;
-  }
-
-  .home-grid,
-  .home-grid.few-5,
-  .home-grid.few-4,
-  .home-grid.few-3,
-  .home-grid.few-12 {
-    grid-template-columns: 1fr;
-  }
-}
-
-.home-grid.list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 1120px;
+  --cover: 2 / 1;
 }
 
 .home-card {
+  position: relative;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
-.home-grid.list .home-card {
-  display: grid;
-  grid-template-columns: 176px minmax(0, 1fr);
-  gap: 18px;
-  align-items: center;
-  padding: 8px 12px 8px 8px;
-  border-radius: 12px;
-  background: var(--sr-s1);
+.home-card:not(.missing) {
+  cursor: pointer;
 }
 
-.home-card-open {
+/*
+ * A press that closes a menu, ends a rename or slides off a button does no more than that: until it has, the cards leave
+ * the pointer to the page behind them, all but their controls.
+ */
+.projects-home:has(:is([aria-expanded='true'], input.rename, button:active)) .home-card {
+  pointer-events: none;
+}
+
+.home-card :is(button, input) {
+  pointer-events: auto;
+}
+
+.home-card-open,
+.home-start-cover {
   position: relative;
-  display: block;
+  display: grid;
+  place-items: center;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  border-radius: 10px;
+  aspect-ratio: var(--cover);
+  border-radius: 12px;
   overflow: hidden;
   background: var(--sr-s1);
-  text-align: left;
+  color: var(--sr-t3);
 }
 
-.home-card-open > img {
+.home-cover-img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  display: block;
   transition: transform 380ms var(--sr-drift);
 }
 
-.home-card:hover .home-card-open:not(:disabled) > img {
+.home-card:hover .home-card-open:not(:disabled) > .home-cover-img {
   transform: scale(1.03);
 }
 
-.home-card.current .home-card-open {
-  box-shadow: inset 0 0 0 1.5px oklch(0.975 0.014 85 / 0.24);
+.home-cover-plain svg {
+  display: block;
+  width: 26px;
+  height: 26px;
 }
 
-.home-cover-empty {
+.home-cover-plain.bad {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 16px;
-  background: linear-gradient(135deg, var(--sr-s1), var(--sr-s2));
-  color: var(--sr-t3);
-  font-size: 13px;
-  text-align: center;
-}
-
-.home-cover-empty.bad {
+  display: grid;
+  place-items: center;
   background: var(--sr-err-soft);
   color: var(--sr-err);
 }
 
-.home-cover-empty.bad svg {
-  width: 22px;
-  height: 22px;
+/* The first words of a script, as it is written: lines of their own, as many as the cover has room for. */
+.home-cover-words {
+  align-self: start;
+  justify-self: stretch;
+  max-height: 100%;
+  box-sizing: border-box;
+  padding: 24px 28px;
+  color: var(--sr-t2);
+  font-size: 15px;
+  line-height: 26px;
+  text-align: left;
+  white-space: pre-line;
+  mask: linear-gradient(#000 60%, transparent);
 }
 
-.home-current-tag {
+/* ---- What a card offers, shown while it is pointed at or has the keys ---- */
+
+.home-card-tools {
   position: absolute;
-  left: 10px;
   top: 10px;
-  z-index: 2;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: oklch(0.13 0.007 62 / 0.78);
+  right: 10px;
+  display: flex;
+  gap: 6px;
+}
+
+.home-round {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: oklch(0.13 0.007 62 / 0.72);
   color: var(--sr-t1);
-  font-size: 11px;
-  font-weight: 500;
-  backdrop-filter: blur(8px);
+  opacity: 0;
+  transition: opacity var(--sr-quick);
+}
+
+.home-round svg {
+  width: 16px;
+  height: 16px;
+}
+
+.home-round.on {
+  color: var(--sr-warn);
+}
+
+.home-card:is(:hover, :focus-within) .home-round,
+.home-round:is(.on, [aria-expanded='true']) {
+  opacity: 1;
+}
+
+/* A finger points at nothing: the menu, which has 收藏 too, is always there, and the star only once it is set. */
+@media (hover: none) {
+  .home-round {
+    opacity: 1;
+  }
+
+  .home-favorite:not(.on) {
+    display: none;
+  }
 }
 
 .home-card-foot {
-  padding: 11px 2px 0;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.home-grid.list .home-card-foot {
-  padding: 0;
-}
-
-.home-card-row1 {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 8px 14px;
+  min-width: 0;
+  margin-top: 11px;
+}
+
+/* One box in the list alone: here the name shares its line with the facts, and its notes go under them all. */
+.home-card-title {
+  display: contents;
+}
+
+/* What is wrong with it and the ways out, or whose it is. */
+.home-card-notes {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  order: 1;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
+/* What is wrong may be a system's own long words: they go on in the next line, not past the card. */
+.home-card-notes > .ui-status {
+  flex: initial;
+  align-items: flex-start;
+  border-radius: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.home-card-notes > .ui-status > .ui-dot {
+  margin-top: 5px;
+}
+
+/* Positioned, so it cuts the hidden words of its tip as it does the name: at the end of a long one they widen the page. */
 .home-card-name {
+  position: relative;
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  font-size: clamp(15px, 1vw, 16.5px);
-  font-weight: 600;
-  color: var(--sr-t1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--sr-t1);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
 }
 
-.home-card-row1 input.rename {
+/* As tall as the name it stands in for, so the row stays as it was. */
+.home-card-title input.rename {
   flex: 1;
   min-width: 0;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 7px;
-  outline: 1.5px solid var(--sr-star);
-  background: var(--sr-s2);
+  box-sizing: border-box;
+  height: 24px;
+  margin: -2px 0 -2px -6px;
   color: var(--sr-t1);
-  font-size: 14px;
+  font-size: 15px;
+  font-weight: 600;
 }
 
-.home-card-end {
+.home-fact {
+  display: inline-flex;
   flex: none;
-  display: flex;
   align-items: center;
-  gap: 4px;
-}
-
-.home-card-date {
+  gap: 5px;
   color: var(--sr-t3);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+.home-fact svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Its rows are as high, and as close, as those of the page's other menus. */
 .flyout.home-card-menu {
   position: fixed;
   z-index: 80;
   box-sizing: border-box;
+  gap: 1px;
+  font-size: 12.5px;
 }
 
-.home-card-missing-actions {
+.home-card-menu .item {
+  padding: 6px 10px;
+}
+
+/* The menu's one list or the other, whose first row takes the keys as it comes. */
+.home-menu-rows {
+  display: contents;
+}
+
+.home-card-menu .item > span {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-}
-
-.home-card-row2 {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
-  min-height: 20px;
 }
 
-.home-card-size {
-  color: var(--sr-t3);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+.home-card-menu .item svg {
+  width: 15px;
+  height: 15px;
 }
 
-:root[data-motion='off'] :is(.project-home, .home-nav-btn, .home-filter, .home-btn, .home-card-open > img) {
+.home-card-menu .menu-item {
+  flex: 1;
+}
+
+.home-card-menu > .home-menu-rows > input.rename {
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: inherit;
+}
+
+.home-menu-facts {
+  display: flex;
+  gap: 22px;
+  padding: 8px 10px 6px;
+}
+
+/* ---- No projects yet: the two ways to start, where the first two covers go ---- */
+
+.home-start {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  text-align: left;
+  color: var(--sr-t1);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.home-start-cover svg {
+  box-sizing: border-box;
+  width: 58px;
+  height: 58px;
+  padding: 18px;
+  border-radius: 50%;
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+  transition: background var(--sr-quick);
+}
+
+.home-start:hover:not(:disabled) .home-start-cover svg {
+  background: var(--sr-s4);
+}
+
+/* 海边灯塔 of the sample board, where the lighthouse and its light are. */
+.home-start-cover.sample {
+  background: url('./sample.webp') center / cover;
+}
+
+.home-start-cover.sample svg {
+  background: oklch(0.13 0.007 62 / 0.72);
+}
+
+/* ---- As a list: a row for each, its columns the page's, so that what they hold stands under each other ---- */
+
+.home-grid.list {
+  grid-template-columns: 96px minmax(0, 1fr) repeat(5, auto);
+  gap: 0;
+}
+
+/*
+ * It starts and ends where the head does; its ground, there while a click would open it or it has the keys, a little
+ * further out.
+ */
+.home-grid.list > .home-card {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-auto-flow: dense;
+  align-items: center;
+  margin: 0 -8px;
+  padding: 7px 8px;
+  border-radius: 12px;
+  --cover: 16 / 9;
+}
+
+.home-grid.list > .home-card:is(:hover:not(.missing), :focus-within) {
+  background: var(--sr-s1);
+}
+
+.home-grid.list .home-card-open {
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.home-grid.list .home-cover-words {
+  padding: 6px 8px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.home-grid.list .home-card-tools {
+  position: static;
+  grid-column: 7;
+  margin-left: 24px;
+}
+
+.home-grid.list .home-round {
+  background: none;
+}
+
+.home-grid.list .home-card-foot {
+  grid-column: 2 / 7;
+  margin: 0 0 0 18px;
+  row-gap: 4px;
+}
+
+/* Its notes end the line of its name, or go under that where both do not fit. */
+.home-grid.list .home-card-title {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-width: 0;
+}
+
+.home-grid.list .home-card-name {
+  flex: 1 1 auto;
+}
+
+.home-grid.list .home-card-notes {
+  flex-basis: auto;
+}
+
+@media (min-width: 981px) {
+  .home-grid.list .home-card-foot {
+    display: contents;
+  }
+
+  .home-grid.list .home-card-title {
+    grid-column: 2;
+    margin-left: 18px;
+  }
+
+  /* One whose folder is gone has no more to tell, and no tools: its notes end the row. */
+  .home-grid.list .home-card-open + .home-card-foot > .home-card-title {
+    grid-column: 2 / -1;
+  }
+
+  .home-grid.list .home-fact {
+    grid-column: 4;
+    margin-left: 24px;
+  }
+
+  .home-grid.list .home-fact.episodes {
+    grid-column: 3;
+  }
+
+  .home-grid.list .home-fact.videos {
+    grid-column: 5;
+  }
+
+  .home-grid.list time.home-fact {
+    grid-column: 6;
+  }
+}
+
+/* ---- Narrower windows ---- */
+
+@media (max-width: 1100px) {
+  .home-head {
+    flex-wrap: wrap;
+    padding: 20px 0;
+  }
+
+  .home-head-end {
+    flex-basis: 100%;
+  }
+
+  .home-head .ui-search {
+    flex: 1;
+    max-width: none;
+  }
+}
+
+@media (max-width: 980px) {
+  .home-grid > :nth-child(n) {
+    grid-column: span 3;
+    --cover: 16 / 9;
+  }
+}
+
+@media (max-width: 640px) {
+  .home-topbar {
+    padding: 0 16px;
+  }
+
+  .home-nav-btn svg + span {
+    display: none;
+  }
+
+  .home-inner {
+    padding-inline: 16px;
+  }
+
+  .home-head-end {
+    flex-wrap: wrap;
+  }
+
+  .home-head .ui-search {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .home-grid > :nth-child(n) {
+    grid-column: span 6;
+  }
+}
+
+:root[data-motion='off'] :is(.home-nav-btn, .home-filter, .home-cover-img, .home-round, .home-start-cover svg) {
   transition: none;
 }

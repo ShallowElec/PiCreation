@@ -77,21 +77,28 @@ export function PromptLine({
 
   // Words on their way to the kernel: Enter again before it answers would send them twice.
   const [sending, setSending] = useState(false)
-  /** Sends `words`; `typed` ones were the field's, which then empties, where a receipt's 重试 leaves a draft alone. */
-  const send = (words: string, typed: boolean) => {
+  /**
+   * Sends `words`; `typed` ones were the field's, which then empties but for what is typed meanwhile, where a receipt's
+   * 重试 leaves a draft alone.
+   */
+  const send = async (words: string, typed: boolean) => {
     if (!words || sending) return
     setSending(true)
-    const sent = { nodes: new Set(Object.keys(store.state.doc.nodes)) }
-    before.current = sent
-    api
-      .agentPrompt(words)
-      .then(({ turn }) => {
-        if (before.current === sent) before.current = { ...sent, turn }
-        store.set({ agentPrompts: [{ turn, text: words }, ...store.state.agentPrompts] })
-        if (typed) setDraft('')
-        setAt(-1)
-      }, act.failed)
-      .finally(() => setSending(false))
+    try {
+      // The agent reads the project as the kernel has it.
+      if (!(await act.allSaved('发送'))) return
+      const sent = { nodes: new Set(Object.keys(store.state.doc.nodes)) }
+      before.current = sent
+      const { turn } = await api.agentPrompt(words)
+      if (before.current === sent) before.current = { ...sent, turn }
+      store.set({ agentPrompts: [{ turn, text: words }, ...store.state.agentPrompts] })
+      if (typed) setDraft((now) => (now.trim() === words ? '' : now))
+      setAt(-1)
+    } catch (error) {
+      act.failed(error)
+    } finally {
+      setSending(false)
+    }
   }
   const retry = receipt && prompts.find((p) => p.turn === receipt.turn)?.text
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -100,7 +107,7 @@ export function PromptLine({
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault()
       setAt(walk(at, e.key === 'ArrowUp' ? 1 : -1, prompts.length))
-    } else if (isEnter(e)) send(text.trim(), true)
+    } else if (isEnter(e)) void send(text.trim(), true)
   }
 
   return (
@@ -111,8 +118,8 @@ export function PromptLine({
           store={store}
           receipt={receipt}
           undone={undone.has(receipt.turn)}
-          onUndo={() => void act.undoTurn(receipt.turn).then((done) => done && setUndone((u) => new Set(u).add(receipt.turn)))}
-          onRetry={retry ? () => send(retry, false) : undefined}
+          onUndo={() => void act.undoTurn(store, receipt.turn).then((done) => done && setUndone((u) => new Set(u).add(receipt.turn)))}
+          onRetry={retry ? () => void send(retry, false) : undefined}
           onDismiss={() => {
             setAt(-1)
             setDismissed((d) => new Set(d).add(receipt.turn))
@@ -152,7 +159,7 @@ export function PromptLine({
           )}
           {running && <Running turn={running} />}
           {!signedOut && (
-            <icon.IconButton label="发送" disabled={!text.trim() || sending} onClick={() => send(text.trim(), true)}>
+            <icon.IconButton label="发送" disabled={!text.trim() || sending} onClick={() => void send(text.trim(), true)}>
               <icon.Send />
             </icon.IconButton>
           )}

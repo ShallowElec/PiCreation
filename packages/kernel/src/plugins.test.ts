@@ -51,11 +51,20 @@ describe('discoverPlugins', () => {
     await plugin('one', 'b', manifest('test.same'))
     await plugin('one', 'c', '{ not json')
     await plugin('one', 'd', { ...manifest('test.d'), version: 'one' })
+    await mkdir(join(root, 'one', 'e'))
     expect(await problemsOf('one')).toEqual([
-      [join('one', 'b'), `id test.same is already used by ${join(root, 'one', 'a')}`],
-      [join('one', 'c'), expect.stringContaining('manifest.json:')],
-      [join('one', 'd'), expect.stringContaining('version must be major.minor.patch')],
+      [join('one', 'b'), `标识 test.same 已被 ${join(root, 'one', 'a')} 使用`],
+      [join('one', 'c'), 'manifest.json 不是有效的 JSON'],
+      [join('one', 'd'), 'manifest.json 有误：version：version must be major.minor.patch'],
+      [join('one', 'e'), '缺少 manifest.json'],
     ])
+  })
+
+  it('keeps what JSON.parse said of a manifest beside the words for it, and nothing beside what the app found itself', async () => {
+    await plugin('one', 'a', '{ not json')
+    await plugin('one', 'b', { ...manifest('test.b'), version: 'one' })
+    const { problems } = await discoverPlugins([join(root, 'one')])
+    expect(problems.map((p) => p.detail)).toEqual([expect.stringContaining('in JSON at position 2'), undefined])
   })
 
   it('accepts a host entry whose name starts with two dots', async () => {
@@ -71,8 +80,8 @@ describe('discoverPlugins', () => {
     await writeFile(join(root, 'outside', 'host.ts'), 'export function activate() {}\n')
     await symlink(join(root, 'outside'), join(escaping, 'lib'), 'junction')
     expect(await problemsOf('one')).toEqual([
-      [join('one', 'escaping'), 'host lib/host.ts does not exist inside the plugin folder'],
-      [join('one', 'missing'), 'host host.ts does not exist inside the plugin folder'],
+      [join('one', 'escaping'), '缺少 manifest.json 的 host 指定的文件：lib/host.ts'],
+      [join('one', 'missing'), '缺少 manifest.json 的 host 指定的文件：host.ts'],
     ])
   })
 
@@ -98,6 +107,6 @@ describe('discoverPlugins', () => {
 
   it('refuses a page module that is missing from the plugin folder', async () => {
     await plugin('one', 'no-ui', { ...manifest('test.no-ui'), ui: 'ui/index.js' })
-    expect(await problemsOf('one')).toEqual([[join('one', 'no-ui'), 'ui ui/index.js does not exist inside the plugin folder']])
+    expect(await problemsOf('one')).toEqual([[join('one', 'no-ui'), '缺少 manifest.json 的 ui 指定的文件：ui/index.js']])
   })
 })

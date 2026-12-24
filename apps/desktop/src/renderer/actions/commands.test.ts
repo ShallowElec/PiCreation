@@ -2,16 +2,41 @@ import type { Actor, NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, History, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { logsCalls } from '@picreation/kernel/shared/calls/logs'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Opened } from '@picreation/kernel/shared/film'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { inFull } from '../../shared/failure'
 import { api } from '../bridge'
-import { Store } from '../store'
+import { draftRect } from '../canvas/geometry'
+import { commandsOf } from '../fakeDom'
+import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
-import { connect, failed, keepLiked, latestPrompt, logFrom, paste, removeCards, removeResult, setRecipe, setSteps, tidy } from './commands'
+import { register } from '../unsaved'
+import type { Added } from './added'
+import {
+  connect,
+  disconnect,
+  failed,
+  keepLiked,
+  logFrom,
+  paste,
+  redo,
+  removeCards,
+  removeResult,
+  setRecipe,
+  setRecipes,
+  setSteps,
+  tidy,
+  undo,
+  undoTurn,
+} from './commands'
+import type { Arriving } from './incoming'
 import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(), dismiss: vi.fn() }))
@@ -25,9 +50,11 @@ beforeEach(() => {
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { addEventListener: () => undefined })
+  vi.stubGlobal('document', { activeElement: null })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 /** Picture `p` described as `prompt`, with edit steps of these ids. */
 function picture(prompt: string, steps: string[] = []): NodeRecord {
@@ -50,34 +77,42 @@ const changed = (rev: number, prompt: string) => ({
   history: {},
 })
 
-it('a description on its way is the latest until the document shows it, after which later changes count', async () => {
-  let answer: (outcome: Outcome) => void = () => {}
-  vi.spyOn(api, 'execute').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
-  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 0, runs: [] }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
+/** Who may edit, as a session says it. */
+const principal = { id: 'user', scopes: ['edit'] }
 
-  const sent = setRecipe(store, 'p', { prompt: 'a cat on grass' })
-  expect(latestPrompt(store, 'p')).toBe('a cat on grass')
+it('shows a prompt as it is set, before and after the kernel answers, until others change it', async () => {
+  let answer: (outcome: Outcome) => void = () => {}
+  const execute = vi.spyOn(api, 'execute').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 0, runs: [], principal }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ online: true })
+  const prompt = () => (store.state.doc.nodes['p']?.params as ImageParams).recipe?.prompt
+
+  setRecipe(store, 'p', { prompt: 'a cat on grass' })
+  expect(prompt()).toBe('a cat on grass')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
   answer({ ok: true, result: null, rev: 1 })
-  await sent
-  // The kernel answers before it broadcasts the change, so the document still has the old text.
-  expect(latestPrompt(store, 'p')).toBe('a cat on grass')
+  await Promise.resolve()
+  // The kernel answers before it broadcasts the change.
+  expect(prompt()).toBe('a cat on grass')
 
   store.update(changed(1, 'a cat on grass'))
   store.update(changed(2, 'a dog'))
-  await vi.waitFor(() => expect(latestPrompt(store, 'p')).toBe('a dog'))
+  await vi.waitFor(() => expect(prompt()).toBe('a dog'))
 })
 
-it.each([
-  ['the name the grid gave it follows the new model', '高 映射模型', '高 MOSS-Image SFT'],
-  ['a name typed by hand stays', '海边那张', undefined],
-])('a grid cell whose model changes: %s, in the same command as the model', async (_, name, renamed) => {
+it.each<[string, string, string | undefined, 'one' | 'several']>([
+  ['the name the grid gave it follows the new model', '高 映射模型', '高 MOSS-Image SFT', 'one'],
+  ['a name typed by hand stays', '海边那张', undefined, 'one'],
+  ['changed with others, its name follows too', '高 映射模型', '高 MOSS-Image SFT', 'several'],
+])('a grid cell whose model changes: %s, in the same command as the model', async (_, name, renamed, many) => {
   const node = picture('灯塔')
   const params = { ...(node.params as ImageParams), name, gridAxes: [{ kind: 'quality' as const }, { kind: 'model' as const }] }
   const session = {
     document: { nodes: { p: { ...node, params: { ...params, recipe: { ...params.recipe!, tier: 'high' } } } }, edges: {} },
     rev: 0,
     runs: [],
+    principal,
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const models = [
@@ -86,18 +121,20 @@ it.each([
   ]
   store.set({ backend: { models, backends: [] } as unknown as BackendInfo })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
-  await setRecipe(store, 'p', { model: 'sft' })
+  const cell = { id: 'p', recipe: { model: 'sft' }, ...(renamed && { name: renamed }) }
+  if (many === 'one') setRecipe(store, 'p', { model: 'sft' })
+  else setRecipes(store, [{ id: 'p', recipe: { ...params.recipe!, tier: 'high', model: 'sft' } }])
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
   // One command is one undo step: undoing it puts back the model and the name together.
-  expect(execute.mock.calls.map(([request]) => request)).toEqual([
-    { command: 'image.setRecipe', args: { id: 'p', recipe: { model: 'sft' }, ...(renamed && { name: renamed }) } },
-  ])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: cell }])
 })
 
 const step = (id: string) => ({ id, on: true, kind: 'blur', version: 1, settings: {} }) as unknown as Step
 
 /** A page at revision 1 with picture `p`, which 小明 has open too, and `actor`'s write of its steps at revision 2. */
 function stepsPage() {
-  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
+  const line = { id: 'e', from: { node: 'q', port: 'image' }, to: { node: 'p', port: 'init' } }
+  const session = { document: { nodes: { p: picture('a cat') }, edges: { e: line } }, rev: 1, runs: [], principal }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ clients: [{ principalId: 'p1', name: '小明', kind: 'person', account: 'p1', devices: [], selected: [], since: 0 }] })
   const written = (actor: Actor, steps: string[]) =>
@@ -108,16 +145,30 @@ function stepsPage() {
   return { store, written }
 }
 
-it('drops steps someone else changed since the page saw them, shows their change and names them', async () => {
+it('drops a change of lines someone else changed since the page saw them, and names them', async () => {
   const { store, written } = stepsPage()
   const execute = vi.spyOn(api, 'execute').mockImplementation(() => {
     written('user:p1', ['theirs'])
     return Promise.resolve({ ok: false, code: 'stale', message: '', rev: 2, by: 'user:p1' })
   })
-  await setSteps(store, 'p', [step('mine')])
+  await disconnect(store, 'e')
   expect(execute.mock.calls.map(([request]) => request.baseRev)).toEqual([1])
   expect(toast).toHaveBeenCalledWith('小明 刚改过这里，已更新')
-  expect(store.state.doc.nodes['p']?.params['steps']).toEqual([step('theirs')])
+})
+
+it('adds a step beside the one someone else added meanwhile', async () => {
+  const { store, written } = stepsPage()
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockImplementationOnce(() => {
+      written('user:p1', ['theirs'])
+      return Promise.resolve({ ok: false, code: 'stale', message: '', rev: 2, by: 'user:p1' })
+    })
+    .mockResolvedValue({ ok: true, result: null, rev: 3 })
+  setSteps(store, 'p', [step('mine')])
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2))
+  expect(execute.mock.lastCall?.[0]).toMatchObject({ baseRev: 2, args: { id: 'p', after: null, step: step('mine') } })
+  expect(toast).not.toHaveBeenCalled()
 })
 
 it('sends steps again, without a word, once the page has caught up with its own write they were refused over', async () => {
@@ -126,10 +177,10 @@ it('sends steps again, without a word, once the page has caught up with its own 
     .spyOn(api, 'execute')
     .mockResolvedValueOnce({ ok: false, code: 'stale', message: '', rev: 2 })
     .mockResolvedValueOnce({ ok: true, result: null, rev: 3 })
-  const sent = setSteps(store, 'p', [step('again')])
+  setSteps(store, 'p', [step('again')])
   await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
   written('user', ['before'])
-  await sent
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2))
   expect(execute.mock.calls.map(([request]) => request.baseRev)).toEqual([1, 2])
   expect(toast).not.toHaveBeenCalled()
 })
@@ -152,6 +203,18 @@ it('connects a picture into a taken port that takes one line in place of the lin
   )
 })
 
+it('connects a layout as a photo, whose depth is read first', async () => {
+  const at = (id: string) => ({ ...picture('a cat'), id })
+  const session = { document: { nodes: { a: at('a'), c: at('c') }, edges: {} }, rev: 1, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [{ id: 'd', name: 'Depth', kinds: ['depth'] }] }
+  const follows = { id: 'm', name: 'm', tiers: [], backend: 'k', capabilities: ['text-to-image', 'control'] }
+  store.set({ backend: { models: [follows], backends: [{ id: 'k', offers }] } as unknown as BackendInfo })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'f' }, rev: 2 })
+  await connect(store, 'a', 'c', 'control')
+  expect(execute).toHaveBeenCalledWith(expect.objectContaining({ command: 'edge.connectLayout', args: { from: 'a', to: 'c' } }))
+})
+
 it('connects a text into a picture’s prompt with its words going after the picture’s own', async () => {
   const words = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
   const session = { document: { nodes: { t: words, c: { ...picture('a cat'), id: 'c' } }, edges: {} }, rev: 1, runs: [] }
@@ -164,21 +227,23 @@ it('connects a text into a picture’s prompt with its words going after the pic
 })
 
 it.each([
-  ['a picture whose params do not fit', invalidParams('图片', '「size」要填数字')],
-  ['a plugin node whose params do not fit', invalidParams('盒子', '「count」要填数字')],
-  ['steps whose settings do not fit', invalidSettings('「强度」不能大于 1')],
-])('says why the kernel refused %s, in its words', async (_, message) => {
+  ['a picture whose params do not fit', 'invalid_args', invalidParams('图片', '「size」要填数字')],
+  ['a plugin node whose params do not fit', 'invalid_args', invalidParams('盒子', '「count」要填数字')],
+  ['steps whose settings do not fit', 'invalid_args', invalidSettings('「强度」不能大于 1')],
+  ['what is no longer there', 'failed', '找不到这个版本'],
+] as const)('says why the kernel refused %s, in its words', async (_, code, message) => {
   const { store } = stepsPage()
-  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'invalid_args', message, rev: 1 })
-  await setSteps(store, 'p', [step('bad')])
-  expect(toast).toHaveBeenCalledWith(message)
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code, message, rev: 1 })
+  setSteps(store, 'p', [step('bad')])
+  await vi.waitFor(() => expect(vi.mocked(toast).mock.lastCall?.[0]).toBe(message))
+  expect(store.state.doc.nodes['p']?.params['steps']).toEqual([])
 })
 
 it('adds a text asked for over a picture clear of it, so its port does not land on the picture’s', async () => {
-  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
+  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, history: {}, runs: [], principal: { id: 'me' } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 't' }, rev: 2 })
-  await createText(store, { x: 0, y: 128 })
+  createText(store, { x: 0, y: 128 })
   const { position } = (execute.mock.calls[0]?.[0] as { args: { position: { x: number; y: number } } }).args
   expect(intersects({ ...position, ...textBox('') }, { x: 0, y: 0, w: 256, h: 256 })).toBe(false)
 })
@@ -269,6 +334,20 @@ it.each([
   expect(vi.mocked(toast).mock.calls).toEqual(said)
 })
 
+it('pasted cards land clear of a card still being made there', async () => {
+  vi.spyOn(api, 'adoptAssets').mockResolvedValue([])
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['q'] }, rev: 1 })
+  execute.mockClear()
+  const store = new Store({ document: { nodes: {}, edges: {} }, rev: 0, runs: [] } as unknown as Session, { state: 'idle' })
+  const { params } = picture('灯塔')
+  const making = { at: { x: 0, y: 0 }, recipe: (params as ImageParams).recipe!, inputs: [] }
+  store.set({ contributions: { entries: [] }, backend: { models: [], backends: [] } as unknown as BackendInfo, making: [making] })
+  const copied = { kind: 'picreation/pictures' as const, nodes: [{ key: 'a', type: IMAGE, position: { x: 0, y: 0 }, params }], edges: [] }
+  await paste(store, copied, { x: 0, y: 0 })
+  const [{ position }] = (execute.mock.calls[0]![0].args as { nodes: [NodeRecord] }).nodes
+  expect(intersects({ ...position, w: 256, h: 256 }, draftRect(making))).toBe(false)
+})
+
 it('pasting a card whose workflow file is in no project sends it without that file', async () => {
   const flow = `${'a'.repeat(64)}.json`
   vi.spyOn(api, 'adoptAssets').mockResolvedValue([flow])
@@ -302,6 +381,33 @@ it('pasting a card whose result was made from a workflow file in no project send
   )
   const { nodes } = (execute.mock.calls[0]?.[0] as { args: { nodes: { params: ImageParams }[] } }).args
   expect(nodes[0]?.params.results[0]?.made?.recipe).not.toHaveProperty('source')
+})
+
+it.each<[string, 'undo' | 'redo', Outcome, string[]]>([
+  [
+    'an undo beside later edits how many it kept',
+    'undo',
+    { ok: true, result: { label: '编辑剪辑', kept: 2, nodes: [] }, rev: 3 },
+    ['已撤销「编辑剪辑」，之后改过的 2 处保留'],
+  ],
+  ['an undo that kept nothing no word', 'undo', { ok: true, result: { label: '编辑剪辑', kept: 0, nodes: [] }, rev: 3 }, []],
+  [
+    'an undo that does not go with later edits which step stays',
+    'undo',
+    { ok: false, code: 'conflict', label: '编辑剪辑', message: '', rev: 3 },
+    ['无法撤销「编辑剪辑」：之后有人改过同一处'],
+  ],
+  [
+    'a redo that does not go with later edits which step stays away',
+    'redo',
+    { ok: false, code: 'conflict', label: '编辑剪辑', message: '', rev: 3 },
+    ['无法重做「编辑剪辑」：之后有人改过同一处'],
+  ],
+])('tells of %s', async (_, travel, outcome, told) => {
+  const { store } = stepsPage()
+  vi.spyOn(api, travel).mockResolvedValue(outcome)
+  await { undo, redo }[travel](store)
+  expect(vi.mocked(toast).mock.calls.map(([text]) => text)).toEqual(told)
 })
 
 /** What the page of a person who may edit the project holds, as 撤销 on a notice asks. */
@@ -537,12 +643,42 @@ it.each<[string, Error, unknown[]]>([
     new TypeError('Failed to fetch'),
     ['操作未完成，请重试', 8000, undefined, 'Failed to fetch'],
   ],
+  [
+    'the shell’s, over Electron, says its sentence, what the system said behind 详情',
+    new Error(
+      `Error invoking remote method 'shell:reveal': Error: ${inFull(new Error('无法打开文件夹', { cause: new Error('EACCES: /a') }))}`,
+    ),
+    ['无法打开文件夹', 8000, undefined, 'EACCES: /a'],
+  ],
   ['the kernel wrote in Chinese says it as it is', new Error('没有这个文件夹，请检查路径'), ['没有这个文件夹，请检查路径']],
+  [
+    'the kernel’s words beside the system’s says the first, the others behind 详情',
+    new KernelError('unavailable', '无法移动项目：这个位置只能读，不能写入', { detail: "EROFS: read-only file system, rename '/a'" }),
+    ['无法移动项目：这个位置只能读，不能写入', 8000, undefined, "EROFS: read-only file system, rename '/a'"],
+  ],
 ])('a failed call whose error is %s', (_, error, said) => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
   vi.spyOn(api, 'logPageError').mockResolvedValue(undefined)
   failed(error)
   expect(vi.mocked(toast).mock.calls).toEqual([said])
+})
+
+it('a call refused as the projects folder is gone says so once however often it is asked, with 更改文件夹, which opens the setting', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  vi.mocked(toast).mockReturnValueOnce(7)
+  const store = new Store({ runs: [], principal: { scopes: ['own'] } } as unknown as Session, { state: 'idle' })
+  logFrom(store)
+  const gone = new KernelError('folder-gone', '找不到项目文件夹「作品」')
+  failed(gone)
+  failed(gone)
+  const [said, , action] = vi.mocked(toast).mock.calls[1] ?? []
+  action?.run()
+  expect({ said, offered: action?.label, replaced: vi.mocked(dismiss).mock.calls, open: store.state.place }).toEqual({
+    said: '找不到项目文件夹「作品」',
+    offered: '更改文件夹',
+    replaced: [[7]],
+    open: { place: 'settings', section: 'general', setting: 'projects', from: { place: 'canvas' } },
+  })
 })
 
 /** A page whose token holds `scopes`, as `logPage` asks whether it may write the log. */
@@ -574,4 +710,118 @@ it('a failed call whose English error is longer than 日志 takes reaches it cut
     taken: true,
     words: `${'x'.repeat(3999)}…`,
   })
+})
+
+/** A page on a film of two episodes with two cuts each, of which it has the first open. */
+function filmPage(workspace: State['workspace']): Store {
+  const { film } = readFilm({})
+  const cuts = [emptyCut('cut-1'), emptyCut('cut-2')]
+  const review = { id: 'n1', cutId: 'cut-2', created: 1, time: 0, text: '太暗', author: '', assignee: '', status: 'open' as const }
+  const episodes = [
+    { ...film.episodes[0]!, cuts, reviews: [review] },
+    { ...emptyEpisode('two', '第 2 集'), cuts },
+  ]
+  const nodes = filmEdit(film, { ...film, episodes }, {}, 1).put.map(({ id, params }) => {
+    return { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }
+  })
+  const document = { nodes: Object.fromEntries(nodes.map((node) => [node.id, node])), edges: {} }
+  const session = { documentId: 'opening', document, rev: 1, runs: [], principal: EDITS }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ workspace })
+  return store
+}
+
+const FIRST_OPEN: Opened = { cuts: {} }
+
+it.each<[string, State['workspace'], string[], Opened]>([
+  ['a cut of another episode opens both', 'edit', ['cut/two/cut-2'], { episode: 'two', cuts: { two: 'cut-2' } }],
+  ['the script of another episode opens that', 'script', ['story/two'], { episode: 'two', cuts: {} }],
+  ['a comment on another cut opens that', 'edit', ['review/episode-1/n1'], { episode: 'episode-1', cuts: { 'episode-1': 'cut-2' } }],
+  ['what is open, among more, opens nothing else', 'board', ['story/two', 'story/episode-1'], FIRST_OPEN],
+  ['what all episodes share opens nothing else', 'edit', ['entity/lin'], FIRST_OPEN],
+  ['another episode opens nothing on the canvas', 'canvas', ['story/two'], FIRST_OPEN],
+])('an undo or a redo of %s', async (_, workspace, nodes, opened) => {
+  const outcome = { ok: true as const, result: { label: '编辑剪辑', kept: 0, nodes }, rev: 1 }
+  vi.spyOn(api, 'undo').mockResolvedValue(outcome)
+  vi.spyOn(api, 'redo').mockResolvedValue(outcome)
+  for (const travel of [undo, redo]) {
+    const store = filmPage(workspace)
+    await travel(store)
+    expect(store.state.opened).toEqual(opened)
+  }
+})
+
+it.each([
+  ['撤销', 'undo', undo],
+  ['撤销', 'undoTurn', (store: Store) => undoTurn(store, 't1')],
+  ['重做', 'redo', redo],
+] as const)('%s waits for what is still being saved, and %s takes no older step for what cannot be', async (name, call, travel) => {
+  const sent = vi.spyOn(api, call).mockResolvedValue({ ok: false, code: 'declined', message: '', rev: 1 })
+  let words: string | undefined = '剪辑「粗剪」：未连接'
+  onTestFinished(register({ left: () => words, save: () => Promise.resolve(false) }))
+  await travel(withResults('a'))
+  expect([sent.mock.calls.length, vi.mocked(toast).mock.lastCall]).toEqual([0, [`剪辑「粗剪」：未连接，未${name}`]])
+  words = undefined
+  await travel(withResults('a'))
+  expect(sent).toHaveBeenCalledOnce()
+})
+
+const begun = { order: 1, since: undefined }
+const arriving = { key: 'k', name: '海面', rect: { x: 0, y: 0, w: 1, h: 1 }, begun }
+const adding = {
+  key: 'k',
+  begun,
+  asks: { command: 'node.create', args: {}, id: 'r' },
+  node: { id: 'k', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } },
+}
+const refused = { message: '磁盘空间不足', retry: () => undefined }
+it.each<[string, Partial<State>, Partial<State>, string[]]>([
+  ['a file comes in, once it has', { arriving: [arriving] }, { arriving: [] }, []],
+  [
+    'a file does not come in: nothing',
+    { arriving: [arriving] },
+    { arriving: [{ ...arriving, notMade: refused }] },
+    ['海面：未导入，未撤销'],
+  ],
+  ['a closed text is taken off, once it is', { added: [{ ...adding, node: undefined, closing: '提示词片段 1' }] }, { added: [] }, []],
+  ['a new text is made, once it is', { added: [adding] }, { added: [{ ...adding, id: 't', node: undefined }] }, []],
+  ['a new text is not made: nothing', { added: [adding] }, { added: [{ ...adding, notMade: refused }] }, ['提示词片段 1：未保存，未撤销']],
+])('撤销 pressed while %s is undone', async (_, before, after, said) => {
+  const session = { document: { nodes: {}, edges: {} }, rev: 0, history: {}, runs: [], principal: EDITS }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  store.set(before)
+  const pressed = undo(store)
+  // All it does by itself, it has done by the next task.
+  await new Promise((resolve) => setTimeout(resolve))
+  const early = undoing.mock.calls.length
+  store.set(after)
+  await pressed
+  expect([early, undoing.mock.calls.length, vi.mocked(toast).mock.calls.map(([text]) => text)]).toEqual([0, said.length ? 0 : 1, said])
+})
+
+it('撤销 pressed after a file did not come in takes back the step before it', async () => {
+  const session = { document: { nodes: {}, edges: {} }, rev: 0, history: {}, runs: [], principal: EDITS }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  store.set({ arriving: [{ ...arriving, notMade: refused }] })
+  await undo(store)
+  expect(undoing).toHaveBeenCalledTimes(1)
+})
+
+it.each<[string, Partial<Arriving>, number, Added[]?]>([
+  ['read, and a step was taken since, undoes that step at once', {}, 1],
+  ['read, and a text was added after a step taken since, waits for the text', {}, 0, [{ ...adding, begun: { order: 2, since: 4 } }]],
+  ['read, and the step taken since was undone, waits for the file', { begun: { order: 1, since: 4 } }, 0],
+  ['put on the canvas after a step taken since waits for the file, which is the newest', { asked: true }, 0],
+])('撤销 pressed while a file is being %s', async (_, patch, undoes, added = []) => {
+  const session = { document: { nodes: {}, edges: {} }, rev: 4, history: { undoRev: 4 }, runs: [], principal: EDITS }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const undoing = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', message: '', rev: 0 })
+  store.set({ arriving: [{ ...arriving, ...patch }], added })
+  const pressed = undo(store)
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(undoing).toHaveBeenCalledTimes(undoes)
+  store.set({ arriving: [], added: [] })
+  await pressed
 })

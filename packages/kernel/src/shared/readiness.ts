@@ -32,11 +32,15 @@ type PluginNeed = {
 
 /**
  * One thing the model's backend lists the model as still needing (`ModelChoice.lacking`), such as a node pack: set up
- * in that backend's engine in the 引擎与平台, never fetched from the card. `backend` is the one listing it, when known;
+ * in that backend's engine in the 引擎与平台, never fetched from the card. For a model that is a file, `file`, it is
+ * another file, such as its VAE, which the 模型库 gets. `backend` is the one listing it, when known;
  * `note` is the model's note, where the plugin says how to get what it lacks, as on an engine the user runs themselves,
  * which the 引擎与平台 cannot set up.
  */
-type EngineNeed = { kind: 'engine'; what: string; backend?: string; note?: string }
+type EngineNeed = { kind: 'engine'; what: string; backend?: string; note?: string; file?: true }
+
+/** Whether model `m` is a file of the model library, a worker's being known here by its hash alone. */
+export const isFile = (m: { file?: string; sha256?: string }) => m.file !== undefined || m.sha256 !== undefined
 
 /** A value the recipe holds for a field its model no longer has (`droppedFields`), which only removing it meets. */
 type FieldNeed = { kind: 'field' } & DroppedField
@@ -127,6 +131,7 @@ export function readiness(
     what,
     ...(listed?.backend !== undefined ? { backend: listed.backend } : {}),
     ...(listed?.note ? { note: listed.note } : {}),
+    ...(listed && isFile(listed) ? { file: true } : {}),
   }))
   const fields = droppedFields(recipe, info.models).map((f): FieldNeed => ({ kind: 'field', ...f }))
   const needs: Need[] = [...(owner ? [owner] : []), ...files, ...engine, ...fields]

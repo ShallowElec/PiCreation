@@ -40,6 +40,7 @@ import { Reveal } from './Reveal'
 import { Sharing } from './settings/Sharing'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
+import { Switch } from '../ui/inputs'
 import { BLOCKED, Chip, Stat, stateTip, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
@@ -379,6 +380,14 @@ function remember(store: Store, folder: string): void {
   if (store.state.preferences.exportFolder !== folder) act.savePreferences(store, { exportFolder: folder })
 }
 
+/** Whether the project has the pictures as the page shows them, whose names go with what `then` makes. */
+const named = (store: Store, picks: readonly PicturePick[], then: '导出' | '分享') =>
+  act.written(
+    store,
+    picks.map(({ node }) => node),
+    then,
+  )
+
 /** One option: its name on the left, its control on the right; a sentence under both when it needs one. */
 function Option({ label, note, children }: { label: string; note?: string | undefined; children: ReactNode }) {
   return (
@@ -387,6 +396,19 @@ function Option({ label, note, children }: { label: string; note?: string | unde
       <div className="deliver-control">{children}</div>
       {note && <small>{note}</small>}
     </div>
+  )
+}
+
+/** Whether what a model made shows 「AI 生成」, a choice that every export shares. */
+function AiMark({ store, tip, onChange }: { store: Store; tip?: string | undefined; onChange(): void }) {
+  const set = (on: boolean) => {
+    act.setAiMark(store, on)
+    onChange()
+  }
+  return (
+    <Option label="AI 标识">
+      <Switch checked={useStore(store, (s) => s.preferences.aiMark)} label="AI 标识" tip={tip} onChange={set} />
+    </Option>
   )
 }
 
@@ -411,6 +433,11 @@ function Written({ store, result }: { store: Store; result: ExportResult }) {
         已保存 {result.files} 个文件，共 {bytes(result.bytes)}
       </span>
       <small className="path">{shownPath(result.folder, root)}</small>
+      {result.unlabelled && (
+        <div className="deliver-warn">
+          <span>{result.unlabelled} 个文件未写入 AI 标识：不支持的文件结构</span>
+        </div>
+      )}
       <Reveal path={result.folder} link="link" />
     </div>
   )
@@ -422,7 +449,7 @@ const FORMAT_OPTIONS: { value: Format; label: string }[] = [
   { value: 'webp', label: 'WebP' },
 ]
 
-type ExportSettings = Omit<ExportOptions, 'pictures'>
+type ExportSettings = Omit<ExportOptions, 'pictures' | 'mark'>
 let lastExport: ExportSettings = { format: 'png', quality: 92, size: { kind: 'original' }, naming: NAMING.name, metadata: true }
 
 type Naming = 'name' | 'numbered' | 'custom'
@@ -433,13 +460,17 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const [state, setState] = useState<{ done: number; total: number } | ExportResult | null>(null)
   const [started, setStarted] = useState<string | null>(null)
   // What was saved or downloaded was made with the options before: once one changes, that note no longer describes them.
-  const set = (patch: Partial<ExportSettings>) => {
-    setO((now) => (lastExport = { ...now, ...patch }))
+  const changed = () => {
     setState((now) => (now && 'files' in now ? null : now))
     setStarted(null)
   }
+  const set = (patch: Partial<ExportSettings>) => {
+    setO((now) => (lastExport = { ...now, ...patch }))
+    changed()
+  }
+  const mark = useStore(store, (s) => s.preferences.aiMark)
   const busy = state !== null && !('files' in state)
-  const options: ExportOptions = { ...o, pictures: picks }
+  const options: ExportOptions = { ...o, mark, pictures: picks }
   // Its own state rather than read from the pattern, so a rule typed as 自定义 stays one while it passes through 「{name}」.
   const [naming, setNaming] = useState(() => namingOf(o.naming))
   const first = picks[0] && readImage(store.state.doc.nodes[picks[0].node])
@@ -452,7 +483,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
 
   const toFolder = async (given?: string) => {
     const folder = await folderFor(given)
-    if (!folder) return
+    if (!folder || !(await named(store, picks, '导出'))) return
     // Not randomUUID: a page served over plain HTTP to another machine does not have it.
     const job = Math.random().toString(36).slice(2)
     setState({ done: 0, total: picks.length })
@@ -476,6 +507,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const toHere = async (again: boolean) => {
     setSavingHere(true)
     try {
+      if (!(await named(store, picks, '导出'))) return
       const name = await saveHere(await api.prepareDownload(alone ? 'file' : 'zip', options), again)
       if (name !== null) setStarted(name)
     } catch (error) {
@@ -487,6 +519,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const download = async () => {
     setPreparing(true)
     try {
+      if (!(await named(store, picks, '导出'))) return
       const url = await api.prepareDownload(alone ? 'file' : 'zip', options)
       act.download(url)
       setStarted(decodeURIComponent(url.slice(url.lastIndexOf('/') + 1)))
@@ -562,7 +595,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
         <Option
           label="生成参数"
           note={
-            o.metadata ? 'PNG 写入文本块，JPEG 与 WebP 写入 XMP，包含全部生成参数和编辑步骤。' : '不写入任何元数据，也不保留色彩配置文件。'
+            o.metadata ? 'PNG 写入文本块，JPEG 与 WebP 写入 XMP，包含全部生成参数和编辑步骤。' : '不写入生成参数，也不保留色彩配置文件。'
           }
         >
           <Choice
@@ -574,6 +607,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             onChange={(v) => set({ metadata: v === 'keep' })}
           />
         </Option>
+        <AiMark store={store} tip={moving ? '仅图片' : undefined} onChange={changed} />
       </div>
       {started &&
         !state &&
@@ -607,7 +641,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   )
 }
 
-type SheetSettings = Omit<SheetOptions, 'pictures' | 'title'>
+type SheetSettings = Omit<SheetOptions, 'pictures' | 'title' | 'mark'>
 let lastSheet: SheetSettings = { columns: 4, tile: 320, background: 'dark', format: 'png' }
 
 /** How long, in ms, the preview waits for the options to settle before it is made again. */
@@ -619,13 +653,17 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   // The name a desktop window on a server saved the sheet under on this computer.
   const [savedHere, setSavedHere] = useState<string | null>(null)
   // As in the export pane, a saved sheet made with other options is no longer what the card shows.
-  const set = (patch: Partial<SheetSettings>) => {
-    setO((now) => (lastSheet = { ...now, ...patch }))
+  const changed = () => {
     setSaved(null)
     setSavedHere(null)
   }
+  const set = (patch: Partial<SheetSettings>) => {
+    setO((now) => (lastSheet = { ...now, ...patch }))
+    changed()
+  }
   const [title, setTitle] = useState(store.state.project.name)
-  const options: SheetOptions = { ...o, columns: Math.min(o.columns, picks.length), title, pictures: picks }
+  const mark = useStore(store, (s) => s.preferences.aiMark)
+  const options: SheetOptions = { ...o, mark, columns: Math.min(o.columns, picks.length), title, pictures: picks }
   const [preview, setPreview] = useState<string | null>(null)
   const [shown, setShown] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -655,7 +693,7 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
 
   const save = async (given?: string) => {
     const folder = await folderFor(given)
-    if (!folder) return
+    if (!folder || !(await named(store, picks, '导出'))) return
     setBusy(true)
     try {
       setSaved(await api.saveSheet(options, folder))
@@ -707,8 +745,7 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             maxLength={80}
             onChange={(e) => {
               setTitle(e.target.value)
-              setSaved(null)
-              setSavedHere(null)
+              changed()
             }}
           />
         </Option>
@@ -743,6 +780,7 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
         <Option label="格式">
           <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
         </Option>
+        <AiMark store={store} onChange={changed} />
       </div>
       {saved && <Written store={store} result={saved} />}
       {savedHere && <SavedHere name={savedHere} />}
@@ -865,6 +903,7 @@ function SharePane({ store, picks, onTurn }: { store: Store; picks: PicturePick[
   const create = async () => {
     setBusy(true)
     try {
+      if (!(await named(store, picks, '分享'))) return
       setShare(await api.createShare(picks, title))
     } catch (error) {
       act.failed(error)

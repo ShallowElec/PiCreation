@@ -76,7 +76,7 @@ describe('fit', () => {
 })
 
 describe('fitInto', () => {
-  // A landscape picture in edit mode's area: the window less the timeline below and the step's settings beside it.
+  // A landscape picture in its page's area: the window less the row of states below and the panel beside it.
   const picture = { x: 100, y: 50, w: 400, h: 300 }
   const area = { x: 380, y: 40, w: 1160, h: 868 }
   const inside = (cam: ReturnType<typeof fitInto>, x: number, y: number) => {

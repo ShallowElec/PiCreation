@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { launch, newHome, test, unfoldPlaces } from './app'
+import { draftAt, launch, makePicture, newHome, node, startAgain, test, unfoldPlaces } from './app'
 
 test('opens one window titled PiCreation whose enabled star field resizes its canvas', async () => {
   const app = await launch()
@@ -35,6 +35,78 @@ test('quitting stops the kernel cleanly, which removes the kernel.json it publis
   }
   // Only the kernel's own shutdown removes it; a kernel that dies reading the shell's message leaves it behind.
   expect(existsSync(published)).toBe(false)
+})
+
+test('a kernel that dies is started again under the window, which then sends what was edited meanwhile, and a new picture once asked again', async () => {
+  const home = newHome()
+  // A port of its own: the app of a test beside this one may take the default one while no kernel holds it.
+  mkdirSync(join(home, 'user-data'), { recursive: true })
+  writeFileSync(join(home, 'user-data', 'local-port.json'), JSON.stringify({ port: 47700 + test.info().parallelIndex }))
+  const app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '灯塔')
+    await expect(node(window, '灯塔')).toBeVisible()
+    const project = () => readFileSync(join(home, 'projects', '未命名项目', 'project.json'), 'utf8')
+    // The result, which the page can show before it is in the file, would be gone with the kernel.
+    await expect.poll(project).toContain('"asset"')
+    const { pid } = JSON.parse(readFileSync(join(home, 'user-data', 'kernel.json'), 'utf8')) as { pid: number }
+    // The next kernel can be there before all of it is written, and the page is not to find it until then.
+    const written = Promise.withResolvers<void>()
+    await app.context().route(/\/events\?client=/, (route) => written.promise.then(() => route.continue()))
+    process.kill(pid, 'SIGKILL')
+    const lost = window.getByText('连接已断开，正在重连…')
+    await expect(lost).toBeVisible()
+    const name = window.locator('.node .card2d-name')
+    await name.dblclick()
+    await name.locator('input.rename').fill('夜里的灯塔')
+    await name.locator('input.rename').press('Enter')
+    await draftAt(window, [0.7, 0.3])
+    await window.keyboard.type('沙漠')
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.toasts')).toContainText('未连接，未生成')
+    written.resolve()
+    await expect(lost).toHaveCount(0, { timeout: 20_000 })
+    await expect.poll(project).toContain('夜里的灯塔')
+    const words = window.locator('.draft-card .card2d-field')
+    await expect(words).toHaveValue('沙漠')
+    await words.press('Enter')
+    await expect(node(window, '沙漠')).toBeVisible({ timeout: 10_000 })
+    expect(app.windows()).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('starting the app again ends that start, and the app that runs brings its one window to the front', async () => {
+  const home = newHome()
+  const app = await launch(home)
+  try {
+    // Which window is in front is up to a window manager, which Xvfb has none of: what the app does is ask.
+    const focused = app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]!
+      return new Promise<boolean>((resolve) => (window.focus = () => resolve(true)))
+    })
+    expect(await startAgain(home)).toBe(0)
+    expect(await focused).toBe(true)
+    expect(app.windows()).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the app quits although its hidden page no longer answers', async () => {
+  const app = await launch()
+  await app.firstWindow()
+  // Only once the window is hidden: the trace is saved before that, for which the page has to answer.
+  await app.evaluate(({ BrowserWindow }) => {
+    const [window] = BrowserWindow.getAllWindows()
+    window!.once('hide', () => void window!.webContents.executeJavaScript('for (;;);'))
+  })
+  // Playwright forgets the process once the app is closed.
+  const child = app.process()
+  await app.close()
+  await expect.poll(() => child.exitCode).toBe(0)
 })
 
 test('a launch after one that died before its window painted goes without hardware acceleration, once', async () => {

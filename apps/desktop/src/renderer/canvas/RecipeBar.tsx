@@ -6,8 +6,18 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useState } from 'react'
-import type { BackendInfo, BackendModel, Contribution, EnvInfo, RunState } from '@picreation/kernel/shared/api'
+import {
+  leftOf,
+  type BackendInfo,
+  type BackendModel,
+  type Contribution,
+  type EnvInfo,
+  type OpenRequest,
+  type RunState,
+} from '@picreation/kernel/shared/api'
+import { onColab } from '@picreation/kernel/shared/calls/colab'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import { offerWords, stepsShown } from '@picreation/kernel/shared/places'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import {
   canMake,
@@ -28,6 +38,7 @@ import {
   type Role,
   type Socket,
   unfitWords,
+  USUAL_SIZES,
 } from '@picreation/kernel/shared/image'
 import { droppedWords, withoutField } from '@picreation/kernel/shared/modelFields'
 import { autoV2 } from '@picreation/kernel/shared/models'
@@ -36,26 +47,29 @@ import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
+import { OFFERED } from '../chrome/settings/Models'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { Engine, Text } from '../icons'
-import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
+import { modelName, pickTier, priceText as modelPriceText, runSeconds, tierName } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
-import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
+import { blockedTip, FETCHES_AGAIN, Stat, StateBadge, Unavailable, WAITS_AGAIN } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
+import type { SaidCosts } from './prices'
 import { CatalogInstall } from './MissingNode'
-import { placeName, runBlocker } from './ModelPicker'
-import { knownStepChecks, runStepOf, stepCheckAnswers, stepChecksKey, stepsSeconds, type RunStep } from './stepState'
-
-/** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
-const SIZES = [
-  { width: 1024, height: 1024 },
-  { width: 1024, height: 768 },
-  { width: 768, height: 1024 },
-  { width: 1344, height: 768 },
-  { width: 768, height: 1344 },
-]
+import { engineAt, placeName, runBlocker } from './ModelPicker'
+import {
+  knownStepChecks,
+  runStepOf,
+  stepCheckAnswers,
+  stepChecksKey,
+  stepsSeconds,
+  sumSteps,
+  type RunStep,
+  type StepsCount,
+  type StepsSum,
+} from './stepState'
 
 /** Lengths and frame rates offered for a video model that does not say which it takes. */
 const DURATIONS = [3, 5, 8, 10]
@@ -92,7 +106,7 @@ export function shapeOf(width: number, height: number): string {
 
 /** The sizes `model` takes, by their shape, or the usual ones when it does not say. */
 const sizesOf = (model: BackendModel | undefined) =>
-  (model?.limits?.sizes ?? SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
+  (model?.limits?.sizes ?? USUAL_SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
 
 /** What a chip's menu gets: the recipe's model as its backend has it, how to change the recipe, and how to close. */
 interface ItemsProps {
@@ -123,7 +137,7 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
         }}
       >
         {tierName(tier, model)}
-        {cost && <span className="quiet-inline">{priceText(cost)}</span>}
+        {cost && <span className="quiet-inline">{modelPriceText(cost)}</span>}
       </MenuItem>
     )
   }
@@ -180,22 +194,23 @@ export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
   ]
 }
 
-/** The least side of a size, in px, as a recipe takes it, and the step sizes are typed in, which models draw in. */
+/** The least side of a size, in px, as a recipe takes it, and the step sizes are typed in for a model that names no grid. */
 const LEAST_SIDE = 64
 const SIDE_STEP = 8
 
 /**
  * 自定义 under the size chip's shapes: a width and a height typed in, each sent with Enter or on leaving it, the menu
- * staying open for the other. On multiples of SIDE_STEP, as models draw, rounded down, so within what `model` can
- * draw: its longest side, and its most pixels with the other side as it is, which each field's tip says.
+ * staying open for the other. On multiples of the grid `model` draws on, rounded down, so within what it can draw: its
+ * longest side, and its most pixels with the other side as it is, which each field's tip says.
  */
 function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' | 'set'>) {
   const side = Math.min(4096, model?.limits?.side ?? 4096)
   const most = model?.limits?.pixels?.max ?? Infinity
-  const upTo = (other: number) => Math.min(side, Math.floor(most / other / SIDE_STEP) * SIDE_STEP)
+  const step = model?.limits?.grid ?? SIDE_STEP
+  const least = Math.ceil(LEAST_SIDE / step) * step
+  const upTo = (other: number) => Math.min(side, Math.floor(most / other / step) * step)
   // The most a field reaches is the step at or under its limit, as a number typed past the step is rounded down.
-  const tip = (max: number) =>
-    `可填 ${LEAST_SIDE}–${LEAST_SIDE + Math.floor((max - LEAST_SIDE) / SIDE_STEP) * SIDE_STEP}，向下取到 ${SIDE_STEP} 的倍数`
+  const tip = (max: number) => `可填 ${least}–${least + Math.floor((max - least) / step) * step}，向下取到 ${step} 的倍数`
   const [widest, highest] = [upTo(recipe.height), upTo(recipe.width)]
   return (
     <div className="menu-custom">
@@ -203,9 +218,9 @@ function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' 
       <NumberField
         name="宽"
         value={recipe.width}
-        min={LEAST_SIDE}
+        min={least}
         max={widest}
-        step={SIDE_STEP}
+        step={step}
         tip={tip(widest)}
         onCommit={(width) => set({ width })}
       />
@@ -213,9 +228,9 @@ function CustomSize({ model, recipe, set }: Pick<ItemsProps, 'model' | 'recipe' 
       <NumberField
         name="高"
         value={recipe.height}
-        min={LEAST_SIDE}
+        min={least}
         max={highest}
-        step={SIDE_STEP}
+        step={step}
         tip={tip(highest)}
         onCommit={(height) => set({ height })}
       />
@@ -327,21 +342,8 @@ export function CompareMenu({
   })
 }
 
-/**
- * The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. A click
- * builds on the description as last written (`latestPrompt`), which can be newer than `prompt`.
- */
-export function Triggers({
-  words,
-  prompt,
-  latestPrompt,
-  setPrompt,
-}: {
-  words: string[]
-  prompt: string
-  latestPrompt(): string
-  setPrompt(prompt: string): void
-}) {
+/** The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. */
+export function Triggers({ words, prompt, setPrompt }: { words: string[]; prompt: string; setPrompt(prompt: string): void }) {
   if (!words.length) return null
   return (
     <div className="triggers">
@@ -350,21 +352,12 @@ export function Triggers({
         hasTrigger(prompt, word) ? (
           <span key={word} className="trigger">
             {word}
-            <button
-              aria-label={`从提示词移除「${word}」`}
-              data-tip="从提示词移除"
-              onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
-            >
+            <button aria-label={`从提示词移除「${word}」`} data-tip="从提示词移除" onClick={() => setPrompt(dropTriggers(prompt, [word]))}>
               ×
             </button>
           </span>
         ) : (
-          <button
-            key={word}
-            className="trigger missing"
-            data-tip="加回提示词"
-            onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}
-          >
+          <button key={word} className="trigger missing" data-tip="加回提示词" onClick={() => setPrompt(addTriggers(prompt, [word]))}>
             + {word}
           </button>
         ),
@@ -510,7 +503,7 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
 export function SwapModel({
   store,
   ids,
-  put = () => void act.swapModel(store, ids),
+  put = () => act.swapModel(store, ids),
   close = () => undefined,
 }: {
   store: Store
@@ -605,21 +598,33 @@ export function ModelWays({
 /**
  * The one way forward for a model that backend `backend` here names but does not list, such as a workflow brought in
  * while its engine, node packs or their model files are not set up, or lists as still lacking some: that engine in
- * the 引擎与平台, unfolded where its
- * node packs are. Never a download from the card, nor another model in its place, as the workflow is what the picture
- * is. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
+ * the 引擎与平台, unfolded where its node packs are, or its plugin's page (`engineAt`). Never a download from the card,
+ * nor another model in its place, as the workflow is what the picture is. What a model that is a `file` lacks is another
+ * file, had in the 获取模型 of the 模型库. It first closes the menu it is in (`close`), for the reasons SwapModel's ways do.
  */
-function EngineWay({ store, backend, close }: { store: Store; backend: string | undefined; close: () => void }) {
+function EngineWay({
+  store,
+  backend,
+  file,
+  close,
+}: {
+  store: Store
+  backend: string | undefined
+  file?: boolean | undefined
+  close: () => void
+}) {
   const plugin = useStore(store, (s) => s.backend.backends.find((b) => b.id === backend)?.plugin)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const { label, at } = engineAt(plugins, plugin)
   return (
     <button
       className="link"
       onClick={() => {
         close()
-        jump(store, placeAt('engine', plugin))
+        jump(store, file ? OFFERED : at)
       }}
     >
-      去引擎与平台
+      {file ? '去模型库' : label}
     </button>
   )
 }
@@ -674,7 +679,7 @@ export function RemovePart({
       const recipe = readImage(doc.nodes[id])?.recipe
       return recipe ? [{ id, recipe: without(recipe, part) }] : []
     })
-    void act.setRecipes(store, changes)
+    act.setRecipes(store, changes)
   }
   return (
     <button className="link" {...(part.kind === 'vae' ? { 'data-tip': '改用模型自带的 VAE' } : {})} onClick={remove}>
@@ -738,7 +743,7 @@ function NeedRow({
     ) : need.kind === 'field' ? (
       <RemovePart store={store} ids={pictures} part={need} close={close} />
     ) : need.kind === 'engine' ? (
-      <EngineWay store={store} backend={need.backend} close={close} />
+      <EngineWay store={store} backend={need.backend} file={need.file} close={close} />
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
     ) : engineSet !== undefined ? (
@@ -820,19 +825,24 @@ export interface StatusLine {
   /** It has run past its estimate with nothing left to say of the time (`RunState.overdue`). */
   late?: true
   cost?: Cost
+  /** Nobody knows what the rest of it costs (`RunState.unpriced`). */
+  unpriced?: true
   queue?: QueuePlace
 }
 
 /**
- * Whether `run` waits rather than makes: in the app's queue, or handed to a platform that queues it, which says so in
- * the phase the plugin API documents (`Progress.phase`). A waiting run shows no share done and no time left, since
+ * Whether `run` waits rather than makes: in the app's queue, for the person's answer (`RunState.asking`), or handed to a
+ * platform that queues it, which says so in the phase the plugin API documents (`Progress.phase`). A waiting run shows no share done and no time left, since
  * the share is the app's estimate from the model's usual time, which has not started.
  */
 export const waiting = (run: RunState | undefined): boolean =>
-  run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
+  run?.state === 'queued' || (run?.state === 'running' && (!!run.asking || run.phase === '排队中'))
+
+/** What a run that waits (`waiting`) says: that it is queued, or as the kernel puts it, that it wants an answer. */
+export const waitText = (run: RunState | undefined): string => (run?.state === 'running' && run.phase) || '排队中'
 
 /** What a run held after a restart (`RunState.paused`) says: why it waits, and that it goes on only once let go. */
-export const PAUSED = '已暂停：上次关闭时还在排队，继续后才会生成'
+export const PAUSED = '已暂停：上次关闭时未完成，继续后才会运行'
 
 /** Whether running `run`, with `left` of the time its status says, has run past its estimate with none left to tell. */
 export const overdue = (run: RunState & { state: 'running' }, left: number | undefined): boolean => left === undefined && !!run.overdue
@@ -841,18 +851,21 @@ export const overdue = (run: RunState & { state: 'running' }, left: number | und
 export const LATE = '比预计久'
 
 /**
- * What a running run is doing, in words: the edit step it is on (`useRunStep`), when given, as the engine's phase is of
+ * What a running run is doing, in words: what it waits for to begin (`RunState.waits`); else the edit step it is on (`useRunStep`), when given, as the engine's phase is of
  * that step alone; else the backend's phase, or when it reports none, making or editing the picture.
  */
 export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): string =>
-  step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
+  run.waits?.why ?? step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
 
 /**
  * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says: while it makes them too when edit
- * steps come after; none once it is on a step (`RunState.step`), or for a run of edit steps alone, which make none.
+ * steps come after; none once it is on a step (`RunState.step`), or for a run of edit steps alone, which make none. Of
+ * one held with some of its pictures made, only the others count.
  */
-export const madeCount = (run: RunState, count: number): number | undefined =>
-  count > 1 && run.kind !== 'steps' && !(run.state === 'running' && run.step) ? count : undefined
+export const madeCount = (run: RunState, asked: number): number | undefined => {
+  const count = run.state === 'queued' ? leftOf(run, asked) : asked
+  return count > 1 && run.kind !== 'steps' && !(run.state === 'running' && run.step) ? count : undefined
+}
 
 /**
  * What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say; a failed
@@ -866,13 +879,15 @@ export function statusOf(
   failed?: string,
   step?: RunStep,
 ): StatusLine | null {
-  if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
+  if (run?.state === 'running' && waiting(run)) return { text: waitText(run), bad: false, ...(run.cost && { cost: run.cost }) }
+  if (run?.state === 'running' && run.waits) return { text: run.waits.why, bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const left = (step ?? run).etaSeconds
     const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : overdue(run, left) ? { late: true as const } : {}
     return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
-  if (run?.state === 'queued' && run.paused) return { text: PAUSED, bad: false }
+  if (run?.state === 'queued' && run.paused)
+    return { text: PAUSED, bad: false, ...(run.cost && { cost: run.cost }), ...(run.unpriced && { unpriced: true as const }) }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
   // A run the app was closed on did not fail, so it says so in words alone, without the failure's colour and badge.
   if (run?.state === 'failed')
@@ -900,8 +915,8 @@ function queuePlaces(runs: ReadonlyMap<string, RunState>, took: (run: RunState) 
   /** Per lane, how many runs came so far, and when each of its slots frees up, while that is known. */
   const lanes = new Map<string | undefined, { position: number; ends: number[] | undefined }>()
   for (const r of runs.values()) {
-    // A held run waits for the person, not for its turn, and no run waits for it (`RunState.paused`).
-    if (r.state !== 'running' && (r.state !== 'queued' || r.paused)) continue
+    // One that waits for the person, not for its turn, has no place, and no run waits for it.
+    if (r.state === 'failed' || (r.state === 'queued' ? r.paused : r.asking)) continue
     const lane = lanes.get(r.lane?.id) ?? { position: 0, ends: [] }
     lanes.set(r.lane?.id, lane)
     const position = ++lane.position
@@ -948,8 +963,9 @@ let placed: {
   places: Map<string, QueuePlace>
 } | null = null
 
-function placesIn({ runs, doc, backend, contributions }: State): Map<string, QueuePlace> {
-  const plugins = contributions.entries
+function placesIn(state: State): Map<string, QueuePlace> {
+  const { runs, doc, backend } = state
+  const plugins = state.contributions.entries
   const answers = stepCheckAnswers()
   if (
     placed?.runs !== runs ||
@@ -964,7 +980,7 @@ function placesIn({ runs, doc, backend, contributions }: State): Map<string, Que
       const p = readImage(doc.nodes[r.node])
       const picture = p?.recipe ? time(p.recipe) : undefined
       const links = p ? stepChain(p) : []
-      const checks = p && links.length ? knownStepChecks(plugins, r.node, stepChecksKey(p, backend)) : undefined
+      const checks = p && links.length ? knownStepChecks(plugins, r.node, stepChecksKey(p, state)) : undefined
       const same = !!p && remakesSame(doc, r.node)
       if (r.state === 'running')
         return (
@@ -1009,21 +1025,80 @@ export function staleWhy(fresh: Freshness): string | null {
 export interface Estimated {
   seconds?: number
   costs: Cost[]
+  /** Part of it is at a price nobody knows, which `costs` leaves out. */
+  unpriced?: boolean
+}
+
+/** The same of a run of pictures, as a button that starts it draws it, with what of that its press sends. */
+export interface RunCost extends Estimated {
+  unpriced: boolean
+  said: SaidCosts
 }
 
 /**
- * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, on the backend
- * each runs on. A run of several makes each with a request of its own, one after another, so it takes and costs that
- * many times one.
+ * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, `counts` of each,
+ * on the backend each runs on. A run of several makes each with a request of its own, one after another, so it takes and
+ * costs that many times one.
  */
-export function checked(checks: ModelCheck[] | null, count: number): Estimated | null {
-  const fine = checks?.filter((c) => c.result.ok) ?? []
-  const timed = fine.flatMap((c) => c.result.seconds ?? [])
+export function checked(checks: readonly Pick<ModelCheck, 'result'>[], counts: readonly number[]): Estimated {
+  const fine = checks.flatMap(({ result }, i) => (result.ok ? [{ ...result, count: counts[i] ?? 0 }] : []))
+  const timed = fine.flatMap(({ seconds, count }) => (seconds === undefined ? [] : [seconds * count]))
   return {
-    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) * count } : {}),
-    costs: sumCosts(fine.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
+    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    costs: sumCosts(fine.flatMap(({ cost, count }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
   }
 }
+
+/** `costs`, with 价格未知 beside them for what they leave out as nobody knows its price; empty for nothing. */
+export const amounts = (costs: readonly Cost[], unpriced: boolean): string =>
+  [...costs.map(money), ...(unpriced ? ['价格未知'] : [])].join(' + ')
+
+/** What the 继续 of `run`, which is held, says that it costs; empty while it names no price. */
+export const heldCost = (run: RunState | undefined): string =>
+  run?.state === 'queued' ? amounts(run.cost ? [run.cost] : [], run.unpriced ?? false) : ''
+
+/** About how long a run takes, as it reads beside its button. */
+export const aboutSeconds = (seconds: number): string => `约 ${Math.max(1, Math.round(seconds))} 秒`
+
+/** What a run of edit steps takes and costs. */
+export interface StepsPrice extends Estimated, Pick<StepsCount, 'places'> {
+  /** Nothing it runs on is paid for: neither a platform nor a machine rented by the time. */
+  free: boolean
+  /** What the server's owner charges for an hour of its GPU, when it runs there for a member. */
+  rate: Cost | null
+}
+
+/**
+ * What running steps checked as `checks` takes and costs, a step they do not time adding nothing. Null with none, and
+ * where one is not weighed: its check has not come yet, or says that it cannot run, which says nothing of what it costs.
+ */
+export function useStepsPrice(store: Store, steps: readonly (StepCheck | undefined)[]): StepsPrice | null {
+  const info = useStore(store, (s) => s.backend)
+  const charged = useStore(store, (s) => (s.server?.role === 'member' ? (s.serverState?.rate ?? null) : null))
+  const checks = steps.filter((c) => c !== undefined && c.blocker === undefined) as StepCheck[]
+  if (!checks.length || checks.length < steps.length) return null
+  // A check names each backend by the name people know it by.
+  const at = checks.flatMap((c) => c.runs ?? []).map((r) => info.backends.find((b) => b.name === r.backend))
+  const timed = checks.flatMap((c) => c.seconds ?? [])
+  return {
+    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    ...sumSteps(checks),
+    places: stepsShown(checks),
+    free: at.every((b) => b !== undefined && !b.cloud && !b.billed),
+    rate: at.some((b) => b?.machine === SERVER_MACHINE) ? charged : null,
+  }
+}
+
+/** Whether a run at `price` costs nobody anything, for all that is known of it. */
+export const costless = ({ costs, unpriced, free, rate }: StepsPrice): boolean => free && !costs.length && !unpriced && !rate
+
+/** The price of a run of edit steps in a few characters. */
+export const priceText = ({ costs, unpriced = false, free, rate }: StepsPrice): string =>
+  amounts(costs, unpriced) || (rate ? `${money(rate)}/显卡小时` : free ? '免费' : '价格未知')
+
+/** The same with the time it takes, as the tip of its button says it, where the button itself may not have the room. */
+export const priceTip = (price: StepsPrice): string =>
+  `预计${[...(price.seconds === undefined ? [] : [aboutSeconds(price.seconds)]), priceText(price)].join('，')}`
 
 /**
  * What a run takes and costs, in the inspector's foot: the time, when known, and the cost, 免费 when the run is `free`,
@@ -1032,21 +1107,21 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
  */
 export function Estimate({ estimate, free, rate = null }: { estimate: Estimated | null; free: boolean; rate?: Cost | null }) {
   if (!estimate) return null
-  const { seconds, costs } = estimate
+  const { seconds, costs, unpriced = false } = estimate
   return (
     <span className="run-estimate">
       {seconds !== undefined && (
         <Stat label="预计用时" mono>
-          约 {Math.max(1, Math.round(seconds))} 秒
+          {aboutSeconds(seconds)}
         </Stat>
       )}
       {costs.length > 0 ? (
         <Stat label="预计花费" mono>
-          {costs.map(money).join(' + ')}
+          {amounts(costs, unpriced)}
         </Stat>
       ) : (
         // A run charged by the hour has its rate told, without a time to weigh it by.
-        !rate && <Stat label="预计花费">{free ? '免费' : '价格未知'}</Stat>
+        (unpriced || !rate) && <Stat label="预计花费">{free && !unpriced ? '免费' : '价格未知'}</Stat>
       )}
       {rate && (
         <Stat label="显卡费率" mono>
@@ -1081,47 +1156,72 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
 }
 
 /**
+ * Whether a picture `model` makes may be charged for, as a run asks before each (`Pricing.priced`): it runs on a
+ * platform, or where it has a price.
+ */
+export function mayCharge(info: BackendInfo, model: string): boolean {
+  const at = placeOf(info, model)
+  const cloud = info.backends.find((b) => b.id === at)?.cloud
+  return !!cloud || !!info.models.find((m) => m.id === model && m.backend === at)?.prices?.length
+}
+
+/** Whether a run with `model`, whose check told `cost`, goes at a price nobody knows: none was told where it is not free. */
+export const unpricedRun = (info: BackendInfo, model: string, cost: Cost | undefined): boolean => !cost && !runsFree(info, [model])
+
+/** The word for running again what failed as `run`; what its platform made and charged for already is no retry. */
+const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
+
+/**
+ * What the button says that runs failed run `run` again: the price it stopped on, where it did, else its word, or
+ * `word`, with what that costs together (`useAgainCosts`).
+ */
+export const againWords = (run: Extract<RunState, { state: 'failed' }>, sum?: StepsSum, word = againLabel(run)): string =>
+  run.retry ? offerWords(run.retry) : [word, sum && amounts(sum.costs, sum.unpriced)].filter(Boolean).join(' · ')
+
+/** The word for having `lost`, a job its platform still has: waited for again, or fetched once it is done and paid for. */
+export const waitLabel = (lost: Pick<OpenRequest, 'unfetched'>): string => (lost.unfetched ? '取回结果' : '重新连接')
+export const waitTip = (lost: Pick<OpenRequest, 'unfetched' | 'outdated'>): string =>
+  `${lost.unfetched ? FETCHES_AGAIN : WAITS_AGAIN}${lost.outdated ? '，结果按提交时的提示词生成' : ''}`
+/** Why neither can be done while its platform's plugin is off. */
+export const awayTip = ({ platform }: OpenRequest): string => `「${platform ?? '平台'}」插件没有在运行`
+
+/** The button that does it, of class `look`. */
+export const WaitAgain = ({ lost, look }: { lost: OpenRequest; look: string }) =>
+  lost.away ? (
+    <Unavailable look={look} reason="off" why={awayTip(lost)}>
+      {waitLabel(lost)}
+    </Unavailable>
+  ) : (
+    <button className={look} data-tip={waitTip(lost)} onClick={() => void api.reconnect(lost.id).catch(act.failed)}>
+      {waitLabel(lost)}
+    </button>
+  )
+
+/**
  * The run button's word for the picture's state. One that matches its result is made again into more results beside
  * the ones it has, so it says it adds and how many of `recipe`'s pictures or clips (再生成 N 张, 再生成 N 段): 重新生成
  * there read as throwing the result away.
  */
 export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pick<Recipe, 'count' | 'output'>): string {
   // A failure of the edit steps is retried on its own (Failed); this button makes the picture again. A run the app was
-  // closed on did not fail, so making it again is no retry.
-  if (run?.state === 'failed' && run.interrupted) return '重新生成'
-  if (run?.state === 'failed' && run.kind === 'generate') return '重试'
+  // closed on did not fail, so making it again is no retry, unless some of its pictures are there and the button makes
+  // the others (`leftOf`); nor is it one of a task on Google Colab (`onColab`).
+  if (run?.state === 'failed' && run.kind === 'generate' && run.interrupted && leftOf(run, recipe.count) === recipe.count) return '重新生成'
+  if (run?.state === 'failed' && run.kind === 'generate' && !onColab(run)) return againLabel(run)
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return `再生成 ${recipe.count} ${recipe.output === 'video' ? '段' : '张'}`
 }
 
 /**
- * What a run of `recipe` takes and costs on the backend its model runs on, as that backend declares it, or as the runs
- * of it in `doc` took: a price per run, per second of a video, or per megapixel of the size asked for. Nothing while it
- * cannot run.
+ * How long a run of `recipe` takes on the backend its model runs on, as that backend declares it, or as the runs of it in
+ * `doc` took. Unknown while it cannot run.
  */
-export function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Estimated | null {
-  const model = info.models.find((m) => m.id === recipe.model)
-  if (!model || runBlocker(info, recipe.model)) return null
-  const seconds = timer(info, doc)(recipe)
-  const price = model.prices?.find((p) => p.tier === recipe.tier && units(p.per, recipe) !== undefined)
-  const amount = price && price.amount * (units(price.per, recipe) ?? 0) * recipe.count
-  return {
-    ...(seconds === undefined ? {} : { seconds }),
-    costs: price && amount !== undefined ? [{ amount, currency: price.currency }] : [],
-  }
-}
-
-/** How many of what a price is per one picture or video of `recipe` makes: none for a price per hour, nor per second of a picture. */
-function units(per: NonNullable<BackendModel['prices']>[number]['per'], recipe: Recipe): number | undefined {
-  if (per === 'run') return 1
-  if (per === 'second') return recipe.output === 'video' ? recipe.duration : undefined
-  if (per === 'megapixel') return (recipe.width * recipe.height) / 2 ** 20
-  return undefined
-}
+export const usualSeconds = (info: BackendInfo, doc: ProjectDocument, recipe: Recipe): number | undefined =>
+  runBlocker(info, recipe.model) ? undefined : timer(info, doc)(recipe)
 
 /**
- * How long a run of a recipe takes, as `declared` says, for many recipes at once: the project's results are gathered
+ * How long a run of a recipe takes, as `usualSeconds` says, for many recipes at once: the project's results are gathered
  * once, and each model's usual time worked out once.
  */
 function timer(info: BackendInfo, doc: ProjectDocument): (recipe: Recipe) => number | undefined {

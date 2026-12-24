@@ -5,11 +5,11 @@ import { countModels, cudaDevice, diskOf, fits } from '../firstRun'
 import type { Clients } from '../clients'
 import type { KernelParts } from '../parts'
 import type { firstRunCalls } from '../shared/calls/firstRun'
+import { UNTITLED } from '../shared/calls/project'
 import type { sitesCalls } from '../shared/calls/sites'
 import type { StarterPlan } from '../shared/firstRun'
 import type { SiteFileGroup } from '../shared/sites'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
-import { UNTITLED } from '../workspace'
 
 type SiteHandlers = Pick<Handlers<typeof sitesCalls>, 'siteOffer' | 'downloadModel'>
 /** Unpacks and opens the bundle at a path the kernel was given, which is not the caller's to be jailed to (`unpackProject`). */
@@ -27,16 +27,12 @@ export function firstRunRoutes(
     network,
     queue,
     logs,
-    persons,
-    workspace,
     projects,
     current,
     gateway,
     clients,
     sampleBoard,
   }: Pick<KernelParts, 'library' | 'contributions' | 'logs' | 'current' | 'gateway'> & {
-    persons: Pick<KernelParts['persons'], 'get'>
-    workspace: Pick<KernelParts['workspace'], 'projectsOf'>
     projects: Pick<KernelParts['projects'], 'isOpen' | 'removeEmpty'>
     gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
@@ -96,24 +92,21 @@ export function firstRunRoutes(
   }
 
   return {
-    async firstRun(ctx) {
+    async firstRun() {
       const gpu = cudaDevice(gpuMonitor.devices())
       const fitting = gpu
         ? contributions.list('starterPlans', { enabled: true }).filter((p) => fits(p.data, gpu.totalBytes, ramBytes()))
         : []
-      const account = accountOf(ctx.principal)
-      const [plans, found, disk, projectsDisk] = await Promise.all([
+      const [plans, found, disk] = await Promise.all([
         Promise.all(fitting.map(shown)),
         Promise.all(library.state().found.map(async (f) => ({ ...f, count: await countModels(f.path) }))),
         diskOf(library.dir),
-        diskOf(workspace.projectsOf(persons.get(account), ctx.principal?.root)),
       ])
       return {
         ...(gpu ? { gpu: { name: gpu.name, vramBytes: gpu.totalBytes } } : {}),
         plans,
         found,
         disk: { path: library.dir, ...disk },
-        projectsDisk,
         sampleBoard: sampleBoard !== undefined,
       }
     },
@@ -131,7 +124,7 @@ export function firstRunRoutes(
       if (!engine) throw new KernelError('unavailable', `「${plan.data.name}」的运行环境没有声明`)
       // Read before anything starts, so a site that cannot be read leaves nothing half begun.
       const { offer, group } = await queued(plan, ctx)
-      // The build takes minutes and says how it went in the environments' state, which the map shows.
+      // The build takes minutes and says how it went in the environments' state, which the new picture's card shows.
       if (engine.state !== 'ready')
         void envs
           .install(plugin, env)
@@ -140,16 +133,18 @@ export function firstRunRoutes(
       queue.forStarter(files.queued, id)
     },
 
-    async openSampleBoard(ctx) {
+    async openSampleBoard(keep, ctx) {
       if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例项目')
       // A project made only to start in, still empty and never named, would stay in the library as one more to tell
-      // apart from the sample, and in the trash as one more to bring back by mistake; with nothing in it, it goes.
-      const { project, bus } = current()
-      const left = UNTITLED.test(project.name) && Object.keys(bus.document.nodes).length === 0 ? project.dir : null
+      // apart from the sample, and in the trash as one more to bring back by mistake; with nothing in it, it goes. What a
+      // picture deleted since may still get from its platform, or may have cost, is something in it.
+      const s = current()
+      const account = accountOf(ctx.principal)
+      const empty = Object.keys(s.bus.document.nodes).length === 0 && s.openRequests(account).length === 0
+      const left = !keep && UNTITLED.test(s.project.name) && empty ? s.project.dir : null
       // Unpacked as any project file is, into a folder of its own that never lands on one already there. Not through
       // `importProject`, which keeps a person on a server to their own folder: the app's board is outside every one.
       const report = await calls.unpack(sampleBoard, ctx)
-      const account = accountOf(ctx.principal)
       const failed = (error: unknown) => logs.add('kernel', 'warn', `could not delete the empty project ${left}: ${String(error)}`)
       // The sample is open by now, which a project left behind does not undo.
       if (left !== null && !projects.isOpen(left)) await projects.removeEmpty(left, account).catch(failed)

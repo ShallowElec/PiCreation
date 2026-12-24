@@ -7,10 +7,10 @@
  * (see `gateway/update.ts`).
  *
  * `--worker` runs it as a worker instead (see `worker.ts`): on 127.0.0.1 only, without projects, page, admin channel or
- * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down, and with
- * `--disk-floor <bytes>` it takes no new job, nor a download a kernel client starts, while its disk has less free.
- * `picreation-kernel worker-client …` makes, lists and revokes the tokens of a worker's other clients, and sets the
- * accounts a kernel client may name (see `workerClients.ts`).
+ * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down.
+ * `--disk-floor <bytes>` has a worker take no new job, nor a download a kernel client starts, and any other kernel
+ * export no film, while its disk has less free. `picreation-kernel worker-client …` makes, lists and revokes the tokens
+ * of a worker's other clients, and sets the accounts a kernel client may name (see `workerClients.ts`).
  *
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
  * one; turning on remote access through the admin channel adds a second listener for the network, and share links on
@@ -31,11 +31,12 @@
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes;
- * with `--project`, also `{ type: 'busy', runs, turns }` whenever the runs or agent turns under way change in number,
- * and `{ type: 'shares', ids }` with the project's share links once it is open and whenever they change. It
- * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
- * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
- * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
+ * with `--project`, also `{ type: 'busy', runs, turns, films, exports, unsaved }` whenever the runs, agent turns or film
+ * jobs under way change in number, or the projects it exports (`exports`, their folders), or whether its last changes
+ * could not be saved (`unsaved`), and `{ type: 'shares', ids }` with the project's share links once it is open and
+ * whenever they change. It shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with `--keychain`, the kernel keeps its secrets with the
+ * shell's OS keychain, asking it `{ type: 'keychain', id, op, data }` to encrypt or decrypt and hearing
+ * `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
  */
 import { randomBytes } from 'node:crypto'
 import { readFile, realpath } from 'node:fs/promises'
@@ -47,30 +48,40 @@ import { chineseIssues } from '@picreation/plugin-api/issues'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
+import { catchFaults, type FaultSink } from './faults'
 import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from './gatewayLink'
 import { serveCommand } from './gateway/serve'
 import { updateCommand } from './gateway/update'
 import { basePath, serve, type Server } from './http'
-import { createKernel, type Kernel } from './kernel'
+import { createKernel, type Busy, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
-import { lockDataFolder } from './lock'
+import { Held, lockDataFolder, ProjectInUse } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
+import { messageOf, worded } from './shared/reason'
+import { outliveReaders, stopAndExit } from './stopping'
 import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
 
+/**
+ * Who has the data folder a kernel was to use: process `pid`, on machine `host` when that is another than this one, for
+ * certain (`sure`) or for all that can be told. A type, not an interface, so it reads as JSON (`cli.test.ts`).
+ */
+export type FolderHeld = { pid: number; sure: boolean; host?: string }
+
 /** What the kernel tells the shell that started it. */
 export type KernelReport =
   | { type: 'ready'; port: number }
-  | { type: 'failed'; message: string }
+  /** `detail` is what the system said. With `held` when another kernel has the data folder, with `remedy` as `ProjectInUse` has it. */
+  | { type: 'failed'; message: string; detail?: string; held?: FolderHeld; remedy?: string }
   /** The proxy the user set, empty for none. */
   | { type: 'proxy'; proxy: string }
   /** Asks the keychain to encrypt text (`data`), answered in base64, or to decrypt base64 (`data`), answered as text. */
   | { type: 'keychain'; id: number; op: 'encrypt' | 'decrypt'; data: string }
-  /** How many runs, queued or running, and agent turns are under way, which a server keeps the kernel up for. */
-  | { type: 'busy'; runs: number; turns: number }
+  /** What is under way, which a server keeps the kernel up for. */
+  | ({ type: 'busy' } & Busy)
   /** The ids of the project's share links, which a server's gateway routes `/s/<id>` by. */
   | { type: 'shares'; ids: string[] }
   /** Asks a server's gateway (`GatewayLink`), which answers with the same `id`. */
@@ -109,7 +120,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--sample-board <file.picreation>] [--keychain]
+  [--sample-board <file.picreation>] [--ffmpeg <dir>] [--disk-floor <bytes>] [--keychain] [--take-over <pid>]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel --worker --data <dir> [--no-halt] [--disk-floor <bytes>] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
@@ -131,8 +142,22 @@ HTTPS with Tailscale, either way:
     (renewed files are picked up without a restart);
   or keep the kernel on 127.0.0.1 and put tailscale serve <port> in front of it, which brings its own certificate.`
 
+/** While the kernel starts, being told to stop is noted, and done as soon as it runs. */
+let toldToStop = false
+let stop = () => {
+  toldToStop = true
+}
+// From the first line on, as Node hands what came before to whoever listens first, such as the keychain, which drops it.
+process.on('message', (message: ShellMessage) => {
+  if (message.type === 'shutdown') stop()
+})
+
 // Schema faults reach people through the pages, so zod words them in Chinese; the agent's tools ask for English.
 chineseIssues()
+outliveReaders()
+/** The terminal hears of the faults of this process until a kernel or a gateway with a log runs in it. */
+const faults: FaultSink = { log: (message) => console.error(message) }
+catchFaults(faults)
 
 const named = process.argv[2]
 if (named === 'mcp') {
@@ -146,7 +171,7 @@ if (named === 'mcp') {
     await new Promise((resolve) => stdout.write('', resolve))
     process.exit(0)
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
+    console.error(messageOf(error))
     process.exit(1)
   }
 }
@@ -156,7 +181,7 @@ const subcommands = {
   pair: pairCommand,
   'worker-client': workerClientCommand,
   // A server runs each project's kernel as this very file.
-  serve: (argv: string[], print: (line: string) => void) => serveCommand(argv, print, fileURLToPath(import.meta.url)),
+  serve: (argv: string[], print: (line: string) => void) => serveCommand(argv, print, fileURLToPath(import.meta.url), faults),
   update: updateCommand,
 }
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
@@ -166,7 +191,7 @@ if (subcommand) {
     const code = await subcommand(process.argv.slice(3), (line) => console.log(line))
     process.exit(typeof code === 'number' ? code : 0)
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
+    console.error(messageOf(error))
     process.exit(1)
   }
 }
@@ -194,6 +219,7 @@ const { values } = parseArgs({
     'builtin-plugins': { type: 'string' },
     plugins: { type: 'string', multiple: true, default: [] },
     'sample-board': { type: 'string' },
+    ffmpeg: { type: 'string' },
     'allow-unlisted-plugins': { type: 'boolean', default: false },
     'plugin-catalog': { type: 'string', default: CATALOG_URL },
     'plugin-catalog-key': { type: 'string' },
@@ -204,6 +230,7 @@ const { values } = parseArgs({
     'no-halt': { type: 'boolean', default: false },
     'disk-floor': { type: 'string' },
     keychain: { type: 'boolean', default: false },
+    'take-over': { type: 'string' },
   },
 })
 /** Settles once the message is on its way, so the kernel can exit right after without losing it. */
@@ -239,8 +266,9 @@ function shellKeychain(): Keychain {
 const { worker } = values
 if (
   !values.data ||
-  (!worker && (!values.projects || values['no-halt'] || values['disk-floor'] !== undefined)) ||
+  (!worker && (!values.projects || values['no-halt'])) ||
   (values['disk-floor'] !== undefined && !(Number(values['disk-floor']) >= 0)) ||
+  (values['take-over'] !== undefined && (worker || !(Number(values['take-over']) > 0))) ||
   !values['tls-cert'] !== !values['tls-key'] ||
   (values['vault-key'] !== undefined && !values['principal-header']) ||
   (values.project !== undefined && !values['principal-header']) ||
@@ -281,7 +309,7 @@ if (values['client-of'] !== undefined && values['worker-token-file'] !== undefin
       ...(gateway ? { admin: gateway } : {}),
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
+    console.error(messageOf(error))
     process.exit(2)
   }
 }
@@ -304,14 +332,30 @@ const dataDir = worker
 const secret = adminSecret()
 const mcpUrl = (served: Server) => new URL('mcp', served.url).href
 
+/** Everything people and agents reach this process by. */
+const servers = new Set<Server>()
+const listen = async (...args: Parameters<typeof serve>): Promise<Server> => {
+  const opened = await serve(...args)
+  servers.add(opened)
+  return opened
+}
+
 // Taken before the kernel reads anything of the data folder, which a second kernel or worker would share.
 let unlock: () => Promise<void>
 try {
-  unlock = worker ? await lockWorker(dataDir) : await lockDataFolder(dataDir)
+  const over = values['take-over'] === undefined ? undefined : Number(values['take-over'])
+  unlock = worker ? await lockWorker(dataDir) : await lockDataFolder(dataDir, people ? 'machine' : 'home', { over })
 } catch (error) {
-  const message = error instanceof Error ? error.message : String(error)
-  console.error(message)
-  await report({ type: 'failed', message })
+  const why = worded(error)
+  if (error instanceof Held) {
+    const { sure, holder } = error
+    const { pid, elsewhere, host } = holder
+    console.error(`${why.message}（pid ${pid}）${sure ? '' : `。确认没有别的 PiCreation 在运行后，加上 --take-over ${pid} 再启动`}`)
+    await report({ type: 'failed', message: why.message, held: { pid, sure, ...(elsewhere ? { host } : {}) } })
+  } else {
+    console.error(messageOf(error))
+    await report({ type: 'failed', ...why })
+  }
   process.exit(1)
 }
 
@@ -327,12 +371,13 @@ try {
       ? {
           worker: true as const,
           noHalt: values['no-halt'],
-          ...(values['disk-floor'] === undefined ? {} : { diskFloor: Number(values['disk-floor']) }),
         }
       : { projectsDir: resolve(values.projects), ...(clientOf ? { clientOf } : {}) }),
+    ...(values['disk-floor'] === undefined ? {} : { diskFloor: Number(values['disk-floor']) }),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),
+    ...(values.ffmpeg ? { ffmpeg: resolve(values.ffmpeg) } : {}),
     allowUnlistedPlugins: values['allow-unlisted-plugins'],
     pluginCatalog: values['plugin-catalog'],
     ...(values['plugin-catalog-key'] ? { pluginCatalogKey: await readFile(resolve(values['plugin-catalog-key']), 'utf8') } : {}),
@@ -352,7 +397,7 @@ try {
       ? {}
       : {
           project: resolve(values.project),
-          busyChanged: (busy: { runs: number; turns: number }) => void report({ type: 'busy', ...busy }),
+          busyChanged: (busy: Busy) => void report({ type: 'busy', ...busy }),
           sharesChanged: (ids: string[]) => void report({ type: 'shares', ids }),
         }),
     ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
@@ -370,7 +415,7 @@ try {
       ? {}
       : {
           listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null, sharesOnly: boolean, nextFree: boolean) =>
-            serve(served, {
+            listen(served, {
               host,
               port,
               nextFree,
@@ -383,7 +428,13 @@ try {
     // file, both absolute, run the stdio proxy whatever started the kernel, a shell or a person at a terminal.
     mcpLaunch: () => ({ url: mcpUrl(server), command: process.execPath, args: [fileURLToPath(import.meta.url)], dataDir }),
   })
-  server = await serve(kernel, {
+  faults.log = (message) => kernel.log('error', message)
+  faults.last = () => {
+    // Nobody is told any more that a change is made, as this save may be past it.
+    for (const opened of servers) void opened.close().catch(() => undefined)
+    return kernel.saved().then(() => kernel.logged())
+  }
+  server = await listen(kernel, {
     host: values.host,
     port: Number(values.port),
     nextFree: values['next-free-port'],
@@ -402,9 +453,9 @@ try {
     }
   }
 } catch (error) {
-  const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)
-  await report({ type: 'failed', message })
+  const remedy = error instanceof ProjectInUse ? error.remedy : undefined
+  await report({ type: 'failed', ...worded(error), ...(remedy ? { remedy } : {}) })
   process.exit(1)
 }
 
@@ -415,20 +466,27 @@ console.log(
 await report({ type: 'ready', port: server.port })
 
 let stopping = false
-async function stop(): Promise<void> {
+stop = () => {
   if (stopping) return
   stopping = true
-  await unpublish()
-  await server.close()
-  await kernel.close()
-  // Only now may another kernel or worker use the data folder.
-  await unlock()
-  process.exit(0)
+  void stopAndExit(
+    async (next) => {
+      next('the files that say where it runs')
+      await unpublish()
+      next('its connections')
+      await server.close()
+      await kernel.close(next)
+      // Only now may another kernel or worker use the data folder.
+      next('the data folder’s lock')
+      await unlock()
+    },
+    (message) => kernel.log('warn', message),
+    () => kernel.logged(),
+  )
 }
-process.on('SIGINT', () => void stop())
-process.on('SIGTERM', () => void stop())
-process.on('message', (message: ShellMessage) => {
-  if (message.type === 'shutdown') void stop()
-})
-// A shell that died cannot tell the kernel to stop; it stops all the same, after its last save.
-process.on('disconnect', () => void stop())
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)
+// A shell that died cannot tell the kernel to stop; it stops all the same, after its last save. One that died while the
+// kernel started was heard by nobody.
+process.on('disconnect', stop)
+if (toldToStop || process.connected === false) stop()

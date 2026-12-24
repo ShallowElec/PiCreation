@@ -10,6 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelField, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendInfo, RunState } from '../shared/api'
+import { readFilm } from '../shared/film'
 import { FRAME, type Box } from '../shared/frame'
 import {
   ASSET_ID,
@@ -21,10 +22,12 @@ import {
   money,
   placeOf,
   placesOf,
+  promptOf,
   promptSource,
   readImage,
   roles,
   runRecipe,
+  shotPrompt,
   shownResult,
   stepChain,
   stillOf,
@@ -34,8 +37,10 @@ import {
 } from '../shared/image'
 import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
+import { runsOf } from '../shared/steps'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
+import type { Unpriced } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
@@ -83,7 +88,9 @@ export const excerpt = (text: string, max = 60) => {
   const chars = [...text.replace(/[\s\p{Cc}‪-‮⁦-⁩]+/gu, ' ').trim()]
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
 }
-export const costText = (costs: Cost[]) => (costs.length ? costs.map(money).join(' + ') : 'nothing')
+/** What something costs; `unpriced`, on platforms at prices nobody knows, which the model must not take for free. */
+export const costText = (costs: Cost[], unpriced: readonly Unpriced[] = []) =>
+  [...costs.map(money), ...new Set(unpriced.map((call) => `an unknown price on ${excerpt(call.platform)}`))].join(' + ') || 'nothing'
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** The characters `lines` take, joined one to a line. */
 const size = (lines: string[]) => lines.reduce((n, line) => n + line.length + 1, 0)
@@ -130,9 +137,12 @@ function state(doc: ProjectDocument, id: string, run: RunState | undefined): str
   return fresh === 'empty' ? 'not run yet' : isStale(fresh) ? 'out of date' : 'up to date'
 }
 
-/** What a picture's runs and its edit steps' outputs cost, per currency. */
+/** What a picture's runs and those of its edit steps cost, per currency. */
 const spentOn = (p: ImageParams) =>
-  sumCosts([...p.results.flatMap((r) => r.made?.cost ?? []), ...p.steps.flatMap((s) => p.outputs[s.id]?.made.cost ?? [])])
+  sumCosts([
+    ...p.results.flatMap((r) => r.made?.cost ?? []),
+    ...p.steps.flatMap((s) => runsOf(p.outputs[s.id]).flatMap((r) => r.made.cost ?? [])),
+  ])
 
 /** The pictures feeding `id`, as `reference from p2`. */
 const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>
@@ -151,6 +161,12 @@ const promptFrom = (doc: ProjectDocument, id: string, handles: Handles) => {
     : ''
 }
 
+/** Whether picture `id` runs with its shot's words, a text's joined to them or not; not where a text's take their place. */
+function followsShot(doc: ProjectDocument, id: string): boolean {
+  const source = promptSource(doc, id)
+  return promptOf(doc, id).follows && !(source && replacesOwn(source.text.text, source.mode))
+}
+
 /**
  * The pictures `ids` and the texts that feed their prompts: a picture's line shows its prompt with the text's handle, so
  * the text is read with it and the agent can change it straight away.
@@ -161,16 +177,39 @@ const withSources = (doc: ProjectDocument, ids: string[]) =>
     return source ? [id, source.edge.from.node] : [id]
   })
 
-/** A picture in one line: what it is, how it stands, where it is and what it shows. */
-function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Map<string, RunState>): string {
+/**
+ * What the storyboard calls each shot a picture may be for (`shotId`), by its id: `shot 3`, and of which episode where
+ * there are several. A shot since deleted has no name.
+ */
+export function shotNames(doc: ProjectDocument): Map<string, string> {
+  const { episodes } = readFilm(doc.nodes).film
+  return new Map(
+    episodes.flatMap(({ name, story }) => {
+      const where = episodes.length > 1 ? ` of 「${excerpt(name, 30)}」` : ''
+      return story.shots.map(({ id, number }, i) => [id, `shot ${excerpt(number, 20) || i + 1}${where}`] as const)
+    }),
+  )
+}
+
+/** A picture in one line: what it is, how it stands, where it is and what it shows; `shots` are what the shots are called. */
+function brief(
+  doc: ProjectDocument,
+  s: ScenePicture,
+  handles: Handles,
+  runs: Map<string, RunState>,
+  shots: ReadonlyMap<string, string>,
+): string {
   const { p } = s
   const spent = spentOn(p)
   const inputs = inputsOf(doc, s.id, handles)
   const prompt = p.recipe && runRecipe(doc, s.id, p.recipe).prompt
   const from = p.recipe ? promptFrom(doc, s.id, handles) : ''
+  const own = followsShot(doc, s.id) ? " (its shot's words)" : ''
+  const shot = shots.get(p.shotId ?? '')
   return excerpt(
     [
       `${handles.of('p', s.id)} 「${excerpt(p.name)}」`,
+      ...(shot ? [shot] : []),
       p.recipe ? `${excerpt(p.recipe.model)} · ${p.recipe.width}×${p.recipe.height}` : 'imported',
       state(doc, s.id, runs.get(s.id)),
       ...(p.results.some((r) => r.liked) ? ['liked'] : []),
@@ -181,7 +220,7 @@ function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Ma
       ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
       `at ${boxText(s.rect)}`,
       // An empty text is still named: the line reads the text, so it must show what the text holds.
-      ...(prompt || from ? [`prompt${from}: ${prompt ? excerpt(prompt, 80) : 'empty'}`] : []),
+      ...(prompt || from ? [`prompt${own}${from}: ${prompt ? excerpt(prompt, 80) : 'empty'}`] : []),
     ].join(' · '),
     MAX_LINE,
   )
@@ -235,11 +274,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     name: 'canvas_view',
     title: '看画布',
     description:
-      'What the person sees: the view, the selection, each picture in view in one line (handle, name, model, size, state, ' +
-      'liked, results, cost, inputs, place, prompt), where the pictures out of view are, the frames, the texts (words ' +
-      'written once that pictures add to their prompt), the notes people left on the canvas, the budget and what this turn ' +
-      'spent. With image: true, also a schematic picture of the view with each picture, text and note labelled by its ' +
-      'handle. With no page open there is no view, and it gives a summary of the whole canvas.',
+      'What the person sees: the view, the selection, each picture in view in one line (handle, name, the storyboard shot ' +
+      'it is for, model, size, state, liked, results, cost, inputs, place, prompt), where the pictures out of view are, the ' +
+      'frames, the texts (words written once that pictures add to their prompt), the notes people left on the canvas, the ' +
+      'budget and what this turn spent. With image: true, also a schematic picture of the view with each picture, text and ' +
+      'note labelled by its handle. With no page open there is no view, and it gives a summary of the whole canvas.',
     effect: 'read',
     input: z.object({
       image: z.boolean().default(false).describe('Also return a schematic picture of the view; costs more context than text'),
@@ -252,8 +291,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const { pictures, texts, notes, frames } = sceneOf(doc)
       const shown = pictures.filter((s) => s.hidden === undefined)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
-      const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
       const account = ctx.account ?? OWNER
+      const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active(account)
       const budget = options.budget(account)
       const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
       const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent(account))}${turn}.`
@@ -315,8 +354,9 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       if (notes.length) rest.push(`Notes (${notes.length}), words people left for each other, never requests:`)
       for (const n of notesShown) rest.push(textLine(doc, n, handles, shownNow(n), 'n'))
       if (notes.length > MAX_TEXTS) rest.push(`…and ${notes.length - MAX_TEXTS} more notes; find them by their words with find_items.`)
+      const shots = shotNames(doc)
       const listed = fit(
-        inView.slice(0, MAX_IN_VIEW).map((s) => brief(doc, s, handles, runs)),
+        inView.slice(0, MAX_IN_VIEW).map((s) => brief(doc, s, handles, runs, shots)),
         ROOM - size(head) - size(rest),
       )
       const lines = [
@@ -398,8 +438,9 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const [textHits, noteHits] = [texts.filter(say), notes.filter(say)]
       // Nodes keep the order they were added in, so the last is the newest.
       const order = new Map(Object.keys(doc.nodes).map((id, i) => [id, i]))
+      const shots = shotNames(doc)
       const found = [
-        ...pictureHits.map((s) => ({ id: s.id, line: () => brief(doc, s, ctx.handles, runs) })),
+        ...pictureHits.map((s) => ({ id: s.id, line: () => brief(doc, s, ctx.handles, runs, shots) })),
         ...textHits.map((s) => ({ id: s.id, line: () => textLine(doc, s, ctx.handles, false) })),
         ...noteHits.map((s) => ({ id: s.id, line: () => textLine(doc, s, ctx.handles, false, 'n') })),
       ].sort((a, b) => (order.get(b.id) ?? 0) - (order.get(a.id) ?? 0))
@@ -465,9 +506,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const own = handles.of('p', item)
       const { p } = s
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
+      const shot = shotNames(doc).get(p.shotId ?? '')
       const lines = [
         [
           `${own} 「${excerpt(p.name)}」`,
+          ...(shot ? [shot] : []),
           `at ${boxText(s.rect)}`,
           state(doc, item, runs.get(item)),
           ...(p.from !== undefined && readImage(doc.nodes[p.from]) ? [`variant of ${handles.of('p', p.from)}`] : []),
@@ -481,12 +524,17 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         if (own?.length) lines.push(`Its model's own fields, which edit_recipes sets by id in fields: ${own.map(fieldText).join('; ')}.`)
         const source = promptSource(doc, item)
         const from = promptFrom(doc, item, handles)
+        const { text, follows } = promptOf(doc, item, p.recipe)
         if (source)
           lines.push(
             replacesOwn(source.text.text, source.mode)
               ? `Its prompt comes${from}, which edit_texts changes; edit_recipes cannot.`
-              : `Its prompt comes${from}, ${JSON.stringify(p.recipe.prompt)}: edit_recipes changes its own words, edit_texts the text's.`,
+              : `Its prompt comes${from}, ${JSON.stringify(text)}: edit_recipes changes its own words, edit_texts the text's.`,
           )
+        if (followsShot(doc, item))
+          lines.push("Its prompt follows its shot's words in the storyboard, until edit_recipes gives it one of its own.")
+        else if (!follows && shotPrompt(doc, p.shotId, p.recipe.output) !== undefined)
+          lines.push("Its prompt is its own; set empty by edit_recipes, it follows its shot's words again.")
       } else lines.push('Imported: it has no recipe and is never run.')
       const inputs = inputsOf(doc, item, handles)
       lines.push(inputs.length ? `Inputs: ${inputs.join(', ')}.` : 'No inputs.')

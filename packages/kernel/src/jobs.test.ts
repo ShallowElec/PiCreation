@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
@@ -62,18 +62,27 @@ const runs = (kernel: Kernel, match: (runs: RunState[]) => boolean) =>
   new Promise<RunState[]>((resolve) => kernel.on('runs', (r) => match(r) && resolve(r)))
 
 /** The state the fake handed over for the job it was given, as the kernel keeps it. */
-async function keptJob(): Promise<string> {
-  const files = await readdir(join(dir, 'data', 'runs'))
-  const kept = JSON.parse(await readFile(join(dir, 'data', 'runs', files[0] ?? ''), 'utf8')) as { state?: { id: string } }[]
-  return kept[0]?.state?.id ?? ''
+function keptJob(): Promise<string> {
+  const folder = join(dir, 'data', 'runs')
+  // Told of before it is on disk, where a next state may be on its way in a file that takes the kept one's name.
+  return vi.waitFor(async () => {
+    const file = (await readdir(folder)).find((name) => name.endsWith('.json'))
+    const kept = file && (JSON.parse(await readFile(join(folder, file), 'utf8')) as { state?: { id: string } }[])
+    const id = kept && kept[0]?.state?.id
+    if (!id) throw new Error('no job is kept yet')
+    return id
+  })
 }
+
+/** What the fake asks for a video, as the button that makes one says. */
+const PRICE = { cost: { amount: 0.5, currency: 'CNY' } }
 
 describe('long jobs', () => {
   it('picks up a video job after a restart and adds the video it made, with what it cost', { timeout: 20_000 }, async () => {
     const first = await start()
     const id = await video(first.kernel, first.backend)
     const queued = runs(first.kernel, (r) => r.some((s) => s.state === 'running' && s.phase === '排队中'))
-    await first.kernel.run([id])
+    await first.kernel.run([id], { prices: { [id]: PRICE } })
     await queued
     const job = await keptJob()
     await stop(first.kernel)
@@ -98,7 +107,7 @@ describe('long jobs', () => {
     const first = await start()
     const id = await video(first.kernel, first.backend)
     const running = runs(first.kernel, (r) => r.some((s) => s.state === 'running'))
-    await first.kernel.run([id])
+    await first.kernel.run([id], { prices: { [id]: PRICE } })
     await running
     const ended = runs(first.kernel, (r) => r.length === 0)
     await first.kernel.cancel(id)
@@ -145,7 +154,7 @@ describe('failures', () => {
     // A run picked up after the restart changes the runs before the failures are listed again.
     const long = await video(first.kernel, first.backend)
     const queued = runs(first.kernel, (r) => r.some((s) => s.state === 'running' && s.phase === '排队中'))
-    await first.kernel.run([long])
+    await first.kernel.run([long], { prices: { [long]: PRICE } })
     await queued
     await stop(first.kernel)
 

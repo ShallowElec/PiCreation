@@ -5,6 +5,7 @@ import { sizeText } from '@picreation/kernel/shared/size'
 import * as act from '../../actions'
 import { IconButton, Undo } from '../../icons'
 import { isEnter } from '../../keys'
+import { Said } from '../../said'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Card, Chip } from '../../ui/labels'
@@ -121,12 +122,24 @@ export function Setting({
 }
 
 /** A line under the groups: when something was last checked, or why it failed, and the action that checks again. */
-export function Foot({ text, bad, children }: { text?: string | undefined; bad?: boolean; children: ReactNode }) {
+/** A line under a group, with its links; `detail` is what the system said of a failure it tells. */
+export function Foot({
+  text,
+  detail,
+  bad,
+  children,
+}: {
+  text?: string | undefined
+  detail?: string | undefined
+  bad?: boolean
+  children: ReactNode
+}) {
   return (
-    <p className="library-foot">
+    <div className="library-foot">
       <span className={bad ? 'bad' : ''}>{text}</span>
       <span className="links">{children}</span>
-    </p>
+      <Said text={detail} />
+    </div>
   )
 }
 
@@ -162,6 +175,19 @@ export function timeLeft(seconds: number): string {
 
 /** Bytes in words: 1.2 GB, 340 MB. */
 export const bytes = (n: number | undefined): string => (n === undefined ? '' : sizeText(n))
+
+/**
+ * Bytes so far out of the whole, the whole as every other place gives a size (`bytes`), so one file has one size
+ * everywhere: 15.1 / 22.4 GB in one unit, as one figure, or 30 MB / 1.8 GB while the part done is in a smaller unit,
+ * so the first tens of megabytes of a few gigabytes count up rather than stay at 0.0.
+ */
+export function amount(done: number, size: number | undefined): string {
+  if (size === undefined) return bytes(done)
+  if (done <= 0) return `0 / ${bytes(size)}`
+  const [doneText, whole] = [bytes(done), bytes(size)]
+  const unit = (text: string) => text.slice(text.lastIndexOf(' '))
+  return unit(doneText) === unit(whole) ? `${doneText.slice(0, doneText.lastIndexOf(' '))} / ${whole}` : `${doneText} / ${whole}`
+}
 
 /**
  * A size a rule sets in whole gibibytes, such as the server's 2 GiB disk floor, as the rule says it, 2 GB, where `bytes`

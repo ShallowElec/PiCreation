@@ -32,10 +32,14 @@ const NO_CUTOUT = '没有能去除背景的模型'
 const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
-  priced: () => true,
+  listed: ({ recipe: { model } }) => ({ on: 'fal', model, prices: [{ tier: '', per: 'run', amount: 0.25, currency: 'CNY' }] }),
+  unpriced: () => undefined,
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
+  platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+  running: () => true,
   steps: {
     check: async (job) =>
       job.steps.map((s) =>
@@ -47,6 +51,8 @@ const backends: SessionBackends = {
   },
   task: unused,
   checkTask: unused,
+  named: () => ({}),
+  quoted: async (named) => named,
   newRecipe: unused,
   current: () => undefined,
   starting: () => false,
@@ -134,6 +140,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
       llmSpent: () => undefined,
       spent: () => undefined,
       save: () => undefined,
+      openRequests: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
     () => `id${++records}`,
@@ -223,6 +230,21 @@ describe('edit_picture', () => {
     expect(picture()?.steps).toEqual([])
   })
 
+  it('names no edit a person has set and not run, and leaves it on the step they work on', async () => {
+    const { call, callTool, picture } = await setup()
+    const draft = { id: 'd', on: false, kind: 'acme.steps:inpaint', version: 1, settings: { mask: null, prompt: '海鸥' } }
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }] })
+    session.execute({ command: 'image.putStep', args: { id: 'id1', after: 'step-1', step: draft } }, undefined)
+    await callTool('look', {})
+    const listed = await call({ picture: 'p1', add: [{ step: 'acme.steps:cutout' }] })
+    const changed = await callTool('edit_steps', { item: 'p1', ops: [{ remove: 2 }] })
+    expect([listed.text.match(/acme\.steps:\w+/g), changed.text]).toEqual([
+      ['acme.steps:upscale', 'acme.steps:cutout'],
+      'p1 steps: 1 acme.steps:upscale.',
+    ])
+    expect(picture()?.steps.map((s) => s.id)).toEqual(['step-1', 'd'])
+  })
+
   it('refuses a setting outside its field’s range with the reason, changing nothing', async () => {
     const { call, picture } = await setup()
     const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale', settings: { strength: 0.9 } }] })
@@ -276,6 +298,15 @@ describe('edit_picture', () => {
     expect(queued()).toHaveLength(ran)
   })
 
+  it('runs the steps anew right after their run was called off, and does not tell of that one as under way', async () => {
+    const { call, picture } = await setup(['accept', 'accept'])
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
+    const { node } = session.runs.states()[0]!
+    session.runs.cancel(node)
+    expect(picture()?.steps).toHaveLength(1)
+    expect((await call({ picture: 'p1', run: true })).text).toMatch(/\nr2 for p1: running/)
+  })
+
   it('reports a step that cannot run with its reason, and runs nothing', async () => {
     const { call, asked, queued } = await setup()
     const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }, { step: 'acme.steps:cutout' }], run: true })
@@ -284,13 +315,17 @@ describe('edit_picture', () => {
     expect(queued()).toEqual([])
   })
 
-  it('is offered with the kinds of step the plugins turned on offer, and not while they offer none', () => {
+  it('is offered with the kinds of step the plugins turned on offer a new one, and not while they offer none', () => {
     const registry = new ToolRegistry()
-    let offered = steps
+    const retired = (c: Contribution<'editSteps'>) => ({ ...c, data: { ...c.data, retired: true as const } })
+    let offered = steps.map((c) => (c.id === 'cutout' ? retired(c) : c))
     const tool = editPicture({ registry, steps: () => offered, newId: unused })
     tool.sync()
-    expect(registry.get('edit_picture')?.description).toContain('- acme.steps:upscale (放大): Enlarges the picture by factor.')
-    offered = []
+    const { description, input } = registry.get('edit_picture')!
+    expect(description).toContain('- acme.steps:upscale (放大): Enlarges the picture by factor.')
+    expect(description).not.toContain('acme.steps:cutout')
+    expect(input.safeParse({ picture: 'p1', add: [{ step: 'acme.steps:cutout' }] }).success).toBe(false)
+    offered = steps.map(retired)
     tool.sync()
     expect(registry.get('edit_picture')).toBeUndefined()
   })

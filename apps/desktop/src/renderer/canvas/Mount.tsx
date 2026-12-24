@@ -6,6 +6,7 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { messageOf } from '@picreation/kernel/shared/reason'
 import { logPage } from '../actions/commands'
 import { holds, useStore, type Store } from '../store'
 
@@ -16,7 +17,6 @@ type BuiltInMount =
   | 'canvas.screen.stage'
   | 'canvas.world.bars'
   | 'canvas.world.frames'
-  | 'canvas.world.library'
   | 'canvas.world.nodes'
 
 /**
@@ -56,13 +56,12 @@ class Boundary extends Component<Props & { rev: number }, State> {
   override state: State = { error: null, retried: false }
 
   static getDerivedStateFromError(error: unknown): Partial<State> {
-    return { error: error instanceof Error ? error.message : String(error) }
+    return { error: messageOf(error) }
   }
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
     console.error(`[mount ${this.props.id}]`, error, info.componentStack)
-    const message = error instanceof Error ? error.message : String(error)
-    logPage(`mount ${this.props.id}`, message)
+    logPage(`mount ${this.props.id}`, messageOf(error))
   }
 
   override componentDidUpdate(previous: Props & { rev: number }) {

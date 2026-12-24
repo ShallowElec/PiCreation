@@ -13,11 +13,13 @@ import { CountBadge } from './labels'
 export const Switch = ({
   checked,
   label,
+  tip,
   disabled,
   onChange,
 }: {
   checked: boolean
   label: string
+  tip?: string | undefined
   disabled?: boolean
   onChange(checked: boolean): void
 }) => (
@@ -27,6 +29,8 @@ export const Switch = ({
     role="switch"
     aria-checked={checked}
     aria-label={label}
+    data-tip={tip}
+    aria-description={tip}
     disabled={disabled}
     onClick={() => onChange(!checked)}
   >

@@ -21,10 +21,11 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { promisify } from 'node:util'
 import { session, type Session } from 'electron'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
-import { MEDIA_ID } from '@picreation/kernel/shared/image'
+import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import type { TokenRequest } from '@picreation/kernel/shared/admin'
 import { SHELL_HEADER, type AgentMcp, type AgentTokenInfo } from '@picreation/kernel/shared/gateway'
+import { because, messageOf, worded } from '@picreation/kernel/shared/reason'
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
 import type { SshServer } from '@picreation/kernel/shared/calls/machines'
 import type { ServerAdded, ServerProblem, ServerStatus, SshLogin } from '../shared/shell'
@@ -125,8 +126,6 @@ async function writeNew(folder: string, name: string, body: ReadableStream<Uint8
     }
   }
 }
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** How often main asks this machine's kernel whether the tunnel of the server the window shows still stands. */
 const WATCH_MS = 5000
@@ -324,7 +323,7 @@ export class Servers {
 
   /** Keeps why server `entry` could not be shown, as the window goes back to 本机, and closes its tunnel. */
   async unreachable(entry: ServerEntry, error: unknown): Promise<void> {
-    if (!this.problems.has(entry.id)) this.problems.set(entry.id, { kind: 'unreachable', message: message(error) })
+    if (!this.problems.has(entry.id)) this.problems.set(entry.id, { kind: 'unreachable', ...worded(because('无法连接', error)) })
     await this.#settle(entry)
   }
 
@@ -372,7 +371,7 @@ export class Servers {
       return hello ? 'online' : 'offline'
     } catch (error) {
       if (this.problems.get(id)?.kind === 'certificate') return 'changed'
-      console.error(`[servers] ${entry.url} did not answer: ${message(error)}`)
+      console.error(`[servers] ${entry.url} did not answer: ${messageOf(error)}`)
       return 'offline'
     }
   }
@@ -401,7 +400,7 @@ export class Servers {
     } catch (error) {
       if (presented && expected && presented !== expected) return { state: 'mismatch', expected, presented }
       if (presented && !expected && !vouched) return { state: 'trust', presented }
-      throw new Error(`无法连接 ${invite.origin}：${message(error)}`, { cause: error })
+      throw because(`无法连接 ${invite.origin}`, error)
     }
     if (hello.server !== true) throw new Error(`${invite.origin} 不是 PiCreation 服务器`)
     const issued = await signIn(probe, invite.origin, invite)
@@ -492,7 +491,7 @@ export class Servers {
     const told = await this.#reach(entry, signOut).then(
       (res) => res.ok || res.status === 401,
       (error: unknown) => {
-        console.error(`[servers] could not sign out at ${entry.url}: ${message(error)}`)
+        console.error(`[servers] could not sign out at ${entry.url}: ${messageOf(error)}`)
         return false
       },
     )
@@ -597,7 +596,7 @@ export class Servers {
    */
   async #markSaved(entry: ServerEntry, file: string): Promise<void> {
     await markDownloaded(file, new URL(entry.url).origin, this.#marks).catch((error: unknown) =>
-      console.error(`[servers] could not mark ${file} as downloaded: ${message(error)}`),
+      console.error(`[servers] could not mark ${file} as downloaded: ${messageOf(error)}`),
     )
   }
 

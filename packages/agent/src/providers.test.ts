@@ -90,7 +90,7 @@ describe('createAgentModels', () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-ambient')
     const models = createAgentModels({ providers: [anthropic], secrets: memoryStore() })
     expect((await models.status())[0]?.loggedIn).toBeNull()
-    await expect(models.resolve('anthropic')).rejects.toThrow('Anthropic is not logged in')
+    await expect(models.resolve('anthropic')).rejects.toThrow('「Anthropic」未登录')
   })
 
   it.each<[string, Partial<LoginProvider>, string]>([

@@ -106,6 +106,25 @@ it('installs every skill whole and the connection into Codex, keeping what its c
   expect(await tree(join(home, '.codex', 'skills'))).toMatchObject(await tree(shipped))
 })
 
+it.each<AgentClient>(['codex', 'claude-code'])(
+  'keeps a private copy of the %s configuration from before its first change',
+  async (client) => {
+    const config = join(home, CONFIG[client])
+    const copy = `${config}.before-picreation`
+    const held = client === 'codex' ? '# mine\na = 1\n' : '{ "a": 1 }'
+    await put(config, held)
+    const asked: (string | undefined)[] = []
+    const confirm: AgentInstallation['confirm'] = (plan) => Promise.resolve(asked.push(plan.copy) > 0)
+    await install(client, { confirm })
+    await install(client, { confirm })
+    // The person took the connection out, and installs once more.
+    await put(config, held.replace('1', '2'))
+    await install(client, { confirm })
+    expect([await readFile(copy, 'utf8'), statSync(copy).mode & 0o777]).toEqual([held, 0o600])
+    expect(asked).toEqual([copy, undefined, undefined])
+  },
+)
+
 it('writes the token for the person alone to read, on its way to the configuration too', async () => {
   const config = join(home, '.codex', 'config.toml')
   await put(config, 'a = 1\n')

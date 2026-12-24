@@ -5,7 +5,7 @@
  * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
 import type { ReactNode } from 'react'
-import { assetUrl, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, leftOf, type BackendSummary, type RunState } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import {
@@ -20,8 +20,8 @@ import {
   stepChain,
   type Recipe,
 } from '@picreation/kernel/shared/image'
-import { staleSteps } from '@picreation/kernel/shared/steps'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
+import { staleSteps } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -30,12 +30,21 @@ import { loopback } from '../chrome/LanShare'
 import * as icon from '../icons'
 import { MOD } from '../labels'
 import { canDragOut, dragOut, serverShell, shell } from '../shell'
-import { holds, type Store } from '../store'
+import { holds, lostJob, type Store } from '../store'
 import { toast } from '../toast'
-import { BLOCKED, blockedTip } from '../ui/labels'
+import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
+import { pressCost, type ModelCheck } from './hooks/useCheck'
+import { amounts, awayTip, waitLabel, waitTip } from './RecipeBar'
+import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
+
+/** What an action's label says it costs, if anything. */
+const about = ({ costs, unpriced }: StepsSum): string => {
+  const said = amounts(costs, unpriced)
+  return said && ` ${costs.length ? '约 ' : ''}${said}`
+}
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
@@ -43,16 +52,16 @@ const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
 /** What the one picture selected can be made to do that the canvas knows how. */
 export interface PictureVerbs {
   variant(): void
-  /** Opens the picture in depth; absent where the depth view is off. */
+  /** Opens the picture's page as a double-click on it does; absent for a sound, which has none. */
   focus?: () => void
-  /** Opens it to edit; absent when no step can. */
+  /** Opens the page flat, to edit it; absent for a sound too. */
   edit?: () => void
   /** 做同款: starts a new picture with the settings of its result `result`, by default the one it shows. */
   same(result?: number): void
-  /** 用作参考: starts a new draft with it as the reference. */
-  reference(): void
-  /** 图生视频: starts a video draft or asks how the picture should be used. It never runs the draft. */
-  imageToVideo?: () => void
+  /** 用作参考: starts a new draft with it as the reference, or asks by `from`, the control picked, which model to use. */
+  reference(from: Element | null): void
+  /** 图生视频: starts a video draft, or asks by `from` how the picture should be used. It never runs the draft. */
+  imageToVideo?: (from: Element | null) => void
   /** 对比 of the result it shows with the one beside it, as C does with the picture alone selected. */
   compare?: () => void
 }
@@ -144,20 +153,21 @@ function openInEngine(store: Store, id: string, recipe: Recipe): CardAction | nu
   const standing = page ? null : placeBlocker(info, envs, recipe.model, b.id)
   const state = page?.state ?? (standing?.refused ? 'invalidKey' : standing && NOT_OPEN[standing.state])
   const why = page?.why ?? standing?.why
-  const open = () =>
-    void api.engineEdit(id).then(({ url }) => {
-      const refused = pageBlocked(b, url, server)
-      if (refused) return void toast(blockedTip(refused.state, refused.why))
-      window.open(url, '_blank', 'noopener')
-      toast(`已在 ${engine} 中打开`)
-    }, act.failed)
+  const open = async () => {
+    if (!(await act.written(store, [id], '打开'))) return
+    const { url } = await api.engineEdit(id)
+    const refused = pageBlocked(b, url, server)
+    if (refused) return void toast(blockedTip(refused.state, refused.why))
+    window.open(url, '_blank', 'noopener')
+    toast(`已在 ${engine} 中打开`)
+  }
   return {
     id: 'openInEngine',
     label: `在 ${engine} 中打开`,
     group: 'export',
     icon: <icon.ExternalLink />,
     ...(state ? { disabled: blockedTip(state, why), badge: BLOCKED[state] } : {}),
-    run: open,
+    run: () => void open().catch(act.failed),
   }
 }
 
@@ -176,12 +186,13 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
+ * `verbs`, first and on the toolbar, with 重新生成 while its run button waits for a job it lost, then 对比 of its results, 做同款, 用作参考 and 参数网格…; for several cards, with
  * `several`, 对比 of their pictures and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the
  * pictures among them (导出图片, 拼图, 分享链接, 导出参数, and in the desktop app, once it saved into a folder,
  * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
  * made otherwise (`olderMade`), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层; then the
  * one picture's 重命名, 删除这张 and 只保留喜欢的, and 删除, which takes every card, texts as much as pictures, as the keys do.
+ * `check` is that of the one picture (`useLostCheck`), which tells what 重新生成 costs.
  */
 export function cardActions(
   store: Store,
@@ -189,8 +200,9 @@ export function cardActions(
   verbs: PictureVerbs | null,
   key: (command: AppCommand) => string,
   several: SelectionVerbs | null = null,
+  check: ModelCheck[] | null = null,
 ): CardAction[] {
-  const { doc, project } = store.state
+  const { backend, doc, project } = store.state
   const mayEdit = holds(store.state, 'edit')
   const [first] = ids
   const p = ids.length === 1 && first !== undefined ? readImage(doc.nodes[first]) : null
@@ -213,6 +225,18 @@ export function cardActions(
   }).length
   const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
   const { exportFolder } = store.state.preferences
+  const making = p?.recipe && { ...p.recipe, count: leftOf(first === undefined ? undefined : store.state.runs.get(first), p.recipe.count) }
+  // What making it costs, as the check of it says; its button names no price until that has come.
+  const answer = check?.[0]?.result
+  const lostSteps = first !== undefined && holds(store.state, 'run') ? lostJob(store.state, first, 'steps') : undefined
+  const links = p ? stepChain(p) : []
+  const checks = p && links.length && knownStepChecks(store.state.contributions.entries, first ?? '', stepChecksKey(p, store.state))
+  const rest = countSteps(links, checks || new Map())
+  // Making the picture anew runs its steps after it, at what the page last said they cost then.
+  const { entries } = store.state.contributions
+  const made = links.length ? (lastStepChecks(entries, first ?? '', true) ?? lastStepChecks(entries, first ?? '')) : undefined
+  const after = countSteps(remadeLinks(doc, first ?? ''), made?.checks ?? new Map())
+  const anew = making && answer?.ok ? pressCost(making, making.count, [], [{ result: answer }], after, backend) : null
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -229,20 +253,45 @@ export function cardActions(
         bar: true,
         run: one.verbs.variant,
       },
+    // Its run button waits for a job of it that was lost, so ordering another is picked here, at its price.
+    one &&
+      first !== undefined &&
+      holds(store.state, 'run') &&
+      lostJob(store.state, first) !== undefined && {
+        id: 'anew',
+        label: `重新生成${anew ? about(anew) : ''}`,
+        group: 'make',
+        about: ORDERS_AGAIN,
+        icon: <icon.Again />,
+        run: () => void act.runAnew(store, first, anew?.said),
+      },
+    // A job of its edit steps that was lost is waited for alone, as the edit view's button does.
+    one &&
+      lostSteps && {
+        id: 'continueSteps',
+        label: waitLabel(lostSteps),
+        group: 'make',
+        about: waitTip(lostSteps),
+        icon: <icon.Again />,
+        bar: true,
+        ...(lostSteps.away && { disabled: blockedTip('off', awayTip(lostSteps)), badge: BLOCKED.off }),
+        run: () => void api.reconnect(lostSteps.id).catch(act.failed),
+      },
     // The picture is current and only its edit steps are not: they run alone, without making the picture again.
     one &&
       first !== undefined &&
       holds(store.state, 'run') &&
+      !lostSteps &&
       freshness(doc, first) === 'fresh' &&
       !busyRun(store.state.runs.get(first)) &&
-      staleSteps(stepChain(one.p)).length > 0 && {
+      staleSteps(links).length > 0 && {
         id: 'continueSteps',
-        label: '继续',
+        label: `继续${about(rest)}`,
         group: 'make',
         about: '只运行待更新的编辑步骤',
         icon: <icon.Play playing={false} />,
         bar: true,
-        run: () => void act.runSteps(first),
+        run: () => void act.runSteps(store, first, undefined, { shown: rest.places }),
       },
     one &&
       mayEdit &&

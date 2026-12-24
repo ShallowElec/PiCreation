@@ -84,12 +84,66 @@ function meaning(file: RawProject) {
 
 const below = Array.from({ length: FORMAT - 1 }, (_, i) => i + 1)
 
-it('warns before dropping the series for format 5 while keeping the active script', () => {
-  const story = { id: 'story', type: 'story', params: { title: '灯塔', script: '第二集', shots: [] } }
-  const document = { nodes: { story, film: { id: 'film', type: 'film', params: {} } }, edges: {} }
-  const { file, lost } = downgrade({ ...plain, document }, 5)
-  expect(file['document']).toEqual({ nodes: { story }, edges: {} })
-  expect(lost.join('')).toContain('其他剧集')
+it('takes away every record of a film on the way to format 5, saying how many of each are lost', () => {
+  const ids = [
+    ...['story/episode-1', 'story/episode-2', 'episode/episode-1', 'episode/episode-2', 'story-version/episode-1/v1'],
+    ...['cut/episode-1/cut-1', 'shot/episode-1/s1', 'review/episode-1/r1', 'export/episode-1/x1'],
+    ...['suggestion/episode-1/g1', 'story-request/episode-1', 'entity/lin', 'material/pier'],
+  ]
+  const film = Object.fromEntries(ids.map((id) => [id, { id, type: id.split('/')[0], position: { x: 0, y: 0 }, params: {} }]))
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, ...film }, edges } }, 5)
+  expect(file['document']).toEqual({ nodes, edges })
+  expect(lost).toEqual([
+    ...['2 份剧本与分镜', '1 个剪辑', '1 个设定', '1 个素材', '2 个剧集', '1 个镜头', '1 条批注'],
+    ...['1 个剧本版本', '1 个分镜建议', '1 个分镜请求', '1 条导出记录'],
+  ])
+})
+
+it('keeps, down to format 5, the results of the run a step shows, and says how many of its other runs are lost', () => {
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const result = (n: number, at: number, seed: number) => ({ ...picture(n), made: { input: asset(2), step: adjust, seed, at } })
+  const variants = [result(6, 9, 6), result(4, 5, 4), result(5, 5, 5)]
+  const a = { ...nodes['a']!, params: { ...nodes['a']!.params, outputs: { s: { ...result(4, 5, 4), variants } } } }
+  const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, a }, edges } }, 5)
+  const kept = (file['document'] as ProjectDocument).nodes['a']?.params['outputs']
+  const run = [
+    { ...picture(4), seed: 4 },
+    { ...picture(5), seed: 5 },
+  ]
+  expect({ kept, lost }).toEqual({ kept: { s: { ...result(4, 5, 4), variants: run } }, lost: ['1 个编辑步骤的旧结果'] })
+})
+
+it('keeps, down to format 5, the result a step’s present settings made, though another was chosen or made since', () => {
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const other = { ...adjust, settings: { ...adjust.settings, contrast: 0.5 } }
+  const result = (n: number, at: number, step: object) => ({ ...picture(n), made: { input: asset(2), step, at } })
+  const [now, since] = [result(4, 5, adjust), result(6, 9, other)]
+  const params = { ...nodes['a']!.params, steps: [{ id: 's', on: true, ...adjust }], outputs: { s: { ...since, variants: [since, now] } } }
+  const { file } = downgrade({ ...plain, document: { nodes: { ...nodes, a: { ...nodes['a']!, params } }, edges } }, 5)
+  expect((file['document'] as ProjectDocument).nodes['a']?.params['outputs']).toEqual({ s: now })
+})
+
+it('leaves out of format 5 what a tool was set to and did not run, and says so', () => {
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const step = { id: 's', on: true, ...adjust }
+  const a = { ...nodes['a']!, params: { ...nodes['a']!.params, steps: [step, { ...step, id: 'd', on: false, draft: 'owner' }] } }
+  const { file, lost } = downgrade({ ...plain, document: { nodes: { ...nodes, a }, edges } }, 5)
+  expect([(file['document'] as ProjectDocument).nodes['a']?.params['steps'], lost]).toEqual([[step], ['1 个还没运行的编辑']])
+})
+
+it('gives a picture that followed its shot the shot’s words in format 5, which has no shots', () => {
+  const words = { source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+  const shot = { id: 's1', number: '1', action: '渡轮靠岸', ...words }
+  const story = { title: '', script: '', shots: [shot] }
+  const { nodes, edges } = plain['document'] as ProjectDocument
+  const a = nodes['a']!
+  const ofShot = { shotId: 's1', shotSince: 5, lastWords: true }
+  const follows = { ...a, params: { ...a.params, ...ofShot, recipe: { ...recipe, prompt: '' } } }
+  const film = { id: 'story/episode-1', type: 'story', position: { x: 0, y: 0 }, params: story }
+  const { file } = downgrade({ ...plain, document: { nodes: { ...nodes, a: follows, [film.id]: film }, edges } }, 5)
+  const { shotSince, lastWords, recipe: kept } = readImage((file['document'] as ProjectDocument).nodes['a'])!
+  expect([kept?.prompt, shotSince, lastWords]).toEqual(['渡轮靠岸', undefined, undefined])
 })
 
 describe('downgrade', () => {
@@ -104,6 +158,12 @@ describe('downgrade', () => {
   })
 
   it.each([
+    {
+      to: 5,
+      params: { recipe: { ...recipe, control: { ...recipe.control, from: 'picture' } } },
+      edge: 'control',
+      lost: ['1 组参数的构图输入图片'],
+    },
     {
       to: 2,
       params: {
@@ -245,6 +305,24 @@ describe('edit steps of format 3', () => {
   it.each(Object.entries(OLD))('come back as they were from the down step: %s', (_, edit) => {
     const old = format3([edit])
     expect(downgrade(migrate(old), 3)).toEqual({ file: old, lost: [] })
+  })
+
+  it.each([
+    ['as they were with one result by the model the app picks', { count: 1, model: '' }, []],
+    [
+      'without the count and the model they name, which it lists',
+      { count: 3, model: 'sdxl' },
+      ['1 个编辑步骤的数量', '1 个编辑步骤的模型'],
+    ],
+  ])('steps of the version that names a model come back %s', (_, added, lost) => {
+    const { kind: _kind, ...settings } = OLD.outpaint
+    const call = { kind: 'picreation.steps-basic:outpaint', version: 2, settings: { ...settings, ...added } }
+    const file = migrate(format3([OLD.outpaint]))
+    const nodes = (file['document'] as { nodes: Record<string, NodeRecord> }).nodes
+    const output = { ...picture(10), made: { input: asset(1), step: call, seed: 4, at: 5 } }
+    const params = { ...nodes['a']!.params, steps: [{ id: 's0', on: true, ...call }], outputs: { s0: output } }
+    const down = downgrade({ ...file, document: { nodes: { a: { ...nodes['a']!, params } }, edges: {} } }, 3)
+    expect(down).toEqual({ file: format3([OLD.outpaint]), lost })
   })
 
   it('the down step lists steps of other plugins as lost, and drops them with their outputs', () => {

@@ -2,11 +2,12 @@ import type { BackendInfo, BackendSummary, Contribution, Session } from '@picrea
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
-import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
+import type { Capability, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { EDITOR_TYPE } from '../../canvas/incoming'
 import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
@@ -112,6 +113,11 @@ it.each([
   ['a ready model', {}, ['可用', '23.8 GB', 'ComfyUI', '图片']],
   ['a model lacking a part a backend offers', { state: 'partial', missing: [VAE] }, ['缺配件', '补全 VAE', '335 MB']],
   ['a model lacking a part nothing offers', { state: 'partial', missing: [{ kind: 'text-encoder', offers: [] }] }, ['缺 文本编码器']],
+  [
+    'a model its engine lacks two things for',
+    { lacking: { count: 2, why: '缺少 Qwen3 4B、Flux.2 VAE' } },
+    ['缺 2 项', 'data-tip="缺少 Qwen3 4B、Flux.2 VAE"', 'ComfyUI'],
+  ],
   ['a model downloading', { state: 'downloading', progress: { bytes: 6e9, size: 24e9 } }, ['下载中', '25%']],
   ['a model with a newer version', { state: 'update' }, ['可更新']],
   [
@@ -209,6 +215,27 @@ it('a model file no installed engine runs leads to the card of the engine that w
   )
   await shown.click(`安装 ${SDCPP}`)
   expect(onEngines).toHaveBeenCalledWith('picreation.sdcpp')
+})
+
+/** The card of a file cut short that the app downloaded, or that the person brought in. */
+const cutFile = (downloaded: boolean) => {
+  const entry = { downloaded, format: 'safetensors', source: { url: 'https://hub.example/flux.safetensors' }, card: {} } as LibraryEntry
+  const file = model({ state: 'incomplete', runsOn: [], entry })
+  return mount(<ModelTile model={file} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />)
+}
+
+it('a file cut short that the app downloaded reads 不完整 and is downloaded again from its card', async () => {
+  const again = vi.spyOn(api, 'downloadModelAgain').mockResolvedValue(undefined)
+  const shown = cutFile(true)
+  expect(shown.text()).toContain('不完整')
+  await shown.click('重新下载')
+  expect(again).toHaveBeenCalledExactlyOnceWith('m')
+})
+
+it('a file cut short that the person brought in offers no download, as the app knows no address', () => {
+  const shown = cutFile(false)
+  expect(shown.text()).toContain('不完整')
+  expect(shown.text()).not.toContain('重新下载')
 })
 
 it('a file lacking a part that no installed engine runs offers the engine and not the part, as a card and as a row', async () => {
@@ -471,6 +498,14 @@ it.each([
   expect(act.modelRecipe(storeWith(INFO), dragged!)).toMatchObject(drafted)
 })
 
+it.each([
+  ['only edits', { capabilities: ['instruct-edit'] }],
+  ['cannot run here', { capabilities: [], unfit: '该模型需要 8 GB 显存' }],
+])('a model that %s is not dragged onto the canvas, where another would make the picture', (_, patch) => {
+  const info = { ...INFO, models: INFO.models.map((m) => ({ ...m, ...patch })) } as BackendInfo
+  expect(draggedOf(model({ id: 'sha256:flux' }), info)).toBeNull()
+})
+
 /** A backend `id` whose library has its engine build and one model file, `model`, to download. */
 const backend = (id: string, model: string) => {
   const library: LibraryState = {
@@ -553,6 +588,17 @@ it.each([
   Object.assign(b.library.items[0]!, { active: false, ...build })
   const shown = mount(<Offered store={offering([b])} />)
   expect(shown.text().includes('Stable Diffusion 1.5')).toBe(offered)
+})
+
+it.each([
+  ['has none, as ONNX Runtime, which is a Python environment', {}, true],
+  ['could not be asked for them', { problem: '连不上 github.com' }, false],
+  ['has none for this machine', { unsupported: '需要 NVIDIA 显卡' }, false],
+] as [string, Partial<LibraryState>, boolean][])('offers the models of a backend without engine builds when it %s', (_, said, offered) => {
+  const b = backend('onnx', 'SAM 2.1 Small')
+  b.library = { items: b.library.items.slice(1), ...said }
+  const shown = mount(<Offered store={offering([b])} />)
+  expect(shown.text().includes('SAM 2.1 Small')).toBe(offered)
 })
 
 it('tags 推荐 only on the model of the start recommended on this machine, not on what its plugins recommend besides', () => {
@@ -800,6 +846,32 @@ it('dragging a model hides the browser card image for the canvas landing preview
   expect(store.state.place).toEqual(CANVAS)
 })
 
+/** The library with one model file, which its engine takes for a FLUX.2 klein 4B that only edits. */
+async function withEditor() {
+  const klein = model({ id: 'sha256:klein', runsOn: ['sdcpp'], capabilities: ['instruct-edit'] })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [klein], total: 1 })
+  const store = holding([klein], [engine('sdcpp', 'stable-diffusion.cpp', 'ready')])
+  const choice = { id: klein.id, name: klein.name, backend: 'sdcpp', tiers: [], capabilities: ['instruct-edit'] as Capability[] }
+  store.set({ backend: { ...store.state.backend, models: [{ ...choice, note: 'Flux.2 · 按 klein 4B 运行' }] } })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  return { store, shown }
+}
+
+it('a model that only edits can be dragged to the canvas, which is told so and gets nothing to draft with', async () => {
+  const { store, shown } = await withEditor()
+  const setData = vi.fn()
+  await shown.fire('dragstart', 'model-cell', { dataTransfer: { setData, setDragImage: vi.fn(), effectAllowed: '' } })
+  expect(setData.mock.calls.map(([type]) => type)).toEqual([EDITOR_TYPE])
+  expect(store.state.place).toEqual(CANVAS)
+})
+
+it('the details of a model file say what its engine takes it for', async () => {
+  const { shown } = await withEditor()
+  await shown.click('选择 FLUX.1 dev')
+  expect(shown.text()).toContain('stable-diffusion.cppFlux.2按 klein 4B 运行')
+})
+
 it('the 模型库 opened at a model a message names searches for it', async () => {
   const query = vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [], total: 0 })
   const store = holding([model({})])
@@ -965,6 +1037,12 @@ it.each([
     platform('bfl', 'offline'),
     '未连接：上次检查连不上「Black Forest Labs」',
   ],
+  [
+    'a model unfit for this machine, whatever part it lacks besides',
+    model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'], capabilities: [], unfit: '该模型需要 8 GB 显存' }),
+    engine('sdcpp', SDCPP, 'ready'),
+    '不支持：该模型需要 8 GB 显存',
+  ],
 ] as [string, LibraryModel, BackendSummary, string][])('the details of %s grey 新建图片 in place', async (_, picked, backend, tip) => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [picked], total: 1 })
   const store = holding([], [backend])
@@ -1102,7 +1180,7 @@ it('a model’s recommended settings are named as the app names those parameters
   expect(shown.text()).not.toContain('steps')
 })
 
-it('while no engine here runs, the engine that lists most of the files brought in is installed for all of them in one action', async () => {
+it('while no engine here can generate, the engine that lists most of the files brought in is installed for all of them in one action', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined as never)
   const absent = (id: string, name: string, size: number) =>
     ({
@@ -1113,8 +1191,16 @@ it('while no engine here runs, the engine that lists most of the files brought i
   const store = new Store(
     {
       backend: {
-        models: [file('a', 'diffusers'), file('b', 'diffusers'), file('c', 'sdcpp')],
-        backends: [absent('diffusers', 'Diffusers', 2.1e9), absent('sdcpp', 'stable-diffusion.cpp', 40e6)],
+        models: [
+          ...[file('a', 'diffusers'), file('b', 'diffusers'), file('c', 'sdcpp')],
+          { ...file('sam', 'onnx'), capabilities: ['segment'] },
+        ],
+        // One that only selects objects runs already, and generates nothing.
+        backends: [
+          absent('diffusers', 'Diffusers', 2.1e9),
+          absent('sdcpp', 'stable-diffusion.cpp', 40e6),
+          engine('onnx', 'ONNX Runtime', 'ready'),
+        ],
         runsOn: {},
       },
       envs: [],

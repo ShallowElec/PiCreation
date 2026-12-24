@@ -15,8 +15,10 @@ import { promisify } from 'node:util'
 import type { Choice, GenerateRequest, LibraryKind, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { requireScope } from './auth'
-import type { Backends } from './backend'
+import { Starting, type Backends } from './backend'
+import type { Components } from './components'
 import type { Contributions } from './contributions'
+import { belowFloor } from './diskFloor'
 import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
@@ -45,6 +47,7 @@ import {
   type WorkerState,
 } from './shared/calls/worker'
 import { entryOf, pathIn } from './shared/models'
+import { because, DISK_FULL, inWords, worded } from './shared/reason'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { engineState } from './shared/standing'
 import type { WorkerClients } from './workerClients'
@@ -112,7 +115,8 @@ const SERVED: ReadonlySet<string> = new Set([
 /** Whether a worker answers call `name` of the kernel's calls (`CALLS`). */
 export const servedByWorker = (name: string): boolean => SERVED.has(name)
 
-const DISK_FULL = '服务器磁盘空间不足'
+/** How long `filmTools` waits for a download in one request: `fetch`, which its client asks by, gives up after 5 minutes. */
+const FETCHED_MS = 60_000
 
 /** How `installPlugin` names an archive in the worker's store, by its SHA-256. */
 const STORED = /^store:([0-9a-f]{64})$/
@@ -367,12 +371,17 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
     })
   return {
     ...info,
-    models: listed(info.models).map((m) => (m.lacking ? { ...m, lacking: m.lacking.map(told) } : m)),
+    models: listed(info.models).map((m) => ({ ...cut(m, 'unfit'), ...(m.lacking ? { lacking: m.lacking.map(told) } : {}) })),
     backends: info.backends.map((b) => ({
       ...cut(b, 'problem', 'busy'),
       ...(b.key && 'reason' in b.key ? { key: cut(b.key, 'reason') } : {}),
       ...(b.library
-        ? { library: { ...cut(b.library, 'problem', 'unsupported'), items: b.library.items.map((i) => cut(i, 'problem', 'note', 'tip')) } }
+        ? {
+            library: {
+              ...cut(b.library, 'problem', 'unsupported'),
+              items: b.library.items.map((i) => cut(i, 'problem', 'detail', 'note', 'tip')),
+            },
+          }
         : {}),
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
     })),
@@ -570,6 +579,7 @@ export function workerRoutes({
   version,
   dataDir,
   gpu,
+  components,
   files,
   jobs,
   backends,
@@ -592,6 +602,7 @@ export function workerRoutes({
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
+  components: Pick<Components, 'found' | 'present'>
   files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
   backends: Pick<Backends, 'checkOn' | 'describeOn' | 'libraryCall' | 'pluginOf'>
@@ -609,7 +620,7 @@ export function workerRoutes({
   persons: () => PersonPlugin[]
   /** The free bytes of its disk below which it takes no new job and no download a kernel client starts; 0 for none. */
   floor: number
-  /** An engine's words as the worker tells them to a client, its paths cut out (`withoutPaths`). */
+  /** An engine's words as the worker tells them to a client, without its paths and keys (`shownWith`). */
   told: (text: string) => string
   importers: {
     /** Those of the plugins the worker runs and its kernel clients do not (`ServerState.importers`). */
@@ -631,9 +642,7 @@ export function workerRoutes({
   })
   /** Refused below the floor: the disk is where everyone's projects and pictures are saved too. */
   const roomLeft = async () => {
-    if (!floor) return
-    const { bavail, bsize } = await statfs(dataDir)
-    if (bavail * bsize < floor) throw new KernelError('refused', DISK_FULL)
+    if (await belowFloor(dataDir, floor)) throw new KernelError('refused', DISK_FULL)
   }
   const held = (sha256: string | undefined) => sha256 !== undefined && library.list().some((m) => m.sha256 === sha256)
   /** Why a kernel client may not run model `model` of backend `backend`, one someone brought that the admin has not let run. */
@@ -685,6 +694,20 @@ export function workerRoutes({
       }
     },
     personPlugins: persons,
+    async filmTools(fetch) {
+      if (fetch === false) return components.present('ffmpeg')
+      const late = Promise.withResolvers<null>()
+      const timer = setTimeout(late.resolve, FETCHED_MS, null)
+      try {
+        // Asked again, it joins the download.
+        return await Promise.race([components.found('ffmpeg'), late.promise])
+      } catch (error) {
+        const { message, detail } = worded(error)
+        throw new KernelError('unavailable', told(message), { detail: detail && told(detail) })
+      } finally {
+        clearTimeout(timer)
+      }
+    },
     storeHas: (sha256s) => files.has(sha256s),
     async jobsSubmit(backend, request, key, account, ctx) {
       const caller = callerOf(ctx.principal)
@@ -716,8 +739,14 @@ export function workerRoutes({
     async backendCheck(backend, request, ctx) {
       const refused = unapproved(backend, request.model, ctx)
       if (refused !== undefined) return { ok: false, reason: refused }
-      const checked = await backends.checkOn(backend, asked(request))
-      return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
+      try {
+        const checked = await backends.checkOn(backend, asked(request))
+        return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
+      } catch (error) {
+        // Told apart from one that cannot run it, which over the wire is no more than unavailable too.
+        if (error instanceof Starting) return { ok: false, reason: told(worded(error).message), starting: true }
+        throw error
+      }
     },
     backendDescribe(backend, request, ctx) {
       const refused = unapproved(backend, request.model, ctx)
@@ -738,7 +767,8 @@ export function workerRoutes({
       const reading = carried.reading(ours, state().backend.models)
       try {
         const found = await importers.read(plugin, importer, files.path(sha256), name, mime).catch((error: unknown) => {
-          throw new KernelError('invalid', told(error instanceof Error ? error.message : String(error)))
+          const { message, detail } = worded(inWords(error) === undefined ? because('无法读取这个文件', error) : error)
+          throw new KernelError('invalid', told(message), { detail: detail && told(detail) })
         })
         const model = modelOf(found)
         // A model listed before that no one brought is one the worker offers everyone, such as one in an engine's own folder.
@@ -874,9 +904,11 @@ export class WorkerRunning extends Error {}
  * naming its pid, while another worker runs there; a lock left by one that is gone is taken over (see `lock.ts`).
  */
 export async function lockWorker(dataDir: string): Promise<() => Promise<void>> {
-  return takeLock(join(dataDir, LOCK_FILE), false).catch((error: unknown) => {
-    if (error instanceof Held) throw new WorkerRunning(`another worker (pid ${error.holder.pid}) is running on ${dataDir}`)
-    throw error
+  return takeLock(join(dataDir, LOCK_FILE)).catch((error: unknown) => {
+    if (!(error instanceof Held)) throw error
+    const { sure, holder } = error
+    const remedy = sure ? '' : `; if none is, delete ${join(dataDir, LOCK_FILE)}`
+    throw new WorkerRunning(`another worker (pid ${holder.pid}) ${sure ? 'is' : 'may be'} running on ${dataDir}${remedy}`)
   })
 }
 

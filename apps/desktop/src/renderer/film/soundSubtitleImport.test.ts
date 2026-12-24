@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { Cut, SoundClip } from '@picreation/kernel/shared/timeline'
+import { laidOut, type Cut, type PlayedSound } from '@picreation/kernel/shared/timeline'
 import {
   applySoundCaptionImport,
   isSoundCaptionImportCurrent,
@@ -7,13 +7,14 @@ import {
   prepareSoundCaptionTranscription,
 } from './soundSubtitleImport'
 
-const sound: SoundClip = {
+const sound: PlayedSound = {
   id: 'voice',
   start: 48,
   frames: 48,
   track: 'dialogue',
   source: { asset: `${'a'.repeat(64)}.wav`, kind: 'audio', duration: 8, name: '父亲录音' },
   inFrame: 72,
+  speed: 1,
   volume: 1,
   fadeIn: 0,
   fadeOut: 0,
@@ -36,6 +37,9 @@ const cut: Cut = {
   sync: [],
 }
 
+/** The sound as the timeline of `cut` shows it. */
+const shown = (cut: Cut) => laidOut(cut).sounds.get('voice')!.drawn
+
 it('maps source-clocked SRT cues into a trimmed sound without silently clipping out-of-range cues', () => {
   const prepared = prepareSoundCaptionImport(
     cut,
@@ -52,19 +56,38 @@ it('maps fragment-relative transcription cues from zero through the selected sou
   expect(prepared.captions).toEqual([expect.objectContaining({ start: 60, frames: 12, text: '第一句', soundId: 'voice' })])
 })
 
+it('shortens a line that goes on after its sound or after the picture', () => {
+  const text = '1\n00:00:01,500 --> 00:00:02,040\n第一句'
+  expect(prepareSoundCaptionTranscription(cut, sound, text)).toMatchObject({ captions: [{ start: 84, frames: 12 }], outside: 0 })
+  const late = { ...sound, start: 78, frames: 72 }
+  expect(prepareSoundCaptionTranscription({ ...cut, sounds: [late] }, late, text)).toMatchObject({
+    captions: [{ start: 114, frames: 6 }],
+    outside: 0,
+  })
+})
+
+it('puts the cues of a sound at another speed where it plays them', () => {
+  // From 3 s into the file it plays 4 s in 2.
+  const fast = { ...sound, speed: 2 }
+  const value = { ...cut, sounds: [fast] }
+  const at = [expect.objectContaining({ start: 60, frames: 12, text: '第一句' })]
+  expect(prepareSoundCaptionImport(value, fast, '1\n00:00:04,000 --> 00:00:05,000\n第一句').captions).toEqual(at)
+  expect(prepareSoundCaptionTranscription(value, fast, '1\n00:00:01,000 --> 00:00:02,000\n第一句').captions).toEqual(at)
+})
+
 it('preserves hand edits and makes a repeated import a no-op', () => {
   const text = '1\n00:00:03,000 --> 00:00:03,500\n新字幕'
   const first = prepareSoundCaptionImport(cut, sound, text)
   const applied = applySoundCaptionImport(cut, sound, first)
   expect(applied.captions).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'manual', text: '手改字幕' })]))
-  const repeated = prepareSoundCaptionImport(applied, applied.sounds[0]!, text)
+  const repeated = prepareSoundCaptionImport(applied, shown(applied), text)
   expect(repeated).toMatchObject({ captions: [], duplicates: 1 })
-  expect(applySoundCaptionImport(applied, applied.sounds[0]!, repeated)).toBe(applied)
+  expect(applySoundCaptionImport(applied, shown(applied), repeated)).toBe(applied)
 })
 
 it('refuses to apply a preview after the sound trim or caption list changes', () => {
   const prepared = prepareSoundCaptionImport(cut, sound, '1\n00:00:03,000 --> 00:00:03,500\n新字幕')
   const trimmed = { ...cut, sounds: [{ ...sound, frames: 36 }] }
-  expect(isSoundCaptionImportCurrent(trimmed, trimmed.sounds[0]!, prepared)).toBe(false)
-  expect(() => applySoundCaptionImport(trimmed, trimmed.sounds[0]!, prepared)).toThrow('字幕预览已失效')
+  expect(isSoundCaptionImportCurrent(trimmed, shown(trimmed), prepared)).toBe(false)
+  expect(() => applySoundCaptionImport(trimmed, shown(trimmed), prepared)).toThrow('字幕预览已失效')
 })

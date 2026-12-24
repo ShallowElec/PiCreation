@@ -3,7 +3,7 @@
  * key pinned for that machine, signs only through the kernel's agent and asks only through its askpass helper, and its
  * failures sorted into what a caller does about them.
  */
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import type { Readable } from 'node:stream'
 import { pluginEnvironment } from '../processes'
@@ -33,6 +33,8 @@ export interface Connection {
    * (OpenSSH's PerSourcePenalties), which would then refuse the logins that follow.
    */
   password?: boolean
+  /** Hears of each ssh that forwards as it starts, which outlives a kernel that is killed (`leftovers.ts`). */
+  started?(child: ChildProcess): void
 }
 
 /**
@@ -42,14 +44,30 @@ export interface Connection {
  */
 export type SshFailure = 'temporary' | 'auth' | 'hostKey' | 'other'
 
+/** What ssh, or a program on the machine, prints for an error of the system, by the code that has words (`inWords`). */
+const CODES: [string, RegExp][] = [
+  ['ECONNREFUSED', /Connection refused/i],
+  ['ETIMEDOUT', /timed out|not responding/i],
+  // ssh's own words, curl's, wget's and the C library's.
+  ['ENOTFOUND', /Could not resolve host|unable to resolve host|name resolution/i],
+  ['EHOSTUNREACH', /No route to host|Network is unreachable/i],
+  ['ECONNRESET', /Connection reset|Connection closed|closed by remote host|Broken pipe/i],
+  ['ENOSPC', /No space left on device|Disk quota exceeded/i],
+  ['EROFS', /Read-only file system/i],
+  // Of a file, not of a login, which lists in brackets what it takes.
+  ['EACCES', /Permission denied(?! \()/i],
+]
+
 export class SshError extends Error {
   readonly kind: SshFailure
   readonly stderr: string
+  readonly code: string | undefined
   constructor(kind: SshFailure, code: number, stderr: string) {
     super(stderr.trim().split('\n').at(-1) || `exited with ${code}`)
     this.name = 'SshError'
     this.kind = kind
     this.stderr = stderr
+    this.code = CODES.find(([, pattern]) => pattern.test(kind === 'other' ? this.message : stderr))?.[0]
   }
 }
 
@@ -228,6 +246,7 @@ export function forward(connection: Connection, local: number | string, remote: 
     ...['--', connection.target.host],
   ]
   const child = spawn('ssh', args, { env: environment(connection, grant.env), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+  connection.started?.(child)
   let stderr = ''
   child.stderr.setEncoding('utf8')
   child.stderr.on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-MAX_STDERR)))

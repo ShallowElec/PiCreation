@@ -1,8 +1,7 @@
 /**
  * The kit's small labels: what a thing is (Chip), how many (CountBadge), how it stands (StatusDot, Status), a value
- * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on it yet says (Empty), and a control
- * that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with
- * 「·」, and never restyle them locally.
+ * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on
+ * it yet says (Empty), and a control that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with 「·」, and never restyle them locally.
  */
 import { createContext, useContext, type ReactNode } from 'react'
 import { Download, Engine, Eye, Key, Machine, Monitor, Off, People, Settings, Unlink } from '../icons'
@@ -47,8 +46,8 @@ export function Chip({
   )
 }
 
-/** A number on a tab or an icon: the active downloads in `accent`, failures in `danger`. */
-export const CountBadge = ({ count, tone = 'neutral' }: { count: number; tone?: 'neutral' | 'accent' | 'danger' }) => (
+/** A number on a tab or an icon: the active downloads in `accent`, what may cost money in `warn`, failures in `danger`. */
+export const CountBadge = ({ count, tone = 'neutral' }: { count: number; tone?: 'neutral' | 'accent' | 'warn' | 'danger' }) => (
   <span className={`ui-count ui-${tone}`}>{count}</span>
 )
 
@@ -71,11 +70,14 @@ export const Status = ({ tone, tip, children }: { tone: Tone; tip?: string | und
   </span>
 )
 
-/** A small name above its value; `mono` sets numbers in figures of one width, so that a changing one does not jump. */
-export const Stat = ({ label, mono, children }: { label: string; mono?: boolean; children: ReactNode }) => (
+/**
+ * A small name above its value; `mono` sets numbers in figures of one width, so that a changing one does not jump, and
+ * `code` what is read letter by letter, as a fingerprint or an address, in letters of one width too.
+ */
+export const Stat = ({ label, mono, code, children }: { label: string; mono?: boolean; code?: boolean; children: ReactNode }) => (
   <span className="ui-stat">
     <span className="ui-stat-label">{label}</span>
-    <span className={mono ? 'ui-stat-value ui-mono' : 'ui-stat-value'}>{children}</span>
+    <span className={`ui-stat-value${code ? ' ui-mono' : mono ? ' ui-digits' : ''}`}>{children}</span>
   </span>
 )
 
@@ -147,6 +149,14 @@ export const NO_VIDEO = blockedTip('uninstalled', '没有能生成视频的模�
 
 /** What the canvas of a project shared to be looked at only answers an edit with: a double-click, a paste or a drop. */
 export const ASK_TO_EDIT = blockedTip('viewer', '向所有者申请编辑')
+
+/**
+ * What running again does while a platform still has a job that was lost, or that is done and could not be stored, and
+ * what ordering another in its place does.
+ */
+export const WAITS_AGAIN = '继续等待已提交的任务，不会再次计费'
+export const FETCHES_AGAIN = '取回已完成的结果，不会再次计费'
+export const ORDERS_AGAIN = '提交新的任务，会再次计费'
 
 /**
  * A state of the set on something that is no control of its own, such as an option to pick: its icon and word, with

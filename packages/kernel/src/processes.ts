@@ -6,11 +6,14 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
+import { getPriority, setPriority } from 'node:os'
 import { basename, dirname, isAbsolute } from 'node:path'
 import type { Readable } from 'node:stream'
 import { z } from 'zod'
-import type { ComponentId, LogLevel, ProcessSpec, ProcessState } from '@picreation/plugin-api'
+import type { ComponentId, LogLevel, ProcessSpec, ProcessState, StartFailure } from '@picreation/plugin-api'
+import { oomKills } from './oomKills.ts'
 import type { PluginProcess } from './shared/api'
+import { because, worded } from './shared/reason.ts'
 
 /**
  * Never passed: the token is the kernel's, and lets whoever holds it act as the user over the kernel's API without a
@@ -89,6 +92,8 @@ const READY_REQUEST_MS = 2_000
 const GRACE_MS = 5_000
 /** After the terminate signal, a program still running is killed. */
 const KILL_AFTER_MS = 10_000
+/** How long the end of one that was killed is waited for: it comes at once, or never when the program hangs in a driver. */
+const GONE_MS = 5_000
 const RESTART = { initialMs: 1_000, maxMs: 60_000, stableMs: 60_000 }
 
 /**
@@ -142,7 +147,7 @@ function freePort(): Promise<number> {
 }
 
 /** Whether `settled` settles within `ms`; the timer is cleared either way, so it holds nothing open. */
-async function within(settled: Promise<unknown>, ms: number): Promise<boolean> {
+export async function within(settled: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), ms)
@@ -174,6 +179,7 @@ const baseSpec = {
   cwd: z.string().refine(isAbsolute, 'an absolute folder').optional(),
   env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'an environment variable name'), z.string()).optional(),
   net: z.array(z.string().min(1)).optional(),
+  nice: z.int().min(0).max(19).optional(),
   components: z.array(z.string().min(1)).optional(),
   stop: z.strictObject({ line: z.string().optional(), graceMs: z.int().min(0).optional() }).optional(),
   log: z.strictObject({ stderr: z.enum(['python', 'plain']).optional(), skip: needles.optional() }).optional(),
@@ -205,6 +211,15 @@ export const runSpecSchema = z.strictObject({ ...baseSpec, timeoutMs })
 export interface ProcessOwner {
   /** The plugin's id, which its programs' log lines go under. */
   id: string
+  /** How much its programs give way to others, as `nice` counts it, up to 19; as much as the kernel when not given. */
+  nice?: number
+  /** What the log is to say for a line of theirs; the line itself when not given. */
+  words?(line: string): string
+  /**
+   * Whether what its programs say is kept in the tail alone, which names what failed: going through a damaged file, a
+   * program says thousands of lines.
+   */
+  quiet?: true
 }
 
 export interface ProcessDeps {
@@ -231,6 +246,8 @@ interface Launched {
   child: ChildProcess
   /** Settles once, when it exited or could not be started. */
   ended: Promise<Outcome>
+  /** What `oomKills` said as it was started. */
+  oomKills: number | undefined
   tail: string[]
   /** Set when the kernel stopped it on request. */
   stopped?: true
@@ -238,6 +255,19 @@ interface Launched {
   ending?: string
   /** Set once its stdin can no longer be written: it closed it, or exited. */
   stdinError?: Error
+}
+
+/**
+ * Has `child` give way to others as much as `nice` counts. Before it has threads of its own: on Linux each has a priority,
+ * the one of the thread that made it.
+ */
+export function giveWay(child: ChildProcess, nice: number, warn: (message: string) => void): void {
+  try {
+    // A kernel that gives way itself may not have its programs give way less.
+    if (child.pid !== undefined) setPriority(child.pid, Math.max(nice, getPriority()))
+  } catch (error) {
+    warn(`runs at the usual priority: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 /** Whether it has not ended yet. */
@@ -256,26 +286,46 @@ function terminate(child: ChildProcess, log: (message: string) => void): void {
 
 /**
  * Asks `l` to stop as `stop` says and resolves once it exited: the stop line, then stdin closed, which a server that
- * exits when its parent is gone also takes as the sign; then the terminate signal, then the kill.
+ * exits when its parent is gone also takes as the sign; then the terminate signal, then the kill. One whose end does not
+ * come even then is left behind, or the kernel would never close.
  */
 async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string) => void): Promise<void> {
-  if (!running(l)) {
-    await l.ended
-    return
+  if (running(l)) {
+    if (stop?.line !== undefined && !l.stdinError) l.child.stdin?.write(`${stop.line}\n`)
+    l.child.stdin?.end()
+    if (stop?.line === undefined || !(await within(l.ended, stop.graceMs ?? GRACE_MS))) {
+      terminate(l.child, log)
+      if (!(await within(l.ended, KILL_AFTER_MS))) l.child.kill('SIGKILL')
+    }
   }
-  if (stop?.line !== undefined && !l.stdinError) l.child.stdin?.write(`${stop.line}\n`)
-  l.child.stdin?.end()
-  if (stop?.line === undefined || !(await within(l.ended, stop.graceMs ?? GRACE_MS))) {
-    terminate(l.child, log)
-    if (!(await within(l.ended, KILL_AFTER_MS))) l.child.kill('SIGKILL')
-  }
-  await l.ended
+  await within(l.ended, GONE_MS)
 }
 
-/** Why `name` ended, for the user. */
-function endedText(name: string, { code, signal, error }: Outcome): string {
-  if (error) return `${name} 无法启动：${error.message}`
-  return `${name} 已退出（${signal ? `信号 ${signal}` : `代码 ${code}`}）`
+/**
+ * Whether a program that ended with `signal`, which the app did not send, ran out of the computer's memory. On Linux a
+ * SIGKILL is `likely` the system taking it back: it counts what it kills, and `before` is that count from when the
+ * program was started; where it does not count, it is taken for the system's. Where the count stayed, and on macOS, a
+ * SIGKILL is a person's, or a program's that frees memory before the system does, as earlyoom: `possible`.
+ */
+export function shortOfMemory(signal: unknown, before: number | undefined): 'likely' | 'possible' | undefined {
+  if (signal !== 'SIGKILL') return undefined
+  if (process.platform !== 'linux') return 'possible'
+  const now = oomKills()
+  return before === undefined || now === undefined || now > before ? 'likely' : 'possible'
+}
+
+/** Why `name` ended by itself, for the user. */
+function endedText(name: string, { code, signal }: Outcome, before: number | undefined): string {
+  const why = signal ? `信号 ${signal}` : `代码 ${code}`
+  // The plugins tell these apart by their words, for sentences of their own.
+  switch (shortOfMemory(signal, before)) {
+    case 'likely':
+      return `${name} 意外退出，可能是内存不足（${why}）`
+    case 'possible':
+      return `${name} 被系统或其他程序结束，内存不足时也会这样（${why}）`
+    case undefined:
+      return `${name} 已退出（${why}）`
+  }
 }
 
 /** `message` with the lines that say why, as a failure carries them. */
@@ -304,7 +354,7 @@ class Launcher {
   }
 
   log(level: LogLevel, message: string): void {
-    this.#deps.log(this.#owner.id, level, message)
+    this.#deps.log(this.#owner.id, level, this.#owner.words?.(message) ?? message)
   }
 
   /** Base environment, then the Net service's, then the libraries' folders, then the spec's own. */
@@ -315,10 +365,22 @@ class Launcher {
     return { ...env, ...spec.env }
   }
 
+  /**
+   * Why the system could not do `what`, in words, and the lines below them as `withTail` takes them: its own words,
+   * which go to the log too.
+   */
+  unable(what: string, error: unknown): [message: string, said: string[]] {
+    const { message, detail } = worded(because(what, error))
+    if (detail === undefined) return [message, []]
+    this.log('warn', detail)
+    return [message, [detail]]
+  }
+
   launch(spec: z.infer<typeof runSpecSchema>, args: string[], env: Env, line: (stream: Stream, line: string) => void): Launched {
     const { name, command, cwd, log: options } = spec
     if (unlockedInstall(command, args)) this.log('warn', `未锁定的运行时安装：${[command, ...args].join(' ')}`)
     const skip = options?.skip === undefined ? null : containsAny(options.skip)
+    const before = oomKills()
     const child = spawn(command, args, { ...(cwd ? { cwd } : {}), env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const ended = new Promise<Outcome>((resolve) => {
       // After the exit, once its output is read to the end, so the tail holds its last words.
@@ -329,11 +391,13 @@ class Launcher {
         else this.log('error', `${name}: ${error.message}`)
       })
     })
-    const l: Launched = { child, ended, tail: [] }
+    const l: Launched = { child, ended, oomKills: before, tail: [] }
     if (child.pid !== undefined) {
       if (!exitHooked) process.on('exit', killLive)
       exitHooked = true
       live.add(child)
+      const nice = spec.nice ?? this.#owner.nice
+      if (nice !== undefined) giveWay(child, nice, (message) => this.log('warn', `${name}: ${message}`))
     }
     void ended.then(() => live.delete(child))
     // A write to a program that is going away fails (EPIPE) before its exit is seen; the next write says so.
@@ -345,9 +409,20 @@ class Launcher {
       const kept = text.slice(0, KEPT_LINE)
       l.tail.push(kept)
       if (l.tail.length > TAIL) l.tail.shift()
-      this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
+      if (!this.#owner.quiet) this.log(stderrLevel(kept, options?.stderr), `${name}: ${kept}`)
     })
     return l
+  }
+}
+
+/** What a program's `ready()` rejects with when it is not up, with which way it failed for the plugin that asked. */
+export class StartError extends Error {
+  readonly code: StartFailure
+
+  constructor(code: StartFailure, message: string) {
+    super(message)
+    this.name = 'StartError'
+    this.code = code
   }
 }
 
@@ -375,7 +450,7 @@ export class SupervisedProcess {
   /** Counts the stops, so a start still finding its port and environment knows it was called off. */
   #stops = 0
   /** Why it last went down, and with what lines; a restart wait refuses `ready()` with it. */
-  #failure: { message: string; error: Error } | undefined
+  #failure: { code: StartFailure; message: string; error: Error } | undefined
   /** The end of the restart wait, and the wait it was. */
   #until = 0
   #lastWait: number | undefined
@@ -421,7 +496,7 @@ export class SupervisedProcess {
         return this.#starting!
       case 'backoff': {
         const seconds = Math.ceil((this.#until - this.#now()) / 1000)
-        return Promise.reject(new Error(`${this.#failure!.error.message}\n${seconds} 秒后可以再启动`))
+        return Promise.reject(new StartError(this.#failure!.code, `${this.#failure!.error.message}\n${seconds} 秒后可以再启动`))
       }
       case 'idle':
       case 'exited':
@@ -437,7 +512,7 @@ export class SupervisedProcess {
     }
     const launched = this.#launched
     if (!launched || !running(launched)) throw new Error(`${this.name} 没有在运行`)
-    if (launched.stdinError) throw new Error(`${this.name} 不再接受输入：${launched.stdinError.message}`)
+    if (launched.stdinError) throw withTail(...this.#launcher.unable(`${this.name} 不再接受输入`, launched.stdinError))
     launched.child.stdin?.write(`${line}\n`)
   }
 
@@ -497,18 +572,21 @@ export class SupervisedProcess {
     } catch (error) {
       this.#held = undefined
       if (stops !== this.#stops) throw error
-      // It never ran: a free port, the environment or a library could not be had.
-      throw this.#failed(`${this.name} 无法启动：${error instanceof Error ? error.message : String(error)}`, [])
+      // A free port, the environment or a library could not be had.
+      throw this.#failed('never-ran', ...this.#launcher.unable(`${this.name} 无法启动`, error))
     }
     this.#launched = launched
     for (const line of this.#held ?? []) launched.child.stdin?.write(`${line}\n`)
     this.#held = undefined
-    const gone = launched.ended.then((outcome) =>
-      launched.stopped ? this.#stopped() : this.#failed(launched.ending ?? endedText(this.name, outcome), launched.tail),
-    )
+    const gone = launched.ended.then((outcome) => {
+      if (launched.stopped) return this.#stopped()
+      if (launched.ending !== undefined) return this.#failed('timed-out', launched.ending, launched.tail)
+      if (outcome.error) return this.#failed('never-ran', ...this.#launcher.unable(`${this.name} 无法启动`, outcome.error))
+      return this.#failed('exited', endedText(this.name, outcome, launched.oomKills), launched.tail)
+    })
     const first = await Promise.race([this.#readiness(launched).then(() => null), gone])
-    // Readiness also ends when the program does; then why it ended is the answer.
-    if (first || !running(launched)) throw first ?? (await gone)
+    // Readiness also ends when the program does, or was to as its time was up; then why it ended is the answer.
+    if (first || launched.ending !== undefined || !running(launched)) throw first ?? (await gone)
     this.#upSince = this.#now()
     this.#set('ready')
     return this.#port === undefined ? {} : { port: this.#port }
@@ -561,17 +639,19 @@ export class SupervisedProcess {
   }
 
   /** It went down by itself, or failed to start; with a restart policy, `ready()` waits out the next wait. */
-  #failed(message: string, tail: readonly string[]): Error {
+  #failed(code: StartFailure, message: string, tail: readonly string[]): StartError {
     const now = this.#now()
     const error = withTail(message, tail)
-    this.#failure = { message, error }
+    this.#failure = { code, message, error }
     this.#launcher.log('warn', message)
     const restart = this.#spec.restart && { ...RESTART, ...this.#spec.restart }
     const stable = restart !== undefined && this.#upSince !== undefined && now - this.#upSince >= restart.stableMs
     this.#upSince = undefined
+    // Whoever hears of its end is told that alone: the way it failed is for the one who asked it to start.
+    const failed = new StartError(code, error.message)
     if (!restart || this.#closed) {
       this.#set('exited', error)
-      return error
+      return failed
     }
     const wait = this.#lastWait === undefined || stable ? restart.initialMs : Math.min(this.#lastWait * 2, restart.maxMs)
     this.#lastWait = wait
@@ -580,7 +660,7 @@ export class SupervisedProcess {
     // Tells settings and the plugin once it may start again; nothing needs to wait for that.
     this.#waitTimer = setTimeout(() => this.#set('exited'), wait).unref()
     this.#set('backoff', error)
-    return error
+    return failed
   }
 }
 
@@ -653,7 +733,7 @@ export class ProcessSupervisor {
       entry.pid = launched.child.pid
       if (spec.timeoutMs !== undefined) timer = setTimeout(() => void stop(), spec.timeoutMs)
       const outcome = await launched.ended
-      if (outcome.error) throw new Error(endedText(spec.name, outcome))
+      if (outcome.error) throw withTail(...launcher.unable(`${spec.name} 无法启动`, outcome.error))
       return { code: outcome.code, tail: [...launched.tail] }
     } finally {
       clearTimeout(timer)
@@ -700,7 +780,7 @@ export class ProcessSupervisor {
     await Promise.all(entries.flatMap((e) => (e instanceof SupervisedProcess && e.gpu ? [e.stop()] : [])))
   }
 
-  /** Stops every program of `owner`'s, as its process stopped or crashed; resolves once all have exited. */
+  /** Stops every program of `owner`'s, as its process stopped or crashed; resolves once all have exited or were left behind. */
   stopOwner(owner: string): Promise<void> {
     const entries = this.#owners.get(owner)
     this.#owners.delete(owner)

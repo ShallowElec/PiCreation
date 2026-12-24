@@ -63,6 +63,8 @@ interface AgentPlan {
   config: string
   /** Whether it is there: when it is not, the agent may not be on this computer, or keep its things elsewhere. */
   found: boolean
+  /** Where the configuration is kept as it is now, before the first change to it. */
+  copy: string | undefined
   /** The folder the skills go to. */
   skills: string
   /** How many go there. */
@@ -298,9 +300,14 @@ async function holding<T>(lock: string | undefined, work: () => Promise<T>): Pro
 
 /**
  * Writes configuration `file`, which `link` leads to, as `edit` makes it of what it holds, and answers that; undefined, with
- * the file left alone, when it was saved meanwhile.
+ * the file left alone, when it was saved meanwhile. What it held goes to `copy` first, if that is given.
  */
-async function writeOnce(link: string, file: string, edit: (current: string) => Edited): Promise<Edited | undefined> {
+async function writeOnce(
+  link: string,
+  file: string,
+  copy: string | undefined,
+  edit: (current: string) => Edited,
+): Promise<Edited | undefined> {
   // The person agreed to this file: a link put in its place since would be lost, and its own file not agreed to.
   if ((await real(link)) !== file) throw new Conflict('busy', file)
   const current = await read(file)
@@ -310,6 +317,8 @@ async function writeOnce(link: string, file: string, edit: (current: string) => 
   try {
     // For the person alone to read, as the agents write it: it holds a token.
     await writeFile(temporary, edited.text, { mode: 0o600, flush: true })
+    // As private: what it holds of other servers may be tokens too.
+    if (copy !== undefined) await writeFile(copy, current, { mode: 0o600, flush: true })
     // Synchronous, so that only a save in the instant between the two could be missed.
     if (!current.equals(existsSync(file) ? readFileSync(file) : Buffer.alloc(0))) return undefined
     renameSync(temporary, file)
@@ -328,15 +337,16 @@ async function stays(file: string, token: string): Promise<boolean> {
   return typeof text !== 'string' || text.includes(token)
 }
 
-/** Writes configuration `file` as `edit` makes it, `token` in it, until that stays; answers the token it replaced. */
+/** Writes configuration `file` as `edit` makes it, `token` in it, until that stays, and `copy` before; answers the token it replaced. */
 async function writeConfig(
   { config, lock }: Places,
   file: string,
+  copy: string | undefined,
   edit: (current: string) => Edited,
   token: string,
 ): Promise<string | undefined> {
   for (let tries = 0; tries < TRIES; tries++) {
-    const edited = await holding(lock, () => writeOnce(config, file, edit))
+    const edited = await holding(lock, () => writeOnce(config, file, copy, edit))
     if (edited && (await stays(file, token))) return edited.replaced
   }
   throw new Conflict('busy', file)
@@ -351,8 +361,12 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
     const config = await permitted(places.config, () => real(places.config))
     const skills = await permitted(places.skills, () => real(places.skills))
     // What stops the install is better said now than after the person agreed to it.
-    edit(config, (await permitted(config, () => read(config))).toString(), { url: '', token: '' })
-    const plan = { config, found: existsSync(config), skills, count: AGENT_SKILLS.length }
+    const current = await permitted(config, () => read(config))
+    const { added } = edit(config, current.toString(), { url: '', token: '' })
+    const before = `${config}.before-picreation`
+    // One there already is from before the app's first change, which a later install must not lose.
+    const copy = added && current.length > 0 && !existsSync(before) ? before : undefined
+    const plan = { config, found: existsSync(config), copy, skills, count: AGENT_SKILLS.length }
     if (!(await installation.confirm(plan))) return { state: 'cancelled' }
 
     await clearLeftovers(dirname(config)).catch(failed)
@@ -360,7 +374,8 @@ export async function installAgent(installation: AgentInstallation): Promise<Age
     const { undo, done, ...connection } = await installation.connect(config)
     steps.push({ undo })
     const connected = (current: string) => edit(config, current, connection)
-    const replaced = await permitted(config, () => writeConfig(places, config, connected, connection.token))
+    if (copy !== undefined) steps.push({ undo: () => remove(copy) })
+    const replaced = await permitted(config, () => writeConfig(places, config, copy, connected, connection.token))
     // All is in place: a token before it that goes on working is no reason to take that back, but one to say so.
     try {
       await done(replaced)

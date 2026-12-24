@@ -14,11 +14,14 @@
  * (`captureDownload`).
  */
 import { join } from 'node:path'
-import { BaseWindow, dialog, ipcMain, session, shell, WebContentsView, type Session, type WebContents } from 'electron'
+import { BaseWindow, dialog, ipcMain, session, WebContentsView, type Session, type WebContents } from 'electron'
 import type { Calls } from '@picreation/kernel/shared/api'
+import { saying } from '@picreation/kernel/shared/reason'
 import { downloadSaid, onHosts, type SiteAnswer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
+import { inFull } from '../shared/failure'
 import { siteChannels, type SiteNote } from '../shared/site'
 import { siteBarChannels, type SiteBarState, type SiteNavigation } from '../shared/siteBar'
+import { openOutside } from './outside'
 import { menuOf, navKey, pickOf, typedAddress, windowTitle } from './siteControls'
 import { capturedDownload, cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
@@ -68,7 +71,7 @@ function report(window: BaseWindow, contents: WebContents, work: Promise<string>
     (text) => note(text, 'done'),
     (error: unknown) => {
       note(words.failure, 'failed')
-      const options = { type: 'error' as const, message: words.failure, detail: error instanceof Error ? error.message : String(error) }
+      const options = { type: 'error' as const, message: words.failure, detail: inFull(error) }
       void (window.isDestroyed() ? dialog.showMessageBox(options) : dialog.showMessageBox(window, options))
     },
   )
@@ -167,7 +170,8 @@ export function siteBrowser(kernel: SiteKernel) {
         answers = { ...answers, ...Object.fromEntries(fetched) }
       }
     } catch (error) {
-      if (current()) contents.send(siteChannels.problem, `无法读取模型信息：${error instanceof Error ? error.message : String(error)}`)
+      console.error('[sites] could not look up the model:', error)
+      if (current()) contents.send(siteChannels.problem, saying('无法读取模型信息', error))
     }
   }
 
@@ -253,7 +257,7 @@ export function siteBrowser(kernel: SiteKernel) {
     const leave = (url: string) => {
       if (!url.startsWith('https://') || Date.now() - left < 1000) return
       left = Date.now()
-      void shell.openExternal(url)
+      openOutside(url, window)
     }
     /** Where the page is and where it can go, for the bar. */
     const tell = () => {
@@ -322,7 +326,7 @@ export function siteBrowser(kernel: SiteKernel) {
       const { response } = await dialog.showMessageBox(window, {
         type: 'error',
         message: '网页打开失败',
-        detail: `${url}\n${description}`,
+        detail: inFull(`${url}\n${description}`),
         buttons: ['重试', '关闭'],
         defaultId: 0,
         cancelId: 1,

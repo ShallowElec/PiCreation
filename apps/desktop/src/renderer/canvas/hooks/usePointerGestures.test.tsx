@@ -45,7 +45,6 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     doc: { nodes: {}, edges: {} },
     rootRef: { current: null },
     local: (e) => ({ x: e.clientX, y: e.clientY }),
-    projects: { shown: false } as Input['projects'],
     placed: { rectOf: () => null, restOf: () => null, lift: () => undefined, leave: () => undefined, away: () => [] },
     space: { current: false },
     editingRef: { current: null },
@@ -55,6 +54,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     startDraft: () => undefined,
     enterEdit: () => undefined,
     focus: () => undefined,
+    putDown: () => false,
     wireAt: () => null,
     contextMenu: () => undefined,
     wireDropped: () => undefined,
@@ -342,6 +342,15 @@ it.each([
   expect(done).toEqual(after)
 })
 
+it.each([
+  ['starts a new picture', null, 1],
+  ['leaves the new picture still there, which the kernel did not make, as it is', {}, 0],
+])('a double-click on empty canvas %s', (_, draft, started) => {
+  const startDraft = vi.fn()
+  canvas(() => [], 'select', { draftRef: { current: draft as Input['draftRef']['current'] }, startDraft }).doubleClick(40, 10, {})
+  expect(startDraft).toHaveBeenCalledTimes(started)
+})
+
 /** A note on the canvas, whose name a double-click renames as a picture's. */
 const note = { id: 'n', type: NOTE, position: { x: 0, y: 0 }, params: { name: '便签 1', text: '' } }
 
@@ -404,27 +413,6 @@ it('a double-click on a picture’s media looks into it on a page that may only 
   expect(focused).toEqual(['a'])
 })
 
-it.each([
-  ['opens an island while the open project is the page’s to change', ['view', 'edit', 'own'], 'island', { opened: 1, made: 0 }],
-  ['opens an island while the open project is only to look at', ['view', 'own'], 'island', { opened: 1, made: 0 }],
-  ['makes a project on the sky while the open project is only to look at', ['view', 'own'], 'sky', { opened: 0, made: 1 }],
-  ['makes none on the sky for a page whose person may not make one', ['view', 'edit'], 'sky', { opened: 0, made: 0 }],
-] as const)('a double-click in the library %s', (_, scopes, on, asked) => {
-  const projects = {
-    shown: true,
-    islands: [{ project: { dir: '/a' } }],
-    open: vi.fn(),
-    create: vi.fn(),
-    creates: (scopes as readonly string[]).includes('own'),
-  }
-  const { doubleClick } = canvas(() => [], 'select', {
-    store: { state: { principal: { scopes }, preferences: {}, tool: 'select' } } as unknown as Store,
-    projects: projects as unknown as Input['projects'],
-  })
-  doubleClick(40, 10, on === 'island' ? { '[data-island]': '/a' } : {})
-  expect({ opened: projects.open.mock.calls.length, made: projects.create.mock.calls.length }).toEqual(asked)
-})
-
 it('the named area under the pointer at release decides the input even without another pointer move', () => {
   const picked: string[] = []
   const { send } = canvas(() => [], 'select', {
@@ -435,4 +423,15 @@ it('the named area under the pointer at release decides the input even without a
   send('onPointerMove', 120, 150)
   send('onPointerUp', 120, 200)
   expect(picked).toEqual(['last'])
+})
+
+it('a press beside the cards of the 3D view puts down the one chosen, and the next lays the picture flat', () => {
+  let chosen = true
+  const { view, send } = canvas(undefined, undefined, { putDown: () => chosen && !(chosen = false) })
+  view.setOpen({ node: 'p', depth: 1 })
+  const closing = () => {
+    send('onPointerDown', 5, 5)
+    return !!view.open?.closing || view.open === null
+  }
+  expect([closing(), closing()]).toEqual([false, true])
 })

@@ -1,25 +1,33 @@
 import { createHash } from 'node:crypto'
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { API_VERSION, type ModelRef } from '@picreation/plugin-api'
 import { FORMAT } from './formats'
-import type { ShellMessage } from './cli'
+import type { KernelReport, ShellMessage } from './cli'
 import { fakeComfy } from '../../../plugins/backend-comfyui/test/fakeComfy.ts'
+import { lies, photo, UPRIGHT } from './fakePhoto'
 import { GatewayLink } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger } from './ledger'
+import { LOCK } from './lock'
+import { agent, modern } from './mcp/testing'
+import { Project } from './project'
+import { Projects } from './projects'
 import { Session } from './session'
 import { Shares } from './shares'
 import type { Channel, Session as SessionInfo } from './shared/api'
+import type { Kept } from './shared/steps'
+import type { Principal } from './shared/auth'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { currentValues, fieldPatch } from './shared/modelFields'
 import { defaultSettings } from './shared/prefs'
 import { newPictureRecipe } from './shared/standing'
-import type { Person } from './workspace'
+import { patched, type Person } from './workspace'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -41,6 +49,23 @@ it('tells the shell the proxy at start and each time it changes, but not when ot
     await kernel.saveNetSettings({ proxy: 'http://127.0.0.1:7890', bandwidth: 1000, parallel: 2 })
     await kernel.saveNetSettings({ proxy: '', bandwidth: 1000, parallel: 2 })
     expect(proxyChanged.mock.calls).toEqual([[''], ['http://127.0.0.1:7890'], ['']])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('starts without the large temporary files and upright photos of the last kernel, and keeps what else is there', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const [temp, upright] = [join(dir, 'data', 'temp'), join(dir, 'data', 'upright')]
+  await mkdir(upright, { recursive: true })
+  await writeFile(join(upright, `${'a'.repeat(64)}.upright.jpg`), 'a photo')
+  await mkdir(join(temp, 'picreation-media-left'), { recursive: true })
+  await mkdir(join(temp, 'film-Berlin'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    expect(await readdir(temp)).toEqual(['film-Berlin'])
+    await expect(readdir(upright)).rejects.toThrow('ENOENT')
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -74,17 +99,434 @@ it.each([
   }
 })
 
-it('leaves the notice of a project that would not open for the page, after the shell asked what is under way', async () => {
+it.each([
+  ['is damaged', (last: string) => writeFile(join(last, 'project.json'), '{'), '项目文件已损坏，无法读取'],
+  ['has a folder in its place', (last: string) => mkdir(join(last, 'project.json')), '需要文件，不是文件夹'],
+])('leaves the notice of a project whose file %s for the page, after the shell asked what is under way', async (_, left, why) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  // A file where the project's folder should be.
-  const last = join(dir, 'gone')
-  await writeFile(last, '')
+  const last = join(dir, 'damaged')
+  await mkdir(last)
+  await left(last)
   await mkdir(join(dir, 'data'))
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
-    expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, downloads: [] })
-    expect((await kernel.session()).notice).toContain('无法打开上次的项目「gone」')
+    expect(await kernel.admin('work', [])).toEqual({ unsaved: null, runs: [], turns: 0, film: null, downloads: [] })
+    expect((await kernel.session()).notice).toBe(`无法打开上次的项目「damaged」：${why}`)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+describe('opening another project while the changes to the open one cannot be saved', () => {
+  const principal: Principal = { id: 'owner', name: '我', kind: 'owner', scopes: ['view', 'edit', 'own'], createdAt: 0, expiresAt: null }
+  const page = { principal, client: 'tab' }
+  let dir: string
+  let kernel: Kernel
+  let project: SessionInfo['project']
+  let other: string
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+    project = (await kernel.session()).project
+    other = join(dir, 'projects', '海边')
+    await withProject(other)
+  })
+  afterEach(async () => {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const write = async () => {
+    const text = { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '森林' } }
+    expect(await kernel.execute({ command: 'node.create', args: text })).toMatchObject({ ok: true })
+  }
+  const file = () => join(project.dir, 'project.json')
+  const blocked = async () => {
+    await rm(file())
+    await mkdir(join(file(), 'in-the-way'), { recursive: true })
+  }
+  /** Opens the other project from the page, and answers what the person is asked with `action`. */
+  const opening = async (action: 'accept' | 'decline', before = async () => undefined as void) => {
+    const opened = kernel.dispatch('openProject', [other], page).then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    await vi.waitFor(async () => expect((await kernel.session()).asks).toHaveLength(1))
+    const [ask] = (await kernel.session()).asks
+    await before()
+    await kernel.dispatch('answerAsk', [ask!.id, action === 'accept' ? { action, values: {} } : { action }], page)
+    return { ask, said: await opened, at: (await kernel.session()).project.dir }
+  }
+  /** Why a project cannot be saved that is `blocked`, in the table's words. */
+  const FOLDER = '需要文件，不是文件夹'
+
+  it('is refused with nobody to ask, and goes on once they can be', async () => {
+    await blocked()
+    await write()
+    await expect(kernel.openProject(other)).rejects.toMatchObject({ code: 'unavailable', message: `更改还没有保存：${FOLDER}` })
+    await expect(kernel.newProject()).rejects.toThrow(FOLDER)
+    expect([(await kernel.session()).project, await kernel.admin('work', [])]).toMatchObject([project, { unsaved: FOLDER }])
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+    await rm(file(), { recursive: true })
+    await kernel.openProject(other)
+    expect(await readFile(file(), 'utf8')).toContain('森林')
+  })
+
+  it.each<[string, () => Promise<void>, string]>([
+    ['its file cannot be written', blocked, FOLDER],
+    ['its folder was deleted', () => rm(project.dir, { recursive: true }), '找不到文件夹「未命名项目」，可能已删除或磁盘已断开'],
+    [
+      'its disk does not answer',
+      async () => {
+        await rm(project.dir, { recursive: true })
+        // A link to itself answers as a mount that dropped does.
+        await symlink(project.dir, project.dir)
+      },
+      '检查项目文件夹是否可以写入',
+    ],
+  ])('asks as %s, stays when one more try fails, and opens it once they are given up', async (_, spoil, why) => {
+    await spoil()
+    await write()
+    kernel.connect('tab', principal)
+    const tried = await opening('decline')
+    expect(tried).toMatchObject({
+      ask: { title: '更改还没有保存', message: why, decline: '重试', accept: '放弃更改并打开', danger: true },
+      said: `更改还没有保存：${why}`,
+      at: project.dir,
+    })
+    expect(await opening('accept')).toMatchObject({ said: '', at: other })
+  })
+
+  it.each([
+    ['the changes cannot be saved', write, { code: 'unavailable', message: '更改还没有保存：磁盘空间不足，腾出空间后重试' }],
+    ['there are none to save', async () => undefined, { code: 'ENOSPC' }],
+  ])('leaves no folder of a new project on a full disk when %s', async (_, change, error) => {
+    const full = Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' })
+    const save = vi.spyOn(Project.prototype, 'save').mockRejectedValue(full)
+    await change()
+    await expect(kernel.newProject()).rejects.toMatchObject(error)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+    save.mockRestore()
+  })
+
+  it('leaves no copy of a project that is imported while they cannot be saved', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    await blocked()
+    await write()
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow(FOLDER)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+  })
+
+  it('removes the copy of a project that is imported when the changes made meanwhile cannot be saved', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    const { open } = Project
+    vi.spyOn(Project, 'open').mockImplementationOnce(async (...asked) => {
+      await blocked()
+      await write()
+      return open.apply(Project, asked)
+    })
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow(FOLDER)
+    expect((await readdir(join(dir, 'projects'))).sort()).toEqual([project.name, '海边'].sort())
+  })
+
+  it('keeps a project that is imported when it is open and only the list of recent ones cannot be written', async () => {
+    const { path } = await kernel.exportProject({ dir: other, folder: dir })
+    vi.spyOn(Projects.prototype, 'opened').mockRejectedValueOnce(new Error('EACCES'))
+    await expect(kernel.importProject({ path: path! })).rejects.toThrow('EACCES')
+    const { dir: imported } = (await kernel.session()).project
+    expect({ other: imported === other, files: await readdir(imported) }).toMatchObject({
+      other: false,
+      files: expect.arrayContaining(['project.json']) as unknown,
+    })
+  })
+
+  it('saves them and opens it as the person has it tried again once there is room', async () => {
+    await blocked()
+    await write()
+    kernel.connect('tab', principal)
+    expect(await opening('decline', () => rm(file(), { recursive: true }))).toMatchObject({ said: '', at: other })
+    expect(await readFile(file(), 'utf8')).toContain('森林')
+  })
+})
+
+/** Leaves a folder at `at` whose project.json reads `text`. */
+async function withFile(at: string, text: string): Promise<void> {
+  await mkdir(at, { recursive: true })
+  await writeFile(join(at, 'project.json'), text)
+}
+/** Leaves an empty project at `at`, as the app or a server's gateway makes one. */
+const withProject = (at: string, name = basename(at)) =>
+  withFile(at, JSON.stringify({ version: FORMAT, name, document: { nodes: {}, edges: {} } }))
+
+describe('a project whose folder is gone', () => {
+  let dir: string
+  let projects: string
+  let kernel: Kernel | undefined
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+    projects = join(dir, 'projects')
+  })
+  afterEach(async () => {
+    await kernel?.close()
+    kernel = undefined
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  /** Starts a kernel whose person opened the projects in `recent` last, newest first. */
+  async function startedWith(recent: string[], prefs: Partial<Person> = {}): Promise<Kernel> {
+    await mkdir(join(dir, 'data'), { recursive: true })
+    await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: recent[0], recentProjects: recent, ...prefs }))
+    return (kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, version: '1.2.3' }))
+  }
+  const listed = async () => (await kernel!.listProjects()).map((p) => [p.dir, p.missing ?? false])
+
+  it.each([
+    ['its folder is gone', async (_last: string) => undefined, false],
+    ['its folder holds no project', async (last: string) => void (await mkdir(join(last, 'assets'), { recursive: true })), true],
+  ])('makes nothing in the place of the last one at a start when %s, and opens the default one, saying so', async (_, left, there) => {
+    const last = join(dir, 'disk', '灯塔')
+    await left(last)
+    await startedWith([last])
+    const { project, notice } = await kernel!.session()
+    expect([project, notice]).toEqual([{ name: '未命名项目', dir: join(projects, '未命名项目') }, '找不到上次的项目「灯塔」'])
+    expect([existsSync(last), existsSync(join(last, 'project.json'))]).toEqual([there, false])
+    expect(await listed()).toEqual([
+      [project.dir, false],
+      [last, true],
+    ])
+  })
+
+  it.each([
+    ['is gone', async (_first: string) => undefined, '找不到上次的项目「未命名项目」'],
+    ['does not open', (first: string) => withFile(first, '{'), '无法打开上次的项目「未命名项目」'],
+  ])('starts in a new project beside the default one when that is the last and %s', async (_, left, notice) => {
+    const first = join(projects, '未命名项目')
+    await left(first)
+    await startedWith([first])
+    const session = await kernel!.session()
+    expect(session.project.dir).toBe(join(projects, '未命名项目 2'))
+    expect(session.notice).toContain(notice)
+  })
+
+  it.each([
+    [
+      'is open on another computer',
+      async (first: string) => {
+        await withProject(first)
+        await writeFile(join(first, LOCK), '1\nanother machine\n0\n书房\n')
+      },
+    ],
+    ['is damaged', (first: string) => withFile(first, '{')],
+  ])('starts in a new project when the last one is gone and the default one %s', async (_, left) => {
+    await left(join(projects, '未命名项目'))
+    await startedWith([join(dir, 'disk', '灯塔')])
+    const { project, notice } = await kernel!.session()
+    expect([project.dir, notice]).toEqual([join(projects, '未命名项目 2'), '找不到上次的项目「灯塔」'])
+  })
+
+  it.each([
+    ['as it was when it opened', async () => undefined, '灯塔'],
+    ['as it was renamed since', () => kernel!.renameProject('海边灯塔'), '海边灯塔'],
+  ])('is named %s, not by its folder, when the last one is gone at a start', async (_, since, name) => {
+    const last = join(dir, '未命名项目 3')
+    await withProject(last, '灯塔')
+    await startedWith([last])
+    await since()
+    await kernel!.close()
+    await rm(last, { recursive: true })
+    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, version: '1.2.3' })
+    expect((await kernel.session()).notice).toBe(`找不到上次的项目「${name}」`)
+  })
+
+  it('says besides that the saved credentials cannot be read', async () => {
+    await mkdir(join(dir, 'data'))
+    await writeFile(join(dir, 'data', 'credentials.bin'), 'damaged')
+    await startedWith([join(dir, 'disk', '灯塔')])
+    expect((await kernel!.session()).notice).toBe('保存的插件凭据无法读取，需要重新填写；找不到上次的项目「灯塔」')
+  })
+
+  it('makes no projects folder in the place of the chosen one, and puts new projects in its own until the next start', async () => {
+    const chosen = join(dir, 'disk', '作品')
+    await startedWith([join(chosen, '灯塔')], { projects: chosen })
+    const { app, project, notice } = await kernel!.session()
+    await kernel!.newProject()
+    expect([app.projects, project.dir, (await kernel!.session()).project.dir, notice]).toEqual([
+      projects,
+      join(projects, '未命名项目'),
+      join(projects, '未命名项目 2'),
+      '找不到项目文件夹「作品」，新项目先放在默认文件夹；找不到上次的项目「灯塔」',
+    ])
+    expect(existsSync(join(dir, 'disk'))).toBe(false)
+  })
+
+  it('opens though the projects folder chosen meanwhile answers with an error', async () => {
+    const chosen = join(dir, '作品')
+    // A link to itself answers as a mount that dropped does: neither with a folder nor with there being none.
+    await symlink(chosen, chosen)
+    const last = join(dir, '灯塔')
+    await withProject(last)
+    await startedWith([last], { projects: chosen })
+    const { app, project, notice } = await kernel!.session()
+    expect([project.dir, app.projects, notice]).toEqual([last, projects, '找不到项目文件夹「作品」，新项目先放在默认文件夹'])
+  })
+
+  it.each([
+    ['none while the last one lay in it, as its disk is away', (chosen: string) => [join(chosen, '灯塔')], []],
+    ['none while one opened before lay in it', (chosen: string) => [join(dir, '海边'), join(chosen, '灯塔')], []],
+    ['the first when none did', (_chosen: string) => [], ['未命名项目']],
+  ])('leaves new projects in a chosen projects folder that is empty: %s', async (_, recent, made) => {
+    const chosen = join(dir, '作品')
+    await mkdir(chosen)
+    await startedWith(recent(chosen), { projects: chosen })
+    expect(await readdir(chosen)).toEqual(made)
+  })
+
+  it('starts in the default projects folder when the chosen one takes no new project', async () => {
+    const chosen = join(dir, '作品')
+    await mkdir(chosen)
+    vi.spyOn(Projects.prototype, 'make').mockRejectedValueOnce(new Error('EROFS: read-only file system'))
+    await startedWith([], { projects: chosen })
+    const { project, notice } = await kernel!.session()
+    expect([project.dir, notice]).toEqual([join(projects, '未命名项目'), '找不到项目文件夹「作品」，新项目先放在默认文件夹'])
+  })
+
+  it('keeps its place from a new project while it is listed', async () => {
+    await startedWith([join(dir, '灯塔'), join(projects, '未命名项目 2')])
+    await kernel!.newProject()
+    expect((await kernel!.session()).project.dir).toBe(join(projects, '未命名项目 3'))
+  })
+
+  it.each([
+    ['one that never was', async () => join(dir, '没有')],
+    [
+      'the open one, deleted since',
+      async () => {
+        const open = (await kernel!.session()).project.dir
+        await rm(open, { recursive: true })
+        return open
+      },
+    ],
+  ])('is not opened, nor made again: %s', async (_, gone) => {
+    await startedWith([])
+    const { project } = await kernel!.session()
+    const at = await gone()
+    await expect(kernel!.openProject(at)).rejects.toMatchObject({ code: 'not-found', message: `找不到文件夹「${basename(at)}」` })
+    expect([existsSync(at), (await kernel!.session()).project]).toEqual([false, project])
+  })
+
+  it.each([
+    ['one opened before', () => join(dir, '灯塔'), (at: string) => [join(dir, '没有'), at]],
+    ['one the projects folder holds', () => join(projects, '灯塔'), () => []],
+  ])('is not made anew from the list, where it still was when it was read, once only its file is gone: %s', async (_, place, recent) => {
+    const at = place()
+    await withProject(at)
+    await startedWith(recent(at))
+    expect(await listed()).toContainEqual([at, false])
+    await rm(join(at, 'project.json'))
+    await expect(kernel!.openProject(at)).rejects.toMatchObject({ code: 'not-found', message: '这个文件夹里没有项目' })
+    expect(await readdir(at)).toEqual([])
+  })
+
+  it('leaves its name to a new project once it was deleted, though the list last read has it', async () => {
+    await startedWith([])
+    const first = (await kernel!.session()).project.dir
+    await kernel!.newProject()
+    const { dir: second } = (await kernel!.session()).project
+    await kernel!.openProject(first)
+    expect(await listed()).toContainEqual([second, false])
+    await kernel!.trashProject(second)
+    await kernel!.newProject()
+    expect((await kernel!.session()).project.dir).toBe(second)
+  })
+
+  it.each([
+    ['its folder is gone', async (_at: string) => undefined, '找不到文件夹「海边」'],
+    ['its folder holds no project', async (at: string) => void (await mkdir(at, { recursive: true })), '这个文件夹里没有项目'],
+  ])('keeps a kernel a server starts for it from starting when %s', async (_, left, message) => {
+    const project = join(projects, '海边')
+    await left(project)
+    const starting = createKernel({ dataDir: join(dir, 'data'), projectsDir: projects, project, version: '1.2.3' })
+    await expect(starting).rejects.toThrow(message)
+    expect(existsSync(join(project, 'project.json'))).toBe(false)
+  })
+
+  it.each([
+    ['holds no project', async (_found: string) => undefined, '这个文件夹里没有项目'],
+    ['holds one that does not open', (found: string) => withFile(found, '{'), ''],
+  ])('stays on the list when the folder given for it %s', async (_, left, message) => {
+    const gone = join(dir, '灯塔')
+    const found = join(dir, '找到的')
+    await mkdir(found)
+    await left(found)
+    await startedWith([gone])
+    await expect(kernel!.openProject(found, gone)).rejects.toThrow(message)
+    expect(await listed()).toContainEqual([gone, true])
+  })
+
+  it.each([
+    ['opened before', () => join(dir, '雾港'), (found: string) => [found]],
+    ['of the projects folder', () => join(projects, '雾港'), () => []],
+  ])('stays on the list when the folder given for it is another project %s, which opens', async (_, place, recent) => {
+    const gone = join(dir, '灯塔')
+    const found = place()
+    await withProject(found)
+    await startedWith([gone, ...recent(found)])
+    await kernel!.openProject(found, gone)
+    expect((await kernel!.session()).project.dir).toBe(found)
+    expect(await listed()).toContainEqual([gone, true])
+  })
+
+  it('opens where it was once it is back there, whatever folder was given for it', async () => {
+    const gone = join(dir, '灯塔')
+    const given = join(dir, '雾港')
+    await withProject(given)
+    await startedWith([gone])
+    await withProject(gone)
+    await kernel!.openProject(given, gone)
+    expect((await kernel!.session()).project.dir).toBe(gone)
+    expect((await listed()).map(([at]) => at)).not.toContain(given)
+  })
+
+  it('follows its folder renamed in the projects folder, where the list has that as one more project', async () => {
+    const gone = join(projects, '未命名项目 3')
+    const renamed = join(projects, '海边')
+    await withProject(renamed, '海边灯塔')
+    await startedWith([gone], { projectNames: { [gone]: '海边灯塔' } })
+    expect(await listed()).toEqual(
+      expect.arrayContaining([
+        [gone, true],
+        [renamed, false],
+      ]),
+    )
+    await kernel!.openProject(renamed, gone)
+    expect((await listed()).map(([at]) => at)).toEqual([renamed, join(projects, '未命名项目')])
+  })
+
+  it('leaves the list once the folder given for it has opened', async () => {
+    const gone = join(dir, '灯塔')
+    const found = join(dir, '找到的')
+    await withProject(found, '灯塔')
+    await startedWith([gone])
+    await kernel!.openProject(found, gone)
+    expect((await kernel!.session()).project).toEqual({ name: '灯塔', dir: found })
+    expect(await listed()).toEqual([
+      [found, false],
+      [join(projects, '未命名项目'), false],
+    ])
+  })
+})
+
+it('makes a project in a folder that is there without one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    await mkdir(join(dir, '空的'))
+    await kernel.openProject(join(dir, '空的'))
+    expect((await kernel.session()).project).toEqual({ name: '空的', dir: join(dir, '空的') })
+    expect(existsSync(join(dir, '空的', 'project.json'))).toBe(true)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -114,35 +556,36 @@ it.each([
   }
 })
 
-it('has no main backend: a backend named moss that has not reported holds back no other, and a run goes where its model is', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
-  /** A plugin of backend `id`, which registers it with `register` as the body of its activate. */
-  const plugin = async (id: string, register: string) => {
-    const manifest = {
-      schemaVersion: 2,
-      id: `test.${id}`,
-      version: '0.1.0',
-      name: id,
-      engines: { '@picreation/plugin-api': `^${API_VERSION}` },
-      host: 'host.mjs',
-      contributes: { backends: [{ id, name: id }] },
-    }
-    await mkdir(join(dir, 'plugins', id), { recursive: true })
-    await writeFile(join(dir, 'plugins', id, 'manifest.json'), JSON.stringify(manifest))
-    await writeFile(join(dir, 'plugins', id, 'host.mjs'), `export function activate(context) { ${register} }`)
+/** Puts a plugin of backend `id` in `dir`'s plugins, which registers it with `register` as the body of its activate. */
+async function writePlugin(dir: string, id: string, register: string) {
+  const manifest = {
+    schemaVersion: 2,
+    id: `test.${id}`,
+    version: '0.1.0',
+    name: id,
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id, name: id }] },
   }
-  await plugin('moss', '')
-  await plugin(
-    'cloud',
-    `context.backends.register({
+  await mkdir(join(dir, 'plugins', id), { recursive: true })
+  await writeFile(join(dir, 'plugins', id, 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'plugins', id, 'host.mjs'), `export function activate(context) { ${register} }`)
+}
+
+/** Registers a platform `cloud` with a model `c`, whose check answers `checked` and whose pictures never come. */
+const cloud = (checked: string) => `context.backends.register({
       id: 'cloud',
       catalog: () => ({ ready: true, cloud: true, models: [{ id: 'c', name: 'C', tiers: ['high'] }], capabilities: ['text-to-image'],
         vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
       onCatalog: () => () => {},
-      check: async () => ({ ok: true, cost: { amount: 0.04, currency: 'USD' } }),
+      check: async () => (${checked}),
       generate: async () => { throw new Error('不出图') },
-    })`,
-  )
+    })`
+
+it('has no main backend: a backend named moss that has not reported holds back no other, and a run goes where its model is', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await writePlugin(dir, 'moss', '')
+  await writePlugin(dir, 'cloud', cloud(`{ ok: true, cost: { amount: 0.04, currency: 'USD' } }`))
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
@@ -158,6 +601,123 @@ it('has no main backend: a backend named moss that has not reported holds back n
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
     expect(await kernel.check((outcome.result as { id: string }).id)).toEqual({ ok: true, cost: { amount: 0.04, currency: 'USD' } })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('with a budget a price nobody knows is asked about unless the person chose that model for that task at none, and always for an agent', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await writePlugin(dir, 'cloud', cloud('{ ok: true }'))
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  const tool = async (name: string, args: object) => {
+    const mcp = { fetch: (request: Request, principal: never) => kernel.mcp(request, principal) } as never
+    const { body } = await modern(mcp, agent(['view', 'edit', 'run']), 'tools/call', { name, arguments: args })
+    return (body.result?.['content'] as { text: string }[])[0]!.text
+  }
+  try {
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0)
+    const recipe = newPictureRecipe(defaultSettings([]), backend, '灯塔')
+    const params = { name: '灯塔', recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const [items] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
+    const [node] = Object.keys((await kernel.session()).document.nodes)
+    const run = () =>
+      kernel.run([node!], { prices: { [node!]: {} } }).then(
+        () => 'started',
+        (error: Error) => error.message,
+      )
+    await kernel.savePreferences({ budget: { amount: 1, currency: 'USD' } })
+    const yes = { on: 'cloud', model: 'cloud:cloud:c', prices: [] }
+    const answers = []
+    const said: Record<string, Kept | null>[] = [
+      {},
+      { generate: { on: yes.on, model: yes.model } },
+      { generate: { ...yes, prices: [{ amount: 1, currency: 'USD', tier: 'standard', per: 'run' }] } },
+      { generate: { ...yes, model: 'cloud:cloud:d' } },
+      { segment: yes, generate: null },
+      { generate: yes },
+    ]
+    for (const taskModels of said) {
+      await kernel.savePreferences({ taskModels })
+      answers.push([await tool('generate', { items: [items] }), await run()])
+    }
+    const refused = expect.stringContaining('需要确认花费，打开 PiCreation 后重试')
+    expect(answers).toEqual([...Array.from({ length: 5 }, () => [refused, refused]), [refused, 'started']])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('logs what a plugin says, and says on the card what its run failed with, without the paths and keys in it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.local',
+    version: '0.1.0',
+    name: 'local',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { backends: [{ id: 'local', name: 'local' }] },
+  }
+  await mkdir(join(dir, 'plugins', 'local'), { recursive: true })
+  await writeFile(join(dir, 'plugins', 'local', 'manifest.json'), JSON.stringify(manifest))
+  await writeFile(
+    join(dir, 'plugins', 'local', 'host.mjs'),
+    `export function activate(context) {
+      context.log(${JSON.stringify(`reads ${dir}/a.json, token=abc`)}, 'info')
+      context.backends.register({
+        id: 'local',
+        catalog: () => ({ ready: true, models: [{ id: 'm', name: 'M', tiers: ['high'] }], capabilities: ['text-to-image'],
+          vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
+        onCatalog: () => () => {},
+        check: async () => ({ ok: true }),
+        generate: async (request) => {
+          if (request.prompt === 'lost')
+            return { outputs: [{ kind: 'image', file: request.dir + '/lost.png', mime: 'image/png', width: 64, height: 64 }], seed: 1 }
+          throw new Error(${JSON.stringify(`cannot open ${dir}/a.png, token=abc`)})
+        },
+      })
+    }`,
+  )
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+  })
+  try {
+    const { backend } = await sessionOnce(kernel, 'backend', ({ backend }) => backend.models.length > 0 && !backend.starting)
+    for (const [name, prompt] of [
+      ['灯塔', 'a lighthouse'],
+      ['海雾', 'lost'],
+    ] as const) {
+      const recipe = { ...newPictureRecipe(defaultSettings([]), backend, prompt), count: 1 }
+      const params = { name, recipe, results: [], current: 0, size: 100, steps: [], outputs: {} }
+      const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+      if (!outcome.ok) throw new Error(outcome.message)
+      await kernel.run([(outcome.result as { id: string }).id])
+    }
+    const { runs } = await sessionOnce(kernel, 'runs', ({ runs }) => runs.filter((r) => r.state === 'failed').length === 2)
+    const gone = '找不到要用的文件或文件夹，它可能已被移走或删除'
+    expect(runs).toMatchObject([
+      { message: '操作未完成，请重试', detail: 'cannot open a.png, token=••••' },
+      { message: gone, detail: expect.stringContaining('ENOENT') },
+    ])
+    const lines = (await kernel.logs()).entries.map((e) => e.message)
+    const failed = [
+      expect.stringContaining('（cannot open a.png, token=••••'),
+      '「灯塔」生成失败：操作未完成，请重试',
+      expect.stringMatching(`「海雾」生成失败：${gone}（ENOENT.*lost.png`),
+    ]
+    expect(lines).toEqual(expect.arrayContaining(['reads a.json, token=••••', ...failed]))
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -232,11 +792,35 @@ it.each([
   }
 })
 
+it('charges at its start what a machine that no longer answers still owes, to the project it opens', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const cost = { amount: 0.15, currency: 'CNY' }
+  const gone = {
+    id: 'm-aaaaaaaaaa',
+    name: 'A6000',
+    transport: { kind: 'direct', url: 'http://127.0.0.1:1' },
+    billed: true,
+    owed: [{ cost }],
+  }
+  await mkdir(join(dir, 'data'), { recursive: true })
+  await writeFile(join(dir, 'data', 'machines.json'), JSON.stringify({ machines: [gone] }))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    const { project } = await kernel.session()
+    const lines = () => readFile(join(project.dir, 'agent', 'ledger.jsonl'), 'utf8')
+    await vi.waitFor(async () => expect(JSON.parse(await lines())).toMatchObject({ title: 'A6000 空闲和准备', cost: [cost] }))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('closes a different session for each of two project switches that overlap', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const close = vi.spyOn(Session.prototype, 'close')
+    await Promise.all(['a', 'b'].map((name) => mkdir(join(dir, name))))
     await Promise.all([kernel.openProject(join(dir, 'a')), kernel.openProject(join(dir, 'b'))])
     // Both closing the session they started from would leave the one opened first running unseen.
     expect(new Set(close.mock.contexts).size).toBe(2)
@@ -262,6 +846,7 @@ it('reads the ledger of the project it opens only once the session before has cl
       return open(...args)
     })
     // Read earlier, it would miss what the runs of that session spent as they stopped, when the project is the same.
+    await mkdir(join(dir, 'a'))
     await kernel.openProject(join(dir, 'a'))
     expect(order).toEqual(['closed', 'read'])
   } finally {
@@ -429,7 +1014,7 @@ function sessionOnce(kernel: Kernel, channel: Channel, ok: (session: SessionInfo
 it('lists the Python environments a plugin declares, built from its lock', () =>
   withEnvs(async (kernel) => {
     expect((await sessionOnce(kernel, 'envs', ({ envs }) => envs.length > 0)).envs).toEqual([
-      { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', state: 'absent', previous: false },
+      { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', python: '3.12', state: 'absent', previous: false },
     ])
   }))
 
@@ -492,15 +1077,55 @@ it('closes the open project it takes down, so a later change cannot save it in t
   }
 })
 
+it('goes on with a project that could not close, and lets go of it as the app stops all the same', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  const text = { command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '' } } }
+  try {
+    const project = join(dir, 'projects', 'a')
+    await withProject(project)
+    await kernel.openProject(project)
+    vi.spyOn(Session.prototype, 'close').mockRejectedValue(new Error('磁盘已满'))
+    await expect(kernel.admin('projects.downgrade', [{ to: FORMAT - 1 }])).rejects.toThrow('磁盘已满')
+    expect(await kernel.execute(text)).toMatchObject({ ok: true })
+    await kernel.close()
+    await expect(access(join(project, LOCK))).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('opens the project a server gives it, and no other', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const project = join(dir, 'projects', '海边')
+  await withProject(project)
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3' })
   try {
     expect((await kernel.session()).project).toEqual({ name: '海边', dir: project })
     await expect(kernel.newProject()).rejects.toThrow('每个项目在自己的页面里打开')
     await expect(kernel.openProject(join(dir, 'projects', '山间'))).rejects.toThrow('每个项目在自己的页面里打开')
     expect((await kernel.session()).project.dir).toBe(project)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('tells a server what its project is called, which its folder may not say, and asks it nothing about where that is', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '未命名项目 3')
+  await withProject(project, '海边灯塔')
+  const reports: KernelReport[] = []
+  const gateway = new GatewayLink(
+    (report) => reports.push(report),
+    () => undefined,
+  )
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3', gateway })
+  try {
+    expect(reports).toMatchObject([{ type: 'ask', ask: { op: 'renamed', name: '海边灯塔' } }])
+    // Asked where that project is now, the gateway would stop this kernel, which is still to answer the page.
+    await expect(kernel.openProject(join(dir, '别处'), project)).rejects.toThrow('先打开其他项目')
+    expect(reports).toHaveLength(1)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -531,12 +1156,13 @@ it('tells a server how many runs are under way each time the number changes', { 
     if (!outcome.ok) throw new Error(outcome.message)
     const id = (outcome.result as { id: string }).id
     const running = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.some((r) => r.state === 'running') && resolve()))
-    await kernel.run([id])
+    await kernel.run([id], { prices: { [id]: { cost: { amount: 0.5, currency: 'CNY' } } } })
     await running
     const ended = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.length === 0 && resolve()))
     await kernel.cancel(id)
     await ended
-    expect(busyChanged.mock.calls).toEqual([[{ runs: 1, turns: 0 }], [{ runs: 0, turns: 0 }]])
+    const idle = { runs: 0, turns: 0, films: 0, exports: [], unsaved: false }
+    expect(busyChanged.mock.calls).toEqual([[{ ...idle, runs: 1 }], [idle]])
   } finally {
     await kernel.close()
     vi.unstubAllEnvs()
@@ -558,7 +1184,7 @@ function gatewayOf(people: Map<string, Person>) {
       if (report.type !== 'ask') return
       const { ask } = report
       const value =
-        ask.op === 'person' ? (people.get(ask.account) ?? {}) : ask.op === 'patch' ? { ...people.get(ask.account), ...ask.patch } : null
+        ask.op === 'person' || ask.op === 'patch' ? patched(people.get(ask.account) ?? {}, ask.op === 'patch' ? ask.patch : {}) : null
       queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
     },
     (listener) => listeners.push(listener),
@@ -569,6 +1195,7 @@ function gatewayOf(people: Map<string, Person>) {
 /** A picture of model `m` in a new project `project` whose run the app closed on, kept as `kept` says, for the next start. */
 async function keptOver(dir: string, project: string, kept: Omit<KeptRun, 'job'>): Promise<string> {
   const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3' }
+  await withProject(project)
   const first = await createKernel(options)
   const catalog = {
     models: [{ id: 'm', name: 'M', tiers: ['high'] }],
@@ -645,12 +1272,53 @@ it('on a server, goes on with a member’s kept run where they chose to run its 
   }
 })
 
+it('on a server, opens a project whose lock was left by a kernel in a container since made anew', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  await withProject(project)
+  await writeFile(join(project, LOCK), '1\nold-container\n0\nold-container\n')
+  const { link } = gatewayOf(new Map())
+  const options = { dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3', principalHeader: true }
+  const kernel = await createKernel({ ...options, gateway: link })
+  try {
+    expect(await readFile(join(project, LOCK), 'utf8')).toMatch(new RegExp(`^${process.pid}\n`))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('on a server, neither opens nor exports a project a laptop may have open on a folder both share', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const [free, taken] = [join(dir, 'projects', '海边'), join(dir, 'projects', '山里')]
+  for (const project of [free, taken]) await withProject(project)
+  await writeFile(join(taken, LOCK), '104\nlaptop-id\n0 kernel\n笔记本\n')
+  const options = { projectsDir: join(dir, 'projects'), version: '1.2.3', principalHeader: true, gateway: gatewayOf(new Map()).link }
+  const refused = {
+    code: 'refused',
+    message: '「笔记本」可能正在使用这个项目',
+    remedy: expect.stringContaining(join(taken, LOCK)) as string,
+  }
+  await expect(createKernel({ ...options, dataDir: join(dir, 'taken'), project: taken })).rejects.toMatchObject(refused)
+  const kernel = await createKernel({ ...options, dataDir: join(dir, 'free'), project: free })
+  try {
+    await expect(kernel.exportProject({ dir: taken, folder: dir })).rejects.toMatchObject(refused)
+    expect(await readFile(join(taken, LOCK), 'utf8')).toContain('笔记本')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('on a server, places a member’s models as they last chose at another of the server’s kernels', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const { link, push } = gatewayOf(new Map([['m', { runsOn: { m: 'a' } }]]))
+  const project = join(dir, 'projects', '海边')
+  await withProject(project)
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
+    project,
     version: '1.2.3',
     principalHeader: true,
     gateway: link,
@@ -664,6 +1332,26 @@ it('on a server, places a member’s models as they last chose at another of the
     push({ type: 'person', account: 'm', person: { runsOn: { m: 'b' } } })
     await told
     expect(await runsOn()).toEqual({ m: 'b' })
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('tells a server that the last changes could not be saved, until they are', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const busyChanged = vi.fn()
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', busyChanged })
+  try {
+    const save = vi.spyOn(Project.prototype, 'save').mockRejectedValue(new Error('no'))
+    const write = (text: string) =>
+      kernel.execute({ command: 'node.create', args: { type: 'text', position: { x: 0, y: 0 }, params: { name: '片段', text } } })
+    await write('森林')
+    await vi.waitFor(() => expect(busyChanged).toHaveBeenLastCalledWith(expect.objectContaining({ unsaved: true })))
+    save.mockRestore()
+    await write('海边')
+    await vi.waitFor(() => expect(busyChanged).toHaveBeenLastCalledWith(expect.objectContaining({ unsaved: false })))
+    expect(busyChanged).toHaveBeenCalledTimes(2)
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -698,6 +1386,7 @@ it('tells a server the ids of its share links once its project is open and each 
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const sharesChanged = vi.fn()
   const project = join(dir, 'projects', '海边')
+  await withProject(project)
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
@@ -737,25 +1426,184 @@ it('renames a project that is not open in its own file, and leaves the open one 
   }
 })
 
-it('takes the failures kept for a project along when it moves to another folder', async () => {
+it('has what 素材库 keeps of a project lead to where it was moved, at the next start if the app stopped in between', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const open = () => createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
+  let kernel = await open()
+  const kept: string[] = []
+  /** The folders of the projects that those lead to. */
+  const leads = async () => {
+    const projects = await kernel.listProjects()
+    const keys = (await kernel.readMaterials(kept)).map((material) => material.sources[0]?.project?.key)
+    return keys.map((key) => projects.find((project) => project.key === key)?.dir)
+  }
+  try {
+    for (const name of ['海', '灯塔']) {
+      await kernel.newProject()
+      const { key } = (await kernel.listProjects()).find((project) => project.open)!
+      const path = join(dir, `${name}.png`)
+      await writeFile(path, `\x89PNG${name}`, 'latin1')
+      const [added] = await kernel.addMaterials([{ path, how: 'result', project: { key, name, node: 'a' } }])
+      kept.push((added as { id: string }).id)
+    }
+    const [first, second] = (await leads()) as [string, string]
+    const bigger = join(dir, 'bigger')
+    await mkdir(bigger)
+    await kernel.newProject()
+    await kernel.relocateProjects([first], bigger)
+    expect(await leads()).toEqual([join(bigger, basename(first)), second])
+    const stopped = vi.spyOn(Shares.prototype, 'move').mockRejectedValueOnce(new Error('stopped'))
+    await expect(kernel.relocateProjects([second], bigger)).rejects.toThrow('stopped')
+    stopped.mockRestore()
+    await kernel.close()
+    kernel = await open()
+    expect(await leads()).toEqual([first, second].map((at) => join(bigger, basename(at))))
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('hands a photo on upright to an edit step, and once it is deleted for good keeps nothing it made of it that no card needs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const read = { id: 'read', name: '读取', hue: 10, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} }
+  const manifest = {
+    schemaVersion: 2,
+    id: 'test.reads',
+    version: '0.1.0',
+    name: 'Reads',
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    host: 'host.mjs',
+    contributes: { editSteps: [read] },
+  }
+  // It says which file it would read as why it cannot run.
+  const host = `export function activate(context) {
+    const plan = ({ input }) => ({ blocker: input.path, output: { width: input.width, height: input.height }, calls: [] })
+    context.editSteps.register('read', { plan, run: async () => ({ outputs: [] }) })
+  }`
+  await mkdir(join(dir, 'plugins/reads'), { recursive: true })
+  await writeFile(join(dir, 'plugins/reads/manifest.json'), JSON.stringify(manifest))
+  await writeFile(join(dir, 'plugins/reads/host.mjs'), host)
+  const dataDir = join(dir, 'data')
+  const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), pluginDirs: [join(dir, 'plugins')], version: '1.2.3' })
+  try {
+    await sessionOnce(kernel, 'plugins', ({ plugins }) => plugins.plugins.some((p) => p.id === 'test.reads' && p.state === 'active'))
+    const path = join(dir, '灯塔.jpg')
+    await photo(6).jpeg().toFile(path)
+    const asset = await kernel.importImage(new Uint8Array(await readFile(path)))
+    const steps = [{ id: 'a', on: true, kind: 'test.reads:read', version: 1, settings: {} }]
+    const params = { name: '灯塔', recipe: null, results: [{ asset, width: 40, height: 20 }], current: 0, size: 100, steps, outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    const [check] = await kernel.checkSteps((outcome as { result: { id: string } }).result.id)
+    expect(await lies(check!.blocker!)).toEqual(UPRIGHT)
+
+    const [hash] = asset.split('.') as [string]
+    const deleteForGood = async () => {
+      const [added] = await kernel.addMaterials([{ path }])
+      const { id } = added as { id: string }
+      await kernel.deleteMaterials([id])
+      await kernel.emptyMaterials([id])
+      return (await readdir(dataDir, { recursive: true })).filter((name) => name.includes(hash)).toSorted()
+    }
+    await kernel.addMaterials([{ path }])
+    for (const width of [1024, 512, 256] as const) {
+      expect(await kernel.materialThumbnail(hash, width)).not.toBeNull()
+      expect(await kernel.thumbnail(asset, width)).not.toBeNull()
+    }
+    // One that cannot be deleted, as a program has it open, keeps no other.
+    const stuck = join('thumbs', '64', hash)
+    await mkdir(join(dataDir, stuck), { recursive: true })
+    expect(await deleteForGood()).toEqual([stuck, join('upright', `${hash}.upright.jpg`)])
+    await rm(join(dataDir, stuck), { recursive: true })
+    await kernel.newProject()
+    expect(await deleteForGood()).toEqual([])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string | undefined>]>([
+  [
+    'the app moves it',
+    async (kernel, before, dir) => {
+      await mkdir(join(dir, 'bigger'))
+      return (await kernel.relocateProjects([before], join(dir, 'bigger')))[0]?.to
+    },
+  ],
+  [
+    'the person moved it',
+    async (kernel, before, dir) => {
+      const to = join(dir, '灯塔')
+      await rename(before, to)
+      await kernel.openProject(to, before)
+      return to
+    },
+  ],
+  [
+    'it was deleted, and restored beside a new one that has its name and none of that',
+    async (kernel, before) => {
+      const { batch } = await kernel.trashProject(before)
+      await kernel.newProject()
+      const { project, runs } = await kernel.session()
+      expect([project.dir, runs, await kernel.listShares()]).toEqual([before, [], []])
+      await kernel.restoreProject(batch)
+      return `${before} 3`
+    },
+  ],
+])('takes the share links, the failures and what 素材库 keeps of a project along to the folder it is in now when %s', async (_, move) => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const dataDir = join(dir, 'data')
   const kernel = await createKernel({ dataDir, projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
     const before = (await kernel.session()).project.dir
-    const params: ImageParams = { name: '灯塔', recipe: null, results: [], current: 0, size: 100, steps: [], outputs: {} }
+    const asset = await kernel.importImage(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    const results = [{ asset, width: 1, height: 1 }]
+    const params: ImageParams = { name: '灯塔', recipe: null, results, current: 0, size: 100, steps: [], outputs: {} }
     const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
     if (!outcome.ok) throw new Error(outcome.message)
     const node = (outcome.result as { id: string }).id
+    const share = await kernel.createShare([{ node }], '分享')
+    const openKey = async () => (await kernel.listProjects()).find((project) => project.open)!.key
+    const path = join(dir, '海.png')
+    await writeFile(path, '\x89PNG', 'latin1')
+    const [added] = await kernel.addMaterials([{ path, how: 'result', project: { key: await openKey(), name: '灯塔', node } }])
     await kernel.newProject()
     // As a run of the picture failed before the project was closed.
     const kept = await KeptRuns.open(KeptRuns.fileOf(dataDir, before), (error) => {
       throw error
     })
     await kept.fail([{ node, kind: 'generate', message: '显存不足' }])
-    const [moved] = await kernel.relocateProjects([before], join(dir, 'bigger'))
-    await kernel.openProject(moved?.to ?? '')
-    expect((await kernel.session()).runs).toEqual([{ node, state: 'failed', kind: 'generate', message: '显存不足' }])
+    await kernel.openProject((await move(kernel, before, dir)) ?? '')
+    expect([(await kernel.listShares()).map((s) => s.id), (await kernel.session()).runs]).toEqual([
+      [share.id],
+      [{ node, state: 'failed', kind: 'generate', message: '显存不足' }],
+    ])
+    const [material] = await kernel.readMaterials([(added as { id: string }).id])
+    expect(material?.sources[0]?.project?.key).toBe(await openKey())
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('deletes what is kept of a project along with it as it has been in the trash for 30 days', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const [dataDir, projectsDir] = [join(dir, 'data'), join(dir, 'projects')]
+  const at = join(projectsDir, '.trash', '海边-20200101000000')
+  const runs = KeptRuns.fileOf(dataDir, at)
+  const shares = async () => {
+    const kept = new Shares(join(dataDir, 'shares'), () => undefined)
+    await kept.load()
+    return kept
+  }
+  for (const folder of [at, dirname(runs)]) await mkdir(folder, { recursive: true })
+  await writeFile(runs, '[]')
+  await (await shares()).create(at, '作品', [])
+  const kernel = await createKernel({ dataDir, projectsDir, version: '1.2.3', fakeBackend: true })
+  try {
+    await kernel.listProjects()
+    expect([existsSync(at), existsSync(runs), (await shares()).list(at)]).toEqual([false, false, []])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -787,6 +1635,7 @@ it('recovers a same-disk rename interrupted before its shares and kept runs foll
     })
     await kept.fail([{ node, kind: 'generate', message: '显存不足' }])
     await kernel.newProject()
+    await mkdir(join(dir, 'bigger'))
     const stopped = vi.spyOn(Shares.prototype, 'move').mockRejectedValueOnce(new Error('stopped'))
     await expect(kernel.relocateProjects([before], join(dir, 'bigger'))).rejects.toThrow('stopped')
     stopped.mockRestore()

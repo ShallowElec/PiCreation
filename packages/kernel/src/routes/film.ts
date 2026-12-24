@@ -1,44 +1,58 @@
 /** Encode a saved cut. Pictures, audio and inspection frames never pass through the RPC as bytes or file paths. */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
-import { requireScope } from '../auth'
-import { preflightCut, renderCut, type FilmRuntime } from '../film/render'
+import { accountOf, namedAccount, requireScope } from '../auth'
+import { belowFloor } from '../diskFloor'
+import { NoFfmpeg } from '../film/ffmpeg'
+import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
+import { diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
 import { transcribe } from '../film/transcribe'
+import { watched } from '../film/watched'
 import type { KernelParts } from '../parts'
-import { runSpecSchema, type ProcessSupervisor } from '../processes'
+import { runSpecSchema, type ProcessOwner, type ProcessSupervisor } from '../processes'
 import type { Session } from '../session'
+import { aiLabel, APP } from '../shared/aiLabel'
 import type { filmCalls } from '../shared/calls/film'
-import { activeCut, activeEpisode, filmSchema, replaceEpisode, type FilmExport } from '../shared/film'
-import { FILM } from '../shared/nodeTypes'
+import { filmId, readFilm, type FilmExport } from '../shared/film'
+import { followCut } from '../shared/followCut'
+import type { Offering } from '../shared/image'
+import { DISK_FULL, isFull, messageOf } from '../shared/reason'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
-import type { FilmSource } from '../shared/timeline'
+import { audible, laidOut, pictureLength, playedCut, type Cut, type FilmSource } from '../shared/timeline'
+import { pathCutter } from '../withoutPaths'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
-function savedCut(s: Session, output: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  if (
-    s.documentId !== output.documentId ||
-    !film.success ||
-    film.data.activeEpisode !== output.episodeId ||
-    !equal(activeCut(activeEpisode(film.data)), output.cut)
-  )
-    throw new KernelError('conflict', '剪辑已更改，请重新检查')
-  return film.data
+const changed = () => new KernelError('conflict', '剪辑已更改，请重新检查')
+
+/** `cut` with what it plays by now, while it is the one that is stored, whether or not anyone has it open. */
+function savedCut(s: Session, { documentId, episodeId, cut }: Pick<Output, 'documentId' | 'episodeId' | 'cut'>, offering: Offering): Cut {
+  const { document } = s.bus
+  const episode = readFilm(document.nodes).film.episodes.find(({ id }) => id === episodeId)
+  const stored = episode?.cuts.find(({ id }) => id === cut.id)
+  if (s.documentId !== documentId || !episode || !stored || !equal(stored, cut)) throw changed()
+  return followCut(document, episode, stored, offering)
 }
 
-function savedVideoClip(s: Session, documentId: string, episodeId: string, cutId: string, clipId: string) {
-  const film = filmSchema.safeParse(s.bus.document.nodes[FILM]?.params)
-  const episode = film.success ? activeEpisode(film.data) : undefined
-  const cut = episode && activeCut(episode)
-  if (s.documentId !== documentId || !film.success || episode?.id !== episodeId || cut?.id !== cutId)
-    throw new KernelError('conflict', '剪辑已更改，请重新打开')
-  const clip = cut.clips.find((item) => item.id === clipId)
-  if (!clip || clip.excluded || !clip.source || clip.source.kind !== 'video') throw new KernelError('invalid', '请选择视频片段')
-  return { cut, clip }
+/**
+ * Adds the record of a finished export to its episode. It is stored as what a run made is: undo takes back edits, never a
+ * finished export.
+ */
+async function keepRecord(s: Session, episodeId: string, { id, ...params }: FilmExport): Promise<void> {
+  if (!readFilm(s.bus.document.nodes).film.episodes.some((episode) => episode.id === episodeId))
+    throw new KernelError('conflict', '剧集已删除')
+  const result = s.bus.execute({
+    command: 'film.save',
+    args: { put: [{ id: filmId('export', episodeId, id), params }], remove: [] },
+    actor: 'system',
+  })
+  if (!result.ok) throw new KernelError('conflict', '导出记录未保存')
+  await s.written(result.rev).catch(() => {
+    throw new KernelError('unavailable', '导出记录保存失败')
+  })
 }
 
 function resolveAsset(s: Session) {
@@ -54,8 +68,23 @@ function resolveAsset(s: Session) {
   }
 }
 
-function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
-  const owner = { id: 'picreation.film' }
+/**
+ * The AI label of a film: the app's own, once a model made anything that is seen or heard in it. Its id comes from what the
+ * film is made of and how, so the same film exported again is the same file, which the project holds once.
+ */
+async function filmLabel(s: Session, cut: Cut, { format, captions, mark }: Output): Promise<string | undefined> {
+  const { clips, sounds } = playedCut(cut)
+  const used = [...clips, ...sounds.filter((sound) => audible(cut, sound.track))]
+  const made = await s.labelOf(
+    used.flatMap(({ source }) => source?.asset ?? []),
+    { film: true },
+  )
+  if (made === undefined) return undefined
+  const id = createHash('sha256').update(JSON.stringify([cut, format, captions, mark]))
+  return aiLabel(APP, id.digest('hex').slice(0, 32))
+}
+
+function rendering(processes: ProcessSupervisor, owner: ProcessOwner): FilmRuntime['process'] {
   return {
     async run({ signal, onLine, ...spec }) {
       if (signal?.aborted) throw new KernelError('refused', '已取消导出')
@@ -75,270 +104,177 @@ function rendering(processes: ProcessSupervisor): FilmRuntime['process'] {
   }
 }
 
-async function probeAudio(runtime: FilmRuntime, path: string, signal: AbortSignal): Promise<{ duration: number; audio: boolean }> {
-  const lines: string[] = []
-  const ended = await runtime.process.run({
-    name: 'ffprobe',
-    command: runtime.ffprobe,
-    args: ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', path],
-    signal,
-    onLine: (_stream, line) => lines.push(line),
-  })
-  if (ended.code !== 0) throw new Error(ended.tail.at(-1) ?? 'FFmpeg 探测失败')
-  const value = JSON.parse(lines.join('\n')) as { format?: { duration?: string }; streams?: { codec_type?: string }[] }
-  const duration = Number(value.format?.duration)
-  if (!(duration > 0)) throw new Error('读不出视频时长')
-  return { duration, audio: value.streams?.some((stream) => stream.codec_type === 'audio') ?? false }
-}
+const CHECK_MEDIA = '请检查媒体文件和 FFmpeg'
 
-const seconds = (frames: number, fps: number) => frames / fps
-
-function tempo(speed: number) {
-  const filters: string[] = []
-  let rest = speed
-  while (rest > 2) {
-    filters.push('atempo=2')
-    rest /= 2
+export function filmRoutes(
+  { current, backends, ffmpeg, library, logs, dataDir, temp, diskFloor, accountNeeded, gateway }: KernelParts,
+  processes: ProcessSupervisor,
+): Handlers<typeof filmCalls> {
+  // On a server a film gives way to its project's kernel, and names no one's folders in the log the server's owner reads.
+  const owner: ProcessOwner = {
+    id: 'picreation.film',
+    ...(accountNeeded ? { nice: 10, words: pathCutter([homedir(), dataDir]) } : {}),
   }
-  while (rest < 0.5) {
-    filters.push('atempo=0.5')
-    rest *= 2
+  const warn = (message: string) => logs.add('kernel', 'warn', owner.words?.(message) ?? message)
+  /** Refuses when a server's disk has too little room left to export a film, or would with `bytes` more of it. */
+  const room = async (bytes?: number) => {
+    if (await belowFloor(dataDir, diskFloor, bytes)) throw new KernelError('refused', DISK_FULL)
   }
-  filters.push(`atempo=${rest}`)
-  return filters
-}
-
-export function filmRoutes({ current, components, emit, library }: KernelParts, processes: ProcessSupervisor): Handlers<typeof filmCalls> {
-  let running: { job: string; client: string | undefined; controller: AbortController } | undefined
-  let extracting: AbortController | undefined
-  const runtime = async (): Promise<FilmRuntime> => {
-    const found = await components.found('ffmpeg')
+  /** The FFmpeg in use. With `fetch` it may have to be downloaded first, which a job that is stopped does not wait for. */
+  const runtime = async (signal?: AbortSignal, fetch = true): Promise<FilmRuntime> => {
+    const found = await untilStopped(() => ffmpeg(fetch), signal)
     return {
       ffmpeg: found.path,
       ffprobe: join(dirname(found.path), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'),
       encoders: found.encoders ?? [],
-      process: rendering(processes),
+      process: rendering(processes, owner),
     }
   }
+  /** Has `work` done in a folder of its own, which goes after; one that cannot go does as the kernel starts next. */
+  const inFolder = async <T>(name: string, work: (dir: string) => Promise<T>): Promise<T> => {
+    const dir = await mkdtemp(join(temp, `picreation-${name}`))
+    try {
+      return await work(dir)
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch((error: unknown) => warn(`could not remove ${dir}: ${String(error)}`))
+    }
+  }
+  /** Does `work`. When it fails, the person hears a reason of ours as it is, or `said`, and the log why. */
+  const explained = async <T>(said: string, work: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+    try {
+      return await work()
+    } catch (error) {
+      if (signal?.aborted) throw error
+      const why = error instanceof KernelError ? error.cause : error
+      if (why) warn(`a film's work failed: ${messageOf(why)}`)
+      if (error instanceof KernelError) throw error
+      throw isFull(error) ? diskFull(error) : new KernelError('unavailable', said, { cause: error })
+    }
+  }
+  /** Starts `work` as `s`'s film job, once `turn` has come if it waits for one. */
+  const start = <T>(
+    s: Session,
+    about: Parameters<FilmJobs['start']>[0],
+    said: string,
+    work: (at: FilmWork) => Promise<T>,
+    turn?: () => Promise<unknown>,
+  ) => s.films.start(about, (at) => explained(said, () => work(at), at.signal), turn)
   return {
-    async checkFilm(output) {
+    async checkFilm(output, ctx) {
+      requireScope(ctx.principal, 'edit')
       const session = current()
-      savedCut(session, output)
+      const cut = savedCut(session, output, backends.info(accountOf(ctx.principal)))
       const resolve = resolveAsset(session)
-      const media = await preflightCut(output.cut, resolve, { captions: output.captions })
-      if (media.errors.length) return media
-      const { encoders } = await runtime()
-      return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, encoders })
-    },
-    async filmAudioSource(documentId, episodeId, cutId, clipId, ctx) {
-      requireScope(ctx.principal, 'edit')
-      if (extracting) throw new KernelError('conflict', '正在分离原声')
-      const controller = new AbortController()
-      extracting = controller
-      let dir: string | undefined
-      try {
-        const session = current()
-        const { cut, clip } = savedVideoClip(session, documentId, episodeId, cutId, clipId)
-        const guard = () => {
-          if (controller.signal.aborted) throw new KernelError('refused', '已取消原声分离')
-          if (current() !== session) throw new KernelError('conflict', '项目已切换')
-          const latest = savedVideoClip(session, documentId, episodeId, cutId, clipId)
-          if (!equal(clip, latest.clip) || cut.fps !== latest.cut.fps) throw new KernelError('conflict', '原片已变更')
-        }
-        const path = await resolveAsset(session)(clip.source!.asset)
-        guard()
-        if (!path) throw new KernelError('not-found', '找不到视频媒体')
-        let tools: FilmRuntime
-        try {
-          tools = await runtime()
-        } catch {
-          throw new KernelError('unavailable', '需要 FFmpeg 才能分离原声')
-        }
-        guard()
-        const source = await probeAudio(tools, path, controller.signal)
-        guard()
-        if (!source.audio) throw new KernelError('invalid', '视频没有原声')
-        const duration = seconds(clip.frames, cut.fps)
-        dir = await mkdtemp(join(tmpdir(), 'picreation-film-audio-'))
-        const output = join(dir, 'source.wav')
-        const ended = await tools.process.run({
-          name: 'FFmpeg',
-          command: tools.ffmpeg,
-          args: [
-            '-hide_banner',
-            '-loglevel',
-            'error',
-            '-y',
-            '-i',
-            path,
-            '-map',
-            '0:a:0',
-            '-vn',
-            '-af',
-            [
-              `atrim=start=${seconds(clip.inFrame, cut.fps)}:duration=${seconds(clip.frames * clip.speed, cut.fps)}`,
-              'asetpts=PTS-STARTPTS',
-              ...tempo(clip.speed),
-              'aresample=48000',
-              'apad',
-            ].join(','),
-            '-t',
-            String(duration),
-            '-c:a',
-            'pcm_s16le',
-            output,
-          ],
-          signal: controller.signal,
-          onLine: () => undefined,
+      return explained(CHECK_MEDIA, async () => {
+        const media = await preflightCut(cut, resolve, { captions: output.captions })
+        if (await belowFloor(dataDir, diskFloor)) media.errors.push({ code: 'room', message: DISK_FULL })
+        if (media.errors.length) return media
+        const tools = await runtime().catch((error: unknown) => {
+          if (!(error instanceof NoFfmpeg)) throw error
+          media.errors.push({ code: error.state, message: error.message })
+          return null
         })
-        if (ended.code !== 0) throw new Error(ended.tail.at(-1) ?? 'FFmpeg 分离失败')
-        guard()
-        const checked = await probeAudio(tools, output, controller.signal)
-        if (!checked.audio || Math.abs(checked.duration - duration) > 1 / 48000) throw new Error('原声时长不符')
-        guard()
-        const asset = await session.project.putFile(output)
-        guard()
-        return { asset, kind: 'audio', name: `${clip.name} 原声`, duration: checked.duration }
-      } catch (error) {
-        if (error instanceof KernelError) throw error
-        throw new KernelError('unavailable', controller.signal.aborted ? '已取消原声分离' : '原声分离失败，请检查视频和 FFmpeg')
-      } finally {
-        extracting = undefined
-        if (dir) await rm(dir, { recursive: true, force: true })
-      }
+        if (!tools) return media
+        return preflightCut(cut, resolve, { format: output.format, captions: output.captions, runtime: tools })
+      })
     },
-    cancelFilm(job, ctx) {
-      requireScope(ctx.principal, 'edit')
-      if (!running || running.job !== job || running.client !== ctx.client) throw new KernelError('not-found', '未找到任务')
-      running.controller.abort()
+    async filmHasSound(asset, fetch = false) {
+      return explained(CHECK_MEDIA, async () => {
+        const path = await resolveAsset(current())(asset)
+        if (!path) throw new KernelError('not-found', '找不到视频媒体')
+        const tools = await runtime(undefined, fetch).catch((error: unknown) => {
+          if (fetch || !(error instanceof NoFfmpeg)) throw error
+          return null
+        })
+        if (!tools) return null
+        const source = await probe(tools, path)
+        if (!source) throw new KernelError('unavailable', '视频无法读取')
+        return source.audio
+      })
+    },
+    async cancelFilm(job, ctx) {
+      await current().films.cancel(job, ctx.principal)
     },
     async transcribeFilmSound(request, job, ctx) {
       requireScope(ctx.principal, 'edit')
       requireScope(ctx.principal, 'run')
       if (ctx.remote) throw new KernelError('refused', '请在本机转写')
       const session = current()
-      savedCut(session, request)
-      const sound = request.cut.sounds.find((sound) => sound.id === request.soundId)
-      if (!sound || sound.source.kind !== 'audio') throw new KernelError('not-found', '找不到这段声音')
-      if (request.cut.locked.includes(sound.track) || request.cut.locked.includes('captions'))
-        throw new KernelError('refused', '轨道已锁定')
-      if (running) throw new KernelError('conflict', '请等待当前任务完成')
-      const controller = new AbortController()
-      running = { job, client: ctx.client, controller }
-      try {
-        const source = await resolveAsset(session)(sound.source.asset)
+      const { soundId, language } = request
+      const now = () => savedCut(session, request, backends.info(accountOf(ctx.principal)))
+      const cut = now()
+      const sound = laidOut(cut).sounds.get(soundId)?.drawn
+      if (!sound?.source) throw new KernelError('not-found', '找不到这段声音')
+      const { asset } = sound.source
+      if (cut.locked.includes(sound.track) || cut.locked.includes('captions')) throw new KernelError('refused', '轨道已锁定')
+      const about = { id: job, kind: 'transcribe' as const, cut: cut.name, by: namedAccount(ctx.principal) }
+      return start(session, about, '转写失败，请检查音频和 Whisper 模型', async ({ signal }) => {
+        const source = await resolveAsset(session)(asset)
         if (!source) throw new KernelError('not-found', '找不到音频文件')
-        const text = await transcribe({
-          source,
-          sound,
-          fps: request.cut.fps,
-          language: request.language,
-          models: library.dir,
-          signal: controller.signal,
-          runtime,
-        })
-        if (current() !== session) throw new KernelError('conflict', '项目已切换')
-        savedCut(session, request)
+        const using = () => runtime(signal)
+        const text = await transcribe({ source, sound, fps: cut.fps, language, models: library.dir, temp, signal, runtime: using })
+        // The clip it is the sound of may play another version of its shot by now, which says something else.
+        if (!equal(laidOut(now()).sounds.get(soundId)?.drawn, sound)) throw changed()
         return text
-      } catch (error) {
-        if (controller.signal.aborted) throw new KernelError('refused', '已取消转写')
-        if (error instanceof KernelError) throw error
-        throw new KernelError('unavailable', '转写失败，请检查音频和 Whisper 模型')
-      } finally {
-        running = undefined
-      }
+      }).done
     },
-    async exportFilm(output, job, ctx) {
+    async exportFilm(output, ctx) {
       requireScope(ctx.principal, 'edit')
+      await explained(CHECK_MEDIA, room)
       const s = current()
-      savedCut(s, output)
-      if (running) throw new KernelError('conflict', '请等待当前任务完成')
-      const controller = new AbortController()
-      running = { job, client: ctx.client, controller }
-      const { signal } = controller
-      let dir: string | undefined
-      const guard = () => {
-        if (signal.aborted) throw new KernelError('refused', '已取消导出')
-        if (s !== current()) throw new KernelError('conflict', '项目已切换')
-        return savedCut(s, output)
-      }
-      try {
-        const tools = await runtime()
-        guard()
-        dir = await mkdtemp(join(tmpdir(), 'picreation-film-'))
-        const { cut, format, captions } = output
-        const rendered = await renderCut({
-          cut,
-          dir,
-          runtime: tools,
-          resolve: resolveAsset(s),
-          format,
-          captions,
-          signal,
-          progress: (fraction) => {
-            if (current() === s) emit('export', { job, done: Math.floor(fraction * 99), total: 100 })
-          },
+      const cut = savedCut(s, output, backends.info(accountOf(ctx.principal)))
+      const { episodeId, format, captions, mark } = output
+      const id = randomUUID()
+      const of = { episodeId, cutId: cut.id, format, captions, mark }
+      const about = { id, kind: 'export' as const, cut: cut.name, by: namedAccount(ctx.principal), output: of }
+      const make = async ({ signal, progress }: FilmWork, heard = (process: FilmRuntime['process']) => process) => {
+        const tools = await runtime(signal)
+        await inFolder('film-', async (dir) => {
+          const label = await filmLabel(s, cut, output)
+          const as = { format, captions, label, mark: mark && label !== undefined }
+          const used = { ...tools, process: heard(tools.process) }
+          const rendered = await renderCut({ cut, dir, runtime: used, resolve: resolveAsset(s), ...as, signal, progress, room })
+          const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
+          signal.throwIfAborted()
+          const stills = await Promise.all(
+            [framesAt.first, framesAt.middle, framesAt.last].map(async (path, i): Promise<FilmSource> => ({
+              kind: 'image',
+              asset: await s.project.putFile(path, label),
+              name: ['首帧', '中间帧', '尾帧'][i]!,
+            })),
+          )
+          const subtitles = rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}
+          const video: FilmSource = {
+            kind: 'video',
+            // Last, and not to be stopped after: a film without a record stays until the project's unused files are cleaned.
+            asset: await s.project.takeFile(rendered.output, signal),
+            poster: stills[0]!.asset,
+            width,
+            height,
+            duration,
+            name: cut.name,
+          }
+          const record: FilmExport = {
+            id,
+            created: Date.now(),
+            cutId: cut.id,
+            name: cut.name,
+            video,
+            stills,
+            frames,
+            fps: cut.fps,
+            audio,
+            black,
+            warnings: rendered.inspection.warnings,
+            ...subtitles,
+          }
+          await keepRecord(s, episodeId, record)
         })
-        guard()
-        const { width, height, frames, duration, audio, black, framesAt } = rendered.inspection
-        const stills = await Promise.all(
-          [framesAt.first, framesAt.middle, framesAt.last].map(async (path, i): Promise<FilmSource> => ({
-            kind: 'image',
-            asset: await s.project.putFile(path),
-            name: ['首帧', '中间帧', '尾帧'][i]!,
-          })),
-        )
-        const video: FilmSource = {
-          kind: 'video',
-          asset: await s.project.putFile(rendered.output),
-          poster: stills[0]!.asset,
-          width,
-          height,
-          duration,
-          name: cut.name,
-        }
-        const record: FilmExport = {
-          id: randomUUID(),
-          created: Date.now(),
-          cutId: cut.id,
-          name: cut.name,
-          video,
-          stills,
-          frames,
-          fps: cut.fps,
-          audio,
-          black,
-          warnings: rendered.inspection.warnings,
-          ...(rendered.captions ? { subtitles: await readFile(rendered.captions, 'utf8') } : {}),
-        }
-        // Merge into the latest revision so reviews received during encoding are retained.
-        const film = guard()
-        const episode = activeEpisode(film)
-        const updated = replaceEpisode(film, { ...episode, exports: [record, ...episode.exports] })
-        const result = s.execute(
-          { command: 'film.save', documentId: s.documentId, baseRev: s.bus.rev, args: { film: updated } },
-          ctx.principal,
-        )
-        if (!result.ok) throw new KernelError('conflict', '导出记录未保存')
-        await s.project.saved()
-        if (s.saved.state === 'failed') throw new KernelError('unavailable', '导出记录保存失败')
-        if (current() === s) emit('export', { job, done: 100, total: 100 })
-        return record
-      } catch (error) {
-        if (error instanceof KernelError) throw error
-        const message = error instanceof Error ? error.message : ''
-        throw new KernelError(
-          'unavailable',
-          signal.aborted
-            ? '已取消导出'
-            : /[\p{Script=Han}]/u.test(message)
-              ? message.split(/[\r\n：]/)[0]!
-              : '导出失败，请检查媒体文件和 FFmpeg',
-        )
-      } finally {
-        running = undefined
-        if (dir) await rm(dir, { recursive: true, force: true })
       }
+      if (!gateway) return start(s, about, CHECK_MEDIA, make).job
+      const filmMs = (pictureLength(cut) / cut.fps) * 1000
+      const turn = () => gateway.ask('filmTurn', {})
+      return start(s, about, CHECK_MEDIA, (at) => watched(at, filmMs, room, make), turn).job
     },
   }
 }

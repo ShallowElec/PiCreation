@@ -18,8 +18,9 @@ const SOURCE: Video = { width: 1280, height: 720, fps: 25, duration: 4, audio: t
 /**
  * The plugin with its steps, on a stand-in for FFmpeg through `context.process`: ffprobe describes the files in
  * `videos`, and ffmpeg writes nothing but records its arguments, and a join's output, as long as the two parts it joins.
+ * ffmpeg has `encoders`, and with the first of them it fails, saying `error`, when that is given.
  */
-function plugin() {
+function plugin({ encoders = ['libx264'], error }: { encoders?: string[]; error?: string } = {}) {
   const runners = new Map<string, EditStepRunner>()
   const videos = new Map<string, Video>([[INPUT, SOURCE]])
   const ran: string[][] = []
@@ -31,9 +32,13 @@ function plugin() {
       if (v.audio) streams.push({ codec_type: 'audio', codec_name: 'aac' } as (typeof streams)[number])
       onLine?.('stdout', JSON.stringify({ streams, format: { duration: String(v.duration) } }))
     } else if (args.includes('-encoders')) {
-      for (const line of [' ------', ' V....D libx264  H.264', ' A....D aac  AAC']) onLine?.('stdout', line)
+      for (const line of [' ------', ...encoders.map((name) => ` V....D ${name}  a picture`), ' A....D aac  AAC']) onLine?.('stdout', line)
     } else {
       ran.push(args)
+      if (error && args.includes(encoders[0]!)) {
+        onLine?.('stderr', error)
+        return { code: 187, tail: [error, 'Conversion failed!'] }
+      }
       const inputs = args.flatMap((a, i) => (args[i - 1] === '-i' ? [videos.get(a)] : []))
       const [first, second] = inputs
       if (args.join(' ').includes('concat') && first && second)
@@ -97,6 +102,35 @@ describe('修剪', () => {
     ['a range that starts past the video’s end', { start: 11, end: 12 }],
   ])('plan blocks %s', async (_, range) => {
     expect((await plugin().runner('trim').plan(call({ range }))).blocker).toBe('修剪范围太短')
+  })
+
+  /** The encoders a trim tried, one after the other, on a Mac whose ffmpeg fails with Apple's encoder and says `error`. */
+  async function tried(error: string, others: string[], cancelled = false) {
+    const { runner, videos, ran } = plugin({ encoders: ['h264_videotoolbox', ...others], error })
+    const { ctx } = context(videos, { kind: 'video' })
+    const run = runner('trim').run(call({ range: { start: 1, end: 2 } }), cancelled ? { ...ctx, signal: AbortSignal.abort() } : ctx)
+    const made = await run.then(
+      ({ outputs }) => outputs[0]?.path,
+      (failure: Error) => failure.message,
+    )
+    return { made, encoders: ran.flatMap((args) => args.filter((_, i) => args[i - 1] === '-c:v')) }
+  }
+  const REFUSED = '[h264_videotoolbox @ 0x80b024000] Cannot create compression session: -12902'
+
+  it('goes on with the next encoder when Apple’s refuses the video', async () => {
+    const { made, encoders } = await tried(REFUSED, ['libsvtav1', 'libvpx-vp9'])
+    expect(encoders).toEqual(['h264_videotoolbox', 'libsvtav1'])
+    expect(made).toBe('/run/trimmed.mp4')
+  })
+
+  it.each<[string, string, string[], boolean?]>([
+    ['another failure than the encoder’s', '[out#0/mp4 @ 0x80ac] Error writing trailer: No space left on device', ['libsvtav1']],
+    ['a cancel', REFUSED, ['libsvtav1'], true],
+    ['a refusal with no other encoder to go on with', REFUSED, []],
+  ])('fails at once after %s', async (_, error, others, cancelled) => {
+    const { made, encoders } = await tried(error, others, cancelled)
+    expect(encoders).toEqual(['h264_videotoolbox'])
+    expect(made).toContain('ffmpeg 出错')
   })
 })
 

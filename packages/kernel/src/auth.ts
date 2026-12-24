@@ -18,7 +18,7 @@ import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { RunOrigin } from './runs'
 import { tokenRequestSchema, type TokenRequest } from './shared/admin'
-import { ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
+import { actorOf, ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
 import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
 import { AGENT_SCOPES, DEVICE_KINDS } from './shared/gateway'
 import { KernelError } from './shared/rpc'
@@ -87,12 +87,7 @@ export function requireScope(principal: Principal | undefined, scope: Needs): vo
   if (why) throw new KernelError('forbidden', why)
 }
 
-/**
- * Who a page's commands, undos and redos are by: the owner, and an in-process caller with no principal, are `user`;
- * anyone else is `user:<id>`, so each person's steps are told apart and they undo only their own.
- */
-export const actorOf = (principal: Principal | undefined): Actor =>
-  !principal || principal.kind === 'owner' ? 'user' : `user:${principal.id}`
+export { actorOf }
 
 /** The account of the kernel's owner: on a single-user kernel every token's holder, the launch token's included. */
 export const OWNER = 'owner'
@@ -227,6 +222,8 @@ export class Principals {
   /** The codes waiting to be typed, in memory only: a restart voids them. */
   readonly #pairings = new Map<string, Pairing>()
   #saving = Promise.resolve()
+  /** Settles when the last use noted is written, for which nobody waits but `close`. */
+  #noted = Promise.resolve()
 
   /** `file` keeps the tokens made; `warn` hears what costs nothing else: a failed write of when one was last used, a token dropped. */
   constructor(file: string, launchToken: string, warn: (message: string) => void) {
@@ -278,7 +275,7 @@ export class Principals {
     if (stored.expiresAt !== null && now >= stored.expiresAt) return null
     if (stored.lastUsedAt === undefined || now - stored.lastUsedAt >= TOUCH_MS) {
       stored.lastUsedAt = now
-      this.#save().catch((error: unknown) => this.#warn(`could not note when a token was last used: ${String(error)}`))
+      this.#noted = this.#save().catch((error: unknown) => this.#warn(`could not note when a token was last used: ${String(error)}`))
     }
     return shown(stored)
   }
@@ -377,6 +374,11 @@ export class Principals {
   onRevoke(listener: (id: string) => void): () => void {
     this.#revoked.add(listener)
     return () => this.#revoked.delete(listener)
+  }
+
+  /** Settles once nothing more is written to the file. */
+  close(): Promise<void> {
+    return this.#noted
   }
 
   #save(): Promise<void> {

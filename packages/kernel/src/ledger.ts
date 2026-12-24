@@ -5,11 +5,11 @@
  * apart. It lives beside the project, one entry a line in `agent/ledger.jsonl`, appended and never rewritten. It is
  * not part of the document, so neither undo nor deleting or pasting a picture changes it: money spent stays spent.
  */
-import { appendFile, mkdir, readFile, truncate } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile, truncate } from 'node:fs/promises'
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { Lines } from './append'
 import { originSchema } from './runs'
 import { sumCosts } from './shared/image'
 import { costSchema } from './shared/steps'
@@ -39,9 +39,11 @@ export interface LedgerEntry {
   estimated: boolean
   /** `plan`, paid by a subscription the person holds, which costs nothing per call. */
   billing?: 'metered' | 'plan'
+  /** The paid request it was spent on, by id (`PaidRequest`), of which there is one entry. */
+  request?: string
 }
 
-const entrySchema = originSchema.extend({
+export const ledgerEntrySchema = originSchema.extend({
   at: z.number(),
   kind: z.enum(['llm', 'tool', 'run']),
   title: z.string(),
@@ -49,6 +51,7 @@ const entrySchema = originSchema.extend({
   cost: z.array(costSchema),
   estimated: z.boolean(),
   billing: z.enum(['metered', 'plan']).optional(),
+  request: z.string().optional(),
 }) satisfies z.ZodType<LedgerEntry>
 
 /** The JSON in `line`; undefined for none, which the caller reports as a damaged line. */
@@ -61,13 +64,12 @@ function json(line: string): unknown {
 }
 
 export class Ledger {
-  readonly #file: string
+  readonly #lines: Lines
   readonly #entries: LedgerEntry[]
   readonly #listeners: ((entry: LedgerEntry) => void)[] = []
-  #writing: Promise<void> = Promise.resolve()
 
   private constructor(file: string, entries: LedgerEntry[]) {
-    this.#file = file
+    this.#lines = new Lines(file)
     this.#entries = entries
   }
 
@@ -86,7 +88,7 @@ export class Ledger {
     const entries: LedgerEntry[] = []
     for (const [index, line] of whole.split('\n').entries()) {
       if (!line) continue
-      const entry = entrySchema.safeParse(json(line))
+      const entry = ledgerEntrySchema.safeParse(json(line))
       if (entry.success) entries.push(entry.data)
       else warn(`skipped line ${index + 1} of ${file}, which is not a ledger entry`)
     }
@@ -95,18 +97,14 @@ export class Ledger {
 
   /**
    * Records `entry`, which counts at once; the promise settles once it is on disk. Entries are written one after
-   * another, so the file keeps their order.
+   * another, so the file keeps their order, and one that could not be written goes with the next. One of a paid request
+   * that has an entry changes nothing: the app may have ended after it wrote that, and before the request's own record.
    */
   add(entry: LedgerEntry): Promise<void> {
+    if (entry.request !== undefined && this.#entries.some((e) => e.request === entry.request)) return Promise.resolve()
     this.#entries.push(entry)
     for (const listener of this.#listeners) listener(entry)
-    const line = `${JSON.stringify(entry)}\n`
-    const written = this.#writing.then(async () => {
-      await mkdir(dirname(this.#file), { recursive: true })
-      await appendFile(this.#file, line)
-    })
-    this.#writing = written.catch(() => undefined)
-    return written
+    return this.#lines.add(JSON.stringify(entry))
   }
 
   /** Has `listener` hear each entry as it is added. */
@@ -150,6 +148,6 @@ export class Ledger {
 
   /** Waits for every entry added so far to be written. */
   saved(): Promise<void> {
-    return this.#writing
+    return this.#lines.settled()
   }
 }

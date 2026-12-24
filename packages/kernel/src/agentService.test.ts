@@ -4,7 +4,7 @@ import type { Cost, Kind } from '@picreation/plugin-api'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
@@ -40,13 +40,19 @@ const backends: SessionBackends = {
     passes: unused,
   }),
   check: unused,
-  priced: () => false,
+  listed: () => undefined,
+  unpriced: () => undefined,
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
+  platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+  running: () => true,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
+  named: () => ({}),
+  quoted: async (named) => named,
   newRecipe: unused,
   current: () => undefined,
   starting: () => false,
@@ -88,6 +94,7 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
       llmSpent: () => undefined,
       spent: () => undefined,
       save: () => undefined,
+      openRequests: () => undefined,
       error: (e) => expect.fail(String(e)),
     },
     () => `node-${++ids}`,
@@ -115,7 +122,12 @@ const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =
  * `pay` does. `reply` answers each question as it is asked; `use` opens another project in the first one's place.
  */
 async function setup(
-  o: { models?: AgentModels; make?: (secrets: AgentSecrets) => AgentModels; reply?: (ask: PendingAsk) => AskReply } = {},
+  o: {
+    models?: AgentModels
+    make?: (secrets: AgentSecrets) => AgentModels
+    reply?: (ask: PendingAsk) => AskReply
+    error?: (message: string) => void
+  } = {},
 ) {
   const grants = new Grants()
   const opened = await openSession(dir, grants)
@@ -289,7 +301,7 @@ async function setup(
     emit: () => undefined,
     newId: () => `turn-${++turns}`,
     warn: (message) => expect.fail(message),
-    error: (message) => expect.fail(message),
+    error: o.error ?? ((message) => expect.fail(message)),
   })
   /** The receipt of `turn`, once it ended, as `account`, whose turn it was, is shown it. */
   const receipt = async (turn: string, account = OWNER): Promise<Receipt> => {
@@ -374,6 +386,16 @@ describe('AgentService', () => {
       expect(await receipt(turn)).toMatchObject({ outcome: 'error', message, detail: said, failure })
     },
   )
+
+  it('a turn the kernel itself could not run ends in words, what the system said kept for 明细 without its paths', async () => {
+    const broken = Object.assign(new Error("EROFS: read-only file system, open '/home/owner/data/agent.json'"), { code: 'EROFS' })
+    const error = vi.fn()
+    const { agent, receipt } = await setup({ models: { ...fauxAgentModels([]), resolve: () => Promise.reject(broken) }, error })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    const { message, detail } = await receipt(turn)
+    expect([message, detail]).toEqual(['这个位置只能读，不能写入', "EROFS: read-only file system, open 'agent.json'"])
+    expect(error).toHaveBeenCalledWith(`the agent's turn failed: ${broken.message}`)
+  })
 
   it('a key refused on a turn marks its provider 密钥无效 until the person logs in again', async () => {
     const refusal = fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'OpenAI API error (401): {}' })

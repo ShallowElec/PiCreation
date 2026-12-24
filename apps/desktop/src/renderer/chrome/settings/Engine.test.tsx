@@ -8,11 +8,12 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { LocalPath } from '../../firstRun/paths'
+import { StartWays } from '../../firstRun/paths'
 import { CANVAS, placeAt } from '../../places/places'
 import shellCss from '../../shell.css?raw'
 import { Store } from '../../store'
 import { toast } from '../../toast'
+import { runtimeAt } from './Components'
 import { ENGINE_LOGS, Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
 import { bytes } from './primitives'
 
@@ -225,6 +226,25 @@ it('an engine being installed says how much of its build has come, and offers no
   expect([shown.text().includes('22 MB / 44 MB'), shown.text().includes('固定版本')]).toEqual([true, false])
 })
 
+it.each<[string, Partial<BackendSummary>, Partial<LibraryItem>[]]>([
+  [
+    'runs with the build before',
+    { ready: true },
+    [
+      { id: 'engine:cuda12', problem: 'CUDA 12 版引擎无法启动' },
+      { id: 'engine:vulkan', active: true },
+    ],
+  ],
+  ['does not run', { problem: 'CUDA 12 版引擎无法启动' }, [{ id: 'engine:cuda12', active: true }]],
+])('an engine whose new build did not start, and that %s, says why on its card, where 重试 starts it again', async (_, b, items) => {
+  const builds = items.map((i) => ({ kind: 'engine', name: 'v1', state: 'installed', ...i }) as LibraryItem)
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const shown = place({ ...b, library: { items: builds } }, [])
+  expect([shown.text().includes('可用'), shown.text().includes('CUDA 12 版引擎无法启动')]).toEqual([b.ready === true, true])
+  await shown.click('重试')
+  expect(call).toHaveBeenCalledWith('use', ['engine:cuda12'], 'e')
+})
+
 it('the owner’s page on a server lists the server’s engines under 服务器引擎, as its own', () => {
   const store = placeStore({ id: 'moss@server', name: 'MOSS', machine: 'server', ready: true }, [])
   store.set({ server: { name: '书房', role: 'owner' }, serverState: { online: true, view: null } })
@@ -423,6 +443,15 @@ it.each([
   expect(mount(<Engines store={store} />).text()).toContain(bytes(total))
 })
 
+it.each<[string, EnvInfo['state'], string]>([
+  ['the app installed as a Python environment is its own', 'ready', 'PiCreation 安装'],
+  ['the person runs is theirs, though the app could install one', 'absent', '自行安装'],
+])('a ready engine without builds that %s', (_, state, said) => {
+  const store = placeStore({ ready: true, modelCount: 1 }, [])
+  store.set({ envs: [{ plugin: 'acme.engine', id: 'env', name: '运行环境', state, previous: false }] })
+  expect(mount(<Engines store={store} />).text()).toContain(said)
+})
+
 it('the place holds the whole log at its foot, which has no other way to it', async () => {
   vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
   vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
@@ -518,9 +547,14 @@ it('a log line that names where to fix it leads there', async () => {
 
 /**
  * The place with local engines 甲 and 乙, of plugins `acme.a` and `acme.b`, whose manifests name the runtimes in
- * `declared`, and with the runtimes `components` and `acme.a`'s Python environment.
+ * `declared`, and with the runtimes `components` and `acme.a`'s Python environment; opened for runtime `sought`.
  */
-function runtimesPlace(declared: Record<'甲' | '乙', string[]>, components: Partial<ComponentInfo>[], env: EnvInfo['state'] = 'ready') {
+function runtimesPlace(
+  declared: Record<'甲' | '乙', string[]>,
+  components: Partial<ComponentInfo>[],
+  env: EnvInfo['state'] = 'ready',
+  sought?: string,
+) {
   const engines = [
     { id: '甲', plugin: 'acme.a' },
     { id: '乙', plugin: 'acme.b' },
@@ -547,7 +581,9 @@ function runtimesPlace(declared: Record<'甲' | '乙', string[]>, components: Pa
     preferences: {},
     principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
-  return mount(<Engines store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  if (sought) store.set({ place: runtimeAt(store.state, sought) })
+  return mount(<Engines store={store} />)
 }
 
 it('an engine lists the runtimes its manifest names and its Python environment, and those no engine uses stand once below', async () => {
@@ -575,6 +611,15 @@ it('a runtime two engines use shows under each, and nowhere else', async () => {
   expect(shown.text()).not.toContain('其他运行环境')
 })
 
+it.each([
+  ['on the card of an engine that uses it', ['shared-lib'], ['收起运行环境']],
+  ['below the cards when no engine does', [], []],
+])('a link to a runtime shows it %s', (_, used, unfolded) => {
+  const shown = runtimesPlace({ 甲: [], 乙: used }, [{ id: 'shared-lib', name: '共用库' }], 'ready', 'shared-lib')
+  expect(shown.said().filter((label) => label === '收起运行环境')).toEqual(unfolded)
+  expect(shown.tagged('li').filter((row) => row['data-found'])).toEqual([expect.objectContaining({ 'data-setting': 'shared-lib' })])
+})
+
 it('a runtime this machine cannot run says 不支持, with why on hover, and the CUDA major it is for beside its name', async () => {
   const shown = runtimesPlace({ 甲: ['cudnn'], 乙: [] }, [
     { id: 'cudnn', name: 'cuDNN', cuda: 12, state: 'unavailable', problem: '没有 NVIDIA 显卡' },
@@ -582,6 +627,21 @@ it('a runtime this machine cannot run says 不支持, with why on hover, and the
   await shown.click('运行环境')
   expect(shown.tagged('span').some((a) => a['data-tip'] === '不支持：没有 NVIDIA 显卡')).toBe(true)
   expect([shown.text().includes('CUDA 12'), shown.text().includes('没有 NVIDIA 显卡')]).toEqual([true, false])
+})
+
+it('a runtime that did not install says why, with what the source answered behind 详情', async () => {
+  const problem = '下载源上没有这个文件：换源重试'
+  const detail = 'HTTP 404 from github.com'
+  const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'spare-lib', name: '备用库', state: 'failed', problem, detail }])
+  expect([shown.text().includes(problem), shown.text().includes(detail)]).toEqual([true, false])
+  await shown.click('详情')
+  expect(shown.text()).toContain(detail)
+})
+
+it('a runtime that came with the app says 内置 and its version, and can be neither downloaded, updated nor removed', () => {
+  const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'ffmpeg', name: 'FFmpeg', state: 'bundled', version: '9.0.2' }])
+  expect([shown.text().includes('内置'), shown.text().includes('v9.0.2')]).toEqual([true, true])
+  expect(shown.said().filter((label) => ['下载', '更新', '删除'].includes(label))).toEqual([])
 })
 
 it('a runtime with a newer version says 可更新 as a state pill, whose tip names the version', () => {
@@ -722,6 +782,7 @@ function modellessStart(plans: StarterPlan[]): { store: Store; info: FirstRunInf
     } as unknown as Store['state']['backend'],
     envs: [{ plugin: 'diffusers', id: 'diffusers', name: '运行环境', state: 'absent', previous: false, bytes: 26e8 }],
     downloads: { downloads: [], net: {} as never, upstreams: [] },
+    models: { models: [], found: [], folders: [] } as unknown as Store['state']['models'],
     contributions: {
       entries: [
         {
@@ -748,7 +809,6 @@ function modellessStart(plans: StarterPlan[]): { store: Store; info: FirstRunInf
     plans,
     found: [],
     disk: { path: '/data/models', freeBytes: 100e9, totalBytes: 500e9 },
-    projectsDisk: { freeBytes: 100e9, totalBytes: 500e9 },
     sampleBoard: false,
   }
   vi.spyOn(api, 'firstRun').mockResolvedValue(info)
@@ -756,20 +816,21 @@ function modellessStart(plans: StarterPlan[]): { store: Store; info: FirstRunInf
   return { store, info }
 }
 
-it.each([
-  ['a starter plan the kernel finds fits leads with its engine', [SD15_PLAN], 'Diffusers'],
-  ['no starter plan fits leads with the start’s engine alone', [], 'sd.cpp'],
-])('where the recommended start has no model, 引擎与平台 and the first-run map agree: %s', async (_, plans, engine) => {
-  const { store, info } = modellessStart(plans)
-  const map = mount(<LocalPath store={store} lookup={info} recheck={() => undefined} recommended />)
-  await map.settle()
-  const offered = ['Diffusers', 'sd.cpp'].filter((name) => map.text().includes(name))
+it.each<[string, StarterPlan[], string[], string]>([
+  ['a starter plan the kernel finds fits leads with its engine, the one offered there', [SD15_PLAN], ['Diffusers'], 'Diffusers'],
+  ['no starter plan fits leads with the start’s engine alone, which would start nothing there', [], [], 'sd.cpp'],
+])('where the recommended start has no model, 引擎与平台 and the empty canvas agree: %s', async (_, plans, engines, engine) => {
+  const { store } = modellessStart(plans)
+  const ways = mount(<StartWays store={store} started={() => undefined} />)
+  await ways.settle()
+  await ways.click('其他模型')
+  const offered = ['Diffusers', 'sd.cpp'].filter((name) => ways.text().includes(name))
   const shown = mount(<Engines store={store} />)
   await shown.settle()
   const installs = shown.tagged('button').flatMap((a) => (a.class?.split(' ').includes('engine-install') ? [a.class.split(' ')] : []))
   // The first card after the part's heading is the one that leads.
   expect({ offered, leads: shown.headings()[1], primary: installs.map((c) => c.includes('primary')) }).toEqual({
-    offered: [engine],
+    offered: engines,
     leads: engine,
     primary: [true, false],
   })

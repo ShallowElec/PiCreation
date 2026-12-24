@@ -9,10 +9,12 @@ export {
   type UndoTarget,
 } from './bus'
 export { builtinCommands, removeAt } from './builtins'
-export { defineCommand, type Actor, type CommandDef, type Effect } from './commands'
+export { defineCommand, type Actor, type CommandDef, type Effect, type Sender } from './commands'
 export {
   emptyDocument,
   equal,
+  isItems,
+  isPlainObject,
   stacked,
   type Change,
   type EdgeRecord,
@@ -21,5 +23,6 @@ export {
   type Position,
   type ProjectDocument,
 } from './document'
-export type { Conflict } from './history'
+export type { Conflict, Restate } from './history'
+export { merge, origin, stretches, type Clash } from './merge'
 export { CommandError, type Transaction } from './transaction'

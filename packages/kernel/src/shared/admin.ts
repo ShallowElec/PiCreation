@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type { RunState } from './api'
 import type { Principal } from './auth'
 import { SCOPES } from './auth'
+import type { FilmJob } from './filmExport'
 import { absolutePath, call, type CallTable } from './rpc'
 import type { DownloadGroup } from './models'
 import { costSchema } from './steps'
@@ -79,10 +80,14 @@ export type LanShareState = Pick<RemoteState, 'enabled' | 'port' | 'urls' | 'net
 
 /** What is under way or waiting on the kernel, each as `session` and `agentState` show it. */
 export interface Work {
+  /** Why the open project's file lacks its last changes, in words, tried again just now; null when it has them. */
+  unsaved: string | null
   /** The open project's runs. */
   runs: Pick<RunState, 'state'>[]
   /** The owner's built-in agent turns under way. */
   turns: number
+  /** The open project's film job, while it runs. */
+  film: Pick<FilmJob, 'kind' | 'cut'> | null
   /** The download queue, this machine's then each remote machine's. */
   downloads: Pick<DownloadGroup, 'state'>[]
 }

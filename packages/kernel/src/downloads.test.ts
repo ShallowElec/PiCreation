@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DownloadInfo, ModelKind } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpError } from './download'
 import { Downloads, requestSchema, within, type QueueEvents } from './downloads'
 import { compile, type MirrorSettings } from './net/mirrors'
 import { Net, type Progress, type Served } from './net/service'
@@ -138,8 +139,8 @@ async function open(
       deleted: (file) => deleted.push(file),
       kept: (folder) => folder === kept,
       ...(hashed ? { hashed } : {}),
-      error: (message) => {
-        throw new Error(message)
+      error: (what, error) => {
+        throw new Error(what, { cause: error })
       },
     },
     net,
@@ -225,8 +226,8 @@ describe('Downloads', () => {
       {
         changed() {},
         finished: async () => {},
-        error: (message) => {
-          throw new Error(message)
+        error: (what, error) => {
+          throw new Error(what, { cause: error })
         },
       },
       { download },
@@ -708,6 +709,7 @@ describe('Downloads as pages see them', () => {
     const other = queue.add('test', { ...request('base'), group: second })
     await queue.cancel(own)
     release()
+    await until((list) => list.some((d) => d.id === own && d.state === 'cancelled'))
     await Promise.all([queue.finished(shared), queue.finished(other)])
     expect(await readFile(join(dir, 'encoder'))).toEqual(content)
     expect(queue.groups(dir).map((g) => [g.name, g.state, g.parts.map((p) => p.name)])).toEqual([
@@ -759,15 +761,17 @@ describe('Downloads as pages see them', () => {
     ])
   })
 
-  it('tries a download whose bytes failed their checksum again from another source', async () => {
+  it.each<[string, (queue: Downloads, id: string) => string]>([
+    ['resumed', (queue, id) => (queue.resume(id), id)],
+    ['asked for anew', (queue) => queue.add('test', request('model.safetensors', { sha256 }))],
+  ])('tries a download whose bytes failed their checksum again from another source when it is %s', async (_, again) => {
     corrupt = true
     const { queue } = await open(viaMirror)
     const id = queue.add('test', request('model.safetensors', { sha256 }))
     await expect(queue.finished(id)).rejects.toThrow('校验失败')
     expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: '镜像', problem: expect.stringContaining('校验失败') })
     seen = []
-    queue.resume(id)
-    await queue.finished(id)
+    await queue.finished(again(queue, id))
     expect(await readFile(join(dir, 'model.safetensors'))).toEqual(content)
     expect(seen.every((s) => !s.url.startsWith('/mirror/'))).toBe(true)
   })
@@ -782,7 +786,7 @@ describe('Downloads as pages see them', () => {
       if (!failed) {
         failed = true
         progress({ bytes: CHUNK, total: content.length, source: { id: 'site', name: 'Site' } })
-        return Promise.reject(new Error('HTTP 404'))
+        return Promise.reject(new HttpError(404, { url: base }))
       }
       // Until stopped, which the queue may do before it gets here.
       return new Promise<never>((_, reject) => {
@@ -807,25 +811,48 @@ describe('Downloads as pages see them', () => {
 
   const errno = (message: string, code: string) => Object.assign(new Error(message), { code })
 
-  it.each<[string, Error, string]>([
-    ['an HTTP status a source answered', new Error('HTTP 404'), '下载源上没有这个文件：换源重试'],
-    ['a full disk', errno('ENOSPC: no space left on device, write', 'ENOSPC'), '磁盘空间不足，腾出空间后重试'],
+  it.each<[string, Error, string, string?]>([
+    [
+      'an HTTP status a source answered',
+      new HttpError(404, { url: 'https://a.test/f' }),
+      '下载源上没有这个文件：换源重试',
+      'HTTP 404 from a.test',
+    ],
+    [
+      'a refusal, which a login may mend',
+      new HttpError(403, { url: 'https://a.test/f' }),
+      '下载源拒绝访问：先在网站上登录或填写访问令牌',
+      'HTTP 403 from a.test',
+    ],
+    [
+      'a full disk',
+      errno("ENOSPC: no space left on device, open '/home/ann/models/f'", 'ENOSPC'),
+      '磁盘空间不足，腾出空间后重试',
+      "ENOSPC: no space left on device, open 'f'",
+    ],
     [
       'a connection that broke off',
       new TypeError('fetch failed', { cause: errno('read ECONNRESET', 'ECONNRESET') }),
       '无法连接下载源：检查网络或代理后重试',
+      'fetch failed: read ECONNRESET',
     ],
     ['the downloader’s own sentence', new Error('下载地址跳转次数太多'), '下载地址跳转次数太多'],
-    ['anything else, after what it is', new Error('boom'), '下载失败（boom）'],
-  ])('says why a download failed in a sentence: %s', async (_, error, problem) => {
-    const download = () => Promise.reject(error)
-    const events = { changed() {}, finished: async () => {}, error() {} }
-    const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
-    queues.push(queue)
-    await queue.load()
-    await expect(queue.finished(queue.add('test', request('a')))).rejects.toThrow(problem)
-    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', problem })
-  })
+    ['anything else', new Error('boom'), '下载失败，请重试', 'boom'],
+  ])(
+    'says why a download failed in a sentence, with what it came in, and tells the log the error itself: %s',
+    async (_, error, problem, detail) => {
+      const download = () => Promise.reject(error)
+      const failed = vi.fn()
+      const events = { changed() {}, finished: async () => {}, error() {}, failed }
+      const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
+      queues.push(queue)
+      await queue.load()
+      await expect(queue.finished(queue.add('test', request('a')))).rejects.toThrow(problem)
+      expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', problem })
+      expect(queue.list()[0]?.detail).toBe(detail)
+      expect(failed).toHaveBeenCalledWith(expect.any(String), error)
+    },
+  )
 
   it('fails a download whose folder cannot take it now, saying why, before fetching anything', async () => {
     const download = vi.fn()

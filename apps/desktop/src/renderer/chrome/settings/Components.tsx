@@ -8,7 +8,9 @@ import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/ke
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { localStart, type LocalStart } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
-import { useStore, type Store } from '../../store'
+import { placeAt, type Where } from '../../places/places'
+import { Said } from '../../said'
+import { useStore, type State, type Store } from '../../store'
 import { BLOCKED, blockedTip, Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
@@ -22,6 +24,8 @@ type Engine = Pick<BackendSummary, 'id' | 'plugin' | 'name' | 'ownName' | 'machi
  */
 function lookOf(c: ComponentInfo): { tone: Tone; word: string; tip?: string } | undefined {
   switch (c.state) {
+    case 'bundled':
+      return { tone: 'ok', word: '内置' }
     case 'system':
       return { tone: 'ok', word: '系统已安装' }
     case 'installed':
@@ -49,7 +53,8 @@ export function useOwnEngines(store: Store): BackendSummary[] {
 }
 
 /** The machine whose engines the page shows as its own: on a server's page, the server. */
-const useOwnMachine = (store: Store) => useStore(store, (s) => (s.server ? SERVER_MACHINE : undefined))
+const ownMachine = (state: State) => (state.server ? SERVER_MACHINE : undefined)
+const useOwnMachine = (store: Store) => useStore(store, ownMachine)
 
 /** The start recommended on the machine whose engines the page shows (`localStart`). */
 export function useOwnStart(store: Store): LocalStart | undefined {
@@ -72,18 +77,28 @@ export function uses(entries: readonly Contribution[], b: Engine, c: ComponentIn
   return declared?.data.components?.includes(c.id) ?? false
 }
 
+/** Where the place shows runtime `id`: unfolded on the card of an engine that uses it, or below the cards. */
+export function runtimeAt(state: State, id: string): Where {
+  const { backend, components, contributions } = state
+  const c = components.find((x) => x.id === id)
+  const engine = c && backend.backends.find((b) => !b.cloud && b.machine === ownMachine(state) && uses(contributions.entries, b, c))
+  return { ...placeAt('engine', engine?.plugin), setting: id }
+}
+
 /**
- * One shared runtime: whether this machine has it, the one the app downloaded, or neither, and what to do. Removing one
- * that `others`, the names of other engines, use too asks first and names them, as they lose it as well.
+ * One shared runtime: whether it came with the app, is on this machine, was downloaded by the app or none of these, and
+ * what to do. Removing one that `others`, the names of other engines, use too asks first and names them, as they lose it
+ * as well.
  */
-function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] }) {
+function ComponentRow({ store, c, others = [] }: { store: Store; c: ComponentInfo; others?: string[] }) {
+  const found = useStore(store, (s) => s.place.setting === c.id)
   const [removing, setRemoving] = useState(false)
   const progress = c.progress
   const downloading = c.state === 'downloading'
   const fraction = progress?.fraction ?? 0
   // A speed of 0 is a stall, not a speed: it is left out, as before any is measured.
   const speed = (downloading && progress?.bytesPerSecond) || undefined
-  const onDisk = c.state === 'system' || c.state === 'installed' || c.state === 'update'
+  const onDisk = c.state === 'bundled' || c.state === 'system' || c.state === 'installed' || c.state === 'update'
   const look = lookOf(c)
   // What went wrong is a sentence of its own under the row, not a tip: an error stays in sight.
   const problem = c.state === 'failed' || c.state === 'missing' ? c.problem : undefined
@@ -91,7 +106,7 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
   const disk = c.state === 'installed' || c.state === 'update' ? c.disk : undefined
   const remove = () => void act.components.remove(c.id).finally(() => setRemoving(false))
   return (
-    <li className={`library-item ${c.state}`}>
+    <li className={`library-item ${c.state}`} data-setting={c.id} data-found={found || undefined}>
       <div className="library-text">
         <span className="library-name">
           {c.name}
@@ -106,6 +121,7 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
         {c.licence && <small>{c.licence}</small>}
         {downloading && <Meter value={fraction} progress label="下载中" valueText={`${Math.round(fraction * 100)}%`} />}
         {problem && <small className="bad">{problem}</small>}
+        {problem && c.detail && <Said text={c.detail} />}
         {((onDisk && (c.version || c.path)) || size !== undefined || disk !== undefined || speed !== undefined) && (
           <span className="library-facts">
             {onDisk && c.version && (
@@ -186,13 +202,13 @@ export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
   const engines = useOwnEngines(store)
   const others = (c: ComponentInfo) => engines.filter((o) => o.id !== b.id && uses(entries, o, c)).map((o) => o.ownName ?? o.name)
   return (
-    <Group title="运行环境" note="优先用系统里已装的版本，缺少时才下载；几个引擎共用的只下载一份。">
+    <Group title="运行环境" note="应用内置的优先，其次用系统里已装的，缺少时才下载；几个引擎共用的只下载一份。">
       <ul className="library">
         <EnvRows envs={envs} />
         {components
           .filter((c) => uses(entries, b, c))
           .map((c) => (
-            <ComponentRow key={c.id} c={c} others={others(c)} />
+            <ComponentRow key={c.id} store={store} c={c} others={others(c)} />
           ))}
       </ul>
       <Recheck />
@@ -216,7 +232,7 @@ export function OtherRuntimes({ store }: { store: Store }) {
       <ul className="library">
         <EnvRows envs={envs} plugins={plugins} />
         {components.map((c) => (
-          <ComponentRow key={c.id} c={c} />
+          <ComponentRow key={c.id} store={store} c={c} />
         ))}
       </ul>
       <Recheck />

@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { isPublicAddress } from '../net/address'
 import type { Net } from '../net/service'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { messageOf } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { MAX_TEXT } from './dispatcher'
 import { htmlToText } from './docText'
@@ -107,9 +108,6 @@ function split(text: string, size: number): string[] {
   }
   return pages.length ? pages : ['']
 }
-
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? (error.cause instanceof Error ? `${error.message} (${error.cause.message})` : error.message) : String(error)
 
 const failed = (text: string): ToolResult => ({ text, isError: true })
 

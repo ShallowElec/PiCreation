@@ -200,6 +200,7 @@ test('a LoRA imported while no engine is installed says 未安装 in its details
     'picreation.a1111',
     'picreation.backend-diffusers',
     'picreation.backend-moss',
+    'picreation.backend-onnx',
     'picreation.backend-sdcpp',
     'picreation.comfyui',
   ]
@@ -385,7 +386,13 @@ test('a model site’s window goes back, forward, to a typed address and closes 
     await address.press('Enter')
     await expect(address).toHaveValue('https://huggingface.co/datasets')
 
-    await bar.getByRole('button', { name: '关闭窗口' }).click()
+    // The click closes its own page, which may be gone before the click is acknowledged.
+    await bar
+      .getByRole('button', { name: '关闭窗口' })
+      .click()
+      .catch((e: unknown) => {
+        if (!bar.isClosed()) throw e
+      })
     await expect.poll(() => app.windows().some((p) => URL.parse(p.url())?.host === 'huggingface.co')).toBe(false)
   } finally {
     await app.close()

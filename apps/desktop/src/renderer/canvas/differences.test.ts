@@ -3,7 +3,8 @@ import type { ModelField } from '@picreation/plugin-api'
 import { defaultRecipe, IMAGE, PROMPT, type Input, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
-import { diffChips, diffLine, differences, settingsPatch } from './differences'
+import { storyOf } from '../storyboard/fakeStory'
+import { changedSince, diffChips, diffLine, differences, resultDifferences, settingsPatch } from './differences'
 
 // The page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -69,6 +70,18 @@ it.each<[string, Result, string[]]>([
   expect(differences(then, now, names).map(diffLine)).toEqual(lines)
 })
 
+it.each([
+  ['alike while its shot says the same', '船靠岸', []],
+  ['with another prompt once its shot says something else', '船离岸', ['提示词不同']],
+])('a result of a card that follows its shot was made %s', (_, action, lines) => {
+  const params = { name: '镜头 1', shotId: 's1', recipe: { ...base, prompt: '' }, results: [], current: 0, size: 256 }
+  const nodes = { ...storyOf('s1', action), p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }
+  const then = result({ prompt: '船靠岸' }, 7, [])
+  const made = { ...then.made!, followed: '船靠岸' }
+  const doc = { nodes, edges: {} } as unknown as ProjectDocument
+  expect(resultDifferences(doc, 'p', { ...then, made }, params.recipe, names).map(diffLine)).toEqual(lines)
+})
+
 it('a picture imported rather than made here has nothing to compare', () => {
   const imported = { asset: asset(1), width: 4, height: 3 }
   expect([differences(imported, result(), names), differences(result({}, 8), imported, names)]).toEqual([[], []])
@@ -105,4 +118,20 @@ it.each<[string, Partial<Recipe>, Partial<Recipe>, boolean, Partial<Recipe>]>([
   ],
 ])('用这张的参数 sends %s', (_, own, made, fed, patch) => {
   expect(settingsPatch(picture({ ...base, ...own }, fed), 'p', { recipe: { ...base, ...made }, inputs: [] })).toEqual(patch)
+})
+
+it.each<[string, Partial<Recipe>, Input[], string | null]>([
+  ['nothing', {}, [], null],
+  ['the words and a setting, by name', { prompt: '雪山', steps: 20 }, [], '提示词、步数已更改'],
+  ['the picture an input shows', {}, [input('reference', 'ref', 2)], '输入图片已更改'],
+])('a picture tells what changed since its result was made: %s', (_, own, inputs, words) => {
+  const { p } = picture({ ...base, ...own }, false).nodes
+  const params = { name: '参考', recipe: null, results: [{ asset: asset(1), width: 4, height: 3 }], current: 0, size: 256 }
+  const ref = { id: 'ref', type: IMAGE, position: { x: 0, y: 0 }, params }
+  const line = { id: 'e', from: { node: 'ref', port: 'image' }, to: { node: 'p', port: 'reference' } }
+  const doc = {
+    nodes: { p: { ...p!, params: { ...(p!.params as object), results: [result({}, 7, inputs)] } }, ...(inputs.length ? { ref } : {}) },
+    edges: inputs.length ? { e: line } : {},
+  } as ProjectDocument
+  expect(changedSince(doc, 'p', names.field)).toBe(words)
 })

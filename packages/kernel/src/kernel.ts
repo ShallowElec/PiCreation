@@ -8,9 +8,9 @@
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
-import { mkdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
@@ -26,8 +26,11 @@ import { envProxy } from './download'
 import { Downloads } from './downloads'
 import { FileStore } from './fileStore'
 import { EditSteps } from './editSteps'
+import { embeddedPrompt } from './embedded'
+import { ownFfmpeg, workerFfmpeg } from './film/ffmpeg'
 import { FORMAT } from './formats'
 import { GpuArbiter } from './gpu/arbiter'
+import { runFailure } from './gpu/fixes'
 import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
@@ -44,6 +47,9 @@ import { SshHome } from './machines/ssh'
 import { freePort } from './machines/sshTransport'
 import { MachineServing } from './machines/serving'
 import { ServerTunnels } from './machines/tunnels'
+import { ffmpegIndexers, type FfmpegRuns } from './materials/ffmpeg'
+import { Materials } from './materials/materials'
+import { IndexerProcess } from './materialsIndexer'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { ModelLibrary } from './modelLibrary'
@@ -56,15 +62,15 @@ import { openSession } from './openSession'
 import { GatewayPersons, PrefsPersons } from './person'
 import { personalViews, type Personal } from './personal'
 import type { GatewayLink, WorkerLink } from './gatewayLink'
-import type { KernelParts } from './parts'
+import type { KernelParts, Leaving } from './parts'
 import { givenArgs, ownFolder, shownError, shownResult } from './ownFolder'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { personalCredentials, PluginManager } from './pluginManager'
-import { ProcessSupervisor } from './processes'
+import { ProcessSupervisor, runSpecSchema } from './processes'
 import { PrefsStore } from './prefs'
-import { PROJECT_FILE } from './project'
-import { Projects } from './projects'
+import { ASSETS, folderGone, folderThere, namesIn, PROJECT_FILE, refuseMissing } from './project'
+import { hasProject, holdsProject, Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
 import { LAN_SHARE, Remote, type Listener } from './remote'
@@ -90,6 +96,7 @@ import { firstRunRoutes } from './routes/firstRun'
 import { logsRoutes } from './routes/logs'
 import { collaborationRoutes } from './routes/collaboration'
 import { machinesRoutes } from './routes/machines'
+import { materialsRoutes } from './routes/materials'
 import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
 import { projectRoutes } from './routes/project'
@@ -97,6 +104,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
+import { shownWith } from './said'
 import {
   keyFile,
   keychainVault,
@@ -128,16 +136,19 @@ import {
   type Session as SessionInfo,
   type Settings,
 } from './shared/api'
+import { filmUnderWay } from './shared/filmExport'
 import { isPictureAsset, runnableModels } from './shared/image'
 import { statusProblem } from './shared/http'
+import { materialsCalls } from './shared/calls/materials'
 import type { DownloadsState, NetSettings } from './shared/models'
 import type { FirstRunInfo } from './shared/firstRun'
 import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
-import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
+import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedDefault } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
-import type { ThumbWidth } from './shared/thumbs'
+import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
+import { uprightCopies } from './upright'
 import { Dispatcher, Plans, startTask } from './tools/dispatcher'
 import { editTools } from './tools/edit'
 import { editPicture } from './tools/editPicture'
@@ -161,7 +172,6 @@ import {
   workerRoutes,
   viewerOf,
 } from './worker'
-import { pathCutter } from './withoutPaths'
 import { CarriedModels, carriedTo } from './workerCarried'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
@@ -169,9 +179,11 @@ import { DownloadRequests } from './workerRequests'
 import { GpuRate } from './workerRate'
 import { WorkerUsage } from './workerUsage'
 import { haltMachine, IdleShutdown, underway } from './idleShutdown'
+import { NEW_PROJECT } from './shared/calls/project'
+import { messageOf, saying } from './shared/reason'
 import { workerCalls, type RequestedDownload } from './shared/calls/worker'
 import { SERVER_MACHINE } from './shared/calls/machines'
-import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
+import { recordInstall, Workspace } from './workspace'
 
 interface CommonOptions {
   /** Where the kernel keeps preferences, thumbnails, runtimes, installed plugins and the plugins' own data. */
@@ -185,6 +197,8 @@ interface CommonOptions {
    * its own; without it none is offered.
    */
   sampleBoard?: string
+  /** The folder of the `ffmpeg` and `ffprobe` that came with the app, used before any other on the machine. */
+  ffmpeg?: string
   /** Lets `installPlugin` install from a folder or an archive. */
   allowUnlistedPlugins?: boolean
   /**
@@ -228,14 +242,19 @@ interface CommonOptions {
    */
   project?: string
   /**
-   * Hears how many runs, queued or running, and agent turns are under way whenever either number changes, so a server
-   * keeps the kernel up while they are.
+   * Hears what is under way whenever that changes, so that a server keeps the kernel up meanwhile, and a project that is
+   * exported where it is.
    */
-  busyChanged?(busy: { runs: number; turns: number }): void
+  busyChanged?(busy: Busy): void
   /** With `project`, hears the ids of its share links once it is open and whenever they change, as a server routes them. */
   sharesChanged?(ids: string[]): void
   /** The name of the server whose gateway started the kernel, which its pages show (`Session.server`). */
   serverName?: string
+  /**
+   * The free bytes of its disk below which a worker takes no new job and no download a kernel client starts, and a
+   * project's kernel exports no film, as a server's gateway sets it: the disk holds everyone's projects too.
+   */
+  diskFloor?: number
   /**
    * The server's gateway that started the kernel, with `project`: it keeps each person's own state (`GatewayPersons`)
    * and the projects, so opening, making and trashing one goes to it, and opening another is going to that one's page.
@@ -272,6 +291,12 @@ interface CommonOptions {
   mcpLaunch?: () => McpLaunch
 }
 
+/**
+ * What goes on in a kernel with no one acting: how many runs, queued or running, agent turns and film jobs, and the
+ * folder of the project each export reads. `unsaved`, the last changes could not be written, which is tried again.
+ */
+export type Busy = Record<'runs' | 'turns' | 'films', number> & { exports: string[]; unsaved: boolean }
+
 export type KernelOptions = CommonOptions &
   (
     | {
@@ -300,11 +325,6 @@ export type KernelOptions = CommonOptions &
          * no way to halt the machine is made at all.
          */
         noHalt?: boolean
-        /**
-         * The free bytes of its disk below which it takes no new job and no download a kernel client starts, as a
-         * server's gateway sets it: the disk holds everyone's projects too.
-         */
-        diskFloor?: number
       }
   )
 
@@ -366,6 +386,12 @@ export interface Kernel extends Api {
   thumbnailAt(asset: string, path: string, width: ThumbWidth): Promise<Uint8Array | null>
   /** A WebP of a picture of the project `key` names in the last `listProjects`, as `thumbnail` makes; null for any other. */
   libraryThumbnail(key: string, asset: string, width: ThumbWidth): Promise<Uint8Array | null>
+  /** Keeps a file, the body of `POST /materials`, for `addMaterials`; returns its upload id. */
+  uploadMaterial(body: AsyncIterable<Uint8Array>): Promise<string>
+  /** The file `hash` of 素材库 and the media type it is served as (`Materials.file`). */
+  materialFile(hash: string): ReturnType<Materials['file']>
+  /** A WebP of a file of 素材库 (`Materials.thumbnail`). */
+  materialThumbnail(hash: string, width: ThumbWidth): ReturnType<Materials['thumbnail']>
   /** Who holds `token`, the launch token or one made since; null for an unknown, revoked or expired one. */
   authenticate(token: string): Principal | null
   /** Redeems a pairing code for a device's token; null for a code that is wrong, used, void or expired. */
@@ -383,13 +409,17 @@ export interface Kernel extends Api {
   skillFile(path: string): Promise<Uint8Array | null>
   /** Adds a line of the kernel's own to the app's log, where the user reads what went wrong. */
   log(level: LogLevel, message: string): void
+  /** Resolves once the log's file has every line so far. */
+  logged(): Promise<void>
+  /** Resolves once the open project is saved as it is, with its runs and what was spent, or could not be. */
+  saved(): Promise<void>
   /**
    * Answers a call of the admin channel (`ADMIN_CALLS`), by name, with its arguments as they arrived. Not a page call:
    * `serve` takes it only from this machine with the admin secret.
    */
   admin(name: string, args: unknown): Promise<unknown>
-  /** Stops the plugins and waits for the last save. */
-  close(): Promise<void>
+  /** Stops the plugins and waits for the last save, telling `next` each part before it waits for it. */
+  close(next?: (part: string) => void): Promise<void>
 }
 
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
@@ -400,13 +430,20 @@ const SWEEP_MS = 60 * 60 * 1000
 const FAKE_PLUGIN = 'picreation.fake-backend'
 /** How often, in ms, a worker tells its clients what its people see of it, at most. */
 const SERVER_EVERY_MS = 1000
+/** How often, in ms, pages are told how 素材库 stands, at most: adding a folder of pictures changes it for each. */
+const MATERIALS_EVERY_MS = 1000
 /** How long a person's download waits for the server's worker to answer before they hear it cannot be reached. */
 const SERVER_REACH_MS = 60_000
+/** How long a platform that keeps jobs may take to number one before a person who opens another project is asked to wait. */
+const NUMBERED_MS = 1000
+/** How long that question waits for them, or for the platform's answer. */
+const ANSWERED_MS = 5 * 60_000
 const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
+const NO_MATERIALS = '不支持：服务器上还不能使用素材库'
 /**
- * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, and its one
- * machine is the server, which only its owner sets up.
+ * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, its one machine
+ * is the server, which only its owner sets up, and a library of one person's is not the project's to open.
  */
 const SERVER_OWNED = {
   componentInstall: RUNTIMES_OWNED,
@@ -433,6 +470,7 @@ const SERVER_OWNED = {
   machineServe: MACHINES_OWNED,
   machineOwnerInvite: MACHINES_OWNED,
   machineServerUpdate: MACHINES_OWNED,
+  ...Object.fromEntries(Object.keys(materialsCalls).map((name) => [name, NO_MATERIALS])),
 } satisfies Partial<Record<keyof typeof CALLS, string>>
 
 /**
@@ -446,16 +484,19 @@ function peopleOf(people: string | undefined): (account: string) => Vault | null
 }
 
 /**
- * Opens the project used last (when it is gone, the default one) and returns the kernel. The plugins start after it
- * returns, so serving the page is never held up by a plugin. Rejects when no project can be opened at all.
+ * Opens the project used last (when it does not open, the default one or a new one) and returns the kernel. The plugins
+ * start after it returns, so serving the page is never held up by a plugin. Rejects when no project can be opened at all.
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
-  const { dataDir, version, base = '/' } = options
+  const { dataDir, version, base = '/', diskFloor = 0 } = options
+  const temp = join(dataDir, 'temp')
   const clientOf = options.worker ? undefined : options.clientOf
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
   const { gateway } = options
+  /** Whether it keeps the library of materials of the person at this computer. */
+  const hasMaterials = !gateway && !clientOf && !options.worker
   const persons = gateway ? new GatewayPersons(new PrefsPersons(prefs), gateway) : new PrefsPersons(prefs)
   const listeners = new Map<Channel, Set<(payload: never) => void>>()
   const revokedAccounts = new Set<(account: string, closed?: string) => void>()
@@ -482,7 +523,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // A worker's outputs outlive a restart, as its client may fetch them later, and sit on the data folder's disk.
   const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
   const files = options.worker ? new FileStore(join(dataDir, 'store'), () => idle?.activity()) : null
-  const usage = options.worker ? new WorkerUsage(join(dataDir, 'usage.jsonl'), (message) => logs.add('kernel', 'warn', message)) : null
+  const usage = options.worker ? new WorkerUsage(join(dataDir, 'usage.jsonl'), (what, error) => logs.failed(what, error)) : null
   // Its clients read the rate again with the server's state, which they ask for when told it changed.
   const gpuRate = options.worker ? new GpuRate(join(dataDir, 'gpu-rate.json'), () => serverNews?.changed()) : null
   const workerClients = options.worker ? new WorkerClients(dataDir) : null
@@ -491,26 +532,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Its clients hear the backends again once someone brings a model, or the owner decides on one, as it is listed anew to each.
   const carriedModels = options.worker
     ? new CarriedModels(join(dataDir, 'carried-models.json'), () =>
-        emit('backend', listedByWorker(backends.info(OWNER), library.list(), cutter())),
+        emit('backend', listedByWorker(backends.info(OWNER), library.list(), shown)),
       )
     : null
   // A worker's clients know a choice of no file by an id that holds none of its paths, the same after a restart.
   const naming = options.worker ? workerNaming(await idsKey(dataDir)) : undefined
   /**
-   * How a worker cuts an engine's words for its clients and its owner: every path to its name, and the folders whose
-   * names say whose they are (its owner's, its data, models, plugins and temp) to no name at all. A listing of its
-   * backends makes one for all its words, which may be hundreds: the library's state counts the files of each folder.
+   * The folders whose names say whose they are: the computer's owner's, its data and temp, and once the library and the
+   * plugins are there, theirs.
    */
-  const cutter = () =>
-    pathCutter([
-      homedir(),
-      dataDir,
-      tmpdir(),
-      ...library.state().folders.map((folder) => folder.path),
-      ...plugins.workerPlugins().map((plugin) => plugin.dir),
-    ])
-  /** An engine's words that a worker tells one at a time, such as a job's phase, as `cutter` cuts them. */
-  const told = (text: string) => cutter()(text)
+  let ownFolders = () => [homedir(), dataDir, tmpdir()]
+  /** An engine's words as the log keeps them and a worker tells them to its clients and its owner. */
+  const shown = shownWith(() => ownFolders())
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -520,10 +553,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         // The owner's own jobs, the admin's, run any model; a kernel client's as the owner decided on its workflow.
         refused: (backend, model, account) => (account.id === OWNER ? undefined : carriedModels?.refusal(backend, model)),
         pluginOf: (backend) => backends.pluginOf(backend),
+        processorOnly: (backend, model) => backends.processorOnly(backend, model),
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
-        told,
+        failed: (what, error) => logs.failed(what, error),
+        told: shown,
         activity: () => {
           idle?.activity()
           serverNews?.changed()
@@ -558,7 +593,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
 
-  const logs = new Logs((batch) => emit('log', batch), { file: join(dataDir, 'logs', 'kernel.log') })
+  const logs = new Logs((batch) => emit('log', batch), {
+    file: join(dataDir, 'logs', 'kernel.log'),
+    shown,
+    consoleKept: options.worker === true,
+  })
   const mirrorRules = new RuleFiles((problem) => logs.add('kernel', 'warn', `left out a mirror rule: ${problem}`))
   const nodeTypes = new NodeTypes(APP_NODE_TYPES)
   const sites = new SiteRegistry((problem) => logs.add('kernel', 'warn', `left out a model site: ${problem}`))
@@ -593,16 +632,20 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
   const health = new ProviderHealth(() => emit('plugins', plugins.info()))
+  const [thumbDir, uprightDir] = [join(dataDir, 'thumbs'), join(dataDir, 'upright')]
+  const upright = uprightCopies(uprightDir)
   const backends = new Backends(
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
-      emit('backend', options.worker ? listedByWorker(info, library.list(), cutter()) : info)
+      emit('backend', options.worker ? listedByWorker(info, library.list(), shown) : info)
       // Where each engine stands is in what the server's people see of it.
       serverNews?.changed()
       // A plugin's backends say they run in the cloud only once its process reports.
       tellPersons()
       // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
       session?.renameModels()
+      session?.pluginsChanged()
+      jobs?.offersChanged()
       renameDefaultModel()
       // A download that finished shows here once the library has its file and a backend offers it.
       session?.fillRefs(info, library.list())
@@ -613,24 +656,30 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
     // On a server a call that names no one is no one's, and signs in with no one's keys.
-    options.principalHeader ? undefined : OWNER,
+    options.principalHeader ? null : OWNER,
     (plugin, message) => logs.add(plugin, 'warn', message),
     naming,
+    // A worker may run where sharp does not load, and its clients hand it pictures that are upright.
+    options.worker ? undefined : upright,
+    shown,
   )
-  const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
+  const settings = (account: string): Settings => ({
+    ...defaultSettings(runnableModels(backends.info(account))),
+    ...persons.get(account).settings,
+  })
   /**
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
-   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedSettings`), once every backend
+   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedDefault`), once every backend
    * has reported, as one still starting may offer it.
    */
   const renameDefaultModel = () => {
     const server = !!options.principalHeader && !backends.starting()
     for (const account of persons.accounts()) {
-      const chosen = persons.get(account).settings
-      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id), server)
-      if (renamed === chosen) continue
+      const chosen = persons.get(account).settings?.model
+      const model = chosen && renamedDefault(chosen, (kind, id) => backends.current(kind, id), server)
+      if (model === undefined || model === chosen) continue
       persons
-        .patch(account, { settings: renamed })
+        .patch(account, { settings: { model } })
         .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
     }
   }
@@ -656,18 +705,24 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   // One probe for the runtimes and the plugins, so the driver is asked once for both.
   const gpu = new Gpu(thisMachine)
+  let ffmpegPath: string | undefined
   const components = new Components(
     join(dataDir, 'components'),
     network,
     (list) => {
       emit('components', list)
       idle?.activity()
+      const path = list.find((component) => component.id === 'ffmpeg')?.path
+      // Files of 素材库 may have waited for it.
+      if (path !== undefined && path !== ffmpegPath) materials.read()
+      ffmpegPath = path
     },
     // Only a plugin's `need` waits for a plugin, and none runs before `plugins` is made below.
     { declared: () => contributions.list('components', { enabled: true }), settled: (plugin) => plugins.settled(plugin) },
     thisMachine,
     gpu,
     clientOf ? RUNTIMES_OWNED : undefined,
+    options.ffmpeg,
   )
   // The uv cache sits by the environments on one disk, so uv links each package into every environment that has it.
   const envs = new PythonEnvs({
@@ -707,7 +762,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         plugins.models(shared.dir, shared.models)
       }
     },
-    (message) => logs.add('kernel', 'warn', message),
+    (message, error) => (error === undefined ? logs.add('kernel', 'warn', message) : logs.failed(message, error)),
     contributions,
     (folder) => queue.pending(folder),
     { folders: !clientOf },
@@ -729,6 +784,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         idle?.activity()
         serverNews?.changed()
       },
+      failed: (file, error) => logs.add('kernel', 'warn', `could not download ${file}: ${messageOf(error)}`),
       // The folder downloads go to is listed as the library's, and the first download into a new one made it.
       kept: (folder): boolean => folder === resolve(library.dir),
       finished: async ({ file, urls, sha256, model, folder }, served) => {
@@ -746,19 +802,70 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
           .catch((error: unknown) => logs.add('kernel', 'warn', `could not look through the model folders: ${String(error)}`)),
       blocked: (file): Promise<string | undefined> => library.unreachable(file),
       hashed: (file, at): string | undefined => library.hashed(file, at),
-      error: (message) => logs.add('kernel', 'error', message),
+      error: (what, error) => logs.failed(what, error),
     },
     network,
   )
+  const indexer = new IndexerProcess((message, level) => logs.add('kernel', level ?? 'warn', message))
+  const ffmpeg: FfmpegRuns = {
+    need: (fits) => components.found('ffmpeg', fits),
+    run: (spec, heard) =>
+      processes.run({ id: 'picreation.materials', nice: 19, quiet: true }, randomUUID(), runSpecSchema.parse(spec), heard),
+    picture: (request) => indexer.ask(request),
+  }
+  const materials = new Materials({
+    dir: join(dataDir, 'materials'),
+    own: dataDir,
+    indexers: [indexer, ...ffmpegIndexers(ffmpeg)],
+    hash: (path, bytes) => indexer.hash(path, bytes),
+    whole: (path, to) => indexer.whole(path, to),
+    projects: () => projects.list(OWNER),
+    made: async (file, type) => {
+      // The plugins that read it may still be starting.
+      await launched.promise
+      const readers = contributions.list('importers', { enabled: true }).filter((importer) => importer.data.keeps === false)
+      await Promise.all(readers.map((importer) => plugins.settled(importer.plugin)))
+      return embeddedPrompt(formats, file, type)
+    },
+    // A picture that is in a project as well has them made again when they are next asked for.
+    dropped: async (hashes) => {
+      const gone = new Set(hashes)
+      const drop = async (folder: string) => {
+        for (const name of await namesIn(folder))
+          if (gone.has(name.slice(0, 64)))
+            await rm(join(folder, name), { force: true }).catch((error: unknown) =>
+              logs.add('kernel', 'warn', `could not delete ${join(folder, name)}: ${String(error)}`),
+            )
+      }
+      for (const width of THUMB_WIDTHS) await drop(join(thumbDir, String(width)))
+      // A run of the open project may be about to read the upright copy of a photo in it, which goes at the next start.
+      if (session) for (const name of await namesIn(join(session.project.dir, ASSETS))) gone.delete(name.slice(0, 64))
+      await drop(uprightDir)
+    },
+    changed: () => materialsNews.changed(),
+    warn: (message) => logs.add('kernel', 'warn', message),
+  })
+  const materialsNews = atMostEvery(
+    MATERIALS_EVERY_MS,
+    async () => emit('materials', materials.state()),
+    (error) =>
+      logs.add('kernel', 'warn', `could not tell how the library stands: ${error instanceof Error ? error.message : String(error)}`),
+  )
+  /** The file of the open project's asset `id` for a plugin or an agent, to which a picture goes upright. */
+  const handed = async (id: string) => {
+    const path = session?.project.assetPath(id)
+    return path ? upright(path) : null
+  }
   // Checks and runs edit steps in their plugins' processes, and answers the redraws and engine calls those runs make.
   const steps = new EditSteps({
     contributions,
     invoke: (plugin, step, method, args, options) => plugins.invoke(plugin, `editStep:${step}`, method, args, options),
     backends,
     codec,
-    assetPath: (asset) => session?.project.assetPath(asset) ?? null,
+    assetPath: handed,
     requests,
     spend: { run: (request, allowance) => spend.run(request, allowance) },
+    failure: (error) => runFailure(error, { settings: plugins.settingsOf(error.plugin), gpu: gpuMonitor.state() }),
   })
   const formats = new ImageFormats({
     contributions,
@@ -847,6 +954,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   let bundled: Promise<Bundle> | null = null
   /** The plugins were looked for, which the bundle waits for: machines connect before, and one made then would lack them. */
   const discovered = Promise.withResolvers<void>()
+  /** Settles once the plugins' processes were started. */
+  const launched = Promise.withResolvers<void>()
   const plugins: PluginManager = new PluginManager({
     dataDir,
     base,
@@ -857,6 +966,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     allowUnlisted: options.allowUnlistedPlugins ?? false,
     served: !!clientOf,
     project: () => session?.project.dir ?? null,
+    ownFolders: () => ownFolders(),
     health,
     requests,
     catalog,
@@ -897,10 +1007,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       pluginTools.sync()
       pictureEdits.sync()
       emit('plugins', info)
+      session?.pluginsChanged()
       tellPersons()
     },
     event: (event) => emit('plugin', event),
   })
+  const computers = ownFolders
+  ownFolders = () => [...computers(), ...library.folders(), ...plugins.workerPlugins().map((plugin) => plugin.dir)]
   // The machine's credentials of a plugin are the server's, kept by its worker (`personalCredentials`).
   const machineCredentials = (plugin: string) => !personalCredentials(plugin, contributions, backends)
   const serverAdmin = clientOf?.admin
@@ -932,7 +1045,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       }
     : undefined
   const ssh = {
-    home: new SshHome(join(dataDir, 'ssh'), plugins.sshVault('key')),
+    home: new SshHome(join(dataDir, 'ssh'), plugins.sshVault('key'), (message) => logs.add('kernel', 'warn', message)),
     // A worker of the tests' makes pictures with the demo backend, as they do here.
     workerArgs: options.fakeBackend ? ['--fake-backend'] : [],
     ...(bundle ? { bundle } : {}),
@@ -1047,6 +1160,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     personal: (plugin) => !machineCredentials(plugin),
     agent: (account) => agent.shown(account),
     spent: (account) => spend.spent(account),
+    openRequests: (account) => session?.openRequests(account) ?? [],
     llmSpent: (account) => spend.outsideRuns(account),
   })
   const asks = new Ask({
@@ -1055,7 +1169,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     accountNeeded: options.principalHeader ?? false,
   })
   const views = new Views({
-    present: (client) => clients.present(client),
+    present: (client, account) => clients.present(client, undefined, account),
     emit: (command) => emit('view', command),
     selected: (client, selection) => clients.select(client, selection),
   })
@@ -1071,6 +1185,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const spend = new SpendGate({
     session: current,
     budget: (account) => preferences(account).budget,
+    agreed: (account, { task, on, model }) => {
+      const yes = preferences(account).taskModels[task]
+      return yes?.on === on && yes.model === model && yes.prices?.length === 0
+    },
     accountNeeded: options.principalHeader ?? false,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     warn: (message) => logs.add('kernel', 'warn', message),
@@ -1115,6 +1233,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     plans,
     spend,
     ask: (request, signal, via) => asks.ask(request, signal, via),
+    served: options.principalHeader !== undefined,
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })
@@ -1151,9 +1270,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     registry: tools,
     dispatcher,
-    client: () => views.active()?.client,
+    client: (account) => views.active(account)?.client,
     spent: (actor) => current().ledger.spent(actor),
-    assetPath: (id) => session?.project.assetPath(id) ?? null,
+    assetPath: handed,
     skills,
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1176,7 +1295,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     LAN_SHARE,
   )
   const prepared = new PreparedDownloads(base)
-  const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
+  const thumbnailAt = thumbnails(thumbDir)
   registerReadTools(tools, {
     views,
     backends: (account) => backends.info(account),
@@ -1184,7 +1303,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     thumbnailAt,
   })
-  registerStoryTools(tools, { newId: randomUUID, now: Date.now })
+  registerStoryTools(tools, { newId: randomUUID, now: Date.now, views, catalog: (account) => backends.info(account) })
   registerRunTools(tools, {
     spend,
     plans,
@@ -1200,14 +1319,21 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...(gateway ? { gateway } : {}),
     open: () => session?.project.dir ?? null,
     async close() {
-      // The plugins still run, so the backends hear its runs cancelled: they are forgotten, not kept for a next start.
+      // The plugins still run, so the engines hear its runs cancelled; what runs at a platform is kept for a next opening.
       const closing = session
-      session = null
       await closing?.close()
+      // Only now, as one that could not close goes on, with what it could not write still to save.
+      if (session === closing) session = null
     },
     async moved(from, to) {
-      await shares.move(from, to)
+      if (to === null) {
+        await KeptRuns.drop(dataDir, from)
+        return shares.drop(from)
+      }
+      // The runs first, as they are only renamed, which a full disk still takes.
       await KeptRuns.move(dataDir, from, to)
+      await shares.move(from, to)
+      if (hasMaterials) await materials.results.move(from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -1217,23 +1343,95 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return session
   }
 
-  /** Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. */
-  async function openProject(dir: string, name: string, account: string): Promise<void> {
+  /**
+   * Asks the person at page `client` whether the last changes of the project that is open are given up, where its file
+   * cannot be written: that may never be possible again, as with its folder deleted. Answers the session they are given
+   * up of. After any other answer, 重试 among them, it tries once more to write them, and refuses when that fails.
+   */
+  async function givesUp(client: string | undefined, account: string): Promise<Session | null> {
+    const leaving = session
+    const unsaved = await leaving?.unsaved()
+    if (unsaved === undefined) return null
+    const answer = await asks.ask({
+      title: '更改还没有保存',
+      message: unsaved,
+      accept: '放弃更改并打开',
+      decline: '重试',
+      danger: true,
+      origin: { kind: 'project', label: '切换项目' },
+      account,
+      ...(client === undefined ? {} : { client }),
+    })
+    if (answer.action === 'accept') return leaving
+    await refuseUnsaved(leaving)
+    return null
+  }
+
+  /** Refuses to close `leaving` while its file lacks its last changes. */
+  async function refuseUnsaved(leaving: Session | null): Promise<void> {
+    const unsaved = await leaving?.unsaved()
+    if (unsaved !== undefined) throw new KernelError('unavailable', `更改还没有保存：${unsaved}`)
+  }
+
+  /**
+   * Asks the person at page `client` before the project that is open closes on a request that a platform is still
+   * answering, whose picture would be lost with the answer: whether it is to close without waiting for that. The question
+   * ends by itself once the answer is there. With nobody to ask, the answer has as long as closing gives it.
+   */
+  async function leaves(client: string | undefined, account: string): Promise<boolean> {
+    const leaving = session
+    // A platform that keeps jobs answers at once with the job's number, which keeps it.
+    await leaving?.answered(NUMBERED_MS)
+    if (!leaving?.unanswered) return false
+    const over = new AbortController()
+    void leaving.answered(ANSWERED_MS, over.signal).then(() => over.abort())
+    const answer = await asks.ask(
+      {
+        title: `还有 ${leaving.unanswered} 个任务在等结果`,
+        message: '现在切换会丢失还没有收到的结果，平台可能仍会计费。',
+        accept: '仍然切换',
+        decline: '等它完成',
+        danger: true,
+        origin: { kind: 'project', label: '切换项目' },
+        account,
+        timeoutMs: ANSWERED_MS,
+        ...(client === undefined ? {} : { client }),
+      },
+      over.signal,
+    )
+    over.abort()
+    if (answer.action === 'accept') return true
+    if (!leaving.unanswered || answer.action === 'unavailable') return false
+    throw new KernelError('unavailable', '没有切换项目：还有任务在等结果')
+  }
+
+  /**
+   * Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. The one open
+   * before stays open while its file cannot be written, unless the person gave up what it lacks (`leaving`).
+   */
+  async function openProject(dir: string, name: string, account: string, leaving?: Leaving): Promise<void> {
     const at = resolve(dir)
     if (options.project !== undefined && at !== resolve(options.project))
       throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
     projects.refuseMoving(at)
+    // A folder the person points at may become a new project. One on their list is opened for the project in it: with
+    // its project.json gone, taken by a sync say, an empty one would be saved in its place. A server's kernel is given
+    // one its gateway made.
+    if (options.project !== undefined || projects.isListed(at, account)) await holdsProject(at)
+    else await refuseMissing(at)
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
-    const unlock = locked?.dir === at ? null : await lockProject(at)
+    const unlock = locked?.dir === at ? null : await lockProject(at, gateway ? 'home' : 'shared')
     let opened: Session
     try {
       const start = await openSession(parts, dir, name)
       const closing = session
-      await closing?.close()
+      if (closing !== leaving?.givenUp) await refuseUnsaved(closing)
+      await closing?.close(false, leaving?.now)
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
       opened = await start()
+      if (closing) opened.films.follow(closing.films.job)
     } catch (error) {
       await unlock?.()
       throw error
@@ -1245,11 +1443,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (unlock) locked = { dir: at, unlock }
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
+    opened.chargeAgain()
+    opened.pluginsChanged()
     opened.fillRefs(backends.info(OWNER), library.list())
     void carried.ensure()
+    void machines.settleOwed()
     await other?.close()
-    if (unlock) await before?.unlock()
+    // The lock of one whose disk went stays there with it.
+    if (unlock) await before?.unlock().catch((error: unknown) => logs.failed('could not let go of the project before', error))
     await projects.opened(dir, account)
+    await projects.named({ [at]: opened.project.name }, account)
   }
 
   /** Where a model download goes on a kernel that runs on a server's worker: to the worker, for the person who asked. */
@@ -1293,20 +1496,30 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     version,
     base,
     dataDir,
+    temp,
+    diskFloor,
     emit,
     prefs,
     persons,
     workspace,
     projects,
     current,
-    async openProject(dir, name, { principal, client }) {
+    async leave({ principal, client }) {
+      // On a server the open one stays, as each has a page of its own.
+      if (gateway) return { givenUp: null, now: false }
+      const account = accountOf(principal)
+      return { givenUp: await givesUp(client, account), now: await leaves(client, account) }
+    },
+    async openProject(dir, name, by, leaving) {
+      const { principal, client } = by
       if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
-      await openProject(dir, name, accountOf(principal))
+      await openProject(dir, name, accountOf(principal), leaving ?? (await parts.leave(by)))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
       return null
     },
     logs,
     components,
+    ffmpeg: clientOf ? workerFfmpeg((signal) => machines.machine(SERVER_MACHINE).reach(signal), logs) : ownFfmpeg(components, logs),
     envs,
     gpuArbiter,
     gpuMonitor,
@@ -1318,6 +1531,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tunnels,
     downloads,
     library,
+    materials,
     queue,
     shares,
     plugins,
@@ -1376,6 +1590,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)
+  const colab = colabRoutes(parts, !gateway && !options.worker)
   const handlers = {
     ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
@@ -1383,11 +1598,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...projectRoutes(parts),
     ...runtimesRoutes(parts),
     ...bundleRoutes(parts, prepared),
-    ...colabRoutes(parts, !gateway && !options.worker),
+    ...colab.handlers,
     ...filmRoutes(parts, processes),
     ...backendsRoutes(parts),
     ...pluginsRoutes(parts),
     ...modelsRoutes(parts),
+    ...materialsRoutes(parts),
     ...downloadsRoutes(parts),
     ...componentsRoutes(parts),
     ...filesRoutes(parts),
@@ -1459,6 +1675,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               version,
               dataDir,
               gpu,
+              components,
               files,
               jobs,
               backends,
@@ -1472,8 +1689,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               rate: gpuRate,
               views: servedViews,
               persons: personsNow,
-              floor: options.worker ? (options.diskFloor ?? 0) : 0,
-              told,
+              floor: diskFloor,
+              told: shown,
               importers: {
                 list: () => {
                   const own = new Set(personsNow().map((p) => p.id))
@@ -1492,7 +1709,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               },
               carried: carriedModels,
               state: () => ({
-                backend: listedByWorker(backends.info(OWNER), library.list(), cutter()),
+                backend: listedByWorker(backends.info(OWNER), library.list(), shown),
                 models: { ...library.state(), updates: updates.current() },
                 downloads: downloads(),
                 components: components.list(),
@@ -1523,8 +1740,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       parts,
       async () => session?.project.saved(),
       async () => ({
+        unsaved: (await session?.unsaved()) ?? null,
         runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
         turns: (await agent.state(OWNER)).running.length,
+        film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
       }),
       options.mcpLaunch,
@@ -1582,6 +1801,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       const path = projects.pictureOf(key, asset)
       return path ? thumbnailAt(asset, path, width) : null
     },
+    uploadMaterial: (body) => materials.upload(body),
+    materialFile: (hash) => materials.file(hash),
+    materialThumbnail: (hash, width) => materials.thumbnail(hash, width),
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
     // A worker's clients other than the owner's computer hold tokens of their own (`workerClients.ts`).
@@ -1595,51 +1817,92 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     mcp: (request, principal) => mcp.fetch(request, principal),
     skillFile: (path) => skills.file(path),
     log: (level, message) => logs.add('kernel', level, message),
+    logged: () => logs.close(),
+    saved: () => session?.flush() ?? Promise.resolve(),
     admin: (name, args) => admin.dispatch(name, args, {}),
-    async close() {
+    async close(next = () => undefined) {
+      /** Waits for `work`. One that fails holds up none after it, which let go of locks and files of their own. */
+      const part = async (name: string, work: unknown) => {
+        next(name)
+        try {
+          await work
+        } catch (error) {
+          logs.add('kernel', 'error', `could not stop ${name}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
-      jobs?.close()
+      const recorded = jobs?.close()
       idle?.close()
       serverNews?.stop()
       serverAdmin?.stop()
       clearInterval(sweeping)
-      await collaboration.close().catch((error) => logs.add('kernel', 'warn', String(error)))
-      await remote.close()
-      await lanShare.close()
+      await part('the collaboration', collaboration.close())
+      await part('remote access', remote.close())
+      await part('the share links', lanShare.close())
       clearInterval(checking)
       catalog.close()
       gpuMonitor.close()
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
-      await mcp.close()
+      await part('the agents', mcp.close())
+      materialsNews.stop()
+      // Before the plugins stop, whose importers tell the recipe of the file being read: it is not entered without one, but
+      // read again at the next start.
+      const materialsClosed = materials.close(() => indexer.close())
+      // While the plugins still run, for what a platform answers to a request just sent.
+      await part('the requests just sent', session?.hold())
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
       const disconnected = Promise.all([machines.close(), tunnels.closeAll()]).then(() => ssh.home.close())
       const stopped = plugins.stop()
       const closing = session?.close(true)
-      await stopped
-      await disconnected
-      await queue.close()
-      await updates.close()
-      await library.close()
-      await closing
-      await locked?.unlock()
-      await envs.close()
-      await requests.close()
-      await logs.close()
+      // Each is waited for in its own part below; one that fails before then would be a failure nobody handles, which ends
+      // the process there and then.
+      for (const work of [disconnected, stopped]) work.catch(() => undefined)
+      // These first: the rest can take longer than the 40 s the whole stop has (`stopping.ts`), as the scan of a slow drive
+      // does. A lock left behind keeps other computers out.
+      await part('the project', closing)
+      await part('the project’s lock', locked?.unlock())
+      // The project's runs ended with it, so a Colab task under way is giving its GPU back by now.
+      await part('Google Colab', colab.close())
+      await part('the plugins and their programs', stopped)
+      await part('the journals of the jobs', recorded)
+      // The jobs they ran have ended by now.
+      await part('the GPU time of the jobs', usage?.saved())
+      await part('the machines', disconnected)
+      await part('the downloads', queue.close())
+      await part('the check for updates', updates.close())
+      await part('the model library', library.close())
+      await part('the library of materials', materialsClosed)
+      await part('the Python environments', envs.close())
+      await part('the plugins’ calls', requests.close())
+      await part('the tokens', principals.close())
+      await part('the log', logs.close())
     },
   }
 
-  // A person's own state changed at another of a server's kernels, or was first read here.
+  // A person's own state changed, on a server perhaps at another kernel, or was first read here.
   persons.on((account) => {
-    backends.reread(account)
-    renameDefaultModel()
+    if (gateway) {
+      backends.reread(account)
+      renameDefaultModel()
+    }
     emit('person', { account, settings: settings(account), preferences: preferences(account) })
   })
+  /** Has the open project's owner see to the requests of people who may not open it any more; without any, nothing is asked. */
+  const askPeople = () => {
+    const of = session
+    if (!gateway || !of?.hasRequests) return
+    gateway.ask('people', {}).then(
+      (people) => of.openTo(people),
+      (error: unknown) => logs.add('kernel', 'warn', `could not tell who may open the project: ${String(error)}`),
+    )
+  }
   gateway?.on((message) => {
     if (message.type === 'shutdown' && message.closed !== undefined) emit('closed', message.closed)
     if (message.type === 'revokeAccount') {
+      askPeople()
       // Questions put to their pages end as those pages leave; those for them in particular end only with their access.
       if (message.closed !== undefined) asks.cancel((ask) => ask.account === message.account)
       for (const listener of revokedAccounts) listener(message.account, message.closed)
@@ -1667,56 +1930,121 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { busyChanged } = options
   if (busyChanged) {
     // Heard before the project opens, as the runs it picks up again count too.
-    const busy = { runs: 0, turns: 0 }
-    const tell = (runs: number, turns: number) => {
-      if (runs === busy.runs && turns === busy.turns) return
-      Object.assign(busy, { runs, turns })
-      busyChanged({ runs, turns })
+    let busy: Busy = { runs: 0, turns: 0, films: 0, exports: [], unsaved: false }
+    const tell = (change: Partial<Busy>) => {
+      const now = { ...busy, ...change }
+      if ((Object.keys(now) as (keyof Busy)[]).every((key) => now[key] === busy[key])) return
+      busy = now
+      busyChanged(now)
     }
     // Only the runs that go on with no one acting: one held from before a restart waits for its person to let it go,
     // and would keep an idle kernel running, and its place among the server's, for ever.
     const going = (r: { state: string; paused?: true }) => r.state === 'running' || (r.state === 'queued' && !r.paused)
-    kernel.on('runs', (runs) => tell(runs.filter(going).length, busy.turns))
-    kernel.on('agent', (agent) => tell(busy.runs, agent.running.length))
+    kernel.on('runs', (runs) => tell({ runs: runs.filter(going).length }))
+    kernel.on('agent', (agent) => tell({ turns: agent.running.length }))
+    kernel.on('filmJob', (job) => tell({ films: filmUnderWay(job) ? 1 : 0 }))
+    projects.onExports((exports) => tell({ exports }))
+    kernel.on('save', ({ state }) => {
+      if (state !== 'saving') tell({ unsaved: state === 'failed' })
+    })
   }
 
   await mkdir(dataDir, { recursive: true })
+  await mkdir(temp, { recursive: true, mode: 0o700 })
+  // What a kernel that was killed left in `temp`, and nothing else: the person may have had a folder of that name. The
+  // upright copies of photos hold all that those say, such as where they were taken, and are made again when they are
+  // needed. An FFmpeg that kernel left running may still hold a file, on Windows from being deleted, which is no reason
+  // not to start.
+  const left = (await readdir(temp)).filter((name) => name.startsWith('picreation-')).map((name) => join(temp, name))
+  for (const path of [...left, uprightDir])
+    await rm(path, { recursive: true, force: true }).catch((error: unknown) =>
+      logs.add('kernel', 'warn', `could not remove ${path}: ${String(error)}`),
+    )
   await principals.load()
   await prefs.load()
   await shares.load()
   if (!gateway && !options.worker) await projects.recoverRelocations()
   await carried.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
-  notice = await plugins.loadSecrets()
-  const { projects: folder, lastProject: last } = persons.get(OWNER)
+  const notices = [await plugins.loadSecrets()]
+  const { projects: chosen, lastProject: last, recentProjects: recent = [], projectNames = {} } = persons.get(OWNER)
   backends.remember({
     get: (account) => persons.get(account).runsOn ?? {},
     save: (account, runsOn) => persons.patch(account, { runsOn }),
     ...(options.principalHeader ? { pathFree: true } : {}),
   })
-  if (folder) workspace.projects = folder
+  const { own } = workspace
+  /** Has new projects go to this kernel's own folder until the next start rather than to `folder`, which `why` keeps from it. */
+  const leaveFolder = (folder: string, why: string) => {
+    workspace.projects = own
+    logs.add('kernel', 'warn', `new projects go to ${own}, not the projects folder ${folder}: ${why}`)
+    notices.push(`${folderGone(folder)}，新项目先放在默认文件夹`)
+  }
+  if (chosen) {
+    try {
+      // Gone with the projects in it, its disk not mounted say, it is not made again. Where the disk mounts on it, it
+      // is there and empty meanwhile, and what is made in it now would be hidden once the disk is back.
+      if (!(await folderThere(chosen))) leaveFolder(chosen, 'it is not there')
+      else if (recent.some((dir) => dirname(dir) === resolve(chosen)) && (await readdir(chosen)).length === 0)
+        leaveFolder(chosen, 'it is empty, though projects opened from it are remembered')
+      else workspace.projects = chosen
+    } catch (error) {
+      leaveFolder(chosen, messageOf(error))
+    }
+  }
+  /**
+   * Opens the project a start begins in: the last one, else the default one, else a new one. One that does not open
+   * counts as not there, whatever keeps it, or the app would not start at all while a disk is away or another computer
+   * has the project open. Only what keeps a new project from this kernel's own folder too is thrown.
+   */
+  const openFirst = async (): Promise<void> => {
+    if (last) {
+      const name = projectNames[last] ?? basename(last)
+      try {
+        // Opened without its project.json, the folder would become a new, empty project under the name of theirs.
+        if (await hasProject(last)) return await openProject(last, basename(last), OWNER)
+        logs.add('kernel', 'warn', `could not find the last project ${last}`)
+        notices.push(`找不到上次的项目「${name}」`)
+      } catch (error) {
+        logs.add('kernel', 'warn', `could not reopen ${last}: ${messageOf(error)}`)
+        notices.push(saying(`无法打开上次的项目「${name}」`, error))
+      }
+    }
+    for (;;) {
+      const first = workspace.dirOf(NEW_PROJECT)
+      try {
+        // Unless it is the very one that did not open, the default project is the first the app made.
+        if (first !== last && (await hasProject(first))) return await openProject(first, NEW_PROJECT, OWNER)
+      } catch (error) {
+        logs.add('kernel', 'warn', `could not open the default project ${first}: ${messageOf(error)}`)
+      }
+      try {
+        const made = await projects.make(OWNER, version)
+        return await openProject(made, basename(made), OWNER)
+      } catch (error) {
+        if (workspace.projects === own) throw error
+        leaveFolder(workspace.projects, messageOf(error))
+      }
+    }
+  }
   // A worker has no project to open, and runs on no machine but its own.
   if (!options.worker) {
     // Before the project opens, so a run it picks up on a machine finds that machine's backends.
     await machines.sync()
-    let opened = false
-    if (options.project !== undefined) {
+    if (options.project === undefined) await openFirst()
+    else {
       await openProject(options.project, basename(options.project), OWNER)
-      opened = true
-    } else if (last) {
-      try {
-        await openProject(last, basename(last), OWNER)
-        opened = true
-      } catch (error) {
-        logs.add('kernel', 'warn', `could not reopen ${last}: ${error instanceof Error ? error.message : String(error)}`)
-        notice = `无法打开上次的项目「${basename(last)}」，已打开默认项目（${error instanceof Error ? error.message : String(error)}）`
-      }
+      // The gateway may know it only by the folder it was registered at.
+      void gateway
+        ?.ask('renamed', { name: current().project.name })
+        .catch((error: unknown) => logs.add('kernel', 'warn', `could not tell the gateway the project's name: ${messageOf(error)}`))
     }
-    if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT, OWNER)
   }
+  notice = notices.filter((said) => said !== undefined).join('；') || undefined
   const { sharesChanged } = options
   // Set by `openProject` above, which the narrowing of `session` cannot see.
   const started = session as Session | null
+  askPeople()
   if (sharesChanged && started) {
     const project = started.project.dir
     let told: string | undefined
@@ -1744,6 +2072,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await updates.load()
   // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
   if (!clientOf) await library.load()
+  if (hasMaterials) await materials.open()
   updates.start()
   void projects
     .sweep()
@@ -1778,6 +2107,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     .catch((error: unknown) =>
       logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
     )
+    .finally(() => launched.resolve())
   await idle?.load()
   await usage?.load()
   await gpuRate?.load()

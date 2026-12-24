@@ -53,6 +53,7 @@ export interface PersonViews {
   spent(account: string): Cost[]
   /** The part of it outside runs (`SpendGate.outsideRuns`). */
   llmSpent(account: string): Cost[]
+  openRequests(account: string): Events['openRequests']
 }
 
 /** Whether `principal` may run the machine; an in-process caller, with none, is the owner. */
@@ -60,11 +61,11 @@ const runsMachine = (principal: Principal | undefined) => !principal || principa
 
 /**
  * A plugin as someone who may not run the machine sees it: their own keys, and nothing of the machine's. Its folder,
- * programs and settings name paths, process ids and ports on the machine; its repair errors are the platform's words
- * on anyone's requests, which can quote part of another person's key.
+ * programs, settings and what the system said of a failed start name paths, process ids and ports on the machine; its
+ * repair errors are the platform's words on anyone's requests, which can quote part of another person's key.
  */
 function machineFree(
-  { dir: _dir, settings: _settings, processes: _processes, repair: _repair, ...plugin }: PluginInfo,
+  { dir: _dir, settings: _settings, processes: _processes, detail: _detail, repair: _repair, ...plugin }: PluginInfo,
   credentials: CredentialInfo[],
 ) {
   return { ...plugin, dir: '', settings: [], processes: [], credentials } satisfies PluginInfo
@@ -105,9 +106,12 @@ export function personalViews(of: PersonViews) {
           },
     backend: (_info, { principal }, account) => of.backend(account, runsMachine(principal)),
     agent: (_state, _hearer, account) => of.agent(account),
+    openRequests: (_list, _hearer, account) => of.openRequests(account),
     llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),
     server: (info, _hearer, account) => ownServer(info, account),
+    // Only a kernel on a computer opens one, for the person at it; a server's kernels have none to tell of.
+    materials: (state) => state,
     // Only the person's own streams hear it (`isFor`).
     person: (news) => news,
   }

@@ -12,6 +12,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   vi.useRealTimers()
+  // `verify` notes when a device was seen without anyone waiting for it.
+  await devices.close()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -31,6 +33,17 @@ describe('devices', () => {
     vi.setSystemTime(Date.now() + 1)
     expect(devices.verify(seen, '10.0.0.2')).not.toBeNull()
     expect(devices.verify(away, '10.0.0.3')).toBeNull()
+  })
+
+  it('has written down when a device was last seen once it is closed', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { device, token } = await devices.add('a', '手机', 'browser', '10.0.0.2')
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000)
+    devices.verify(token, '10.0.0.3')
+    await devices.close()
+    const again = new Devices(join(dir, 'devices.json'), () => undefined)
+    await again.load()
+    expect(again.of('a')).toMatchObject([{ id: device.id, lastSeen: Date.now() }])
   })
 
   it.each<[string, (token: string) => string]>([

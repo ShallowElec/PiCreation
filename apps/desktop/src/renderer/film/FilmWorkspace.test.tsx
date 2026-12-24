@@ -1,0 +1,528 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import type { FilmJob } from '@picreation/kernel/shared/filmExport'
+import { storedCut } from '@picreation/kernel/shared/followCut'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
+import type { ReactNode } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { Header } from '../chrome/Header'
+import { mount } from '../fakeDom'
+import { openPanel } from '../panels'
+import { Store } from '../store'
+import { toast } from '../toast'
+import { makePicture } from './assemble'
+import { ExportRecord } from './ExportDialog'
+import { followExports } from './exports'
+import { FilmWorkspace } from './FilmWorkspace'
+
+/** Presses a key as the window's listeners hear it: those that capture it first. */
+const press = vi.hoisted(() => {
+  const heard = new Map<(event: object) => void, boolean>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: (event: object) => void, capture = false) =>
+      type === 'keydown' && heard.set(listener, capture),
+    removeEventListener: (_: string, listener: (event: object) => void) => heard.delete(listener),
+  })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('Element', class {})
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return (key: string) => {
+    const event = { key, preventDefault: () => undefined, stopPropagation: () => undefined }
+    for (const [listener] of [...heard].sort(([, a], [, b]) => Number(b) - Number(a))) listener(event)
+  }
+})
+vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn(() => 1) }))
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
+afterEach(() => vi.restoreAllMocks())
+
+const asset = (digit: string, extension: string) => `${digit.repeat(64)}.${extension}`
+const picture = { asset: asset('a', 'png'), kind: 'image' as const, name: '灯塔' }
+const record: FilmExport = {
+  id: 'render',
+  created: 1,
+  cutId: 'cut',
+  name: '初剪',
+  frames: 48,
+  fps: 24,
+  audio: false,
+  black: [],
+  video: { asset: asset('b', 'mp4'), kind: 'video', name: '初剪', width: 1920, height: 1080, duration: 2 },
+  stills: [picture, picture, picture],
+}
+const film = (exports: FilmExport[] = []): Film => {
+  const clip = {
+    id: 'shot',
+    name: '灯塔',
+    source: picture,
+    inFrame: 0,
+    frames: 48,
+    speed: 1,
+    fit: 'cover' as const,
+    transition: 'cut' as const,
+    transitionFrames: 0,
+    volume: 1,
+  }
+  const cuts = [{ ...emptyCut('cut'), name: '初剪', clips: [clip, { ...clip, id: 'ferry', name: '渡轮', source: record.video }] }]
+  return { ...readFilm({}).film, episodes: [{ ...emptyEpisode('episode', '第 1 集'), cuts, activeCut: 'cut', exports }] }
+}
+const documentOf = (value: Film) => ({
+  nodes: Object.fromEntries(
+    filmEdit(readFilm({}).film, value, {}, 1).put.map(({ id, params }) => [
+      id,
+      { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params },
+    ]),
+  ),
+  edges: {},
+})
+const job = (over: Partial<FilmJob> = {}): FilmJob => ({
+  id: 'render',
+  kind: 'export',
+  cut: '初剪',
+  by: { id: 'owner', name: '所有者' },
+  state: 'running',
+  progress: 42,
+  output: { episodeId: 'episode', cutId: 'cut', format: 'webm', captions: 'srt', mark: true },
+  ...over,
+})
+
+/** Why an export failed, as the kernel tells it. */
+const failed = job({ state: 'failed', error: '镜头「灯塔」无法读取', detail: 'moov atom not found' })
+
+/** What a device keeps for its pages. */
+const device = () => {
+  const kept = new Map<string, string>()
+  return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+}
+
+/** A page of the owner's, loaded while the film job of the project in `dir` is `filmJob`: under way, unless it ended before. */
+function page(filmJob = job(), dir = '/projects/tide') {
+  vi.spyOn(api, 'checkFilm').mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  vi.mocked(toast).mockClear()
+  const session = {
+    documentId: 'document',
+    document: documentOf(film()),
+    rev: 0,
+    project: { name: '潮汐来信', dir },
+    history: {},
+    runs: [],
+    downloads: { downloads: [] },
+    asks: [],
+    plugins: { plugins: [] },
+    contributions: { entries: [] },
+    backend: { models: [], backends: [], runsOn: {} },
+    preferences: { keys: {}, remoteMachines: false, budget: null },
+    llmSpent: [],
+    spent: [],
+    filmJob,
+    saved: { state: 'saved' },
+    principal: { name: '小林', kind: 'person', scopes: ['view', 'edit', 'run', 'own'] },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+it('stores a new rate in the cut alone, whose comments stay at their time', async () => {
+  const [store, commented] = [page(job({ state: 'done' })), film()]
+  const comment = { id: 'note', cutId: 'cut', created: 1, time: 0.5, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+  commented.episodes[0]!.reviews = [comment]
+  store.set({ doc: documentOf(commented) })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('剪辑设置')
+  await shown.fire('change', '帧率', {}, { value: '48' })
+  expect(execute).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ args: { put: [expect.objectContaining({ id: 'cut/episode/cut' })], remove: [] } }),
+  )
+})
+
+type Shown = ReturnType<typeof mount>
+it.each<[string, (shown: Shown) => Promise<void>]>([
+  ['×', (shown) => shown.click('关闭')],
+  ['Escape', (shown) => shown.settle(() => press('Escape'))],
+  ['a press outside it', (shown) => shown.fire('pointerdown', 'film-export-backdrop')],
+])('closes the dialog over an export under way with %s, and the export button shows it and opens on it again', async (_, close) => {
+  const store = page()
+  const cancelFilm = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const shown = mount(<FilmWorkspace store={store} />)
+  const dialogs = () => shown.tagged('section').filter((section) => section.role === 'dialog')
+  await shown.click('正在导出 42%')
+  expect(dialogs()).toHaveLength(1)
+  await close(shown)
+  expect(dialogs()).toEqual([])
+  await shown.settle(() => store.set({ filmJob: job({ progress: 43 }) }))
+  await shown.click('正在导出 43%')
+  await shown.click('取消')
+  expect(cancelFilm).toHaveBeenCalledWith('render')
+})
+
+it('cuts off a clip’s beginning up to the playhead with [ and goes back to where the clip begins', async () => {
+  const store = page()
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const shown = mount(<FilmWorkspace store={store} />)
+  for (const key of ['ArrowRight', 'ArrowRight', '[', 'ArrowRight']) await shown.settle(() => press(key))
+  expect(shown.tagged('button').map((button) => button['aria-label'])).toContain('灯塔，46 帧')
+  await shown.settle(() => press('['))
+  expect(shown.tagged('button').map((button) => button['aria-label'])).toContain('灯塔，45 帧')
+})
+
+it('adds a sound to the cut to its last whole frame', async () => {
+  const store = page()
+  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 1.16 }
+  const edited = { ...film(), materials: [{ id: 'tide', source, tags: [], collection: '', origin: '', created: 1 }] }
+  edited.episodes[0]!.cuts[0]!.fps = 25
+  store.set({ doc: documentOf(edited), workspace: 'edit' })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.settle(() => openPanel(store, 'left', true))
+  await shown.click('添加音频')
+  await shown.click('潮声')
+  expect(shown.valueOf('时长')).toBe('29')
+})
+
+it('detaches the sound of a clip as soon as its video is known to have one', async () => {
+  const store = page()
+  const edited = film()
+  edited.episodes[0]!.cuts[0]!.clips[0]!.source = record.video
+  store.set({ doc: documentOf(edited), workspace: 'edit' })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const filmHasSound = vi.spyOn(api, 'filmHasSound').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('灯塔，48 帧')
+  await shown.click('分离音频')
+  expect(filmHasSound).toHaveBeenCalledWith(record.video.asset, true)
+  expect(shown.text()).toContain('视频没有原声')
+  expect(shown.headings()).not.toContain('混音')
+  await shown.click('分离音频')
+  expect(shown.headings()).toContain('混音')
+})
+
+it.each([
+  ['a video with a sound', 'ferry', true, []],
+  ['a video without one', 'ferry', false, ['待复核', '声音待复核：画面没有原声']],
+  ['a still', 'shot', true, ['待复核', '声音待复核：画面没有原声']],
+])('marks a detached sound for review while its clip shows %s', async (_, clip, heard, said) => {
+  const store = page()
+  const edited = film()
+  const plain = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  edited.episodes[0]!.cuts[0]!.sounds.push({ ...plain, id: 'own', start: [clip, 0, 'cut', 'own'], frames: 24 })
+  store.set({ doc: documentOf(edited), workspace: 'edit' })
+  vi.spyOn(api, 'filmHasSound').mockResolvedValue(heard)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.settle()
+  const marks = () => shown.text().match(/(声音)?待复核(：画面没有原声)?/g) ?? []
+  expect(marks()).toEqual(said.slice(0, 1))
+  await shown.fire('click', 'film-sound')
+  expect(marks().toSorted()).toEqual(said.toSorted())
+})
+
+it('marks no detached sound while the kernel has nothing to look with, and asks again as the cut changes', async () => {
+  const store = page()
+  const edited = film()
+  const cut = edited.episodes[0]!.cuts[0]!
+  const plain = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  cut.sounds.push({ ...plain, id: 'own', start: ['ferry', 0, 'cut', 'own'], frames: 24 })
+  store.set({ doc: documentOf(edited) })
+  const filmHasSound = vi.spyOn(api, 'filmHasSound').mockResolvedValueOnce(null).mockResolvedValue(false)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.settle()
+  expect(shown.text()).not.toContain('待复核')
+  cut.sounds[0] = { ...cut.sounds[0]!, volume: 0.5 }
+  await shown.settle(() => store.set({ doc: documentOf(edited) }))
+  expect(shown.text()).toContain('待复核')
+  // Never to be fetched for a cut that is only open.
+  expect(filmHasSound.mock.calls.map(([, fetch]) => fetch)).toEqual([undefined, undefined])
+})
+
+it('opens the sound of a clip that detaching has brought back', async () => {
+  const store = page()
+  const edited = film()
+  const cut = edited.episodes[0]!.cuts[0]!
+  cut.clips[0]!.source = record.video
+  const plain = { track: 'effects', volume: 1, fadeIn: 0, fadeOut: 0 } as const
+  cut.sounds.push({ ...plain, id: 'lost', start: [cut.clips[0]!.id, 60, 'cut', 'own'], frames: 5 })
+  store.set({ doc: documentOf(edited), workspace: 'edit' })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  vi.spyOn(api, 'filmHasSound').mockResolvedValue(true)
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('灯塔，48 帧')
+  await shown.click('分离音频')
+  expect(shown.headings()).toContain('混音')
+})
+
+it('says of an export that waits for others that it is queued, with no measure of it, and lets it be cancelled', async () => {
+  const cancelFilm = vi.spyOn(api, 'cancelFilm').mockResolvedValue(undefined)
+  const shown = mount(<FilmWorkspace store={page(job({ state: 'queued', progress: 0 }))} />)
+  await shown.click('排队中')
+  expect(shown.tagged('section').map((section) => section['aria-label'])).toContain('排队中')
+  expect(shown.tagged('span').filter((span) => span.role === 'progressbar')).toEqual([])
+  await shown.click('取消')
+  expect(cancelFilm).toHaveBeenCalledWith('render')
+})
+
+it('says an export is done while its dialog is closed, and shows its record over what the window is at', async () => {
+  const store = page()
+  followExports(store, device())
+  const shown = mount(<ExportRecord store={store} />)
+  await shown.settle(() => store.set({ doc: documentOf(film([record])), filmJob: job({ state: 'done', progress: 100 }) }))
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action?.label]).toEqual(['已导出「初剪」', '查看'])
+  await shown.settle(() => action?.run())
+  expect(shown.tagged('video').map((video) => video.src)).toEqual([`assets/${asset('b', 'mp4')}`])
+  expect(store.state.workspace).toBe('canvas')
+})
+
+it.each<[string, FilmJob | null, string]>([
+  ['failed', failed, '导出「初剪」失败：镜头「灯塔」无法读取'],
+  ['was cut off as the kernel stopped', null, '导出「初剪」已中断'],
+])('says that an export %s, and starts it again of the cut as it is by then', async (_, ended, said) => {
+  const store = page()
+  const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+  followExports(store, device())
+  store.set({ filmJob: ended })
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action?.label]).toEqual([said, '重试'])
+  const edited = film()
+  edited.episodes[0]!.cuts[0]!.clips[0]!.frames = 24
+  store.set({ doc: documentOf(edited) })
+  action?.run()
+  const cut = edited.episodes[0]!.cuts[0]
+  expect(exportFilm).toHaveBeenCalledWith({
+    documentId: 'document',
+    episodeId: 'episode',
+    cut,
+    format: 'webm',
+    captions: 'srt',
+    mark: true,
+  })
+})
+
+it.each([
+  ['it is done and the open dialog shows it', job({ state: 'done' }), 'owner', true],
+  ['it was cancelled', job({ state: 'cancelled' }), 'owner', false],
+  ['another person started it', failed, 'ann', false],
+])('says nothing of an export when %s, nor does the next page that loads', (_, ended, id, open) => {
+  const by = { id, name: id }
+  const [store, storage] = [page(job({ by })), device()]
+  store.set({ exportDialog: open ? {} : null })
+  followExports(store, storage)
+  store.set({ filmJob: { ...ended, by } })
+  expect(toast).not.toHaveBeenCalled()
+  followExports(page({ ...ended, by }), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('tells of an export that failed while no page was open as the next one loads, once on the device', () => {
+  const storage = device()
+  followExports(page(failed), storage)
+  const [text, , action, detail] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action?.label, detail]).toEqual(['导出「初剪」失败：镜头「灯塔」无法读取', '重试', 'moov atom not found'])
+  followExports(page(failed), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('offers whoever may edit a project on a server to detach a video’s sound', async () => {
+  const store = page(failed)
+  const principal = { ...store.state.principal, scopes: ['view' as const, 'edit' as const] }
+  store.set({ server: { name: '书房', role: 'member' }, principal, workspace: 'edit' })
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('渡轮，48 帧')
+  expect(shown.said()).toContain('分离音频')
+})
+
+it('does not tell again of the failures of two projects as the device goes from one to the other', () => {
+  const storage = device()
+  const tide = () => followExports(page(failed), storage)
+  const harbour = () => followExports(page({ ...failed, id: 'render-2' }, '/projects/harbour'), storage)
+  for (const opens of [tide, harbour]) {
+    opens()
+    expect(toast).toHaveBeenCalledOnce()
+  }
+  for (const opens of [tide, harbour]) {
+    opens()
+    expect(toast).not.toHaveBeenCalled()
+  }
+})
+
+it.each([
+  ['a toast', null],
+  ['the open dialog', {}],
+])('does not tell again as a page loads of a failure that %s told', (_, exportDialog) => {
+  const [store, storage] = [page(), device()]
+  store.set({ exportDialog })
+  followExports(store, storage)
+  store.set({ filmJob: failed })
+  followExports(page(failed), storage)
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('tells of an export that the opening of another project ended once the page has loaded on that project', () => {
+  const ended = job({ state: 'interrupted' })
+  const [store, storage] = [page(), device()]
+  followExports(store, storage)
+  store.set({ filmJob: ended })
+  expect(toast).not.toHaveBeenCalled()
+  followExports(page(ended), storage)
+  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action]).toEqual(['导出「初剪」已中断', undefined])
+})
+
+/** 剪辑 opened at shot `focusShot`, with the shots s1, s3 and s8 cut in, three seconds of each, and a second episode. */
+function cutPage(focusShot: string) {
+  const shots = film()
+  const clips = ['s1', 's3', 's8'].map((shotId) => ({ ...makePicture(24), shotId }))
+  shots.episodes[0]!.cuts = [storedCut({ ...emptyCut('cut'), clips })]
+  shots.episodes.push(emptyEpisode('second', '第 2 集'))
+  const store = page(job({ state: 'done' }))
+  store.set({ doc: documentOf(shots), workspace: 'edit', focusShot })
+  const shown = mount(<FilmWorkspace store={store} />)
+  return { store, shown, playhead: () => shown.tagged('div').find((d) => d.role === 'slider')?.['aria-valuenow'] }
+}
+
+/** 剪辑 on the cut an episode starts with, which nobody has edited, of shots of 3 s. What the page saves is in the project at once. */
+function followingPage() {
+  const shot = (id: string, duration = '3s') => {
+    const empty = { number: '', source: '', people: '', scene: '', sound: '', references: '' }
+    return { id, action: id, ...empty, duration, imageIds: [] }
+  }
+  const store = page(job({ state: 'done' }))
+  /** The storyboard as somebody has it by now. */
+  const says = (...shots: ReturnType<typeof shot>[]) => {
+    const episode = { ...emptyEpisode('episode', '第 1 集'), story: { title: '', script: '', shots } }
+    const { nodes, edges } = documentOf({ ...readFilm({}).film, episodes: [episode] })
+    const cut = Object.fromEntries(Object.entries(store.state.doc.nodes).filter(([id]) => id.startsWith('cut/episode/')))
+    store.set({ doc: { nodes: { ...nodes, ...cut }, edges } })
+  }
+  store.set({ doc: { nodes: {}, edges: {} }, workspace: 'edit' })
+  says(shot('s1'), shot('s2'), shot('s3'))
+  let rev = 0
+  const execute = vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
+    const { put } = args as { put: { id: string; params: Record<string, unknown> }[] }
+    const saved = put.map(({ id, params }) => [id, { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params }])
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...Object.fromEntries(saved) } }, rev: ++rev })
+    return { ok: true, rev, result: null }
+  })
+  const shown = mount(<FilmWorkspace store={store} />)
+  const clips = () => shown.said().filter((name) => name.endsWith(' 帧'))
+  return { store, shown, shot, says, execute, clips }
+}
+
+it('says that a cut follows the storyboard until somebody edits it, and has it follow again on 重新跟随分镜', async () => {
+  const { shown, shot, says, execute, clips } = followingPage()
+  const follows = () => [shown.text().includes('跟随分镜'), shown.said().includes('更多')]
+  expect([clips(), follows()]).toEqual([
+    ['s1，72 帧', 's2，72 帧', 's3，72 帧'],
+    [true, false],
+  ])
+  for (const key of ['ArrowRight', 'ArrowRight', ']']) await shown.settle(() => press(key))
+  await shown.settle(() => says(shot('s3'), shot('s1'), shot('s2')))
+  expect([clips(), follows()]).toEqual([
+    ['s1，2 帧', 's2，72 帧', 's3，72 帧'],
+    [false, true],
+  ])
+  await shown.click('更多')
+  await shown.click('重新跟随分镜')
+  await shown.click('重新跟随分镜')
+  expect([clips(), follows()]).toEqual([
+    ['s3，72 帧', 's1，72 帧', 's2，72 帧'],
+    [true, false],
+  ])
+  expect(execute).toHaveBeenCalledTimes(2)
+})
+
+/** The page of a cut of three shots of 3 s somebody has edited: its first clip has `change`, and so much was put in. */
+async function editedPage(change: object, inserted = 0, sounds = 0, captions = 0) {
+  const page = followingPage()
+  const { store, shown } = page
+  for (const key of ['ArrowRight', 'ArrowRight', ']']) await shown.settle(() => press(key))
+  const some = <T,>(count: number, item: T) => Array.from({ length: count }, (_, i) => ({ ...item, id: `${count}-${i}` }))
+  const { doc } = store.state
+  const cut = doc.nodes['cut/episode/cut-1']!
+  const [first, ...more] = cut.params['clips'] as { shotId?: string }[]
+  const { shotId: _shot, ...black } = { ...first, name: '黑场', inFrame: 0 }
+  const source = { asset: asset('c', 'wav'), kind: 'audio' as const, name: '潮声', duration: 9 }
+  const wave = { source, track: 'music', start: 0, inFrame: 0, frames: 24, volume: 1, fadeIn: 0, fadeOut: 0 }
+  const params = {
+    ...cut.params,
+    edited: true,
+    clips: [{ ...first, frames: 72, ...change }, ...more, ...some(inserted, black)],
+    sounds: some(sounds, wave),
+    captions: some(captions, { start: 0, frames: 24, text: '起雾了' }),
+  }
+  await shown.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, [cut.id]: { ...cut, params } } } }))
+  const follow = async () => {
+    await shown.click('更多')
+    await shown.click('重新跟随分镜')
+  }
+  return { ...page, follow }
+}
+
+it.each<[string, ...Parameters<typeof editedPage>]>([
+  ['放弃剪辑中的修改，删除 1 段插入的画面、3 段声音和 2 条字幕', { speed: 2 }, 1, 3, 2],
+  ['删除 1 条字幕', {}, 0, 0, 1],
+  ['放弃剪辑中的修改', { transition: 'fade', transitionFrames: 6 }],
+])('asks before 重新跟随分镜 takes from a cut what somebody has made of it: %s', async (lost, ...made) => {
+  const { shown, execute, clips, follow } = await editedPage(...made)
+  const [had, question] = [clips(), `重新跟随分镜，同时${lost}？`]
+  await follow()
+  expect(shown.text()).toContain(question)
+  await shown.click('取消')
+  expect([shown.text().includes(question), clips(), execute.mock.calls.length]).toEqual([false, had, 1])
+  await follow()
+  await shown.click('重新跟随分镜')
+  const now = ['s1，72 帧', 's2，72 帧', 's3，72 帧']
+  expect([shown.text().includes(question), clips(), execute.mock.calls.length]).toEqual([false, now, 2])
+})
+
+it('asks nothing before 重新跟随分镜 where the cut is as the storyboard has it', async () => {
+  const { shown, execute, follow } = await editedPage({})
+  await follow()
+  expect([shown.text().includes('重新跟随分镜'), execute.mock.calls.length]).toEqual([false, 2])
+})
+
+it('plays on, with its marks, as a shot of a cut that follows gets longer', async () => {
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  const { shown, shot, says, clips } = followingPage()
+  for (const key of ['ArrowRight', 'i', ' ']) await shown.settle(() => press(key))
+  await shown.settle(() => says(shot('s1', '5s'), shot('s2'), shot('s3')))
+  expect(clips()[0]).toBe('s1，120 帧')
+  expect(shown.said()).toEqual(expect.arrayContaining(['暂停']))
+  expect(shown.text()).toContain('00:00:00:01 – 00:00:11:00')
+})
+
+it('opens at the shot asked for once, and an episode opened again where its playhead was left', async () => {
+  const { store, shown, playhead } = cutPage('s3')
+  const asked = playhead()
+  await shown.click('下一个切点')
+  for (const episode of ['second', 'episode']) await shown.settle(() => store.set({ opened: { episode, cuts: {} } }))
+  expect([asked, playhead()]).toEqual([72, 144])
+})
+
+it.each(['画布', '项目'])('hands the shot it was opened at on to %s while nobody moved the playhead', async (way) => {
+  const { store, shown } = cutPage('s9')
+  shown.show(
+    <>
+      <Header store={store} />
+      <FilmWorkspace store={store} />
+    </>,
+  )
+  await shown.click(way)
+  expect(store.state).toMatchObject({ workspace: 'canvas', focusShot: 's9' })
+})
+
+it('has one panel at the right: the clip selected, the settings of the cut with none, or what its head opens', async () => {
+  const { shown } = cutPage('s3')
+  const panels = () => shown.tagged('aside').map((aside) => aside['aria-label'])
+  const seen = [panels()]
+  for (const press of ['版本与审阅', '关闭版本与审阅', '检视器', '剪辑设置']) {
+    await shown.click(press)
+    seen.push(panels())
+  }
+  await shown.click('关闭剪辑设置')
+  await shown.click('检视器')
+  await shown.fire('pointerdown', 'film-lane')
+  expect([...seen, panels()]).toEqual([['检视器'], ['版本与审阅'], [], ['检视器'], ['剪辑设置'], ['剪辑设置']])
+})

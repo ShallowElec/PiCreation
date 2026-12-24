@@ -238,16 +238,17 @@ export function serviceTransport(origin: string, expectedPin?: string, proxy = '
       }
       const requestStarted = request(url, options, (response) => {
         void (async () => {
-          const status = response.statusCode ?? 0
-          const answered = headersOf(response.headers)
-          const contentLength = Number(response.headers['content-length'])
-          if (events && status >= 200 && status < 300 && /^text\/event-stream(?:;|$)/i.test(answered.get('content-type') ?? '')) {
-            clearTimeout(timer)
-            response.once('close', () => finish(() => undefined))
-            resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers: answered }))
-            return
-          }
+          // Whatever the service answers with, such as an event stream of a status that has none, fails this request only.
           try {
+            const status = response.statusCode ?? 0
+            const answered = headersOf(response.headers)
+            const contentLength = Number(response.headers['content-length'])
+            if (events && status >= 200 && status < 300 && /^text\/event-stream(?:;|$)/i.test(answered.get('content-type') ?? '')) {
+              clearTimeout(timer)
+              response.once('close', () => finish(() => undefined))
+              resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers: answered }))
+              return
+            }
             const bytes = await readJson(response, Number.isSafeInteger(contentLength) && contentLength >= 0 ? contentLength : undefined)
             finish(() => resolve(new Response(status === 204 ? null : Uint8Array.from(bytes), { status, headers: answered })))
           } catch (error) {

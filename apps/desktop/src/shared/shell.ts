@@ -19,7 +19,8 @@ export type UpdateState =
   | { state: 'downloading'; version: string; percent: number }
   /** Downloaded, waiting for the user to restart into it; `rollback` when it is the older version being gone back to. */
   | { state: 'ready'; version: string; rollback: boolean }
-  | { state: 'error'; message: string }
+  /** `message` says what failed, a check, a download or an install, and `detail` is what the system said of it. */
+  | { state: 'error'; message: string; detail?: string }
   /** Rolled back to `version`, which the app stays on, looking for nothing, until the user resumes updates. */
   | { state: 'pinned'; version: string }
 
@@ -85,7 +86,7 @@ export type AgentInstallResult =
   | { state: 'conflict'; kind: AgentConflict; path: string }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
-export const SHELL_VERSION = 4
+export const SHELL_VERSION = 5
 
 /** The largest raster file a device-only canvas background may keep. */
 export const DEVICE_BACKGROUND_IMAGE_LIMIT = 10 * 1024 * 1024
@@ -96,13 +97,23 @@ export const SERVER_TOKENS_VERSION = 2
 /** The shell version that added `ServerShell.saveDownload` and `hasSaveFolder`. */
 export const SERVER_SAVES_VERSION = 3
 
+/** The shell version that added `onLeave`. */
+export const LEAVE_VERSION = 5
+
+/**
+ * Has the app call `save` before the page goes, as the app quits or its window closes or moves. It saves what the page
+ * holds and resolves with what it could not, each with why, which the person is then asked about natively. They are asked
+ * too about a page that fails to, or does not answer within 5 s, but not what it holds (`main/leaveGuard.ts`).
+ */
+type OnLeave = (save: () => Promise<string[]>) => void
+
 /**
  * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, it speaks
  * another protocol than this app, `message` saying which of the two is older, or it no longer signs this desktop in.
  */
 export type ServerProblem =
   | { kind: 'certificate'; pinned: string; presented: string }
-  | { kind: 'unreachable'; message: string }
+  | { kind: 'unreachable'; message: string; detail?: string }
   | { kind: 'protocol'; message: string }
   | { kind: 'signed-out'; message: string }
 
@@ -155,7 +166,10 @@ export interface SshLogin {
 export interface Servers {
   list(): Promise<ServersState>
   status(id: string): Promise<ServerStatus>
-  /** Moves the window to server `id`, or with null to 本机; the next start opens there too. */
+  /**
+   * Moves the window to server `id`, or with null to 本机; the next start opens there too. Asks first while a task of
+   * Google Colab holds a GPU, which a server's pages do not show, and leaves the window where it is when the person stays.
+   */
   choose(id: string | null): Promise<void>
   /**
    * Signs this desktop in with a pasted invite: its link, code and fingerprint, or for pairing a person's own new
@@ -231,6 +245,7 @@ export interface ServerShell {
    * projects; null when the user cancels.
    */
   createToken(request: AgentTokenRequest): Promise<{ token: string; info: AgentTokenInfo; mcp: AgentMcp } | null>
+  onLeave: OnLeave
 }
 
 export interface Shell {
@@ -282,6 +297,7 @@ export interface Shell {
   deviceBackground(account: string): Promise<DeviceBackground | null>
   /** Replaces this device's per-account canvas background; an omitted image keeps its remembered file. */
   saveDeviceBackground(account: string, background: DeviceBackground): Promise<void>
+  onLeave: OnLeave
   /**
    * Who may reach the kernel and which installed plugins run, through its admin channel, which no page can call. Each
    * call that lets more in first asks the user in a native dialog, which no script can answer; cancelled, it changes
@@ -365,4 +381,5 @@ export const shellChannels = {
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
   createServerToken: 'server:create-token',
+  save: 'page:save',
 } as const

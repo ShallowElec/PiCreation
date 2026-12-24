@@ -9,13 +9,18 @@ import type { BackendCatalog } from '@picreation/plugin-api'
 import type { LedgerEntry } from './ledger'
 import type { ModelLibrary } from './modelLibrary'
 import { Net } from './net/service'
+import { oomKills } from './oomKills'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
 import { PluginError, PluginHost, type HostEvents } from './pluginHost'
+import { StartError } from './processes'
 import { STRUCK_REASON } from './shared/api'
+import type { Aside } from './runs'
 import type { AskAnswer } from './shared/ask'
 import { DEFAULT_NET } from './shared/prefs'
-import { SpendGate, type Spending } from './spend'
+import { NOTHING, SpendGate, type Spending } from './spend'
+
+vi.mock('./oomKills', { spy: true })
 
 let dir: string
 let host: PluginHost | undefined
@@ -37,6 +42,7 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     library: () => {},
     status: () => {},
     log: () => {},
+    ownFolders: () => [dir],
     shared: () => ({ models: { dir, models: [] }, downloads: [], proxy: '' }),
     api: async () => undefined,
     emit: () => {},
@@ -138,6 +144,40 @@ describe('PluginHost', () => {
     await expect.poll(() => seen, { timeout: 10_000 }).toEqual([['b', '插件启动失败']])
   })
 
+  it('fails to start, its backends with it, when the system cannot begin its process, with what the system said apart', async () => {
+    const told: (string | undefined)[] = []
+    const node = process.execPath
+    process.execPath = join(dir, 'gone')
+    try {
+      const host = await start(CRASHES, events({ catalog: (_, catalog) => told.push(catalog?.problem) }), {
+        backends: [{ id: 'b', name: 'B' }],
+      })
+      const reason = '无法启动插件进程：找不到要用的文件或文件夹，它可能已被移走或删除'
+      await expect
+        .poll(() => host.status(), { timeout: 10_000 })
+        .toEqual({ state: 'failed', reason, detail: expect.stringContaining('ENOENT') })
+      expect(told).toEqual(['插件启动失败'])
+    } finally {
+      process.execPath = node
+    }
+  })
+
+  it.each([
+    ['tells so', () => join(dir, 'gone')],
+    ['throws at once', () => 'no\0program'],
+  ])('leaves a line in the log when the system %s that it cannot begin the process', async (_, program) => {
+    const lines: string[] = []
+    const node = process.execPath
+    process.execPath = program()
+    try {
+      const host = await start(CRASHES, events({ log: (_source, level, text) => lines.push(`${level}: ${text}`) }))
+      await expect.poll(() => host.status(), { timeout: 10_000 }).toMatchObject({ state: 'failed' })
+      expect(lines[0]).toMatch(/^error: plugin test\.c process error: /)
+    } finally {
+      process.execPath = node
+    }
+  })
+
   it('restarts a crashed plugin after a backoff that doubles, and strikes it at the third crash within ten minutes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const host = await start(CRASHES, events())
@@ -162,6 +202,76 @@ describe('PluginHost', () => {
     vi.advanceTimersByTime(2_000)
     await status().toEqual({ state: 'struck' })
     expect(told).toEqual([STRUCK_REASON])
+  })
+
+  it('tells the call a crash ends which engine went and that it comes back, or, as each call after it, how to start one struck off', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, check: () => process.exit(3) })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: '引擎甲' }] })
+    const up = () => expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const crash = () => host.invoke('backend:b', 'check', [{}, {}])
+    const back = '「引擎甲」意外退出，会自动重新启动，可以再试一次'
+    await up()
+    await expect(crash()).rejects.toThrow(back)
+    await expect(crash()).rejects.toThrow('正在启动「Test」')
+    vi.advanceTimersByTime(1_000)
+    await up()
+    await expect(crash()).rejects.toThrow(back)
+    vi.advanceTimersByTime(2_000)
+    await up()
+    await expect(crash()).rejects.toThrow(STRUCK_REASON)
+    await expect(crash()).rejects.toThrow(STRUCK_REASON)
+  })
+
+  it.each([
+    [
+      'that memory may have run out when the system killed the plugin',
+      8,
+      { message: '「引擎甲」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试', code: 'exited' },
+    ],
+    [
+      'no more than that memory can be why when the system did not kill it',
+      7,
+      { message: '「引擎甲」被系统或其他程序结束，内存不足时也会这样，会自动重新启动，可以再试一次' },
+    ],
+  ])('says %s', async (_, after, said) => {
+    vi.mocked(oomKills).mockReturnValueOnce(7).mockReturnValueOnce(after)
+    const source = `export function activate(context) {
+  const killed = () => process.kill(process.pid, 'SIGKILL')
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, generate: killed })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: '引擎甲' }] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    await expect(host.invoke('backend:b', 'generate', [{}, {}])).rejects.toMatchObject(said)
+  })
+
+  it('does not ask to try again what a platform may already charge for, when a crash ends it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const source = `export function activate(context) {
+  context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, generate: () => process.exit(3) })
+}`
+    const host = await start(source, events(), { backends: [{ id: 'b', name: 'fal' }] })
+    const told: string[] = []
+    for (const restartIn of [1_000, 2_000, 0]) {
+      await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+      await host
+        .invoke('backend:b', 'generate', [{}, {}], { cloud: true })
+        .catch((error: Error) => told.push(`${error.name}: ${error.message}`))
+      vi.advanceTimersByTime(restartIn)
+    }
+    const maybe = '这次生成可能已经提交，请先查看结果或平台账单'
+    expect(told).toEqual([
+      `PluginGone: 「fal」意外退出，正在重新启动。${maybe}`,
+      `PluginGone: 「fal」意外退出，正在重新启动。${maybe}`,
+      `PluginGone: 「fal」多次意外退出，已停止运行。${maybe}`,
+    ])
+  })
+
+  it('tells a call to a plugin still activating that it is starting, not that it lacks what was called', async () => {
+    const host = await start('export const activate = () => new Promise(() => {})', events())
+    await expect(host.invoke('editStep:cut', 'plan', [])).rejects.toThrow('正在启动「Test」')
   })
 
   it('does not strike a plugin whose crashes are more than ten minutes apart', async () => {
@@ -236,7 +346,8 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     /**
      * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
      * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was, or `oom`, then it fails
-     * out of memory with a fix and something that is none, or `offline`, then it fails as a fetch does whose connection
+     * out of memory with a fix and something that is none, or `said`, then with what its engine said, `full` or `bug`, then
+     * with an error that is none of the contract's, or `offline`, then it fails as a fetch does whose connection
      * broke off in a way the system gives no code for. Its key check fails as a fetch does that nothing answers.
      */
     const BACKEND = `const offline = (under) => new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: under }) })
@@ -255,9 +366,18 @@ export function activate(context) {
           code: 'out_of_memory',
           fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }, { label: 7 }],
         }))
+      : request.prompt === 'full'
+      ? Promise.reject(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }))
+      : request.prompt === 'bug'
+      ? Promise.reject(new TypeError('picture.map is not a function for ' + job.credentials.key))
+      : request.prompt === 'said'
+      ? Promise.reject(Object.assign(new Error('缺少节点「A」'), { said: 'no A in /opt/engine/a.py for ' + job.credentials.key }))
       : new Promise((resolve) => {
       job.submitted({ id: 'j1' })
       job.progress({ fraction: 0.5 })
+      if (request.prompt === 'leak') throw new Error('平台返回 ' + job.credentials.key, { cause: new Error(encodeURIComponent(job.credentials.key)) })
+      if (request.prompt === 'hang') return
+      if (request.prompt === 'confirm') return job.signal.addEventListener('abort', () => { job.ended(); resolve({ outputs: [] }) })
       if (request.prompt !== 'wait') resolve({ outputs: [] })
       else job.signal.addEventListener('abort', () => { context.log('aborted'); resolve({ outputs: [] }) })
     }),
@@ -309,6 +429,14 @@ export function activate(context) {
       })
     })
 
+    it('rejects with what the engine said and logs it, both without the computer’s paths and the call’s key', async () => {
+      const lines: string[] = []
+      const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
+      const failed = await host.invoke('backend:b', 'generate', [{ prompt: 'said' }, { key: 'sk-secret' }]).catch((error: unknown) => error)
+      expect(failed).toMatchObject({ message: '缺少节点「A」', code: 'engine_error', detail: 'no A in a.py for ••••' })
+      expect(lines).toContainEqual('test.c warn 「火山方舟」的原文：no A in a.py for ••••')
+    })
+
     it.each([
       ['generate', 'warn', [{ prompt: 'offline' }, {}], '「火山方舟」生成失败：无法连接平台（fetch failed: other side closed）'],
       // The platform's card shows what the check found, so it is no new problem to count. A connection the system
@@ -323,6 +451,17 @@ export function activate(context) {
         expect(lines).toContainEqual(`test.c ${level} ${line}`)
       },
     )
+
+    it.each([
+      ['the system’s', 'full', '磁盘空间不足，腾出空间后重试', 'ENOSPC: no space left on device, write'],
+      ['a bug’s', 'bug', '操作未完成，请重试', 'picture.map is not a function for ••••'],
+    ])('puts an error that is %s into words, with its own apart, which the log keeps once', async (_, prompt, message, detail) => {
+      const warned: string[] = []
+      const host = await active(events({ log: (_, level, line) => level === 'warn' && warned.push(line) }))
+      const failed = await host.invoke('backend:b', 'generate', [{ prompt }, { key: 'sk-secret' }]).catch((error: unknown) => error)
+      expect(failed).toMatchObject({ message, detail })
+      expect(warned).toEqual([`「火山方舟」生成失败：${message}（${detail}）`])
+    })
 
     it('passes progress of kind submitted and progress to the caller', async () => {
       const host = await active()
@@ -346,6 +485,47 @@ export function activate(context) {
       await expect.poll(() => said, { timeout: 10_000 }).toEqual(['aborted'])
     })
 
+    it('masks the actual credential in a backend error and its logged causes before they leave the host', async () => {
+      const said: string[] = []
+      const host = await active(events({ log: (from, _, line) => from === 'test.c' && said.push(line) }))
+      const key = 'private/value'
+      await expect(host.invoke('backend:b', 'generate', [{ prompt: 'leak' }, { key }])).rejects.toThrow('平台返回 ••••')
+      expect(said.join(' ')).not.toContain('private')
+    })
+
+    it('hears that a job called off is over before its call ends', async () => {
+      const host = await active()
+      const abort = new AbortController()
+      const seen: string[] = []
+      const running = host.invoke('backend:b', 'generate', [{ prompt: 'confirm' }, {}], {
+        signal: abort.signal,
+        progress: (kind) => {
+          seen.push(kind)
+          abort.abort()
+        },
+      })
+      await expect(running).rejects.toThrow()
+      expect(seen).toContain('ended')
+    })
+
+    it('bounds the wait for a silent cloud plugin only after cancellation', async () => {
+      const host = await active()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const abort = new AbortController()
+      const running = host.invoke('backend:b', 'generate', [{ prompt: 'hang' }, {}], {
+        signal: abort.signal,
+        timeoutMs: null,
+        cloud: true,
+      })
+      vi.advanceTimersByTime(60000)
+      abort.abort()
+      const pending = () => Promise.race([running.catch(() => 'over'), Promise.resolve().then(() => 'pending')])
+      await vi.advanceTimersByTimeAsync(14999)
+      expect(await pending()).toBe('pending')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await pending()).toBe('over')
+    })
+
     it('cancels a call the plugin leaves unanswered for 60 s, rejects it as unavailable and logs it under the plugin', async () => {
       const said: string[] = []
       const host = await active(events({ log: (from, _, line) => from === 'test.c' && said.push(line) }))
@@ -359,6 +539,64 @@ export function activate(context) {
       await expect
         .poll(() => said, { timeout: 10_000 })
         .toEqual(['backend:b generate did not answer within 60 s, so it was cancelled', 'aborted'])
+    })
+
+    describe('once a call ran out of time', () => {
+      const read = (what: string, timeoutMs?: number) =>
+        host!.invoke('importer:i', 'read', [what, 'image/png'], { timeoutMs: timeoutMs ?? null })
+      beforeEach(async () => {
+        const source = `export function activate(context) {
+  context.importers.register('i', { read: (what) => {
+    while (what === 'loops');
+    return what === 'waits' ? new Promise(() => {}) : what
+  } })
+}`
+        await start(source, events(), { importers: ['i'] })
+        await expect.poll(() => host!.status().state, { timeout: 10_000 }).toBe('active')
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      })
+
+      it(
+        'ends a plugin that hears nothing for ten seconds, fails what else it was asked, and starts it again',
+        { timeout: 20_000 },
+        async () => {
+          const late = expect(read('loops', 5_000)).rejects.toThrow('插件「Test」没有在 5 秒内回应')
+          const other = expect(read('fine')).rejects.toThrow('插件「Test」停止响应，正在重启')
+          vi.advanceTimersByTime(5_000)
+          await late
+          vi.advanceTimersByTime(10_000)
+          await other
+          await expect.poll(() => host!.status(), { timeout: 10_000 }).toEqual({ state: 'crashed', restartIn: 1_000 })
+          vi.advanceTimersByTime(1_000)
+          await expect.poll(() => host!.status().state, { timeout: 10_000 }).toBe('active')
+          expect(await read('fine')).toBe('fine')
+        },
+      )
+
+      it('does not invite a second paid run once it ended one, nor say that memory ran out', { timeout: 20_000 }, async () => {
+        const late = expect(read('loops', 5_000)).rejects.toThrow('没有在 5 秒内回应')
+        const paid = expect(host!.invoke('importer:i', 'read', ['fine'], { timeoutMs: null, cloud: true })).rejects.toMatchObject({
+          // So that the job it sent is waited for again rather than ordered anew.
+          name: 'PluginGone',
+          message: '「Test」停止响应，正在重新启动。这次生成可能已经提交，请先查看结果或平台账单',
+        })
+        vi.advanceTimersByTime(5_000)
+        await late
+        vi.advanceTimersByTime(10_000)
+        // Asked of the process ended just now, before it is gone.
+        const next = expect(read('fine')).rejects.toThrow('「Test」意外退出，会自动重新启动，可以再试一次')
+        await Promise.all([paid, next])
+      })
+
+      it('leaves one alone that hears what it is asked and only takes long', { timeout: 20_000 }, async () => {
+        const late = expect(read('waits', 5_000)).rejects.toThrow('没有在 5 秒内回应')
+        vi.advanceTimersByTime(5_000)
+        await late
+        // It said that it is alive before it answers this.
+        await read('fine')
+        vi.advanceTimersByTime(60_000)
+        expect([host!.status().state, await read('fine')]).toEqual(['active', 'fine'])
+      })
     })
   })
 
@@ -389,7 +627,7 @@ export function activate(context) {
     const entries: LedgerEntry[] = []
     const project: Spending = {
       bus: { document: { nodes: {}, edges: {} } },
-      runs: { states: () => [], origin: () => undefined },
+      runs: { states: () => [], origin: () => undefined, agreed: () => undefined },
       ledger: {
         total: () => entries.flatMap((e) => e.cost),
         spentBy: () => [],
@@ -397,10 +635,15 @@ export function activate(context) {
         add: async (entry) => void entries.push(entry),
       },
       job: () => 'nothing runs',
-      estimate: async () => [],
+      estimate: async () => NOTHING,
+      priceable: async () => undefined,
       charged: () => [],
+      lostJob: () => undefined,
+      othersJobs: () => [],
+      openCosts: () => [],
       generate: () => {},
       runSteps: () => {},
+      continueRuns: () => {},
     }
     let accept: (() => void) | undefined
     const gate = new SpendGate({
@@ -434,6 +677,26 @@ export function activate(context) {
     await expect.poll(() => said, { timeout: 10_000 }).toContain('未生成配音：已取消花费确认')
     expect(said).not.toContain('spent')
     expect(entries).toEqual([])
+  })
+
+  it('asks what a plugin asks while it answers a call the way that call says, as a run in the queue stands aside', async () => {
+    const source = `export function activate(context) {
+  context.commands.register('dub', () => context.ask({ title: '继续？', accept: '继续' }))
+}`
+    const ask = async (): Promise<AskAnswer> => ({ action: 'accept', values: {} })
+    const api = pluginApi({ ask, name: () => 'C' } as Partial<PluginApiServices> as PluginApiServices)
+    const caller = { id: 'test.c', actor: 'plugin:test.c' as const }
+    const on = events({ api: (_, method, args, _call, during) => api.call({ ...caller, ...during }, method, args) })
+    const host = await start(source, on, { commands: ['dub'] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    const stood: unknown[] = []
+    const aside: Aside = async (question) => {
+      const answer = await question()
+      stood.push(answer)
+      return answer
+    }
+    expect(await host.invoke('command:dub', 'run', [{}], { aside })).toBe(true)
+    expect(stood).toEqual([{ action: 'accept', values: {} }])
   })
 
   describe('edit steps', () => {
@@ -485,6 +748,30 @@ export function activate(context) {
     await expect.poll(() => said, { timeout: 10_000 }).toEqual([JSON.stringify(gpu)])
   })
 
+  it('goes on after a rejection its plugin did not handle, and logs it under the plugin as an error', async () => {
+    const lines: string[] = []
+    const source = `export function activate(context) {
+  const rescan = async () => { throw new Error('no such folder') }
+  void rescan()
+  setTimeout(() => context.log('still here', 'info'), 20)
+}`
+    const host = await start(source, events({ log: (from, level, line) => from === 'test.c' && lines.push(`${level} ${line}`) }))
+    await expect.poll(() => lines.at(-1), { timeout: 10_000 }).toBe('info still here')
+    expect(lines[0]).toMatch(/^error .*Error: no such folder\n\s+at rescan /)
+    expect(host.status()).toEqual({ state: 'active' })
+  })
+
+  it('logs what ended its process under the plugin before it starts again', async () => {
+    const lines: string[] = []
+    const source = "export function activate() { setTimeout(() => { throw new Error('broken') }) }"
+    const host = await start(source, events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
+    await expect.poll(() => host.status(), { timeout: 10_000 }).toEqual({ state: 'crashed', restartIn: 1_000 })
+    expect(lines.slice(1)).toEqual([
+      expect.stringMatching(/^test\.c error [^]*Error: broken/),
+      'kernel warn plugin test.c exited with code 1; restarting in 1 s',
+    ])
+  })
+
   it('passes on the level a plugin logs at, debug as well, and one it does not know as info', async () => {
     const lines: string[][] = []
     const source = `export function activate(context) {
@@ -502,27 +789,37 @@ export function activate(context) {
       ])
   })
 
-  it('answers a failed api request with its error, which the plugin judges, and notes it as the kernel’s, not the plugin’s', async () => {
-    const lines: string[][] = []
-    const source = `export async function activate(context) {
-  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log('answered: ' + error.code + ' ' + error.message))
+  it.each([
+    ['refused', new PluginApiError('invalid', 'bad path'), 'invalid'],
+    ['for a program that did not start', new StartError('never-ran', 'bad path'), 'never-ran'],
+    [
+      'of an engine, with what that said',
+      Object.assign(new PluginApiError('invalid', 'bad path'), { detail: 'EACCES' }),
+      'invalid',
+      'EACCES',
+    ],
+  ])(
+    'answers a failed api request %s with its error, which the plugin judges, and notes it as the kernel’s',
+    async (_, error, code, said = '') => {
+      const lines: string[][] = []
+      const source = `export async function activate(context) {
+  await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log(['answered:', error.code, error.message, error.said].join(' ')))
 }`
-    await start(
-      source,
-      events({
-        api: async () => {
-          throw new PluginApiError('invalid', 'bad path')
-        },
-        log: (from, level, line) => lines.push([from, level, line]),
-      }),
-    )
-    await expect
-      .poll(() => lines.filter(([from, , line]) => from === 'test.c' || line?.includes('failed')), { timeout: 10_000 })
-      .toEqual([
-        ['kernel', 'info', 'test.c: models.register failed: bad path'],
-        ['test.c', 'info', 'answered: invalid bad path'],
-      ])
-  })
+      await start(
+        source,
+        events({
+          api: () => Promise.reject(error),
+          log: (from, level, line) => lines.push([from, level, line]),
+        }),
+      )
+      await expect
+        .poll(() => lines.filter(([from, , line]) => from === 'test.c' || line?.includes('failed')), { timeout: 10_000 })
+        .toEqual([
+          ['kernel', 'info', `test.c: models.register failed: bad path${said && `: ${said}`}`],
+          ['test.c', 'info', `answered: ${code} bad path ${said}`],
+        ])
+    },
+  )
 
   it('drops the answer to a request of a process that was replaced, which numbers its requests anew', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })

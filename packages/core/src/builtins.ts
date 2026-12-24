@@ -11,8 +11,10 @@ const createNode = defineCommand({
   title: '添加卡片',
   effect: 'edit',
   args: z.strictObject({ type: z.string().min(1), position, params: z.record(z.string(), z.json()).optional() }),
-  run(tx, { type, position, params }) {
-    const id = tx.newId()
+  run(tx, { type, position, params }, { named }) {
+    const asked = named?.()
+    if (asked !== undefined && tx.document.nodes[asked]) return { id: asked }
+    const id = asked ?? tx.newId()
     tx.add('nodes', { id, type, position, params: params ?? {} })
     return { id }
   },

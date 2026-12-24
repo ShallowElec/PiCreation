@@ -66,8 +66,11 @@ export interface Topics extends SharedState {
 
 export type TopicEvent = { [T in keyof Topics]: { type: 'event'; topic: T; payload: Topics[T] } }[keyof Topics]
 
-/** What an `invoke` reports while it runs: `submitted` carries the state of a job handed to a provider. */
-export type ProgressKind = 'progress' | 'submitted'
+/**
+ * What an `invoke` reports while it runs: `submitted` carries the state of a job handed to a provider; `sending` that a
+ * paid request is about to leave, with its expected cost, and `ended` that it makes nothing (`JobContext`).
+ */
+export type ProgressKind = 'progress' | 'submitted' | 'sending' | 'ended'
 
 /** kernel → host. */
 export type KernelMessage =
@@ -78,29 +81,48 @@ export type KernelMessage =
    * answered by a `result` with the same `call`, after any number of `progress`.
    */
   | { type: 'invoke'; call: number; target: string; method: string; args: unknown[] }
-  /** Aborts the signal of the `invoke` with the same `call`. */
-  | { type: 'cancel'; call: number }
-  /** The answer to the `api` request with the same `request`; `code` says why the facade refused it. */
+  /** Aborts the signal of the `invoke` with the same `call`; `unwatched` when its job is to run on (`JobContext.signal`). */
+  | { type: 'cancel'; call: number; unwatched?: boolean }
+  /**
+   * The answer to the `api` or `progress` with the same `request`; `code` says why the facade refused it, or which way a
+   * program failed to start, and `said` is what the engine an edit step ran on said, for the step's failure to carry on.
+   */
   | { type: 'reply'; request: number; ok: true; value?: unknown }
-  | { type: 'reply'; request: number; ok: false; error: string; code?: string }
+  | { type: 'reply'; request: number; ok: false; error: string; code?: string; said?: string }
   | TopicEvent
   /** Call the plugin's `deactivate` and exit. */
   | { type: 'deactivate' }
+  /** To be answered with `alive` at once, by which the kernel tells a plugin that takes long from one that hears nothing. */
+  | { type: 'ask' }
 
 /** host → kernel. `activating` comes before the plugin's other messages. */
 export type HostMessage =
   | { type: 'status'; state: 'activating' }
   /** `unregistered`: the declared backends the plugin had not registered by the end of its activation. */
   | { type: 'status'; state: 'activated'; unregistered: string[] }
-  | { type: 'status'; state: 'failed'; reason: string }
+  | { type: 'status'; state: 'failed'; reason: string; detail?: string }
   | { type: 'log'; level: LogLevel; message: string }
-  | { type: 'progress'; call: number; kind: ProgressKind; value: unknown }
+  | { type: 'alive' }
+  /** With a `request`, the plugin goes on only once a `reply` with the same one says the kernel took note. */
+  | { type: 'progress'; call: number; kind: ProgressKind; value: unknown; request?: number }
   | { type: 'result'; call: number; ok: true; value: unknown }
   /**
-   * `missing`: the plugin registered no such target, so the call never reached its code. `code` and `fixes` are those
-   * of the plugin's error (plugin-api's RunError), as it threw them: the kernel checks them before it uses them.
+   * `missing`: the plugin registered no such target, so the call never reached its code. `code`, `fixes` and `said` are those
+   * of the plugin's error (plugin-api's RunError), as it threw them: the kernel checks them before it uses them. An error
+   * that is none of the contract's, such as the system's, has the words for it as `error` and its own as `said`, `noted`
+   * in the log already.
    */
-  | { type: 'result'; call: number; ok: false; error: string; missing?: true; code?: string; fixes?: unknown[] }
+  | {
+      type: 'result'
+      call: number
+      ok: false
+      error: string
+      missing?: true
+      code?: string
+      fixes?: unknown[]
+      said?: string
+      noted?: true
+    }
   /**
    * Calls `method` of the kernel's facade; answered by a `reply` with the same `request`. Without a `request` it is a
    * notification, which gets no answer; the kernel logs it under the plugin if it fails. `call` is the `invoke` the

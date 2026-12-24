@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./shared/*": "./src/shared/*.ts",
+    "./faults": "./src/faults.ts",
     "./sites/kit": "./src/sites/kit.ts",
+    "./withoutPaths": "./src/withoutPaths.ts",
     "./zip": "./src/zip.ts",
     "./testing": "./src/testing.ts",
     "./package.json": "./package.json"

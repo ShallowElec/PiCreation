@@ -66,24 +66,22 @@ describe('reporter', () => {
 
 describe('reportOf', () => {
   const view = { camera: { x: -200, y: -100, z: 2 }, viewport: { w: 1000, h: 800 }, open: { node: 'a', depth: 1 } }
-  const focus = { depth: false, library: false, selection: true, edit: false, mask: false, review: false, comparing: false }
+  const opened = { episode: 'episode-2', cuts: { 'episode-2': 'trailer' } }
 
-  it('reports the part of the world in the window and the part of it nothing floats over, in world units', () => {
+  it('reports the part of the world in the window, in world units, the part of it nothing floats over and what is open', () => {
     const free = { x: 64, y: 56, w: 800, h: 600 }
-    expect(reportOf({ online: true, focus }, view, free, new Set(['a']), true)).toEqual({
+    expect(reportOf({ online: true, opened }, view, free, new Set(['a']), true)).toEqual({
       viewport: { x: 100, y: 50, width: 500, height: 400, zoom: 2 },
       free: { x: 132, y: 78, width: 400, height: 300 },
       selection: ['a'],
       open: 'a',
+      film: opened,
       focused: true,
     })
   })
 
-  it.each([
-    ['offline', { online: false, focus }],
-    ['in the library, whose camera is not the project’s', { online: true, focus: { ...focus, library: true } }],
-  ])('reports nothing while %s', (_, state) => {
-    expect(reportOf(state, view, null, new Set(['a']), true)).toBeNull()
+  it('reports nothing while offline', () => {
+    expect(reportOf({ online: false, opened }, view, null, new Set(['a']), true)).toBeNull()
   })
 })
 
@@ -93,7 +91,7 @@ describe('onViewCommand', () => {
     b: { x: 200, y: 50, w: 100, h: 100 },
   }
 
-  function run(command: Omit<ViewCommand, 'client'> & { client?: string }, covered: ReturnType<CommandTargets['covered']> = null) {
+  function run(command: Omit<ViewCommand, 'client'> & { client?: string }, covered = false) {
     const goTo = vi.fn<CommandTargets['goTo']>()
     const compare = vi.fn<CommandTargets['compare']>()
     onViewCommand({ client: 'me', ...command }, 'me', { rectOf: (id) => RECTS[id] ?? null, goTo, compare, covered: () => covered })
@@ -114,10 +112,8 @@ describe('onViewCommand', () => {
       { goTo: [[{ x: 0, y: 0, w: 300, h: 150 }, {}]], compare: [] },
     ],
     ['focus on ids not shown does nothing', [{ kind: 'focus', nodes: ['gone'] }], { goTo: [], compare: [] }],
-    ['focus in the library does nothing', [{ kind: 'focus', nodes: ['a'] }, 'library'], { goTo: [], compare: [] }],
     ['compare passes each id once', [{ kind: 'compare', nodes: ['b', 'a', 'b'] }], { goTo: [], compare: [[['b', 'a']]] }],
-    ['compare over another scene opens nothing', [{ kind: 'compare', nodes: ['a', 'b'] }, 'scene'], { goTo: [], compare: [] }],
-    ['compare in the library opens nothing', [{ kind: 'compare', nodes: ['a', 'b'] }, 'library'], { goTo: [], compare: [] }],
+    ['compare over another scene opens nothing', [{ kind: 'compare', nodes: ['a', 'b'] }, true], { goTo: [], compare: [] }],
   ])('%s', (_, args, expected) => {
     expect(run(...args)).toEqual(expected)
   })

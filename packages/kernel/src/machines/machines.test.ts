@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { OWNER } from '../auth'
-import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
+import { Backends, Starting, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
@@ -22,8 +22,9 @@ import { OWNER as OWNER_ACCOUNT, type Account, type JobEvent, type JobList, type
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
-import { SpendGate, type Spend } from '../spend'
-import { defaultRecipe, IMAGE, type Recipe } from '../shared/image'
+import { SpendGate, type Spend, type SpendRequest } from '../spend'
+import { defaultRecipe, IMAGE, readImage, type Recipe } from '../shared/image'
+import { priceOf } from '../shared/places'
 import { engineState } from '../shared/standing'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
@@ -38,7 +39,7 @@ import type { MachineCaller, MachineRecord } from './machine'
 import { Machines } from './machines'
 import { MachineModels } from './models'
 import { SshHome } from './ssh'
-import { LOCAL_LANE } from '../runs'
+import { LOCAL_LANE, RunFailure } from '../runs'
 
 const TOKEN = 'client-token'
 const MODEL = 'moss-image-sft'
@@ -161,9 +162,13 @@ interface Client {
   refuse: boolean
   /** Holds each answer of the spend gate until it settles, and how many it let through. */
   hold: Promise<void> | undefined
+  /** What each of its charges waits for before it is in the ledger. */
+  slow: Promise<void> | undefined
   approved: number
   /** The standing time charged, to which project. */
   charged: { project: string | undefined; title: string; cost: Cost[] }[]
+  /** Whether nothing can be charged, as with the disk full. */
+  full: boolean
   budget: Cost | null
   /** What it wrote to its log, and each reconnect's attempt in a row its wait was asked for. */
   logs: string[]
@@ -225,13 +230,17 @@ async function client(data?: string, enabled = () => true, server?: { url: strin
     tokens: vaultOf(folder),
     keyProtection: 'vault',
     // No machine of these tests is reached over SSH, so the agent is never started.
-    ssh: { home: new SshHome(join(folder, 'ssh'), vaultOf(join(folder, 'ssh'))), workerArgs: [] },
+    ssh: { home: new SshHome(join(folder, 'ssh'), vaultOf(join(folder, 'ssh')), () => undefined), workerArgs: [] },
     backends,
     held: (machine, models) => (models ? held.set(machine, models) : held.delete(machine)),
     model: (id) => library.find((m) => m.id === id),
     mirrors: () => made.mirrors,
     project: () => made.project,
-    charge: async (project, spend) => void made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] }),
+    charge: async (project, spend) => {
+      await made.slow
+      if (made.full) throw new Error('ENOSPC')
+      made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] })
+    },
     approve: async (spend, by) => {
       made.by.push(by)
       made.weighed.push(await spend.estimate())
@@ -280,8 +289,10 @@ async function client(data?: string, enabled = () => true, server?: { url: strin
     parts: [],
     refuse: false,
     hold: undefined,
+    slow: undefined,
     approved: 0,
     charged: [],
+    full: false,
     budget: null,
     logs: [],
     attempts: [],
@@ -437,6 +448,41 @@ it('runs a picture on 服务器 for the account of the run’s origin', async ()
   expect(await usageOf('carol')).toBe(1)
 })
 
+describe.each<[string, () => Promise<Client>, string]>([
+  [
+    'a machine, which it names',
+    async () => {
+      relay = await startRelay(server.port)
+      const c = await client()
+      await added(c)
+      return c
+    },
+    '「机房」磁盘空间不足，腾出空间后重试',
+  ],
+  ['服务器, whose owner has to make room', () => onServer(['carol']), '服务器磁盘空间不足，请所有者腾出空间'],
+])('a full disk of %s', (_, connected, said) => {
+  const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+
+  it('is told as the machine refuses a job for it', async () => {
+    const c = await connected()
+    const dispatch = worker.dispatch.bind(worker)
+    vi.spyOn(console, 'error').mockReturnValue()
+    vi.spyOn(worker, 'dispatch').mockImplementation((name, args, ctx) =>
+      name === 'jobsSubmit' ? Promise.reject(full) : dispatch(name, args, ctx),
+    )
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toMatchObject({
+      message: said,
+      detail: full.message,
+    })
+  })
+
+  it('is told as a job fails for it', async () => {
+    const c = await connected()
+    vi.spyOn(worker.files!, 'keep').mockRejectedValue(full)
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
+  })
+})
+
 it('runs a task on 服务器 for the account it names', async () => {
   const c = await onServer(['erin'])
   const media = join(dir, 'task.png')
@@ -494,6 +540,24 @@ it.each([
   },
 )
 
+it('prices no picture of a model that runs on the processor of 服务器 alone, whatever its owner charges for the GPU', async () => {
+  const dispatch = worker.dispatch.bind(worker)
+  const told = vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    const answer = await dispatch(name, args, ctx)
+    if (name !== 'serverState') return answer
+    const { backend, ...state } = answer as { backend: BackendInfo }
+    const models = backend.models.map((m) => (m.id === MODEL ? { ...m, processorOnly: true as const } : m))
+    return { ...state, backend: { ...backend, models } }
+  })
+  await charging({ amount: 4, currency: 'CNY' }, async () => {
+    const c = await onServer(['ivan'])
+    const pricesOf = (id: string) => c.backends.info(OWNER).models.find((m) => m.id === id && m.backend === 'fake@server')?.prices
+    await vi.waitFor(() => expect(pricesOf('moss-image-base')?.length).toBeGreaterThan(0), WAIT)
+    expect([pricesOf(MODEL), (await c.backends.check(job(2), () => null)).cost]).toEqual([undefined, undefined])
+  })
+  told.mockRestore()
+})
+
 it('prices nothing on 服务器 while its owner charges nothing for the GPU', async () => {
   const c = await onServer(['grace'])
   expect(c.backends.info(OWNER).models.find((m) => m.backend === 'fake@server')?.prices).toBeUndefined()
@@ -528,13 +592,19 @@ it.each([
           current: (kind, id) => c.backends.current(kind, id),
           starting: () => c.backends.starting(),
           check: (j, assetPath) => c.backends.check(j, assetPath),
-          priced: (j) => c.backends.priced(j),
+          listed: (j) => c.backends.listed(j),
+          unpriced: (j) => c.backends.unpriced(j),
+          priceable: (j, signal) => c.backends.priceable(j, signal),
           blocked: (recipe, account) => c.backends.blocked(recipe, account),
           offering: (account) => c.backends.info(account),
           laneOf: () => LOCAL_LANE,
+          platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
+          running: () => true,
           steps: { contribution: () => null, settingsProblem: () => null, check: async () => [], run: async () => undefined },
           task: () => Promise.reject(new Error('no task here')),
           checkTask: () => Promise.reject(new Error('no task here')),
+          named: () => ({}),
+          quoted: async (named) => named,
           newRecipe: () => job(2).recipe,
           provenance: () => undefined,
           used: () => undefined,
@@ -547,6 +617,7 @@ it.each([
           llmSpent: () => undefined,
           spent: () => undefined,
           save: () => undefined,
+          openRequests: () => undefined,
           error: (e) => expect.fail(String(e)),
         },
         () => 'n1',
@@ -592,9 +663,15 @@ it.each([
     await charging({ amount: 4, currency: 'CNY' }, async () => {
       const model = () => c.backends.info(OWNER).models.find((m) => m.id === MODEL && m.backend === 'fake@server')
       await vi.waitFor(() => expect(model()?.prices?.length).toBeGreaterThan(0), WAIT)
-      await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [id], account: 'heidi', accountName: '辛' })).rejects.toMatchObject({
-        code: 'refused',
-      })
+      const press: SpendRequest = { actor: 'user', kind: 'generate', nodes: [id], account: 'heidi', accountName: '辛' }
+      // One that was shown no price stops by itself before anything reaches the worker, so there is nothing to ask of.
+      await spend.run(press)
+      await vi.waitFor(() => expect(session.runs.states()).toMatchObject([{ state: 'failed', retry: { cost: { currency: 'CNY' } } }]), WAIT)
+      expect(asks).toHaveLength(0)
+      // As her page's button says it.
+      const { recipe } = readImage(session.bus.document.nodes[id])!
+      const price = priceOf(recipe!, recipe!.count, await session.check(id, 'heidi'))
+      await expect(spend.run({ ...press, prices: { [id]: price } })).rejects.toMatchObject({ code: 'refused' })
     })
     usual.mockRestore()
     expect(asks).toHaveLength(1)
@@ -830,6 +907,7 @@ it.each([
     await reaches(c, machine.id, 'failed')
     expect(c.logs).toEqual([expect.stringContaining(`machine 机房 (${machine.id}): failed: `)])
     for (const part of [...hidden, new URL(relay.url).hostname]) expect(c.logs[0]).not.toContain(part)
+    expect(c.machines.machine(machine.id).info().state).toEqual({ state: 'failed', reason: '无法连接这台机器' })
   } finally {
     await new Promise((resolve) => refusing.close(resolve))
   }
@@ -1016,6 +1094,87 @@ it('continues the session of a machine left on while the kernel was stopped, cha
     vi.useRealTimers()
     await liar.close()
   }
+})
+
+it('charges what a session ended owing once the next kernel connects the machine, at the price it had', async () => {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const first = await client()
+    const machine = await billedMachine(first)
+    await reaches(first, machine.id, 'connected')
+    // Heard from a minute before it is disconnected, so the machine is known up until then.
+    vi.setSystemTime(HOUR - 60_000)
+    liar.send('idle', { since: 1, shutdownAt: null })
+    await vi.waitFor(() => expect(first.machines.list()[0]?.idle?.since).toBe(1), WAIT)
+    vi.setSystemTime(HOUR)
+    first.full = true
+    await first.machines.disconnect(machine.id)
+    await first.machines.settings(machine.id, { rate: { amount: 12, currency: 'CNY' } })
+    // The kernel crashes: the next starts on what the file held then, not after `close`.
+    const crashed = await mkdtemp(join(dir, 'client-'))
+    await writeFile(join(crashed, 'machines.json'), await readFile(join(first.folder, 'machines.json')))
+    vaults.set(crashed, vaults.get(first.folder) ?? {})
+    const again = await client(crashed)
+    await reaches(again, machine.id, 'connected')
+    await vi.waitFor(() => expect(again.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(6, 1)]), WAIT)
+    // Not once more by the kernel after it.
+    await again.close()
+    const { machines } = JSON.parse(await readFile(join(crashed, 'machines.json'), 'utf8')) as { machines: MachineRecord[] }
+    expect(machines[0]?.owed).toBeUndefined()
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
+/** A client with a machine it owes an hour's standing time of, ¥6, on a disk full as it was disconnected. */
+async function owing(): Promise<{ first: Client; id: string }> {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  onTestFinished(async () => {
+    vi.useRealTimers()
+    await liar.close()
+  })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  const first = await client()
+  const { id } = await billedMachine(first)
+  await reaches(first, id, 'connected')
+  vi.setSystemTime(HOUR)
+  liar.send('idle', { since: 1, shutdownAt: null })
+  await vi.waitFor(() => expect(first.machines.list()[0]?.idle?.since).toBe(1), WAIT)
+  first.full = true
+  await first.machines.disconnect(id)
+  return { first, id }
+}
+
+/** What the file of `c` says it owes for its first machine. */
+const owedIn = async (c: Client) =>
+  (JSON.parse(await readFile(join(c.folder, 'machines.json'), 'utf8')) as { machines: MachineRecord[] }).machines[0]?.owed?.map(
+    ({ cost }) => cost.amount,
+  )
+
+it('no longer has what a machine owes in its file while that is charged, as a crash then would charge it again', async () => {
+  const { first } = await owing()
+  await vi.waitFor(async () => expect(await owedIn(first)).toEqual([expect.closeTo(6, 1)]), WAIT)
+  const { promise, resolve } = Promise.withResolvers<void>()
+  Object.assign(first, { full: false, slow: promise })
+  const charged = first.machines.settleOwed()
+  await vi.waitFor(async () => expect(await owedIn(first)).toBeUndefined(), WAIT)
+  expect(first.charged).toEqual([])
+  resolve()
+  await charged
+  expect(first.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(6, 1)])
+})
+
+it('charges what a machine that was given back owes as it is removed', async () => {
+  const { first, id } = await owing()
+  first.full = false
+  await first.machines.remove(id)
+  expect(first.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(6, 1)])
 })
 
 it('continues the session of a machine after the kernel crashed, charging only the time since its last increment', async () => {
@@ -1436,6 +1595,53 @@ it('sends a cancel made while the connection was gone first once it is back', as
   expect((await events).at(-1)?.type).toBe('cancelled')
 })
 
+it('sends a cancel made while the machine is asked how it stands, before it counts as connected', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  const stop = new AbortController()
+  const { ran, done } = generate(c, job(400), { signal: stop.signal })
+  const events = ended(jobOf(await ran.handed))
+  const dispatch = worker.dispatch.bind(worker)
+  const asked = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<void>()
+  vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    if (name === 'workerState') {
+      asked.resolve()
+      await answer.promise
+    }
+    return dispatch(name, args, ctx)
+  })
+  await c.machines.connect(machine.id)
+  await asked.promise
+  stop.abort(new Error('取消'))
+  await expect(done).rejects.toThrow('取消')
+  answer.resolve()
+  expect((await events).at(-1)?.type).toBe('cancelled')
+})
+
+it('sends a cancel again whose answer went as the person connected the machine anew', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  const stop = new AbortController()
+  const { ran, done } = generate(c, job(400), { signal: stop.signal })
+  const events = ended(jobOf(await ran.handed))
+  const dispatch = worker.dispatch.bind(worker)
+  const asked = Promise.withResolvers<void>()
+  let cancels = 0
+  vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    if (name !== 'jobsCancel' || ++cancels > 1) return dispatch(name, args, ctx)
+    asked.resolve()
+    return new Promise(() => undefined)
+  })
+  stop.abort(new Error('取消'))
+  await expect(done).rejects.toThrow('取消')
+  await asked.promise
+  await c.machines.connect(machine.id)
+  expect((await events).at(-1)?.type).toBe('cancelled')
+})
+
 it('picks a run up after the client restarts, with the machine it was handed to', async () => {
   relay = await startRelay(server.port)
   const first = await client()
@@ -1620,6 +1826,7 @@ type Liar = Awaited<ReturnType<typeof lyingWorker>>
 async function lyingWorker(
   outputs: unknown[],
   gpuSeconds = 1,
+  terminal?: Record<string, unknown>,
 ): Promise<{
   url: string
   fetched: string[]
@@ -1681,6 +1888,7 @@ async function lyingWorker(
         type: 'done',
         outputs: outputs.map((o) => ({ ...(o as object), sha256, size: bytes.length })),
         gpuSeconds,
+        ...terminal,
       }
       return res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`event: job\ndata: ${JSON.stringify(done)}\n\n`)
     }
@@ -1704,6 +1912,39 @@ async function lyingWorker(
     },
   }
 }
+
+it.each([
+  ['out_of_memory', 'out_of_memory'],
+  ['new_worker_code', 'engine_error'],
+])('keeps a worker failure with category %s readable without local GPU fixes', async (code, expected) => {
+  const c = await client()
+  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, detail: 'CUDA oom', gpuSeconds: 1 })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const error = await generate(c, job(1)).done.catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(RunFailure)
+    expect(error).toMatchObject({ message: '显存不足', code: expected, detail: 'CUDA oom', fixes: [] })
+  } finally {
+    await liar.close()
+  }
+})
+
+it('hands on what a picture made on a machine did not follow of its request', async () => {
+  const c = await client()
+  const liar = await lyingWorker([{ kind: 'image', mime: 'image/png', width: 64, height: 64, index: 0 }], 1, {
+    note: 'ControlNet 没有生效',
+  })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const { ran, done } = generate(c, job(1))
+    await done
+    expect(ran.made).toMatchObject([{ note: 'ControlNet 没有生效' }])
+  } finally {
+    await liar.close()
+  }
+})
 
 it('refuses what a worker made under a path of its own, writing nothing anywhere', async () => {
   const c = await client()
@@ -1753,6 +1994,21 @@ it.each([
     await vi.waitFor(() => expect(offered()?.ready).toBe(false), WAIT)
     const b = offered()
     expect(b && { state: engineState(b), busy: b.busy }).toEqual({ state: 'starting', busy: words })
+  } finally {
+    await liar.close()
+  }
+})
+
+it('says that a worker’s engine is starting when a check of a run there finds it so', async () => {
+  const c = await client()
+  const liar = await lyingWorker([])
+  liar.answers['/rpc/backendCheck'] = { ok: false, reason: '正在加载模型', starting: true }
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const failure = await c.backends.check(job(2), () => null).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Starting)
+    expect(failure).toHaveProperty('message', '正在加载模型')
   } finally {
     await liar.close()
   }

@@ -1,16 +1,26 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { mkdtempSync } from 'node:fs'
 import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type * as Append from './append'
+import { appendWhole } from './append'
 import { FileStore } from './fileStore'
 import type { Account, JobEvent, JobRequest } from './shared/calls/worker'
 import { WorkerJobs, type Caller } from './workerJobs'
 import type { UsageLine } from './workerUsage'
 
+// As it is, but for a test that has the journal refuse a line.
+vi.mock('./append', { spy: true })
+
 const HOUR = 3600_000
+/** Hears what the worker could not do. */
+const failed = vi.fn()
+const { appendWhole: append } = await vi.importActual<typeof Append>('./append')
+const FULL = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
 /** Two kernel clients, and the admin. */
 const C: Caller = { client: 'c', admin: false }
 const D: Caller = { client: 'd', admin: false }
@@ -45,7 +55,7 @@ interface Asked {
   signal: AbortSignal
   progress(progress: Progress): void
   /** Writes a file into a folder of its own and hands it over as an image the run made. */
-  make(bytes: string): Promise<void>
+  make(bytes: string, more?: Partial<Made>): Promise<void>
   fail(error: Error): void
 }
 
@@ -55,6 +65,8 @@ let clock: number
 let turn: string | undefined
 /** The plugin of each backend, as the worker's plugins declare them once they are found. */
 let plugins: Record<string, string>
+/** Whether the backends told what they offer, which they do some time after a start. */
+let told: boolean
 let asked: Asked[]
 let woken: () => void
 /** The GPU time of each job that ended, as the worker counts it. */
@@ -67,13 +79,17 @@ beforeEach(async () => {
   clock = Date.now()
   turn = undefined
   plugins = { b: 'p' }
+  told = true
   asked = []
   woken = () => undefined
   used = []
 })
 
 afterEach(async () => {
-  for (const jobs of open.splice(0)) jobs.close()
+  vi.useRealTimers()
+  vi.mocked(appendWhole).mockReset()
+  failed.mockClear()
+  await Promise.all(open.splice(0).map((jobs) => jobs.close()))
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -83,7 +99,8 @@ async function start(): Promise<WorkerJobs> {
     dir: join(dir, 'jobs'),
     store,
     run: async (backend, build, { signal, progress }, take) => {
-      const folder = await mkdtemp(join(dir, 'run-'))
+      // At once, as a run nobody waits for may start as its test ends, whose folder is then removed.
+      const folder = mkdtempSync(join(dir, 'run-'))
       const request = await build(folder)
       return new Promise((resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
@@ -93,10 +110,10 @@ async function start(): Promise<WorkerJobs> {
           folder,
           signal,
           progress,
-          async make(bytes) {
+          async make(bytes, more) {
             const file = join(await mkdtemp(join(dir, 'out-')), 'picture.png')
             await writeFile(file, bytes)
-            const made: Made = { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }], seed: 7 }
+            const made: Made = { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }], seed: 7, ...more }
             take(made).then(resolve, reject)
           },
           fail: reject,
@@ -104,10 +121,13 @@ async function start(): Promise<WorkerJobs> {
         woken()
       })
     },
+    refused: (_, model) => (model === 'mine' ? '所有者还没有批准这个工作流' : undefined),
     pluginOf: (backend) => plugins[backend],
+    processorOnly: (_, model) => told && (model === 'sam' || model === 'cut'),
     turn: () => turn,
     now: () => clock,
     log: () => undefined,
+    failed,
     ended: (line) => used.push(line),
   })
   open.push(jobs)
@@ -140,7 +160,7 @@ function events(jobs: WorkerJobs, id: string, from = 0): Promise<JobEvent[]> {
 
 /** Stops `jobs` as a worker stopping does, and starts another on the same folders. */
 async function restart(jobs: WorkerJobs): Promise<WorkerJobs> {
-  jobs.close()
+  await jobs.close()
   open.splice(open.indexOf(jobs), 1)
   return start()
 }
@@ -173,6 +193,112 @@ it('replays a job from the event a client asks for, then sends what happens next
     [2, 'progress'],
     [3, 'done'],
   ])
+})
+
+it('tells a client how its job ended once the journal can be written again, as after a full disk', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const ended = events(jobs, id)
+  const running = await run(0)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(appendWhole).mockRejectedValueOnce(FULL).mockRejectedValueOnce(FULL)
+  await running.make('picture')
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
+  await vi.advanceTimersByTimeAsync(5_000)
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(2))
+  await vi.advanceTimersByTimeAsync(5_000)
+  expect((await ended).at(-1)).toMatchObject({ type: 'done' })
+  // It is in the journal too, which the next start reads.
+  expect((await events(await restart(jobs), id)).at(-1)).toMatchObject({ type: 'done' })
+})
+
+it('goes on with the queue while one journal cannot be written, and tells how that job ended after the third try', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await jobs.submit('b', REQUEST, randomUUID(), D, BOB)
+  const heard = events(jobs, id)
+  const first = await run(0)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(appendWhole).mockImplementation((file, ...rest) => (file.includes(id) ? Promise.reject(FULL) : append(file, ...rest)))
+  await first.make('picture')
+  await (await run(1)).make('another')
+  // The machine may shut itself down by then.
+  await vi.waitFor(() => expect(jobs.busy()).toBe(false))
+  for (const tries of [2, 3]) {
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(tries))
+  }
+  expect((await heard).at(-1)).toMatchObject({ type: 'done' })
+  await jobs.ack(id, C)
+  vi.mocked(appendWhole).mockReset()
+  await vi.advanceTimersByTimeAsync(5_000)
+  await vi.waitFor(async () => expect(await readFile(join(dir, 'jobs', `${id}.jsonl`), 'utf8')).toContain('acked'))
+  const types = async (of: WorkerJobs) => (await events(of, id)).map((event) => event.type)
+  // Told only once its line is written, a moment after the file has it.
+  await vi.waitFor(async () => expect(await types(jobs)).toEqual(['queued', 'running', 'done', 'acked']))
+  expect(await types(await restart(jobs))).toEqual(['queued', 'running', 'done', 'acked'])
+})
+
+it('writes a journal anew from its first line when its folder was taken away', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  await rm(join(dir, 'jobs'), { recursive: true })
+  const heard = events(jobs, id)
+  await running.make('picture')
+  await heard
+  expect((await events(await restart(jobs), id)).map((event) => event.type)).toEqual(['queued', 'running', 'done'])
+})
+
+it('reads a journal with part of a line in it that did not fit and could not be cut off', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const ended = events(jobs, id)
+  const running = await run(0)
+  await appendFile(join(dir, 'jobs', `${id}.jsonl`), '{"type":"do')
+  await running.make('picture')
+  await ended
+  expect((await events(await restart(jobs), id)).map((event) => event.type)).toEqual(['queued', 'running', 'done'])
+})
+
+it('leaves no journal of a job it refused as that could not be written', async () => {
+  const jobs = await start()
+  vi.mocked(appendWhole).mockImplementationOnce(async (file) => {
+    // The system has made the file by then.
+    await appendFile(file, '')
+    throw FULL
+  })
+  await expect(jobs.submit('b', REQUEST, randomUUID(), C, ALICE)).rejects.toThrow('ENOSPC')
+  expect(await readdir(join(dir, 'jobs'))).toEqual([])
+})
+
+it('runs one job at a time while the refusal of another is being recorded', async () => {
+  const jobs = await start()
+  const recorded = Promise.withResolvers<void>()
+  jobs.pause()
+  await jobs.submit('b', { ...REQUEST, model: 'mine' }, randomUUID(), C, ALICE)
+  vi.mocked(appendWhole).mockImplementationOnce(async (...line) => {
+    await recorded.promise
+    return append(...line)
+  })
+  jobs.resume()
+  await jobs.submit('b', { ...REQUEST, prompt: '第二张' }, randomUUID(), C, ALICE)
+  recorded.resolve()
+  await run(0)
+  await jobs.submit('b', { ...REQUEST, prompt: '第三张' }, randomUUID(), C, ALICE)
+  expect(jobs.list(ADMIN).queue?.map((job) => job.state)).toEqual(['running', 'queued'])
+})
+
+it('starts though the journal of the job that was running cannot be written', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await run(0)
+  await jobs.submit('b', { ...REQUEST, prompt: '第二张' }, randomUUID(), C, ALICE)
+  // Nobody waits here: a worker that did would end, as nothing else keeps it.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(appendWhole).mockRejectedValueOnce(FULL)
+  await restart(jobs)
+  expect((await run(1)).request.prompt).toBe('第二张')
 })
 
 it('keeps what a job made until a day after its client acknowledged it, then removes it', async () => {
@@ -269,8 +395,27 @@ it.each<[string, (jobs: WorkerJobs) => Promise<{ ids: string[]; jobs: WorkerJobs
   const { ids, jobs } = await submit(await start())
   expect(new Set(ids).size).toBe(1)
   expect(jobs.list(C).jobs.map((job) => job.job)).toEqual([ids[0]])
-  // Started, so the test's folder is not removed while the run makes its own in it.
-  await run(0)
+})
+
+it('is closed only once the line it was writing is in the journal', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const [writing, written] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  vi.mocked(appendWhole).mockImplementationOnce(() => {
+    writing.resolve()
+    return written.promise
+  })
+  running.progress({ fraction: 0.5 })
+  await writing.promise
+  const order: string[] = []
+  const closed = jobs.close().then(() => order.push('closed'))
+  // A close that waits for nothing is over within this turn of the event loop.
+  await new Promise((resolve) => setImmediate(resolve))
+  order.push('written')
+  written.resolve()
+  await closed
+  expect(order).toEqual(['written', 'closed'])
 })
 
 it('removes a queued job that is cancelled, journal and all', async () => {
@@ -372,7 +517,71 @@ it.each<[string, number, string[]]>([
   expect([next, last].map((r) => `${r.request.prompt} ${r.request.model}`)).toEqual(expected)
 })
 
-it('refuses an account a job past twenty queued, saying why, and takes another account’s', async () => {
+it('runs a job of a model on the processor alone beside one on the GPU, which alone is billed its time, each line with its own order', async () => {
+  const jobs = await start()
+  turn = 'p'
+  const submit = (model: string, account: Account) => jobs.submit('b', { ...REQUEST, model }, randomUUID(), C, account)
+  const video = await submit('video', ALICE)
+  const click = await submit('sam', BOB)
+  const [first, second] = [await run(0), await run(1)]
+  await submit('sam', ALICE)
+  await submit('video', BOB)
+  const listed = () => jobs.list(ADMIN).queue!.map((j) => [j.account.id, j.model, j.position ?? j.state])
+  expect(listed()).toEqual([
+    ['alice', 'video', 'running'],
+    ['bob', 'sam', 'running'],
+    ['bob', 'video', 1],
+    ['alice', 'sam', 1],
+  ])
+  clock += 5000
+  const ended = events(jobs, click)
+  await jobs.cancel(click, C)
+  await ended
+  expect([first.signal.aborted, second.signal.aborted, (await run(2)).request.model]).toEqual([false, true, 'sam'])
+  expect(jobs.list(ADMIN).queue?.[0]).toMatchObject({ id: video, state: 'running' })
+  ;(await run(0)).fail(new Error('显存不足'))
+  await events(jobs, video)
+  expect(used.map(({ model, gpuSeconds }) => [model, gpuSeconds])).toEqual([
+    ['sam', 0],
+    ['video', 5],
+  ])
+})
+
+it('has a click wait for no more than the cut-out that runs, however many another account queued', async () => {
+  const jobs = await start()
+  const submit = (model: string, account: Account) => jobs.submit('b', { ...REQUEST, model }, randomUUID(), C, account)
+  for (let n = 0; n < 3; n++) await submit('cut', ALICE)
+  await submit('sam', BOB)
+  const listed = jobs.list(ADMIN).queue!.map((j) => `${j.position ?? j.state} ${j.model}`)
+  const started: string[] = []
+  for (let n = 0; n < 4; n++) {
+    started.push((await run(n)).request.model)
+    await (await run(n)).make('picture')
+  }
+  expect([listed, started]).toEqual([
+    ['running cut', '1 sam', '2 cut', '3 cut'],
+    ['cut', 'sam', 'cut', 'cut'],
+  ])
+})
+
+it('starts a click queued before a restart beside the GPU’s job once its backend tells that it runs on the processor', async () => {
+  const jobs = await start()
+  jobs.pause()
+  for (const model of ['video', 'sam']) await jobs.submit('b', { ...REQUEST, model }, randomUUID(), C, ALICE)
+  told = false
+  const again = await restart(jobs)
+  await run(0)
+  const queue = () => again.list(ADMIN).queue!.map((j) => `${j.state} ${j.model}`)
+  const before = queue()
+  told = true
+  again.offersChanged()
+  expect([before, queue()]).toEqual([
+    ['running video', 'queued sam'],
+    ['running video', 'running sam'],
+  ])
+})
+
+it('refuses an account a job past twenty queued in its line, saying why, and takes its click and another account’s', async () => {
   const jobs = await start()
   await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
@@ -381,6 +590,7 @@ it('refuses an account a job past twenty queued, saying why, and takes another a
     code: 'refused',
     message: '你的排队任务已达上限',
   })
+  await jobs.submit('b', { ...REQUEST, model: 'sam' }, randomUUID(), C, ALICE)
   await jobs.submit('b', REQUEST, randomUUID(), C, BOB)
 })
 
@@ -423,6 +633,25 @@ it.each<[string, (running: Asked, jobs: WorkerJobs, id: string) => Promise<void>
   expect(used).toEqual([{ account: 'alice', job: id, gpuSeconds: 2, model: 'm', ended: clock, status }])
 })
 
+it('keeps a known backend failure category with its worker job', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const ended = events(jobs, id)
+  running.fail(Object.assign(new Error('显存不够'), { code: 'out_of_memory' }))
+  await expect(ended).resolves.toContainEqual(expect.objectContaining({ type: 'failed', reason: '显存不够', code: 'out_of_memory' }))
+})
+
+it('does not send a plugin-specific backend failure category to a client', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  const ended = events(jobs, id)
+  running.fail(Object.assign(new Error('引擎失败'), { code: 'internal_engine_detail' }))
+  await expect(ended).resolves.toContainEqual(expect.objectContaining({ type: 'failed', reason: '引擎失败' }))
+  expect((await ended).find((event) => event.type === 'failed')).not.toHaveProperty('code')
+})
+
 it('stops a running job that is cancelled, which ends as cancelled', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
@@ -458,8 +687,9 @@ it('hands out what a job made by the job and its index only', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const ended = events(jobs, id)
-  await (await run(0)).make('picture')
-  expect((await ended).at(-1)).toMatchObject({ type: 'done', outputs: [{ index: 0, sha256: sha('picture'), size: 7 }] })
+  await (await run(0)).make('picture', { note: 'ControlNet 没有生效' })
+  const done = { type: 'done', outputs: [{ index: 0, sha256: sha('picture'), size: 7 }], seed: 7, note: 'ControlNet 没有生效' }
+  expect((await ended).at(-1)).toMatchObject(done)
   expect(jobs.output(id, 0, C)).toBe(sha('picture'))
   expect(jobs.output(id, 1, C)).toBeNull()
   expect(jobs.output('j-0000000000000000', 0, C)).toBeNull()

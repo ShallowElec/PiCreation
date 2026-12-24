@@ -9,6 +9,10 @@ on:
       - apps/desktop/scripts/**
       - apps/desktop/build/**
       - packages/kernel/package.json
+      # The smoke test exports films with the FFmpeg of the Mac app, which has only what it is compiled with. It imports
+      # encoders.ts in plain Node, which takes less than the bundler does.
+      - packages/kernel/src/film/**
+      - packages/kernel/src/shared/calls/film.ts
       - pnpm-lock.yaml
       - .nvmrc
       - .github/workflows/build.yml

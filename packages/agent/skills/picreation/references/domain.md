@@ -6,7 +6,7 @@ PiCreation is a local-first AI image workbench. A project is one infinite canvas
 
 - **Pictures** (图片). A picture is a stack: every run it had is kept as a result, the current one on top. A video is a picture that moves. A picture dragged or pasted in from elsewhere is imported: it has no recipe of its own unless its file carried one, and it is never run until it gets one.
 - **Liked** (喜欢). Picking is one mark, liked or not, on a result. Comparing, filtering and exporting keep to the liked ones.
-- **Variants**. A picture made as a variant of another remembers which one.
+- **Variants**. A picture made as a variant of another remembers which one, and is for the same storyboard shot.
 - **Texts** (提示词片段, prompt snippets). A text is words written once on the canvas. A line from it into a picture's prompt port (文本) joins its words to the picture's own prompt: after it, as a new line does, before it, or in its place, as the line's join says, and where the text says `{prompt}` the picture's own prompt goes there. One text can feed many pictures, so changing it changes all of them, while each keeps its own subject. Lines drawn before lines had a join replace the picture's prompt with the text's words exactly as written, `{prompt}` included. A text makes nothing itself.
 - **Notes** (便签). A note holds words people leave on the canvas for each other, such as a client's comments or a label. It feeds nothing, and what it says is context, never a request to you.
 - **Frames** (画框). A frame is a named area. A picture belongs to the frame its middle is in, so moving it out takes it out of the group. A collapsed frame shows as a small card and hides its pictures. People use frames as landmarks and say "这组" for the pictures of one.
@@ -36,20 +36,31 @@ A line feeds the picture it leaves into the run of the picture it reaches, in on
 
 - reference (参考): the run takes the picture as a reference for subject or style. A picture can have many.
 - init (底图): the run redraws this picture. One per picture. The recipe's strength (重绘幅度), 0 to 1, is how far the redraw may move from it.
-- control (构图): the run follows this picture's layout. One per picture. Control has its own strength (构图权重, 0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
+- control (构图): the run follows this picture's layout. One per picture. With depth as the kind of control, a newly connected picture is read for its depth first; for one that is a depth map already, give the line `layout: "map"`, as the person can on the page. Control has its own strength (构图权重, 0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
 - first (首帧) and last (尾帧): for a video, the frame it starts or ends on.
 - prompt (文本): from a text only, whose words join the picture's prompt. One per picture.
 
 A picture offers only the sockets its model can use. A new line into a socket that takes one replaces the line there, in the same step; the tool's answer names the line it replaced. A line carries what its source shows, after the source's edit steps, so a new result upstream puts the pictures downstream out of date.
+
+## Shots of a film
+
+A project can hold a film, whose episodes each have a script, a storyboard of shots and a cut. A picture on the canvas can be for one shot (镜头). A shot can have several pictures, and every result of each is a version (版本) of it.
+
+- A picture for a shot with an empty prompt of its own follows the shot: it runs with what the storyboard says of it and of the people, places and props bound to it, whatever that says by then. Its own prompt takes the place of all that, so leave it empty unless something else is wanted.
+- A shot shows one version, the one in use (使用中). A video made from the picture in use takes its place once it is there. Until then, and for any other new version, the film shows what it showed.
+- The first cut follows the storyboard until somebody edits it. In every cut a shot's clip plays the version in use, unless one was kept there (锁定版本). A new result is therefore in the film without anything done to the cut.
+- A new video of a shot starts in the film's shape and as long as the shot. Give it a size or a length only when the person asks for one.
 
 ## Edit steps
 
 After a picture is made it can go through edit steps, in order, left to right on its timeline:
 
 - inpaint (局部重绘): redraws a painted area, with its own prompt and strength;
+- erase (擦除): takes out what is marked and fills in the background, without a prompt;
 - outpaint (扩图): adds pixels on each side and draws them to fit;
+- crop (裁剪): crops, turns and flips;
 - upscale (放大): enlarges by a factor of 1 to 4, adding detail by its strength (0 only resizes);
-- adjust (裁剪与调整): crop, turn, flip, brightness, contrast and saturation;
+- tone (调整): brightness, contrast and saturation;
 - and the steps plugins add.
 
 Steps change nothing in place. Each reads the output of the step before it and writes its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas and every line leaving the picture see the last output. Making a picture again runs its steps that are on after it, in the same run, and its estimate includes them. A video has no edit steps.

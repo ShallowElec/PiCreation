@@ -8,11 +8,11 @@
  * keeping the one before as `app.previous/`, which `update --rollback` exchanges back.
  *
  * A running gateway, the holder of `<root>/.lock`, is asked first: `update` writes `<root>/update.json` and sends it
- * SIGUSR2. The gateway pauses the worker's queue, waits up to 10 minutes for the jobs running (not at all with
- * `--now`), stops its kernels and the worker, puts the release in place itself and answers in the same file, then
- * exits with `UPDATE_EXIT`, on which `run.sh`, the systemd unit and the Docker image start it again. As the gateway
- * swaps before it exits, whatever starts it again starts the new version, never half of one. With no gateway running,
- * `update` holds the root's lock while it swaps, so none starts meanwhile.
+ * SIGUSR2. The gateway pauses the worker's queue, waits up to 10 minutes for the jobs running and the films being made
+ * (not at all with `--now`), stops its kernels and the worker, puts the release in place itself and answers in the same
+ * file, then exits with `UPDATE_EXIT`, on which `run.sh`, the systemd unit and the Docker image start it again. As the
+ * gateway swaps before it exits, whatever starts it again starts the new version, never half of one. With no gateway
+ * running, `update` holds the root's lock while it swaps, so none starts meanwhile.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -23,13 +23,15 @@ import { parseArgs } from 'node:util'
 import { APP_MANIFEST } from '../appManifest'
 import { Contributions } from '../contributions'
 import { envProxy } from '../download'
-import { alive, Held, LOCK, takeLock } from '../lock'
+import { Held, LOCK, takeLock } from '../lock'
 import { RuleFiles } from '../net/rules'
 import { Net } from '../net/service'
 import { discoverPlugins } from '../plugins'
+import { alive } from '../processMark'
 import { writeAtomic } from '../project'
 import type { JobList } from '../shared/calls/worker'
 import { DEFAULT_NET } from '../shared/prefs'
+import { messageOf, saying } from '../shared/reason'
 import { Workspace } from '../workspace'
 import { execRun } from './tls'
 import { WORKER_DIR } from './worker'
@@ -77,8 +79,6 @@ export interface UpdateRequest {
   error?: string
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 /** Throws unless `tarball` matches the SHA-256 in `<tarball>.sha256` beside it, when there is one. */
 async function checkSum(tarball: string): Promise<void> {
   const listed = await readIfThere(`${tarball}.sha256`)
@@ -105,7 +105,7 @@ async function stage(tarball: string, install: string): Promise<void> {
     const { stdout } = await execRun(join(staged, APP, 'node', 'bin', 'node'), ['--version'])
     if (!/^v\d+\./.test(stdout)) throw new Error(`它的 Node 对 --version 回答 ${JSON.stringify(stdout.trim())}`)
   } catch (error) {
-    throw new Error(`${tarball} 不是这台机器能用的完整 PiCreation 服务器版本，什么都没有改：${message(error)}`, { cause: error })
+    throw new Error(saying(`${tarball} 不是这台机器能用的完整 PiCreation 服务器版本，什么都没有改`, error), { cause: error })
   }
 }
 
@@ -143,27 +143,36 @@ async function swap(install: string, rollback: boolean): Promise<void> {
 }
 
 /**
- * Pauses the worker's queue and, with `wait`, waits until none of its jobs runs, for 10 minutes at most: the gateway's
- * part before it stops for an update. The jobs waiting stay queued for the worker of the new version.
+ * Pauses the worker's queue and, with `wait`, waits until none of its jobs runs and none of the kernels' `films` is being
+ * made, for 10 minutes at most: the gateway's part before it stops for an update. The jobs waiting stay queued for the
+ * worker of the new version.
  */
 export async function finishJobs(
   call: <T>(name: string, args: unknown[]) => Promise<T>,
+  films: () => number,
   wait: boolean,
   log: (line: string) => void,
 ): Promise<void> {
-  try {
-    await call('queuePause', [])
-    const until = Date.now() + JOBS_MS
-    while (wait) {
-      const { queue = [] } = await call<JobList>('jobsList', [])
-      const running = queue.filter((job) => job.state === 'running').length
-      if (!running) return
-      if (Date.now() >= until) return log(`stopping for an update with ${running} jobs still running after ${JOBS_MS / 60_000} minutes`)
-      await new Promise((resolve) => setTimeout(resolve, JOBS_POLL_MS))
+  let answers = true
+  /** What the worker answers `name`; null from the first time it does not answer, as it then runs no job to wait for. */
+  const ask = async <T>(name: string): Promise<T | null> => {
+    if (!answers) return null
+    try {
+      return await call<T>(name, [])
+    } catch (error) {
+      answers = false
+      log(`stopping for an update without waiting for the worker's jobs: ${messageOf(error)}`)
+      return null
     }
-  } catch (error) {
-    // A worker that does not answer runs no job to wait for: the update goes on.
-    log(`stopping for an update without waiting for the worker's jobs: ${message(error)}`)
+  }
+  await ask('queuePause')
+  const until = Date.now() + JOBS_MS
+  while (wait) {
+    const jobs = (await ask<JobList>('jobsList'))?.queue ?? []
+    const running = jobs.filter((job) => job.state === 'running').length + films()
+    if (!running) return
+    if (Date.now() >= until) return log(`stopping for an update with ${running} jobs still running after ${JOBS_MS / 60_000} minutes`)
+    await new Promise((resolve) => setTimeout(resolve, JOBS_POLL_MS))
   }
 }
 
@@ -243,7 +252,7 @@ export async function answerRequest(root: string, request: UpdateRequest): Promi
     await swap(request.install, request.rollback)
   } catch (failed) {
     // The version before stays in place and starts again; `update` says why.
-    error = message(failed)
+    error = messageOf(failed)
   }
   await writeAtomic(join(root, REQUEST), JSON.stringify({ ...request, done: true, ...(error ? { error } : {}) }), 0o600)
   return error
@@ -296,10 +305,16 @@ async function downloadLatest(install: string, root: string, print: (line: strin
 /** Holds `<root>/.lock` when no gateway runs on the root; else the pid of the one that does. */
 async function rootLock(root: string): Promise<{ unlock: () => Promise<void> } | { gateway: number }> {
   try {
-    return { unlock: await takeLock(join(root, LOCK), false) }
+    return { unlock: await takeLock(join(root, LOCK), 'home') }
   } catch (error) {
-    if (error instanceof Held) return { gateway: error.holder.pid }
-    throw error
+    if (!(error instanceof Held)) throw error
+    const { pid, host, elsewhere } = error.holder
+    // The signal that asks a gateway to update ends any other program.
+    if (!error.sure) {
+      const unsure = elsewhere ? `无法确认「${host}」上的服务器是否还在运行` : `无法确认进程 ${pid} 是不是服务器`
+      throw new Error(`${unsure}：停止服务器后重试，仍然不行时删除 ${join(root, LOCK)}`, { cause: error })
+    }
+    return { gateway: pid }
   }
 }
 
@@ -354,7 +369,7 @@ export async function updateCommand(argv: string[], print: (line: string) => voi
     throw new Error(USAGE)
   const install = resolve(values.install)
   const root = resolve(values.root)
-  const unlock = await takeLock(join(install, '.update.lock'), false).catch((error: unknown) => {
+  const unlock = await takeLock(join(install, '.update.lock')).catch((error: unknown) => {
     if (error instanceof Held) throw new Error(`另一个更新（pid ${error.holder.pid}）正在进行`)
     throw error
   })
@@ -386,7 +401,7 @@ export async function updateCommand(argv: string[], print: (line: string) => voi
     keepStaged = false
     await rm(join(root, REQUEST), { force: true })
     if (answer === 'gone') throw new Error(`服务器没有换版本就退出了，什么都没有改，见 ${join(root, 'gateway.log')}`)
-    if (answer.error) throw new Error(`服务器无法换用这个版本，仍用原来的：${answer.error}`)
+    if (answer.error) throw new Error(saying('服务器无法换用这个版本，仍用原来的', answer.error), { cause: answer.error })
     print(
       (await restarted(root, held.gateway))
         ? `${done}，服务器已经重新启动`

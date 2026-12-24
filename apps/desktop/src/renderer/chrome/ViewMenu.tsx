@@ -2,7 +2,7 @@
  * Where the camera is and where it can go: the view menu (zoom, fitting, the groups in turn, back and forward, the saved
  * views, tidying), which the zoom pill in the bottom-right corner opens, and the pill itself.
  */
-import { useCallback, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { readFrame } from '@picreation/kernel/shared/frame'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { savedViews } from '@picreation/kernel/shared/savedView'
@@ -43,7 +43,7 @@ export function Item({
 }
 
 /** The camera's zoom in percent, read on its own so that a zoom renders only what shows it. */
-function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
+export function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
   return children(useView(view, (v) => Math.round(v.camera.z * 100)))
 }
 
@@ -167,7 +167,7 @@ function SavedViews({
                 label="视图名称"
                 done={(name) => {
                   setRenaming(null)
-                  if (name && name !== v.name) void act.rename(v.id, name)
+                  if (name && name !== v.name) act.rename(store, v.id, name)
                 }}
               />
             ) : (
@@ -192,23 +192,46 @@ function SavedViews({
   )
 }
 
-/** A name being edited: Enter or leaving the field keeps it, Esc puts the old one back and keeps the panel open. */
-export function RenameField({ name, label, done }: { name: string; label: string; done: (name: string) => void }) {
+/**
+ * A name being edited: Enter or leaving the field keeps it, Esc puts the old one back and keeps the panel open. `done`
+ * also hears whether one of these keys ended it: the keyboard's focus is then nowhere until someone puts it somewhere.
+ */
+export function RenameField({
+  name,
+  label,
+  maxLength,
+  done,
+}: {
+  name: string
+  label: string
+  maxLength?: number
+  done: (name: string, keyed: boolean) => void
+}) {
+  const keyed = useRef(false)
+  const end = (field: HTMLInputElement) => {
+    keyed.current = true
+    field.blur()
+  }
   return (
     <input
       className="rename"
       aria-label={label}
       defaultValue={name}
+      maxLength={maxLength}
       autoFocus
       onFocus={(e) => e.currentTarget.select()}
-      onBlur={(e) => done(e.currentTarget.value.trim())}
+      onBlur={(e) => done(e.currentTarget.value.trim(), keyed.current)}
       onKeyDown={(e) => {
-        if (isEnter(e)) e.currentTarget.blur()
+        if (isEnter(e)) {
+          // The rest of the key press goes to what has the focus by then, and would press it.
+          e.preventDefault()
+          end(e.currentTarget)
+        }
         if (e.key === 'Escape') {
           // Esc here only ends the edit: the panel and the canvas, which take it from the window too, must not see it.
           e.stopPropagation()
           e.currentTarget.value = name
-          e.currentTarget.blur()
+          end(e.currentTarget)
         }
       }}
     />

@@ -34,6 +34,7 @@ import { downloadsCalls } from './calls/downloads'
 import { filesCalls } from './calls/files'
 import { firstRunCalls } from './calls/firstRun'
 import { logsCalls } from './calls/logs'
+import { materialsCalls } from './calls/materials'
 import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
@@ -44,11 +45,14 @@ import type { IdleState, ServerView } from './calls/worker'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
+import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
+import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
-import type { FailedStep, Step } from './steps'
+import type { EngineWait, Offer, ShownRun } from './places'
+import type { FailedStep, Kept, Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
 
@@ -125,6 +129,12 @@ export type UpdatePolicy = 'notify' | 'auto' | 'pinned'
  */
 export type KeyCheck =
   { state: 'valid'; balance?: Cost } | { state: 'invalid'; reason: string } | { state: 'unknown'; reason?: string; offline?: true }
+
+/** A model for an engine task on the backend that runs it, each by its id. */
+export interface TaskPlace {
+  on: string
+  model: string
+}
 
 /** A backend the plugins declare, as the 引擎与平台 place shows it. */
 export interface BackendSummary {
@@ -206,6 +216,91 @@ export interface RunLane {
 export type RunKind = 'generate' | 'steps'
 
 /**
+ * A request that cost money, or may, and whose run is over: only the account that sent it sees it. `unknown`: whether the
+ * platform got it is not known. `lost`: the platform has it, and no run waits for it. `cancelling` and `stopped`: the
+ * person called it off, and the platform has yet to say that it is cancelled, or did not. `completed`: it was done all
+ * the same, and is on its card; `made`: the same of an edit step, which uses it as it runs again. `expired`: it was done
+ * and is paid for, and what it made cannot be had any more. `failed`: the platform says it made nothing.
+ */
+export interface OpenRequest {
+  id: string
+  /** What it was for: 生成, or its edit step's name. */
+  title: string
+  node?: string
+  /** What it makes of its card; absent for one that is over, and for one beside the runs. */
+  kind?: RunKind
+  /** The edit step of its card it was for. */
+  step?: string
+  /** Who sent it, for the owner of a project they may not open any more, who sees to it in their place. */
+  by?: string
+  /** Its card or its edit step was deleted, so what it makes has no place until an undo brings that back. */
+  homeless?: true
+  platform?: string
+  /** The platform's own page of what the account asked for. */
+  page?: string
+  at: number
+  status: 'unknown' | 'lost' | 'cancelling' | 'stopped' | 'completed' | 'made' | 'expired' | 'failed'
+  cost?: Cost
+  /**
+   * Its platform made it, and `cost` is spent, but what it made is not in the project yet: `reconnect` fetches it, or
+   * `checkRequest` one that was called off.
+   */
+  unfetched?: true
+  /** The platform took it and does not know it any more, so whether it was done, and what it cost, cannot be learnt. */
+  missing?: true
+  /** `reconnect` can go on waiting for it: its card, or its edit step as it is now, takes what it makes. */
+  reconnects?: true
+  /** Its picture was changed since, and what it makes is of what the picture was made from as it was sent. */
+  outdated?: true
+  /** Its platform's plugin is not running, so nothing can ask the platform about it now. */
+  away?: true
+  /** `checkRequest` can ask the platform about it. */
+  checkable?: true
+  /** What is known of it is not on disk (`saveRequests`). */
+  unsaved?: true
+}
+
+/** Where a request's end is known: only the person has yet to hear of it. */
+export const SETTLED: ReadonlySet<OpenRequest['status']> = new Set(['completed', 'made', 'expired', 'failed'])
+
+/**
+ * Categories safe to keep with a failed run. A plugin's own diagnostic codes stay in its process logs. `expired`: the
+ * platform made it, and charged for it, but no longer has the result, or gave it only with an answer that did not fit
+ * on the disk.
+ */
+export const RUN_FAILURE_CODES = [
+  'expired',
+  'unfetched',
+  'out_of_memory',
+  'memory_taken',
+  'incompatible_tier',
+  'cuda',
+  'no_gpu',
+  'model',
+  'lora',
+  'encode',
+  'io',
+  'exited',
+  'busy',
+  'invalid_argument',
+  'engine_error',
+] as const
+export type RunFailureCode = (typeof RUN_FAILURE_CODES)[number]
+
+/** How far a generation came that made some of its pictures and not the others: `made` of the `of` it was to make. */
+export interface PartlyMade {
+  made: number
+  of: number
+}
+
+/**
+ * How many pictures running a card again, or letting its held run go on, makes that asks for `count`, after `run`: what
+ * that did not come to, while the card asks for as many as it did.
+ */
+export const leftOf = (run: RunState | undefined, count: number): number =>
+  run && run.state !== 'running' && run.partial?.of === count ? count - run.partial.made : count
+
+/**
  * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
  * while it still holds: a generation while the picture is still made from what that run
  * was (`madeFrom`), a run of edit steps while the step it stopped on still reads the same picture with the same call
@@ -218,17 +313,33 @@ export type RunState =
    * the place it waits its turn at, a remote machine or a cloud platform (`runs.ts`), with how many of its runs go at
    * once; absent for the kernel's machine, which runs one: a run waits only for those of its own lane. `held` says it
    * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
-   * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped and
-   * starts only once the person lets it go (`continueRuns`): it has no place in its lane and holds up no run.
+   * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped, or is the
+   * rest of a run that was under way then, which had made `partial`. It starts only once the person lets it go
+   * (`continueRuns`): it has no place in its lane and holds up no run. `unpriced` says of a paused one that its `cost`
+   * leaves out something, or that it has none, as nobody knows the price. `asks` is what of that it was held to no price
+   * for as it was started, as one of an agent's, for the press that lets it go to carry.
    */
-  | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true; paused?: true }
+  | {
+      node: string
+      state: 'queued'
+      kind: RunKind
+      cost?: Cost
+      lane?: RunLane
+      held?: true
+      paused?: true
+      unpriced?: true
+      asks?: ShownRun
+      partial?: PartlyMade
+    }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
-   * counting from 0, of the `count` the run goes through, with `base` when the run made the picture before them, which is
-   * its first pass. `overdue` says it has taken longer than its model usually does, so it tells no time left. `preview` counts the previews so far; the newest is at
-   * `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
-   * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
-   * `lane` is as for a queued run.
+   * by its id and by its place, counting from 0, of the `count` the run goes through, with `base` when the run made the
+   * picture before them, which is its first pass. `overdue` says it has taken longer than its model usually does, so it
+   * tells no time left. `preview` counts the previews so far; the newest is at `previewUrl(node, preview)` until the run
+   * ends. `vram` is the GPU's memory in use, for a run on this machine; `machine` the remote machine a run is on, by id,
+   * which pages tell from its state while the connection is lost. `lane` is as for a queued run. `asking` says it waits
+   * for the person to answer a question, such as what it costs, and holds up no run meanwhile. `waits` says the step it
+   * is on has not begun, as it waits for an engine to start, and what the person may press to go on at once for money.
    */
   | {
       node: string
@@ -236,7 +347,7 @@ export type RunState =
       kind: RunKind
       progress: number
       phase?: string
-      step?: { index: number; count: number; base?: true }
+      step?: { id: string; index: number; count: number; base?: true }
       etaSeconds?: number
       overdue?: true
       preview?: number
@@ -244,23 +355,43 @@ export type RunState =
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
       lane?: RunLane
+      asking?: true
+      waits?: EngineWait
     }
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
-   * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
-   * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
-   * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
-   * `interrupted` says the app stopped the run, as one it was closed on, rather than that it failed: pages show it apart
-   * from a failure, with `message` in the status form, and offer to make the picture again rather than to retry.
+   * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again: of the pictures it
+   * was to make those `left` (`leftOf`), or `all` where the fix changes the recipe, as what was made was of another; one
+   * with a `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser,
+   * which the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
+   * such as on a picture with nothing to edit; `until` the one it was asked to go up to, as running it again does, or
+   * without it all of them. `retry` is what the button that runs it again does where that is not the
+   * same once more, as it costs more than was shown (`offerWords`), and `instead` what may be pressed beside it, as the
+   * run waited for an engine that did not start (`EngineWait`).
+   * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
+   * `interrupted` says the run ended without its answer, as one the app was closed on, or left out edit steps, as the
+   * card was changed under it, rather than that it failed: pages show it apart from a failure, with `message` in the
+   * status form, and offer to make the picture again rather than to retry. `request` is the open request (`OpenRequest`)
+   * it ended on, by id, whose job may be waited for again instead.
+   * `partial` says what a generation made before it ended: run again, the card makes the rest (`leftOf`).
+   * `detail` is what the engine itself said (plugin-api's `RunError.said`) or the system, which pages keep behind 「详情」.
    */
   | {
       node: string
       state: 'failed'
       kind: RunKind
       message: string
-      fixes?: { label: string; machine?: string }[]
+      code?: RunFailureCode
+      detail?: string
+      fixes?: { label: string; runs?: 'left' | 'all'; machine?: string; url?: string }[]
       step?: FailedStep
+      until?: string
+      retry?: Offer
+      instead?: Offer
+      lane?: RunLane
       interrupted?: true
+      request?: string
+      partial?: PartlyMade
     }
 
 /**
@@ -337,10 +468,18 @@ export interface Preferences {
   modelsTab: string
   /** What the canvas's add panel added last, newest first, by its rows' keys; its 最近 lists them. */
   recentAdds: string[]
+  /**
+   * What the person had a small tool (`SMALL_TOOLS`) run on last for its price, by its engine task: their yes to that
+   * model there at what it listed then, and to no other or dearer (`asksNoMore`); none once they took it back. One an
+   * older app kept has no prices, and is asked for again.
+   */
+  taskModels: Record<string, Kept>
   /** The inspector's 高级 section is open, as the person last left it: the sampler's settings and the VAE. */
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
   exportFolder: string
+  /** Exports show 「AI 生成」 on what a model made, as their AI 标识 was last left. */
+  aiMark: boolean
   /**
    * The projects folder before the person last changed it, whose projects 设置 offers to bring along until it holds none
    * or the person dismisses it; empty when there is none.
@@ -379,9 +518,11 @@ export interface PluginInfo {
    * `off` is turned off by the user; `crashed` waits to restart after its process exited, and `struck` is left off
    * after crashing too often, until the user turns it on again; `idle` has nothing to run (no host code);
    * `blocked` is a version the plugin catalog blocks, which runs nothing and cannot be turned on, `reason` saying why.
+   * `detail` is what the system said of a failed start, for 「详情」.
    */
   state: 'starting' | 'active' | 'failed' | 'crashed' | 'struck' | 'off' | 'idle' | 'blocked'
   reason?: string
+  detail?: string
   /** While `crashed`: in how many milliseconds, counted from when it crashed, its process starts again. */
   restartIn?: number
   /**
@@ -403,9 +544,11 @@ export interface PluginInfo {
 
 /**
  * Why a plugin left off after crashing too often (`struck`) runs nothing, and how to try again: its row on the plugins
- * page and its backends say it.
+ * page and its backends in 引擎与平台 say it.
  */
-export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。停用后再启用即可重试。'
+export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。在「插件」中停用后再启用即可重试。'
+/** Why the backends of a plugin that did not start (`failed`) run nothing. */
+export const FAILED_REASON = '插件启动失败'
 
 /** A program kept running for a plugin, as settings show it. */
 export interface PluginProcess {
@@ -420,7 +563,7 @@ export interface PluginProcess {
 export interface Plugins {
   plugins: PluginInfo[]
   /** Folders that look like plugins but cannot be used, or declarations of theirs that were left out, and why. */
-  problems: { dir: string; reason: string }[]
+  problems: { dir: string; reason: string; detail?: string }[]
   /** The kernel was started with `--allow-unlisted-plugins`, so `installPlugin` takes a folder or an archive. */
   allowsUnlisted: boolean
 }
@@ -478,9 +621,9 @@ export interface ContributionsState {
 }
 
 /**
- * A runtime the app or a plugin provides to plugins. `system` was found on the machine (and is never removed by the
- * app), `installed` was downloaded by the app or its plugin, `update` is downloaded with a newer version out (`latest`),
- * `missing` is neither and is downloaded when a plugin needs it or the user asks.
+ * A runtime the app or a plugin provides to plugins. `bundled` came with the app, `system` was found on the machine (and
+ * neither is ever removed by the app), `installed` was downloaded by the app or its plugin, `update` is downloaded with a
+ * newer version out (`latest`), `missing` is none of these and is downloaded when a plugin needs it or the user asks.
  */
 export interface ComponentInfo {
   id: ComponentId
@@ -492,10 +635,12 @@ export interface ComponentInfo {
   cuda?: number
   /** What it is for, in words for the user. */
   purpose: string
-  /** Under what licence the app's download of it comes, in words for the user. */
+  /** Under what licence the app's own copy of it comes, in words for the user. */
   licence?: string
   /** `unavailable`: it cannot run on this machine (see `problem`), e.g. a CUDA library without a new enough driver. */
-  state: 'system' | 'installed' | 'missing' | 'downloading' | 'update' | 'failed' | 'unavailable'
+  state: 'bundled' | 'system' | 'installed' | 'missing' | 'downloading' | 'update' | 'failed' | 'unavailable'
+  /** What the system said of `problem`, for 「详情」. */
+  detail?: string
   /** Where to fix what keeps it `unavailable`, such as NVIDIA's driver page. */
   link?: string
   /** The program, or for a library the folder that holds it. */
@@ -519,8 +664,10 @@ export interface EnvInfo {
   id: string
   name: string
   note?: string
-  /** About how many bytes installing it downloads, when its plugin tells. */
+  /** About how many bytes installing it downloads, when its plugin tells; without `python`, which it may bring too. */
   bytes?: number
+  /** The major and minor version of the Python it is built from, e.g. '3.12'. */
+  python?: string
   /**
    * `ready`: the plugin gets its Python. `outdated`: made from an older lock than the plugin has now and not rolled back
    * to by the user, or the Python it was made from is gone.
@@ -529,6 +676,8 @@ export interface EnvInfo {
   progress?: { fraction: number; phase: string }
   /** Why the last install failed. */
   problem?: string
+  /** What uv or the system said of it, for 「详情」. */
+  detail?: string
   /** A previous ready environment is kept, so rollback can go back to it. */
   previous: boolean
 }
@@ -555,15 +704,6 @@ export interface AppInfo {
   projects: string
 }
 
-/** A picture of a project's miniature, in the project's world units; `thumb` is the asset it shows small, if any. */
-export interface IslandItem {
-  x: number
-  y: number
-  w: number
-  h: number
-  thumb: string | null
-}
-
 /** One of a person's own projects, with the ids its recipes name models, LoRAs and VAEs by, as the 模型库 lists them. */
 export interface ProjectModels {
   name: string
@@ -584,6 +724,8 @@ export interface ProjectSummary {
   name: string
   /** When its project.json was last written, in ms since the epoch. */
   modified: number
+  /** When its folder was made, in ms since the epoch; absent once that is gone. */
+  created?: number
   /** Its place among the projects opened last, 0 being the one opened most recently; absent when not among them. */
   opened?: number
   pictures: number
@@ -601,6 +743,8 @@ export interface ProjectSummary {
   owner?: string
   /** On a server, with `owner`: whether the person may change the project shared with them, or only look at it. */
   role?: ProjectRole
+  /** On a server, the person's own, which they shared with others. */
+  shared?: true
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
   /**
@@ -608,15 +752,13 @@ export interface ProjectSummary {
    * pictures.
    */
   problem?: string
-  /** The box around all its pictures. */
-  bounds: { x: number; y: number; w: number; h: number }
-  /** Its largest and newest pictures, at most `LAYOUT_LIMIT`, as they sit on its canvas. */
-  layout: IslandItem[]
-  /** A still the project selected for its home cover, when it has one. */
+  /** The picture its card shows: the one its film opens with, else its newest; absent when it has none. */
   cover?: string
-  /** Shots in the open episode's valid storyboard. */
+  /** The first words of its script, for a card with no picture to show. */
+  words?: string
+  /** Shots in its storyboards, those of all its episodes together. */
   shots?: number
-  /** Duration in seconds of the open episode's active cut, when it has playable pictures. */
+  /** Seconds its episodes run, each by its first cut, when there are pictures to play. */
   duration?: number
   /** How many episodes the project has, omitted for a standalone episode. */
   episodes?: number
@@ -661,9 +803,6 @@ export interface Install {
   format: number
   at: number
 }
-
-/** How many pictures a project's miniature shows at most. */
-export const LAYOUT_LIMIT = 48
 
 /** One line of the app's log. */
 export interface LogEntry {
@@ -714,6 +853,7 @@ export interface Session {
   saved: SaveState
   backend: BackendInfo
   runs: RunState[]
+  openRequests?: OpenRequest[]
   /**
    * What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: on a
    * server, what the person the session is for spent so. No picture records it.
@@ -721,6 +861,8 @@ export interface Session {
   llmSpent: Cost[]
   /** What the project has spent, as on `spent`. */
   spent: Cost[]
+  /** As on `filmJob`; null when there was none since the project opened, nor one that its opening interrupted. */
+  filmJob: FilmJob | null
   settings: Settings
   preferences: Preferences
   app: AppInfo
@@ -797,6 +939,8 @@ export type SaveState = { state: 'saving' | 'saved' } | { state: 'failed'; reaso
 export type Request = Omit<Invocation, 'actor' | 'turn' | 'account'> & {
   /** Deferred writes belong to the project where the person started editing, even across a project switch. */
   documentId?: string
+  /** The person's one stay in a field, or a mark with the run it starts by itself, whose writes undo as one step. */
+  visit?: string
 }
 
 /**
@@ -865,6 +1009,7 @@ export const CALLS = {
   ...backendsCalls,
   ...pluginsCalls,
   ...modelsCalls,
+  ...materialsCalls,
   ...downloadsCalls,
   ...componentsCalls,
   ...filesCalls,
@@ -910,6 +1055,7 @@ export const EVENTS = {
   update: project<Update>('view'),
   save: project<SaveState>('view'),
   runs: project<RunState[]>('view'),
+  openRequests: person<OpenRequest[]>('view'),
   /**
    * What the open project's calls to language models and tools have cost, per currency, after another was recorded: on
    * a server, what the hearer spent so.
@@ -947,15 +1093,24 @@ export const EVENTS = {
   clients: project<Presence[]>('view'),
   /** How far an export to a folder is. */
   export: project<ExportProgress>('own'),
+  /** What the project does with FFmpeg for its film, as it starts, by the percent, and as it ends. */
+  filmJob: project<FilmJob>('view'),
   /** The open project's shares, after one was made, revoked, viewed or liked. */
   shares: project<ShareInfo[]>('own'),
   /** New log lines, a few times a second at most. */
   log: machine<LogBatch>('admin'),
   models: machine<ModelsState>('view'),
+  /** How 素材库 stands, once a second at most while its files are read. */
+  materials: person<MaterialsState>('own'),
   /** The queue, a few times a second at most while something downloads. */
   downloads: machine<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
   machines: machine<MachinesState>('admin'),
+  /**
+   * Google Colab was added or removed, or a task there took, gives back or gave back its GPU. A page that shows it asks
+   * again (`colabStatus`), as that answers only the owner's own pages on this computer.
+   */
+  colab: machine<null>('admin'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
   machineInstall: machine<MachineInstallStep>('admin'),
   /** Each step of opening a machine to several people or updating its server, as it begins, ends or fails. */
@@ -1019,10 +1174,17 @@ export interface Hello {
  */
 /** A picture, video or sound, served by the kernel with ranges for seeking; ids are hashes of the bytes, so the URL never changes what it shows. */
 export const assetUrl = (asset: string): string => `assets/${asset}`
-/** A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. */
-export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}`
+/**
+ * A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. A browser keeps
+ * what an address showed for good, so `v` goes up when they are made otherwise: from 2 on, photos stand upright.
+ */
+export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}?v=2`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
-export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/thumbs/${width}/${asset}`
+export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/${thumbUrl(asset, width)}`
+/** The file `hash` of 素材库 (`MaterialTile.hash`), served as `assetUrl` serves an asset. */
+export const materialUrl = (hash: string): string => `materials/${hash}/file`
+/** A WebP of a picture of 素材库, as `thumbUrl` of an asset. */
+export const materialThumbUrl = (hash: string, width: ThumbWidth): string => `materials/${hash}/thumbs/${width}`
 /** An icon file of plugin `plugin` that its manifest or a site of it names, by its path in the plugin folder. */
 export const pluginIconUrl = (plugin: string, path: string): string =>
   `plugins/${encodeURIComponent(plugin)}/icons/${path.split('/').map(encodeURIComponent).join('/')}`
