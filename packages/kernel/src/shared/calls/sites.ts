@@ -60,7 +60,7 @@ export const sitesCalls = {
   downloadModelAgain: call('admin', z.string()).returns({
     title: '重新下载',
     at: 'models',
-    risks: ['overwrite'],
+    risks: ['code', 'overwrite'],
     undo: 'none',
     note: '换掉原来的文件',
   }),

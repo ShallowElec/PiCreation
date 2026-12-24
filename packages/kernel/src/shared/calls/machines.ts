@@ -480,7 +480,7 @@ export const machinesCalls = {
   machineDownload: call('admin', machineId, z.string().min(1)).returns<string | null>({
     title: '下载到机器',
     at: 'models',
-    risks: ['send', 'money'],
+    risks: ['code', 'send', 'money'],
     undo: 'none',
     note: '机器自己下载；需要登录的网站，经同意后会把登录信息发到这台机器；机器未连接时会先连接，按时计费的从这时开始计费',
   }),

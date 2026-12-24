@@ -52,7 +52,7 @@ it.each([
   ['remote.set', [{ enabled: true }], ['expose']],
   ['libraryCall', ['remove', ['flux'], 'comfyui'], ['purge']],
   ['machinesConnect', ['m1'], ['money']],
-  ['machineDownload', ['m1', 'flux'], ['send', 'money']],
+  ['machineDownload', ['m1', 'flux'], ['code', 'send', 'money']],
   ['runOn', ['flux', 'fal'], ['money']],
   ['downloadModel', [{ offer: 'o1', files: ['f1'] }], ['code', 'overwrite']],
   ['reproduceExample', ['o1', 0], ['code']],
