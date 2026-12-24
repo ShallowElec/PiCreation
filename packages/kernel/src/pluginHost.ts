@@ -34,6 +34,8 @@ export const CLOUD_GRACE_MS = 15_000
  * slow computer takes the better part of a minute over the sampling step an engine finishes first.
  */
 export const ENGINE_GRACE_MS = 60_000
+/** How long after it was called off an engine's call counts as unanswered though it still reports: it may have missed that. */
+export const ENGINE_LIMIT_MS = 5 * 60_000
 /** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
 export const INVOKE_TIMEOUT_MS = 60_000
 /** Told of a call a platform charges for, which nobody answers any more: trying it again could be paid for twice. */
@@ -67,8 +69,10 @@ export interface HostEvents {
   library(backend: string, state: LibraryState | null): void
   /** The plugin started, failed, crashed or was struck; see `status`. */
   status(): void
-  /** A call called off for `reason` has said nothing for ENGINE_GRACE_MS. */
+  /** A call called off for `reason` has said nothing for ENGINE_GRACE_MS, or has not ended after ENGINE_LIMIT_MS. */
   silent(reason: unknown): void
+  /** A call called off for `reason` reported something: what else ends for that waits for it (`PluginHost.heard`). */
+  heard(reason: unknown): void
   /** A line for the app's log: from the plugin, under its id, or about its process, under `kernel`. */
   log(source: string, level: LogLevel, message: string): void
   /** The folders an engine's words may name that a page and the log are told no name of (`shownSaid`). */
@@ -136,8 +140,8 @@ export interface InvokeOptions {
   /**
    * It may cost money at a platform. Called off, it has CLOUD_GRACE_MS to cancel its job there and to say what became of
    * it, and what it made by then still settles it. An engine's own cancel does not end so, as its GPU stays taken
-   * meanwhile: after ENGINE_GRACE_MS without a report it is told of (`HostEvents.silent`), and the person may restart the
-   * engine.
+   * meanwhile: after ENGINE_GRACE_MS without a report, or ENGINE_LIMIT_MS in all, it is told of (`HostEvents.silent`), and
+   * the person may restart the engine.
    */
   cloud?: boolean
   signal?: AbortSignal
@@ -182,10 +186,10 @@ interface Pending {
   engine?: string
   /** It may have sent a request a platform charges for. */
   cloud?: boolean
-  /** Called off, it has said nothing for ENGINE_GRACE_MS. */
+  /** Called off, it has said nothing for ENGINE_GRACE_MS, or has not ended after ENGINE_LIMIT_MS. */
   silent?: true
-  /** It reported something, so it is at work yet. */
-  heard?(): void
+  /** What it was called off for, and what begins its ENGINE_GRACE_MS anew. */
+  calledOff?: { why: unknown; heard(): void }
 }
 
 /**
@@ -223,9 +227,17 @@ export class PluginHost {
     return this.#status
   }
 
-  /** Whether a call it was told to end has said nothing for ENGINE_GRACE_MS. */
+  /** Whether a call it was told to end counts as unanswered (`HostEvents.silent`). */
   get silent(): boolean {
     return [...this.#pending.values()].some((p) => p.silent)
+  }
+
+  /**
+   * Something called off for `reason` is at work yet, so its calls called off for that are not unanswered: an edit step's
+   * waits for its engine's, which ends for the same reason, and both are to be restarted together.
+   */
+  heard(reason: unknown): void {
+    for (const { calledOff } of this.#pending.values()) if (calledOff && calledOff.why === reason) calledOff.heard()
   }
 
   /**
@@ -330,15 +342,18 @@ export class PluginHost {
         const grace = why instanceof Unwatched && why.now ? 0 : CLOUD_GRACE_MS
         if (cloud) cancellation = setTimeout(() => pending?.reject(why as Error), grace)
         else if (pending) {
-          pending.heard = () => {
+          const limit = Date.now() + ENGINE_LIMIT_MS
+          const heard = () => {
             clearTimeout(cancellation)
             if (pending.silent) return
-            cancellation = setTimeout(() => {
+            const silent = () => {
               pending.silent = true
               this.#events.silent(why)
-            }, ENGINE_GRACE_MS)
+            }
+            cancellation = setTimeout(silent, Math.min(ENGINE_GRACE_MS, limit - Date.now()))
           }
-          pending.heard()
+          pending.calledOff = { why, heard }
+          heard()
         }
         over.abort()
         this.#send({ type: 'cancel', call, ...(cloud && jobRunsOn(why) ? { unwatched: true } : {}) })
@@ -501,7 +516,10 @@ export class PluginHost {
   /** Hands on what a call reports, and once whoever made the call has dealt with it, lets a plugin that waits on that go on. */
   #reported(from: ChildProcess, { call, kind, value, request }: Extract<HostMessage, { type: 'progress' }>): void {
     const pending = this.#pending.get(call)
-    pending?.heard?.()
+    if (pending?.calledOff) {
+      pending.calledOff.heard()
+      this.#events.heard(pending.calledOff.why)
+    }
     if (request === undefined) {
       pending?.progress?.(kind, value)
       return

@@ -461,6 +461,7 @@ describe('a plugin tool through the plugin host', () => {
       emit: () => {},
       exited: () => {},
       silent: () => {},
+      heard: () => {},
     }
     host = new PluginHost(
       {

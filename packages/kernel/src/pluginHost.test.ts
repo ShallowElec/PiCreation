@@ -12,7 +12,7 @@ import { Net } from './net/service'
 import { oomKills } from './oomKills'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
-import { ENGINE_GRACE_MS, PluginError, PluginHost, type HostEvents } from './pluginHost'
+import { ENGINE_GRACE_MS, ENGINE_LIMIT_MS, PluginError, PluginHost, type HostEvents } from './pluginHost'
 import { StartError } from './processes'
 import { STRUCK_REASON } from './shared/api'
 import type { Aside } from './runs'
@@ -48,6 +48,7 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     emit: () => {},
     exited: () => {},
     silent: () => {},
+    heard: () => {},
     ...overrides,
   }
 }
@@ -565,6 +566,25 @@ export function activate(context) {
       vi.advanceTimersByTime(ENGINE_GRACE_MS * 0.8)
       expect(silent).not.toHaveBeenCalled()
       vi.advanceTimersByTime(ENGINE_GRACE_MS * 0.2)
+      expect(silent).toHaveBeenCalledOnce()
+      vi.useRealTimers()
+      await host.stop()
+      await over
+    })
+
+    it('tells of an engine that works on after a cancel, reporting all the while, once five minutes are over', async () => {
+      const silent = vi.fn()
+      const host = await active(events({ silent }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const abort = new AbortController()
+      const run = host.invoke('backend:b', 'generate', [{ prompt: 'hang' }, {}], { signal: abort.signal, timeoutMs: null })
+      const over = expect(run).rejects.toThrow()
+      abort.abort()
+      for (let at = 0; at < ENGINE_LIMIT_MS; at += ENGINE_GRACE_MS / 2) {
+        expect(silent).not.toHaveBeenCalled()
+        host.heard(abort.signal.reason)
+        vi.advanceTimersByTime(ENGINE_GRACE_MS / 2)
+      }
       expect(silent).toHaveBeenCalledOnce()
       vi.useRealTimers()
       await host.stop()

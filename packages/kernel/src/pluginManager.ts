@@ -398,6 +398,9 @@ export class PluginManager {
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
       silent: options.silent,
+      heard: (reason) => {
+        for (const host of this.#hosts.values()) host.heard(reason)
+      },
       log: (source, level, message) => logs.add(source, level, message),
       ownFolders: options.ownFolders,
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),

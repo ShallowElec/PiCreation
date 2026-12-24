@@ -190,7 +190,13 @@ async function start(
                   ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
                   : name === 'families'
                     ? { modelFamilies: [{ id: 'test-family', name: '测试家族', kind: 'image' }] }
-                    : {},
+                    : name === 'step'
+                      ? {
+                          editSteps: [
+                            { id: 'cut', name: '抠图', hue: 10, version: 1, media: ['image'], needs: [], settings: {}, defaults: {} },
+                          ],
+                        }
+                      : {},
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
     await writeFile(join(dir, 'plugins', name, 'host.mjs'), source)
@@ -681,6 +687,45 @@ describe('PluginManager', () => {
     await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
     const after = await pids()
     expect([after[0] !== before[0], after[1] === before[1]]).toEqual([true, true])
+  })
+
+  it('restarts an engine that works on after a cancel together with the edit step that waits for it, not before it falls silent', async () => {
+    // It reports each time it is checked.
+    const works = `let report = () => {}
+export function activate(context) {
+  const generate = (_, job) => new Promise(() => (report = () => job.progress({ fraction: 0.5 })))
+  const check = () => (report(), { ok: true, pid: process.pid })
+  context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, check, generate })
+}`
+    const waits = `export function activate(context) {
+  context.editSteps.register('cut', { plan: () => ({}), run: () => new Promise(() => {}) })
+}`
+    const silent = vi.fn()
+    const { plugins, calls } = await start({ a: works, step: waits }, { silent })
+    await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.step': 'active' })
+    const check = async () => ((await calls.check('a', REQUEST, {})) as unknown as { pid: number }).pid
+    const before = await check()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const stop = new AbortController()
+    const step = plugins.invoke('test.step', 'editStep:cut', 'run', [{}, {}], { signal: stop.signal, timeoutMs: null })
+    // As the engine call of a step ends (`EditSteps`): for the step's own reason.
+    const signal = AbortSignal.any([stop.signal])
+    const drawn = calls.generate('a', REQUEST, { credentials: {}, progress: () => {}, submitted: () => {}, signal })
+    const over = Promise.all([expect(step).rejects.toThrow('cancelled'), expect(drawn).rejects.toThrow('cancelled')])
+    stop.abort(new Error('cancelled'))
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(ENGINE_GRACE_MS - 1000)
+      await check()
+    }
+    expect(silent).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(ENGINE_GRACE_MS)
+    vi.useRealTimers()
+    expect(silent.mock.calls).toEqual([[stop.signal.reason], [stop.signal.reason]])
+    await plugins.restartSilent()
+    await over
+    await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.step': 'active' })
+    expect(await check()).not.toBe(before)
   })
 
   it('a program the plugin replaced is listed no more', async () => {
