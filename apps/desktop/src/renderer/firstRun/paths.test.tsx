@@ -315,7 +315,7 @@ it('reads a plan’s files again on 重试, which then can start', async () => {
   await page.click('重试')
   expect(page.text()).not.toContain('无法读取模型文件')
   const start = vi.spyOn(api, 'startStarter').mockResolvedValue(undefined)
-  await page.click(page.said().find((said) => said.startsWith('下载'))!)
+  await page.click('下载 9.0 GB')
   expect(start).toHaveBeenCalledOnce()
 })
 

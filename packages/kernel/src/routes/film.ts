@@ -148,7 +148,7 @@ export function filmRoutes(
       const why = error instanceof KernelError ? error.cause : error
       if (why) warn(`a film's work failed: ${messageOf(why)}`)
       if (error instanceof KernelError) throw error
-      throw isFull(error) ? diskFull() : new KernelError('unavailable', said, { cause: error })
+      throw isFull(error) ? diskFull(error) : new KernelError('unavailable', said, { cause: error })
     }
   }
   /** Starts `work` as `s`'s film job, once `turn` has come if it waits for one. */
