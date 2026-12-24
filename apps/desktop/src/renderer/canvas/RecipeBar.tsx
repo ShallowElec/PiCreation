@@ -56,6 +56,7 @@ import { holds, useStore, type State, type Store } from '../store'
 import { blockedTip, FETCHES_AGAIN, Stat, StateBadge, Unavailable, WAITS_AGAIN } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
+import type { SaidCosts } from './prices'
 import { CatalogInstall } from './MissingNode'
 import { engineAt, placeName, runBlocker } from './ModelPicker'
 import {
@@ -1026,17 +1027,23 @@ export interface Estimated {
   unpriced?: boolean
 }
 
+/** The same of a run of pictures, as a button that starts it draws it, with what of that its press sends. */
+export interface RunCost extends Estimated {
+  unpriced: boolean
+  said: SaidCosts
+}
+
 /**
- * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, on the backend
- * each runs on. A run of several makes each with a request of its own, one after another, so it takes and costs that
- * many times one.
+ * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, `counts` of each,
+ * on the backend each runs on. A run of several makes each with a request of its own, one after another, so it takes and
+ * costs that many times one.
  */
-export function checked(checks: ModelCheck[] | null, count: number): Estimated | null {
-  const fine = checks?.filter((c) => c.result.ok) ?? []
-  const timed = fine.flatMap((c) => c.result.seconds ?? [])
+export function checked(checks: readonly Pick<ModelCheck, 'result'>[], counts: readonly number[]): Estimated {
+  const fine = checks.flatMap(({ result }, i) => (result.ok ? [{ ...result, count: counts[i] ?? 0 }] : []))
+  const timed = fine.flatMap(({ seconds, count }) => (seconds === undefined ? [] : [seconds * count]))
   return {
-    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) * count } : {}),
-    costs: sumCosts(fine.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
+    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    costs: sumCosts(fine.flatMap(({ cost, count }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
   }
 }
 
@@ -1139,6 +1146,16 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
   })
 }
 
+/**
+ * Whether a picture `model` makes may be charged for, as a run asks before each (`Pricing.priced`): it runs on a
+ * platform, or where it has a price.
+ */
+export function mayCharge(info: BackendInfo, model: string): boolean {
+  const at = placeOf(info, model)
+  const cloud = info.backends.find((b) => b.id === at)?.cloud
+  return !!cloud || !!info.models.find((m) => m.id === model && m.backend === at)?.prices?.length
+}
+
 /** Whether a run with `model`, whose check told `cost`, goes at a price nobody knows: none was told where it is not free. */
 export const unpricedRun = (info: BackendInfo, model: string, cost: Cost | undefined): boolean => !cost && !runsFree(info, [model])
 
@@ -1188,32 +1205,14 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, recipe: Pi
 }
 
 /**
- * What a run of `recipe` takes and costs on the backend its model runs on, as that backend declares it, or as the runs
- * of it in `doc` took: a price per run, per second of a video, or per megapixel of the size asked for. Nothing while it
- * cannot run.
+ * How long a run of `recipe` takes on the backend its model runs on, as that backend declares it, or as the runs of it in
+ * `doc` took. Unknown while it cannot run.
  */
-export function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Estimated | null {
-  const model = info.models.find((m) => m.id === recipe.model)
-  if (!model || runBlocker(info, recipe.model)) return null
-  const seconds = timer(info, doc)(recipe)
-  const price = model.prices?.find((p) => p.tier === recipe.tier && units(p.per, recipe) !== undefined)
-  const amount = price && price.amount * (units(price.per, recipe) ?? 0) * recipe.count
-  return {
-    ...(seconds === undefined ? {} : { seconds }),
-    costs: price && amount !== undefined ? [{ amount, currency: price.currency }] : [],
-  }
-}
-
-/** How many of what a price is per one picture or video of `recipe` makes: none for a price per hour, nor per second of a picture. */
-function units(per: NonNullable<BackendModel['prices']>[number]['per'], recipe: Recipe): number | undefined {
-  if (per === 'run') return 1
-  if (per === 'second') return recipe.output === 'video' ? recipe.duration : undefined
-  if (per === 'megapixel') return (recipe.width * recipe.height) / 2 ** 20
-  return undefined
-}
+export const usualSeconds = (info: BackendInfo, doc: ProjectDocument, recipe: Recipe): number | undefined =>
+  runBlocker(info, recipe.model) ? undefined : timer(info, doc)(recipe)
 
 /**
- * How long a run of a recipe takes, as `declared` says, for many recipes at once: the project's results are gathered
+ * How long a run of a recipe takes, as `usualSeconds` says, for many recipes at once: the project's results are gathered
  * once, and each model's usual time worked out once.
  */
 function timer(info: BackendInfo, doc: ProjectDocument): (recipe: Recipe) => number | undefined {

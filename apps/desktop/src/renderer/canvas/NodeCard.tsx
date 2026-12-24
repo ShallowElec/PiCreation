@@ -71,6 +71,7 @@ import {
   ControlRow,
   DraftGo,
   draftText,
+  newEstimate,
   Failed,
   LacksMenu,
   LikeButton,
@@ -130,6 +131,7 @@ import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown, type NotMade } from './hooks/useDraft'
 import { useNewPicture } from './hooks/useNewPicture'
+import type { SaidCost } from './prices'
 import type { Pulse } from './view'
 import { portName, readInputs } from './wires'
 
@@ -651,17 +653,20 @@ function PictureCardView(props: CardProps) {
     ) : (
       <Prompt p={p} words={words.trim()} fed={!!fromText} />
     )
-  // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
-  // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
-  // an imported picture has no recipe to make it again from, and a task on Google Colab was not of the recipe.
+  // The selection shows one 重试: the card's run button says it for a failed generation where it shows, but not for the
+  // others that stopped with it. A failure of the edit steps is retried by running the steps alone, never by making the
+  // picture again, which the run button does; an imported picture has no recipe to make it again from, and a task on
+  // Google Colab was not of the recipe.
   const ran = solo && mayRun && !!recipe
   const retry =
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
         ? (shown?: ShownPlaces) => void act.retrySteps(store, run, shown)
-        : p.recipe && !ran
-          ? go
+        : p.recipe && (!ran || run.retry?.all)
+          ? run.retry
+            ? () => void act.retryPicture(store, run)
+            : go
           : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
@@ -1026,7 +1031,7 @@ export function DraftCard({
   notMade?: NotMade | undefined
   change(update: (draft: Draft) => Draft): void
   /** Makes it, with `start` running it with its own model and each of `others`. */
-  create(start: boolean, others: ModelPick[]): void
+  create(start: boolean, others: ModelPick[], cost?: SaidCost): void
   cancel(): void
   leave(): void
   /** Takes what its 生成 button does while it shows, so Ctrl+Enter does it too with the keys elsewhere. */
@@ -1048,12 +1053,13 @@ export function DraftCard({
   }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
-  const { blocked, issue, starts, choosing, menu, go, ready } = useNewPicture({
+  const { blocked, issue, starts, choosing, menu, go, cost, ready } = useNewPicture({
     store,
     recipe,
-    inputs: draft.inputs.map((i) => i.role),
+    others,
+    inputs: draft.inputs,
     change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
-    create: () => create(true, others),
+    create: (cost) => create(true, others, cost),
     runKey,
   })
   const spec = modelInputs(backend, recipe.model, recipe.output)
@@ -1345,6 +1351,7 @@ export function DraftCard({
                   <DraftGo
                     store={store}
                     recipe={recipe}
+                    cost={cost}
                     blocked={blocked}
                     issue={issue}
                     go={go}
@@ -1352,7 +1359,7 @@ export function DraftCard({
                     put={(model) => edit.set(fitChange(recipe, { model }, backend))}
                   />
                 }
-                runText={draftText(backend, doc, recipe, blocked, issue)}
+                runText={draftText(newEstimate(store, recipe, cost), blocked, issue)}
                 choosing={choosing}
                 settings={settings}
                 settingsText={comparing}

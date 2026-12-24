@@ -629,7 +629,7 @@ it('with a budget a price nobody knows is asked about unless the person chose th
     const [items] = /\bp\d+\b/.exec(await tool('find_items', { text: '灯塔' }))!
     const [node] = Object.keys((await kernel.session()).document.nodes)
     const run = () =>
-      kernel.run([node!]).then(
+      kernel.run([node!], { prices: { [node!]: {} } }).then(
         () => 'started',
         (error: Error) => error.message,
       )
@@ -1156,7 +1156,7 @@ it('tells a server how many runs are under way each time the number changes', { 
     if (!outcome.ok) throw new Error(outcome.message)
     const id = (outcome.result as { id: string }).id
     const running = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.some((r) => r.state === 'running') && resolve()))
-    await kernel.run([id])
+    await kernel.run([id], { prices: { [id]: { cost: { amount: 0.5, currency: 'CNY' } } } })
     await running
     const ended = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.length === 0 && resolve()))
     await kernel.cancel(id)

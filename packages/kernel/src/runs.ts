@@ -21,7 +21,7 @@ import {
   type RunLane,
   type RunState,
 } from './shared/api'
-import { givesWay, type Offer, type ShownPlaces } from './shared/places'
+import { givesWay, type Offer, type ShownPlaces, type ShownPrice } from './shared/places'
 import { failedAt, stepsToRun, type FailedStep, type Link, type StepsRun } from './shared/steps'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
@@ -71,6 +71,15 @@ export function laneAt(backend: Pick<BackendSummary, 'plugin' | 'cloud' | 'machi
 
 export const failureCode = z.enum(RUN_FAILURE_CODES).catch('engine_error')
 
+/**
+ * The pictures one press started that stopped together for their price, the one that says so first: `why` that one did,
+ * and of each how many of `unit` it has still to make and at what `price`, where the person was `told` another or none.
+ */
+export interface Stopped {
+  why: string
+  of: { node: string; left: number; unit: string; price: ShownPrice; told?: Cost | undefined }[]
+}
+
 /** What a run's failure carries besides its message, by name, as most of it is text a wrong place would take as well. */
 interface Failing {
   /** What the kernel can do about it (gpu/fixes.ts), which the queue offers with the message. */
@@ -88,6 +97,8 @@ interface Failing {
   interrupted?: true
   /** What trying again does where that is not the same once more, as it costs more than was shown. */
   retry?: Offer | undefined
+  /** The pictures its message and `retry` are of, where others stopped with it. */
+  stopped?: Stopped | undefined
   /** What it may do besides trying again, for money, as it waited for an engine that did not start. */
   instead?: Offer | undefined
 }
@@ -103,9 +114,10 @@ export class RunFailure extends Error {
   readonly partial: PartlyMade | undefined
   readonly interrupted: boolean
   readonly retry: Offer | undefined
+  readonly stopped: Stopped | undefined
   readonly instead: Offer | undefined
 
-  constructor(message: string, { fixes = [], step, code, detail, request, partial, interrupted, retry, instead }: Failing = {}) {
+  constructor(message: string, { fixes = [], step, code, detail, request, partial, interrupted, retry, stopped, instead }: Failing = {}) {
     super(message)
     this.fixes = fixes
     this.step = step
@@ -114,6 +126,7 @@ export class RunFailure extends Error {
     this.request = request
     this.partial = partial
     this.retry = retry
+    this.stopped = stopped
     this.instead = instead
     // Its job may be done all the same.
     this.interrupted = !!interrupted || request !== undefined
@@ -174,6 +187,19 @@ export class PluginGone extends Error {
   }
 }
 
+/** What `work` comes to, or why `signal` ends the run before that; `work` is waited for no longer then. */
+export async function orEnded<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  const ended = Promise.withResolvers<never>()
+  const heard = () => ended.reject(signal.reason)
+  signal.addEventListener('abort', heard, { once: true })
+  try {
+    return await Promise.race([work(), ended.promise])
+  } finally {
+    signal.removeEventListener('abort', heard)
+  }
+}
+
 /** Whether a paid call ended for `reason` leaves its job to run on at its platform: nobody called that off. */
 export const jobRunsOn = (reason: unknown): boolean => reason instanceof Unwatched || reason instanceof PluginGone
 
@@ -210,6 +236,8 @@ export interface RunHooks {
    * stopped on is as it was (`failedAt`). Without it, such a failure is listed until the node runs again.
    */
   steps?(node: string): Link[]
+  /** What the first of `stopped`, which had `made` some, says of them all, and what its 重试 runs. */
+  stopped?(stopped: Stopped, made: number): { message: string; retry: Offer }
   /**
    * Refuses to start a run whose origin names no account, as a server's queue does: what it spends would be put down to
    * nobody, and weighed against nobody's budget.
@@ -272,6 +300,7 @@ export interface FailedRun {
   step?: FailedStep
   until?: string
   retry?: Offer
+  stopped?: Stopped
   instead?: Offer
   lane?: Lane
   from?: unknown
@@ -484,6 +513,7 @@ export class RunQueue {
       const run = this.#hooks.job(node, kind, origin)
       // Only now, as what the failed run had made (`partial`) is left out of the one that follows it.
       this.#failed.delete(node)
+      this.#leave(node)
       const made = { ...(from === undefined ? {} : { from }), ...(until === undefined ? {} : { until }) }
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
       else {
@@ -551,7 +581,7 @@ export class RunQueue {
    */
   failures(): FailedRun[] {
     return [...this.#failed].map(
-      ([node, { kind, message, code, detail, step, until, retry, instead, lane, from, interrupted, request, partial }]) => ({
+      ([node, { kind, message, code, detail, step, until, retry, stopped, instead, lane, from, interrupted, request, partial }]) => ({
         node,
         kind,
         message,
@@ -560,6 +590,7 @@ export class RunQueue {
         ...(step ? { step } : {}),
         ...(until === undefined ? {} : { until }),
         ...(retry === undefined ? {} : { retry }),
+        ...(stopped === undefined ? {} : { stopped }),
         ...(instead === undefined ? {} : { instead }),
         ...(lane ? { lane } : {}),
         ...(from === undefined ? {} : { from }),
@@ -683,6 +714,7 @@ export class RunQueue {
       this.#hooks.cancelWaiting?.(node)
     }
     this.#failed.delete(node)
+    this.#leave(node)
     const running = this.#runningOf(node)
     if (running && !running.abort.signal.aborted) {
       running.abort.abort(reason)
@@ -692,6 +724,16 @@ export class RunQueue {
     // A run that waited for the picture of one taken out of the queue goes now, and those behind it in its lane; once the
     // caller's other cancels are done, so one it cancels with this, as a session that closes does, is never sent first.
     queueMicrotask(() => this.#pump())
+  }
+
+  /** Takes `node`, which runs anew or is gone, out of those another picture's failure is of, and its 重试 runs (`Stopped`). */
+  #leave(node: string): void {
+    for (const failure of this.#failed.values()) {
+      const { stopped, partial } = failure
+      if (!stopped?.of.some((o) => o.node === node)) continue
+      const left = { ...stopped, of: stopped.of.filter((o) => o.node !== node) }
+      Object.assign(failure, { stopped: left, ...this.#hooks.stopped?.(left, partial?.made ?? 0) })
+    }
   }
 
   #changed(): void {
@@ -794,6 +836,7 @@ export class RunQueue {
             ...(error instanceof RunFailure && error.request ? { request: error.request } : {}),
             ...(error instanceof RunFailure && error.partial ? { partial: error.partial } : {}),
             ...(error instanceof RunFailure && error.retry !== undefined ? { retry: error.retry } : {}),
+            ...(error instanceof RunFailure && error.stopped !== undefined ? { stopped: error.stopped } : {}),
             ...(error instanceof RunFailure && error.instead !== undefined ? { instead: error.instead } : {}),
           })
       })

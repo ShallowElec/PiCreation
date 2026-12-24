@@ -292,7 +292,11 @@ function RequestRow({ store, request: r, mayRun, show }: { store: Store; request
             <button
               className="link"
               data-tip={ORDERS_AGAIN}
-              onClick={() => void (ended.kind === 'steps' ? act.retrySteps(store, ended, failure?.places) : act.runAnew(store, ended.node))}
+              onClick={() =>
+                void (ended.kind === 'steps'
+                  ? act.retrySteps(store, ended, failure?.places)
+                  : act.runAnew(store, ended.node, again?.said[ended.node]))
+              }
             >
               {againWords(ended, again, '重新生成')}
             </button>
@@ -375,8 +379,8 @@ function QueueRow({
   const stopped = r.state === 'failed' && r.kind === 'steps' ? failure?.step : undefined
   const lost = useStore(store, (s) => (r.state === 'failed' && !onColab(r) ? lostJob(s, r.node, r.kind) : undefined))
   const retry = r.state === 'failed' && !lost && !onColab(r) && !(stopped !== undefined && (failure?.stuck || failure?.checking))
-  const costs = useAgainCosts(store, retry ? r : undefined, failure)
-  const again = useStore(store, (s) => ordersAgain(s, r))
+  const again = useAgainCosts(store, retry ? r : undefined, failure)
+  const orders = useStore(store, (s) => ordersAgain(s, r))
   /** The picture's page is on the canvas. */
   const edit = (step: string) => {
     goTo(store, {})
@@ -409,9 +413,11 @@ function QueueRow({
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={`${againWords(r, costs, bad || r.partial ? undefined : '重新生成')}${again ? `：${ORDERS_AGAIN}` : ''}`}
+              label={`${againWords(r, again, bad || r.partial ? undefined : '重新生成')}${orders ? `：${ORDERS_AGAIN}` : ''}`}
               small
-              onClick={() => void (r.kind === 'steps' ? act.retrySteps(store, r, failure?.places) : act.run(store, [r.node]))}
+              onClick={() =>
+                void (r.kind === 'steps' ? act.retrySteps(store, r, failure?.places) : act.retryPicture(store, r, again?.said ?? {}))
+              }
             >
               <icon.Again />
             </icon.IconButton>

@@ -18,7 +18,6 @@ import {
   readImage,
   shownResult,
   stepChain,
-  sumCosts,
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
@@ -37,7 +36,8 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
-import { amounts, awayTip, declared, unpricedRun, waitLabel, waitTip } from './RecipeBar'
+import { pressCost, type ModelCheck } from './hooks/useCheck'
+import { amounts, awayTip, waitLabel, waitTip } from './RecipeBar'
 import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
 
 /** What an action's label says it costs, if anything. */
@@ -192,6 +192,7 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
  * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
  * made otherwise (`olderMade`), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层; then the
  * one picture's 重命名, 删除这张 and 只保留喜欢的, and 删除, which takes every card, texts as much as pictures, as the keys do.
+ * `check` is that of the one picture (`useLostCheck`), which tells what 重新生成 costs.
  */
 export function cardActions(
   store: Store,
@@ -199,8 +200,9 @@ export function cardActions(
   verbs: PictureVerbs | null,
   key: (command: AppCommand) => string,
   several: SelectionVerbs | null = null,
+  check: ModelCheck[] | null = null,
 ): CardAction[] {
-  const { doc, project } = store.state
+  const { backend, doc, project } = store.state
   const mayEdit = holds(store.state, 'edit')
   const [first] = ids
   const p = ids.length === 1 && first !== undefined ? readImage(doc.nodes[first]) : null
@@ -224,8 +226,8 @@ export function cardActions(
   const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
   const { exportFolder } = store.state.preferences
   const making = p?.recipe && { ...p.recipe, count: leftOf(first === undefined ? undefined : store.state.runs.get(first), p.recipe.count) }
-  const cost = making ? (declared(store.state.backend, doc, making)?.costs ?? []) : []
-  const unpriced = !!making && unpricedRun(store.state.backend, making.model, cost[0])
+  // What making it costs, as the check of it says; its button names no price until that has come.
+  const answer = check?.[0]?.result
   const lostSteps = first !== undefined && holds(store.state, 'run') ? lostJob(store.state, first, 'steps') : undefined
   const links = p ? stepChain(p) : []
   const checks = p && links.length && knownStepChecks(store.state.contributions.entries, first ?? '', stepChecksKey(p, store.state))
@@ -234,6 +236,7 @@ export function cardActions(
   const { entries } = store.state.contributions
   const made = links.length ? (lastStepChecks(entries, first ?? '', true) ?? lastStepChecks(entries, first ?? '')) : undefined
   const after = countSteps(remadeLinks(doc, first ?? ''), made?.checks ?? new Map())
+  const anew = making && answer?.ok ? pressCost(making, making.count, [], [{ result: answer }], after, backend) : null
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -256,11 +259,11 @@ export function cardActions(
       holds(store.state, 'run') &&
       lostJob(store.state, first) !== undefined && {
         id: 'anew',
-        label: `重新生成${about({ costs: sumCosts([...cost, ...after.costs]), unpriced: unpriced || after.unpriced })}`,
+        label: `重新生成${anew ? about(anew) : ''}`,
         group: 'make',
         about: ORDERS_AGAIN,
         icon: <icon.Again />,
-        run: () => void act.runAnew(store, first, after.places),
+        run: () => void act.runAnew(store, first, anew?.said),
       },
     // A job of its edit steps that was lost is waited for alone, as the edit view's button does.
     one &&

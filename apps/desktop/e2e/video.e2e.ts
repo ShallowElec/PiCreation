@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { aimInput, draftAt, hoverWire, launch, makePicture, newHome, node, test, TWO_RUNS, unfoldPlaces } from './app'
+import { aimInput, draftAt, hoverWire, launch, makeAt, makePicture, newHome, node, test, TWO_RUNS, unfoldPlaces } from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
 const MORE = '更多设置'
@@ -35,7 +35,7 @@ test('makes a short video from a picture connected as its first frame, plays and
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥1.00')
     const clip = window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })
     await expect(clip).toBeVisible()
     // Made, the video is selected: its settings and what a run costs are in the inspector.
@@ -68,6 +68,8 @@ test('makes a short video from a picture connected as its first frame, plays and
     await expect(clip.locator('.card2d-input-thumb')).toHaveAttribute('alt', '海边的灯塔')
     // Out of date: the card says it was changed, and the run key makes it again.
     await expect(clip.locator('.card2d-tag.warn')).toHaveText('已改动')
+    // Checked anew with its first frame; a run asked for before its price shows stops to name it.
+    await expect(inspector.locator('.run-estimate')).toHaveText(/¥1\.00/)
     await window.keyboard.press('Control+Enter')
     await expect(inspector.getByRole('button', { name: /^第 \d 段/ })).toHaveCount(2)
     await expect(clip.locator('.card2d-tag', { hasText: '¥' })).toHaveText('¥1.00')
@@ -123,7 +125,7 @@ test('interpolating a video doubles its frame rate', async () => {
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥1.00')
     const video = window.locator('.node video[aria-label="海浪"]')
     await expect(video).toHaveAttribute('src', /^assets\//)
     const made = (await video.getAttribute('src')) ?? ''
@@ -188,7 +190,7 @@ test('asks before a new video that would take the project past its budget with a
       await window.getByRole('menuitemradio', { name: '视频' }).click()
       await draft.locator('.card2d-field').click()
       await window.keyboard.type(prompt)
-      await window.keyboard.press('Enter')
+      await makeAt(window, '¥1.00')
     }
 
     // ¥1.00 of the ¥1.50 starts without asking; a question would hold the video back.
@@ -225,7 +227,7 @@ test('weighs a video made with a second priced model against the budget as a who
     await window.keyboard.type('海浪')
 
     // Each video alone, ¥1.00, is within the ¥1.50; the two together are not.
-    await window.keyboard.press('Enter')
+    await makeAt(window, '¥2.00')
     const card = window.getByRole('alertdialog', { name: '生成后会超出预算' })
     await expect(card).toContainText('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。')
     await card.getByRole('button', { name: '取消' }).click()

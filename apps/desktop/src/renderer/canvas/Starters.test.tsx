@@ -143,7 +143,10 @@ it('生成 waits for words, and what it makes is of those, never of the example 
   const early = canvas.make.mock.calls.length
   await page.type('提示词', '海边的灯塔')
   await page.click('生成')
-  expect([early, canvas.make.mock.calls]).toEqual([0, [[expect.objectContaining({ prompt: '海边的灯塔', model: 'm' })]]])
+  expect([early, canvas.make.mock.calls]).toEqual([
+    0,
+    [[expect.objectContaining({ prompt: '海边的灯塔', model: 'm' }), { price: {}, steps: {} }]],
+  ])
 })
 
 it('Enter in the field makes the picture', async () => {
@@ -176,7 +179,10 @@ it('once something can make a picture the field has the keys again, with the wor
   await becomesAble()
   const focused = page.focused()
   await page.click('生成')
-  expect([focused, canvas.make.mock.calls]).toEqual(['提示词', [[expect.objectContaining({ prompt: '海边的灯塔', model: 'm' })]]])
+  expect([focused, canvas.make.mock.calls]).toEqual([
+    '提示词',
+    [[expect.objectContaining({ prompt: '海边的灯塔', model: 'm' }), { price: {}, steps: {} }]],
+  ])
 })
 
 it('the words and the model picked stay while another page shows, though nothing runs that model then', async () => {
@@ -195,7 +201,7 @@ it('the words and the model picked stay while another page shows, though nothing
   await again()
   await page.settle(() => store.set({ backend: withFlux(true) }))
   await page.click('生成')
-  expect(canvas.make.mock.calls).toEqual([[expect.objectContaining({ prompt: '海边的灯塔', model: 'n' })]])
+  expect(canvas.make.mock.calls).toEqual([[expect.objectContaining({ prompt: '海边的灯塔', model: 'n' }), { price: {}, steps: {} }]])
 })
 
 it('the 引擎与平台 icon is told to rest its mark while the ways to start show, and only then', async () => {
