@@ -36,7 +36,7 @@ export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
     setPrepared(null)
     setChoice(null)
     setNotice('')
-    setError('字幕预览已失效')
+    setProblem({ message: '字幕预览已失效' })
   }, [prepared, previewCurrent])
 
   const resetPreview = () => {
