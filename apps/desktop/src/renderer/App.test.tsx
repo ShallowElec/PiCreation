@@ -7,15 +7,17 @@ import { App } from './App'
 import { api } from './bridge'
 import { Part, SidePart } from './chrome/Part'
 import { mount } from './fakeDom'
+import { hearFaults } from './faults'
 import { openPanel } from './panels'
 import { Store } from './store'
 import { register } from './unsaved'
 
-// The page's modules read the window and location at import.
-const { broken } = vi.hoisted(() => {
+// The page's modules read the window and location at import, and what listens on the window is kept for a test to tell it.
+const { heard, broken } = vi.hoisted(() => {
+  const heard = new Map<string, (event: object) => void>()
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
-    addEventListener: () => undefined,
+    addEventListener: (type: string, listener: (event: object) => void) => heard.set(type, listener),
     removeEventListener: () => undefined,
   })
   vi.stubGlobal('location', { hostname: '127.0.0.1', reload: vi.fn() })
@@ -26,7 +28,7 @@ const { broken } = vi.hoisted(() => {
   vi.stubGlobal('getComputedStyle', () => ({ transform: 'none' }))
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   /** What throws as it is drawn. */
-  return { broken: new Set<string>() }
+  return { heard, broken: new Set<string>() }
 })
 
 /** Throws where the test has `what` broken, else shows `what` works. */
@@ -175,4 +177,26 @@ it('offers to load the page anew for an error outside every page, and keeps what
   expect(page.text()).toContain('PiCreation 出错了')
   await page.click('重新载入')
   expect([keep, vi.mocked(location.reload)].map((called) => called.mock.calls.length)).toEqual([1, 1])
+})
+
+it('writes an error outside drawing in the log once a minute, with nothing said and the page as it was', () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { page, logged } = app('edit')
+  hearFaults()
+  const before = page.text()
+  const reason = new Error('no answer')
+  const tell = () => heard.get('unhandledrejection')!({ reason })
+  tell()
+  tell()
+  heard.get('error')!({ error: new TypeError('x is null') })
+  heard.get('error')!({ error: null, message: 'ResizeObserver loop completed' })
+  expect(logged.mock.calls).toEqual([
+    ['page', 'no answer', 'error'],
+    ['page', 'x is null', 'error'],
+  ])
+  vi.advanceTimersByTime(60_000)
+  tell()
+  expect(logged).toHaveBeenCalledTimes(3)
+  expect(page.text()).toBe(before)
 })

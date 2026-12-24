@@ -14,6 +14,7 @@ import { hearDrafts } from './actions/image'
 import { hearAdded } from './actions/text'
 import { hearExports, importedReport } from './actions/projects'
 import { keepDrafts } from './canvas/hooks/useDraft'
+import { hearFaults } from './faults'
 import { followExports } from './film/exports'
 import { resumeEdits } from './film/project'
 import { StartFailed } from './chrome/ConnectionNotice'
@@ -37,6 +38,7 @@ try {
   // The page's own lines go to the log only from a page that may write it, which its store tells, and what a failure
   // leads to opens on it.
   logFrom(store)
+  hearFaults()
   saveBeforeLeaving(store)
   resumeEdits(store)
   keepDrafts(store)
