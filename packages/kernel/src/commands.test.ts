@@ -4,6 +4,7 @@ import { appCommands, type StepKindOf } from './commands'
 import { filmId, type FilmEdit } from './shared/film'
 import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Recipe } from './shared/image'
 import { resultsOf, stepsToRun, withResults, type Step, type StepResult } from './shared/steps'
+import { TEXT } from './shared/text'
 import { emptyCut } from './shared/timeline'
 
 const asset = (n: number) => `${String(n).repeat(64)}.png`
@@ -536,6 +537,80 @@ describe('a layout line', () => {
     expect(layoutOf(bus, to)).toBe(expected)
     bus.undo({ actor: 'user' })
     expect(bus.document).toEqual(before)
+  })
+})
+
+describe('canvas.paste', () => {
+  /** Pictures `p`, which every port that takes one line has one at, and `a`, which feeds it, as text `t` does. */
+  function fed(): CommandBus {
+    const recipe = defaultRecipe(
+      { model: 'm', tier: '', width: 64, height: 64, count: 1 },
+      { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+      '海',
+    )
+    const picture = (id: string) => ({
+      id,
+      type: IMAGE,
+      position: { x: 0, y: 0 },
+      params: { name: id, recipe, results: [], current: 0, size: 256 },
+    })
+    const line = (port: string, from = 'a', out = 'image') => ({ id: port, from: { node: from, port: out }, to: { node: 'p', port } })
+    const lines = [line('prompt', 't', 'text'), ...['init', 'control', 'first', 'last', 'reference'].map((port) => line(port))]
+    let made = 0
+    return new CommandBus([...builtinCommands, ...appCommands(() => null)], {
+      newId: () => `new${++made}`,
+      document: {
+        nodes: {
+          a: picture('a'),
+          p: picture('p'),
+          t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本', text: '水彩' } },
+        },
+        edges: Object.fromEntries(lines.map((e) => [e.id, e])),
+      },
+      onListenerError: (error) => {
+        throw error
+      },
+    })
+  }
+  /** Pastes what feeds `p` at `port`: a text, or a picture. */
+  const feed = (bus: CommandBus, port: string, replace?: string) => {
+    const { type, position, params } = bus.document.nodes[port === 'prompt' ? 't' : 'a']!
+    const edges = [{ from: 'k', to: 'p', port, fromPort: port === 'prompt' ? 'text' : 'image', ...(replace && { replace }) }]
+    return bus.execute({ command: 'canvas.paste', args: { nodes: [{ key: 'k', type, position, params }], edges }, actor: 'user' })
+  }
+  const at = (bus: CommandBus, port: string) => Object.values(bus.document.edges).filter((e) => e.to.node === 'p' && e.to.port === port)
+
+  it.each(['prompt', 'init', 'control', 'first', 'last'])(
+    'adds nothing with a second line for port %s, unless it replaces the one there',
+    (port) => {
+      const bus = fed()
+      const before = bus.document
+      expect(feed(bus, port)).toMatchObject({ ok: false, code: 'failed' })
+      expect(bus.document).toEqual(before)
+      expect(feed(bus, port, port).ok).toBe(true)
+      expect(at(bus, port).map((e) => e.from.node)).toEqual([expect.stringMatching(/^new/)])
+    },
+  )
+
+  it('adds one more line at a port that takes several', () => {
+    const bus = fed()
+    expect(feed(bus, 'reference').ok).toBe(true)
+    expect(at(bus, 'reference')).toHaveLength(2)
+  })
+
+  it('copies a picture with all its lines, though an older project has two at a port that takes one', () => {
+    const bus = fed()
+    const { type, position, params } = bus.document.nodes['p']!
+    const edges = ['a', 't', 't'].map((from) => ({
+      from,
+      to: 'k',
+      port: from === 'a' ? 'init' : 'prompt',
+      fromPort: from === 'a' ? 'image' : 'text',
+    }))
+    expect(bus.execute({ command: 'canvas.paste', args: { nodes: [{ key: 'k', type, position, params }], edges }, actor: 'user' }).ok).toBe(
+      true,
+    )
+    expect(Object.keys(bus.document.edges)).toHaveLength(9)
   })
 })
 

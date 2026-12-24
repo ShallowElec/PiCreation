@@ -1,6 +1,14 @@
 import { CommandError, defineCommand, type NodeRecord, type Outcome } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, nameFromPrompt, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import {
+  defaultRecipe,
+  IMAGE,
+  nameFromPrompt,
+  readImage,
+  replacedLine,
+  type ImageParams,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { intersects } from '@picreation/kernel/shared/layout'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
@@ -109,6 +117,7 @@ const commands = [
     args: anyArgs<{ nodes: [Omit<NodeRecord, 'id'>]; edges: [Record<'to' | 'port' | 'fromPort', string> & { replace?: string }] }>(),
     run(tx, { nodes: [{ type, position, params }], edges: [line] }) {
       if (!tx.document.nodes[line.to] || (line.replace && !tx.document.edges[line.replace])) throw new CommandError('gone')
+      if (!line.replace && replacedLine(tx.document, line.to, 'prompt')) throw new CommandError('taken')
       const id = `t${Object.keys(tx.document.nodes).length}`
       if (line.replace) tx.remove('edges', line.replace)
       tx.add('nodes', { id, type, position, params })
@@ -480,6 +489,19 @@ it('a text whose request is never answered holds up none added at another pictur
   void run(page.store, ['p'])
   await page.pass(5000)
   expect([feeding(page), ran.mock.calls.length, told()]).toEqual([['雾中'], 1, []])
+})
+
+it('a text added at a picture as someone else adds one there takes the place of its line, not one beside it', async () => {
+  const page = open()
+  page.others('edge.delete', 'e')
+  const release = page.hold()
+  writeAdded(page.store, textFor(page.store, 'p')!, '雪地', '')
+  const theirs = { key: 'text', type: TEXT, position: { x: -600, y: 0 }, params: { name: '提示词片段 1', text: '雾中' } }
+  page.others('canvas.paste', { nodes: [theirs], edges: [{ from: 'text', to: 'p', port: 'prompt', fromPort: 'text' }] })
+  await release()
+  await page.pass()
+  const texts = Object.values(page.nodes()).flatMap((n) => (n.type === TEXT ? [n.params['text']] : []))
+  expect([feeding(page), texts, told()]).toEqual([['雪地'], ['水彩', '雾中', '雪地'], []])
 })
 
 it('of two texts added at a picture before the first is made, both stand clear of each other, and the later one feeds it', async () => {
