@@ -5,7 +5,7 @@
  */
 import type { Actor, Place } from '@picreation/core'
 import { nameOf } from './activityChanges'
-import type { CallRecord } from './activity'
+import { callUnderWay, type CallRecord } from './activity'
 import type { PaidRequest } from './keptRuns'
 import type { Session } from './session'
 import { CALLS } from './shared/api'
@@ -42,6 +42,7 @@ interface CalledOff {
 interface Stop {
   at: number
   runs: CalledOff[]
+  downloads: number
   kept: number
   /** Whatever it calls is refused, but for a new task; once it began one, only what is of these tasks. */
   all: boolean
@@ -60,6 +61,8 @@ interface Work {
   /** The pictures it had made before this task (`Session.generated`). */
   before: number
   task?: string
+  /** The downloads it started, by their ids. */
+  downloads: Set<string>
   calls: Map<string, { record: CallRecord; title: string; at?: Place }>
   step?: AgentStep
   /** Aborts what it does now. */
@@ -71,16 +74,16 @@ interface Work {
 
 /**
  * What became of `runs`, as `requests`, the paid requests there still are, and `charged`, whether anything was put down
- * for a run since, have it: a request that is gone and was not charged was called off in time.
+ * for a run since, have it: a request that is gone and was not charged was called off in time. The rest is told as given.
  */
 export function stoppedOf(
   runs: readonly CalledOff[],
   requests: readonly Pick<PaidRequest, 'id' | 'status' | 'charged'>[],
   charged: (node: string) => boolean,
-  kept: number,
+  { downloads, kept }: Pick<AgentStopped, 'downloads' | 'kept'>,
 ): AgentStopped {
   const by = new Map(requests.map((r) => [r.id, r]))
-  const counts = { cancelled: 0, submitted: 0, unsure: 0, kept }
+  const counts = { cancelled: 0, submitted: 0, unsure: 0, downloads, kept }
   for (const { node, requests: ids } of runs) {
     const open = ids.flatMap((id) => by.get(id) ?? [])
     if (charged(node) || open.some((r) => r.charged || r.status === 'lost' || r.status === 'stopped')) counts.submitted += 1
@@ -97,11 +100,20 @@ function placeOf([id = '']: readonly string[] = []): Place | undefined {
   return said && 'at' in said ? said.at : undefined
 }
 
+const rank = ({ waiting, step, runs }: AgentAtWork): number => (waiting !== undefined ? 0 : runs || (step && !step.over) ? 1 : 2)
+
 const isBuiltin = (actor: Actor) => actor.startsWith('agent:')
+
+/** The machine's downloads: whether one is still to finish, and what calls it off. */
+export interface LiveDownloads {
+  underWay(id: string): boolean
+  cancel(id: string): void
+}
 
 export class Live {
   readonly #emit: () => void
   readonly #open: () => Session | null
+  readonly #downloads: LiveDownloads
   readonly #works = new Map<string, Work>()
   /** The stops still held, which outlast their agent's being listed, by who it is. */
   readonly #stops = new Map<string, Stop>()
@@ -110,7 +122,8 @@ export class Live {
   #again = false
   #waking: NodeJS.Timeout | undefined
 
-  constructor(options: { open(): Session | null; emit(): void }) {
+  constructor(options: { open(): Session | null; emit(): void; downloads: LiveDownloads }) {
+    this.#downloads = options.downloads
     this.#open = options.open
     this.#emit = options.emit
   }
@@ -157,8 +170,17 @@ export class Live {
       work.calls.delete(record.id)
       work.last = Date.now()
       if (work.step?.id === record.id) work.step.over = true
+      // What the call still started while it was being stopped is called off too.
+      if (work.stop?.all) this.#callOff(work, work.stop)
       this.#tell()
     }
+  }
+
+  /** The call under way queued downloads `ids`, which are its agent's to have called off. */
+  downloading(ids: readonly string[]): void {
+    const call = callUnderWay.getStore()?.id
+    const work = call === undefined ? undefined : [...this.#works.values()].find(({ calls }) => calls.has(call))
+    for (const id of ids) work?.downloads.add(id)
   }
 
   /** A new task of `actor` begins, so what it calls next is no longer of the one a person stopped. */
@@ -177,11 +199,10 @@ export class Live {
   stop(id: string): void {
     const work = this.#mine(id)
     const { session, caller } = work
-    const nodes = this.#runsOf(work)
-    const paid = session.paidRequests()
     const stop: Stop = {
       at: Date.now(),
-      runs: nodes.map((node) => ({ node, requests: paid.flatMap((r) => (r.node === node && !r.charged ? [r.id] : [])) })),
+      runs: [],
+      downloads: 0,
       kept: session.generated(id) - work.before,
       all: true,
       turns: new Set([...(this.#stops.get(caller.actor)?.turns ?? []), ...work.turns]),
@@ -193,8 +214,24 @@ export class Live {
     work.halt.abort(new Error('stopped'))
     work.halt = new AbortController()
     work.end?.()
-    for (const node of nodes) session.runs.cancel(node)
+    this.#callOff(work, stop)
     this.#tell()
+  }
+
+  /** Calls off the runs and downloads of `work` that are not over, and counts them to `stop`. */
+  #callOff(work: Work, stop: Stop): void {
+    const { session } = work
+    const nodes = this.#runsOf(work)
+    const paid = session.paidRequests()
+    stop.runs.push(...nodes.map((node) => ({ node, requests: paid.flatMap((r) => (r.node === node && !r.charged ? [r.id] : [])) })))
+    for (const node of nodes) session.runs.cancel(node)
+    for (const id of this.#downloadsOf(work)) {
+      // The files of one model are one download, so the first of them called off takes the rest along.
+      if (!this.#downloads.underWay(id)) continue
+      stop.downloads += 1
+      this.#downloads.cancel(id)
+    }
+    work.downloads.clear()
   }
 
   /** Lets agent `id` go on that was stopped. */
@@ -211,7 +248,7 @@ export class Live {
     return this.#mine(id).caller.account
   }
 
-  /** The agents at work in the open project; those that wait for an answer first, then the one begun last. */
+  /** The agents at work in the open project: those that wait for an answer first, then those with something under way, each the one begun last. */
   list(): AgentAtWork[] {
     const session = this.#open()
     const now = Date.now()
@@ -219,7 +256,7 @@ export class Live {
     return [...this.#works.values()]
       .sort((a, b) => b.since - a.since)
       .map((work) => this.#viewOf(work, now))
-      .sort((a, b) => Number(b.waiting ?? false) - Number(a.waiting ?? false))
+      .sort((a, b) => rank(a) - rank(b))
   }
 
   /** Something the agents did elsewhere moved, such as a run's request or the ledger. */
@@ -253,6 +290,7 @@ export class Live {
       last: now,
       turns: new Set(turn === undefined ? [] : [turn]),
       before: session.generated(id),
+      downloads: new Set(),
       calls: new Map(),
       halt: new AbortController(),
       ...(stop?.all ? { stop } : {}),
@@ -292,8 +330,10 @@ export class Live {
       })
   }
 
+  #downloadsOf = (work: Work): string[] => [...work.downloads].filter((id) => this.#downloads.underWay(id))
+
   #isOver(work: Work, now: number): boolean {
-    if (work.end || work.calls.size || this.#runsOf(work).length) return false
+    if (work.end || work.calls.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
     if (!isBuiltin(work.caller.actor)) return now - work.last >= OVER_MS
     return !work.stop || now - work.stop.at >= SILENT_MS
   }
@@ -301,8 +341,9 @@ export class Live {
   #viewOf(work: Work, now: number): AgentAtWork {
     const { id, caller, session, step, task, stop, calls } = work
     const runs = this.#runsOf(work)
-    const waiting = [...calls.values()].some(({ record }) => record.asking > 0)
-    const busy = calls.size > 0 || runs.length > 0 || work.end !== undefined
+    const downloads = this.#downloadsOf(work)
+    const [waiting] = [...calls.values()].flatMap(({ record }) => [...record.asking])
+    const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || work.end !== undefined
     const builtin = isBuiltin(caller.actor)
     // With no call under way, what it does is what it had made.
     const making: AgentStep | undefined =
@@ -314,7 +355,9 @@ export class Live {
             target: { id: runs[0], name: nameOf(session.bus.document, runs[0]) },
             ...(runs.length > 1 ? { more: runs.length - 1 } : {}),
           }
-        : undefined
+        : !calls.size && downloads.length
+          ? { id: 'downloads', title: '正在下载模型', at: 'models' }
+          : undefined
     const chargedSince = (node: string) =>
       session.ledger.runs().some((e) => e.at >= (stop?.at ?? 0) && !!e.targets?.includes(node) && e.cost.some((c) => c.amount > 0))
     return {
@@ -326,10 +369,10 @@ export class Live {
       ...(task === undefined ? {} : { task }),
       ...((making ?? step) ? { step: { ...(making ?? step)! } } : {}),
       runs: runs.length,
-      ...(waiting ? { waiting: true } : {}),
+      ...(waiting === undefined ? {} : { waiting }),
       ...(!busy && !stop && now - work.last >= SILENT_MS ? { silent: true } : {}),
       spent: builtin ? session.ledger.turn(id).total : session.ledger.spent(caller.actor, work.since),
-      ...(stop ? { stopped: stoppedOf(stop.runs, session.paidRequests(), chargedSince, stop.kept) } : {}),
+      ...(stop ? { stopped: stoppedOf(stop.runs, session.paidRequests(), chargedSince, stop) } : {}),
     }
   }
 

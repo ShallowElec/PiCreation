@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import { equal, type Actor, type ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import { callUnderWay } from './activity'
 import type { AskVia } from './ask'
 import { isPerson, OWNER } from './auth'
 import type { Job } from './backend'
@@ -347,7 +348,7 @@ const left = ({ cap, used }: Allowance): Cost[] => [
 export function origin(actor: Actor, node: string | undefined): AskOrigin {
   const at = node === undefined ? {} : { node }
   if (isPerson(actor)) return { kind: 'budget', label: '预算', ...at }
-  if (actor.startsWith('external:')) return { kind: 'external', label: '外部 Agent', ...at }
+  if (actor.startsWith('external:')) return { kind: 'external', label: callUnderWay.getStore()?.agent ?? '外部 Agent', ...at }
   if (actor.startsWith('plugin:')) return { kind: 'plugin', label: '插件', ...at }
   return { kind: 'agent', label: 'Agent', ...at }
 }

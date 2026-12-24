@@ -193,6 +193,7 @@ export class Dispatcher {
   #recorded(activity: Activity | undefined, session: Session | undefined, name: string, rawArgs: unknown, caller: CallerContext) {
     const { registry } = this.#options
     const record = new CallRecord(randomUUID())
+    record.agent = caller.name
     if (!activity)
       return {
         record,

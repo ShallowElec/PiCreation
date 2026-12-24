@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { CallRecord } from './activity'
+import { callUnderWay, CallRecord } from './activity'
 import { Live, OVER_MS, SILENT_MS, stoppedOf, TELL_MS } from './live'
 import type { Session } from './session'
 
@@ -29,13 +29,18 @@ function project() {
     paidRequests: () => paid,
   } as unknown as Session
   let told = 0
-  const live = new Live({ open: () => session, emit: () => (told += 1) })
+  const downloads = new Set<string>()
+  const live = new Live({
+    open: () => session,
+    emit: () => (told += 1),
+    downloads: { underWay: (id) => downloads.has(id), cancel: (id) => downloads.delete(id) },
+  })
   const call = (id: string, title: string, given: string[] = [], caller: Parameters<Live['began']>[0] = codex) => {
     const record = new CallRecord(id)
     record.given = given
     return { record, over: live.began(caller, session, record, title) }
   }
-  return { live, session, runs, paid, cancelled, call, told: () => told }
+  return { downloads, live, session, runs, paid, cancelled, call, told: () => told }
 }
 
 beforeEach(() => void vi.useFakeTimers())
@@ -58,13 +63,21 @@ it('says what an agent has made once its call is over, with how many more', () =
 
 it('puts the agent that waits for an answer first', () => {
   const { live, call } = project()
-  call('1', '删除', ['a']).record.asked()
+  call('1', '删除', ['a']).record.asked('q')
   vi.advanceTimersByTime(5)
   call('2', '移动', ['b'], { actor: 'external:claude', name: 'Claude Code' })
   expect(live.list().map((a) => [a.name, a.waiting])).toEqual([
-    ['Codex', true],
+    ['Codex', 'q'],
     ['Claude Code', undefined],
   ])
+})
+
+it('puts an agent with something under way before one between two calls', () => {
+  const { live, call } = project()
+  call('1', '移动')
+  vi.advanceTimersByTime(5)
+  call('2', '看画布', [], { actor: 'external:claude', name: 'Claude Code' }).over()
+  expect(live.list().map((a) => a.name)).toEqual(['Codex', 'Claude Code'])
 })
 
 it('says an agent is silent after two minutes without a call, and lets it go after ten', () => {
@@ -125,15 +138,38 @@ it('lets a stopped agent begin a new task, and still refuses what is of the old 
   expect(live.list()[0]?.stopped).toBeUndefined()
 })
 
+it('calls off the downloads the agent stopped had started, no one else’s, and goes on naming it while they last', () => {
+  const { live, call, downloads } = project()
+  for (const id of ['mine', 'theirs']) downloads.add(id)
+  const { record, over } = call('1', '下载模型到模型库')
+  callUnderWay.run(record, () => live.downloading(['mine']))
+  over()
+  vi.advanceTimersByTime(OVER_MS)
+  expect(live.list()[0]).toMatchObject({ step: { title: '正在下载模型', at: 'models' } })
+  live.stop('external:codex')
+  expect([...downloads]).toEqual(['theirs'])
+  expect(live.list()[0]?.stopped).toMatchObject({ downloads: 1 })
+})
+
+it('calls off what a call still started while it was being stopped', () => {
+  const { live, call, runs, cancelled } = project()
+  const { over } = call('1', '开始生成')
+  live.stop('external:codex')
+  runs.push({ node: 'a', state: 'queued', origin: codex })
+  over()
+  expect(cancelled).toEqual(['a'])
+  expect(live.list()[0]?.stopped).toMatchObject({ cancelled: 1 })
+})
+
 it('tells what was stopped anew as its platform answers', () => {
   const { live, call, runs, paid } = project()
   runs.push({ node: 'a', state: 'running', origin: codex })
   paid.push({ id: 'r', node: 'a', status: 'cancelling' })
   call('1', '开始生成').over()
   live.stop('external:codex')
-  expect(live.list()[0]?.stopped).toEqual({ cancelled: 0, submitted: 0, unsure: 1, kept: 0 })
+  expect(live.list()[0]?.stopped).toEqual({ cancelled: 0, submitted: 0, unsure: 1, downloads: 0, kept: 0 })
   paid.length = 0
-  expect(live.list()[0]?.stopped).toEqual({ cancelled: 1, submitted: 0, unsure: 0, kept: 0 })
+  expect(live.list()[0]?.stopped).toEqual({ cancelled: 1, submitted: 0, unsure: 0, downloads: 0, kept: 0 })
 })
 
 it.each([
@@ -144,6 +180,9 @@ it.each([
   ['one the platform never said is cancelled', ['r'], [{ id: 'r', status: 'stopped' }], false, 'submitted'],
   ['one that was charged and is gone', ['r'], [], true, 'submitted'],
 ] as const)('counts a run with %s as one of its own kind', (_, requests, open, charged, kind) => {
-  const none = { cancelled: 0, submitted: 0, unsure: 0, kept: 5 }
-  expect(stoppedOf([{ node: 'a', requests: [...requests] }], open, () => charged, 5)).toEqual({ ...none, [kind]: 1 })
+  const none = { cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 5 }
+  expect(stoppedOf([{ node: 'a', requests: [...requests] }], open, () => charged, { downloads: 0, kept: 5 })).toEqual({
+    ...none,
+    [kind]: 1,
+  })
 })

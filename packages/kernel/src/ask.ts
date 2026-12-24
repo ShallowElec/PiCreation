@@ -4,7 +4,7 @@
  * ends as `timeout`, so a caller that goes ahead only on `accept` never acts without the user.
  */
 import { randomUUID } from 'node:crypto'
-import { callUnderWay } from './activity'
+import { callUnderWay, type CallRecord } from './activity'
 import { accountOf, refusal } from './auth'
 import type { Principal, Scope } from './shared/auth'
 import { validateAnswer, type AskAnswer, type AskReply, type AskRequest, type PendingAsk } from './shared/ask'
@@ -67,13 +67,12 @@ export class Ask {
     const at = Date.now()
     // Whatever tool call it is asked for: about a delete, a plan, or what a run costs.
     const call = callUnderWay.getStore()
-    call?.asked()
-    const answer = await this.#ask(request, signal, via)
+    const answer = await this.#ask(request, signal, via, call)
     call?.answered(answer.action, Date.now() - at)
     return answer
   }
 
-  #ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer> {
+  #ask(request: AskRequest, signal?: AbortSignal, via?: AskVia, call?: CallRecord): Promise<AskAnswer> {
     if (signal?.aborted) return Promise.resolve({ action: 'cancel' })
     if (this.#options.accountNeeded && request.account === undefined) return Promise.resolve({ action: 'unavailable' })
     const shown = this.#options.present(request.client, request.scope, request.account)
@@ -84,6 +83,7 @@ export class Ask {
     const over = new AbortController()
     const elsewhere = shown || request.scope !== undefined ? null : (via?.(ask, over.signal) ?? null)
     if (!shown && !elsewhere) return Promise.resolve({ action: 'unavailable' })
+    const settled = call?.asked(ask.id)
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.#end(ask.id, { action: 'timeout' }), timeoutMs)
       const abort = () => this.#end(ask.id, { action: 'cancel' })
@@ -94,6 +94,7 @@ export class Ask {
           clearTimeout(timer)
           signal?.removeEventListener('abort', abort)
           over.abort()
+          settled?.()
           resolve(answer)
         },
       })

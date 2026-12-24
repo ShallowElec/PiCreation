@@ -198,7 +198,11 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const ran: string[] = []
   register(registry, ran)
   const plans = new Plans()
-  const live = new Live({ open: () => session, emit: () => undefined })
+  const live = new Live({
+    open: () => session,
+    emit: () => undefined,
+    downloads: { underWay: () => false, cancel: () => undefined },
+  })
   const dispatcher = new Dispatcher({
     registry,
     live,
@@ -260,6 +264,23 @@ describe('Dispatcher', () => {
       asked: expected === 'asks',
       isError: expected === 'refused',
     })
+  })
+
+  it('asks in the name of the external agent, so of several the person knows which', async () => {
+    const { registry, dispatcher, asked } = await setup()
+    registry.register({
+      name: 'burn',
+      title: '烧掉',
+      description: 'Burns.',
+      effect: 'destructive',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: () => Promise.resolve({ text: 'gone' }),
+    })
+    const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
+    await dispatcher.call('burn', {}, codex, { audience: 'mcp', tier: 'run' })
+    expect(asked.map(({ title }) => title)).toEqual(['Codex想烧掉'])
   })
 
   it('ends the call of an agent a person stops, and refuses its next with a sentence it can pass on', async () => {

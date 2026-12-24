@@ -1249,7 +1249,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   tools.register(generatedProviders.trialProvider)
   tools.register(generatedProviders.proposeProviderInstall)
   const plans = new Plans()
-  const live = new Live({ open: () => session, emit: () => emit('agents', live.list()) })
+  const live = new Live({
+    open: () => session,
+    emit: () => emit('agents', live.list()),
+    downloads: {
+      underWay: (id) => queue.list().some((d) => d.id === id && ['queued', 'running', 'paused'].includes(d.state)),
+      cancel: (id) =>
+        void queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'warn', `could not cancel a download: ${messageOf(error)}`)),
+    },
+  })
   const dispatcher = new Dispatcher({
     registry: tools,
     live,
@@ -1623,7 +1631,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     offer: (id) => sites.offer(id),
     // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
     // goes as the kernel's own, as the dispatcher lets only a caller that holds `admin` reach an `admin` tool.
-    download: async (request) => siteHandlers.downloadModel(request, {}),
+    download: async (request) => {
+      // One a person had queued already is theirs, and no stop of the agent's calls it off.
+      const had = new Set(queue.list().map(({ id }) => id))
+      const result = await siteHandlers.downloadModel(request, {})
+      live.downloading(result.queued.filter((id) => !had.has(id)))
+      return result
+    },
   }))
     tools.register(tool)
   const collaboration = collaborationRoutes(parts, clients, !gateway && !options.worker ? options.keychain : undefined)

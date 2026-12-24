@@ -384,8 +384,10 @@ export class CallRecord {
   waited = 0
   /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
   over = false
-  /** How many questions it waits for the answer of now. */
-  asking = 0
+  /** What its agent is called, where it has a name of its own: which of several asks, or did it. */
+  agent: string | undefined
+  /** The questions it waits for the answer of now, by id. */
+  readonly asking = new Set<string>()
   /** Hears that any of this changed (`live.ts`). */
   tell: () => void = () => undefined
 
@@ -402,14 +404,17 @@ export class CallRecord {
     return true
   }
 
-  asked(): void {
-    this.asking += 1
+  /** Question `id` waits for the person; what it answers hears that it no longer does. */
+  asked(id: string): () => void {
+    this.asking.add(id)
     this.tell()
+    return () => {
+      this.asking.delete(id)
+      this.tell()
+    }
   }
 
   answered(action: AskAnswer['action'], ms: number): void {
-    this.asking -= 1
-    this.tell()
     if (this.over) return
     this.answer = action
     this.agreed ||= action === 'accept'

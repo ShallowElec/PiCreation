@@ -24,6 +24,8 @@ export interface AgentStopped {
   submitted: number
   /** Runs whose platform has yet to say which of the two it is. */
   unsure: number
+  /** Downloads of models it had started. */
+  downloads: number
   /** Pictures it had made. */
   kept: number
 }
@@ -42,8 +44,8 @@ export interface AgentAtWork {
   step?: AgentStep
   /** How many pictures and edit steps it has queued or being made. */
   runs: number
-  /** It waits for a person's answer. */
-  waiting?: true
+  /** The question it waits for a person's answer to, by its id. */
+  waiting?: string
   /** It has done nothing for `SILENT_MS`. */
   silent?: true
   /** What the task has cost so far; left out for whoever may not see that. */
