@@ -180,7 +180,8 @@ describe('a project bundle', () => {
       expect(await readFile(join(report.dir, 'assets', asset))).toEqual(await readFile(join(project, 'assets', asset)))
     }
     expect(await readFile(join(report.dir, 'agent', 'ledger.jsonl'), 'utf8')).toBe(ledger)
-    expect((await kernel.activity({ limit: 1 })).entries).toMatchObject([{ kind: 'edit', actor: 'user' }])
+    // What was done in it is not for whoever it is given to.
+    expect((await kernel.activity({ limit: 1 })).entries).toEqual([])
     expect(report.pictures).toBe(2)
   })
 
@@ -252,7 +253,7 @@ describe('a project bundle', () => {
         return source
       },
     }
-    const bundle = { manifest: {} as BundleManifest, project: Buffer.from('{}'), ledger: null, activity: null, assets: [asset] }
+    const bundle = { manifest: {} as BundleManifest, project: Buffer.from('{}'), ledger: null, assets: [asset] }
     await saveBundle(bundle, temp, path)
     expect([seen, existsSync(temp)]).toEqual([[false], false])
     const whole = await readFile(path)

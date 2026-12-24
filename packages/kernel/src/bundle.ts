@@ -1,6 +1,6 @@
 /**
  * A whole project as one file, `.picreation`: a zip of a manifest, project.json as saved with its models named as
- * anything given to others names them (`pathFreeChanges`), its ledger and its activity when there are any, and the assets the document
+ * anything given to others names them (`pathFreeChanges`), its ledger when there is one, and the assets the document
  * uses, stored. Nothing else of the project goes in, neither its shares, kept runs, trash nor older project files, and
  * nothing of the app's (preferences, plugin settings, credentials), so opening a bundle can never set a path, a program
  * to run or a secret. Unpacking checks every entry against the manifest and every asset against its hash before the
@@ -18,7 +18,6 @@ import { z } from 'zod'
 import { referencedAssets } from './assetUsage'
 import { extract } from './extract'
 import { LEDGER } from './ledger'
-import { ACTIVITY, ACTIVITY_LIMIT } from './activity'
 import { FORMAT, type RawProject } from './formats'
 import { parseProjectFile, sourceProblem, unusable } from './project'
 import type { BackendInfo, Contribution, NeededModel, Offers } from './shared/api'
@@ -39,8 +38,6 @@ const MANIFEST = 'picreation-project.json'
 const PROJECT = 'project.json'
 /** The largest ledger a bundle holds: what the project spent is kept beside the document, not in it, and travels with it. */
 const LEDGER_LIMIT = 16 * 1024 * 1024
-/** The largest activity: a file just past its own limit is packed as it is, before it is made smaller. */
-const PACKED_ACTIVITY_LIMIT = 2 * ACTIVITY_LIMIT
 /** The largest manifest or project.json a bundle may hold: as large as a call's body, which carries a whole document. */
 const DOCUMENT_LIMIT = 32 * 1024 * 1024
 /** How long an upload is kept when it is never imported, such as when its page closed first. */
@@ -184,7 +181,6 @@ export interface Bundle {
   manifest: BundleManifest
   project: Uint8Array
   ledger: Uint8Array | null
-  activity: Uint8Array | null
   assets: { id: string; path: string }[]
 }
 
@@ -203,18 +199,8 @@ async function readLedger(dir: string): Promise<Uint8Array | null> {
   const size = await sizeOf(join(dir, LEDGER))
   if (size === null) return null
   if (size > LEDGER_LIMIT) throw refused('花费记录超过 16 MB，项目文件装不下')
-  return wholeLines(join(dir, LEDGER))
-}
-
-/** The activity of the project in `dir`; null when it has none, or one too large to be the app's own. */
-async function readActivity(dir: string): Promise<Uint8Array | null> {
-  const size = await sizeOf(join(dir, ACTIVITY))
-  return size === null || size > PACKED_ACTIVITY_LIMIT ? null : wholeLines(join(dir, ACTIVITY))
-}
-
-/** What `file` holds but its last line while that is half written, as others append to it; that goes in the next export. */
-async function wholeLines(file: string): Promise<Uint8Array> {
-  const bytes = await readFile(file)
+  const bytes = await readFile(join(dir, LEDGER))
+  // Runs and agents append as they spend, so the last line may be half written; it goes in the next export.
   return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1)
 }
 
@@ -255,13 +241,7 @@ export async function bundleOf(o: {
     models: o.models,
     plugins: o.plugins,
   }
-  return {
-    manifest,
-    project,
-    ledger: await readLedger(o.dir),
-    activity: await readActivity(o.dir),
-    assets: assets.map(({ id, path }) => ({ id, path })),
-  }
+  return { manifest, project, ledger: await readLedger(o.dir), assets: assets.map(({ id, path }) => ({ id, path })) }
 }
 
 /** Writes `bundle` as a zip, piece by piece; `write` resolves when it can take the next piece. */
@@ -270,7 +250,6 @@ export async function writeBundle(bundle: Bundle, write: (chunk: Uint8Array) => 
   await zip.add(MANIFEST, Buffer.from(JSON.stringify(bundle.manifest, null, 2)), true)
   await zip.add(PROJECT, bundle.project, true)
   if (bundle.ledger) await zip.add(LEDGER, bundle.ledger, true)
-  if (bundle.activity) await zip.add(ACTIVITY, bundle.activity, true)
   for (const { id, path } of bundle.assets) await zip.addFile(`assets/${id}`, path)
   await zip.finish()
 }
@@ -390,8 +369,6 @@ export async function unpackBundle(
     [MANIFEST, manifestFits],
     [PROJECT, atMost(PROJECT, DOCUMENT_LIMIT)],
     [LEDGER, atMost(LEDGER, LEDGER_LIMIT)],
-    // A line of it that is none is passed over as the project opens.
-    [ACTIVITY, atMost(ACTIVITY, PACKED_ACTIVITY_LIMIT)],
     ...manifest.assets.map(({ id, bytes }): [string, SizeCheck] => [`assets/${id}`, exactly(`assets/${id}`, bytes)]),
   ])
   await unpackChecked(archive, temp, (path, size) => {
