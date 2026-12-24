@@ -14,7 +14,7 @@ export const OWN_FOLDER = '我的文件夹'
 
 export const filesCalls = {
   /** What is in a folder, for picking paths without a native dialog. */
-  listFolder: call('own', absolutePath('文件夹'), forMachine).returns<Folder>(),
+  listFolder: call('own', absolutePath('文件夹'), forMachine).returns<Folder>({ plumbing: 'Browses for a path another action takes' }),
   /** Where to start browsing: the home folder, the projects folder, the drives. */
-  folderRoots: call('own', forMachine).returns<Place[]>(),
+  folderRoots: call('own', forMachine).returns<Place[]>({ plumbing: 'Browses for a path another action takes' }),
 } satisfies CallTable

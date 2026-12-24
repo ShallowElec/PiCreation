@@ -43,7 +43,7 @@ const SCOPE_WORDS: Record<Scope, string> = {
 const ROLE_WORDS = { editor: '可编辑', viewer: '仅查看' } as const
 
 /** Remote access settings in full, as the kernel checks them. */
-const SETTINGS = call('admin', remoteSettingsSchema).returns()
+const SETTINGS = call('admin', remoteSettingsSchema).returns({ plumbing: 'Checks a change before the person is asked', of: 'remote.set' })
 
 /** The days a token works, as ms; a count that is not a whole number of days is refused before anything is asked. */
 function ttlMs(days: number | null): number | null {

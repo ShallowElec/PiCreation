@@ -188,64 +188,150 @@ const agentTokenRequest = tokenRequestSchema
 
 export const GATEWAY_CALLS = {
   /** The caller's account, its role and the server's name. */
-  me: call('view').returns<{ account: { id: string; name: string }; role: 'owner' | 'member'; server: string }>(),
+  me: call('view').returns<{ account: { id: string; name: string }; role: 'owner' | 'member'; server: string }>({
+    plumbing: 'Who the page is',
+  }),
   /** The caller's own devices. */
-  'devices.list': call('own').returns<DeviceInfo[]>(),
+  'devices.list': call('own').returns<DeviceInfo[]>({ title: '我的设备', at: 'settings', risks: [], undo: 'look' }),
   /** A six-digit code a new device of the caller's joins with, for 5 minutes; at most 3 wait at once. */
-  'devices.pairStart': call('own').returns<{ code: string; expiresAt: number }>(),
+  'devices.pairStart': call('own').returns<{ code: string; expiresAt: number }>({
+    title: '生成配对码',
+    at: 'settings',
+    risks: ['rights', 'expose'],
+    undo: 'none',
+    note: '用这个码的设备以你的身份登录，仍要在这里允许',
+  }),
   /** Lets in a device asking to join the caller's account (`join`), which then gets its token. */
-  'devices.approve': call('own', z.string()).returns(),
+  'devices.approve': call('own', z.string()).returns({
+    title: '允许设备加入',
+    at: 'settings',
+    risks: ['rights', 'expose'],
+    undo: { by: 'devices.remove' },
+  }),
   /** Turns a device asking to join away. */
-  'devices.reject': call('own', z.string()).returns(),
+  'devices.reject': call('own', z.string()).returns({ title: '拒绝设备加入', at: 'settings', risks: ['rights'], undo: 'none' }),
   /** Signs one of the caller's devices out; its open pages close. */
-  'devices.remove': call('own', z.string()).returns(),
+  'devices.remove': call('own', z.string()).returns({
+    title: '移除设备',
+    at: 'settings',
+    risks: ['rights', 'interrupt'],
+    undo: 'none',
+    note: '设备立即退出，要重新配对',
+  }),
   /** Everyone on the server, with their devices, whether they are online and what their folder holds. */
-  'members.list': call('admin').returns<MemberInfo[]>(),
+  'members.list': call('admin').returns<MemberInfo[]>({ title: '成员列表', at: 'members', risks: [], undo: 'look' }),
   /** Makes a member's account and an invite for them. */
-  'members.invite': call('admin', z.string().trim().min(1).max(40)).returns<{ member: MemberInfo; invite: InviteInfo }>(),
+  'members.invite': call('admin', z.string().trim().min(1).max(40)).returns<{ member: MemberInfo; invite: InviteInfo }>({
+    title: '邀请成员',
+    at: 'members',
+    risks: ['rights', 'expose'],
+    undo: { by: 'members.delete' },
+  }),
   /** A new invite for a member, voiding the one before. */
-  'members.reinvite': call('admin', z.string()).returns<InviteInfo>(),
+  'members.reinvite': call('admin', z.string()).returns<InviteInfo>({
+    title: '重新邀请',
+    at: 'members',
+    risks: ['rights', 'expose'],
+    undo: 'none',
+    note: '之前的邀请随即失效',
+  }),
   /** Signs anyone's device out. */
-  'members.removeDevice': call('admin', z.string()).returns(),
+  'members.removeDevice': call('admin', z.string()).returns({
+    title: '移除成员的设备',
+    at: 'members',
+    risks: ['rights', 'interrupt'],
+    undo: 'none',
+    note: '界面上还没有这个按钮',
+  }),
   /**
    * Disables a member: signs out each of their devices and revokes their agent tokens, closing their pages and agents'
    * streams, and cancels their jobs and requested downloads on the worker, and their questions, agent turns and runs in
    * every project's kernel. Never the owner.
    */
-  'members.disable': call('admin', z.string()).returns(),
+  'members.disable': call('admin', z.string()).returns({
+    title: '停用成员',
+    at: 'members',
+    risks: ['rights', 'interrupt'],
+    undo: { by: 'members.enable' },
+    note: '设备全部退出，排队的任务和 Agent 令牌失效',
+  }),
   /** Lets a disabled member in again; their devices stay signed out, so they sign in with a new invite. */
-  'members.enable': call('admin', z.string()).returns(),
+  'members.enable': call('admin', z.string()).returns({
+    title: '启用成员',
+    at: 'members',
+    risks: ['rights'],
+    undo: { by: 'members.disable' },
+  }),
   /** The member's projects shared with others, who lose them once the member is deleted. */
-  'members.deletePreview': call('admin', z.string()).returns<SharedProject[]>(),
+  'members.deletePreview': call('admin', z.string()).returns<SharedProject[]>({
+    plumbing: 'Names who loses a project, for the question',
+    of: 'members.delete',
+  }),
   /** Disables a member, stops their projects' kernels, takes the projects off the index and moves their folder to the archive. */
-  'members.delete': call('admin', z.string()).returns(),
+  'members.delete': call('admin', z.string()).returns({
+    title: '删除成员',
+    at: 'members',
+    risks: ['rights', 'interrupt'],
+    undo: { by: 'members.restore' },
+    note: '文件夹移到归档',
+  }),
   /** Brings a deleted member back from the archive: their folder and projects, enabled with no devices. */
-  'members.restore': call('admin', z.string()).returns(),
+  'members.restore': call('admin', z.string()).returns({
+    title: '恢复成员',
+    at: 'members',
+    risks: ['rights'],
+    undo: { by: 'members.delete' },
+  }),
   /** Deletes a deleted member's archived folder and account for good. */
-  'members.purge': call('admin', z.string()).returns(),
+  'members.purge': call('admin', z.string()).returns({ title: '彻底删除成员', at: 'members', risks: ['purge', 'rights'], undo: 'none' }),
   /** Who project `id`, of the caller's own, is shared with. */
-  'projects.members': call('own', z.string()).returns<ProjectSharing>(),
+  'projects.members': call('own', z.string()).returns<ProjectSharing>({ title: '共享给谁', at: 'projects', risks: [], undo: 'look' }),
   /**
    * Shares project `id`, of the caller's own, with `account`, or changes how; their open pages reconnect with what they
    * may do now.
    */
-  'projects.share': call('own', z.string(), z.string(), z.enum(['edit', 'view'])).returns(),
+  'projects.share': call('own', z.string(), z.string(), z.enum(['edit', 'view'])).returns({
+    title: '共享给成员',
+    at: 'projects',
+    risks: ['expose', 'rights'],
+    undo: { by: 'projects.unshare' },
+  }),
   /** Stops sharing project `id`, of the caller's own, with `account`; their open pages close. */
-  'projects.unshare': call('own', z.string(), z.string()).returns(),
+  'projects.unshare': call('own', z.string(), z.string()).returns({
+    title: '不再共享',
+    at: 'projects',
+    risks: ['rights', 'interrupt'],
+    undo: { by: 'projects.share' },
+  }),
   /**
    * Makes an agent token of the caller's, from the desktop app's main process (`SHELL_HEADER`) or from a page of the
    * server, which confirms it in the page: one from a page holds `PAGE_TOKEN_DAYS` at most and, when it may run, has
    * an allowance. The token is in this answer only, with where its MCP client reaches the caller's projects.
    */
-  'agentTokens.create': call('own', agentTokenRequest).returns<{ token: string; info: AgentTokenInfo; mcp: AgentMcp }>(),
+  'agentTokens.create': call('own', agentTokenRequest).returns<{ token: string; info: AgentTokenInfo; mcp: AgentMcp }>({
+    title: '创建访问令牌',
+    at: 'settings',
+    risks: ['rights', 'expose'],
+    undo: { by: 'agentTokens.revoke' },
+  }),
   /** The agent tokens of the caller's account with null, newest first, expired ones too; the owner may name anyone's. */
-  'agentTokens.list': call('own', z.string().nullable()).returns<AgentTokenInfo[]>(),
+  'agentTokens.list': call('own', z.string().nullable()).returns<AgentTokenInfo[]>({
+    title: '已发出的令牌',
+    at: 'settings',
+    risks: [],
+    undo: 'look',
+  }),
   /** Revokes an agent token of the caller's, or the owner anyone's: it stops working at once, and its open MCP streams close. */
-  'agentTokens.revoke': call('own', z.string()).returns(),
+  'agentTokens.revoke': call('own', z.string()).returns({
+    title: '撤销访问令牌',
+    at: 'settings',
+    risks: ['rights', 'interrupt'],
+    undo: 'none',
+  }),
   /** The server's disk. */
-  'server.disk': call('view').returns<DiskInfo>(),
+  'server.disk': call('view').returns<DiskInfo>({ plumbing: 'The disk the page shows beside 服务器' }),
   /** How the server runs. */
-  'server.settings': call('admin').returns<ServerSettings>(),
+  'server.settings': call('admin').returns<ServerSettings>({ plumbing: 'What the page draws 服务器 from' }),
   'server.saveSettings': call(
     'admin',
     z.strictObject({
@@ -254,7 +340,7 @@ export const GATEWAY_CALLS = {
         .min(1)
         .max(24 * 60),
     }),
-  ).returns(),
+  ).returns({ title: '更改空闲停止项目', at: 'members', risks: [], undo: 'again' }),
 } satisfies CallTable
 
 export type GatewayCall = keyof typeof GATEWAY_CALLS

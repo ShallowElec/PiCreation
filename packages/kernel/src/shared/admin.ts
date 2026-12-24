@@ -4,6 +4,7 @@
  * secret in `<data>/admin.secret`; they are not in `CALLS`, so no page and no plugin's page code can.
  */
 import { z } from 'zod'
+import { risks, risksBy } from './actions'
 import type { RunState } from './api'
 import type { Principal } from './auth'
 import { SCOPES } from './auth'
@@ -52,12 +53,12 @@ export type TlsFiles = z.output<typeof tlsFilesSchema>
 
 /** What `<data>/remote.json` holds: whether the kernel also serves a network, and on which address. */
 export const remoteSettingsSchema = z.strictObject({
-  enabled: z.boolean(),
+  enabled: z.boolean().meta(risksBy({ true: ['expose'], false: ['interrupt'] })),
   /** One address of this machine, or 0.0.0.0 (every IPv4 one) or :: (every one). */
-  host: z.string().trim().min(1),
-  port: z.int().min(1).max(65535),
+  host: z.string().trim().min(1).meta(risks('expose', 'interrupt')),
+  port: z.int().min(1).max(65535).meta(risks('interrupt')),
   /** Serves HTTPS with this certificate and key, PEM files the owner keeps renewed; null serves plain HTTP. */
-  tls: tlsFilesSchema.nullable(),
+  tls: tlsFilesSchema.nullable().meta(risks('expose', 'rights')),
 })
 
 export type RemoteSettings = z.output<typeof remoteSettingsSchema>
@@ -103,29 +104,54 @@ export const ADMIN_CALLS = {
     principal: Principal
     token: string
     mcp?: McpLaunch
-  }>(),
-  'tokens.list': call('admin').returns<Principal[]>(),
-  'tokens.revoke': call('admin', z.strictObject({ id: z.string() })).returns(),
+  }>({ title: '创建访问令牌', at: 'settings', risks: ['rights', 'expose'], undo: { by: 'tokens.revoke' } }),
+  'tokens.list': call('admin').returns<Principal[]>({
+    plumbing: 'The shell and the CLI read them; the page’s list is devices',
+    of: 'devices',
+  }),
+  'tokens.revoke': call('admin', z.strictObject({ id: z.string() })).returns({
+    title: '撤销访问令牌',
+    at: 'settings',
+    risks: ['rights', 'interrupt'],
+    undo: 'none',
+  }),
   /**
    * Token `id` is in the agent configuration it was made for: revokes those made for the same one before, and token
    * `replaced`, which was in its place, if it was made for a configuration too, which no longer holds it.
    */
-  'tokens.installed': call('admin', z.strictObject({ id: z.string(), replaced: z.string().optional() })).returns(),
+  'tokens.installed': call('admin', z.strictObject({ id: z.string(), replaced: z.string().optional() })).returns({
+    plumbing: 'An install says its token is in place',
+    of: 'shell.installAgent',
+  }),
   /** Makes a one-time code a device redeems at `/pair` for a token of kind `device`; see `Principals.startPairing`. */
-  'pair.start': call('admin', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>(),
-  'remote.get': call('admin').returns<RemoteState>(),
+  'pair.start': call('admin', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>({
+    title: '生成配对码',
+    at: 'settings',
+    risks: ['rights', 'expose'],
+    undo: { by: 'revokeDevice' },
+    note: '用这个码的设备能进入这个应用',
+  }),
+  'remote.get': call('admin').returns<RemoteState>({ plumbing: 'What the page draws 远程访问 from' }),
   /** Changes what is given and opens, moves or closes the network listener to match, without restarting the kernel. */
-  'remote.set': call('admin', remoteSettingsSchema.partial()).returns<RemoteState>(),
-  'lanShare.get': call('admin').returns<LanShareState>(),
+  'remote.set': call('admin', remoteSettingsSchema.partial()).returns<RemoteState>({
+    title: '更改远程访问',
+    at: 'settings',
+    risks: 'fields',
+    undo: 'again',
+  }),
+  'lanShare.get': call('admin').returns<LanShareState>({ plumbing: 'What the page draws the share card from' }),
   /** Opens or closes the share links' listener on the local network; closing it ends its connections at once. */
-  'lanShare.set': call('admin', z.strictObject({ enabled: z.boolean() })).returns<LanShareState>(),
+  'lanShare.set': call(
+    'admin',
+    z.strictObject({ enabled: z.boolean().meta(risksBy({ true: ['expose'], false: ['interrupt'] })) }),
+  ).returns<LanShareState>({ title: '允许局域网打开分享链接', at: 'export', risks: 'fields', undo: 'again' }),
   /**
    * What is under way, which the shell weighs before it stops the kernel. Unlike `session`, it takes nothing a page is
    * shown once, such as the notice of a project that would not open at start.
    */
-  work: call('admin').returns<Work>(),
+  work: call('admin').returns<Work>({ plumbing: 'What the shell weighs before it quits' }),
   /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
   'projects.downgrade': call('admin', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
     { dir: string; name: string; lost: string[] }[]
-  >(),
+  >({ plumbing: 'A step of going back to an older version', of: 'shell.installUpdate' }),
 } satisfies CallTable

@@ -8,5 +8,11 @@ export const askCalls = {
    * Answers a waiting question for the page that calls. The first answer ends it; refused when the question is for
    * another page, already over, or the values do not fit its fields (it then keeps waiting).
    */
-  answerAsk: call('edit', z.string(), askReplySchema).returns(),
+  answerAsk: call('edit', z.string(), askReplySchema).returns({
+    title: '回答询问',
+    at: 'agent',
+    risks: ['rights'],
+    undo: 'none',
+    note: '批准或拒绝只能由人决定',
+  }),
 } satisfies CallTable

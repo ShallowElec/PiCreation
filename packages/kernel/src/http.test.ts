@@ -46,6 +46,7 @@ import { Unreachable } from './machines/client'
 import { patched, type Person } from './workspace'
 
 const TOKEN = 'test-token'
+const TEST = { plumbing: 'a test' }
 const auth = { authorization: `Bearer ${TOKEN}` }
 const ADMIN = 'admin-secret'
 /** The smallest PNG there is: one transparent pixel. */
@@ -330,7 +331,7 @@ describe('the HTTP layer', () => {
   })
 
   it('tells a handler which tab called, by its x-picreation-client header, and no tab for an in-process call', async () => {
-    const echo = bindCalls({ whoCalled: defineCall('view').returns<string | undefined>() }, { whoCalled: (ctx) => ctx.client })
+    const echo = bindCalls({ whoCalled: defineCall('view').returns<string | undefined>(TEST) }, { whoCalled: (ctx) => ctx.client })
     const own = await serve({ ...kernel, dispatch: echo.dispatch }, { host: '127.0.0.1', port: 0 })
     try {
       const res = await fetch(`http://127.0.0.1:${own.port}/rpc/whoCalled`, {
@@ -346,7 +347,7 @@ describe('the HTTP layer', () => {
 
   it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and the system’s own beside them', async (code) => {
     const full = Object.assign(new Error(`${code}: no room, open '/home/ming/prefs.json'`), { code })
-    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const failing = bindCalls({ fail: defineCall('view').returns(TEST) }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
     try {
@@ -369,7 +370,7 @@ describe('the HTTP layer', () => {
     ['a machine out of reach in one line, by its code', away, 503, 'warn', ['[rpc] fail: unavailable']],
     ['a bug with its stack', bug, 500, 'error', ['[rpc]', 'fail', bug]],
   ] as const)('logs %s', async (_, error, status, level, line) => {
-    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(error) })
+    const failing = bindCalls({ fail: defineCall('view').returns(TEST) }, { fail: () => Promise.reject(error) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
     const logged = { warn: vi.spyOn(console, 'warn').mockReturnValue(), error: vi.spyOn(console, 'error').mockReturnValue() }
     try {
@@ -1211,7 +1212,7 @@ describe('a gateway naming the person a request is for', () => {
 
   it('tells a person that the server’s disk is full, which only its owner can make room on, and none of its folders', async () => {
     const full = Object.assign(new Error("ENOSPC: no space left on device, open '/srv/owner/models/index.db'"), { code: 'ENOSPC' })
-    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
+    const failing = bindCalls({ fail: defineCall('view').returns(TEST) }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
     try {
@@ -1230,7 +1231,7 @@ describe('a gateway naming the person a request is for', () => {
   ] as const)('names a folder of a server’s in a sentence as %s may know it, and leaves its other slashes', async (_, role, folder) => {
     const said = (at: string) => `图片/视频（9:16/3:4，2026/12/23）不能放在 ${at}`
     const refused = new KernelError('refused', said('/srv/模型/flux'))
-    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(refused) })
+    const failing = bindCalls({ fail: defineCall('view').returns(TEST) }, { fail: () => Promise.reject(refused) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     const logged = vi.spyOn(console, 'warn').mockReturnValue()
     try {
