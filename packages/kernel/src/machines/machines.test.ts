@@ -2419,3 +2419,36 @@ it('forgets a model the worker no longer lists once the machine connects again',
   await reaches(c, machine.id, 'connected')
   expect(c.held.get(machine.id)?.map((m) => m.sha256)).not.toContain(sha256)
 })
+
+it('says on a run waiting on a machine, and on the machine, that the engine of the job ahead has not stopped, and restarts it', async () => {
+  const c = await client()
+  const liar = await lyingWorker([])
+  const events = '/jobs/j-0000000000000000/events?from=0'
+  const never = Promise.withResolvers<void>()
+  Object.assign(liar.answers, { [events]: null, '/rpc/jobsCancel': null, '/rpc/restartEngine': null })
+  liar.hold[events] = never.promise
+  relay = await startRelay(Number(new URL(liar.url).port))
+  const stop = new AbortController()
+  try {
+    const machine = await added(c)
+    const { ran, done } = generate(c, job(1), { signal: stop.signal })
+    const ending = expect(done).rejects.toThrow('已取消')
+    await ran.handed
+    const seen = () => [c.machines.list().find((m) => m.id === machine.id)?.unanswered, ran.progress.at(-1)?.phase]
+    const news = (unanswered?: string) => liar.send('server', { online: true, view: { unanswered } })
+    // The line of the processor alone holds up no picture, which waits for the GPU.
+    news('processor')
+    await vi.waitFor(() => expect(seen()).toEqual([true, undefined]), WAIT)
+    news('gpu')
+    await vi.waitFor(() => expect(seen()).toEqual([true, '前一个任务还没有停止']), WAIT)
+    await c.machines.machine(machine.id).restartEngine()
+    expect(liar.calls).toContain('/rpc/restartEngine')
+    news()
+    await vi.waitFor(() => expect(seen()).toEqual([undefined, undefined]), WAIT)
+    stop.abort(new Error('已取消'))
+    await ending
+  } finally {
+    never.resolve()
+    await liar.close()
+  }
+})

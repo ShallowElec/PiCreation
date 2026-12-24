@@ -30,6 +30,7 @@ import {
   type JobStatus,
   type JobSummary,
   type QueuedJob,
+  type WorkerLine,
 } from './shared/calls/worker'
 import type { UsageLine } from './workerUsage'
 import { RUN_FAILURE_CODES, type RunFailureCode } from './shared/api'
@@ -146,6 +147,8 @@ interface Running {
   /** When its current turn on the GPU began. */
   since?: number
   preview?: Uint8Array
+  /** Cancelled, and its engine has not answered that in time (`unanswered`). */
+  unanswered?: true
 }
 
 /** The SHA-256s of the store's files `request` reads. */
@@ -642,6 +645,19 @@ export class WorkerJobs {
     for (const listener of job.listeners) listener(event)
   }
 
+  /** The engine of what was called off for `reason` has not answered that in time (`HostEvents.silent`). */
+  unanswered(reason: unknown): void {
+    const silent = this.#running().filter((r) => r.stop.signal.aborted && r.stop.signal.reason === reason)
+    for (const running of silent) running.unanswered = true
+    if (silent.length) this.#deps.activity?.()
+  }
+
+  /** The line held by a cancelled job whose engine has not stopped, the GPU's when both are; undefined for neither. */
+  held(): WorkerLine | undefined {
+    if (this.#gpu.running?.unanswered) return 'gpu'
+    return this.#processor.running?.unanswered ? 'processor' : undefined
+  }
+
   /** Cancels every job of account `account` queued or running. */
   async cancelAccount(account: string): Promise<void> {
     const admin: Caller = { client: 'owner', admin: true }
@@ -705,7 +721,11 @@ export class WorkerJobs {
       jobs,
       paused: this.#paused,
       queue: [
-        ...this.#running().map(({ job }) => ({ ...shown(job), state: 'running' as const })),
+        ...this.#running().map(({ job, unanswered }) => ({
+          ...shown(job),
+          state: 'running' as const,
+          ...(unanswered ? { unanswered } : {}),
+        })),
         ...this.#lines.flatMap((line) => this.#order(line).map((job, i) => ({ ...shown(job), state: 'queued' as const, position: i + 1 }))),
       ],
     }
