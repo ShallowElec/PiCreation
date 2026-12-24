@@ -73,6 +73,11 @@ export class View {
   #pulseEnd: ReturnType<typeof setTimeout> | undefined
   readonly #listeners = new Set<() => void>()
   #animation = 0
+  /**
+   * True while the listeners hear of a move that makes up for a world that changed its size: what keeps one size on
+   * screen is sized anew at once.
+   */
+  resized = false
   /** The zoom a run of wheel notches is heading for, and the screen point it keeps still. */
   #zoomGoal: { z: number; at: Point; drawn: number } | null = null
   /** Told whether the camera got where `fly` sent it, or another move took over first. */
@@ -112,15 +117,18 @@ export class View {
 
   /**
    * Puts the camera at `camera`. `zooming` says it is one step of a zoom the user is still making, such as a pinch, so
-   * the zoom settles only once the steps stop.
+   * the zoom settles only once the steps stop. `resized` says the world changed its size under the camera, which makes up
+   * for it (`resized`).
    */
-  setCamera(camera: Camera, { zooming = false } = {}): void {
+  setCamera(camera: Camera, { zooming = false, resized = false } = {}): void {
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     this.camera = camera
     if (!zooming) this.#settle()
+    this.resized = resized
     this.#emit()
+    this.resized = false
   }
 
   /**
