@@ -10,6 +10,7 @@ import type {
   Capability,
   Choice,
   Cost,
+  EditStepContribution,
   MediaKind,
   ModelChoice,
   ModelRef,
@@ -97,6 +98,21 @@ type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'> | AllOffered
 /** How `model` is shown a selection to do `task`, when it is one that takes no mask for it (`ModelChoice.selection`). */
 export const shownFor = (model: Pick<ModelChoice, 'selection'> | undefined, task: Capability): SelectionWay | undefined =>
   task === 'inpaint' ? model?.selection?.redraw : task === 'erase' ? model?.selection?.erase : undefined
+
+/**
+ * Whether a step of `fields` set to `settings` redraws on a model that takes no mask: the one it names, or else its
+ * picture's `own`. `find` gives a model by its id, where it runs.
+ */
+export function takesNoMask(
+  fields: EditStepContribution['settings'],
+  settings: Record<string, unknown>,
+  own: string | undefined,
+  find: (id: string) => Pick<ModelChoice, 'selection'> | undefined,
+): boolean {
+  const names = Object.entries(fields).find(([, f]) => f.type === 'model')?.[0]
+  const id = (names !== undefined && settings[names]) || own
+  return typeof id === 'string' && !!shownFor(find(id), 'inpaint')
+}
 
 /** What a model can do: its own capabilities, or its backend's, and what an edit from words does where it is shown a selection. */
 export function capabilitiesOf(catalog: Catalog, model: string): Capability[] {

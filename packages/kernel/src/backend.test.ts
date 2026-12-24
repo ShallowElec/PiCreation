@@ -2901,12 +2901,19 @@ describe('Backends', () => {
         expect(sent).toEqual([])
       })
 
+      it('draws nothing for a step that needs words of its own there, which it may tell only once it has started', async () => {
+        const { backends, sent } = shown()
+        const drawn = backends.redraw(on, OWNER_ACCOUNT, { lacks: '写下要画什么' }, spec, codec, signal, () => {})
+        await expect(drawn).rejects.toThrow('写下要画什么')
+        expect(sent).toEqual([])
+      })
+
       it('gets no mask from a step that hands one over itself', async () => {
         const { backends, sent } = shown()
         const call = { task: 'erase', recipe: on, account: OWNER, model: 'm', width: 64, height: 64, media: ['a.png', 'b.png'] }
         const { shown: named } = await backends.checkTask(call)
         const drawn = backends.task({ ...call, named: named as NamedPlaces }, tmpdir(), signal, () => {})
-        await expect(drawn).rejects.toThrow('「m」不接收蒙版：换一个模型')
+        await expect(drawn).rejects.toThrow('「m」不支持选区，请换一个模型')
         expect(sent).toEqual([])
       })
     })

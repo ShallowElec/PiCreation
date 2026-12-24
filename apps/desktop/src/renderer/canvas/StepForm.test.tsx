@@ -108,16 +108,22 @@ it('a step’s 自动 model names the model its check says it runs on in its tip
 })
 
 it.each([
-  ['shows', 'the step’s model takes a mask', 'sdxl', 'klein', true],
-  ['has no', 'the step’s model is shown what to redraw', 'klein', 'sdxl', false],
-  ['has no', 'the picture’s own is, and the step names none', '', 'klein', false],
-])('a redraw %s 重绘幅度 where %s', (_, __, model, own, there) => {
+  ['may use the picture’s words and shows 重绘幅度', 'the step’s model takes a mask', 'sdxl', 'klein', '留空则使用原图的提示词', true],
+  ['asks for words and has no 重绘幅度', 'the step’s model is shown what to redraw', 'klein', 'sdxl', '描述选区里要画什么', false],
+  ['asks for words and has no 重绘幅度', 'the picture’s own is, and the step names none', '', 'klein', '描述选区里要画什么', false],
+])('a redraw %s where %s', (_, __, model, own, hint, there) => {
   const redraw = {
     ...cutOut,
     data: {
       name: '局部重绘',
       version: 1,
       settings: {
+        prompt: {
+          type: 'text',
+          title: '提示词',
+          placeholder: '留空则使用原图的提示词',
+          unmasked: { placeholder: '描述选区里要画什么', required: '写下选区里要画什么' },
+        },
         strength: { type: 'number', title: '重绘幅度', min: 0.1, max: 1, format: 'percent', strength: true },
         model: { type: 'model', title: '模型', task: 'inpaint' },
       },
@@ -135,7 +141,7 @@ it.each([
     <StepSettings
       store={store(models)}
       step={redraw}
-      settings={{ strength: 1, model }}
+      settings={{ prompt: '', strength: 1, model }}
       input={null}
       check={undefined}
       models={models}
@@ -144,6 +150,7 @@ it.each([
       onChange={() => undefined}
     />,
   )
+  expect(page.tagged('textarea').map((t) => t.placeholder)).toEqual([hint])
   expect(page.tagged('input').some((i) => i['aria-label'] === '重绘幅度')).toBe(there)
 })
 

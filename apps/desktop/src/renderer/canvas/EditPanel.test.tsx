@@ -299,6 +299,16 @@ it('keeps behind 详情 what the system said of an object that could not be foun
 
 it.each([
   ['the words it needs are missing', { steps: [paint({ text: '' })] }, '还没有提示词'],
+  [
+    'its model takes no mask and it has no words of its own',
+    {
+      steps: [paint({ text: '' })],
+      made: true,
+      models: [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['inpaint'], selection: { redraw: { words: '{prompt}' } } }],
+      data: { settings: { text: { type: 'text', title: '提示词', unmasked: { placeholder: '画什么', required: '写下要画什么' } } } },
+    },
+    '写下要画什么',
+  ],
   ['its engine is starting', { checks: [check({ blocker: '正在启动引擎', cause: 'starting' as const })] }, '正在启动引擎…'],
   ['nothing has changed since it ran', { outputs: { s: ran(paint({ text: '金色' })) } }, '设置没变，结果会一样'],
   [

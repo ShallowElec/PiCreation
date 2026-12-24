@@ -16,7 +16,16 @@ const required = {
  * declaring the field and never draws one of its own.
  */
 export const stepFieldSchema = z.discriminatedUnion('type', [
-  fieldTypes.text.omit({ default: true }).extend({ placeholder: z.string().optional(), ...required }),
+  fieldTypes.text.omit({ default: true }).extend({
+    placeholder: z.string().optional(),
+    ...required,
+    /**
+     * For what a redraw through a mask is to draw: in place of the two above where the step's model takes no mask
+     * (`ModelChoice.selection`). It paints what it reads into the selection, and the picture's own description would
+     * put the whole scene there.
+     */
+    unmasked: z.strictObject({ placeholder: z.string().min(1), required: z.string().min(1) }).optional(),
+  }),
   fieldTypes.number.omit({ default: true }).extend({
     format: z.enum(['plain', 'percent', 'signed', 'factor', 'seconds']).optional(),
     /** How far a redraw through a mask moves from what is there: not shown for a model that takes no mask (`ModelChoice.selection`). */
@@ -217,10 +226,18 @@ export const stepTitles = (c: Pick<EditStepContribution, 'settings'>): FieldTitl
     }),
   )
 
-/** The `required` text of the first field, in declaration order, left empty in `settings`; null when none is. */
-export function fieldBlocker(c: Pick<EditStepContribution, 'settings'>, settings: Record<string, unknown>): string | null {
+/**
+ * The `required` text of the first field, in declaration order, left empty in `settings`; null when none is. `unmasked`
+ * when its model takes no mask, which needs words of the step's own.
+ */
+export function fieldBlocker(
+  c: Pick<EditStepContribution, 'settings'>,
+  settings: Record<string, unknown>,
+  unmasked = false,
+): string | null {
   for (const [key, f] of Object.entries(c.settings)) {
-    if (!('required' in f) || !f.required) continue
+    const required = (unmasked && f.type === 'text' && f.unmasked?.required) || ('required' in f && f.required)
+    if (!required) continue
     const v = settings[key]
     const empty =
       f.type === 'text'
@@ -228,7 +245,7 @@ export function fieldBlocker(c: Pick<EditStepContribution, 'settings'>, settings
         : f.type === 'pad'
           ? !v || Object.values(v as Record<string, number>).every((n) => n === 0)
           : v == null
-    if (empty) return f.required
+    if (empty) return required
   }
   return null
 }

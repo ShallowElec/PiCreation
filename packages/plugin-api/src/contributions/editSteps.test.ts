@@ -89,4 +89,14 @@ describe('fieldBlocker', () => {
   ])('a required field left empty blocks with the field’s text: %#', (c, change, blocker) => {
     expect(fieldBlocker(c, { ...c.defaults, ...change })).toBe(blocker)
   })
+
+  it.each([
+    ['needs words of its own on a model that takes no mask', true, '', '写下选区里要画什么'],
+    ['goes on there with some', true, '灯塔', null],
+    ['needs none on any other', false, '', null],
+  ])('a redraw that may use the picture’s words %s', (_, unmasked, prompt, blocker) => {
+    const words = { type: 'text', title: '提示词', unmasked: { placeholder: '描述选区里要画什么', required: '写下选区里要画什么' } }
+    const own = editStepContributionSchema.parse({ ...inpaint, settings: { ...inpaint.settings, prompt: words } })
+    expect(fieldBlocker(own, { ...own.defaults, mask, prompt }, unmasked)).toBe(blocker)
+  })
 })

@@ -40,7 +40,7 @@ import { maskBox, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, PluginGone, RunFailure, Unwatched, type Aside, type RunOrigin } from './runs'
 import { STRUCK_REASON } from './shared/api'
-import { readImage, sumCosts, type Recipe } from './shared/image'
+import { readImage, sumCosts, takesNoMask, type Recipe } from './shared/image'
 import { dearerWords, placesShown, type EngineWait, type NamedPlaces, type ShownStep } from './shared/places'
 import { because, UNKNOWN, worded } from './shared/reason'
 import { costSchema, invalidSettings, sizeBlocker, type Hourly, type StepCause, type StepCheck, type Unpriced } from './shared/steps'
@@ -148,7 +148,7 @@ export interface EditStepsDeps {
   invoke: StepInvoke
   backends: Pick<
     Backends,
-    'checkTask' | 'checkRedraw' | 'checkInstruct' | 'priceable' | 'task' | 'redraw' | 'instruct' | 'erase' | 'producer'
+    'checkTask' | 'checkRedraw' | 'checkInstruct' | 'priceable' | 'modelOf' | 'task' | 'redraw' | 'instruct' | 'erase' | 'producer'
   >
   /** The kernel's picture codec, with writing in the format a path's extension names. */
   codec: Codec & { write(bitmap: Bitmap, path: string): Promise<void> }
@@ -293,6 +293,8 @@ interface RunScope {
   input: StepMedia
   assets: string[]
   recipe: Recipe
+  /** What the step lacks should its model take no mask, where its engine had not told that yet (`Going.lacks`). */
+  lacks: string | undefined
   /** Aborts when the run is cancelled or ends, so no engine call outlives it. */
   signal: AbortSignal
   /** Of its engine calls, which may also say that they wait for an engine (`RunProgress.waits`). */
@@ -412,7 +414,7 @@ export class EditSteps implements StepRuns {
       const path = await this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
       const media = { ...this.#media(input), path }
-      const prepared = await this.#prepare(step, media, job)
+      const prepared = await this.#prepare(step, media, job, hooks.origin.account)
       if ('blocker' in prepared) throw new Error(prepared.blocker)
       if (prepared.lacks !== undefined) throw new Error(prepared.lacks)
       // What its card says stops a run too, so no step starts work it cannot finish, such as a picture past the size cap.
@@ -433,6 +435,7 @@ export class EditSteps implements StepRuns {
         input: media,
         assets: Object.values(prepared.call.assets),
         recipe: job.recipe,
+        lacks: fieldBlocker(prepared.contribution, prepared.settings, true) ?? undefined,
         signal: AbortSignal.any([hooks.signal, ended.signal]),
         progress: (p) => progress(p, p.waits && plan.data.calls.length > 1 ? { why: p.waits.why } : p.waits),
         calls: plan.data.calls.length,
@@ -560,7 +563,7 @@ export class EditSteps implements StepRuns {
         : this.#d.backends.redraw(
             scope.recipe,
             account,
-            { model: r.model, named: scope.named, extend: call.extend },
+            { model: r.model, named: scope.named, extend: call.extend, lacks: scope.lacks },
             { ...ask, strength: r.strength },
             codec,
             scope.signal,
@@ -743,7 +746,7 @@ export class EditSteps implements StepRuns {
 
   /** One step's check, and what the next step reads: the output it plans, or why that is not known. */
   async #check(step: ContributedStep, input: StepMedia | string, job: StepJob): Promise<{ check: StepCheck; output: StepMedia | string }> {
-    const prepared = await this.#prepare(step, input, job)
+    const prepared = await this.#prepare(step, input, job, job.account)
     if ('blocker' in prepared) return { check: { id: step.id, ...prepared, costs: [] }, output: this.#waitsOn(step, input, prepared.cause) }
     const current = prepared.migrated ? { settings: prepared.settings } : {}
     const unplanned = (why: Unready): { check: StepCheck; output: string } => ({
@@ -885,7 +888,12 @@ export class EditSteps implements StepRuns {
    * are not valid, the input is not known, a file it uses is gone. Its plugin's state or fault is a `fault`, unless it is only
    * `starting`, a media it cannot take a refusal; the rest are what the step lacks.
    */
-  async #prepare(step: ContributedStep, input: StepMedia | string, job: Pick<StepJob, 'description'>): Promise<Prepared | Unready> {
+  async #prepare(
+    step: ContributedStep,
+    input: StepMedia | string,
+    { description, recipe }: Pick<StepJob, 'description' | 'recipe'>,
+    account: string | undefined,
+  ): Promise<Prepared | Unready> {
     const [plugin, id] = splitKind(step.kind)
     const entry = this.#d.contributions.get('editSteps', plugin, id)
     if (!entry) return { blocker: `插件「${plugin}」未安装`, cause: 'fault' }
@@ -906,7 +914,8 @@ export class EditSteps implements StepRuns {
     const valid = settingsSchema(c).safeParse(settings)
     if (!valid.success) return { blocker: settingsMessage(c, valid.error) }
     const shown = migrated ? { settings: valid.data } : {}
-    let lacks = fieldBlocker(c, valid.data)
+    const unmasked = takesNoMask(c.settings, valid.data, recipe.model, (id) => this.#d.backends.modelOf(id, account))
+    let lacks = fieldBlocker(c, valid.data, unmasked)
     if (typeof input === 'string') return { ...(lacks ? { blocker: lacks } : { blocker: input, cause: 'waiting' }), ...shown }
     const assets: Record<string, string> = {}
     for (const key of assetFields(c)) {
@@ -931,7 +940,7 @@ export class EditSteps implements StepRuns {
       settings: valid.data,
       migrated,
       ...(lacks ? { lacks } : {}),
-      call: { settings: valid.data, input, description: job.description, assets },
+      call: { settings: valid.data, input, description, assets },
     }
   }
 

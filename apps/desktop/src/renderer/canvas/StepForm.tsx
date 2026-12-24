@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
-import { placeOf, placesOf, shownFor } from '@picreation/kernel/shared/image'
+import { placeOf, placesOf } from '@picreation/kernel/shared/image'
 import { SMALL_TOOLS } from '@picreation/kernel/shared/standing'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { ChevronDown, FlipAcross, FlipDown, QuarterLeft, QuarterRight } from '../icons'
@@ -29,6 +29,7 @@ import {
   type Crop,
   type Turned,
 } from './CropTool'
+import { unmasked } from './editPage'
 import { placeName, taskRows } from './ModelPicker'
 import { isPaid, runTaskOn } from './objectPlace'
 import { trimClock, type Trim } from './TrimBar'
@@ -129,13 +130,11 @@ export function StepSettings({ step, ...props }: FormProps & { step: Contributio
 function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribution, 'id'> }) {
   const { settings, onChange, models, own } = props
   const all = Object.entries(step.settings)
-  const redraws = all.find(([, f]) => f.type === 'model')?.[0]
-  const on = (redraws !== undefined && settings[redraws]) || own
-  const masked = !shownFor(
-    models.models.find((m) => m.id === on),
-    'inpaint',
-  )
-  const fields = all.filter(([, f]) => masked || f.type !== 'number' || !f.strength)
+  const fields = !unmasked(step, settings, own, models)
+    ? all
+    : all.flatMap(([key, f]): typeof all =>
+        f.type === 'number' && f.strength ? [] : [[key, f.type === 'text' ? { ...f, ...f.unmasked } : f]],
+      )
   const words = fields.some(([, f]) => f.type === 'mask') ? fields.filter(([, f]) => f.type === 'text') : []
   const ordered = [...words, ...fields.filter((f) => !words.includes(f))]
   // Quarter turns and a mirror are pressed as what they do to the picture as it shows (`Turns`).

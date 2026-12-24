@@ -92,6 +92,15 @@ const REDO: EditStepContribution = {
   defaults: { mask: null, text: '', count: 1, model: '' },
 }
 
+/** One that may draw with the picture's words, but on a model that takes no mask needs its own. */
+const PAINT: EditStepContribution = {
+  ...REDO,
+  id: 'paint',
+  settings: { ...REDO.settings, text: { type: 'text', title: '提示词', unmasked: { placeholder: '画什么', required: '写下要画什么' } } },
+}
+/** How such a model is shown what to redraw. */
+const SHOWN = { redraw: { as: 'fill' as const, colour: '#ff00ff', words: 'Paint {prompt}.' } }
+
 /** ComfyUI holds 3 GB of the graphics card's memory. */
 const GPU: GpuState = {
   devices: [],
@@ -184,7 +193,7 @@ function editSteps(
     version: '1.0.0',
     name: 'Acme',
     engines: { '@picreation/plugin-api': '^0.7.0' },
-    contributes: { editSteps: [CUT, CLIP, REDO] },
+    contributes: { editSteps: [CUT, CLIP, REDO, PAINT] },
   }
   contributions.rebuild([{ manifest, builtIn: false, enabled }])
   const plan: Handler = ([call]) => ({
@@ -197,6 +206,7 @@ function editSteps(
     backends: {
       checkTask: async () => ({ ok: true }),
       priceable: async () => undefined,
+      modelOf: () => undefined,
       producer: () => 'PiCreation',
       ...backends,
     } as EditStepsDeps['backends'],
@@ -719,6 +729,28 @@ describe('EditSteps.run', () => {
       store: storing(),
     })
     await expect(running).rejects.toThrow(reason)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the one it names', 'klein', 'sdxl'],
+    ['the picture’s own', '', 'klein'],
+  ])('neither checks as ready nor runs a redraw without words when %s takes no mask', async (_, model, own) => {
+    const run = vi.fn(doubles)
+    const paint = { ...step('s', {}, `${PLUGIN}:paint`), settings: { mask: MASK, text: '', count: 1, model } }
+    const modelOf = (id: string) => ({ id, name: id, tiers: [], ...(id === 'klein' ? { selection: SHOWN } : {}) })
+    const steps = editSteps({ 'paint.run': run }, { modelOf, checkRedraw: async () => ({ ok: true }) })
+    const asked = { ...job([paint]), recipe: { ...recipe, model: own } }
+    expect(await steps.check(asked)).toEqual([{ id: 's', blocker: '写下要画什么', costs: [] }])
+    const running = steps.run(asked, {
+      signal: new AbortController().signal,
+      pay,
+      origin: PERSON,
+      named: {},
+      progress: () => {},
+      store: storing(),
+    })
+    await expect(running).rejects.toThrow('写下要画什么')
     expect(run).not.toHaveBeenCalled()
   })
 

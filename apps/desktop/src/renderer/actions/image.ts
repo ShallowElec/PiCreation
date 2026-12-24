@@ -65,6 +65,9 @@ export { NODE_SIZE }
 /** The recipe a new picture starts from, with the user's defaults and a model that can run now, if any can. */
 export const newRecipe = (store: Store, prompt = ''): Recipe => newPictureRecipe(store.state.settings, store.state.backend, prompt)
 
+/** The model that redraws a part of a picture made with `recipe`, none for one brought in, while the step names none. */
+export const ownModel = (store: Store, recipe: Recipe | null): string => (recipe ?? newRecipe(store)).model
+
 /**
  * The model a picture whose own is missing here takes instead: the one a new picture gets, the person's default where
  * it can run, else one that can, so it runs on whatever was set up, a platform or this machine; empty when none can.

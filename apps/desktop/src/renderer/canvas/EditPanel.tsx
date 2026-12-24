@@ -23,7 +23,7 @@ import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
 import { Bright, BusyAction, PagePanel, Progress, StoppedOr } from './EditFoot'
 import { frames, inputSize, mediaOf, taskBlocker, toolIn, useToolNeeds, type FrameLink, type StepKinds } from './EditLayer'
-import { maskIn, resets, sameResult, type StepDef } from './editPage'
+import { maskIn, resets, sameResult, unmasked, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
 import { FirstUse } from './FirstUse'
@@ -105,7 +105,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((word) => word !== undefined)
     if (needed !== undefined) return needed
     if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
-    const required = fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+    const noMask = unmasked(c.data, settings, act.ownModel(store, page.p.recipe), backend)
+    const required = fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings, noMask)
     // Something besides that keeps it from running, which the person mends first: nothing filled in would help.
     if (required) return (check?.cause === 'starting' ? undefined : check?.cause && blockerWords(check)?.tip) ?? asMarked(required)
     // What was checked before the last change says nothing of what is set now.
@@ -312,7 +313,7 @@ function StepBody({
         input={size && { ...size, kind: mediaOf(page.doc) }}
         check={check}
         models={store.state.backend}
-        own={(page.p.recipe ?? act.newRecipe(store)).model}
+        own={act.ownModel(store, page.p.recipe)}
         {...(area ? { area } : {})}
         onChange={(next) => set.now(settled.parse(next))}
         onType={(next, composing) => !composing && set.typed(settled.parse(next))}

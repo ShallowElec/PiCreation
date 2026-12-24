@@ -102,7 +102,12 @@
         "media": ["image"],
         "settings": {
           "mask": { "type": "mask", "title": "重绘区域", "required": "在图上涂出要重绘的部分" },
-          "prompt": { "type": "text", "title": "提示词", "placeholder": "留空则使用原图的提示词" },
+          "prompt": {
+            "type": "text",
+            "title": "提示词",
+            "placeholder": "留空则使用原图的提示词",
+            "unmasked": { "placeholder": "描述选区里要画什么", "required": "写下选区里要画什么" }
+          },
           "strength": { "type": "number", "title": "重绘幅度", "min": 0.1, "max": 1, "step": 0.05, "format": "percent", "strength": true },
           "count": { "type": "count", "title": "数量", "max": 4 },
           "model": { "type": "model", "title": "模型", "task": "inpaint" },
@@ -110,7 +115,7 @@
         },
         "defaults": { "mask": null, "prompt": "", "strength": 1, "count": 1, "model": "", "seed": null },
         "agent": {
-          "description": "Redraws the area the person paints (mask), with its own prompt (empty keeps to the picture's description), strength (0.1 to 1) and model (empty lets the app choose)."
+          "description": "Redraws the area the person paints (mask), with its own prompt (empty keeps to the picture's description; a model that edits from words needs one that says what to draw there), strength (0.1 to 1) and model (empty lets the app choose)."
         }
       },
       {

@@ -2538,6 +2538,7 @@ describe('Session', () => {
           return { ok: true, ...(call.model ? { unpriced } : { cost: yuan(0.5) }) }
         },
         priceable: async () => undefined,
+        modelOf: () => undefined,
         producer: () => 'Acme',
         task: async (call, _dir, _signal, _progress, pay) => {
           if (early) await weigh()

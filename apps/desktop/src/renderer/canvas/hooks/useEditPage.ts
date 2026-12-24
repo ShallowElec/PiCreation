@@ -38,6 +38,7 @@ import {
   setOf,
   standing,
   toolsOf,
+  unmasked,
   withTool,
   type Hand,
   type Page,
@@ -365,8 +366,12 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           put && version !== undefined && put.version !== version
             ? { ...put, version, settings: await upToDate(page.node, step, { after: page.step, step: put }) }
             : put
-        // What the tool needs was taken away while its press waited: there is no step to make.
-        if (!press.holds() || (made && page.c && fieldBlocker(page.c.data, made.settings))) return
+        if (!press.holds()) return
+        if (made && page.c) {
+          const noMask = unmasked(page.c.data, made.settings, act.ownModel(store, page.p.recipe), store.state.backend)
+          // What the tool needs was taken away while its press waited: there is no step to make.
+          if (fieldBlocker(page.c.data, made.settings, noMask)) return
+        }
         if (made) {
           const { rev: at, why } = await act.putStep(page.node, { after: page.step, step: made }, { rev, documentId })
           if (at >= 0) await store.received(documentId, at)

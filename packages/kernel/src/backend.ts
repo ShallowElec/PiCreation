@@ -346,6 +346,8 @@ interface Going {
   model?: string | undefined
   named?: NamedPlaces | undefined
   extend?: boolean | undefined
+  /** What the redraw still needs where its model takes no mask, which may be known only once its engine has started. */
+  lacks?: string | undefined
 }
 
 const isChosen = (goes: Chosen | Waiting | Error): goes is Chosen => 'ready' in goes
@@ -1362,6 +1364,12 @@ export class Backends {
     )
   }
 
+  /** Model `id` as the backend it runs on for `account` lists it; undefined while none does. */
+  modelOf(id: string, account: string | undefined): ModelChoice | undefined {
+    const [place, now] = [this.#placeOf(id, account), this.#now('model', id)]
+    return place === undefined ? undefined : this.#catalogs.get(place)?.models.find((m) => m.id === now)
+  }
+
   /**
    * Where `job` goes, the backend its model runs on for its account, with the prices listed there: the same model may be
    * free on another backend, which must not let a run skip the spend gate that is then charged. Undefined while that
@@ -1691,6 +1699,7 @@ export class Backends {
     await this.#started(signal, recipe, account?.id)
     const goes = this.#redrawCall(asked, account?.id, going, spec.input, spec.mask !== null)
     if (goes && shownFor(goes.chosen.model, goes.call.task)) {
+      if (going.lacks) throw new RunFailure(going.lacks)
       const call = { ...goes.call, model: goes.chosen.model.id, ...(account ? { accountName: account.name } : {}) }
       return this.#instructed(call, spec, codec, signal, progress, pay)
     }
@@ -2212,7 +2221,7 @@ export class Backends {
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void, pay?: Paying): Promise<Made> {
     const { ready, model } = await this.#chosen(call, signal, progress, (chosen) => this.#taskCheck(call, chosen))
     // Marked by the app it comes as a reference (`#instructed`); a step that hands over a mask itself reaches only a model that takes one.
-    if (shownFor(model, call.task) && !call.references) throw new RunFailure(`「${model.name}」不接收蒙版：换一个模型`)
+    if (shownFor(model, call.task) && !call.references) throw new RunFailure(`「${model.name}」不支持选区，请换一个模型`)
     const own = await this.#folder(ready.backend, 'task')
     try {
       // A copy-on-write clone where the file system makes one, so a video is not copied byte by byte.
