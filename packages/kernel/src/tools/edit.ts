@@ -43,6 +43,7 @@ import {
 } from '../shared/image'
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
+import { worded } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { cardSettings, withoutSetting } from '../shared/shotPlaces'
 import { shotRecipe } from '../shared/shotRecipe'
@@ -539,7 +540,12 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     }
     const [first] = refused
     if (first && !done.length)
-      throw new KernelError(first.code, first.message, { detail: refused.map((e) => e.detail ?? e.message).join('\n') })
+      throw new KernelError(first.code, first.message, {
+        detail: refused
+          .map((e) => worded(e))
+          .map(({ message, detail }) => detail ?? message)
+          .join('\n'),
+      })
     return { text: [...done, ...refused.map(told)].join('\n'), ...(first ? { isError: true } : {}) }
   }
 
