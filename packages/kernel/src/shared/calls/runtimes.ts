@@ -59,8 +59,8 @@ export const runtimesCalls = {
   ).returns({
     title: '按建议修复并重试',
     at: 'canvas',
-    risks: ['money', 'send', 'interrupt', 'rights'],
+    risks: ['money', 'send', 'interrupt', 'rights', 'code'],
     undo: 'none',
-    note: '可能改参数、释放其他引擎的显存或改插件设置，然后重新生成',
+    note: '可能改参数、释放其他引擎的显存或改插件设置，然后重新生成；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
   }),
 } satisfies CallTable

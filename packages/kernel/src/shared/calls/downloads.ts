@@ -12,7 +12,13 @@ export const downloadsCalls = {
     undo: { by: 'resumeDownload' },
   }),
   /** Queues a paused or failed download again; a failed file is tried from another source when there is one. */
-  resumeDownload: call('admin', z.string()).returns({ title: '继续下载', at: 'models', risks: [], undo: { by: 'pauseDownload' } }),
+  resumeDownload: call('admin', z.string()).returns({
+    title: '继续下载',
+    at: 'models',
+    risks: ['interrupt'],
+    undo: { by: 'pauseDownload' },
+    note: '可能是用户自己暂停的',
+  }),
   /**
    * Stops a download and deletes what it had. `admin`; on a kernel that runs on a server's worker, `own` may cancel the
    * person's own download there, or drop their request of one, waiting or declined (`serverCancel`).

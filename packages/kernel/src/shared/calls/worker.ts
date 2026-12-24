@@ -475,7 +475,13 @@ export const workerCalls = {
    * cap; those running go on, and those waiting keep the machine on no longer.
    */
   queueClose: call('admin').returns({ plumbing: 'A machine refuses jobs before it shuts down', of: 'machineShutdown' }),
-  queueResume: call('admin').returns({ title: '继续队列', at: 'members', risks: [], undo: { by: 'queuePause' } }),
+  queueResume: call('admin').returns({
+    title: '继续队列',
+    at: 'members',
+    risks: ['interrupt'],
+    undo: { by: 'queuePause' },
+    note: '可能是所有者有意暂停的',
+  }),
   /**
    * Cancels every queued and running job of `account` and drops its requested downloads, as for a person disabled while
    * their kernel is not running.

@@ -99,9 +99,9 @@ export const documentCalls = {
   ).returns<{ grant?: string }>({
     title: '生成',
     at: 'canvas',
-    risks: ['money', 'send'],
+    risks: ['money', 'send', 'code'],
     undo: 'none',
-    note: '在云端平台上运行时会花钱，提示词和输入图会发给平台',
+    note: '在云端平台上运行时会花钱，提示词和输入图会发给平台；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
   }),
   cancel: call('run', nodeId).returns({
     title: '取消生成',
@@ -128,25 +128,25 @@ export const documentCalls = {
   ).returns({
     title: '继续',
     at: 'queue',
-    risks: ['money', 'send'],
+    risks: ['money', 'send', 'code'],
     undo: { by: 'cancel' },
-    note: '重启后暂停的任务从这里继续，花费和生成时一样',
+    note: '重启后暂停的任务从这里继续，花费和生成时一样；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
   }),
   /** Goes on waiting for the job of one of the caller's open requests (`OpenRequest.reconnects`), at no cost. */
   reconnect: call('run', z.uuid()).returns({
     title: '重新连接',
     at: 'queue',
-    risks: [],
+    risks: ['code'],
     undo: 'none',
-    note: '继续等待已提交的任务，不会再次计费',
+    note: '继续等待已提交的任务，不会再次计费；取回后接着运行免费的编辑步骤，缺少运行环境（如 FFmpeg）时会先下载安装',
   }),
   /** Asks the platform where the job of an open request stands, and fetches what it made when it is done. */
   checkRequest: call('run', z.uuid()).returns<JobStatus>({
     title: '查询平台',
     at: 'queue',
-    risks: [],
+    risks: ['code'],
     undo: 'none',
-    note: '任务已完成时，结果会一并取回',
+    note: '任务已完成时，结果会一并取回；取回后接着运行免费的编辑步骤，缺少运行环境（如 FFmpeg）时会先下载安装',
   }),
   dismissRequest: call('run', z.uuid()).returns({
     title: '移出列表',
@@ -181,9 +181,9 @@ export const documentCalls = {
   ).returns({
     title: '运行编辑步骤',
     at: 'canvas',
-    risks: ['money', 'send'],
+    risks: ['money', 'send', 'code'],
     undo: 'none',
-    note: '在云端平台上运行时会花钱，图片会发给平台',
+    note: '在云端平台上运行时会花钱，图片会发给平台；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
   }),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would

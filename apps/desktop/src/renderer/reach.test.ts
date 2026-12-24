@@ -87,6 +87,13 @@ it.each([
   expect(setting(id)).toMatchObject({ through: { action: through }, risks })
 })
 
+it.each([
+  ['checkUpdates', ['code']],
+  ['saveDeviceBackground', ['overwrite']],
+])('says what the shell’s %s risks: %j', (id, risks) => {
+  expect(actions.find((a) => a.id === `shell.${id}`)?.risks).toEqual(risks)
+})
+
 it('finds an action by the words the settings are searched by', () => {
   expect(actions.find((a) => a.id === 'setDownloadFolder')?.synonyms).toEqual(expect.arrayContaining(['模型位置', '磁盘']))
 })

@@ -395,7 +395,7 @@ export const SHELL_ACTIONS: Record<keyof typeof shellChannels, Said> = {
   dragOut: { title: '拖出到其他应用', at: 'canvas', risks: [], undo: 'look' },
   updates: { plumbing: 'What the page draws 软件更新 from' },
   configureUpdates: { plumbing: 'Tells the shell what the preferences say', of: 'savePreferences' },
-  checkUpdates: { title: '检查更新', at: 'settings', risks: [], undo: 'look' },
+  checkUpdates: { title: '检查更新', at: 'settings', risks: ['code'], undo: 'none', note: '有新版本时会下载，退出应用后安装' },
   installUpdate: {
     title: '重启并更新',
     at: 'settings',
@@ -424,7 +424,13 @@ export const SHELL_ACTIONS: Record<keyof typeof shellChannels, Said> = {
     note: '重启应用后生效；浏览器扩展和外部 Agent 要改用新端口',
   },
   deviceBackground: { plumbing: 'What the page draws the canvas on' },
-  saveDeviceBackground: { title: '更改画布背景', at: 'settings', risks: [], undo: 'again', note: '只存在这台设备上' },
+  saveDeviceBackground: {
+    title: '更改画布背景',
+    at: 'settings',
+    risks: ['overwrite'],
+    undo: 'again',
+    note: '只存在这台设备上；换掉的图片不保留',
+  },
   remote: { plumbing: 'What the page draws 远程访问 from' },
   setRemote: { of: 'remote.set' },
   lanShare: { plumbing: 'What the page draws the share card from' },

@@ -38,8 +38,9 @@ export const materialsCalls = {
   addMaterials: call('own', z.array(materialEntrySchema).min(1).max(1000), id.optional()).returns<AddedMaterial[]>({
     title: '添加素材',
     at: 'materials',
-    risks: [],
+    risks: ['code'],
     undo: { by: 'deleteMaterials' },
+    note: '还没有 FFmpeg 时会先下载安装',
   }),
   changeMaterials: call('own', ids, materialChangeSchema).returns({ title: '修改素材', at: 'materials', risks: [], undo: 'again' }),
   /** Puts materials into the 回收站, which deletes them for good after 30 days. */
@@ -66,15 +67,17 @@ export const materialsCalls = {
   linkMaterials: call('own', absolutePath('素材文件夹')).returns<string>({
     title: '链接文件夹',
     at: 'materials',
-    risks: [],
+    risks: ['code'],
     undo: { by: 'unlinkMaterials' },
+    note: '还没有 FFmpeg 时会先下载安装',
   }),
   /** Points a linked folder at where it is now. */
   relocateMaterials: call('own', id, absolutePath('素材文件夹')).returns({
     title: '重新定位文件夹',
     at: 'materials',
-    risks: [],
+    risks: ['code'],
     undo: 'again',
+    note: '还没有 FFmpeg 时会先下载安装',
   }),
   /** Unlinks a folder: what only it has leaves the library, and its files stay as they are. */
   unlinkMaterials: call('own', id).returns({
@@ -104,5 +107,11 @@ export const materialsCalls = {
   /** The files that could not be read, and why. */
   materialProblems: call('own').returns<MaterialProblem[]>({ title: '无法读取的素材', at: 'materials', risks: [], undo: 'look' }),
   /** Reads files that failed again: all of them, linked folders looked through too, or those of the materials and results named. */
-  retryMaterials: call('own', anyIds.optional()).returns({ title: '重新读取素材', at: 'materials', risks: [], undo: 'look' }),
+  retryMaterials: call('own', anyIds.optional()).returns({
+    title: '重新读取素材',
+    at: 'materials',
+    risks: ['code'],
+    undo: 'look',
+    note: '还没有 FFmpeg 时会先下载安装',
+  }),
 } satisfies CallTable
