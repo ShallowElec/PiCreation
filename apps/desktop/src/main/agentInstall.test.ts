@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -50,7 +51,7 @@ const made = () => ({ undo: vi.fn(() => Promise.resolve()), done: vi.fn((_replac
 let token = made()
 
 /** What the app calls all it makes on the way to its place. */
-const OWN = /\/\.picreation-[0-9a-f-]{36}$/
+const OWN = /\/\.picreation-install-[0-9a-f-]{36}$/
 
 /** Writes `text` at `path`, making its folders. */
 async function put(path: string, text: string): Promise<void> {
@@ -344,6 +345,13 @@ it('keeps what the agent saves while the person decides', async () => {
   expect(await readFile(config, 'utf8')).toBe(`a = 1\nb = 2\n\n${CODEX}`)
 })
 
+it('leaves alone a project on its way into the folder of the configuration', async () => {
+  const exported = join(home, `.picreation-${randomUUID()}`)
+  await put(exported, 'half a project')
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(exported, 'utf8')).toBe('half a project')
+})
+
 /** Has the agent save its configuration at each call that `when` picks, `times` at most, with one more line each time. */
 function saves(config: string, times: number, when: (call: string, path: string) => boolean): void {
   let saved = 0
@@ -455,7 +463,7 @@ it('has all in place or nothing at all, the token too, whichever call fails', as
     const result = await install('claude-code', { connect: connect(TOKEN) }).catch(() => undefined)
     disk.before = undefined
     // What could not be tidied up goes with the next install, and the agent's lock once that is old.
-    const left = Object.fromEntries(Object.entries(await tree(home)).filter(([path]) => !/\.picreation-|\.lock$/.test(path)))
+    const left = Object.fromEntries(Object.entries(await tree(home)).filter(([path]) => !/\.picreation-install-|\.lock$/.test(path)))
     const stands = at > placed || result !== undefined
     const installed = { state: 'installed', kept: [], ...(call === 'done ' && { unrevoked: true }) }
     expect(result, call).toEqual(stands ? installed : undefined)

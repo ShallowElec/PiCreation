@@ -20,9 +20,12 @@ const MARK = '.picreation'
 /** What is in a skill's folder without the person having changed the skill: the mark, and Finder's notes on a folder it showed. */
 const UNCOUNTED: ReadonlySet<string> = new Set([MARK, '.DS_Store'])
 
-/** Where in `folder` the app makes what it then moves to its place, by a name that tells what an install cut off left there. */
-const temporaryIn = (folder: string) => join(folder, `.picreation-${randomUUID()}`)
-const TEMPORARY = /^\.picreation-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/**
+ * Where in `folder` the app makes what it then moves to its place, by a name that tells what an install cut off left there. The
+ * kernel's own, `.picreation-<uuid>`, may lie in the same folder, and be a project on its way out.
+ */
+const temporaryIn = (folder: string) => join(folder, `.picreation-install-${randomUUID()}`)
+const TEMPORARY = /^\.picreation-install-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 /** How often a configuration that keeps changing is read again before the install gives up. */
 const TRIES = 5
