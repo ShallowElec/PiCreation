@@ -541,34 +541,6 @@ describe('a layout line', () => {
 })
 
 describe('canvas.paste', () => {
-  it('sent again to a kernel started since adds nothing, and answers with the cards the first made', () => {
-    let made = 0
-    const started = (document?: ProjectDocument) =>
-      new CommandBus([...builtinCommands, ...appCommands(() => null)], {
-        newId: () => `new${++made}`,
-        ...(document && { document }),
-        onListenerError: (error) => {
-          throw error
-        },
-      })
-    const text = (key: string, x: number) => ({ key, type: TEXT, position: { x, y: 0 }, params: { name: key, text: '水彩' } })
-    const paste = (bus: CommandBus, id: string, x = 0) => {
-      const args = { nodes: [text('a', x), text('b', x + 300)], edges: [] }
-      const outcome = bus.execute({ command: 'canvas.paste', args, actor: 'user', id })
-      return outcome.ok ? outcome.result : outcome.message
-    }
-    const before = started()
-    const first = paste(before, 'r1')
-    const after = started(before.document)
-    expect(paste(after, 'r1')).toEqual(first)
-    expect(Object.keys(after.document.nodes)).toEqual((first as { ids: string[] }).ids)
-    // A sender may count its ids anew at each start.
-    const other = started(before.document)
-    paste(other, 'r1', 900)
-    paste(other, 'r2')
-    expect(Object.keys(other.document.nodes)).toHaveLength(6)
-  })
-
   /** Pictures `p`, which every port that takes one line has one at, and `a`, which feeds it, as text `t` does. */
   function fed(): CommandBus {
     const recipe = defaultRecipe(

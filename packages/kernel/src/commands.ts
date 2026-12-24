@@ -1,5 +1,4 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
-import { createHash } from 'node:crypto'
 import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Sender, type Transaction } from '@picreation/core'
 import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -384,13 +383,9 @@ const paste = defineCommand({
   }),
   // A variant of a shot's picture that nothing feeds comes this way for its time alone.
   label: ({ nodes, edges }) => (nodes.length === 1 && !edges.length && nodes[0]?.params['shotId'] !== undefined ? '添加卡片' : '粘贴'),
-  run(tx, { nodes, edges, use = [] }, { actor, id: request }) {
-    const asked =
-      request &&
-      createHash('sha256')
-        .update(JSON.stringify([actor, request, nodes, edges, use]))
-        .digest('hex')
-    const named = asked ? nodes.map((_, i) => `${asked.slice(0, 32)}-${i}`) : []
+  run(tx, { nodes, edges, use = [] }, { named: name }) {
+    const asked = name?.()
+    const named = asked === undefined ? [] : nodes.map((_, i) => `${asked}-${i}`)
     if (named.some((id) => tx.document.nodes[id])) return { ids: named }
     const ids = new Map<string, string>()
     let since = latestSince(tx.document.nodes)

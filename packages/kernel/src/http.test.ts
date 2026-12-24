@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
+import { Server as NetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -620,6 +621,18 @@ describe('the HTTP layer', () => {
     } finally {
       await next.close()
     }
+  })
+
+  it('listens on the next port when Windows keeps the one asked for from it', async () => {
+    const listen = vi.spyOn(NetServer.prototype, 'listen')
+    listen.mockImplementationOnce(function (this: NetServer) {
+      process.nextTick(() => this.emit('error', Object.assign(new Error('listen EACCES'), { code: 'EACCES' })))
+      return this
+    })
+    const next = await serve(kernel, { host: '127.0.0.1', port: server.port - 1, nextFree: true })
+    listen.mockRestore()
+    await next.close()
+    expect(next.port).toBeGreaterThan(server.port)
   })
 
   it('fails on a taken port when not told to look further', async () => {
