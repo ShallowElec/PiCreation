@@ -1,11 +1,11 @@
-import { CommandError, defineCommand, type NodeRecord } from '@picreation/core'
+import { CommandError, defineCommand, type NodeRecord, type Outcome } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, nameFromPrompt, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { intersects } from '@picreation/kernel/shared/layout'
 import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { act } from 'react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { anyArgs, openProject } from '../fakeProject'
 import { PromptField } from '../canvas/CardControls'
@@ -434,6 +434,52 @@ it.each([
   page.store.state.added[0]!.notMade!.retry()
   await page.pass()
   expect([page.nodes()['t2']?.params['text'], feeding(page), page.store.state.added[0]!.notMade]).toEqual(['雪地', feeds, undefined])
+})
+
+it.each([
+  ['the line it was to replace', 'edge.delete', 'e', ['雪地']],
+  ['the picture', 'node.delete', 'p', []],
+])('a text asked for in vain is made at the first 重试, though %s is gone since', async (_, command, id, feeds) => {
+  const page = open()
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  page.disconnect()
+  writeAdded(page.store, textFor(page.store, 'p')!, '雪地', '')
+  await page.pass()
+  page.others(command, id)
+  page.connect()
+  page.store.state.added[0]!.notMade!.retry()
+  await page.pass()
+  expect([page.nodes()['t2']?.params['text'], feeding(page), page.store.state.added[0]!.notMade]).toEqual(['雪地', feeds, undefined])
+})
+
+it('a text made by a kernel started again since, which refuses it now, is not made twice', async () => {
+  const page = open()
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  page.troubles.push('no answer')
+  writeAdded(page.store, textFor(page.store, 'p')!, '雪地', '')
+  await page.pass()
+  page.restart()
+  const release = page.hold()
+  page.store.state.added[0]!.notMade!.retry()
+  page.connect()
+  await release()
+  await page.pass()
+  expect([Object.keys(page.nodes()), feeding(page)]).toEqual([['p', 't', 't2'], ['雪地']])
+})
+
+it('a text whose request is never answered holds up none added at another picture', async () => {
+  const page = open()
+  const ran = vi.spyOn(api, 'run').mockResolvedValue({})
+  const { type, position, params } = page.nodes()['p']!
+  page.others('node.create', { type, position: { ...position, y: 4000 }, params })
+  const answer = Promise.withResolvers<Outcome>()
+  onTestFinished(() => answer.resolve({ ok: false, code: 'failed', rev: 0, message: '' }))
+  page.saves.mockImplementationOnce(() => answer.promise)
+  writeAdded(page.store, textFor(page.store, 't2')!, '海', '')
+  writeAdded(page.store, textFor(page.store, 'p')!, '雾中', '')
+  void run(page.store, ['p'])
+  await page.pass(5000)
+  expect([feeding(page), ran.mock.calls.length, told()]).toEqual([['雾中'], 1, []])
 })
 
 it('of two texts added at a picture before the first is made, both stand clear of each other, and the later one feeds it', async () => {
