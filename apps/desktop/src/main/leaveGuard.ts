@@ -2,6 +2,7 @@
  * What the page in the app's window has not saved, before the page goes: as the app quits, its window closes or goes to
  * a server or back, or it is loaded anew. The page saves it then (`Shell.onLeave`), and the person is asked only about what could not be.
  */
+import { messageOf } from '@picreation/kernel/shared/reason'
 import { withoutPaths } from '@picreation/kernel/withoutPaths'
 import type { QuitDeps, Then } from './quitGuard'
 
@@ -126,7 +127,7 @@ export function savedToReload(d: LeaveDeps, load: () => void) {
         },
         (error: unknown) => {
           going = undefined
-          d.log(`could not have the page save before it is loaded anew: ${withoutPaths(String(error), [])}`)
+          d.log(`could not have the page save before it is loaded anew: ${withoutPaths(messageOf(error), [])}`)
         },
       )
       return false
