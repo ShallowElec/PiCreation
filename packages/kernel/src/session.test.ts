@@ -3753,6 +3753,30 @@ describe('Session', () => {
       })
     })
 
+    it('a run whose steps go where the page said, their model left to the app, waits there and not for this machine’s GPU', async () => {
+      const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+      const placed: SessionBackends = { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) }
+      const { session, id, idle } = await edited([step('u', PAID)], { model: 'cloud' }, placed)
+      const card = readImage(session.bus.document.nodes[id])!.recipe!
+      const place = { backend: 'fal', name: 'fal', model: 'cloud', tier: '', card }
+      const shown = { [id]: { u: { places: { upscale: place }, cost: [yuan(0.5)] } } }
+      session.generate([id], undefined, new Map(), new Map(), { shown })
+      expect(session.runs.states()).toMatchObject([{ node: id, lane: { id: cloud.id } }])
+      await idle()
+    })
+
+    it.each<[string, (session: Session, id: string) => void, number[]]>([
+      ['making a picture counts its edit steps too, also once the picture is paid for', (s, id) => s.generate([id]), [0.75, 0.7]],
+      ['running the edit steps alone counts them', (s, id) => s.runSteps(id), [0.5]],
+    ])('what the queue says of a run %s', async (_, start, says) => {
+      const { session, id, idle, reported } = await edited([step('u', PAID)], { model: 'cloud' })
+      reported.length = 0
+      start(session, id)
+      await idle()
+      const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
+      expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(says)
+    })
+
     it('replaces the steps as one edit that undo takes back', async () => {
       const { session, image } = await edited([step('a')])
       expect(image()?.steps.map((s) => s.id)).toEqual(['a'])

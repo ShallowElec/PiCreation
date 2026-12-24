@@ -420,6 +420,15 @@ describe('RunQueue', () => {
       },
       yuan(0.2),
     ],
+    [
+      'adds to what a run has spent what its edit steps are to cost, also when that is told late',
+      async (runs: RunQueue, first: Run) => {
+        runs.add('a', first, LOCAL_LANE)
+        runs.spent(first, yuan(0.25))
+        runs.estimated(first, yuan(1), { after: yuan(0.5) })
+      },
+      yuan(0.75),
+    ],
   ])('%s', async (_, steps, cost) => {
     const { runs, ctl, states, settle } = queue()
     await steps(runs, ctl.run('a'), ctl.run('a'), settle)

@@ -317,13 +317,14 @@ export const leftOf = (run: RunState | undefined, count: number): number =>
  */
 export type RunState =
   /**
-   * `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. `lane` is
+   * `cost` is about what a priced run will cost, the edit steps it goes on to included, and once it has made something,
+   * what it has spent so far with what those steps are to cost. `lane` is
    * the place it waits its turn at, a remote machine or a cloud platform (`runs.ts`), with how many of its runs go at
    * once; absent for the kernel's machine, which runs one: a run waits only for those of its own lane. `held` says it
    * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
    * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped, or is the
    * rest of a run that was under way then, which had made `partial`. It starts only once the person lets it go
-   * (`continueRuns`): it has no place in its lane and holds up no run. `unpriced` says of a paused one that its `cost`
+   * (`continueRuns`): it has no place in its lane and holds up no run. `unpriced` says that its `cost`
    * leaves out something, or that it has none, as nobody knows the price. `asks` is what of that it was held to no price
    * for as it was started, as one of an agent's, for the press that lets it go to carry.
    */
@@ -361,6 +362,7 @@ export type RunState =
       overdue?: true
       preview?: number
       cost?: Cost
+      unpriced?: true
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
       lane?: RunLane

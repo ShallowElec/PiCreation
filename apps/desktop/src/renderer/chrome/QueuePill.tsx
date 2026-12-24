@@ -403,7 +403,7 @@ function QueueRow({
         {r.state === 'queued' && queue && <Chip tip={`排队位置：${queue.position}`}>第 {queue.position} 位</Chip>}
         {place && <Chip tip={`运行于：${place}`}>{place}</Chip>}
         {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
-        {r.state === 'queued' && r.unpriced && <Chip tone="warn">价格未知</Chip>}
+        {r.state !== 'failed' && r.unpriced && <Chip tone="warn">价格未知</Chip>}
       </span>
       {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
       {mayRun && (
