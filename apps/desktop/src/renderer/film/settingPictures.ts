@@ -124,11 +124,8 @@ export function withLatest<F extends Film>(film: F, entityId: string, which: { s
 /** Has card `id` go by the version setting `entityId` is at: its shot, where it follows that, else the card alone. */
 export function updateOnCard(store: Store, id: string, entityId: string): void {
   const p = readImage(store.state.doc.nodes[id])
-  const { film } = readFilm(store.state.doc.nodes)
-  const revisionId = film.entities.find((entity) => entity.id === entityId)?.current
-  if (!p || revisionId === undefined) return
-  if (p.cast) void send('image.setCast', { id, cast: p.cast.map((ref) => (ref.entityId === entityId ? { ...ref, revisionId } : ref)) })
-  else if (p.shotId !== undefined) {
+  if (p?.cast) void send('image.updateSetting', { id, entityId })
+  else if (p?.shotId !== undefined) {
     const shot = p.shotId
     void changeFilm(store, (now) => withLatest(now, entityId, { shot }))
   }
@@ -136,8 +133,8 @@ export function updateOnCard(store: Store, id: string, entityId: string): void {
 
 /**
  * `film` with picture `source` as the main one of setting `entityId`, before those it has: in place, or as a
- * new version `revisionId` where the one it is at stays as it is (`isFrozen`). The shots that went by one without a picture go on to it, as they waited for it; those
- * that have a picture keep it until somebody updates them.
+ * new version `revisionId` where the one it is at stays as it is (`isFrozen`). The shots that went by one without a
+ * picture go on to it, as they waited for it; those that have a picture keep it until somebody updates them.
  */
 export function withPicture<F extends Film>(film: F, nodes: Nodes, entityId: string, source: FilmSource, revisionId: string): F {
   const entity = film.entities.find(({ id }) => id === entityId)
@@ -163,10 +160,13 @@ export async function givePicture(store: Store, entity: Entity, source: FilmSour
     return next
   })
   if (!given) return
-  if (!older.open) return void toast(`已设为「${entity.name}」的主图`)
-  // The episode it speaks of, should another be opened while it shows.
-  const update = { label: '全部更新', run: () => void changeFilm(store, (film) => withLatest(film, entity.id, { episodes: [episode] })) }
-  toast(`${older.open} 个镜头还在用「${entity.name}」的旧版`, 8000, update)
+  const { open, others } = older
+  if (!open && !others) return void toast(`已设为「${entity.name}」的主图`)
+  // The episodes it speaks of, should another be opened while it shows.
+  const episodes = open ? [episode] : older.episodes
+  const update = { label: '全部更新', run: () => void changeFilm(store, (film) => withLatest(film, entity.id, { episodes })) }
+  const elsewhere = open && others ? `，其他集还有 ${others} 个` : ''
+  toast(`${open ? open : `其他集还有 ${others}`} 个镜头${open ? '还' : ''}在用「${entity.name}」的旧版${elsewhere}`, 8000, update)
 }
 
 /** Which setting each picture made from a 说明 in this window is of, by its card. */

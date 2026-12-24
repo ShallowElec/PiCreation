@@ -4,7 +4,7 @@ import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
 import { withoutSetting } from './shared/shotPlaces'
 import { z } from 'zod'
 import { OWNER } from './shared/calls/worker'
-import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
+import { filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import {
@@ -54,6 +54,20 @@ const takeSettingOff = defineCommand({
   args: z.strictObject({ id: z.string(), entityId: z.string() }),
   run(tx, { id, entityId }) {
     putCast(tx, id, withoutSetting(readImage(tx.node(id)) ?? {}, entityId))
+  },
+})
+
+/** Has one setting of a picture that has its own go along as the version it is at, whatever changed since the page last heard. */
+const updateSetting = defineCommand({
+  id: 'image.updateSetting',
+  title: '修改参考',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string(), entityId: z.string() }),
+  run(tx, { id, entityId }) {
+    const { cast } = readImage(tx.node(id)) ?? {}
+    const entity = readFilm(tx.document.nodes).film.entities.find((one) => one.id === entityId)
+    if (!cast || !entity) throw new CommandError('this picture has no such setting of its own')
+    putCast(tx, id, { cast: cast.map((ref) => (ref.entityId === entityId ? { entityId, revisionId: entity.current } : ref)) })
   },
 })
 
@@ -544,6 +558,7 @@ export const appCommands = (kindOf: StepKindOf) => [
   setRecipes,
   setCast,
   takeSettingOff,
+  updateSetting,
   setSteps(kindOf),
   putStep(kindOf),
   chooseVariant,

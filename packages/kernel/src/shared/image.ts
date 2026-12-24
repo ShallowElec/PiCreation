@@ -815,7 +815,8 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
 
 /**
  * What a picture is made from, to compare with what it was made from another time: its recipe as it runs (`runRecipe`),
- * its inputs, and the pictures of its settings, whichever its model had room for. How many a run makes is no part of any
+ * its inputs, and the pictures of its settings, whichever its model had room for, the main one of each
+ * marked, as it goes before the rest. How many a run makes is no part of any
  * one result, as asking for more next time leaves this one as it was made, and the inputs count in no order. Nor is what
  * a layout input is (`Recipe.control`) where that changes nothing, as for a line drawn and taken away again.
  */
@@ -830,7 +831,7 @@ export function madeFrom(
     recipe: { ...recipe, count: 0, control: read ? recipe.control : control },
     inputs: [
       ...inputs.filter((i) => !isSettingNode(i.node)).map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`),
-      ...cast.flatMap(({ entityId, pictures }) => pictures.map((asset) => `${entityId}|${asset}`)),
+      ...cast.flatMap(({ entityId, pictures }) => pictures.map((asset, i) => `${entityId}|${i ? '' : 'main|'}${asset}`)),
     ].sort(),
   }
 }

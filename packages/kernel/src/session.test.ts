@@ -5748,6 +5748,24 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     expect(fresh()).toBe('fresh')
   })
 
+  it.each<[string, string[], string]>([
+    ['out of date once another of her pictures is the main one', ['c', 'a', 'd'], 'stale-inputs'],
+    ['as it was while only the order of the others changes', ['a', 'd', 'c'], 'fresh'],
+  ])('is %s', async (_, pictures, want) => {
+    const { run, fresh, save, entity } = await shoot(undefined, {}, { lin: { ...LIN, pictures: ['a', 'c', 'd'].map(file) } })
+    await run()
+    save(entity('lin', { ...LIN, pictures: pictures.map(file) }))
+    expect(fresh()).toBe(want)
+  })
+
+  it('goes on to the newest version of each of two settings of its own, pressed before the page heard of the first', async () => {
+    const { put, at, save, entity } = await shoot()
+    put({ cast: refs({ lin: LIN, dock: DOCK }) })
+    save(entity('lin', LIN, 'v2'), entity('dock', DOCK, 'v2'))
+    for (const entityId of ['lin', 'dock']) put({ entityId }, 'image.updateSetting')
+    expect(at().cast?.map(({ revisionId }) => revisionId)).toEqual(['v2', 'v2'])
+  })
+
   it('leaves a result made before cards took them as it was', async () => {
     const { run, put, at, fresh } = await shoot(undefined, {}, undefined, { prompt: '雨夜' })
     await run()

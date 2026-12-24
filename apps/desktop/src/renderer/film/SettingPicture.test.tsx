@@ -4,8 +4,10 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { linOf } from '../storyboard/fakeStory'
+import { linOf, storyOf } from '../storyboard/fakeStory'
+import * as toasts from '../toast'
 import { SettingPicture } from './SettingPicture'
+import { givePicture } from './settingPictures'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
@@ -114,4 +116,29 @@ it('a picture made for a person who has none is theirs once it is there, and is 
         .some((label) => label.includes('定妆')),
     ),
   ).toEqual([true, false])
+})
+
+it.each([
+  ['of the open episode and the others', ['e1', 'e2'], '1 个镜头还在用「林夏」的旧版，其他集还有 1 个'],
+  ['of the others alone', ['e2'], '其他集还有 1 个镜头在用「林夏」的旧版'],
+])('a new main picture tells of the shots %s that keep the older version', async (_, having, says) => {
+  const { store, execute } = twoPeople()
+  const said = vi.spyOn(toasts, 'toast')
+  const position = { x: 0, y: 0 }
+  const place = (e: string, order: number) => {
+    const [story] = Object.values(storyOf('s1', '她回头'))
+    const [, shot] = Object.values(linOf(`${'a'.repeat(64)}.png`, 's1'))
+    return [
+      { id: filmId('episode', e), type: 'episode', position, params: { name: e, created: order } },
+      { ...story!, id: filmId('story', e) },
+      ...(having.includes(e) ? [{ ...shot!, id: filmId('shot', e, 's1') }] : []),
+    ]
+  }
+  const [lin] = Object.values(linOf(`${'a'.repeat(64)}.png`))
+  const nodes = Object.fromEntries([lin!, ...place('e1', 1), ...place('e2', 2)].map((node) => [node.id, node]))
+  store.set({ doc: { nodes, edges: {} } })
+  execute.mockResolvedValue({ ok: true, rev: 1, result: null })
+  const entity = readFilm(nodes).film.entities[0]!
+  await givePicture(store, entity, { asset: `${'b'.repeat(64)}.png`, kind: 'image', name: '定妆' })
+  expect(said.mock.calls.map(([text]) => text)).toEqual([says])
 })

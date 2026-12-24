@@ -3114,7 +3114,7 @@ it.each<[string, Partial<ImageParams>, object]>([
   [
     'itself alone, when it has its own',
     { cast: [{ entityId: 'lin', revisionId: 'v1' }] },
-    { command: 'image.setCast', args: { id: 'n2', cast: [{ entityId: 'lin', revisionId: 'v2' }] } },
+    { command: 'image.updateSetting', args: { id: 'n2', entityId: 'lin' } },
   ],
 ])('a card on an older version of her says 旧版, which updates %s', async (_, p, want) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null } as never)
