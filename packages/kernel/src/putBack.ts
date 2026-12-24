@@ -55,6 +55,12 @@ const MOST = 0.6
  * within the first of that colour is still ground, what is past the second shows whole, and between them it shows partly.
  */
 const STANDS_OUT = [10, 40] as const
+/**
+ * What fades in from that colour, as a shadow, a light or a vignette, is ground too, and a thing begins with a jump: more
+ * than `levels` over twice `reach`, so that a soft edge of four pixels still is one, and that `most` of all the change
+ * over three times as far, as a steep shadow goes on changing.
+ */
+const JUMP = { levels: 30, reach: 3, most: 0.6, blur: 1 } as const
 /** How far each side of a hole's edge tells a thing, which goes on past it, from a ground that fills the hole and ends there. */
 const ENDS = [2, 8] as const
 
@@ -706,6 +712,71 @@ function read(plane: Plane, width: number, across: Between, x: number, down: Bet
   return top * (1 - ty) + bottom * ty
 }
 
+/** What of the `clear` ground is reached from the places in `from` without a jump in `off`, how far each is off its colour, and is no thing. */
+async function fadingFrom(from: Mask, clear: Mask, off: Plane[], c: Compared): Promise<Mask> {
+  const { width, height, unit } = c
+  const even = await blurred(off, c, JUMP.blur * unit, clear)
+  const reach = Math.max(2, Math.round(JUMP.reach * unit))
+  const flat = new Uint8Array(clear.length)
+  /** The pixel `by` from `i` along a row or a column, `at` its place on that line of `length`; `i` itself where that is no clear ground. */
+  const along = (i: number, by: number, at: number, length: number, stride: number) => {
+    const j = i + (Math.max(0, Math.min(length - 1, at + by)) - at) * stride
+    return clear[j] ? j : i
+  }
+  const jumps = (i: number, at: number, length: number, stride: number) => {
+    const [a, b] = [along(i, -reach, at, length, stride), along(i, reach, at, length, stride)]
+    const [start, end] = [along(i, -3 * reach, at, length, stride), along(i, 3 * reach, at, length, stride)]
+    return even.some((plane) => {
+      const step = Math.abs(plane[b]! - plane[a]!)
+      // Told from one side alone, twice as much of it is all.
+      const all = Math.abs(plane[end]! - plane[start]!) * (start === i || end === i ? 2 : 1)
+      return step >= JUMP.levels && step >= JUMP.most * all
+    })
+  }
+  await inBands(height, 4 * width, (first, end) => {
+    for (let y = first, i = first * width; y < end; y++)
+      for (let x = 0; x < width; x++, i++) if (clear[i] && !jumps(i, x, width, 1) && !jumps(i, y, height, width)) flat[i] = 1
+  })
+  await turn()
+  const fades = reached(flat, from, c, 4)
+  // Through a gleam on its edge or a shadow of its own colour a thing is reached too: a good part of its outline is a jump all the same.
+  const far = where(fades.length, (i) => !!fades[i] && off.some((plane) => Math.abs(plane[i]!) >= (STANDS_OUT[0] + STANDS_OUT[1]) / 2))
+  const of = new Int32Array(far.length)
+  const waiting = new Int32Array(far.length)
+  const parts = [{ jumps: 0, fading: 0 }]
+  for (let i = 0; i < far.length; i++) {
+    if (!far[i] || of[i]) continue
+    of[i] = parts.length
+    waiting[0] = i
+    follow(far, of, parts.length, waiting, 1, c, 4)
+    parts.push({ jumps: 0, fading: 0 })
+  }
+  await turn()
+  const offBy = (i: number) => Math.max(...even.map((plane) => Math.abs(plane[i]!)))
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i++) {
+      if (!far[i]) continue
+      const outline = parts[of[i]!]!
+      for (const [by, at, length, stride] of [
+        [-1, x, width, 1],
+        [1, x, width, 1],
+        [-1, y, height, width],
+        [1, y, height, width],
+      ] as const) {
+        const beside = along(i, by, at, length, stride)
+        if (far[beside]) continue
+        if (flat[beside]) outline.fading++
+        // Past the other side of what stands before it, a light has the thing, which is no outline of its own.
+        else if (offBy(along(i, by * 3 * reach, at, length, stride)) < offBy(i) - JUMP.levels / 2) outline.jumps++
+      }
+    }
+  }
+  await turn()
+  // Reached again without going through a thing, or the white band of a hat with a pale edge would be ground.
+  const open = where(flat.length, (i) => !!flat[i] && (!far[i] || parts[of[i]!]!.jumps <= parts[of[i]!]!.fading / 4))
+  return reached(open, from, c, 4)
+}
+
 /**
  * How much of what a model without transparency drew in the `hole` of a cut-out shows, going by the colour it gave the
  * clear ground; undefined when that is no even colour, or the hole got a ground of its own, as nothing tells the thing
@@ -721,19 +792,19 @@ async function standing(c: Compared, hole: Mask, alpha: Plane): Promise<Plane | 
   const some = at.filter((_, s) => s % Math.ceil(at.length / 2 ** 14) === 0)
   const ground = made.map((plane) => median(Float64Array.from(some, (i) => plane[i]!)))
   await turn()
-  const [least, most] = STANDS_OUT
-  const show = new Float32Array(alpha.length)
-  let even = 0
-  for (let i = 0; i < show.length; i++) {
-    let off = 0
-    // What the kept picture has there, a soft edge or a shadow, shows on that ground already.
-    const under = 1 - alpha[i]! / 255
-    for (let n = 0; n < 3; n++) off = Math.max(off, Math.abs(made[n]![i]! - kept[n]![i]! + under * (255 - ground[n]!)))
-    show[i] = 255 * smooth((off - least) / (most - least))
-    if (clear[i] && off <= least) even++
-  }
+  // How far each pixel is off that colour, past what the kept picture has there: a soft edge or a shadow shows on it already.
+  const off = made.map((plane, n) => plane.map((v, i) => v - kept[n]![i]! + (1 - alpha[i]! / 255) * (255 - ground[n]!)))
   await turn()
-  if (2 * even < at.length) return undefined
+  const [least, most] = STANDS_OUT
+  const apart = (i: number, from?: Plane[]) => Math.max(...off.map((plane, n) => Math.abs(plane[i]! - (from?.[n]![i] ?? 0))))
+  const rim = (i: number) => !hole[i] || i < width || i >= width * (height - 1) || i % width === 0 || i % width === width - 1
+  const faint = where(clear.length, (i) => !!clear[i] && rim(i) && apart(i) <= least)
+  const fades = await fadingFrom(faint, clear, off, c)
+  if (2 * sizeOf(fades) < at.length) return undefined
+  const near = await Promise.all(off.map((plane) => spread(plane, fades, c)))
+  const show = new Float32Array(alpha.length)
+  for (let i = 0; i < show.length; i++) if (!fades[i]) show[i] = 255 * smooth((apart(i, near) - least) / (most - least))
+  await turn()
   const [out, deep] = [await distance(hole, c, ENDS[1] * c.unit), await depth(hole, c)]
   const covered = (d: Plane) => {
     let [all, stands] = [0, 0]
@@ -747,11 +818,9 @@ async function standing(c: Compared, hole: Mask, alpha: Plane): Promise<Plane | 
   const inside = covered(deep)
   if (inside > 0.5 && covered(out) < inside / 2) return undefined
   const open = where(show.length, (i) => !!clear[i] && show[i]! < 128)
-  const rim = (i: number) => !hole[i] || i < width || i >= width * (height - 1) || i % width === 0 || i % width === width - 1
-  const from = where(show.length, (i) => !!open[i] && rim(i))
-  const before = reached(clear, from, c, 4)
+  const before = reached(clear, fades, c, 4)
   await turn()
-  const now = reached(open, from, c, 4)
+  const now = reached(open, fades, c, 4)
   for (let i = 0; i < show.length; i++) if (open[i] && before[i] && !now[i]) show[i] = 255
   return show
 }

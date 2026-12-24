@@ -140,6 +140,43 @@ describe('what goes back into a picture drawn anew', () => {
     expect(at(picture, 70, 60)[3]).toBe(0)
   })
 
+  const wide = { width: 512, height: 512 }
+  /** From 1 inside `r` of the middle to 0 over `soft` pixels past it. */
+  const fade = (cx: number, cy: number, r: number, soft: number) => (x: number, y: number) =>
+    Math.max(0, Math.min(1, 1 - (Math.hypot(x - cx, y - cy) - r) / soft))
+  const mix = (a: Pixel, b: Pixel, t: number) => [0, 1, 2].map((n) => (a[n] ?? 0) * (1 - t) + (b[n] ?? 0) * t)
+  const WHITE: Pixel = [255, 255, 255]
+  it.each<[string, Painter]>([
+    ['a soft shadow beside it', (x, y) => mix(WHITE, [90, 90, 95], fade(150, 300, 10, 90)(x, y))],
+    ['a contact shadow, steep but soft', (x, y) => mix(WHITE, [70, 70, 75], fade(150, 330, 8, 26)(x, y))],
+    ['a light behind it', (x, y) => mix(WHITE, [255, 200, 90], fade(256, 170, 0, 160)(x, y))],
+    ['a vignette', (x, y) => mix([120, 120, 125], WHITE, fade(256, 256, 120, 260)(x, y))],
+    ['the noise of a JPEG on the ground', (x, y) => [0, 0, 0].map((_, n) => 249 + (((x * 7 + y * 13 + n * 5) * 31) % 13) - 6)],
+  ])('shows a hat whose edge is four pixels soft, and not %s', async (_, ground) => {
+    const figure = (x: number, y: number) => x > 190 && x < 322 && y > 300
+    const cutOut = paint((x, y) => (figure(x, y) ? RED : [0, 0, 0, 0]), wide)
+    const soft = fade(256, 230, 48, 4)
+    const made = paint((x, y) => (figure(x, y) ? RED : mix(ground(x, y), [40, 60, 160], soft(x, y))), wide)
+    const mark = paint((x, y) => (x > 90 && x < 420 && y > 120 && y < 400 ? [255, 255, 255] : [0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(cutOut, made, mark, { within: true })
+    const alphas = (places: [number, number][]) => places.map(([x, y]) => at(picture, x, y)[3])
+    expect(alphas([[256, 230], [256, 190], [220, 230], [298, 230]])).toEqual([255, 255, 255, 255]) // prettier-ignore
+    expect(alphas([[150, 300], [120, 330], [256, 150], [400, 140], [100, 390]])).toEqual([0, 0, 0, 0, 0]) // prettier-ignore
+  })
+
+  it('shows a hat whose edge fades into the ground at a gleam', async () => {
+    const cutOut = paint((_, y) => (y > 300 ? RED : [0, 0, 0, 0]), wide)
+    const gleam = fade(200, 200, 2, 30)
+    const made = paint((x, y) => {
+      const hat = x > 200 && x < 320 && y > 140 && y < 300
+      const ribbon = y > 260 && y < 280 && x > 206 && x < 314
+      return y > 300 ? RED : hat ? (ribbon ? WHITE : mix([40, 60, 160], WHITE, gleam(x, y))) : WHITE
+    }, wide)
+    const mark = paint((x, y) => (x > 100 && x < 420 && y > 80 && y < 320 ? WHITE : [0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(cutOut, made, mark, { within: true })
+    expect([at(picture, 260, 220)[3], at(picture, 260, 270)[3], at(picture, 150, 200)[3]]).toEqual([255, 255, 0])
+  })
+
   it('shows a thing drawn on clear ground that is larger than what was marked, as far as the mark goes', async () => {
     const small = white(disc(120, 80, 12))
     const { bitmap: picture } = await putBack(
