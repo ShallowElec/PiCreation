@@ -51,13 +51,16 @@ beforeAll(async () => {
 afterAll(() => rm(folder, { recursive: true, force: true }))
 
 describe('film render', () => {
-  it('locates blank cues and accepts audio rounded to the nearest sample', async () => {
+  it.each([
+    ['names a blank cue it leaves out', 'srt' as const, ['caption']],
+    ['does not look at cues that are not exported', 'none' as const, []],
+  ])('%s, and accepts audio rounded to the nearest sample', async (_, captions, named) => {
     const frame = video(media('mp4', 'd'))
     const value = cut(frame, frame, sound(media('wav', 'b')))
-    value.captions[0]!.text = '  '
+    Object.assign(value.captions[0]!, { text: '  ', review: true, start: 40 })
     value.sounds[0]!.source!.duration = 1.5 - 0.00001
-    const issues = await preflightCut(value, async () => '/approved/media')
-    expect(issues.errors).toEqual([expect.objectContaining({ code: 'empty-caption', item: 'caption' })])
+    const issues = await preflightCut(value, async () => '/approved/media', { captions })
+    expect([issues.errors, issues.warnings.map(({ code, item }) => [code, item])]).toEqual([[], named.map((id) => ['empty-caption', id])])
   })
   it('keeps dissolve timing equal to the sequential picture timeline and rejects overflow', async () => {
     const source = video(media('mp4', 'a'))
@@ -653,6 +656,34 @@ describe('real FFmpeg export', () => {
     const silent = inspection.warnings.filter(({ code }) => code === 'silence')
     expect(silent).toEqual([expect.objectContaining({ start: 0, end: expect.closeTo(2, 1) as number })])
     expect(inspection.soundEnd).toBeCloseTo(2.5, 1)
+  })
+
+  it.each(['mp4', 'webm'] as const)('has the sound of %s last as long as its picture, silent after the last of it', async (format) => {
+    const still: FilmSource = { asset: `${'c'.repeat(64)}.png`, kind: 'image', name: '图片' }
+    const path = join(directory, 'last.png')
+    await (
+      await loadSharp()
+    )({ create: { width: 64, height: 36, channels: 3, background: 'white' } })
+      .png()
+      .toFile(path)
+    const timeline = cut(a, still, voice)
+    const [first, second] = timeline.clips
+    timeline.clips = [
+      { ...first!, frames: 24, transition: 'cut', transitionFrames: 0 },
+      { ...second!, frames: 48, transition: 'cut', transitionFrames: 0 },
+    ]
+    timeline.sounds = []
+    const { inspection } = await renderCut({
+      cut: timeline,
+      runtime: runtime(),
+      resolve: (asset) => (asset === still.asset ? path : paths.get(asset)),
+      dir: join(directory, `silent-end-${format}`),
+      format,
+      captions: 'none',
+    })
+    expect(inspection.soundEnd).toBeCloseTo(3, 1)
+    const silent = inspection.warnings.filter(({ code }) => code === 'silence')
+    expect(silent).toEqual([expect.objectContaining({ start: expect.closeTo(1, 1) as number, end: expect.closeTo(3, 1) as number })])
   })
 
   it.each(['clip', 'sound track'])('has a sound begin as long after its picture as in its file, on a %s', async (place) => {

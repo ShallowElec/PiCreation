@@ -100,7 +100,7 @@ interface Kept {
 }
 
 /** How an edit is made, but for the records it writes. A visit has it wait for the next key, as typing does. */
-type How = Pick<Edit, 'joined' | 'visit' | 'set' | 'older'>
+type How = Pick<Edit, 'joined' | 'visit' | 'set' | 'older' | 'yields'>
 
 /** A record an edit made `mine` of `on`, which the page showed then. */
 interface Made {
@@ -380,12 +380,12 @@ class Writer {
    * Takes an edit: the film made of the one `from` shows, or what to make of the film as it is now. What it opens, anyone
    * may; what it changes needs `edit`. Resolves with whether it was taken: then it shows, and is saved as soon as it can be.
    */
-  change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.snapshot(), joined?: JoinedShot[]): Promise<boolean> => {
-    if (typeof next === 'function') return this.change(next(this.snapshot().film))
+  change = async (next: OpenFilm | ((film: OpenFilm) => OpenFilm), from = this.snapshot(), how?: How): Promise<boolean> => {
+    if (typeof next === 'function') return this.change(next(this.snapshot().film), undefined, how)
     const { put, remove } = filmChange(from.doc, from.film, next, this.seen.backend, Date.now())
     const records = [...put, ...remove.map((id) => ({ id, params: undefined }))]
     const made = records.map(({ id, params }) => ({ id, on: shownIn(from.nodes, id, params), mine: params }))
-    if (made.length && !this.take(made, joined && { joined })) return false
+    if (made.length && !this.take(made, how)) return false
     const { id, activeCut } = activeEpisode(next)
     if (id !== from.film.activeEpisode || activeCut !== from.film.episodes.find((e) => e.id === id)?.activeCut) this.turnTo(id, activeCut)
     return true
@@ -395,7 +395,7 @@ class Writer {
   changeEpisode = (edit: (doc: ProjectDocument, episode: Episode) => { episode: Episode; joined?: JoinedShot[] }): Promise<boolean> => {
     const now = this.snapshot()
     const { episode, joined } = edit(now.doc, activeEpisode(now.film))
-    return this.change(replaceEpisode(now.film, episode), now, joined)
+    return this.change(replaceEpisode(now.film, episode), now, joined && { joined })
   }
 
   /** Takes what people set on cards, each part one command saves as an edit of its own. */
@@ -803,7 +803,10 @@ export function useIsSaving(store: Store, id: string): boolean {
 export function useFilm(store: Store) {
   const writer = writerOf(store)
   const value = useSyncExternalStore(writer.subscribe, writer.snapshot)
-  const change = useCallback((next: Parameters<Writer['change']>[0]) => writer.change(next, value), [writer, value])
+  const change = useCallback(
+    (next: Parameters<Writer['change']>[0], how?: Pick<How, 'yields'>) => writer.change(next, value, how),
+    [writer, value],
+  )
   /** Whether what uses this is still on the page, which `isCurrent` answers for. */
   const here = useRef(false)
   useEffect(() => {

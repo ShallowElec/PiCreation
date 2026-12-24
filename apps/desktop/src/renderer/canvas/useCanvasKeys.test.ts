@@ -7,6 +7,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { holdModal } from '../modal'
 import { Store } from '../store'
+import { openDelivery } from '../chrome/ExportCard'
 import { toast } from '../toast'
 import { runAll } from './CardControls'
 import { underWay } from './gesture'
@@ -15,6 +16,7 @@ import { keyHandlers, useCanvasKeys, type CanvasKeys } from './useCanvasKeys'
 
 // What runs is the run button's business (CardControls.test); here, only which pictures the key hands it.
 vi.mock(import('./CardControls'), async (original) => ({ ...(await original()), runAll: vi.fn() }))
+vi.mock(import('../chrome/ExportCard'), async (original) => ({ ...(await original()), openDelivery: vi.fn() }))
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 // The page's modules read the window and location at import. The window hears the keys the canvas listens for. React
@@ -66,6 +68,19 @@ it('Ctrl+Enter while a new picture is written runs it, as its 生成 button does
   const { handlers } = keyHandlers({ store, scene, draftRun, runPicture } as unknown as Parameters<typeof keyHandlers>[0])
   handlers.run({} as KeyboardEvent)
   expect(ran).toEqual(['draft'])
+})
+
+it('Ctrl+E on a picture’s page exports the state looked at, as its button does', () => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const asset = `${'a'.repeat(64)}.png`
+  const step = { id: 's', on: true, kind: 'test.steps:cut', version: 1, settings: {} }
+  const { on: _on, id: _id, ...call } = step
+  const outputs = { s: { asset: `${'b'.repeat(64)}.png`, width: 4, height: 3, made: { input: asset, step: call } } }
+  const doc = { results: [{ asset, width: 4, height: 3 }], current: 0, steps: [step], outputs }
+  const page = { node: 'p', doc, at: { card: null } }
+  const { handlers } = keyHandlers({ store, scene: { selected: new Set(['p']) }, page } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.export({} as KeyboardEvent)
+  expect(vi.mocked(openDelivery).mock.calls).toEqual([[store, 'export', { picks: [{ node: 'p', state: { step: null, asset } }] }]])
 })
 
 it('Shift+P goes to the project page', async () => {
