@@ -321,6 +321,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       timeout_s: z.int().min(1).max(MAX_WAIT_S).default(MAX_WAIT_S).describe('How long to wait at most, in seconds'),
     }),
     source: 'builtin',
+    does: [],
     async run({ runs, timeout_s }, ctx) {
       const { session, handles } = ctx
       const known = startedIn(session)
@@ -391,6 +392,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         .describe('What you expect runs of pictures not made yet to cost, which cannot be priced before they exist'),
     }),
     source: 'builtin',
+    does: [],
     async run({ summary, steps, estimate }, ctx) {
       const { session, turn, actor } = ctx
       if (turn === undefined)

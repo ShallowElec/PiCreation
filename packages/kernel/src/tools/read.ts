@@ -284,6 +284,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       image: z.boolean().default(false).describe('Also return a schematic picture of the view; costs more context than text'),
     }),
     source: 'builtin',
+    does: [],
     async run({ image }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
@@ -475,6 +476,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       images: z.boolean().default(false).describe('Also return the picture it shows now; costs more context than text'),
     }),
     source: 'builtin',
+    does: [],
     async run({ item, images }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus

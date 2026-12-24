@@ -207,6 +207,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         rev: z.int().nonnegative().optional(),
       }),
       source: 'builtin',
+      does: [],
       audience: ['mcp'],
       async run({ episodeId, scene: identity, anchor: range, offset, rev }, ctx) {
         const initial = ctx.session.bus.rev
@@ -286,6 +287,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
       notes: z.string(),
     }),
     source: 'builtin',
+    does: ['film.save'],
     audience: ['mcp'],
     async run({ requestId, episodeId, scene: identity, title, source, anchor: range, shots, notes }, ctx) {
       const { rev } = ctx.session.bus

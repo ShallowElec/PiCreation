@@ -178,6 +178,7 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
+    does: [],
     run: async (_args, ctx) => ({ text: nodes.map((id) => ctx.handles.of('p', id)).join(' ') }),
   })
   const spend = new SpendGate({ session: () => session, budget: () => o.budget ?? null, ask, warn: unused })

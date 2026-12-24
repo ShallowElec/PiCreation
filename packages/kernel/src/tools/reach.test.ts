@@ -11,6 +11,7 @@ import { appCommands } from '../commands'
 import type { Contribution } from '../shared/api'
 import { SERVER_WORKER_CALLS } from '../shared/calls/machines'
 import { catalogue } from '../shared/catalogue'
+import { siteTools } from '../sites/tools'
 import { Plans, startTask } from './dispatcher'
 import { editTools } from './edit'
 import { editPicture } from './editPicture'
@@ -29,6 +30,8 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'engineEdit',
     'selectObject',
     'importUrl',
+    'upload.assets',
+    'upload.media',
     'applyFix',
     'colabGenerate',
     'recipeText',
@@ -71,7 +74,6 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'cancelFilm',
     'transcribeFilmSound',
     'saveFilm',
-    'film.save',
     'shot.use',
     'shot.move',
     'shot.setLength',
@@ -135,10 +137,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'startStarter',
     'machineDownload',
     'machineUpload',
-    'siteOffer',
-    'downloadModel',
     'downloadModelAgain',
-    'lookupModel',
     'identifyModel',
     'adoptSiteSource',
     'checkModelUpdates',
@@ -159,7 +158,6 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'checkKey',
     'setEngineUpdate',
     'libraryCall',
-    'saveCredential',
     'credentialHint',
     'componentInstall',
     'componentRemove',
@@ -256,6 +254,10 @@ const PARTLY: Record<string, string> = {
   'page.variant': 'the start of its run, which generate does',
   runSteps: 'up to one step, and a step that is current again',
   queryModels: 'LoRAs, VAEs and other files a picture does not run as its model',
+  'film.save': 'every change but suggesting a storyboard, which the person takes over',
+  saveCredential: 'any key but the one a platform an agent wrote was tried with',
+  downloadModel: 'signed in as the person is in the app’s browser',
+  lookupModel: 'a file known by its AutoV2 hash alone',
   installPlugin: 'any plugin but a cloud platform an agent wrote',
 }
 
@@ -293,6 +295,7 @@ function builtinTools() {
   registry.register(startTask)
   for (const tool of edits) registry.register(tool)
   editPicture({ registry, steps: () => [step], newId: unused }).sync()
+  for (const tool of siteTools({ offerAt: unused, pageOf: unused, offer: unused, download: unused })) registry.register(tool)
   registerReadTools(registry, { views, backends: unused, budget: unused, spend: { spent: unused }, thumbnailAt: unused })
   registerStoryTools(registry, { newId: unused, now: unused, views, catalog: unused })
   registerRunTools(registry, { spend: { estimate: unused }, plans: new Plans(), ask: unused, budget: unused, turnCap: unused })

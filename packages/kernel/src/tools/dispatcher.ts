@@ -305,6 +305,7 @@ export const startTask: ToolDef<{ title: string }> = {
   effect: 'read',
   input: z.object({ title: z.string().min(1).max(80).describe('What the task does, in the person’s words, briefly.') }),
   source: 'builtin',
+  does: [],
   audience: ['mcp'],
   async run({ title }, ctx) {
     return { text: `Started task ${ctx.startTask(title)}.` }

@@ -152,6 +152,7 @@ async function setup(
     effect: 'read',
     input: none,
     source: 'builtin',
+    does: [],
     run: async () => ({ text: 'Nothing is selected.' }),
   })
   registry.register({
@@ -161,6 +162,7 @@ async function setup(
     effect: 'edit',
     input: z.object({ name: z.string() }),
     source: 'builtin',
+    does: [],
     async run({ name }, ctx) {
       const outcome = ctx.session.bus.execute({
         command: 'node.create',
@@ -180,6 +182,7 @@ async function setup(
     effect: 'edit',
     input: z.object({ id: z.string(), name: z.string() }),
     source: 'builtin',
+    does: [],
     async run({ id, name }, ctx) {
       const outcome = ctx.session.bus.execute({
         command: 'node.setParams',
@@ -198,6 +201,7 @@ async function setup(
     effect: 'destructive',
     input: z.object({ id: z.string() }),
     source: 'builtin',
+    does: [],
     async run({ id }, ctx) {
       const outcome = ctx.session.bus.execute({
         command: 'node.delete',
@@ -217,6 +221,7 @@ async function setup(
     effect: 'run',
     input: z.object({ id: z.string() }),
     source: 'builtin',
+    does: [],
     async run({ id }, ctx) {
       ctx.session.runs.start([id], 'generate', { actor: ctx.actor, ...(ctx.turn === undefined ? {} : { turn: ctx.turn }) })
       return { text: 'started' }
@@ -229,6 +234,7 @@ async function setup(
     effect: 'read',
     input: none,
     source: 'builtin',
+    does: [],
     async run(_args, ctx) {
       const cost = [{ amount: 2, currency: 'CNY' }]
       await ctx.session.ledger.add({ at: 0, actor: ctx.actor, turn: ctx.turn, kind: 'run', title: '生成', cost, estimated: false })
@@ -242,6 +248,7 @@ async function setup(
     effect: 'read',
     input: none,
     source: 'builtin',
+    does: [],
     async run(_args, ctx) {
       const answer = await asks.ask({ title: '要继续吗', accept: '继续', origin: { kind: 'agent', label: 'Agent' }, client: ctx.client })
       return { text: answer.action }
@@ -256,6 +263,7 @@ async function setup(
     effect: 'read',
     input: none,
     source: 'builtin',
+    does: [],
     async run(_args, ctx) {
       await held
       await ctx.session.ledger.add({

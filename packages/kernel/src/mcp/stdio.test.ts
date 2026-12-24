@@ -66,6 +66,7 @@ describe('picreation-kernel mcp', () => {
       effect: 'read',
       input: z.object({}),
       source: 'builtin',
+      does: [],
       run: () => Promise.reject(new Error('the dispatcher answers')),
     })
     const mcp = testServer({ registry, dispatcher: { call: () => Promise.resolve({ text: 'seen' }), taskTurn: () => 'turn' } })
