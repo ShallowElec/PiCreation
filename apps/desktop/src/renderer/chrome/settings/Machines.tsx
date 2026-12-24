@@ -455,8 +455,8 @@ function ServerCard({
             </span>
             {mine.length > 0 && (
               <span className="engine-chips" aria-label="我的任务">
-                {mine.map((position) => (
-                  <Chip key={position} tone="info">
+                {mine.map((position, i) => (
+                  <Chip key={i} tone="info">
                     排队中
                     <CountBadge count={position} />
                   </Chip>

@@ -24,6 +24,15 @@ sys.stdout = sys.stderr
 # The server runs isolated (-I), so its own folder is not on the module path.
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
+# Out of memory, Linux ends the process that holds the most, often the engine making someone's picture on the GPU. This
+# one is quick to start again, so it goes first. Where the system does not let it say so, the tasks run all the same.
+if sys.platform == "linux":
+    try:
+        with open("/proc/self/oom_score_adj", "w", encoding="ascii") as score:
+            score.write("500")
+    except OSError:
+        pass
+
 import onnxruntime  # noqa: E402
 import tasks  # noqa: E402
 

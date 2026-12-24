@@ -1342,6 +1342,12 @@ export class Backends {
     return place === undefined ? undefined : this.#listedAt(place, this.#now('model', recipe.model))
   }
 
+  /** Whether `backend` runs `model`, as a request names it, on the processor alone (`ModelChoice.processorOnly`). */
+  processorOnly(backend: string, model: string): boolean {
+    const id = this.#now('model', model)
+    return this.#catalogs.get(backend)?.models.find((m) => m.id === id)?.processorOnly === true
+  }
+
   #listedAt(on: string, model: string): Listed | undefined {
     const offered = this.#catalogs.get(on)?.models.find((m) => m.id === model)
     return offered && { on, model, prices: offered.prices ?? [] }
