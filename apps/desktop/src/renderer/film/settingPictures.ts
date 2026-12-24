@@ -1,5 +1,5 @@
 import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
-import { readFilm, type Entity, type EntityRevision, type Film } from '@picreation/kernel/shared/film'
+import { readFilm, type Entity, type EntityRevision, type Film, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { makePicture } from '../actions'
 import { send } from '../actions/commands'
@@ -83,26 +83,37 @@ export const withNotes = <F extends Film>(film: F, entityId: string, notes: stri
   ),
 })
 
-/** Shots of `film` in its storyboards that go by an older version of setting `entityId`. */
-export const olderShots = (film: Film, entityId: string): string[] => {
+/**
+ * How many shots of the open episode's storyboard go by an older version of setting `entityId`, how many of the others',
+ * and which episodes those are in: one that is finished keeps its look until somebody updates it too.
+ */
+export function olderShots(film: OpenFilm, entityId: string): { open: number; others: number; episodes: string[] } {
   const current = film.entities.find(({ id }) => id === entityId)?.current
-  return film.episodes.flatMap(({ story, shots }) =>
-    shots.flatMap(({ id, references }) =>
-      references.some((ref) => ref.entityId === entityId && ref.revisionId !== current) && story.shots.some((shot) => shot.id === id)
-        ? [id]
-        : [],
-    ),
-  )
+  const found = film.episodes.map(({ id, story, shots }) => {
+    const older = shots.filter(
+      (one) =>
+        one.references.some((ref) => ref.entityId === entityId && ref.revisionId !== current) &&
+        story.shots.some((shot) => shot.id === one.id),
+    )
+    return { id, count: older.length }
+  })
+  const others = found.filter(({ id, count }) => id !== film.activeEpisode && count)
+  return {
+    open: found.find(({ id }) => id === film.activeEpisode)?.count ?? 0,
+    others: others.reduce((sum, { count }) => sum + count, 0),
+    episodes: others.map(({ id }) => id),
+  }
 }
 
-/** `film` with shot `shotId`, or without one every shot, that has setting `entityId` going by the version it is at. */
-export function withLatest<F extends Film>(film: F, entityId: string, shotId?: string): F {
+/** `film` with shot `shot`, or every shot of `episodes`, that has setting `entityId` going by the version it is at. */
+export function withLatest<F extends Film>(film: F, entityId: string, which: { shot: string } | { episodes: readonly string[] }): F {
   const revisionId = film.entities.find(({ id }) => id === entityId)?.current
   if (revisionId === undefined) return film
+  const goes = (episode: string, shot: string) => ('shot' in which ? shot === which.shot : which.episodes.includes(episode))
   const episodes = film.episodes.map((episode) => ({
     ...episode,
     shots: episode.shots.map((shot) =>
-      shotId === undefined || shot.id === shotId
+      goes(episode.id, shot.id)
         ? { ...shot, references: shot.references.map((ref) => (ref.entityId === entityId ? { ...ref, revisionId } : ref)) }
         : shot,
     ),
@@ -117,7 +128,10 @@ export function updateOnCard(store: Store, id: string, entityId: string): void {
   const revisionId = film.entities.find((entity) => entity.id === entityId)?.current
   if (!p || revisionId === undefined) return
   if (p.cast) void send('image.setCast', { id, cast: p.cast.map((ref) => (ref.entityId === entityId ? { ...ref, revisionId } : ref)) })
-  else void changeFilm(store, (now) => withLatest(now, entityId, p.shotId))
+  else if (p.shotId !== undefined) {
+    const shot = p.shotId
+    void changeFilm(store, (now) => withLatest(now, entityId, { shot }))
+  }
 }
 
 /**
@@ -140,16 +154,19 @@ export function withPicture<F extends Film>(film: F, nodes: Nodes, entityId: str
 export async function givePicture(store: Store, entity: Entity, source: FilmSource): Promise<void> {
   const { nodes } = store.state.doc
   const id = randomId()
-  let older = 0
+  let older = { open: 0, others: 0, episodes: [] as string[] }
+  let episode = ''
   const given = await changeFilm(store, (film) => {
     const next = withPicture(film, nodes, entity.id, source, id)
-    older = next.entities.some(({ current }) => current === id) ? olderShots(next, entity.id).length : 0
+    if (next.entities.some(({ current }) => current === id)) older = olderShots(next, entity.id)
+    episode = film.activeEpisode
     return next
   })
   if (!given) return
-  if (!older) return void toast(`已设为「${entity.name}」的主图`)
-  const update = { label: '全部更新', run: () => void changeFilm(store, (film) => withLatest(film, entity.id)) }
-  toast(`${older} 个镜头还在用「${entity.name}」的旧版`, 8000, update)
+  if (!older.open) return void toast(`已设为「${entity.name}」的主图`)
+  // The episode it speaks of, should another be opened while it shows.
+  const update = { label: '全部更新', run: () => void changeFilm(store, (film) => withLatest(film, entity.id, { episodes: [episode] })) }
+  toast(`${older.open} 个镜头还在用「${entity.name}」的旧版`, 8000, update)
 }
 
 /** Which setting each picture made from a 说明 in this window is of, by its card. */

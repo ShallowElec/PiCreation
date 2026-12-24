@@ -1,4 +1,4 @@
-import { emptyEpisode, readFilm, type Film } from '@picreation/kernel/shared/film'
+import { emptyEpisode, openFilm, readFilm, type Film } from '@picreation/kernel/shared/film'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { NodeRecord } from '@picreation/core'
 import { expect, it, vi } from 'vitest'
@@ -59,10 +59,15 @@ it.each([
   expect(isFrozen(film, nodes, film.entities[0]!)).toBe(frozen)
 })
 
-it('the shots left on an older version of a person are told, and go on to the one she is at together', () => {
+it('the shots left on an older version of a person are told by episode, and those of one episode go on without the others', () => {
   const { film, nodes } = filmOf(file('a'))
-  const next = withPicture(film, nodes, 'lin', picture, 'v2')
-  expect(olderShots(next, 'lin')).toEqual(['s1'])
-  const after = withLatest(next, 'lin')
-  expect([olderShots(after, 'lin'), after.episodes[0]!.shots[0]!.references]).toEqual([[], [{ entityId: 'lin', revisionId: 'v2' }]])
+  const references = [{ entityId: 'lin', revisionId: 'v1' }]
+  const empty = emptyEpisode('e2', '第 2 集')
+  const other = { ...empty, story: { ...empty.story, shots: film.episodes[0]!.story.shots }, shots: [{ id: 's1', references }] }
+  const two = openFilm({ ...film, episodes: [...film.episodes, other] }, { cuts: {} })
+  const next = withPicture(two, nodes, 'lin', picture, 'v2')
+  expect(olderShots(next, 'lin')).toEqual({ open: 1, others: 1, episodes: ['e2'] })
+  const after = withLatest(next, 'lin', { episodes: [next.activeEpisode] })
+  expect(olderShots(after, 'lin')).toEqual({ open: 0, others: 1, episodes: ['e2'] })
+  expect(olderShots(withLatest(after, 'lin', { episodes: ['e2'] }), 'lin')).toEqual({ open: 0, others: 0, episodes: [] })
 })

@@ -501,7 +501,7 @@ it('keeps a selected old setting version until the user explicitly updates this 
   expect(saved.episodes[0]?.shots[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'new' }])
 })
 
-it('a person tells which picture is their main one and how many shots are on an older version, and 全部更新 moves those on', async () => {
+it('a person tells which picture is their main one and how many shots are on an older version, those of other episodes apart', async () => {
   const [front, side] = ['正面', '侧面'].map((name, i) => ({ asset: `${'de'[i]!.repeat(64)}.png`, kind: 'image' as const, name }))
   const version = (id: string, references: Entity['revisions'][number]['references']) => ({
     id,
@@ -526,14 +526,23 @@ it('a person tells which picture is their main one and how many shots are on an 
           { id: 't', ...old },
         ],
       },
+      {
+        ...film.episodes[0]!,
+        id: 'e2',
+        story: { title: '', script: '', shots: [shotOf('u', '')] },
+        shots: [{ id: 'u', ...old }],
+      },
     ],
   }
   const { edited, page } = render({ film: versioned })
   await page.click('设定')
   expect(page.text()).toContain('正面主图移除侧面设为主图')
-  expect(page.text()).toContain('2 个镜头还在用旧版')
+  expect(page.text()).toContain('2 个镜头还在用旧版全部更新其他集还有 1 个')
+  const versions = () => edited().episodes.map(({ shots }) => shots.map(({ references }) => references[0]!.revisionId))
   await page.click('全部更新')
-  expect(edited().episodes[0]!.shots.map(({ references }) => references[0]!.revisionId)).toEqual(['new', 'new'])
+  expect(versions()).toEqual([['new', 'new'], ['old']])
+  await page.click('其他集还有 1 个')
+  expect(versions()).toEqual([['old', 'old'], ['new']])
 })
 
 it('imports several selected files together and reports unsupported files without discarding valid ones', async () => {

@@ -19,6 +19,7 @@ import { closesOnEscape, useEscapeBack } from '../modal'
 import { useForms, useUnsent } from '../panels'
 import { Said } from '../said'
 import { useStore, type Store } from '../store'
+import { OlderElsewhere } from './OlderElsewhere'
 import { ScriptPeople } from './ScriptPeople'
 import { SettingPicture } from './SettingPicture'
 import { canvasMedia, givePicture, isFrozen, lacksPicture, olderShots, takesPictures, withLatest, withPicture } from './settingPictures'
@@ -672,6 +673,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                 })
               })
               const frozen = isFrozen(film, store.state.doc.nodes, entity)
+              const older = olderShots(film, entity.id)
               const assigned = shot?.references.find((reference) => reference.entityId === entity.id)
               const usableMaterials = film.materials.filter(
                 ({ source }) => compatibleReference(entity, source) && !current.references.some((ref) => ref.asset === source.asset),
@@ -684,12 +686,20 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                     {lacksPicture(entity) && <em>缺图</em>}
                     {wrongReference(entity, current) && <em>参考类型不符</em>}
                   </header>
-                  {!readOnly && olderShots(film, entity.id).length > 0 && (
+                  {!readOnly && older.open + older.others > 0 && (
                     <div className="film-library-naming" role="status">
-                      <span>{olderShots(film, entity.id).length} 个镜头还在用旧版</span>
-                      <button type="button" onClick={() => void commit((now) => withLatest(now, entity.id))}>
-                        全部更新
-                      </button>
+                      {older.open > 0 && (
+                        <>
+                          <span>{older.open} 个镜头还在用旧版</span>
+                          <button
+                            type="button"
+                            onClick={() => void commit((now) => withLatest(now, entity.id, { episodes: [film.activeEpisode] }))}
+                          >
+                            全部更新
+                          </button>
+                        </>
+                      )}
+                      <OlderElsewhere film={film} entity={entity} change={commit} />
                     </div>
                   )}
                   {current.references.map((source, index) => (

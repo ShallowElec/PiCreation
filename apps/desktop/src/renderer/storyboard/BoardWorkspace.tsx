@@ -17,6 +17,7 @@ import { SidePanel } from '../chrome/SidePanel'
 import { Item } from '../chrome/ViewMenu'
 import { SettingPicture } from '../film/SettingPicture'
 import { changeFilm } from '../film/project'
+import { OlderElsewhere } from '../film/OlderElsewhere'
 import { ScriptPeople } from '../film/ScriptPeople'
 import { givePicture, lacksPicture, withCurrent, withLatest } from '../film/settingPictures'
 import * as icon from '../icons'
@@ -201,7 +202,7 @@ export function BoardWorkspace({
         )}
       </div>
     ))
-  /** The settings `shots` have an older version of, each once, with the way on: for shot `only`, or for all shots. */
+  /** The settings `shots` have an older version of, each once, with the way on: for shot `only`, or for all the episode's. */
   const outdated = (shots: readonly StoryShot[], only?: string) =>
     mayEdit &&
     [...new Map(shots.flatMap((shot) => refOf(shot).older).map((entity) => [entity.id, entity])).values()].map((entity) => (
@@ -212,10 +213,17 @@ export function BoardWorkspace({
           type="button"
           className="story-btn xs"
           aria-label={`更新「${entity.name}」`}
-          onClick={() => void changeFilm(store, (now) => withLatest(now, entity.id, only))}
+          onClick={() =>
+            void changeFilm(store, (now) =>
+              withLatest(now, entity.id, only === undefined ? { episodes: [film.activeEpisode] } : { shot: only }),
+            )
+          }
         >
           {only === undefined ? '全部更新' : '更新版本'}
         </button>
+        {only === undefined && (
+          <OlderElsewhere film={film} entity={entity} change={(next) => changeFilm(store, next)} className="story-btn xs" />
+        )}
       </div>
     ))
   const missingCount = plan.shots.filter((shot) => refOf(shot).needsAttention).length
