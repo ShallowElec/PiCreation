@@ -107,6 +107,7 @@ import {
   againWords,
   awayTip,
   checked,
+  amounts,
   declared,
   DurationItems,
   Estimate,
@@ -118,6 +119,7 @@ import {
   SizeItems,
   SwapModel,
   TierItems,
+  unpricedRun,
   useServerRate,
   WaitAgain,
   waiting,
@@ -251,15 +253,15 @@ export const stripFits = (h: number, video: boolean, failed: boolean): boolean =
 /** How many pictures or clips one run may make. */
 const MOST = 4
 
-/** Formats declared costs; explicit zero prices read as 免费 rather than a currency amount. */
-function costText(costs: readonly Cost[]): string {
-  return costs.every((c) => c.amount === 0) ? '免费' : costs.map(money).join(' + ')
+/** Formats declared costs, with 价格未知 beside them for what they leave out; explicit zero prices alone read as 免费. */
+function costText(costs: readonly Cost[], unknown: boolean): string {
+  const priced = costs.filter((c) => c.amount !== 0)
+  return amounts(priced, unknown) || '免费'
 }
 
-/** The estimate on the run button: what a run costs where it is priced, 价格未知 when unpriced and not free, else time. */
+/** The estimate on the run button: what a run costs where it is priced, 价格未知 for what is unpriced and not free, else time. */
 function estimateText(e: Estimated | null, unknownCost = false): string | null {
-  if (e?.costs.length) return costText(e.costs)
-  if (unknownCost) return '价格未知'
+  if (e?.costs.length || unknownCost) return costText(e?.costs ?? [], unknownCost)
   return e?.seconds === undefined ? null : `约 ${Math.max(1, Math.round(e.seconds))} 秒`
 }
 
@@ -270,7 +272,7 @@ function estimateText(e: Estimated | null, unknownCost = false): string | null {
 function estimateTip(e: Estimated | null, unknownCost = false): string {
   const parts = [
     ...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]),
-    ...(e?.costs.length ? [costText(e.costs)] : unknownCost ? ['价格未知'] : []),
+    ...(e?.costs.length || unknownCost ? [costText(e?.costs ?? [], unknownCost)] : []),
   ]
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
@@ -1630,16 +1632,14 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const estimated = making && {
     ...(making.seconds === undefined ? {} : { seconds: making.seconds + (steps.seconds ?? 0) }),
     costs: sumCosts([...making.costs, ...steps.costs]),
+    unpriced: !!steps.unpriced || !!check?.some(({ pick, result }) => unpricedRun(backend, pick.model, result.cost)),
   }
-  const models = [recipe.model, ...others.map((o) => o.model)]
-  const rate = useServerRate(store, models)
-  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, models) && !rate
   // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
   const lost = useStore(store, (s) => lostJob(s, id))
   if (lost) {
     return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false }
   }
-  return { lost, blocked, needs, input, refusal, estimated, unknownCost, stop: steps.stop }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost: !!estimated?.unpriced, stop: steps.stop }
 }
 
 /**

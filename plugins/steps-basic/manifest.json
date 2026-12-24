@@ -4,7 +4,7 @@
   "version": "0.1.5",
   "license": "Apache-2.0",
   "name": "基础编辑",
-  "description": "基础编辑步骤：局部重绘、扩图、裁剪、放大和调整。",
+  "description": "基础编辑步骤：局部重绘、擦除、扩图、裁剪、放大和调整。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-basic",
   "engines": { "@picreation/plugin-api": "^0.7.3" },
@@ -111,6 +111,26 @@
         "defaults": { "mask": null, "prompt": "", "strength": 1, "count": 1, "model": "", "seed": null },
         "agent": {
           "description": "Redraws the area the person paints (mask), with its own prompt (empty keeps to the picture's description), strength (0.1 to 1) and model (empty lets the app choose)."
+        }
+      },
+      {
+        "id": "erase",
+        "name": "擦除",
+        "description": "去掉选中的东西并补上背景，影子也要选上",
+        "icon": "erase",
+        "group": "change",
+        "order": 3,
+        "hue": 340,
+        "version": 1,
+        "media": ["image"],
+        "needs": ["erase"],
+        "settings": {
+          "mask": { "type": "mask", "title": "选区", "required": "在图上涂出要擦除的部分" },
+          "model": { "type": "model", "title": "模型", "task": "erase" }
+        },
+        "defaults": { "mask": null, "model": "" },
+        "agent": {
+          "description": "Takes out what the person marks (mask), its shadow too when that is marked, and makes up the background behind it from what is round it. Takes no prompt."
         }
       },
       {

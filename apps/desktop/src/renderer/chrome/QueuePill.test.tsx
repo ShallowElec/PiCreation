@@ -394,6 +394,12 @@ it('a queued run’s row says its place in the queue of where it runs', async ()
   expect(page.text()).toContain('第 1 位')
 })
 
+it('a run that asks the person says 等待确认 in the queue, with no share done', async () => {
+  const page = queued(1, { ...here, phase: '等待确认', asking: true })
+  await page.click('生成中 1')
+  expect([page.text().includes('等待确认'), page.text().includes('%')]).toEqual([true, false])
+})
+
 it.each([
   ['its row’s 继续', '继续'],
   ['the queue’s 继续全部', '继续全部'],

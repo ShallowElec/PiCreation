@@ -3,7 +3,7 @@ import type { Scope } from '@picreation/kernel/shared/auth'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import type { NamedPlace, Offer } from '@picreation/kernel/shared/places'
-import { callOf } from '@picreation/kernel/shared/steps'
+import { callOf, type StepCheck } from '@picreation/kernel/shared/steps'
 import { NOTE, TEXT, textBox, TEXT_WORDS, type TextMode } from '@picreation/kernel/shared/text'
 import { createRef, type ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -176,11 +176,16 @@ it('keeps a zoomed-out card’s title visible while its menu renames it', async 
   expect(page.tagged('input').some((a) => a.class === 'rename')).toBe(true)
 })
 
-it.each<[string, RunState, string]>([
-  ['waits', { node: 'n1', state: 'queued', kind: 'generate' }, '排队中：第 1 位'],
+const waits: RunState = { node: 'n1', state: 'queued', kind: 'generate' }
+const asks: RunState = { node: 'n2', state: 'running', kind: 'generate', progress: 0, phase: '等待确认', asking: true }
+
+it.each<[string, RunState, string, RunState?]>([
+  ['waits', waits, '排队中：第 1 位'],
+  ['waits behind one that asks the person, which holds up none,', waits, '排队中：第 1 位', asks],
+  ['asks the person', { ...asks, node: 'n1' }, '等待确认'],
   ['runs', { node: 'n1', state: 'running', kind: 'generate', progress: 0.9, phase: '采样' }, '采样 90%'],
-])('a card at compact whose run %s shows a dot saying so in its tip, as its words would be a few px tall', async (_, run, says) => {
-  const page = mount(card(storeWith(picture(), [run]), { tier: 'compact' }))
+])('a card at compact whose run %s shows a dot saying so in its tip, as its words would be a few px tall', async (_, run, says, first) => {
+  const page = mount(card(storeWith(picture(), [...(first ? [first] : []), run]), { tier: 'compact' }))
   await page.settle()
   const badge = page.tagged('span').find((a) => a.class?.startsWith('card2d-state'))
   expect({ tip: badge?.['data-tip'], words: page.text().includes(says) }).toEqual({ tip: says, words: false })
@@ -759,19 +764,26 @@ it.each<[string, RunState[], boolean]>([
   expect(page.tagged('span').some((s) => s.class === 'card2d-empty')).toBe(empty)
 })
 
-it('a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too', async () => {
-  vi.useFakeTimers()
-  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
-  const both = {
-    ...backend,
-    models: [...backend.models, { ...backend.models[0], id: 'm2', name: 'Flux' }],
-    backends: [{ ...backend.backends[0], offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } }],
-  }
-  const page = mount(soloCard(storeWith(picture(), [], undefined, both), { also: [{ model: 'm2', tier: '' }] }))
-  await page.settle(() => vi.advanceTimersByTime(400))
-  vi.useRealTimers()
-  expect(page.text()).toContain('¥0.20')
-})
+it.each([
+  ['adding up their prices', true, '¥0.20'],
+  ['saying 价格未知 for one that tells none', false, '¥0.10 + 价格未知'],
+])(
+  'a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too, %s',
+  async (_, told, said) => {
+    vi.useFakeTimers()
+    const cost = { amount: 0.1, currency: 'CNY' }
+    vi.spyOn(api, 'check').mockImplementation(async (_id, other) => ({ ok: true, ...((told || !other) && { cost }) }))
+    const both = {
+      ...backend,
+      models: [...backend.models, { ...backend.models[0], id: 'm2', name: 'Flux' }],
+      backends: [{ ...backend.backends[0], cloud: true, offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } }],
+    }
+    const page = mount(soloCard(storeWith(picture(), [], undefined, both), { also: [{ model: 'm2', tier: '' }] }))
+    await page.settle(() => vi.advanceTimersByTime(400))
+    vi.useRealTimers()
+    expect(page.text()).toContain(said)
+  },
+)
 
 it('a card’s run button adds what its edit steps that are on cost up to the first that cannot run, as its run runs them after', async () => {
   vi.useFakeTimers()
@@ -788,6 +800,25 @@ it('a card’s run button adds what its edit steps that are on cost up to the fi
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
   expect(page.text()).toContain('¥0.60')
+})
+
+it.each<[string, StepCheck['costs'][number] | undefined, boolean, string]>([
+  ['alone beside a picture made for nothing', undefined, true, '价格未知'],
+  ['beside what the picture costs', { amount: 0.1, currency: 'CNY' }, true, '¥0.10 + 价格未知'],
+  ['not at all when the step is off', { amount: 0.1, currency: 'CNY' }, false, '¥0.10'],
+])('a card’s run button says 价格未知 for an edit step on a platform that tells no price, %s', async (_, cost, on, said) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20, ...(cost && { cost }) })
+  const unpriced = [{ task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }]
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], unpriced }])
+  const page = mount(soloCard(storeWith(picture({ steps: [{ ...step('s1'), on }] }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect({
+    face: page.tagged('span').some((a) => a.class === 'card2d-estimate') && page.text().includes(said),
+    tip: String(run?.['data-tip']).trim(),
+  }).toEqual({ face: true, tip: `再生成 1 张，预计约 20 秒，${said}` })
 })
 
 it('a card made larger prices its edit steps on the picture its run button makes, and a card that was not on the one it has', async () => {

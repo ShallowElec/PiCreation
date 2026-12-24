@@ -103,6 +103,29 @@ it('checks a picture again once the place it runs at asks another price, so its 
   expect(check).toHaveBeenCalledTimes(2)
 })
 
+it('checks a picture whose layout is a photo again once an engine that reads its depth is installed', async () => {
+  vi.useFakeTimers()
+  const store = page(offering({}))
+  const node = store.state.doc.nodes.p!
+  const recipe = readImage(node)!.recipe!
+  const params = { ...node.params, recipe: { ...recipe, control: { ...recipe.control, kind: 'depth', from: 'picture' } } }
+  store.set({ doc: { ...store.state.doc, nodes: { p: { ...node, params } } } })
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: false, reason: '没有能生成深度图的模型' })
+  const Said = () => <p>{useCheck(store, 'p', [])?.[0]?.result.reason ?? '可以生成'}</p>
+  const shown = mount(<Said />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  const before = shown.text()
+  check.mockResolvedValue({ ok: true })
+  const { models, backends, runsOn } = store.state.backend
+  const reader = { id: 'depth', name: 'Depth', backend: 'onnx', tiers: [], capabilities: ['depth'] }
+  const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'r', ready: true, offers: offered }
+  await shown.settle(() =>
+    store.set({ backend: { models: [...models, reader], backends: [...backends, engine], runsOn } as unknown as BackendInfo }),
+  )
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect([before, shown.text()]).toEqual(['没有能生成深度图的模型', '可以生成'])
+})
+
 it('checks what another model would make of a shot’s card with the words of the shot, again once they change', async () => {
   vi.useFakeTimers()
   const store = page(offering({}))

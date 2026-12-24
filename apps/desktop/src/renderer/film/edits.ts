@@ -17,7 +17,7 @@ import {
   type JoinedShot,
 } from '@picreation/kernel/shared/film'
 import { withDrafts, type Step } from '@picreation/kernel/shared/steps'
-import { CARD_PROSE, cardOf, changesOf, named, unnamed } from '../actions/cards'
+import { CARD_PROSE, cardOf, changesOf, named, stepsIn, unnamed } from '../actions/cards'
 
 /** What a record holds; undefined where there is no such record. */
 export type Held = Record<string, unknown> | undefined
@@ -195,8 +195,6 @@ function place(id: string, on: Held, mine: Held, theirs: Held, answered: Answer<
   const isOne = type === 'cut' || !type
   return { shown, held, base, goes, clashes, waits: isOne && clashes.some(({ field }) => !how.prose.includes(field)) }
 }
-
-const stepsIn = (params: Held) => (params?.['steps'] ?? []) as Step[]
 
 /**
  * `place` where a tool of the person's gave way to another: they have one at a time, so that nobody chose to take out what

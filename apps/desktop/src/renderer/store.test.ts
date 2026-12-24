@@ -4,6 +4,7 @@ import { PROTOCOL, type Session, type Update } from '@picreation/kernel/shared/a
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
 import { createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { savePreferences, saveSettings } from './actions/commands'
 import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
 import { mount } from './fakeDom'
@@ -377,6 +378,55 @@ function tab(load = connect) {
   }
   return { session, sessionStorageMap, reload, lastSource, openOnce }
 }
+
+it('keeps a preference the page changed while the kernel tells of the ones before it, and takes what another page changed', async () => {
+  const { lastSource, openOnce } = tab()
+  const store = await openOnce()
+  const answer = Promise.withResolvers<void>()
+  const save = vi.spyOn(api, 'savePreferences').mockReturnValue(answer.promise)
+  savePreferences(store, { budget: { amount: 5, currency: 'CNY' } })
+  const news = { account: 'owner', settings: {}, preferences: { keys: {}, remoteMachines: true, budget: null } }
+  lastSource()?.fire('person', news)
+  const during = store.state.preferences
+  answer.resolve()
+  await vi.waitFor(() => expect(save).toHaveResolved())
+  lastSource()?.fire('person', news)
+  expect({ sent: save.mock.calls, during, after: store.state.preferences.budget }).toEqual({
+    sent: [[{ budget: { amount: 5, currency: 'CNY' } }]],
+    during: { keys: {}, remoteMachines: true, budget: { amount: 5, currency: 'CNY' } },
+    after: null,
+  })
+})
+
+it('sends only the default for new pictures it changed, and shows it with another another page changed meanwhile', async () => {
+  const { lastSource, openOnce } = tab()
+  const store = await openOnce()
+  const answer = Promise.withResolvers<void>()
+  const save = vi.spyOn(api, 'saveSettings').mockReturnValue(answer.promise)
+  const told = (width: number) => lastSource()?.fire('person', { account: 'owner', settings: { count: 1, width }, preferences: {} })
+  told(1024)
+  saveSettings(store, { count: 4 })
+  told(512)
+  expect([save.mock.calls, store.state.settings]).toEqual([[[{ count: 4 }]], { count: 4, width: 512 }])
+  answer.resolve()
+  await vi.waitFor(() => expect(save).toHaveResolved())
+})
+
+it('shows what the kernel keeps again, and says why, when a change of the page cannot be saved', async () => {
+  const { lastSource, openOnce } = tab()
+  const store = await openOnce()
+  const taskModels = { segment: { on: 'fal', model: 'cloud:fal:sam' }, erase: { on: 'fal', model: 'cloud:fal:erase' } }
+  const news = { account: 'owner', settings: {}, preferences: { taskModels } }
+  lastSource()?.fire('person', news)
+  const answer = Promise.withResolvers<void>()
+  vi.spyOn(api, 'savePreferences').mockReturnValue(answer.promise)
+  savePreferences(store, { taskModels: { segment: null } })
+  lastSource()?.fire('person', news)
+  const during = store.state.preferences.taskModels
+  answer.reject(new Error('磁盘已满'))
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('磁盘已满'))
+  expect({ during, after: store.state.preferences.taskModels }).toEqual({ during: { erase: taskModels.erase }, after: taskModels })
+})
 
 it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
   const { sessionStorageMap, reload, lastSource, openOnce } = tab()

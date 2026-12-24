@@ -243,7 +243,12 @@ function brush(onMask: (mask: string) => void = none, onStoring: (file: Promise<
   )
   if (!vi.isMockFunction(api.storePicture)) vi.spyOn(api, 'storePicture').mockResolvedValue(`${'c'.repeat(64)}.png`)
   const show = (mask: string | null) =>
-    page.show(createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', mask, file: 'p/s/mask', onMask, onStoring }))
+    page.show(
+      createElement(MaskTool, {
+        ...{ style: {}, width: 4, height: 4, source: 'a', waits: false, onPlatform: none },
+        ...{ mask, file: 'p/s/mask', onMask, onStoring },
+      }),
+    )
   show(null)
   const pointer = (type: string, id: number, at: number, altKey = false) =>
     page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })
@@ -280,9 +285,9 @@ it('a stroke the pointer was taken from leaves no point behind: the next press p
 
 it.each([
   ['paints', false, false, '#fff'],
-  ['rubs out with 擦除 on', true, false, '#000'],
+  ['takes away with 减去 on', true, false, '#000'],
   ['rubs out with Alt held', false, true, '#000'],
-  ['paints with 擦除 on and Alt held, which turns it the other way', true, true, '#fff'],
+  ['paints with 减去 on and Alt held, which turns it the other way', true, true, '#fff'],
 ])('the brush %s', async (_, on, alt, colour) => {
   const { strokes, pointer, erase, page } = brush()
   await page.settle(() => erase(on))

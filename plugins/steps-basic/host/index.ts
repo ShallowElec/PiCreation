@@ -1,8 +1,9 @@
 /**
- * The built-in edit steps: redraw a painted area (inpaint), extend the picture (outpaint), upscale, crop and tone. The
- * first three have the app's redraw draw, which handles the model's limits, tiles and the blend through the mask; the
- * others are pixel work alone, as `adjust` is, which did both before they were two. The kernel has already checked the
- * settings against the manifest's fields, and the required ones are set, when a plan or a run gets them.
+ * The built-in edit steps: redraw a painted area (inpaint), take marked things out (erase), extend the picture
+ * (outpaint), upscale, crop and tone. The first four have the app's redraw draw, which handles the model's limits, tiles
+ * and the blend through the mask; the others are pixel work alone, as `adjust` is, which did both before they were two.
+ * The kernel has already checked the settings against the manifest's fields, and the required ones are set, when a plan
+ * or a run gets them.
  */
 import { join } from 'node:path'
 import type { Drawn, EditStepRunner, PluginContext, StepCall, StepMade, StepPlan, StepRunContext } from '@picreation/plugin-api'
@@ -14,6 +15,11 @@ interface Inpaint {
   strength: number
   seed: number | null
   count: number
+  model: string
+}
+interface Erase {
+  mask: string
+  /** '' leaves the choice of model to the app. */
   model: string
 }
 interface Outpaint {
@@ -64,6 +70,19 @@ async function written(ctx: StepRunContext, bitmap: { width: number; height: num
   return { outputs: [{ path, kind: 'image', width: bitmap.width, height: bitmap.height }] }
 }
 
+/**
+ * The step's mask as a file of the run's, gray and of its input's size: it was painted on the picture as it was then, and
+ * a step before this one may since have changed its size.
+ */
+async function maskFile(call: StepCall, ctx: StepRunContext): Promise<string> {
+  const { width, height } = call.input
+  let mask = gray(await ctx.image.read(call.assets['mask'] ?? ''))
+  if (mask.width !== width || mask.height !== height) mask = await ctx.image.resize(mask, width, height)
+  const file = join(ctx.dir, 'mask.png')
+  await ctx.image.write(mask, file)
+  return file
+}
+
 const inpaint: EditStepRunner = {
   plan(call) {
     const s = settingsOf<Inpaint>(call)
@@ -76,19 +95,26 @@ const inpaint: EditStepRunner = {
     }
   },
   async run(call, ctx) {
-    const s = settingsOf<Inpaint>(call)
-    const { width, height } = call.input
-    // The mask was painted on the picture as it was then; a step before it may since have changed its size.
-    let mask = gray(await ctx.image.read(call.assets['mask'] ?? ''))
-    if (mask.width !== width || mask.height !== height) mask = await ctx.image.resize(mask, width, height)
-    const file = join(ctx.dir, 'mask.png')
-    await ctx.image.write(mask, file)
-    const { strength, seed, count } = s
+    const { strength, seed, count, ...s } = settingsOf<Inpaint>(call)
+    const mask = await maskFile(call, ctx)
     const prompt = s.prompt || call.description
-    return drawn(await ctx.redraw({ input: call.input.path, mask: file, prompt, strength, seed, count, ...asked(s.model) }))
+    return drawn(await ctx.redraw({ input: call.input.path, mask, prompt, strength, seed, count, ...asked(s.model) }))
   },
   // Version 1 left the model to the app.
   migrate: (settings) => ({ ...settings, model: '' }),
+}
+
+const erase: EditStepRunner = {
+  plan(call) {
+    const { model } = settingsOf<Erase>(call)
+    const { width, height } = call.input
+    return { output: { width, height }, calls: [{ task: 'erase', width, height, ...asked(model) }] }
+  },
+  async run(call, ctx) {
+    const { model } = settingsOf<Erase>(call)
+    const ask = { input: call.input.path, mask: await maskFile(call, ctx), prompt: '', strength: 1, seed: null, mode: 'erase' as const }
+    return drawn(await ctx.redraw({ ...ask, ...asked(model) }))
+  },
 }
 
 const outpaint: EditStepRunner = {
@@ -142,7 +168,15 @@ const adjustment: EditStepRunner = {
 }
 
 /** The runner of each step the manifest declares. */
-const RUNNERS: Record<string, EditStepRunner> = { adjust: adjustment, crop: adjustment, tone: adjustment, inpaint, outpaint, upscale }
+const RUNNERS: Record<string, EditStepRunner> = {
+  adjust: adjustment,
+  crop: adjustment,
+  tone: adjustment,
+  inpaint,
+  erase,
+  outpaint,
+  upscale,
+}
 
 export function activate(context: PluginContext): void {
   for (const [id, runner] of Object.entries(RUNNERS)) context.editSteps.register(id, runner)

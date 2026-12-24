@@ -1,5 +1,5 @@
 import { CommandError, defineCommand, type NodeRecord, type Transaction } from '@picreation/core'
-import { IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import { IMAGE, readImage } from '@picreation/kernel/shared/image'
 import { placeAfter, withDrafts, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -28,7 +28,7 @@ afterEach(() => {
 
 const write = (tx: Transaction, id: string, change: (steps: Step[]) => Step[]) => {
   const node = tx.document.nodes[id]!
-  tx.put('nodes', { ...node, params: { ...node.params, steps: change((node.params as ImageParams).steps) } })
+  tx.put('nodes', { ...node, params: { ...node.params, steps: change(readImage(node)!.steps) } })
 }
 const commands = [
   defineCommand({
@@ -59,9 +59,9 @@ const step = (id: string, settings: Step['settings'], more: Partial<Step> = {}):
   ...{ id, kind: 'test.steps:paint', version: 1, on: true, settings },
   ...more,
 })
-/** Picture `p` with `steps`, open on a page that a second window of the same person's works beside. */
+/** Picture `p` with `steps`, or with no list of them, open on a page that a second window of the same person's works beside. */
 function open(...steps: Step[]) {
-  const params = { name: '灯塔', recipe: null, results: [], current: 0, size: 256, steps, outputs: {} }
+  const params = { name: '灯塔', recipe: null, results: [], current: 0, size: 256, outputs: {}, ...(steps.length && { steps }) }
   const p: NodeRecord = { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params }
   const session = {
     principal: { id: 'me', scopes: ['view', 'edit', 'run'] },
@@ -84,7 +84,7 @@ function open(...steps: Step[]) {
     /** What the other window sets its tool `id` to, or has it run. */
     otherTool: (id: string, settings: Step['settings'], on = false) =>
       page.others('image.putStep', { id: 'p', after: null, step: step(id, settings, { on }) }),
-    kept: () => (page.nodes()['p']!.params as ImageParams).steps,
+    kept: () => readImage(page.nodes()['p'])!.steps,
   }
 }
 const taken = (over?: string) => ({ taken: { kind: 'test.steps:paint', version: 1, settings: { text: '' }, after: null, over } })
@@ -121,6 +121,13 @@ it('sends what one tool after another is set to in a row, each once the one befo
   expect(page.saves).toHaveBeenCalledTimes(1)
   await release()
   expect([page.saves.mock.calls.length, said(page.kept())]).toEqual([2, ['d? 月', 's 日']])
+})
+
+it('sets a tool on a picture that a plugin made without a list of steps', async () => {
+  const page = open()
+  page.set('d', { text: '月' }, taken())
+  await page.pass()
+  expect([said(page.kept()), vi.mocked(toast).mock.calls]).toEqual([['d? 月'], []])
 })
 
 it('runs a step only once this page has the project with what was set of it, though the project has it before', async () => {

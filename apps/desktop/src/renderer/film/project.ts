@@ -20,7 +20,7 @@ import { joinsFollowed } from '@picreation/kernel/shared/shots'
 import { placeAfter, stepsOf, type Step } from '@picreation/kernel/shared/steps'
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { wordsOf } from '../../shared/failure'
-import { cardOf, commandFor, commandOf, partsOf, withParts } from '../actions/cards'
+import { cardOf, commandFor, commandOf, partsOf, stepsIn, withParts } from '../actions/cards'
 import { explain, isOutdated } from '../actions/refusal'
 import { api, randomId } from '../bridge'
 import { isReloading } from '../reload'
@@ -577,8 +577,8 @@ class Writer {
   private async askPlugin(edit: Edit, { id, step, had }: NonNullable<ReturnType<typeof olderIn>>): Promise<void> {
     const { documentId } = this.seen
     const card = cardOf(id)!
-    const steps = (this.card(card)?.params['steps'] ?? []) as Step[]
-    const all = (this.now(id)?.['steps'] ?? []) as Step[]
+    const steps = stepsIn(this.card(card)?.params)
+    const all = stepsIn(this.now(id))
     const after =
       stepsOf({
         steps: all.slice(
@@ -725,7 +725,7 @@ export function changeStep(
   const { version, taken, updated, seen, on, visit } = how
   const { nodes } = store.state.doc
   const who = drafterOf(store.state)
-  const steps = nodes[id]?.params['steps'] as Step[] | undefined
+  const steps = nodes[id] && stepsIn(nodes[id].params)
   const now = steps?.find((s) => s.id === step && (s.draft === undefined || s.draft === who))
   const { after = null, over, ...tool } = taken ?? {}
   const was = now ?? (taken && ({ id: step, on: false, draft: who, ...tool } as Step))

@@ -18,7 +18,7 @@ import {
 import { stepBadge, stepChecksKey } from './stepState'
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
@@ -59,7 +59,7 @@ it.each([
     undefined,
   ],
 ])('a task is blocked when %s', (_, backend, reason) =>
-  expect(taskBlocker('remove-background', backend as unknown as BackendInfo)).toBe(reason),
+  expect(taskBlocker('remove-background', backend as unknown as BackendInfo, true)).toBe(reason),
 )
 
 const file = (n: number) => `${String(n).repeat(64)}.png`
@@ -133,7 +133,11 @@ const removal = {
 } as unknown as Contribution<'editSteps'>
 
 /** Backends `fal` and `local`, with model `m` of `fal` able to do `task`; `starting` while one has not reported yet. */
-const offering = (task: string, fal: { missing?: string } = {}, starting = false): Pick<BackendInfo, 'starting' | 'models' | 'backends'> =>
+const offering = (
+  task: string,
+  fal: Partial<BackendInfo['backends'][number]> = {},
+  starting = false,
+): Pick<BackendInfo, 'starting' | 'models' | 'backends'> =>
   ({
     ...(starting ? { starting } : {}),
     models: [
@@ -153,17 +157,50 @@ it.each([
     offering('remove-background', { missing: 'API 密钥' }),
     '「fal」能抠图：先在「引擎与平台」中填写「fal」的API 密钥',
   ],
+  [
+    'its platform refused the key',
+    offering('remove-background', { cloud: true, key: { state: 'invalid', reason: '401' } }),
+    '「fal」能抠图：先在「引擎与平台」中更换「fal」的密钥',
+  ],
+  [
+    'only a machine paid for by the time offers it, which runs what is sent there alone',
+    offering('remove-background', { machine: 'm-a', billed: true }),
+    '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台',
+  ],
 ])('a step whose task no ready backend offers is marked unavailable with the kernel’s reason: %s', (_, backends, reason) => {
-  expect(availability([removal], backends).get('test.bg:remove')).toBe(reason)
+  expect(availability([removal], backends, true).get('test.bg:remove')).toBe(reason)
+})
+
+it('a step that reads depth, which no platform does, is not sent to one', () => {
+  const reads = { ...removal, data: { ...removal.data, needs: ['depth'] } }
+  expect([...availability([reads], offering('segment'), true).values()]).toEqual(['没有能生成深度图的模型：在「引擎与平台」中安装引擎'])
 })
 
 it('no step is marked unavailable while a backend is still starting', () => {
-  expect(availability([removal], offering('segment', {}, true)).size).toBe(0)
+  expect(availability([removal], offering('segment', {}, true), true).size).toBe(0)
+})
+
+/** An engine of this computer, not installed, that offers to download a model for `task`. */
+const uninstalled = (task: string) => ({
+  id: 'onnx',
+  name: 'ONNX Runtime',
+  plugin: 'test.onnx',
+  ready: false,
+  library: { items: [{ id: 'cut', kind: 'model', name: 'BiRefNet', size: 181e6, state: 'available', capabilities: [task] }] },
+})
+
+it.each([
+  ['is not greyed on a page that may install it', true, undefined],
+  ['sends a server’s member to the owner', false, '「ONNX Runtime」能抠图：联系所有者安装'],
+])('a step whose task an engine here can be set up for %s, whatever platform lacks its key', (_, mayInstall, reason) => {
+  const info = offering('remove-background', { missing: 'API 密钥', cloud: true })
+  const backends = [...info.backends, uninstalled('remove-background')] as BackendInfo['backends']
+  expect(availability([removal], { ...info, backends }, mayInstall).get('test.bg:remove')).toBe(reason)
 })
 
 it('a step whose tasks a ready backend offers, or that needs none, is available', () => {
   const free = { ...removal, id: 'crop', data: { name: '裁剪', needs: [] } } as unknown as Contribution<'editSteps'>
-  expect(availability([removal, free], offering('remove-background')).size).toBe(0)
+  expect(availability([removal, free], offering('remove-background'), true).size).toBe(0)
 })
 
 it.each([
@@ -318,6 +355,15 @@ it('a step says the run for another result of it failed, though the one it has i
   const output = { asset: '9.png', width: 4, height: 4, made: { input: '1.png', step: callOf(step) } }
   const [link] = chain('1.png', [step], { s: output })
   expect([stepBadge(link!, undefined), stepBadge(link!, undefined, undefined, '显存不足')?.tip]).toEqual([null, '失败：显存不足'])
+})
+
+it.each([
+  ['does not run on this system reads 不支持', 'unsupported', '不支持：「小工具」能抠图，需要 macOS 14'],
+  ['crashed reads 未启动', 'stopped', '未启动：「小工具」能抠图，需要 macOS 14'],
+] as const)('a step whose engine %s, not as an error', (_, cause, tip) => {
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} }
+  const [link] = chain('1.png', [step], {})
+  expect(stepBadge(link!, { blocker: '「小工具」能抠图：需要 macOS 14', cause })).toMatchObject({ tone: 'neutral', tip })
 })
 
 it('a step a run failed on says so while its engine starts again', () => {

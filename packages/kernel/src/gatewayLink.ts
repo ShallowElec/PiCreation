@@ -8,7 +8,7 @@ import type { KernelReport, ShellMessage } from './cli'
 import type { ProjectRole } from './shared/gateway'
 import { KernelError, type ErrorCode } from './shared/rpc'
 import { told } from './told'
-import type { Person } from './workspace'
+import type { Person, PersonPatch } from './workspace'
 
 /** The accounts that may open a project: its owner's, and those of the members it is shared with; a type, as `Refused`. */
 export type ProjectPeople = { owner: string; members: string[] }
@@ -18,7 +18,7 @@ export interface GatewayAsks {
   /** The person's own state, as the gateway keeps it. */
   person: { ask: { account: string }; answer: Person }
   /** Sets the fields `patch` names on the person's latest state; answers the state after. */
-  patch: { ask: { account: string; patch: Partial<Person> }; answer: Person }
+  patch: { ask: { account: string; patch: PersonPatch }; answer: Person }
   /** Makes a new project of the person's; answers its address. */
   create: { ask: { account: string }; answer: { navigate: string } }
   /**

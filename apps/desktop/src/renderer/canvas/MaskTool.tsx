@@ -7,8 +7,10 @@
  * the picture (MarkStrip.tsx).
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from 'react'
+import { equal } from '@picreation/core'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
+import { perRun, type Listed } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useIsStoring, useUnstored } from '../unsaved'
@@ -39,12 +41,14 @@ interface MaskState {
   status: { text: string; bad: boolean; detail?: string; again?: () => void } | null
   /** What the last click asked the engine for: `over` gives it up. Nothing of it is on the mask yet, so nothing is unsaved. */
   search: { over: AbortController; done: Promise<Looked> } | null
+  /** An object was clicked, and what looks for it is still to be fetched. */
+  pending: boolean
 }
 
 /** The brush's sizes, as shares of the picture's width, and the step `[` and `]` change it by, as its slider does. */
 export const BRUSH = { min: 0.01, max: 0.25, step: 0.01 }
 
-let state: MaskState = { mode: 'brush', size: 0.06, sizing: false, erase: false, status: null, search: null }
+let state: MaskState = { mode: 'brush', size: 0.06, sizing: false, erase: false, status: null, search: null, pending: false }
 const listeners = new Set<() => void>()
 function update(patch: Partial<MaskState>): void {
   state = { ...state, ...patch }
@@ -71,6 +75,9 @@ export function chooseMaskMode(mode: MaskMode, blocker?: string): void {
 /** Sets whether the tool takes away from the mask. */
 export const eraseMask = (erase: boolean): void => update({ erase })
 
+/** How long, in ms, after a price came a click is no yes to it: it may have been on its way before that could be read. */
+const YES_AFTER_MS = 500
+
 /** How long, in ms, after the brush's size last changed its ring still shows in the middle of the picture. */
 const SIZED_MS = 700
 let sized: ReturnType<typeof setTimeout> | undefined
@@ -90,6 +97,8 @@ export function resizeBrush(by: -1 | 1): void {
 
 /** Settles once the object being looked for is no longer, with how that ended; undefined while none is. */
 export const objectFound = (): Promise<Looked> | undefined => state.search?.done
+/** Whether an object was clicked that nothing can look for yet. */
+export const objectPending = (): boolean => state.pending
 export const useFindsObject = (): boolean => useSyncExternalStore(subscribe, () => state.search !== null)
 
 /**
@@ -172,6 +181,7 @@ interface Selecting {
 /** Ends the object being selected: later clicks start another. */
 function endObject(object: RefObject<Selecting | null>): void {
   object.current = null
+  if (state.pending) update({ pending: false })
   dropSearch()
 }
 
@@ -219,13 +229,18 @@ export async function invertMask(mask: string | null, width: number, height: num
 
 /**
  * The mask on the picture, in world units over its box (`style`): `width` × `height` are the picture's pixels, which
- * the mask has too; `source` is the picture the step reads, where an object is looked for.
+ * the mask has too; `source` is the picture the step reads, where an object is looked for. What looks for it may still
+ * have to be fetched (`waits`, see FirstUse.tsx): objects are clicked all the same, and found once it is there. With
+ * `platform`, the model there looks for it, as the person chose (objectPlace.tsx), at the clicks made since.
  */
 export function MaskTool({
   style,
   width,
   height,
   source,
+  waits,
+  platform,
+  onPlatform,
   mask,
   file,
   onMask,
@@ -235,6 +250,10 @@ export function MaskTool({
   width: number
   height: number
   source: string
+  waits: boolean
+  platform?: Listed | undefined
+  /** Hears the prices the next click agrees to, after one that was not sent as `platform` asks more. */
+  onPlatform(at: Listed): void
   mask: string | null
   /** What the mask is stored for, as `unsaved.ts` has it. */
   file: string
@@ -262,6 +281,11 @@ export function MaskTool({
   const [isStoring, isUnstored] = [useIsStoring(file), useUnstored(file) !== undefined]
   /** The object being selected; each answer replaces its part of the mask, starting again from `before`. */
   const object = useRef<Selecting | null>(null)
+  /**
+   * The place a click went to (`of`) at what it asks (`at`), once the click was not sent for that, which the status says
+   * since `since`: a later click is the yes to it only while the status still does and clicks still go to `of`.
+   */
+  const dearer = useRef<{ at: Listed; of: Listed; status: MaskState['status']; since: number } | undefined>(undefined)
   /**
    * The `onMask` of the latest render: it puts the mask into the step as the step is then, and a store may end after
    * another setting of the step changed, which an older one would put back.
@@ -415,32 +439,72 @@ export function MaskTool({
     now.points = [...now.points, point]
     object.current = now
     setPicked({ points: now.points, erase: now.erase })
+    if (waits) update({ pending: true })
+    else look()
+  }
+  /** Looks for the object clicked, at all its points, and puts what is found into the mask. */
+  const look = () => {
+    const ctx = context()
+    const now = object.current
+    const point = now?.points.at(-1)
+    if (!ctx || !now || !point) return
+    const { current: told } = dearer
+    dearer.current = undefined
+    const yes = !!told && told.status === state.status && equal(told.of, platform) && performance.now() - told.since >= YES_AFTER_MS
+    const place = yes ? told.at : platform
+    if (yes) onPlatform(told.at)
     // Each click asks again with all of them, so only the last one's answer counts.
     dropSearch()
     const over = new AbortController()
     const { signal } = over
     const given = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)))
-    const look = async () => pixelsOf(await api.selectObject(source, now.points), width, height)
+    const find = async () => {
+      const selected = await api.selectObject(source, now.points, ...(place === undefined ? [] : [place]))
+      // No mask is the answer to no points alone.
+      return typeof selected === 'string' ? pixelsOf(selected, width, height) : selected!
+    }
+    /** The object stays as its last answer drew it; a click that found nothing, as `status` says why, is not one of its points. */
+    const refuse = (status: NonNullable<MaskState['status']>): Looked => {
+      now.points = now.points.filter((q) => q !== point)
+      setPicked({ points: now.points, erase: now.erase })
+      update({ search: null, status })
+      return 'failed'
+    }
     const draw = async (): Promise<Looked> => {
       try {
-        const found = await Promise.race([look(), given])
+        const found = await Promise.race([find(), given])
         if (signal.aborted) return 'dropped'
+        if ('why' in found) {
+          const status = { text: found.why, bad: true }
+          const prices = found.cost ? [perRun(found.cost)] : []
+          if (place) dearer.current = { at: { ...place, prices }, of: place, status, since: performance.now() }
+          return refuse(status)
+        }
         ctx.putImageData(new ImageData(mergeObject(now.before.data, found, now.erase), width, height), 0, 0)
       } catch (error) {
         if (signal.aborted) return 'dropped'
-        // The object stays as its last answer drew it; a click that found nothing is not one of its points.
-        now.points = now.points.filter((q) => q !== point)
-        setPicked({ points: now.points, erase: now.erase })
         const { message: text, ...said } = act.wordsOf(error)
-        update({ search: null, status: { text, bad: true, ...said } })
-        return 'failed'
+        return refuse({ text, bad: true, ...said })
       }
       update({ search: null, status: null })
       keep()
       return 'drawn'
     }
-    update({ search: { over, done: draw() }, status: { text: '正在分析图片…', bad: false } })
+    update({ pending: false, search: { over, done: draw() }, status: { text: '正在分析图片…', bad: false } })
   }
+  const looks = useRef(look)
+  looks.current = look
+  const waited = useRef(waits)
+  useEffect(() => {
+    const kept = waited.current && object.current
+    waited.current = waits
+    if (mode !== 'object' || waits) return
+    // Kept until what it needs was there, or until the person named a platform beside its price, which is their yes to it.
+    if (kept) looks.current()
+    // Looking at a picture takes an engine seconds and the mask of a click a tenth of one, so it looks before the first
+    // click. If it cannot, that click says why. A model with a price would charge for the look.
+    else if (platform === undefined) api.selectObject(source, []).catch(() => undefined)
+  }, [mode, waits, source, platform])
 
   /**
    * Ends the stroke or the lasso being drawn. What the brush painted shows already, so it is stored either way; a lasso

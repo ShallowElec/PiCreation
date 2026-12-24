@@ -36,6 +36,7 @@ import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
 import { pathsOf, renamedRecipe, type DownloadsState, type ModelsState } from '@picreation/kernel/shared/models'
+import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import type { UpdateState } from '../shared/shell'
 import type { Draft, RunsWith } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
@@ -109,6 +110,8 @@ export interface State {
   filmJob: FilmJob | null
   settings: Settings
   preferences: Preferences
+  /** The two as the kernel last told them, without the page's own changes it has not answered yet (`noteSaving`). */
+  told: { settings: Settings; preferences: Preferences }
   /** This browser's canvas appearance, stored locally for this person and never sent with a project. */
   background: CanvasBackground
   app: AppInfo
@@ -380,6 +383,38 @@ const NONE: ReadonlySet<string> = new Set()
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
 
+/** What the page changed for its person: some of their preferences, or of their defaults for new pictures. */
+interface Saving {
+  preferences?: PreferencesPatch
+  settings?: Partial<State['settings']>
+}
+
+/** The page's changes for its person the kernel has not answered yet, in the order sent. */
+const saving = new Set<Saving>()
+
+/** What the page shows of its person: what the kernel `told`, with the page's changes still on their way over it. */
+const withSaving = (told: State['told']): Pick<State, 'told' | 'settings' | 'preferences'> => ({
+  told,
+  settings: Object.assign({}, told.settings, ...[...saving].map((s) => s.settings)) as State['settings'],
+  preferences: [...saving].reduce((now, s) => withPreferences(now, s.preferences ?? {}), told.preferences),
+})
+
+/**
+ * Notes `change` as on its way until `answer`, so what the kernel says of the state before it does not undo it here. One
+ * that fails was not kept, so `store` goes back to what is.
+ */
+export async function noteSaving(store: Store, change: Saving, answer: Promise<unknown>): Promise<void> {
+  saving.add(change)
+  try {
+    await answer
+  } catch (error) {
+    saving.delete(change)
+    store.set(withSaving(store.state.told))
+    throw error
+  }
+  saving.delete(change)
+}
+
 /** The channels whose payload replaces part of the page's copy, and the part. A channel the page keeps is a row here. */
 const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   runs: (runs) => ({ runs: runMap(runs) }),
@@ -403,7 +438,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   clients: (clients) => ({ clients }),
   closed: (closed) => ({ closed }),
   save: (saved) => ({ saved }),
-  person: ({ settings, preferences }) => ({ settings, preferences }),
+  person: ({ settings, preferences }) => withSaving({ settings, preferences }),
 }
 
 /** Hands each kept channel's part of the state to `apply`, as it arrives. */
@@ -436,6 +471,7 @@ const fromSession = (session: Session) => ({
   doc: session.document,
   runs: runMap(session.runs),
   openRequests: session.openRequests ?? [],
+  told: { settings: session.settings, preferences: session.preferences },
 })
 
 /** The newest revision the page's own commands brought the document to, since the session was last taken. */

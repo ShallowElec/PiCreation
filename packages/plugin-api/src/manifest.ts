@@ -12,13 +12,15 @@ import { explainIssues } from './issues'
  * fields and former ids, an imported recipe's model and plugin values, the request an export carries, and an engine's
  * page and editor. 0.7.2 adds a credential field's steps, a credential listener that the app waits for, the settings
  * a model takes and keeps fixed and whether its engine opens it, an imported model's name and what an import left
- * unread, an exporter's recipe as text other tools read, the failure of a run too little GPU memory was free for,
- * models of several files offered as one download, a model file's header, the grid of a model's sizes, why a model
- * cannot run on the machine, an engine that wants its pictures upright and opaque, the task `camera-angle`, which way a
- * program failed to start, the most memory a card may have whose driver does not say, what a result did not follow of its
- * request (`Made.note`), and for what a request to a platform costs: the platform's page of jobs, a note before the
- * request leaves and once it is over, how its job stands, and a run that is no longer watched though not cancelled. 0.7.3
- * adds whether an importer keeps what it reads, a failure's code for a job whose result came too late, and an edit step's
+ * unread, an exporter's recipe as text other tools read, what a model a library offers can do and whether its download
+ * is paused, a model that runs on the processor alone, a program that gives way to others, the task `erase` with a
+ * redraw's mode for it, the task `depth`, the failure of a run too little GPU memory was free for, models of several
+ * files offered as one download, a model file's header, the grid of a model's sizes, why a model cannot run on the
+ * machine, an engine that wants its pictures upright and opaque, the task `camera-angle`, which way a program failed to
+ * start, the most memory a card may have whose driver does not say, what a result did not follow of its request
+ * (`Made.note`), and for what a request to a platform costs: the platform's page of jobs, a note before the request
+ * leaves and once it is over, how its job stands, and a run that is no longer watched though not cancelled. 0.7.3 adds
+ * whether an importer keeps what it reads, a failure's code for a job whose result came too late, and an edit step's
  * icon, group, order, button word and whether it is retired.
  */
 export const API_VERSION = '0.7.3'

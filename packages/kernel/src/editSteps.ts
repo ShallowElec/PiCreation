@@ -29,20 +29,21 @@ import {
   type TaskRequest,
 } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
-import { ModelMissing, Starting, type Backends, type CallCheck, type RunProgress } from './backend'
+import { ModelMissing, Starting, type Backends, type CallCheck, type RunProgress, type TaskCall } from './backend'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { Paying } from './paid'
 import { PluginError, type InvokeOptions } from './pluginHost'
+import { maskBox, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
-import { originAccount, PluginGone, RunFailure, Unwatched, type RunOrigin } from './runs'
+import { originAccount, PluginGone, RunFailure, Unwatched, type Aside, type RunOrigin } from './runs'
 import { STRUCK_REASON } from './shared/api'
 import { money, readImage, sumCosts, type Recipe } from './shared/image'
-import { dearerWords, placesShown, type EngineWait, type NamedPlaces } from './shared/places'
+import { dearerWords, placesShown, type EngineWait, type NamedPlaces, type ShownStep } from './shared/places'
 import { because, UNKNOWN, worded } from './shared/reason'
-import { costSchema, invalidSettings, sizeBlocker, type StepCause, type StepCheck } from './shared/steps'
-import { unpaid, type SpendGate } from './spend'
+import { costSchema, invalidSettings, sizeBlocker, type Hourly, type StepCause, type StepCheck, type Unpriced } from './shared/steps'
+import { beyond, NOTHING, together, type Estimate, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
 export interface ContributedStep {
@@ -66,6 +67,8 @@ export interface StepInput {
 
 /** Steps of one picture, in order, and what the first of them reads. */
 export interface StepJob {
+  /** The picture they are steps of. */
+  node: string
   /** Null while the picture has nothing to edit yet; without an `asset`, for a check, one still to be made (`pictureToCome`). */
   input: StepInput | Omit<StepInput, 'asset'> | null
   steps: ContributedStep[]
@@ -78,7 +81,7 @@ export interface StepJob {
   /** The account a check is for: whose keys its engine calls would sign in with and where they run its models. */
   account?: string
   /** For a check of what a run would do: where each step goes, by its id (`TaskCall.named`), and what the person was told it costs. */
-  named?: Record<string, { places: NamedPlaces; cost: Cost[] }>
+  named?: Record<string, Omit<ShownStep, 'places'> & { places: NamedPlaces }>
 }
 
 /** What a run of steps reports and where their outputs go. */
@@ -90,7 +93,13 @@ export interface StepHooks {
    * What the budget gate weighed the run at, which its engine calls use up as they are made; none when it was not
    * weighed, as a run of the person's with no budget is not.
    */
-  weighed?: Cost[]
+  weighed?: Estimate
+  /** What its checks said each step costs, by its id: an engine call past its step's plan leaves the later ones theirs. */
+  planned?: Record<string, Estimate>
+  /** Hears what an engine call may cost past what the run was weighed at, as the gate lets it go: the run costs that too now. */
+  exceeds?(past: Estimate): void
+  /** How the run asks the person, so that its question holds up no other run; left out where none waits behind it. */
+  aside?: Aside
   /** What its checks named as it was started, which each step's engine calls go to (`TaskCall.named`), by the step's id. */
   named: Record<string, NamedPlaces>
   progress(progress: RunProgress): void
@@ -102,6 +111,8 @@ export interface StepHooks {
    * new in it with a model, as an AI label names them; none when no model did.
    */
   store(step: ContributedStep, made: StepMade, input: string, spent: Cost[], producer?: string): Promise<StepInput>
+  /** Hears what the engine calls of `step` cost that failed after them and has nothing to store: that money is spent too. */
+  failed?(step: ContributedStep, spent: Cost[]): void
   /** What follows the requests `step` makes to platforms, which cost money (paid.ts). */
   pay(step: ContributedStep): Paying
   /** The run only fetches what its steps were sent before, which costs nothing more, so nothing of it is weighed. */
@@ -132,7 +143,10 @@ export interface StepRuns {
 export interface EditStepsDeps {
   contributions: Pick<Contributions, 'get'>
   invoke: StepInvoke
-  backends: Pick<Backends, 'checkTask' | 'checkRedraw' | 'checkInstruct' | 'task' | 'redraw' | 'instruct' | 'producer'>
+  backends: Pick<
+    Backends,
+    'checkTask' | 'checkRedraw' | 'checkInstruct' | 'priceable' | 'task' | 'redraw' | 'instruct' | 'erase' | 'producer'
+  >
   /** The kernel's picture codec, with writing in the format a path's extension names. */
   codec: Codec & { write(bitmap: Bitmap, path: string): Promise<void> }
   /** The file to hand on for a project asset, a picture's upright; null when the project has none of that id. */
@@ -148,6 +162,8 @@ export interface EditStepsDeps {
 /** A plan or a migration is quick work; a plugin that takes longer is stuck, and its card says so. */
 const ASK_TIMEOUT_MS = 3_000
 const UNRESPONSIVE = '插件无响应'
+/** Why a call its model's check refuses without a reason is not made. */
+const CANNOT_RUN = '当前模型不能运行这一步：换一个模型'
 /** The tasks `ctx.redraw` runs, which a plan's calls for them are checked as: on the model that runs them, tile by tile. */
 const REDRAWS = new Set(['image-to-image', 'inpaint'])
 /** The task `ctx.redraw` runs in instruct mode, which a plan's calls for it are checked as: at the size it draws. */
@@ -199,6 +215,25 @@ const madeSchema = z.object({
 
 /** A failure of the plugin's, in words for the card. */
 const inside = (dir: string, file: string) => resolve(file).startsWith(resolve(dir) + sep)
+
+/** Engine call `c` as the task the backends are asked about for `account`, drawing with `recipe` on media of `kind`. */
+const taskOf = (
+  c: PlannedCall,
+  recipe: Recipe,
+  kind: StepMedia['kind'],
+  account: string | undefined,
+  named: NamedPlaces | undefined,
+): TaskCall => ({
+  task: c.task,
+  recipe,
+  kind,
+  width: c.width,
+  height: c.height,
+  ...(c.model ? { model: c.model } : {}),
+  ...(named ? { named } : {}),
+  ...(c.duration === undefined ? {} : { duration: c.duration }),
+  ...(account === undefined ? {} : { account }),
+})
 
 /** A step ready to plan or run: whose it is, and the call its runner gets. */
 interface Prepared {
@@ -267,9 +302,19 @@ interface RunScope {
   /** The step's name, for the person. */
   name: string
   /** What is left of what the run was weighed at, shared by its steps: what its engine calls cost past it is weighed again. */
-  room: { left: Cost[] }
+  room: Estimate
+  /** What of it the steps after this one are planned to cost. */
+  later: Estimate
+  exceeds: (past: Estimate) => void
+  /** The picture whose run it is, and each call at a price nobody knows that the run was let make so far, made or not. */
+  node: string
+  unpriced: Unpriced[]
   named: NamedPlaces
   origin: RunOrigin
+  /** Settles once the engine calls and questions so far have ended. */
+  before: Promise<unknown>
+  /** Asks the person (`StepHooks.aside`); a no ends the run. */
+  aside: Aside
   pay: Paying
   collects: boolean
   /** Why its last engine call that failed did. */
@@ -278,6 +323,19 @@ interface RunScope {
   open?: RunFailure
   /** Its engine calls that went to a platform, each resolved as it has ended, when `open` says how. */
   paying: Promise<void>[]
+}
+
+/**
+ * Does `work` once `scope`'s engine calls and questions so far have ended, so that no engine works for a run that stands
+ * aside for an answer (`Aside`).
+ */
+function inTurn<T>(scope: RunScope, work: () => Promise<T>): Promise<T> {
+  const done = scope.before.then(() => {
+    scope.signal.throwIfAborted()
+    return work()
+  })
+  scope.before = done.catch(() => undefined)
+  return done
 }
 
 export class EditSteps implements StepRuns {
@@ -338,7 +396,8 @@ export class EditSteps implements StepRuns {
   async run(job: StepJob & { input: StepInput }, hooks: StepHooks): Promise<void> {
     const steps = job.steps.filter((s) => s.on)
     let input = job.input
-    const room = { left: hooks.weighed ?? [] }
+    const room: Estimate = { ...(hooks.weighed ?? NOTHING) }
+    const unpriced = [...room.unpriced]
     for (const [i, step] of steps.entries()) {
       const path = await this.#d.assetPath(input.asset)
       if (!path) throw new Error('要编辑的图在项目里找不到了')
@@ -355,6 +414,8 @@ export class EditSteps implements StepRuns {
       const dir = await this.#d.requests.folder(prepared.plugin, 'step')
       const run = randomUUID()
       const ended = new AbortController()
+      /** Settles once the run is back from the last question it stood aside for. */
+      let back: Promise<unknown> = Promise.resolve()
       const pay = hooks.pay(step)
       const scope: RunScope = {
         plugin: prepared.plugin,
@@ -368,8 +429,22 @@ export class EditSteps implements StepRuns {
         spent: [],
         name: prepared.contribution.name,
         room,
+        later: together(steps.slice(i + 1).map((s) => hooks.planned?.[s.id] ?? NOTHING)),
+        exceeds: (past) => hooks.exceeds?.(past),
+        node: job.node,
+        unpriced,
         named: hooks.named[step.id] ?? {},
         origin: hooks.origin,
+        before: Promise.resolve(),
+        aside: (ask) => {
+          const answered = (hooks.aside ? hooks.aside(ask) : ask()).catch((error: unknown) => {
+            // It has no place in the queue to go on in, whatever the plugin makes of the refusal.
+            ended.abort(error)
+            throw error
+          })
+          back = answered.catch(() => undefined)
+          return answered
+        },
         pay: async (...asked) => {
           // A step that is over orders nothing more, but one the person cancelled may have a job to call off.
           if (!hooks.signal.aborted) ended.signal.throwIfAborted()
@@ -378,7 +453,10 @@ export class EditSteps implements StepRuns {
         collects: !!hooks.collects,
         paying: [],
       }
+      const aside: Aside = (ask) => inTurn(scope, () => scope.aside(ask))
       this.#runs.set(run, scope)
+      const ran = { ...step, version: prepared.version, settings: prepared.settings }
+      let stored = false
       try {
         const made = await this.#d.invoke(prepared.plugin, prepared.step, 'run', [prepared.call, { run, dir } satisfies StepRunScope], {
           // Like a generation, a step's run may take as long as it takes; the user sees its progress and can cancel it.
@@ -388,13 +466,22 @@ export class EditSteps implements StepRuns {
           // What the step spends on its plugin's own platform is the run's starter's, as its engine calls are, and so are
           // the questions it asks.
           ...(scope.origin.account === undefined ? {} : { account: scope.origin.account }),
+          aside,
           spend: ({ signal, ...spend }) => {
             scope.producer ??= scope.plugin
-            return this.#d.spend.run({ ...scope.origin, ...spend, signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal })
+            return this.#d.spend.run({
+              ...scope.origin,
+              ...spend,
+              aside,
+              signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal,
+            })
           },
         })
+        // While a question the plugin did not wait for is open, the next step would work without a place in the queue.
+        await back
+        scope.signal.throwIfAborted()
         const valid = validMade(made, dir)
-        const ran = { ...step, version: prepared.version, settings: prepared.settings }
+        stored = true
         input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid), scope.producer)
       } catch (error) {
         if (error instanceof PluginGone) {
@@ -403,6 +490,7 @@ export class EditSteps implements StepRuns {
           // What that job may cost is known as its call ends, within the time a platform is given for that.
           await Promise.race([Promise.all(scope.paying), goneOn(hooks.signal)])
         }
+        if (!stored) hooks.failed?.(ran, sumCosts(scope.spent))
         throw this.#why(scope, error)
       } finally {
         // A call the plugin left running would go on spending, and writing into a folder that is about to go.
@@ -439,16 +527,22 @@ export class EditSteps implements StepRuns {
     const { codec } = this.#d
     const files = runFiles(scope)
     const [input, mask] = await Promise.all([codec.read(readable(files, r.input)), r.mask ? codec.read(readable(files, r.mask)) : null])
+    const account = originAccount(scope.origin)
+    const on = { width: input.width, height: input.height, ...(r.model ? { model: r.model } : {}) }
+    if (r.mode === 'erase') {
+      if (!mask) throw new Error('擦除需要选区')
+      const { recipe, named, signal, progress } = scope
+      const erased = (pay: Paying) => this.#d.backends.erase(recipe, account, r.model, named, { input, mask }, codec, signal, progress, pay)
+      const call = { task: 'erase', ...on }
+      return this.#keep(scope, call, [await this.#paid(scope, call, erased)])
+    }
     const ask = { input, mask, prompt: r.prompt, seed: r.seed, ...(r.count ? { count: r.count } : {}) }
     const call: PlannedCall = {
       task: r.mode === 'instruct' ? INSTRUCT : r.mask ? 'inpaint' : 'image-to-image',
-      width: input.width,
-      height: input.height,
+      ...on,
       ...(r.count ? { count: r.count } : {}),
       ...(r.mask ? { mask: r.mask } : {}),
-      ...(r.model ? { model: r.model } : {}),
     }
-    const account = originAccount(scope.origin)
     const drawn = await this.#paid(scope, call, (pay) =>
       r.mode === 'instruct'
         ? this.#d.backends.instruct(scope.recipe, account, r.model, scope.named, ask, codec, scope.signal, scope.progress, pay)
@@ -463,21 +557,22 @@ export class EditSteps implements StepRuns {
             pay,
           ),
     )
-    scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
     // A redraw with no model of its own is the picture's model's, but the app chooses who follows an instruction.
     const model = r.model ?? (r.mode === 'instruct' ? undefined : scope.recipe.model)
-    scope.producer ??= this.#d.backends.producer({
-      ...call,
-      recipe: scope.recipe,
-      named: scope.named,
-      ...(model ? { model } : {}),
-      ...(account ? { account: account.id } : {}),
-    })
+    return this.#keep(scope, { ...call, ...(model ? { model } : {}) }, drawn)
+  }
+
+  /** Counts what `drawn`, the pictures `call` made, cost towards the run's, and writes them into its folder. */
+  async #keep(scope: RunScope, call: PlannedCall, drawn: Redrawn[]): Promise<Drawn[]> {
+    const { recipe, named } = scope
+    const account = originAccount(scope.origin)
+    scope.spent.push(...drawn.flatMap((d) => (d.cost ? [d.cost] : [])))
+    scope.producer ??= this.#d.backends.producer({ ...call, recipe, named, ...(account ? { account: account.id } : {}) })
     scope.signal.throwIfAborted()
     return Promise.all(
       drawn.map(async ({ bitmap, seed, cost }) => {
         const file = join(scope.dir, `drawn-${randomUUID()}.png`)
-        await writeFile(file, await codec.encode(bitmap))
+        await writeFile(file, await this.#d.codec.encode(bitmap))
         return { file, width: bitmap.width, height: bitmap.height, ...(seed === undefined ? {} : { seed }), ...(cost ? { cost } : {}) }
       }),
     )
@@ -518,15 +613,30 @@ export class EditSteps implements StepRuns {
     return made
   }
 
+  /** Makes engine call `call` of a run by `work`, once its calls and questions before that have ended (`#pay`). */
+  #paid<T>(scope: RunScope, call: PlannedCall, work: (pay: Paying) => Promise<T>): Promise<T> {
+    return inTurn(scope, () =>
+      this.#pay(scope, call, work).catch((error: unknown) => {
+        scope.failed = error
+        throw error
+      }),
+    )
+  }
+
   /**
    * Makes engine call `call` of a run by `work`, through the budget gate as the run's starter's. The call is checked as
    * it is made, not as its plan said, since the plugin is not trusted to keep to the plan; what it costs is taken out of
-   * what the run was weighed at, and only what is past that is weighed on its own: past the budget or what the starter
-   * may spend, the person is asked, and a no fails the run with why. It is checked only when the gate weighs it, as the
-   * person with no budget is held to nothing. What it cost the run records, as for any of its calls.
+   * what the run was weighed at, but for what the steps after it are planned to cost, and only what is past that is
+   * weighed on its own: past the budget or what the starter may spend, the person is asked, and a no fails the run with
+   * why. So is one at a price nobody knows that the run was not weighed with, and one whose check refuses it is not made.
+   * It is checked only when the gate weighs it, as the person with no budget is held to nothing, and then only once who
+   * would run it has started, which it waits for before its turn at the gate, where the wait would hold up every other
+   * request. A yes adds the call to what the run was weighed at, and it is checked again, as its price may have changed
+   * until the run had its place back. It is made once the gate is done with it, as the run counts what it may cost from
+   * there on, and records what it did.
    */
-  async #paid<T>(scope: RunScope, call: PlannedCall, work: (pay: Paying) => Promise<T>): Promise<T> {
-    let done: { value: T } | undefined
+  async #pay<T>(scope: RunScope, call: PlannedCall, work: (pay: Paying) => Promise<T>): Promise<T> {
+    const { recipe, input, origin, signal, named } = scope
     const made = async () => {
       const { promise, resolve } = Promise.withResolvers<void>()
       try {
@@ -535,7 +645,6 @@ export class EditSteps implements StepRuns {
           return scope.pay(...asked)
         })
       } catch (error) {
-        scope.failed = error
         if (error instanceof RunFailure && (error.request ?? error.code === 'expired')) scope.open = error
         throw error
       } finally {
@@ -543,26 +652,46 @@ export class EditSteps implements StepRuns {
       }
     }
     if (scope.collects) return made()
-    await this.#d.spend.run({
-      ...scope.origin,
-      kind: 'spend',
-      title: `${scope.name}调用估算之外的模型`,
-      signal: scope.signal,
-      estimate: async () => {
-        const checked = await this.#price(call, scope.recipe, scope.origin.account, runFiles(scope), scope.input.kind, scope.named)
-        // One that costs more than was shown is refused as it is made, which spends nothing.
-        const cost = checked.dearer ? [] : callCost(call, checked)
-        const past = unpaid(cost, scope.room.left)
-        scope.room.left = unpaid(scope.room.left, cost)
-        return past
-      },
-      spend: async () => {
-        done = { value: await made() }
-        return []
-      },
-    })
-    if (!done) throw new Error('这次编辑已经结束')
-    return done.value
+    const by = origin.account === undefined ? {} : { account: origin.account }
+    const asked = REDRAWS.has(call.task)
+      ? { recipe: call.model ? { ...recipe, model: call.model } : recipe, ...by }
+      : taskOf(call, recipe, input.kind, origin.account, named)
+    let stood: boolean
+    do {
+      stood = false
+      let [costs, past] = [NOTHING, NOTHING]
+      await this.#d.spend.run({
+        ...origin,
+        kind: 'spend',
+        title: `${scope.name}调用估算之外的模型`,
+        signal,
+        aside: (ask) => {
+          stood = true
+          return scope.aside(ask)
+        },
+        more: { node: scope.node, weighed: { cost: scope.room.cost, unpriced: [...scope.unpriced] }, unplanned: true },
+        priceable: (signal) => this.#d.backends.priceable(asked, signal, scope.progress, call.count),
+        estimate: async () => {
+          const checked = await this.#price(call, recipe, origin.account, runFiles(scope), input.kind, named)
+          if (!checked.ok) throw new Error(checked.reason ?? CANNOT_RUN)
+          // One that costs more than was shown is refused as it is made, which spends nothing.
+          costs = checked.dearer ? NOTHING : callEstimate(call, checked)
+          const { past: over, left } = beyond(scope.room, costs)
+          const theirs = beyond(beyond(scope.room, scope.later).past, beyond(left, scope.later).past).past
+          Object.assign(scope.room, together([left, theirs]))
+          past = together([over, theirs])
+          scope.unpriced.push(...past.unpriced)
+          return past.cost
+        },
+        unpriced: () => past.unpriced,
+        spend: async () => {
+          scope.exceeds(past)
+          if (stood) Object.assign(scope.room, together([scope.room, costs]))
+          return []
+        },
+      })
+    } while (stood)
+    return made()
   }
 
   async read(plugin: string, run: string, path: string): Promise<Bitmap> {
@@ -607,14 +736,17 @@ export class EditSteps implements StepRuns {
       output: this.#waitsOn(step, input, why.cause),
     })
     // What the step lacks itself says nothing against its engine: who would run it, and for what, is told beside it. No
-    // other place is offered meanwhile, as the step could not run there either.
+    // other place is offered meanwhile, as the step could not run there either. That nothing would run it comes first, as
+    // no setting mends that; what refuses it as it is may take it once it is set.
     const lacking = async (blocker: string, calls: PlannedCall[]) => {
       const { waits: _waits, ...weighed } = await this.#weigh(step, calls, prepared, job)
-      return { ...(weighed.blocker === undefined ? weighed : { costs: [] }), blocker }
+      if (weighed.blocker === undefined) return { ...weighed, blocker }
+      return weighed.runs || weighed.cause === 'starting' ? { costs: [], blocker } : { ...weighed, blocker: weighed.blocker }
     }
     if (prepared.lacks !== undefined) {
-      const { check, output } = unplanned({ blocker: prepared.lacks })
-      return { check: { ...check, ...(await lacking(prepared.lacks, likelyCalls(prepared))) }, output }
+      const why = await lacking(prepared.lacks, likelyCalls(prepared))
+      const { check, output } = unplanned(why)
+      return { check: { ...check, ...why }, output }
     }
     let plan: z.infer<typeof planSchema>
     try {
@@ -655,9 +787,9 @@ export class EditSteps implements StepRuns {
       const named = job.named && (job.named[step.id] ?? { places: {}, cost: [] })
       const results = await Promise.all(calls.map((c) => this.#price(c, job.recipe, job.account, files, call.input.kind, named?.places)))
       const refused = results.find((r) => !r.ok)
-      const costs = sumCosts(calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
-      const now = calls.flatMap((c, i) => callCost(c, results[i]?.then ? { cost: results[i].then } : (results[i] ?? {})))
-      const dearer = named && (results.find((r) => r.dearer)?.dearer ?? pastShown(now, named.cost, costs))
+      const { cost, unpriced, hourly = [] } = together(calls.map((c, i) => callEstimate(c, results[i] ?? {})))
+      const costs = sumCosts(cost)
+      const dearer = named && (results.find((r) => r.dearer)?.dearer ?? pastShown({ cost, unpriced: [], hourly }, named, costs))
       const timed = calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
       const runs = results
         .flatMap((r) => (r.runs ? [r.runs] : []))
@@ -667,11 +799,13 @@ export class EditSteps implements StepRuns {
       const shown = Object.fromEntries(results.flatMap((r) => Object.entries(r.shown ?? {})))
       return {
         costs,
+        ...(unpriced.length ? { unpriced } : {}),
+        ...(hourly.length ? { hourly } : {}),
         ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
         ...(refused
           ? {
-              blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型',
-              cause: refused.starting ? ('starting' as const) : ('refused' as const),
+              blocker: refused.reason ?? CANNOT_RUN,
+              cause: refused.starting ? ('starting' as const) : (refused.lacks ?? ('refused' as const)),
             }
           : dearer
             ? { blocker: dearerWords(dearer, costs), cause: 'refused' as const, ...retryAt(dearer.to, costs, placesShown(shown)) }
@@ -726,17 +860,7 @@ export class EditSteps implements StepRuns {
         named,
       })
     }
-    return this.#d.backends.checkTask({
-      task: c.task,
-      recipe,
-      kind,
-      width: c.width,
-      height: c.height,
-      ...(c.model ? { model: c.model } : {}),
-      ...(named ? { named } : {}),
-      ...(c.duration === undefined ? {} : { duration: c.duration }),
-      ...(account === undefined ? {} : { account }),
-    })
+    return this.#d.backends.checkTask(taskOf(c, recipe, kind, account, named))
   }
 
   /**
@@ -766,8 +890,8 @@ export class EditSteps implements StepRuns {
     const valid = settingsSchema(c).safeParse(settings)
     if (!valid.success) return { blocker: settingsMessage(c, valid.error) }
     const shown = migrated ? { settings: valid.data } : {}
-    const required = fieldBlocker(c, valid.data)
-    if (typeof input === 'string') return { ...(required ? { blocker: required } : { blocker: input, cause: 'waiting' }), ...shown }
+    let lacks = fieldBlocker(c, valid.data)
+    if (typeof input === 'string') return { ...(lacks ? { blocker: lacks } : { blocker: input, cause: 'waiting' }), ...shown }
     const assets: Record<string, string> = {}
     for (const key of assetFields(c)) {
       const asset = valid.data[key]
@@ -775,7 +899,10 @@ export class EditSteps implements StepRuns {
       try {
         const file = await this.#d.assetPath(asset)
         if (!file) return { blocker: '这一步用到的文件在项目里找不到了', ...shown }
-        assets[key] = file
+        const field = c.settings[key]
+        // Wiped clean, a mask is as good as none: a run would come back with the picture as it was.
+        if (field && 'required' in field && field.required && !maskBox(await this.#d.codec.read(file))) lacks ??= field.required
+        else assets[key] = file
       } catch (error) {
         return { ...faulty(error), ...shown }
       }
@@ -787,7 +914,7 @@ export class EditSteps implements StepRuns {
       version: c.version,
       settings: valid.data,
       migrated,
-      ...(required ? { lacks: required } : {}),
+      ...(lacks ? { lacks } : {}),
       call: { settings: valid.data, input, description: job.description, assets },
     }
   }
@@ -870,8 +997,14 @@ function likelyCalls({ contribution, call }: Prepared): PlannedCall[] {
 }
 
 /** What engine call `c` costs by its check: a call that makes several variants at once is charged for each of them. */
-const callCost = (c: PlannedCall, checked: Pick<CheckResult, 'cost'>): Cost[] =>
-  checked.cost ? [{ ...checked.cost, amount: checked.cost.amount * (c.count ?? 1) }] : []
+const callEstimate = (
+  { count = 1 }: PlannedCall,
+  { cost, unpriced = [], hourly }: Pick<CheckResult, 'cost'> & { unpriced?: Unpriced[]; hourly?: Hourly[] },
+): Estimate => ({
+  cost: cost ? [{ ...cost, amount: cost.amount * count }] : [],
+  unpriced: Array.from({ length: count }, () => unpriced).flat(),
+  hourly: (hourly ?? []).map((h) => ({ ...h, requests: h.requests * count })),
+})
 
 /** How far past the price shown a step may come: a file is often made a little larger or longer than the step before it planned. */
 const LEEWAY = 1.02
@@ -880,10 +1013,9 @@ const LEEWAY = 1.02
  * What changed where a step comes to `now`, more than the `told` its run was started at; undefined where it does not.
  * `said` is what the person reads that it costs now.
  */
-function pastShown(now: Cost[], told: Cost[], said: Cost[]): CallCheck['dearer'] {
+function pastShown(now: Estimate, { cost: told, hourly = [] }: Pick<ShownStep, 'cost' | 'hourly'>, said: Cost[]): CallCheck['dearer'] {
   const agreed = told.map((c) => ({ ...c, amount: c.amount * LEEWAY }))
-  // Sums of the same prices may differ in their last digits.
-  if (!unpaid(now, agreed).some((c) => c.amount > 1e-9)) return undefined
+  if (!beyond({ cost: agreed, unpriced: [], hourly }, now).past.cost.length) return undefined
   if (!told.length) return { why: '运行前未显示价格' }
   const was = list(told)
   return { why: was === list(said) ? '运行前显示的价格更低' : `运行前显示的是 ${was}` }
@@ -899,7 +1031,9 @@ const retryAt = (to: string | undefined, costs: Cost[], places: NamedPlaces): Pi
 /** What engine call `c` waits for by its check, with what all its variants cost at the place offered instead. */
 const waitOf = (c: PlannedCall, { waits }: Pick<CallCheck, 'waits'>): EngineWait[] => {
   if (!waits?.instead?.cost) return waits ? [waits] : []
-  const [cost] = callCost(c, waits.instead)
+  const {
+    cost: [cost],
+  } = callEstimate(c, waits.instead)
   return [{ ...waits, instead: { ...waits.instead, ...(cost ? { cost } : {}) } }]
 }
 

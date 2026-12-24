@@ -11,7 +11,7 @@ import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { ROLES, type Scope } from '../shared/auth'
 import { pluginsCalls } from '../shared/calls/plugins'
-import { SpendGate, type Spending } from '../spend'
+import { NOTHING, SpendGate, type Spending } from '../spend'
 import { bindCalls } from '.'
 import { pluginsRoutes } from './plugins'
 
@@ -25,7 +25,7 @@ function serve(answer: AskAnswer['action']) {
   const entries: LedgerEntry[] = []
   const project: Spending = {
     bus: { document: { nodes: {}, edges: {} } },
-    runs: { states: () => [], origin: () => undefined },
+    runs: { states: () => [], origin: () => undefined, agreed: () => undefined },
     ledger: {
       total: () => entries.flatMap((e) => e.cost),
       spentBy: () => [],
@@ -33,7 +33,8 @@ function serve(answer: AskAnswer['action']) {
       add: async (entry) => void entries.push(entry),
     },
     job: () => 'nothing runs',
-    estimate: async () => [],
+    estimate: async () => NOTHING,
+    priceable: async () => undefined,
     charged: () => [],
     lostJob: () => undefined,
     othersJobs: () => [],

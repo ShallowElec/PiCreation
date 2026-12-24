@@ -10,6 +10,7 @@ import {
   staleSteps,
   stepsOf,
   stepsToRun,
+  type Lack,
   type Link,
   type StepCause,
   type StepCheck,
@@ -64,15 +65,23 @@ const WHY_STALE: Record<string, string | undefined> = {
 
 /**
  * Whether a check's blocker is the step's own fault, which reads in the error colour at once: not a missing model, the
- * picture's to mend, nor a wait on a step before it or on what is starting.
+ * picture's to mend, nor an engine still to install, nor a wait on a step before it or on what is starting.
  */
 const failingCause = (check: Pick<StepCheck, 'cause'> | undefined): boolean => check?.cause === 'refused' || check?.cause === 'fault'
+
+/** The state word of an engine here a step lacks, which its panel's card says why and offers a way for (`FirstUse`). */
+export const LACK_WORDS: Record<Lack, string> = {
+  uninstalled: BLOCKED.uninstalled,
+  unsupported: BLOCKED.unsupported,
+  stopped: BLOCKED.stopped,
+}
 
 /** A step blocker's state word by its cause (`StepCheck.cause`); one it lacks, with no cause, is 待设置. */
 const CAUSE_WORDS: Record<StepCause, string> = {
   refused: BLOCKED.unsupported,
   fault: '异常',
   missing: BLOCKED.uninstalled,
+  ...LACK_WORDS,
   waiting: '等待上一步',
   starting: BLOCKED.stopped,
 }
@@ -163,7 +172,7 @@ export function insteadUpTo(
   for (const check of due) {
     if (!check || check.blocker !== undefined || (check.waits && !check.waits.instead)) return undefined
     if (check.waits?.instead) offers.push(offerOf(check.waits.instead, check.id))
-    else if (isPaid(check)) offers.push({ cost: check.costs, places: {} })
+    else if (isPaid(check)) offers.push({ cost: check.unpriced ? [] : check.costs, places: {} })
   }
   return {
     to: [...new Set(offers.flatMap((o) => (o.to === undefined ? [] : [o.to])))].join('、'),
@@ -177,14 +186,23 @@ const isPaid = ({ costs, shown = {} }: StepCheck): boolean => costs.length > 0 |
 
 /** Where the steps of `checks` go and what they cost, by step, as a run of them carries it. */
 export const placesOf = (checks: Iterable<StepCheck>): ShownPlaces =>
-  Object.fromEntries([...checks].flatMap((c) => (c.shown ? [[c.id, { places: c.shown, cost: c.costs }]] : [])))
+  Object.fromEntries([...checks].flatMap((c) => (c.shown ? [[c.id, { places: c.shown, cost: c.costs, hourly: c.hourly }]] : [])))
+
+/** What several steps cost together, by currency, and whether one of them asks what nobody knows (`unpriced`). */
+export interface StepsSum {
+  costs: Cost[]
+  unpriced: boolean
+}
+export const sumSteps = (checks: readonly (StepCheck | undefined)[]): StepsSum => ({
+  costs: sumCosts(checks.flatMap((check) => check?.costs ?? [])),
+  unpriced: checks.some((check) => check?.unpriced),
+})
 
 /**
  * What a button that runs edit steps counts of them: what they cost together, as it says, and where each goes and at
  * what price, which its press carries, so that a run pays for nothing the person was not told.
  */
-export interface StepsCount {
-  costs: Cost[]
+export interface StepsCount extends StepsSum {
   places: ShownPlaces
 }
 
@@ -196,7 +214,7 @@ export function countSteps(links: Link[], checks: ReadonlyMap<string, StepCheck>
   const due = stepsToRun(links, how).map((l) => checks.get(l.step.id))
   const stop = due.findIndex((check) => check?.blocker !== undefined)
   const counted = (stop < 0 ? due : due.slice(0, stop)).flatMap((check) => check ?? [])
-  return { costs: sumCosts(counted.flatMap((check) => check.costs)), places: placesOf(counted) }
+  return { ...sumSteps(counted), places: placesOf(counted) }
 }
 
 /**

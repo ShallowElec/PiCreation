@@ -101,14 +101,17 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       current: (kind, id) => backends.current(kind, id),
       starting: () => backends.starting(),
       check: (job, assetPath) => backends.check(job, assetPath),
-      priced: (job) => backends.priced(job),
+      listed: (job) => backends.listed(job),
+      unpriced: (job) => backends.unpriced(job),
+      priceable: (asked, signal) => backends.priceable(asked, signal),
       blocked: (recipe, account) => backends.blocked(recipe, account),
       offering: (account) => backends.info(account),
       platforms: backends,
       running: (kind) => parts.plugins.running(kind.slice(0, kind.indexOf(':'))),
       laneOf: (model, account) => laneAt(placed(model, account)?.backend),
       steps: parts.steps,
-      // A selection answers the page's call; only the session's end cancels it, and it reports no progress.
+      // A selection answers the page's call; only the session's end cancels it, or a look at a picture nobody waits for any
+      // more, and neither reports progress.
       task: (call, dir, signal, pay) => backends.task(call, dir, signal, () => undefined, pay),
       checkTask: (call) => backends.checkTask(call),
       named: (recipe, account) => backends.named(recipe, account),

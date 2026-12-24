@@ -680,7 +680,7 @@ describe('the turn to export a film', () => {
 })
 
 describe("a server's people and their projects", () => {
-  it('keeps both fields two kernels patch of one person at once, and tells every kernel', async () => {
+  it('keeps each field and preference two kernels patch of one person at once, and tells every kernel', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
     const owner = await ownerId()
@@ -689,15 +689,30 @@ describe("a server's people and their projects", () => {
     const settings = { model: 'xl', tier: 'fast', width: 1024, height: 1024, count: 1 }
     await Promise.all([
       ask(url, a, cookie, { op: 'patch', account: owner, patch: { runsOn: { xl: 'comfyui' } } }),
-      ask(url, b, cookie, { op: 'patch', account: owner, patch: { settings } }),
+      ask(url, b, cookie, { op: 'patch', account: owner, patch: { settings, preferences: { sky: true } } }),
+      ask(url, a, cookie, { op: 'patch', account: owner, patch: { preferences: { taskModels: {} } } }),
     ])
     const kept = JSON.parse(await readFile(join(root, 'people', owner, 'prefs.json'), 'utf8')) as Record<string, unknown>
-    expect(kept).toMatchObject({ runsOn: { xl: 'comfyui' }, settings })
+    expect(kept).toMatchObject({ runsOn: { xl: 'comfyui' }, settings, preferences: { sky: true, taskModels: {} } })
     // The gateway tells a kernel over IPC and answers the patch without waiting, so the kernel may write the second
     // person after both answers are back.
     await expect
       .poll(async () => (await heard(a)).filter((m) => m['type'] === 'person').at(-1))
       .toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
+  })
+
+  it('keeps what a person had when a patch of it cannot be written', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const account = await ownerId()
+    await opened(url, ids[0]!, cookie)
+    await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { preferences: { sky: true } } })
+    // A folder where the file goes, which no write can replace.
+    const file = join(root, 'people', account, 'prefs.json')
+    await rm(file)
+    await mkdir(file)
+    const { error } = await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { preferences: { sky: false } } })
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'person', account })
+    expect({ refused: error !== undefined, value }).toMatchObject({ refused: true, value: { preferences: { sky: true } } })
   })
 
   /** Has the writes of `file` wait until what it answers is called. */

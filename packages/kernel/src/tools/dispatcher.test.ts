@@ -30,7 +30,9 @@ const unused = () => {
 const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
-  priced: () => false,
+  listed: () => undefined,
+  unpriced: () => undefined,
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
@@ -161,10 +163,11 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const started: { nodes: string[]; origin: RunOrigin }[] = []
   const spending: Spending = {
     bus: session.bus,
-    runs: { states: () => [], origin: () => undefined },
+    runs: { states: () => [], origin: () => undefined, agreed: () => undefined },
     ledger: session.ledger,
     job: (node, account) => session.job(node, account),
-    estimate: async () => [usd(price)],
+    estimate: async () => ({ cost: [usd(price)], unpriced: [] }),
+    priceable: async () => undefined,
     charged: () => [],
     lostJob: () => undefined,
     othersJobs: () => [],

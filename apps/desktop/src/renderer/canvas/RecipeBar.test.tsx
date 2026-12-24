@@ -960,8 +960,9 @@ it('移除 on a page that may only view is greyed as 仅查看, and changes noth
 it.each([
   ['waits, as a platform that queues it says, shows no share done', '排队中', { text: '排队中', bad: false }],
   ['makes shows how far it has got', '采样', { text: '采样', bad: false, progress: 0.08 }],
-])('a run under way that %s', (_, phase, line) => {
-  expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase }, 'fresh')).toEqual(line)
+  ['asks the person says so, with no share done', '等待确认', { text: '等待确认', bad: false }, { asking: true as const }],
+])('a run under way that %s', (_, phase, line, asks: { asking?: true } = {}) => {
+  expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase, ...asks }, 'fresh')).toEqual(line)
 })
 
 it('a run held after a restart says about what the rest of it costs', () => {

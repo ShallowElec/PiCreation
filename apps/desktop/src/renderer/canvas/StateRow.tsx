@@ -1,7 +1,7 @@
 /**
  * The states of a picture in a row: 原图, the picture as made, then each edit step with what it made of the one before. On
  * the picture's page a press looks at a state; in the panel of a picture selected on the canvas it opens the page there.
- * Under a card stands what was asked of that step, as its tool's name would be the same under many (`stepSays`).
+ * Under a card stands what was done: the words asked of that step, else its tool's name.
  * A card's ⋯ turns its step off, moves or removes it, and a drag moves it too, each one undo step. 全部更新 stands at the
  * end only while something is out of date, and keeps its place through a run.
  */
@@ -182,23 +182,23 @@ function useStepDrag(store: Store, id: string, steps: readonly Step[], row: Reac
 }
 
 /**
- * What step `step` of kind `c` was asked to do to a picture of `size`, in a few words: its words; else the setting that
- * says most, the ratio it cut or widened the picture to, or what was picked of a few. Null for one that says neither.
+ * What the card of step `step`, of kind `c`, says of it: its words (`says`), after its tool's name `name` where it is
+ * told whole; without any that name alone, with the ratio it cut or widened a picture of `size` to, or the amount picked,
+ * such as 放大 2×. Its other settings are how it was done, not what.
  */
-function stepSays({ data }: StepDef, { settings }: Step, size: Size | null): string | null {
+function called(name: string, { data }: StepDef, { settings }: Step, size: Size | null): { name: string; says?: string } {
   const fields = Object.entries(data.settings).map(([key, field]) => ({ field, value: settings[key] }))
-  for (const { field, value } of fields) if (field.type === 'text' && typeof value === 'string' && value.trim()) return value.trim()
-  const turned = turnOf(data.settings, settings)
-  for (const { field, value } of fields) {
-    let says: string | null | undefined
-    if (field.type === 'crop') says = size && cropRatio(value as Crop | null, size, turned)
-    else if (field.type === 'pad') says = size && value ? padRatio(value as Sides, size) : null
-    // A crop that turns nothing does not say so.
-    else if (field.type === 'choice' && !(turns(data.settings) && !turned.rotate))
-      says = field.options.find((o) => o.value === value)?.title
-    if (says) return says
-  }
-  return null
+  for (const { field, value } of fields)
+    if (field.type === 'text' && typeof value === 'string' && value.trim()) return { name, says: value.trim() }
+  const amounts = fields.map(({ field, value }) => {
+    if (field.type === 'crop') return size && cropRatio(value as Crop | null, size, turnOf(data.settings, settings))
+    if (field.type === 'pad') return size && value ? padRatio(value as Sides, size) : null
+    // The degrees of a turn are no size.
+    return field.type === 'choice' && typeof value === 'number' && !turns(data.settings)
+      ? field.options.find((o) => o.value === value)?.title
+      : null
+  })
+  return { name: [name, amounts.find(Boolean)].filter(Boolean).join(' ') }
 }
 
 export function StateRow({
@@ -271,8 +271,7 @@ function States({ store, id, p, chosen, open, update }: Parameters<typeof StateR
               key={step.id}
               step={step}
               icon={c && stepIcon(c)}
-              name={stepName(kinds, step.kind)}
-              says={c && stepSays(c, step, inputSize(links, checks, step.id))}
+              {...(c ? called(c.data.name, c, step, inputSize(links, checks, step.id)) : { name: stepName(kinds, step.kind) })}
               still={stillFor(l)}
               preview={running === step.id ? preview : undefined}
               waits={!l.used}
@@ -346,8 +345,8 @@ function StateCard({
   /** Its tool's icon, before what the card says. */
   icon?: React.ReactNode
   name: string
-  /** What was asked of it, which the card says instead of its name. */
-  says?: string | null | undefined
+  /** Its words, which the card says instead of its name. */
+  says?: string
   still: string | undefined
   /** While it is being made, how it looks so far. */
   preview: string | undefined

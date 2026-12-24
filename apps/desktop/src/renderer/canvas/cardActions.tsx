@@ -13,7 +13,6 @@ import {
   freshness,
   isVideo,
   kindOf,
-  money,
   olderMade,
   placeOf,
   readImage,
@@ -25,7 +24,6 @@ import {
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
 import { staleSteps } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
-import type { Cost } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { openDelivery } from '../chrome/ExportCard'
@@ -39,11 +37,14 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
-import { awayTip, declared, waitLabel, waitTip } from './RecipeBar'
-import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey } from './stepState'
+import { amounts, awayTip, declared, unpricedRun, waitLabel, waitTip } from './RecipeBar'
+import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
 
 /** What an action's label says it costs, if anything. */
-const about = (costs: Cost[]): string => (costs.length ? ` 约 ${costs.map(money).join(' + ')}` : '')
+const about = ({ costs, unpriced }: StepsSum): string => {
+  const said = amounts(costs, unpriced)
+  return said && ` ${costs.length ? '约 ' : ''}${said}`
+}
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
@@ -224,6 +225,7 @@ export function cardActions(
   const { exportFolder } = store.state.preferences
   const making = p?.recipe && { ...p.recipe, count: leftOf(first === undefined ? undefined : store.state.runs.get(first), p.recipe.count) }
   const cost = making ? (declared(store.state.backend, doc, making)?.costs ?? []) : []
+  const unpriced = !!making && unpricedRun(store.state.backend, making.model, cost[0])
   const lostSteps = first !== undefined && holds(store.state, 'run') ? lostJob(store.state, first, 'steps') : undefined
   const links = p ? stepChain(p) : []
   const checks = p && links.length && knownStepChecks(store.state.contributions.entries, first ?? '', stepChecksKey(p, store.state))
@@ -254,7 +256,7 @@ export function cardActions(
       holds(store.state, 'run') &&
       lostJob(store.state, first) !== undefined && {
         id: 'anew',
-        label: `重新生成${about(sumCosts([...cost, ...after.costs]))}`,
+        label: `重新生成${about({ costs: sumCosts([...cost, ...after.costs]), unpriced: unpriced || after.unpriced })}`,
         group: 'make',
         about: ORDERS_AGAIN,
         icon: <icon.Again />,
@@ -281,7 +283,7 @@ export function cardActions(
       !busyRun(store.state.runs.get(first)) &&
       staleSteps(links).length > 0 && {
         id: 'continueSteps',
-        label: `继续${about(rest.costs)}`,
+        label: `继续${about(rest)}`,
         group: 'make',
         about: '只运行待更新的编辑步骤',
         icon: <icon.Play playing={false} />,

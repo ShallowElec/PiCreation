@@ -23,7 +23,7 @@ Start from `canvas_view` when the request points at the canvas ("these", "这组
 | `edit_texts`      | Add texts, optionally feeding pictures at once, after their own prompts, or change a text's words or name.                                                                                |
 | `arrange`         | Move, align and distribute pictures, group them into a named frame, rename them.                                                                                                          |
 | `set_liked`       | Like or unlike results.                                                                                                                                                                   |
-| `edit_steps`      | Add, change or remove edit steps (inpaint, outpaint, crop, upscale, tone, and those plugins add) on pictures.                                                                             |
+| `edit_steps`      | Add, change or remove edit steps (inpaint, erase, outpaint, crop, upscale, tone, and those plugins add) on pictures.                                                                      |
 | `delete_items`    | Delete pictures, frames or texts. Asks the person unless an approved plan named them.                                                                                                     |
 | `show`            | Move the person's camera to pictures, or open a comparison of 2–4 of them. Changes nothing in the document.                                                                               |
 

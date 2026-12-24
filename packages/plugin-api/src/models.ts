@@ -198,6 +198,8 @@ export interface DownloadInfo {
   /** The name of the mirror delivering most of it now; absent while the canonical address does. */
   via?: string
   problem?: string
+  /** What the source or the system said of the failure, which `problem` puts into a sentence. */
+  detail?: string
 }
 
 export interface DownloadQueue {

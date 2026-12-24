@@ -22,7 +22,7 @@ import { Card, Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } fro
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
 import { MachineChip, useMachines } from './Machines'
 import { KINDS, OFFERED } from './Models'
-import { bytes, Foot, timeLeft } from './primitives'
+import { amount, bytes, Foot, timeLeft } from './primitives'
 
 /** Each state's tone, and the words of its pill; one under way has none, its bar and figures say it. */
 const STATES: Record<DownloadStage, { tone: Tone; label?: string }> = {
@@ -54,18 +54,6 @@ const moving = (g: DownloadGroup) => g.state === 'running' || g.state === 'verif
 // until one delivers it says so rather than show a still bar. The kernel names no source while an attempt has none.
 const connecting = (g: DownloadGroup) => g.state === 'running' && !g.source && !g.bytesPerSecond
 const kindName = (kind: ModelKind | undefined) => (kind ? KINDS[kind] : undefined)
-
-/**
- * Bytes so far out of the whole, the whole as every other place gives a size (`bytes`), so one file has one size
- * everywhere: 15.1 / 22.4 GB in one unit, as one figure, or 30 MB / 1.8 GB while the part done is in a smaller unit,
- * so the first tens of megabytes of a few gigabytes count up rather than stay at 0.0.
- */
-function amount(done: number, size: number | undefined): string {
-  if (size === undefined) return bytes(done)
-  const [doneText, whole] = [bytes(done), bytes(size)]
-  const unit = (text: string) => text.slice(text.lastIndexOf(' '))
-  return unit(doneText) === unit(whole) ? `${doneText.slice(0, doneText.lastIndexOf(' '))} / ${whole}` : `${doneText} / ${whole}`
-}
 
 /** A download's picture: its kind's icon, as a download has no picture of its own, and colours alone read as one failed to load. */
 const Thumb = ({ kind }: { kind?: ModelKind | undefined }) => (

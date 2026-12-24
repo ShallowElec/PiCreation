@@ -17,6 +17,9 @@ const PARTS = {
 } as const
 const parts = Object.keys(PARTS) as (keyof typeof PARTS)[]
 
+/** The steps of a picture's `params`, which one that a plugin made may leave out. */
+export const stepsIn = (params: Held) => (params?.['steps'] ?? []) as Step[]
+
 /** The card whose part the record `id` is; undefined for a record of the film. */
 export const cardOf = (id: string): string | undefined => (filmPlace(id) ? undefined : id.slice(0, id.lastIndexOf('#')))
 
@@ -26,8 +29,9 @@ export const cardOf = (id: string): string | undefined => (filmPlace(id) ? undef
  */
 export function partsOf(card: string, params: Record<string, unknown>, who: string): Record<string, Record<string, unknown>> {
   const valueOf = (key: string) =>
-    key === 'steps' ? (params[key] as Step[]).filter(({ draft }) => draft === undefined || draft === who) : params[key]
-  const isIn = (key: string, part: string) => key in params && (key !== 'name' || !!params['recipe'] === (part === 'recipe'))
+    key === 'steps' ? stepsIn(params).filter(({ draft }) => draft === undefined || draft === who) : params[key]
+  const isIn = (key: string, part: string) =>
+    key === 'steps' ? 'recipe' in params : key in params && (key !== 'name' || !!params['recipe'] === (part === 'recipe'))
   return Object.fromEntries(
     parts.map((part) => [
       `${card}#${part}`,
@@ -40,7 +44,7 @@ export function partsOf(card: string, params: Record<string, unknown>, who: stri
 export function withParts(params: Record<string, unknown>, parts: readonly Held[], who: string): Record<string, unknown> {
   const all = Object.assign({ ...params }, ...parts) as Record<string, unknown>
   if (all['steps'] === params['steps']) return all
-  const others = (params['steps'] as Step[]).filter(({ draft }) => draft !== who)
+  const others = stepsIn(params).filter(({ draft }) => draft !== who)
   return { ...all, steps: withDrafts(all['steps'] as Step[], others) }
 }
 

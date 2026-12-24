@@ -36,7 +36,7 @@ export function EditHead({
         <Back />
         {to}
       </button>
-      {children}
+      <div className="marks-place">{children}</div>
       <div className="edit-view">
         <button
           className="edit-compare"

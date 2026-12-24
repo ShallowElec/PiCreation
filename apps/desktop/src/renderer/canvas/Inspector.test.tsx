@@ -1,8 +1,9 @@
-import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type Contribution, type Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, runRecipe, type Input, type Recipe } from '@picreation/kernel/shared/image'
 import { composePrompt, replacesOwn, TEXT, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createSweep } from '../actions/image'
 import { api } from '../bridge'
@@ -613,16 +614,54 @@ it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: n
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes(estimate)).toBe(true)
 })
 
-it('the foot of several pictures adds the time of the edit steps each one’s run goes on to', async () => {
+it.each<[string, Partial<StepCheck>, string]>([
+  ['adds the time of the edit steps each one’s run goes on to', { seconds: 20 }, '约 36 秒'],
+  [
+    'says 价格未知 for one that goes to a platform that tells no price',
+    { unpriced: [{ task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }] },
+    '预计花费价格未知',
+  ],
+])('the foot of several pictures %s', async (_, step, said) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20 }])
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], ...step }])
   const upscaled = picture('a', made({ count: 1 }))
   Object.assign(upscaled.params, { steps: [{ id: 's1', on: true, kind: 'test.steps:upscale', version: 1, settings: {} }] })
   const store = storeWith([upscaled, picture('b', made({ count: 1 }))], [], offered)
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
-  expect(page.text()).toContain('约 36 秒')
+  expect(page.text()).toContain(said)
+})
+
+it.each<[string, object, number | null, object, string]>([
+  ['at a price and one on a platform that tells none', { cloud: true }, 0.1, { cloud: true }, '预计花费¥0.10 + 价格未知'],
+  ['at a price and one made here for nothing', { cloud: true }, 0.1, {}, '预计花费¥0.10'],
+  [
+    'on a server at its owner’s rate and one on a platform that tells no price',
+    { machine: 'server' },
+    null,
+    { cloud: true },
+    '预计花费价格未知显卡费率¥2.00/显卡小时',
+  ],
+])('the foot of several pictures, one %s', async (_, first, amount, second, said) => {
+  const cost = amount === null ? {} : { cost: { amount, currency: 'CNY' } }
+  vi.spyOn(api, 'check').mockImplementation(async (id: string) => ({ ok: true, ...(id === 'a' && cost) }))
+  const [model] = offered.models
+  const [engine] = offered.backends
+  const info = {
+    models: [model, { ...model, id: 'n', name: 'Flux', backend: 'b' }],
+    backends: [
+      { ...engine, ...first },
+      { ...engine, id: 'b', ...second },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const store = storeWith([picture('a', made({ count: 1 })), picture('b', made({ count: 1, model: 'n' }))], [], info)
+  store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate: { amount: 2, currency: 'CNY' } } })
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(/预计花费.*?(?=全部)/.exec(page.text())?.[0]).toBe(said)
 })
 
 const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
@@ -655,6 +694,91 @@ it('an input’s role is changed from its row in 输入', async () => {
   expect(execute.mock.calls.map(([call]) => call)).toEqual([
     { command: 'edge.rewire', args: { id: 'e1', to: { node: 'a', port: 'reference' } } },
   ])
+})
+
+it('an input shows what its line carries, its source as the edit steps leave it', async () => {
+  const [asset, cut] = ['a', 'b'].map((c) => `${c.repeat(64)}.png`)
+  const source = picture('src')
+  const step = { id: 's', on: true, kind: 'test.steps:crop', version: 1, settings: {} }
+  const output = { asset: cut, width: 4, height: 3, made: { input: asset, step: { kind: step.kind, version: 1, settings: {} } } }
+  Object.assign(source.params, { steps: [step], outputs: { s: output } })
+  const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'init' } } }
+  const store = storeWith([source, picture('a', made({ count: 1 }))], [], three, edges)
+  const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
+  await page.settle()
+  expect(page.tagged('img').map((i) => i.src)).toContain(thumbUrl(cut!, 256))
+})
+
+/**
+ * The inspector of a picture whose layout input is a photo, on a machine whose engine that reads depth has its model
+ * `there` or offers it to download, where the system is not `unsupported` by it. The page is an owner's unless `scopes`
+ * say otherwise.
+ */
+function photoLayout(
+  there: boolean,
+  { unsupported, scopes = ['view', 'edit', 'run', 'admin'] }: { unsupported?: string; scopes?: string[] } = {},
+) {
+  const recipe = made()
+  const info = {
+    models: [
+      { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image', 'control'], backend: 'a' },
+      ...(there ? [{ id: 'd', name: 'Depth', tiers: [], capabilities: ['depth'], backend: 'b' }] : []),
+    ],
+    backends: [
+      { id: 'a', name: '本机', ready: true, offers: { ...offers, controls: [{ id: 'c', name: 'Depth', kinds: ['depth'] }] } },
+      {
+        id: 'b',
+        name: 'ONNX Runtime',
+        plugin: 'p',
+        ready: there,
+        offers,
+        library: {
+          items: [{ id: 'd', kind: 'model', name: 'Depth', size: 99e6, state: 'available', capabilities: ['depth'] }],
+          ...(unsupported === undefined ? {} : { unsupported }),
+        },
+      },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'control' } } }
+  const target = picture('a', { ...recipe, control: { ...recipe.control, from: 'picture' } })
+  const store = storeWith([picture('src'), target], [], info, edges)
+  store.set({ principal: { scopes } as never, components: [] })
+  return { page: mount(inspector(store, { kind: 'picture', id: 'a' })), recipe }
+}
+
+it('a layout input that is a photo shows the depth map runs follow, until it is said to be one itself', async () => {
+  const [asset, map] = ['a', 'd'].map((c) => `${c.repeat(64)}.png`)
+  const read = vi.spyOn(api, 'depthMap').mockResolvedValue(map!)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page, recipe } = photoLayout(true)
+  await page.settle()
+  expect(read.mock.calls).toEqual([[asset]])
+  expect(page.tagged('img').find((i) => i.alt === '深度图')?.src).toBe(thumbUrl(map!, 256))
+  await page.click('深度图')
+  expect(execute.mock.calls.map(([call]) => call.args)).toEqual([{ id: 'a', recipe: { control: recipe.control } }])
+})
+
+it('a layout input that is a photo offers what reading its depth needs while no engine here can', async () => {
+  vi.spyOn(api, 'depthMap').mockRejectedValue(new Error('没有能生成深度图的模型'))
+  const { page } = photoLayout(false)
+  await page.settle()
+  expect(page.text()).toContain('生成深度图首次使用需下载约 100 MB下载')
+  expect(page.text()).not.toContain('没有能生成深度图的模型')
+})
+
+it.each([
+  ['on a system the engine does not run on', { unsupported: '需要 macOS 14 或更高版本' }, '「ONNX Runtime」：需要 macOS 14 或更高版本'],
+  ['for a member, who may not install it', { scopes: ['view', 'edit', 'run'] }, '「ONNX Runtime」：联系所有者安装'],
+])('a layout input that is a photo can be taken for a depth map %s, which says why', async (_, place, why) => {
+  vi.spyOn(api, 'depthMap').mockRejectedValue(new Error('没有能生成深度图的模型'))
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page, recipe } = photoLayout(false, place)
+  await page.settle()
+  expect(page.text()).toContain(`${why}改用深度图`)
+  expect(page.text()).not.toContain('重试')
+  await page.click('改用深度图')
+  expect(execute.mock.calls.map(([call]) => call.args)).toEqual([{ id: 'a', recipe: { control: recipe.control } }])
 })
 
 it('shows the selected model’s real input name and hides an unsent redraw strength', async () => {

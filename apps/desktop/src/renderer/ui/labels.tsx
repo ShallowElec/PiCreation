@@ -1,8 +1,7 @@
 /**
  * The kit's small labels: what a thing is (Chip), how many (CountBadge), how it stands (StatusDot, Status), a value
- * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on it yet says (Empty), and a control
- * that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with
- * 「·」, and never restyle them locally.
+ * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on
+ * it yet says (Empty), and a control that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with 「·」, and never restyle them locally.
  */
 import { createContext, useContext, type ReactNode } from 'react'
 import { Download, Engine, Eye, Key, Machine, Monitor, Off, People, Settings, Unlink } from '../icons'

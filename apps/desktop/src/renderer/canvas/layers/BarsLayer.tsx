@@ -84,7 +84,7 @@ export function BarsLayer({
       )}
       {/* Held up to compare, or on a result pointed at in the panel, the picture shows without it. */}
       {editing && edited?.frame && !editing.look.held && !editing.look.peek && (
-        <EditTool page={editing} rect={edited.rect} frame={edited.frame} />
+        <EditTool store={store} page={editing} rect={edited.rect} frame={edited.frame} />
       )}
       <Guides gestures={gestures} />
     </>

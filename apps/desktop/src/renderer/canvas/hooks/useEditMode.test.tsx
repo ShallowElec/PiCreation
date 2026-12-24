@@ -111,8 +111,10 @@ function canvas(
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
       backend: { models: [], backends: [] },
+      envs: [],
+      components: [],
+      principal: { scopes: ['view', 'edit', 'run', 'admin'] },
       plugins: { plugins: [] },
-      principal: { scopes: ['view', 'edit', 'run'] },
     } as unknown as Session,
     { state: 'idle' },
   )

@@ -77,7 +77,7 @@ export const activate = (context) => context.backends.register(silent(context.pr
     { id: 'p', name: 'P', tiers: ['standard'], price, uses: { 'text-to-image': make('picture'), 'instruct-edit': make('picture') } },
     { id: 'v', name: 'V', tiers: ['standard'], price, uses: { 'text-to-video': make('video') } },
     { id: 's', name: 'S', tiers: ['standard'], price, uses: { 'text-to-image': make('picture') } },
-    { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture') } },
+    { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture'), 'instruct-edit': make('picture') } },
     { id: 'm', name: 'M', tiers: ['standard'], price: [{ amount: 0.04, per: 'megapixel' }], uses: { 'instruct-edit': make('picture') } },
     { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once'), 'instruct-edit': make('once') } },
   ],
@@ -1266,9 +1266,10 @@ it.each<[string, string, number, number | undefined]>([
 ])(
   'a job called off that its platform goes on with holds the budget until the person dismisses it, %s',
   async (_, by, amount, cost) => {
-    await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount, currency: 'USD' } })
     platform.takesCancel = false
     const id = await ordered('picture', by)
+    // Only now, as with a budget a price nobody knows is asked about before it is ordered.
+    await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount, currency: 'USD' } })
     await kernel.cancel(id)
     await soon(async () => expect((await open()).map((r) => [r.status, r.cost?.amount])).toEqual([['stopped', cost]]))
     // Nobody is at a page to say yes to going past it.
@@ -1290,6 +1291,17 @@ it('waits again for the job an edit step lost with no room left in the budget, a
   await runSteps(id)
   await arrived('step', id)
   expect(platform.orders).toBe(1)
+}, 60_000)
+
+it('waits again for the job of unknown price an edit step lost without asking anyone with a budget about it again', async () => {
+  const id = await ordered('step', 'U')
+  platform.drops = Infinity
+  await lost(id)
+  Object.assign(platform, { drops: 0, says: 'completed' })
+  await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount: 9, currency: 'USD' } })
+  await runSteps(id)
+  await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
+  expect({ asks: (await kernel.session()).asks, orders: platform.orders }).toEqual({ asks: [], orders: 1 })
 }, 60_000)
 
 it('waits again for the job an edit step lost although its platform asks more for one by now', async () => {

@@ -1,3 +1,5 @@
+import { copyFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
@@ -223,6 +225,29 @@ describe('fal.ai', () => {
     const sent = fake.received.find((r) => r.url.pathname === `/${model}`)
     expect(sent?.json).toEqual({ [input]: uploadInitiate.file_url, ...body })
     expect(made.outputs[0]?.kind).toBe(kind)
+  })
+
+  // The body follows https://fal.ai/models/fal-ai/object-removal/mask/api, read on 2026-12-22.
+  it('erases what the mask marks, each file in its own field, at the price of the best quality', async () => {
+    const model = 'fal-ai/object-removal/mask'
+    const backend = await fal({
+      ...queue(model, resultImage),
+      ...uploads,
+      'POST rest.fal.ai/storage/upload/initiate': ({ json }) => ({
+        json: { ...uploadInitiate, file_url: `https://v3.fal.media/files/${(json as { file_name: string }).file_name}` },
+      }),
+    })
+    const picture = await inputPicture()
+    const mask = join(dirname(picture), 'mask.png')
+    await copyFile(picture, mask)
+    const { made } = await runOn(backend, { model, task: 'erase', media: [picture, mask] })
+    expect(fake.received.find((r) => r.url.pathname === `/${model}`)?.json).toEqual({
+      image_url: 'https://v3.fal.media/files/input.png',
+      mask_url: 'https://v3.fal.media/files/mask.png',
+      model: 'best_quality',
+      mask_expansion: 0,
+    })
+    expect(made).toMatchObject({ outputs: [{ kind: 'image', width: 1024, height: 768 }], cost: { amount: 0.024, currency: 'USD' } })
   })
 
   it.each([

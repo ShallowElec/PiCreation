@@ -1,6 +1,7 @@
 import type { BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
 import { api } from '../bridge'
@@ -112,11 +113,15 @@ it.each([
   })
 })
 
-it('a picture whose run button waits for a job it lost can still be made anew from ⋯, at the price of it and its steps', async () => {
+const fal = { task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }
+it.each<[string, Omit<StepCheck, 'id'>, string]>([
+  ['at the price of it and its steps', { costs: [{ amount: 0.04, currency: 'USD' }] }, '重新生成 约 US$0.64'],
+  ['saying so of a step whose price nobody knows', { costs: [], unpriced: [fal] }, '重新生成 约 US$0.60 + 价格未知'],
+])('a picture whose run button waits for a job it lost can still be made anew from ⋯, %s', async (_, check, said) => {
   const calls: string[] = []
   vi.spyOn(api, 'run').mockImplementation(async ([id], how) => (calls.push(`run ${id}${how?.anew ? ' anew' : ''}`), {}))
   const store = stepped('灯塔', true)
-  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', costs: [{ amount: 0.04, currency: 'USD' }] }], true)
+  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', ...check }], true)
   const m = {
     id: 'm',
     backend: 'c',
@@ -135,7 +140,7 @@ it('a picture whose run button waits for a job it lost can still be made anew fr
   expect(anew()).toBeUndefined()
   store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'p', kind: 'generate', at: 1, status: 'lost', reconnects: true }] })
   await toolbar.settle()
-  expect(anew()).toMatch(/^重新生成 约 US\$0\.64/)
+  expect(anew()?.startsWith(said)).toBe(true)
   await toolbar.click(anew()!)
   expect(calls).toEqual(['run p anew'])
 })

@@ -13,11 +13,12 @@ import { dirname, resolve, sep } from 'node:path'
 import type { DownloadInfo, DownloadRequest, ModelKind } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { HttpError, sha256Of } from './download'
+import { behindSentence } from './installFailure'
 import { toldSchema } from './modelLibrary'
 import type { Net, Progress, Served, TransferOptions } from './net/service'
 import { writeAtomic } from './project'
 import type { DownloadGroup, DownloadPart, DownloadStage } from './shared/models'
-import { inWords, isFull, NO_ROOM } from './shared/reason'
+import { inWords, isFull, NO_ROOM, type Worded } from './shared/reason'
 
 /** What names one file to download, from a plugin: its canonical URLs, and the size, hash and headers it is fetched with. */
 const fileSchema = z.object({
@@ -83,6 +84,8 @@ interface Item extends Wanted {
   priority: number
   bytes: number
   problem?: string
+  /** What the source or the system said of it, which `problem` puts into a sentence. */
+  detail?: string
   /** Counts up, so equal priorities keep the order they were asked in. */
   order: number
   /** The file was there whole already, so cancelling its download leaves it. */
@@ -182,6 +185,14 @@ const NO_CONNECTION = new Set([
 ])
 
 /**
+ * The sources the next attempt at `item` is to leave out, by id. A failed file is tried from another than the one that
+ * delivered most of its last attempt: bytes that failed their SHA-256 would come from there again, and a source that
+ * failed otherwise is the likeliest to fail again.
+ */
+const toAvoid = (item: Item): string[] | undefined =>
+  item.state === 'failed' && item.source ? [...new Set([...(item.avoid ?? []), item.source.id])] : item.avoid
+
+/**
  * Why a download failed, as a sentence the user reads. The downloader gives its own reasons in words already; what a
  * source or the download folder refuses is put into words here, the rest as everywhere.
  */
@@ -277,6 +288,7 @@ export class Downloads {
         ...(progress?.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(progress?.via ? { via: progress.via } : {}),
         ...(item.problem ? { problem: item.problem } : {}),
+        ...(item.detail ? { detail: item.detail } : {}),
       }
     })
   }
@@ -415,7 +427,18 @@ export class Downloads {
     }
     if (same) this.#items = this.#items.filter((i) => i !== same)
     const order = Math.max(0, ...this.#items.map((i) => i.order)) + 1
-    this.#items.push({ ...wanted, id, owner, state: 'queued', priority: wanted.priority ?? 0, bytes: 0, order })
+    // Asked for anew, as an engine's 重试 does, it is the same file: where it went wrong it would again.
+    const avoid = same && toAvoid(same)
+    this.#items.push({
+      ...wanted,
+      id,
+      owner,
+      state: 'queued',
+      priority: wanted.priority ?? 0,
+      bytes: 0,
+      order,
+      ...(avoid ? { avoid } : {}),
+    })
     this.#changed(true)
     this.#pump()
     return id
@@ -535,14 +558,12 @@ export class Downloads {
     for (const item of members) delete item.cancelAt
   }
 
-  /**
-   * A failed file is tried from another source than the one that delivered most of its last attempt: bytes that failed
-   * their SHA-256 would come from there again, and a source that failed otherwise is the likeliest to fail again.
-   */
   #requeue(item: Item): void {
     if (item.state !== 'paused' && item.state !== 'failed') return
-    if (item.state === 'failed' && item.source) item.avoid = [...new Set([...(item.avoid ?? []), item.source.id])]
+    const avoid = toAvoid(item)
+    if (avoid) item.avoid = avoid
     delete item.problem
+    delete item.detail
     item.state = 'queued'
   }
 
@@ -668,8 +689,8 @@ export class Downloads {
     this.#changed(true)
   }
 
-  #end(item: Item, state: 'done' | 'failed' | 'cancelled', problem?: string): void {
-    if (problem) item.problem = problem
+  #end(item: Item, state: 'done' | 'failed' | 'cancelled', why?: Worded): void {
+    if (why) Object.assign(item, { problem: why.message, ...(why.detail && { detail: why.detail }) })
     // Credentials and cookies are kept no longer than they are needed; a failed download keeps them to be resumed.
     if (state !== 'failed') delete item.headers
     if (state === 'done') {
@@ -682,7 +703,7 @@ export class Downloads {
     this.#waiting.delete(item.id)
     for (const w of waiting) {
       if (state === 'done') w.resolve()
-      else w.reject(new Error(problem ?? '下载已取消'))
+      else w.reject(new Error(why?.message ?? '下载已取消'))
     }
   }
 
@@ -799,7 +820,7 @@ export class Downloads {
         } else if (item.cancelAt !== undefined) this.#set(item, 'paused')
       } else {
         this.#events.failed?.(item.file, error)
-        this.#end(item, 'failed', problemOf(error))
+        this.#end(item, 'failed', behindSentence(problemOf(error), error))
       }
     } finally {
       this.#running.delete(item.id)

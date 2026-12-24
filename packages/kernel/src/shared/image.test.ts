@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
 import type { BackendInfo } from './api'
 import {
-  anyCanRun,
   connectBlocker,
   fitBlocker,
   fitChange,
@@ -26,6 +25,7 @@ import {
   replacedLine,
   resultSchema,
   runBlocker,
+  runnableModels,
   runRecipe,
   takes,
   type ImageParams,
@@ -132,6 +132,28 @@ describe('freshness', () => {
       doc([picture('src'), picture('a', { inputs: [{ role: 'init', node: 'src', asset: assetId('src', 0) }] })], [['src', 'a', 'init']]),
       'a',
       'fresh',
+    ],
+    [
+      'a picture whose layout line was drawn and taken away again',
+      doc([picture('a', { recipe: { ...recipe, control: { ...recipe.control, from: 'picture' } }, made: recipe })]),
+      'a',
+      'fresh',
+    ],
+    [
+      'a picture that followed its layout as a map and now reads its depth first',
+      doc(
+        [
+          picture('src'),
+          picture('a', {
+            recipe: { ...recipe, control: { ...recipe.control, from: 'picture' } },
+            made: recipe,
+            inputs: [{ role: 'control', node: 'src', asset: assetId('src', 0) }],
+          }),
+        ],
+        [['src', 'a', 'control']],
+      ),
+      'a',
+      'stale-recipe',
     ],
   ])('%s is %s', (_, d, id, expected) => {
     expect(freshness(d, id)).toBe(expected)
@@ -457,14 +479,17 @@ describe('offersFor', () => {
   })
 })
 
-describe('anyCanRun', () => {
+describe('runnableModels', () => {
   const b = (id: string, ready: boolean, missing?: string) => ({ id, ready, ...(missing ? { missing } : {}) })
+  const draws = (id: string, backend: string) => ({ id, backend, capabilities: ['text-to-image'] })
+  const models = [draws('sft', 'moss'), draws('flux', 'cloud'), { id: 'sam', backend: 'onnx', capabilities: ['segment'] }]
   it.each([
-    ['a platform with its key, though no engine on this machine is', [b('moss', false), b('cloud', true)], true],
-    ['an engine on this machine', [b('moss', true), b('cloud', true, 'API 密钥')], true],
-    ['no backend that is ready and has its credentials', [b('moss', false), b('cloud', true, 'API 密钥')], false],
-  ])('says some backend can run with %s', (_, backends, can) => {
-    expect(anyCanRun({ backends } as unknown as Pick<BackendInfo, 'backends'>)).toBe(can)
+    ['a platform’s with its key, though no engine on this machine is ready', [b('moss', false), b('cloud', true)], ['flux']],
+    ['an engine’s on this machine', [b('moss', true), b('cloud', true, 'API 密钥')], ['sft']],
+    ['none of a backend that is not ready or lacks its credentials', [b('moss', false), b('cloud', true, 'API 密钥')], []],
+    ['none that only does a task on a picture there is', [b('onnx', true)], []],
+  ])('are %s', (_, backends, runnable) => {
+    expect(runnableModels({ models, backends } as unknown as BackendInfo).map((m) => m.id)).toEqual(runnable)
   })
 })
 

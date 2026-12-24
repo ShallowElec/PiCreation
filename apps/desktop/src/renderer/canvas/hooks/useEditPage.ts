@@ -45,7 +45,8 @@ import {
   type Seen,
   type StepDef,
 } from '../editPage'
-import { chooseMaskMode, objectFound, type MaskMode } from '../MaskTool'
+import { chooseMaskMode, objectFound, objectPending, type MaskMode } from '../MaskTool'
+import { OBJECT_TASK, startOn } from '../objectPlace'
 import { isBusy, runMaking, stepName, type RunningState } from '../stepState'
 import type { Editing, EditingState } from './useEditMode'
 
@@ -299,7 +300,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const tried =
         hand && !own && link ? { kind: hand.kind, version: link.step.version, settings: link.step.settings, after: page.step } : undefined
       const free = without(e, page)
-      const taken = handOf(doc, kinds, who, c, free.step, free.had, tried)
+      const next = handOf(doc, kinds, who, c, free.step, free.had, tried)
+      const taken = { ...next, start: startOn(store.state, c, next.start) }
       put({ ...free, focused: false, hand: taken, marking: maskIn(c, setOf(doc, who, taken)) !== null })
     }
     const look = (step: string | null) => {
@@ -317,10 +319,13 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const [object] = await Promise.race([Promise.all([objectFound(), stored(file)]), press.cut.then(() => [])])
         // Another click looks for it anew.
         if (object === undefined || object === 'drawn' || objectFound()) continue
-        if (press.holds() && object === 'failed') act.tell({ message: '没有找到对象，未运行' })
+        if (press.holds() && object === 'failed') act.tell({ message: '没有选中对象，未运行' })
         return false
       }
-      return press.holds()
+      if (!press.holds()) return false
+      // One clicked while what looks for it is still being fetched is not in what would be paid for either.
+      if (objectPending()) act.tell({ message: '没有选中对象，未运行' })
+      return !objectPending()
     }
     /** Runs step `step` of `page`, or the tool in hand it is of, as that step, at what was `shown` of it. */
     const start = async (page: EditPage, step: string, shown: ShownPlaces | undefined) => {
@@ -381,7 +386,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
           if (!c) return
           take(kindName(c))
         }
-        chooseMaskMode(mode, mode === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
+        chooseMaskMode(mode, mode === 'object' ? taskBlocker(OBJECT_TASK, store.state.backend, holds(store.state, 'admin')) : undefined)
         change({ marking: true, held: false })
       },
       compare(from) {

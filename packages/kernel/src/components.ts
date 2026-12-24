@@ -13,10 +13,11 @@ import type { ComponentId } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
 import type { ComponentInfo } from './shared/api'
 import { APP } from './shared/nodeTypes'
-import { because, messageOf, worded, type Worded } from './shared/reason'
+import { messageOf, worded, type Worded } from './shared/reason'
 import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
+import { installFailure } from './installFailure'
 import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
 
 /** A component as the index declares it: by the app or a plugin turned on, with what settings list it by. */
@@ -369,11 +370,11 @@ export class Components {
         await this.#measure(e)
       })
       .catch((error: unknown) => {
-        s.problem = worded(error)
+        s.problem = installFailure(error, '安装时出错：重试')
         console.warn(`[components] ${id} did not install: ${messageOf(error)}`)
         if (abort.signal.aborted) return
         const name = this.#plugins.declared().find((d) => d.id === id)?.data.name ?? id
-        throw because(`「${name}」没有装好`, error)
+        throw new KernelError('unavailable', `「${name}」没有装好：${s.problem.message}`, { cause: error, detail: s.problem.detail })
       })
       .finally(() => {
         delete s.job
