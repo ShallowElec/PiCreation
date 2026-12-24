@@ -2304,20 +2304,27 @@ describe('Session', () => {
     expect(named?.['s']?.[task]).toMatchObject({ backend: 'acme', name: 'ACME', paid: {} })
   })
 
-  it.each<[string, (session: Session, id: string) => void]>([
-    ['the step was run again', (session, id) => session.runSteps(id)],
-    ['重新连接 was pressed', (session) => session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)],
-  ])('a lost job of an edit step goes on by itself once its plugin is up, when %s before that', async (_, press) => {
+  it.each<[string, 'later' | 'meanwhile' | 'priced', (session: Session, id: string) => void]>([
+    ['was run again before that', 'later', (session, id) => session.runSteps(id)],
+    ['was connected to again before that', 'later', (session) => session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)],
+    ['was run again as that came', 'meanwhile', (session, id) => session.runSteps(id)],
+    ['was run again and refused for a price that was not shown before', 'priced', (session, id) => session.runSteps(id)],
+  ])('a lost job of an edit step goes on by itself once its plugin is up, when the step %s', async (_, comes, press) => {
     const did: string[] = []
     let up = true
     const own = stepsOf()
     const steps: SessionBackends['steps'] = {
       ...own,
-      check: async (job) =>
-        up ? own.check(job) : job.steps.map(({ id }) => ({ id, costs: [], blocker: '正在启动「抠图」', cause: 'starting' as const })),
+      check: async (job) => {
+        if (up) return own.check(job)
+        if (comes === 'meanwhile') comeUp()
+        return job.steps.map(({ id }) => ({ id, costs: [], blocker: '正在启动「抠图」', cause: 'starting' as const }))
+      },
       run: async (job, hooks) => {
         const [one] = job.steps
         if (!one) return
+        if (comes === 'priced' && did.length && !hooks.collects)
+          throw new RunFailure('重试约 ¥0.50。运行前未显示「ACME」的价格', { retry: { places: {} } })
         const call = await hooks.pay(one)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
         if (!('sending' in call)) throw new Error('nothing was made before')
         if (call.state === undefined) {
@@ -2338,15 +2345,19 @@ describe('Session', () => {
     const id = create({ ...params(), results: [{ asset: await photo(session), width: 96, height: 64 }], steps: step(PAID) })
     session.runSteps(id)
     await idle()
-    up = false
+    const comeUp = () => {
+      up = true
+      session.pluginsChanged()
+    }
+    up = comes === 'priced'
     press(session, id)
-    await idle()
-    session.pluginsChanged()
-    const before = [...did]
-    up = true
-    session.pluginsChanged()
-    await idle()
-    expect({ before, did, runs: runs() }).toEqual({ before: ['ordered'], did: ['ordered', 'fetched'], runs: [] })
+    if (comes === 'later') {
+      await idle()
+      // Not up yet, the plugin is not asked.
+      session.pluginsChanged()
+      comeUp()
+    }
+    await vi.waitFor(() => expect({ did, runs: runs() }).toEqual({ did: ['ordered', 'fetched'], runs: [] }))
   })
 
   it('a run counts no more at an edit step it was weighed at and that was turned off since', async () => {
