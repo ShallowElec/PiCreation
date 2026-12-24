@@ -19,16 +19,26 @@ interface Props {
   children: ReactNode
 }
 
-function Failed({ error, again, leave }: { error: string; again(): void; leave?: { to: string; go(): void } | undefined }) {
+function Failed({
+  what,
+  error,
+  again,
+  leave,
+}: {
+  what: '页面' | '面板'
+  error: string
+  again(): void
+  leave?: { to: string; go(): void } | undefined
+}) {
   return (
     <div className="part-failed" role="alert">
       {leave && (
-        <button type="button" className="part-back" aria-label={`回到${leave.to}`} onClick={leave.go}>
+        <button type="button" className="part-back" aria-label={`回到${leave.to}`} onClick={() => leave.go()}>
           <Back />
           {leave.to}
         </button>
       )}
-      <p>这个页面出错了</p>
+      <p>这个{what}出错了</p>
       <button type="button" className="pill" onClick={again}>
         重新打开
       </button>
@@ -49,7 +59,7 @@ export function Part({
   tray?: HTMLElement | null
 }) {
   const failed = (error: string, again: () => void) => {
-    const notice = <Failed error={error} again={again} leave={leave} />
+    const notice = <Failed what="页面" error={error} again={again} leave={leave} />
     return tray ? createPortal(notice, tray) : notice
   }
   return (
@@ -74,7 +84,7 @@ export function SidePart({
       {...part}
       failed={(error, again) => (
         <SidePanel label={label} name={label} {...(close && { close })}>
-          <Failed error={error} again={again} />
+          <Failed what="面板" error={error} again={again} />
         </SidePanel>
       )}
     >
