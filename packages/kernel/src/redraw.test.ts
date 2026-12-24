@@ -135,6 +135,16 @@ describe('redraw', () => {
     expect(out?.cost?.amount).toBeCloseTo(0.1 * tiles)
   })
 
+  it('says what the engine said of any tile, once', async () => {
+    const said = ['没有使用 ControlNet', undefined, '没有使用 ControlNet', '尺寸有调整']
+    const engine: Engine = async (init) => {
+      const note = said.shift()
+      return { bitmap: init, ...(note === undefined ? {} : { note }) }
+    }
+    const [out] = await run(picture(6000, 4000), null, engine)
+    expect(out?.note).toBe('没有使用 ControlNet；尺寸有调整')
+  })
+
   it('draws each variant with the next seed', async () => {
     const { calls, engine } = recording(undefined, 0)
     const variants = await run(picture(64, 64), null, engine, engineLimits(), { count: 3 })
@@ -196,6 +206,11 @@ describe('an instruction edit', () => {
     expect(calls).toHaveLength(1)
     expect(pixels.filter((i) => !m.data[i * 4] && differs(i))).toEqual([])
     expect(differs(155 * 512 + 225)).toBe(true)
+  })
+
+  it('an instruction keeps what the engine said of the picture', async () => {
+    const [out] = await edit(picture(64, 48), null, async (reference) => ({ bitmap: reference, note: '尺寸有调整' }))
+    expect(out?.note).toBe('尺寸有调整')
   })
 
   it('without a mask is the picture the model answers, at the input’s size whatever size it answers at', async () => {

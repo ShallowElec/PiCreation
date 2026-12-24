@@ -2661,7 +2661,12 @@ describe('Backends', () => {
       const generate = vi.fn(async (_backend: string, r: GenerateRequest) => {
         const file = join(r.dir, 'picture.png')
         drawn.set(file, r.width)
-        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], seed: 3, cost }
+        return {
+          outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }],
+          seed: 3,
+          cost,
+          note: '没有使用 ControlNet',
+        }
       })
       const codec: Codec = {
         read: async (path) => square(drawn.get(path) ?? side),
@@ -2676,6 +2681,10 @@ describe('Backends', () => {
       const made = await backends.redraw(on, OWNER_ACCOUNT, {}, spec, codec, new AbortController().signal, () => {})
       return { checked, made, requests: generate.mock.calls.map((c) => c[1]) }
     }
+
+    it('gives with a redraw what the engine said of it', async () => {
+      expect((await redrawn(64, null)).made.map((m) => m.note)).toEqual(['没有使用 ControlNet'])
+    })
 
     it('lets an engine decode both planned image inputs until its masked redraw check ends', async () => {
       const files: string[] = []
@@ -2793,7 +2802,11 @@ describe('Backends', () => {
       const generate = vi.fn(async (_backend: string, r: GenerateRequest) => {
         const file = join(r.dir, 'edited.png')
         await writeFile(file, '')
-        return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], cost }
+        return {
+          outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }],
+          cost,
+          note: '尺寸有调整',
+        }
       })
       const check = vi.fn(async (_backend: string, request: GenerateRequest) => {
         await pictureSize(request.references![0]!)
@@ -2826,7 +2839,7 @@ describe('Backends', () => {
       expect(sent.map((r) => [r.task, r.model, r.width, r.height, r.references?.length, r.prompt])).toEqual([
         ['instruct-edit', 'm', 1344, 768, 1, '把天空换成黄昏'],
       ])
-      expect([made?.bitmap.width, made?.bitmap.height, made?.cost]).toEqual([1600, 900, cost])
+      expect([made?.bitmap.width, made?.bitmap.height, made?.cost, made?.note]).toEqual([1600, 900, cost, '尺寸有调整'])
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'instruct-edit', width: 1344, height: 768 })
       // 1344×768 is fewer pixels than the 1600×900 it edits.
       expect(checked).toMatchObject({ ok: true, cost, runs: { model: '编辑器', backend: '云端' }, note: expect.any(String) as unknown })

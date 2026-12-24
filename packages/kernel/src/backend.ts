@@ -2197,6 +2197,7 @@ export class Backends {
         bitmap: await codec.read(picture.file),
         ...(made.seed === undefined ? {} : { seed: made.seed }),
         ...(made.cost ? { cost: made.cost } : {}),
+        ...(made.note ? { note: made.note } : {}),
       }
     } finally {
       await rm(dir, { recursive: true, force: true })
@@ -3094,7 +3095,12 @@ export class Backends {
       if (!picture) throw new Error('引擎没有返回图片')
       const bitmap = await codec.read(picture.file)
       if (handed !== undefined) await calls.taken?.(backend, handed)
-      return { bitmap, seed: made.seed ?? o.seed ?? 0, ...(made.cost ? { cost: made.cost } : {}) }
+      return {
+        bitmap,
+        seed: made.seed ?? o.seed ?? 0,
+        ...(made.cost ? { cost: made.cost } : {}),
+        ...(made.note ? { note: made.note } : {}),
+      }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
