@@ -229,5 +229,12 @@ describe('agentRequest', () => {
 it.each([
   ['each who speaks once, without how they say it', '林夏：等等。\n陈伯（低声）：没有船了。\n林夏: 我等的不是船。', ['林夏', '陈伯']],
   ['no field of a storyboard and no voice of nobody', '场景：码头\n人物：林夏\n旁白：夜里。\n字幕：三年后\n声音：海浪', []],
-  ['nobody out of prose', '她回头，说：等等。\n他低声说：走吧。\n林夏看着陈伯。', []],
+  ['nobody out of prose', '她回头，说：等等。\n他低声说：走吧。\n林夏看着陈伯。\n林夏心想：糟了。\n墙上写着：禁止入内。', []],
+  ['who speaks on the next line, and nobody without words', '林夏：\n等等。\n\n陈伯：\n\n路人1：借过。', ['林夏', '路人1']],
+  [
+    'no heading of a scene, size of a shot or cut',
+    '第一场：码头\n场景一：灯塔\n镜头1：海面\nINT. HOUSE: NIGHT\n近景：她的手\nCUT TO: 灯塔',
+    [],
+  ],
+  ['nothing of a title page, a time, an address or a voice of nobody', '导演：林\n晚上10:30 出发\nhttps://a.b/c\nNARRATOR: Night.', []],
 ])('speakersIn finds %s', (_, script, names) => expect(speakersIn(script)).toEqual(names))

@@ -50,14 +50,27 @@ const knownNames = new Set(Object.values(names).flat())
 const contentNames = new Set([names.number, names.source, names.action, names.sound, spokenNames].flat())
 
 /** What a line of a script begins with that is no person, besides the fields of a table (`knownNames`). */
-const NOT_PEOPLE = new Set(['内景', '外景', '字幕', '转场', '标题', '备注', '说明', '众人', '所有人'])
+const NOT_PEOPLE = new Set(
+  words(
+    '内景 外景 日 夜 字幕 转场 闪回 标题 片名 主题 梗概 导演 编剧 作者 备注 说明 道具 电话 众人 所有人' +
+      ' 大远景 远景 全景 中景 中近景 近景 特写 大特写 os narrator',
+  ),
+)
+/** How a scene's heading and a cut begin: 第一场, 场景一, INT. HOUSE, FADE IN. */
+const headings = /^(?:第|场景|镜头|(?:int|ext|scene|act|episode|title|fade|cut)\b)/iu
 
-/** The people `script` marks as the speakers of its lines (林夏：…), each once. A sentence before a colon is none. */
+/**
+ * The people `script` marks as the speakers of its lines (林夏：…), each once: those with words after the colon, there or on
+ * the next line. A sentence before a colon is none, nor are a time (晚上10:30) and an address.
+ */
 export function speakersIn(script: string): string[] {
-  const found = script.split(/\r?\n/).flatMap((line) => {
-    const name = spokenLine.exec(line.trim())?.[1]?.replace(notes, '').trim() ?? ''
-    const isName = /^\p{L}[\p{L}\p{N}·.' ]{0,15}$/u.test(name) && !/(?:说|道|问|喊|答|叫)$/u.test(name)
-    return isName && !knownNames.has(keyOf(name)) && !NOT_PEOPLE.has(name) ? [name] : []
+  const lines = script.split(/\r?\n/).map((line) => line.trim())
+  const found = lines.flatMap((line, i) => {
+    const [, before = '', after = ''] = /^([^：:]{1,24})[:：](.*)$/u.exec(line) ?? []
+    if (!(after.trim() || lines[i + 1]) || after.startsWith('//') || (/\d$/.test(before) && /^\d/.test(after))) return []
+    const name = before.replace(notes, '').trim()
+    const isName = /^\p{L}[\p{L}\p{N}·.' ]{0,15}$/u.test(name) && !/(?:说|道|问|喊|答|叫|想|着)$/u.test(name) && !headings.test(name)
+    return isName && !knownNames.has(keyOf(name)) && !NOT_PEOPLE.has(keyOf(name)) ? [name] : []
   })
   return [...new Set(found)]
 }
