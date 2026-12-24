@@ -174,4 +174,49 @@ describe('asBroughtIn', () => {
     const bytes = await (await stored()).toBuffer()
     expect(await asBroughtIn(bytes)).toBe(bytes)
   })
+
+  /** Noise, as an even picture may be whole by the middle of its file. */
+  // The same every time: of random pictures, a few read well without their end marker.
+  const pixels = createHash('shake256', { outputLength: 200 * 200 * 3 }).digest()
+  const noise = (format: 'png' | 'jpeg' | 'webp') =>
+    sharp(pixels, { raw: { width: 200, height: 200, channels: 3 } })
+      .toFormat(format)
+      .toBuffer()
+
+  it.each([
+    ['a JPEG without its end marker', 'jpeg', (whole: Buffer) => whole.subarray(0, -2)],
+    [
+      'a PNG with a wrong checksum over its pixels',
+      'png',
+      (whole: Buffer) => {
+        const wrong = Buffer.from(whole)
+        // The last byte before the chunk's own checksum and the empty chunk that ends the file.
+        wrong[whole.length - 17]! ^= 1
+        return wrong
+      },
+    ],
+  ] as const)('takes %s, all its pixels as they were and readable to all', async (_, format, spoil) => {
+    const bytes = await noise(format)
+    const spoiled = spoil(bytes)
+    await expect(sharp(spoiled).raw().toBuffer()).rejects.toThrow()
+    expect(
+      await sharp(await asBroughtIn(spoiled))
+        .raw()
+        .toBuffer(),
+    ).toEqual(await sharp(bytes).raw().toBuffer())
+  })
+
+  it.each([
+    ['png', 0.5],
+    ['jpeg', 0.5],
+    ['jpeg', 0.99],
+    ['webp', 0.5],
+  ] as const)('refuses a %s of which only %f is there', async (format, part) => {
+    const bytes = await noise(format)
+    expect(await asBroughtIn(bytes)).toBe(bytes)
+    await expect(asBroughtIn(bytes.subarray(0, bytes.length * part))).rejects.toMatchObject({
+      code: 'refused',
+      message: '图片已损坏，无法读取',
+    })
+  })
 })
