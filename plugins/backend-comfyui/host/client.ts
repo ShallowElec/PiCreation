@@ -209,13 +209,13 @@ export class Comfy {
    * Queues `graph` and follows it to the end. `submitted` hears what finds it again before it is sent, so a restart
    * at any point after can pick it up.
    */
-  async run(graph: Graph, follow: Follow, submitted: (queued: Queued) => void): Promise<Image[]> {
+  async run(graph: Graph, follow: Follow, submitted: (queued: Queued) => void | Promise<void>): Promise<Image[]> {
     const queued: Queued = { prompt: randomUUID(), client: randomUUID() }
     // Listening starts before the workflow is sent: a quick one can end before the server has answered.
     const watch = await this.#watch(queued, follow)
     let taken = false
     try {
-      submitted(queued)
+      await submitted(queued)
       if (follow.signal.aborted) throw follow.signal.reason
       const body = { prompt: graph, client_id: queued.client, prompt_id: queued.prompt, extra_data: { preview_method: 'auto' } }
       const sent = await this.#send(body, follow.signal)
@@ -225,7 +225,7 @@ export class Comfy {
       // A server older than client-chosen ids makes up its own.
       if (sent.prompt_id !== queued.prompt) {
         watch.prompt = queued.prompt = sent.prompt_id
-        submitted(queued)
+        await submitted(queued)
       }
       return await watch.images()
     } catch (error) {
