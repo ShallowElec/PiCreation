@@ -332,7 +332,7 @@ it.each([
   'idleShutdown',
   'workerState',
   'cancelAccount',
-  'restartEngine',
+  'jobsRestartEngine',
   'downloadsApprove',
   'clientAdd',
   'clientRevoke',

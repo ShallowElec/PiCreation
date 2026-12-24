@@ -1589,7 +1589,7 @@ export class Machine {
 
   /** Restarts the worker's engines that have not stopped (`machineRestartEngine`); refused while it is not connected. */
   async restartEngine(): Promise<void> {
-    await this.call('restartEngine', [])
+    await this.call('jobsRestartEngine', [])
   }
 
   /**

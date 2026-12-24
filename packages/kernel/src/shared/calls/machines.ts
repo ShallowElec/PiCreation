@@ -307,7 +307,7 @@ export const SERVER_WORKER_CALLS = [
   'workerHello',
   'jobsList',
   'jobsCancel',
-  'restartEngine',
+  'jobsRestartEngine',
   'queuePause',
   'queueResume',
   'usage',

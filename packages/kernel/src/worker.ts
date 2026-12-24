@@ -725,7 +725,7 @@ export function workerRoutes({
     jobsCancel: (job, ctx) => jobs.cancel(job, callerOf(ctx.principal)),
     jobsAck: (job, ctx) => jobs.ack(job, callerOf(ctx.principal)),
     jobsList: (ctx) => jobs.list(callerOf(ctx.principal)),
-    restartEngine,
+    jobsRestartEngine: restartEngine,
     queuePause: () => jobs.pause(),
     queueClose: () => jobs.closing(),
     queueResume: () => jobs.resume(),
