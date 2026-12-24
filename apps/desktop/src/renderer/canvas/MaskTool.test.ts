@@ -74,7 +74,23 @@ it('reports a pending mask store and publishes its resulting asset only after th
   await packed()
   expect({ pending: onStoring.mock.calls.length, published: onMask.mock.calls }).toEqual({ pending: 1, published: [] })
   await page.settle(() => finish(mask))
-  expect(onMask).toHaveBeenCalledExactlyOnceWith(mask, null)
+  expect(onMask).toHaveBeenCalledExactlyOnceWith(mask, null, 'a')
+})
+
+it('hands a mask on with the picture its strokes were drawn on, though another took its place since the first', async () => {
+  const mask = `${'b'.repeat(64)}.png`
+  const first = Promise.withResolvers<string>()
+  vi.spyOn(api, 'storePicture').mockReturnValueOnce(first.promise).mockResolvedValue(mask)
+  const onMask = vi.fn()
+  const { page, pointer, show } = brush(onMask)
+  await pointer('pointerdown', 1, 2)
+  show(null, 'b')
+  await pointer('pointerup', 1, 2)
+  await packed()
+  for (const type of ['pointerdown', 'pointerup']) await pointer(type, 2, 3)
+  await vi.waitFor(() => expect(onMask).toHaveBeenCalled())
+  await page.settle(() => first.resolve(mask))
+  expect(onMask.mock.calls).toEqual([[mask, null, 'a']])
 })
 
 it('says that a mask is too large where the memory left does not hold it', async () => {
@@ -242,10 +258,10 @@ function brush(onMask: (mask: string) => void = none, onStoring: (file: Promise<
     Object.assign(make(tag), tag === 'canvas' ? { getContext: () => context } : {}),
   )
   if (!vi.isMockFunction(api.storePicture)) vi.spyOn(api, 'storePicture').mockResolvedValue(`${'c'.repeat(64)}.png`)
-  const show = (mask: string | null) =>
+  const show = (mask: string | null, source = 'a') =>
     page.show(
       createElement(MaskTool, {
-        ...{ style: {}, width: 4, height: 4, source: 'a', waits: false, onPlatform: none },
+        ...{ style: {}, width: 4, height: 4, source, waits: false, onPlatform: none },
         ...{ mask, file: 'p/s/mask', onMask, onStoring },
       }),
     )

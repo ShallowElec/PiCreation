@@ -431,7 +431,7 @@ export function EditTool({ store, page, rect, frame }: { store: Store; page: Edi
           adds={page.once}
           mask={typeof value === 'string' ? value : null}
           file={page.file}
-          onMask={(mask, seen) => page.set.now({ [tool.key]: mask }, { [tool.key]: seen })}
+          onMask={(mask, seen, on) => page.set.now({ [tool.key]: mask }, { [tool.key]: seen }, on)}
           onStoring={page.set.once}
         />
       )
