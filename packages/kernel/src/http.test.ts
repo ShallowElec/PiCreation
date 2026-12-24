@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
@@ -1117,6 +1118,23 @@ describe('tokens and their scopes', () => {
     expect((await call('revokeDevice', principal.id)).status).toBe(200)
     await stream.ended()
     expect(await callAs(token, 'session')).toEqual({ status: 401, body: expired })
+  })
+
+  it('runs no call of a device removed before its body came', async () => {
+    const { principal, token } = await makeToken([...ROLES.editor])
+    const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '迟到的便签', text: '' } } }
+    const late = request(`${base}/rpc/execute`, { method: 'POST', headers: { authorization: `Bearer ${token}`, expect: '100-continue' } })
+    const ended = once(late, 'response').then(
+      () => 'answered',
+      () => 'cut',
+    )
+    late.flushHeaders()
+    // The kernel asks for the body as it takes the request, whose token it looks up at once.
+    await once(late, 'continue')
+    expect((await call('revokeDevice', principal.id)).status).toBe(200)
+    late.end(JSON.stringify([note]))
+    expect(await ended).toBe('cut')
+    expect(JSON.stringify(((await call('session')).body as Session).document)).not.toContain('迟到的便签')
   })
 
   it('closes the event stream of a token that expires, and refuses the token from then on', async () => {
