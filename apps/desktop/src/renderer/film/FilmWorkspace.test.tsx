@@ -558,3 +558,13 @@ it('takes a caption nothing was written in out again once another clip is chosen
   await shown.settle()
   expect([captions(), execute.mock.calls.length]).toEqual([[], 1])
 })
+
+it('leaves a caption an undo made blank while a redo can bring its words back', async () => {
+  const { store, shown, execute } = followingPage()
+  await shown.click('字幕')
+  await shown.settle(() => store.set({ history: { redo: '编辑剪辑' } }))
+  execute.mockClear()
+  await shown.click('s2，72 帧')
+  await shown.settle()
+  expect(execute).not.toHaveBeenCalled()
+})
