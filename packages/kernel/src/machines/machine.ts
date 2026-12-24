@@ -1963,6 +1963,7 @@ export class Machine {
    */
   async #submitted(remote: string, request: GenerateRequest, key: string, call: Call): Promise<string> {
     const { signal } = call
+    let job: string | undefined
     try {
       for (;;) {
         if (signal.aborted) throw signal.reason
@@ -1976,7 +1977,10 @@ export class Machine {
         }
         this.#submitting += 1
         try {
-          return await this.#submit(client, remote, request, key, signal, call.account)
+          job = await this.#submit(client, remote, request, key, signal, call.account)
+          // The machine is being taken away: `hide` listed the jobs to cancel before this one was known.
+          if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
+          return job
         } catch (error) {
           if (signal.aborted) throw signal.reason
           // Another computer took the machine over, so the worker made no job; connecting again finds out which.
@@ -1988,7 +1992,7 @@ export class Machine {
         }
       }
     } catch (error) {
-      if (!(this.#closing && call.resumes)) void this.#send({ op: 'cancel', key })
+      if (!(this.#closing && call.resumes)) void this.#send({ op: 'cancel', ...(job === undefined ? { key } : { job }) })
       throw error
     }
   }

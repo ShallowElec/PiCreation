@@ -231,7 +231,7 @@ export interface GenerateHooks {
    */
   agreed?(index: number, check: (recipe: Recipe) => Promise<JobCheck>): Promise<void>
   /** Request `index` was handed to a machine or an engine that keeps its jobs; `state` finds it again. */
-  submitted(index: number, state: JobState): void
+  submitted(index: number, state: JobState): void | Promise<void>
   /** Follows request `index`, which may cost money at platform `to`; `request` is absent for the one `from` names. */
   paid?(index: number, to: Platform, request?: GenerateRequest, price?: Price): PaidCall
   /**
@@ -3026,7 +3026,7 @@ export class Backends {
               ...(hooks.account ? { account: hooks.account } : {}),
               submitted: (s) => {
                 kept = s
-                hooks.submitted(i, s)
+                return hooks.submitted(i, s)
               },
               progress: ({ preview: rewritten, ...p }) => {
                 said = p

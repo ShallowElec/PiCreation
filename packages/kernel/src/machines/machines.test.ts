@@ -2428,6 +2428,36 @@ it('forgets a model the worker no longer lists once the machine connects again',
   expect(c.held.get(machine.id)?.map((m) => m.sha256)).not.toContain(sha256)
 })
 
+it('cancels a job whose submit is answered while its machine is being removed', async () => {
+  const c = await client()
+  const liar = await lyingWorker([])
+  const [submitted, cancelled] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  Object.assign(liar.answers, { '/rpc/jobsCancel': null })
+  liar.going.push({ seq: 0, at: 0, type: 'running' })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  const calls = (name: string) => liar.calls.filter((url) => url === `/rpc/${name}`).length
+  try {
+    const machine = await added(c)
+    const first = generate(c, job(1))
+    await first.ran.handed
+    liar.hold['/rpc/jobsSubmit'] = submitted.promise
+    liar.hold['/rpc/jobsCancel'] = cancelled.promise
+    const ending = [first, generate(c, job(1))].map(({ done }) => expect(done).rejects.toThrow('远程机器已移除'))
+    await vi.waitFor(() => expect(calls('jobsSubmit')).toBe(2), WAIT)
+    const removed = c.machines.remove(machine.id)
+    await vi.waitFor(() => expect(calls('jobsCancel')).toBe(1), WAIT)
+    submitted.resolve()
+    await vi.waitFor(() => expect(calls('jobsCancel')).toBe(2), WAIT)
+    cancelled.resolve()
+    await removed
+    await Promise.all(ending)
+  } finally {
+    submitted.resolve()
+    cancelled.resolve()
+    await liar.close()
+  }
+})
+
 it('says on a run whose job the server’s owner cancelled there that the engine has not stopped, until it has', async () => {
   const c = await client()
   const liar = await lyingWorker([])
