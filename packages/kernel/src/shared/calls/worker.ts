@@ -55,6 +55,8 @@ export interface IdleState {
  */
 export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'components' | 'envs' | 'gpu' | 'plugins'> & {
   idle: IdleState
+  /** As `ServerView.unanswered`. */
+  unanswered?: WorkerLine | undefined
 }
 
 /** The worker's channels a server owner's pages hear from it rather than from their project's kernel (`serverAdmin.ts`). */
@@ -89,11 +91,19 @@ export interface ServerDownload {
   }
 }
 
+/** The lines a worker's jobs wait in, one job running in each: for the GPU, and for the processor alone. */
+export type WorkerLine = 'gpu' | 'processor'
+
 /** What the people using a server see of its worker: its GPUs, its queue, its disk and its downloads. */
 export interface ServerView {
   gpus: string[]
   /** A job runs now. */
   busy: boolean
+  /**
+   * The line held by a cancelled job whose engine has not stopped (`restartEngine`), the GPU's when both are; none
+   * from an older worker, which does not say.
+   */
+  unanswered?: WorkerLine
   /** How many jobs wait their turn, everyone's. */
   queued: number
   /** Where the caller's accounts' jobs wait in line, 1 for the next to start: none in what the worker tells every client. */
@@ -329,6 +339,8 @@ export interface QueuedJob {
   state: 'queued' | 'running'
   /** While queued: its place among the jobs that wait for the GPU, or for the processor, as they would start now, from 1. */
   position?: number
+  /** While running: cancelled, and its engine has not stopped (`restartEngine`). */
+  unanswered?: true
 }
 
 /** What `jobsList` answers: the caller's own jobs, and for the admin every account's queue too and whether it is paused. */
@@ -455,6 +467,11 @@ export const workerCalls = {
    * jobs queued or running, as a client that replaces the worker needs to know that none runs or waits.
    */
   jobsList: call('run').returns<JobList>(),
+  /**
+   * Restarts the engines that did not answer that a job of theirs was cancelled (`ServerView.unanswered`), which ends
+   * whatever else runs on them, everyone's.
+   */
+  restartEngine: call('admin').returns(),
   /** Starts no new job until `queueResume`; those running go on. */
   queuePause: call('admin').returns(),
   /**

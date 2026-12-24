@@ -679,11 +679,14 @@ describe('PluginManager', () => {
     vi.advanceTimersByTime(ENGINE_GRACE_MS)
     vi.useRealTimers()
     expect(silent.mock.calls).toEqual([[stop.signal.reason]])
+    // Somebody else's, whom nobody asked.
+    const other = calls.generate('a', REQUEST, { ...none, signal: new AbortController().signal })
+    const told = expect(other).rejects.toThrow('引擎已重新启动，这次运行中断了')
     const restarted = vi.spyOn(backends, 'restarting')
     await Promise.all([plugins.restartSilent(), plugins.restartSilent()])
     // One restart tells it as the old process stops and as the new one starts.
     expect(restarted.mock.calls).toEqual([['a'], ['a']])
-    await run
+    await Promise.all([run, told])
     await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
     const after = await pids()
     expect([after[0] !== before[0], after[1] === before[1]]).toEqual([true, true])

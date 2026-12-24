@@ -2329,7 +2329,8 @@ export class Session {
           ...(told === undefined ? {} : { agreed: (_, check) => this.#agree(kept, told, check, signal) }),
           submitted: (index, state) => {
             kept = { ...kept, index, state }
-            this.#keep(kept)
+            // Waited for by what goes on with the job (`JobContext.submitted`): a job not written down would be made again.
+            return this.#kept.set(kept).catch(this.#keepError)
           },
           paid: (index, to, request, price) => {
             const about = this.#sending(kept.job, index, origin)
