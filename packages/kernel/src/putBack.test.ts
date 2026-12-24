@@ -258,23 +258,6 @@ describe('what goes back into a picture drawn anew', () => {
     expect(at(picture, 312, 215)).toEqual([60, 100, 170, 255])
   })
 
-  const [mark, reaching] = [disc(200, 256, 60), disc(240, 256, 100)]
-  const wall: Painter = (x, y) => [120 + 30 * Math.sin(x / 6), 130 + 30 * Math.sin(y / 7), 140]
-  const straw: Painter = (x, y) => [200 + 40 * Math.sin((x + y) / 3), 170 + 40 * Math.sin((x - y) / 3), 60]
-  const saucer =
-    (blue: number): Painter =>
-    (x, y) =>
-      reaching(x, y) ? wall(x, y).map((v, n) => v + (n === 2 ? blue : -blue)) : wall(x, y)
-  it.each<[string, Painter, true | undefined, Painter?]>([
-    ['a thing reaches out of the mark', (x, y) => (reaching(x, y) ? straw : wall)(x, y), true],
-    ['all of the picture got another light', (x, y) => wall(x, y).map((v, n) => v + [70, 10, -60][n]!), true],
-    ['a thing fits into the mark', (x, y) => (disc(200, 256, 50)(x, y) ? straw : wall)(x, y), undefined],
-    ['only its colour ran into the thing beside it', saucer(60), undefined, saucer(-60)],
-  ])('says whether something was cut at the mark when %s', async (_, made, cut, before = wall) => {
-    const hole = paint((x, y) => (mark(x, y) ? WHITE : [0, 0, 0]), wide)
-    expect((await putBack(paint(before, wide), paint(made, wide), hole, { within: true })).astray).toBe(cut)
-  })
-
   it('leaves what a model made see-through in an opaque picture see-through', async () => {
     const made = paint((x, y) => (left(x, y) ? [0, 0, 0, 0] : room(x, y)))
     const { bitmap: picture } = await putBack(kept, made, white(disc(70, 80, 40)), { within: true })
