@@ -90,13 +90,13 @@ import {
   type ShownPrice,
   type ShownRun,
 } from './shared/places'
-import type { Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile, StepMade } from '@picreation/plugin-api'
+import type { Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile } from '@picreation/plugin-api'
 import { drawsAlike, type Backends, type CallCheck, type Job, type Runner, type TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
 import { DepthMaps } from './depthMaps'
 import { mediaSeconds } from './mediaLength'
-import { stepsProblem, type ContributedStep, type EditSteps, type StepInput, type StepJob } from './editSteps'
+import { stepsProblem, type ContributedStep, type EditSteps, type NotedMade, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs, untilStopped } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
@@ -2485,13 +2485,12 @@ export class Session {
       const same = before.filter((r) => r.of.key === key && r.to?.backend === to.backend)
       // Another seed asks for another picture, unless the step draws one each time it runs: its settings are the same then.
       const known = same.find((r) => r.request?.seed === request.seed) ?? same.find((r) => collects || equal(r.of.from.call, from.call))
-      const discard = (id: string) => () => this.#paid.release(id)
       if (known) before.splice(before.indexOf(known), 1)
       else if (collects) throw new Error('这一步还有未生成的部分：重新运行这一步')
       if (known?.made) {
         taken.add(known.id)
         charged.push(...(known.made.cost ? [known.made.cost] : []))
-        return { made: await this.#unpacked(known.made, request.dir), discard: discard(known.id) }
+        return { made: await this.#unpacked(known.made, request.dir) }
       }
       const about = { title, node, of: { kind: 'step' as const, step: step.id, key, from }, ...(origin ? { origin } : {}) }
       const call = this.#paid.follow(about, to, request, signal, known, price)
@@ -2508,7 +2507,6 @@ export class Session {
           await this.#buy(call, made, about, signal.aborted)
           return made
         },
-        discard: discard(call.id),
       }
     }
   }
@@ -2872,8 +2870,8 @@ export class Session {
    * not take away; else a new one, when `producer` made something new in them.
    */
   async #storeResults(
-    made: StepMade,
-    about: Omit<StepResult['made'], 'seed' | 'producer'>,
+    made: NotedMade,
+    about: Omit<StepResult['made'], 'seed' | 'producer' | 'note'>,
     producer: string | undefined,
   ): Promise<[StepResult, ...StepResult[]]> {
     const read = await this.labelOf([about.input, ...referencedAssets([about.step.settings])])
@@ -2893,7 +2891,12 @@ export class Session {
           ...(seconds === undefined ? {} : { duration: seconds }),
           ...(o.fps === undefined ? {} : { fps: o.fps }),
           ...(poster ? { poster } : {}),
-          made: { ...about, ...(o.seed === undefined ? {} : { seed: o.seed }), ...(producer === undefined ? {} : { producer }) },
+          made: {
+            ...about,
+            ...(o.seed === undefined ? {} : { seed: o.seed }),
+            ...(producer === undefined ? {} : { producer }),
+            ...(o.note === undefined ? {} : { note: o.note }),
+          },
         }
       }),
     )

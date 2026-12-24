@@ -228,6 +228,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
         />
       )}
       <PictureResults page={page} mayEdit={mayEdit} />
+      {link.used?.made.note && <p className="quiet">{link.used.made.note}</p>}
       {c?.enabled ? (
         <fieldset className="edit-fields" disabled={!mayEdit}>
           <StepBody store={store} page={page} c={c} settings={settings} check={check} mayEdit={mayEdit} />

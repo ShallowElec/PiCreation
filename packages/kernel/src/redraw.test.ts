@@ -419,51 +419,84 @@ describe('a selection shown to a model that takes no mask', () => {
     expect(at(made, 750, 751)).toEqual(RED)
   })
 
-  describe('that is left in the picture', () => {
+  describe('that seems left in the picture', () => {
     const PALE: Colour = [224, 16, 224]
     type Fill = (x: number, y: number) => Colour
+    const NOTE = '选区里可能残留标记色，可重试或换一个模型'
 
-    /** `count` pictures of a model whose answers fill the mark as `fills` say, one after another: the seeds asked for, and what came of it. */
-    async function tried(fills: Fill[], free: boolean, count = 1) {
+    /**
+     * `count` pictures of a model whose answers fill the mark as `fills` say, one after another, and that fails when there
+     * is none left: the seeds asked for, and of each picture its seed, its colour at the right of the mark and its note.
+     */
+    async function tried(fills: Fill[], free: boolean, { count = 1, shown = FILL } = {}) {
       const seeds: (number | null)[] = []
-      let discarded = 0
       const engine: InstructEngine = async (picture, _size, { seed }) => {
-        const fill = fills[seeds.length]!
+        const fill = fills[seeds.length]
         seeds.push(seed)
+        if (!fill) throw new Error('引擎已停止')
         const bitmap = { ...picture, data: new Uint8Array(picture.data) }
         for (let i = 0; i < SIDE ** 2; i++) {
           const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
           if (isMagenta(picture, x, y)) bitmap.data.set(fill(x, y), i * 4)
         }
-        return { bitmap, discard: () => discarded++ }
+        return { bitmap }
       }
       const spec = { input: ground(), mask: mask(SIDE, SIDE, box), prompt: '一只猫', seed: 7, count }
-      const tools = { codec, engine, limits, shown: FILL, free, progress: () => undefined }
-      const made = await instruct(spec, tools).then(
-        (all) => all.map(({ seed, bitmap }) => [seed, ...at(bitmap, 250, 250)]),
-        (error: Error) => error.message,
-      )
-      return { seeds, made, discarded }
+      const made = await instruct(spec, { codec, engine, limits, shown, free, progress: () => undefined })
+      return { seeds, made: made.map(({ seed, bitmap, note }) => [seed, at(bitmap, 250, 250), note]) }
     }
     const red: Fill = () => RED
+    const pale: Fill = () => PALE
+    const patch: Fill = (x) => (x < 230 ? PALE : RED)
 
-    it('is drawn once more where that costs nothing, with a seed no other picture of the set has', async () => {
-      const { seeds, made } = await tried([() => PALE, red, red], true, 2)
-      expect({ seeds, made }).toEqual({ seeds: [7, 9, 8], made: [[9, ...RED], [8, ...RED]] }) // prettier-ignore
+    it.each<[string, Fill[], number[], unknown[][]]>([
+      [
+        'is the result when it has none',
+        [pale, red, red],
+        [7, 9, 8],
+        [
+          [9, RED, undefined],
+          [8, RED, undefined],
+        ],
+      ],
+      [
+        'is the result when it has as much, and says so',
+        [pale, pale, red],
+        [7, 9, 8],
+        [
+          [9, PALE, NOTE],
+          [8, RED, undefined],
+        ],
+      ],
+      [
+        'gives way to the first when that has less',
+        [patch, pale, red],
+        [7, 9, 8],
+        [
+          [7, RED, NOTE],
+          [8, RED, undefined],
+        ],
+      ],
+    ])('is drawn once more where that costs nothing, with a seed no other of the set has: the second %s', async (_, fills, seeds, made) => {
+      expect(await tried(fills, true, { count: 2 })).toEqual({ seeds, made })
     })
 
-    it.each<[string, Fill, boolean, number[]]>([
-      ['whole, after a second try that costs nothing', () => PALE, true, [7, 8]],
-      ['whole, after the one try that was paid for', () => PALE, false, [7]],
-      ['as a patch beside what was drawn', (x) => (x < 230 ? PALE : RED), false, [7]],
-    ])('fails the edit in words, %s', async (_, fill, free, seeds) => {
-      const made = '模型没有画好选区，请重试或换一个模型'
-      expect(await tried([fill, fill], free)).toEqual({ seeds, made, discarded: 1 })
+    it('keeps the first picture when the second try fails', async () => {
+      expect(await tried([pale], true)).toEqual({ seeds: [7, 8], made: [[7, PALE, NOTE]] })
+    })
+
+    it('keeps the one picture that was paid for and says so', async () => {
+      expect(await tried([pale], false)).toEqual({ seeds: [7], made: [[7, PALE, NOTE]] })
+    })
+
+    it('is said of the new part where a picture was made wider', async () => {
+      const { made } = await tried([pale], false, { shown: { ...FILL, margins: true } })
+      expect(made[0]?.[2]).toBe('新的部分里可能残留标记色，可重试或换一个模型')
     })
 
     it('is told from a thing in magenta light', async () => {
       const lit: Fill = (x, y) => [180 + ((x * 7 + y * 3) % 76), (x * 5 + y) % 76, 180 + ((x + y * 9) % 76)]
-      expect((await tried([lit], false)).made).toEqual([[7, expect.any(Number), expect.any(Number), expect.any(Number)]])
+      expect((await tried([lit], false)).made[0]?.[2]).toBeUndefined()
     })
   })
 

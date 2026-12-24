@@ -135,6 +135,24 @@ it('a card says under its picture what the result shown did not follow, and noth
   expect([await told(0), await told(1)]).toEqual([true, false])
 })
 
+it('a card says under its picture what is wrong with an edit of it, also through the edits after that one', async () => {
+  const note = '选区里可能残留标记色，可重试或换一个模型'
+  const [first, second] = [step('s1'), step('s2')]
+  const edited = (from: string, { kind, version, settings }: typeof first, more = {}) => ({
+    ...result,
+    asset: from === ASSET ? `${'c'.repeat(64)}.png` : `${'d'.repeat(64)}.png`,
+    made: { input: from, step: { kind, version, settings }, ...more },
+  })
+  const s1 = edited(ASSET, first, { note })
+  const outputs = { s1, s2: edited(s1.asset, second) }
+  const told = async (on: boolean) => {
+    const page = mount(card(storeWith(picture({ steps: [{ ...first, on }, second], outputs }))))
+    await page.settle()
+    return page.text().includes(note)
+  }
+  expect([await told(true), await told(false)]).toEqual([true, false])
+})
+
 it.each<[Freshness, string]>([
   ['stale-recipe', '提示词或参数已更改'],
   ['stale-inputs', '输入图片已更改'],

@@ -45,7 +45,7 @@ import type { NamedPlaces, ShownPrice } from './shared/places'
 import { Backends, nothing, type BackendCalls, type Job } from './backend'
 import { codec } from './codec'
 import { Contributions } from './contributions'
-import { EditSteps, type EditStepsDeps, type StepHooks, type StepInput, type StepJob } from './editSteps'
+import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { KeptRuns } from './keptRuns'
@@ -122,7 +122,7 @@ const UNPRICED = 'test.steps:cut'
 const NAMES: Record<string, string> = { [PAID]: '放大', [BLOCKED]: '局部重绘', [FREE]: '调色', [UNPRICED]: '抠图' }
 
 /** What a run of `step` makes from `input`: one picture of the input's size, what it spent, and who drew in it. */
-type MakeStep = (step: Pick<Step, 'id' | 'kind'>, input: StepInput) => Promise<{ made: StepMade; spent: Cost[]; producer?: string }>
+type MakeStep = (step: Pick<Step, 'id' | 'kind'>, input: StepInput) => Promise<{ made: NotedMade; spent: Cost[]; producer?: string }>
 const makeOne: MakeStep = async (step, input) => {
   const path = join(dir, `${step.id}-${edits.length}-${Math.random()}.png`)
   await writeFile(path, picture())
@@ -2428,31 +2428,29 @@ describe('Session', () => {
     expect(await Promise.all(left)).toEqual([{ cost: [yuan(0.5)], unpriced: [] }, NOTHING])
   })
 
-  it('an edit step orders anew what it paid for and could not use, as it runs again', async () => {
-    let orders = 0
-    const steps: SessionBackends['steps'] = {
-      ...stepsOf(),
-      run: async (job, hooks) => {
-        const file = join(dir, 'edited.png')
-        await writeFile(file, picture())
-        const call = await hooks.pay(job.steps[0]!)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
-        if (!('made' in call)) {
-          orders++
-          await call.sending(yuan(0.5))
-          await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', width: 96, height: 64 }], cost: yuan(0.5) })
-        }
-        call.discard?.()
-        throw new Error('模型没有画好选区，请重试或换一个模型')
-      },
+  it('keeps with a picture an edit step made what was said of it, and with no other of the same run', async () => {
+    const make: MakeStep = async (step, input) => {
+      const [one, other] = await Promise.all([makeOne(step, input), makeOne(step, input)])
+      return {
+        ...one,
+        made: {
+          outputs: [
+            { ...one.made.outputs[0]!, note: '可能残留标记色', seed: 1 },
+            { ...other.made.outputs[0]!, seed: 2 },
+          ],
+        },
+      }
     }
-    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps: stepsOf(make) })
     const results = [{ asset: await photo((await open()).session), width: 96, height: 64 }]
     const id = create({ ...params(), results, steps: step(PAID) })
-    for (const _ of ['first', 'again']) {
-      session.runSteps(id)
-      await idle()
-    }
-    expect({ orders, spent: session.ledger.total() }).toEqual({ orders: 2, spent: [yuan(1)] })
+    session.runSteps(id)
+    await idle()
+    const { outputs } = readImage(session.bus.document.nodes[id])!
+    expect(resultsOf(outputs['s']).map(({ made }) => [made.seed, made.note])).toEqual([
+      [1, '可能残留标记色'],
+      [2, undefined],
+    ])
   })
 
   it.each([

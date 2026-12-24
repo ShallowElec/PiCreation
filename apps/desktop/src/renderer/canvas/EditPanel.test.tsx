@@ -887,6 +887,13 @@ it.each<[string, Setup, string]>([
   expect(commandsOf(execute)).toEqual([{ command: 'image.setSteps', args: { id: 'p', steps: [] } }])
 })
 
+it('says what is wrong with the result of the step it is on', async () => {
+  const note = '选区里可能残留标记色，可重试或换一个模型'
+  const result = ran(paint({ text: '金色' }))
+  const { page } = await open({ outputs: { s: { ...result, made: { ...result.made, note } } } })
+  expect(page.text()).toContain(note)
+})
+
 it('says under a failed run that its engine is starting again', async () => {
   const checks = [check({ blocker: '正在启动引擎', cause: 'starting' as const })]
   const { page } = await open({ checks, run: failed({ message: '引擎意外退出' }) })

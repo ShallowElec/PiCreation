@@ -43,7 +43,6 @@ import {
   type Codec,
 } from './edits'
 import { putBack, smaller, widened, wider } from './putBack'
-import type { PaidCall } from './paid'
 import { sumCosts } from './shared/image'
 import { sizeBlocker, type Box, type Size } from './shared/steps'
 
@@ -212,6 +211,8 @@ export interface Redrawn {
   bitmap: Bitmap
   seed?: number
   cost?: Cost
+  /** What may be wrong with it, in words for the person. */
+  note?: string
 }
 
 /**
@@ -382,8 +383,8 @@ const FILLS = 2 / 3
 /**
  * A model that leaves a mark, or a patch of it, gives it back in one even colour (`even`, in levels) up to `near` levels
  * off its own: such patches took 3 to 86 % of the margins klein was to fill (2026-12-22). A scene in magenta light has as
- * near a colour, but not evenly: at most 5 % of it is. So more than `share` of what was marked is a mark left, and a
- * smaller patch is let through, as a picture asked for in such a colour is never to be refused for it.
+ * near a colour, but not evenly: at most 5 % of it is. So more than `share` of what was marked may be a mark left. A flat
+ * sign or a ground of such a colour, rightly made, looks the same, so that is only ever said of a picture.
  */
 const LEFT = { near: 80, even: 8, share: 0.1 }
 
@@ -493,8 +494,8 @@ async function marked(
   return { picture: { ...picture, data: shown }, hole: { ...part, data: gone }, painted }
 }
 
-/** Whether the mark in `colour` is still in `made` where it was `painted` on the picture the model was given (`LEFT`). */
-async function unfilled(made: Bitmap, painted: Uint8Array, colour: string): Promise<boolean> {
+/** How much of the mark in `colour` still seems to be in `made`, as a share of where it was `painted` on the picture the model was given (`LEFT`). */
+async function unfilled(made: Bitmap, painted: Uint8Array, colour: string): Promise<number> {
   const mark = rgb(colour)
   const within = (i: number, of: number[], by: number) => of.every((v, n) => Math.abs((made.data[i * 4 + n] ?? 0) - v) <= by)
   const each = (visit: (i: number) => void) =>
@@ -516,7 +517,7 @@ async function unfilled(made: Bitmap, painted: Uint8Array, colour: string): Prom
   await each((i) => {
     if (within(i, middle, LEFT.even)) even++
   })
-  return even > LEFT.share * painted.reduce((sum, v) => sum + v, 0)
+  return even && even / painted.reduce((sum, v) => sum + v, 0)
 }
 
 /** `made` fading into `kept` along each side of the window `box` that lies inside a picture of `input`'s size, where a thing may reach out of it. */
@@ -592,7 +593,7 @@ export type InstructEngine = (
   size: Size,
   ask: Pick<EngineAsk, 'prompt' | 'seed'>,
   progress: (p: Progress) => void,
-) => Promise<Redrawn & Pick<PaidCall, 'discard'>>
+) => Promise<Redrawn>
 
 export interface InstructSpec extends Pick<EngineAsk, 'prompt' | 'seed'> {
   input: Bitmap
@@ -608,8 +609,8 @@ const resized = (codec: Codec, b: Bitmap, size: Size): Promise<Bitmap> =>
 
 /**
  * `spec.input` edited as `spec.prompt` says, as many times as `spec.count` asks, with the mask `shown` to the model; see
- * `instructPlan`. A picture the model left the mark in is none: with `free`, as its calls cost nothing, another seed is
- * tried once, and otherwise the edit fails.
+ * `instructPlan`. Where the model seems to have left the mark in, another seed is tried once with `free`, as its calls
+ * cost nothing, and the picture with less of the mark is the result; if that still has some, it says so (`Redrawn.note`).
  */
 export async function instruct(
   spec: InstructSpec,
@@ -642,27 +643,22 @@ export async function instruct(
   const prompt = (seen && shown.words?.replaceAll('{prompt}', () => spec.prompt.trim())) ?? spec.prompt
   const variants: Redrawn[] = []
   for (let i = 0; i < count; i++) {
-    const draw = (seed: number | null) => {
+    const draw = async (at: number) => {
+      const seed = spec.seed === null ? null : (spec.seed + at) % 2 ** 32
       const started = performance.now()
       const progress = (p: Progress) =>
         tools.progress(wholeRun({ ...p, fraction: p.fraction ?? 0 }, (performance.now() - started) / 1000, i, count))
-      return tools.engine(seen?.picture ?? reference, size, { prompt, seed }, progress)
+      const drawn = await tools.engine(seen?.picture ?? reference, size, { prompt, seed }, progress)
+      const left = seen?.painted ? await unfilled(await resized(codec, drawn.bitmap, size), seen.painted, shown?.colour ?? '') : 0
+      return { drawn, seed, left }
     }
-    const left = async ({ bitmap }: Redrawn) =>
-      !!seen?.painted && unfilled(await resized(codec, bitmap, size), seen.painted, shown?.colour ?? '')
-    let seed = spec.seed === null ? null : (spec.seed + i) % 2 ** 32
-    let drawn = await draw(seed)
-    let failed = await left(drawn)
-    if (failed && tools.free) {
-      // None that another picture of the set is asked for with.
-      seed = seed === null ? null : (seed + count) % 2 ** 32
-      drawn = await draw(seed)
-      failed = await left(drawn)
+    let best = await draw(i)
+    if (best.left > LEFT.share && tools.free) {
+      // With a seed no other picture of the set is asked for with. When this one fails, the first is there all the same.
+      const other = await draw(i + count).catch(() => best)
+      if (other.left <= best.left) best = other
     }
-    if (failed) {
-      drawn.discard?.()
-      throw new Error(`模型没有画${shown?.margins ? '满新的部分' : '好选区'}，请重试或换一个模型`)
-    }
+    const { drawn, seed, left } = best
     const back = await resized(codec, drawn.bitmap, box)
     let bitmap = back
     if (blendMask) {
@@ -678,7 +674,12 @@ export async function instruct(
       paste(bitmap, changed, box, { left: 0, top: 0 })
     }
     const used = drawn.seed ?? seed
-    variants.push({ bitmap, ...(used === null ? {} : { seed: used }), ...(drawn.cost ? { cost: drawn.cost } : {}) })
+    variants.push({
+      bitmap,
+      ...(used === null ? {} : { seed: used }),
+      ...(drawn.cost ? { cost: drawn.cost } : {}),
+      ...(left > LEFT.share ? { note: `${shown?.margins ? '新的部分' : '选区'}里可能残留标记色，可重试或换一个模型` } : {}),
+    })
   }
   return variants
 }

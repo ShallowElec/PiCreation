@@ -8,7 +8,15 @@ import { APP_MANIFEST } from './appManifest'
 import { Backends, ModelMissing, nothing, Starting, type BackendCalls, type RunProgress } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
-import { EditSteps, type ContributedStep, type EditStepsDeps, type StepHooks, type StepInput, type StepInvoke } from './editSteps'
+import {
+  EditSteps,
+  type ContributedStep,
+  type EditStepsDeps,
+  type NotedMade,
+  type StepHooks,
+  type StepInput,
+  type StepInvoke,
+} from './editSteps'
 import { runFailure } from './gpu/fixes'
 import type { StepRunScope } from './plugin-host/protocol'
 import { PluginError, type InvokeOptions } from './pluginHost'
@@ -580,6 +588,24 @@ describe('EditSteps.check', () => {
       named: {},
     })
     expect([checkRedraw.mock.calls[0]?.[5]?.extend, redraw.mock.calls[0]?.[2].extend]).toEqual([true, true])
+  })
+
+  it('keeps what a redraw said of a picture with that one, whether or not the plugin passes it on', async () => {
+    const redraw = async () => [{ bitmap: picture }, { bitmap: picture, note: '可能残留标记色' }]
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const [{ input }, { run }] = args as [StepCall, StepRunScope]
+          const drawn = await steps.redraw(PLUGIN, run, { input: input.path, prompt: '海', strength: 1, seed: 3, count: 2 })
+          return { outputs: drawn.map(({ file, width, height }) => ({ path: file, kind: 'image', width, height })) }
+        },
+      },
+      { redraw },
+    )
+    const store = storing()
+    const { signal } = new AbortController()
+    await steps.run(job([step('s')]), { signal, pay, progress: () => {}, store, origin: PERSON, named: {} })
+    expect((store.mock.calls[0]![1] as NotedMade).outputs.map((o) => o.note)).toEqual([undefined, '可能残留标记色'])
   })
 
   it('checks a plan’s redraw through a mask painted at another size as drawn at the size of the call', async () => {

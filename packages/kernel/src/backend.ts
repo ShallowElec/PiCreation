@@ -2120,19 +2120,8 @@ export class Backends {
     )
     const on = chosen.model
     // Every call goes to the model chosen above, whose sizes the plan was made for.
-    const engine: InstructEngine = async (reference, size, ask, report) => {
-      let discard: PaidCall['discard']
-      const paying: Paying | undefined =
-        pay &&
-        (async (...asked) => {
-          const call = await pay(...asked)
-          discard = call.discard
-          return call
-        })
-      const asked = { ...call, model: on.id, ...ask, ...size }
-      const drawn = await this.#pictured(asked, 'references', [reference], codec, signal, report, paying)
-      return { ...drawn, ...(discard ? { discard } : {}) }
-    }
+    const engine: InstructEngine = (reference, size, ask, report) =>
+      this.#pictured({ ...call, model: on.id, ...ask, ...size }, 'references', [reference], codec, signal, report, pay)
     const [sizes, shown] = [on.limits?.sizes, shownIn(on, call)]
     return instruct(spec, {
       codec,

@@ -100,6 +100,8 @@ const madeSchema = z.object({
   at: z.int().nonnegative().optional(),
   /** Who made something new in it, as an AI label names them; absent when nobody did, as in a crop or a cut-out. */
   producer: z.string().optional(),
+  /** What may be wrong with it, in words for the person, as a picture's own `made.note`. */
+  note: z.string().optional(),
 })
 const resultSchema = madeMedia.extend({ made: madeSchema })
 /** One picture or video a step made. */

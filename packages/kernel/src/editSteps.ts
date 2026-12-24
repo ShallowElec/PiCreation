@@ -85,6 +85,11 @@ export interface StepJob {
   named?: Record<string, Omit<ShownStep, 'places'> & { places: NamedPlaces }>
 }
 
+/** What a step's run made, with what the app's redraws said of the pictures among it (`Redrawn.note`). */
+export interface NotedMade {
+  outputs: (StepMade['outputs'][number] & { note?: string })[]
+}
+
 /** What a run of steps reports and where their outputs go. */
 export interface StepHooks {
   signal: AbortSignal
@@ -113,7 +118,7 @@ export interface StepHooks {
    * for its engine calls, or what the plugin says its outputs cost where that is more. `producer` is who made something
    * new in it with a model, as an AI label names them; none when no model did.
    */
-  store(step: ContributedStep, made: StepMade, input: string, spent: Cost[], producer?: string): Promise<StepInput>
+  store(step: ContributedStep, made: NotedMade, input: string, spent: Cost[], producer?: string): Promise<StepInput>
   /** Hears what the engine calls of `step` cost that failed after them and has nothing to store: that money is spent too. */
   failed?(step: ContributedStep, spent: Cost[]): void
   /** What follows the requests `step` makes to platforms, which cost money (paid.ts). */
@@ -329,6 +334,8 @@ interface RunScope {
   open?: RunFailure
   /** Its engine calls that went to a platform, each resolved as it has ended, when `open` says how. */
   paying: Promise<void>[]
+  /** What the redraws said of the pictures they drew (`Redrawn.note`), by their files: the plugin is not told. */
+  notes: Map<string, string>
 }
 
 /**
@@ -465,6 +472,7 @@ export class EditSteps implements StepRuns {
         },
         collects: !!hooks.collects,
         paying: [],
+        notes: new Map(),
       }
       const aside: Aside = (ask) => inTurn(scope, () => scope.aside(ask))
       this.#runs.set(run, scope)
@@ -495,7 +503,11 @@ export class EditSteps implements StepRuns {
         scope.signal.throwIfAborted()
         const valid = validMade(made, dir)
         stored = true
-        input = await hooks.store(ran, valid, input.asset, charged(scope.spent, valid), scope.producer)
+        const outputs = valid.outputs.map((o) => {
+          const note = scope.notes.get(o.path)
+          return note === undefined ? o : { ...o, note }
+        })
+        input = await hooks.store(ran, { outputs }, input.asset, charged(scope.spent, valid), scope.producer)
       } catch (error) {
         if (error instanceof PluginGone) {
           // Before the end below: a job at a platform is not called off because the step's own plugin went.
@@ -584,9 +596,10 @@ export class EditSteps implements StepRuns {
     scope.producer ??= this.#d.backends.producer({ ...call, recipe, named, ...(account ? { account: account.id } : {}) })
     scope.signal.throwIfAborted()
     return Promise.all(
-      drawn.map(async ({ bitmap, seed, cost }) => {
+      drawn.map(async ({ bitmap, seed, cost, note }) => {
         const file = join(scope.dir, `drawn-${randomUUID()}.png`)
         await writeFile(file, await this.#d.codec.encode(bitmap))
+        if (note !== undefined) scope.notes.set(file, note)
         return { file, width: bitmap.width, height: bitmap.height, ...(seed === undefined ? {} : { seed }), ...(cost ? { cost } : {}) }
       }),
     )

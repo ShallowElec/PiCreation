@@ -2921,11 +2921,11 @@ describe('Backends', () => {
       it.each<[string, Partial<ModelChoice>, number]>([
         ['a platform once, as each costs money', {}, 1],
         ['an engine that costs nothing twice', { prices: [] }, 2],
-      ])('asks %s for a picture it leaves the mark in, and fails in words', async (_, more, times) => {
+      ])('asks %s for a picture it seems to leave the mark in, and says so of the one it keeps', async (_, more, times) => {
         const { backends, sent } = shown(undefined, true, more)
         const { shown: named } = await backends.checkRedraw(on, OWNER, input, mask)
-        const drawn = backends.redraw(on, OWNER_ACCOUNT, { named: named as NamedPlaces }, spec, codec, signal, () => {})
-        await expect(drawn).rejects.toThrow('模型没有画好选区，请重试或换一个模型')
+        const made = await backends.redraw(on, OWNER_ACCOUNT, { named: named as NamedPlaces }, spec, codec, signal, () => {})
+        expect(made.map((m) => m.note)).toEqual(['选区里可能残留标记色，可重试或换一个模型'])
         expect(sent.map((r) => r.seed)).toEqual([7, 8].slice(0, times))
       })
 
