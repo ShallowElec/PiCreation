@@ -56,13 +56,6 @@ describe('the models the server can load', () => {
     expect(choicesFrom([entry(rest)]).models.flatMap((m) => m.capabilities ?? [])).toEqual(tasks)
   })
 
-  it('shows Qwen-Image-Edit what to take away, and asks it to put nothing in its place', () => {
-    const [model] = choicesFrom([entry({ architecture: 'qwen-image-edit', format: 'folder' })]).models
-    const words =
-      'Remove the object inside the magenta outline, and the outline itself. Fill its place with the background that is behind it.'
-    expect(model?.selection).toEqual({ erase: { as: 'outline', colour: '#ff00ff', words } })
-  })
-
   // Some of the names of the weights Hugging Face publishes: those the rules look for, and those like other kinds'.
   it.each([
     [

@@ -348,25 +348,27 @@ const FAMILIES: Record<string, Family> = {
     steps: 4,
     least: { free: 5 * GIB, shared: 16 * GIB },
     capabilities: ['text-to-image', 'references', 'instruct-edit'],
-    // It takes away what is painted over and leaves what is only outlined. Pictures of holes and margins filled in with
-    // these words had no colour left in them; without the natural colours, paper and snow turned pink.
+    // It takes away what is painted over and leaves what is only outlined. Asked to fill an area or a margin, it kept the
+    // colour in 29 of 132 pictures; asked to replace a flat shape, in none. Without the natural colours, paper and snow
+    // turned pink.
     selection: {
       redraw: {
         as: 'fill',
         colour: '#ff00ff',
         words:
-          "Paint this into the magenta area: {prompt}. It is whole, fits inside the area, has its natural colours and stands in the picture's own light and perspective. The background continues around it, and no magenta is left.",
+          "Replace the flat magenta shape with this: {prompt}. It is whole, has its natural colours and stands in the picture's own light and perspective. Around it the background goes on, and nothing of the flat magenta shape is left.",
       },
       erase: {
         as: 'fill',
         colour: '#ff00ff',
-        words: 'The magenta area is a hole in the picture. Fill it with the background that continues around it. Put no object there.',
+        words:
+          'Remove the flat magenta shape from the picture. Where it was, the background that is behind it is seen, with its own texture, light and colours. Nothing of the flat magenta shape is left.',
       },
       extend: {
         as: 'fill',
         colour: '#ff00ff',
         words:
-          'The magenta margins of this picture are empty. Continue the picture into them, up to its new edges: {prompt}. There is no frame, no border and no magenta left, and nothing in the picture is repeated.',
+          'Replace the flat magenta margins with the rest of the scene, so that the picture goes on up to its new edges: {prompt}. There is no frame and no border, nothing of the flat magenta margins is left, and nothing in the picture is repeated.',
       },
     },
     imageInputs: { mode: 'references', maxImages: 4 },
@@ -387,15 +389,8 @@ const FAMILIES: Record<string, Family> = {
     shift: 3,
     least: { free: 7 * GIB, shared: 32 * GIB },
     capabilities: ['instruct-edit', 'camera-angle'],
-    // Where something is painted over it puts another thing, so what is to go is outlined.
-    selection: {
-      erase: {
-        as: 'outline',
-        colour: '#ff00ff',
-        words:
-          'Remove the object inside the magenta outline, and the outline itself. Fill its place with the background that is behind it.',
-      },
-    },
+    // Shown a selection it left or took the wrong thing too often: outlined, 18 of 42 were good; painted over, lines step
+    // at its border.
     imageInputs: { mode: 'references', maxImages: 3 },
     takes: ['prompt', 'seed', 'size'],
     limits: { pixels: { native: MEGAPIXEL, max: MEGAPIXEL }, grid: 32 },

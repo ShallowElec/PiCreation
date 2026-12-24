@@ -18,7 +18,6 @@ interface Family {
   single?: boolean
   /** What its models do, when not the catalog's: drawing from a description, redrawing and inpainting. */
   capabilities?: Capability[]
-  selection?: ModelChoice['selection']
   limits?: Limits
   /** The family of the LoRAs it takes, when they are made for the model it was trained from. */
   loras?: string
@@ -40,15 +39,6 @@ const FAMILIES: Record<string, Family> = {
   'qwen-image-edit': {
     name: 'Qwen-Image-Edit',
     capabilities: ['instruct-edit'],
-    // Where something is painted over it puts another thing, so what is to go is outlined.
-    selection: {
-      erase: {
-        as: 'outline',
-        colour: '#ff00ff',
-        words:
-          'Remove the object inside the magenta outline, and the outline itself. Fill its place with the background that is behind it.',
-      },
-    },
     limits: { pixels: { native: MP, max: 3 * MP } },
     loras: 'qwen-image',
     needs: '需约 56 GB 内存；空闲显存不到 41 GB 时逐层运行，很慢',
@@ -125,10 +115,9 @@ function choiceOf(m: ModelEntry, architecture: string): { model: ModelChoice } |
   const family = FAMILIES[architecture]
   const task = TASK_MODELS[architecture]
   if (m.kind === 'model' && family && (m.format === 'folder' || (m.format === 'safetensors' && family.single))) {
-    const { capabilities, selection, limits, needs } = family
+    const { capabilities, limits, needs } = family
     const offers = {
       ...(capabilities ? { capabilities } : {}),
-      ...(selection ? { selection } : {}),
       ...(limits ? { limits } : {}),
     }
     const note = [family.name, gib(m.size), ...(needs ? [needs] : [])].join(' · ')
