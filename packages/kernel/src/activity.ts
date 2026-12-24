@@ -1,9 +1,9 @@
 /**
  * What agents and people did in a project, and to their own settings: each call of an agent's, however it ended, each
- * step of the undo history and what became of it, each picture's run and each setting changed. A project's lives beside
- * it in `agent/activity.jsonl`; a person's settings' among their own things. It holds no amounts, which are the ledger's,
- * and names no path, key or token. It is appended to: a later line of an entry adds to the ones before, so a call that
- * began and never ended reads as unfinished.
+ * step of the undo history and what became of it, each picture's run, each setting changed and each end of an agent's
+ * turn or task. A project's lives beside it in `agent/activity.jsonl`; a person's settings' among their own things. It
+ * holds no amounts, which are the ledger's, and names no path, key or token. It is appended to: a later line of an entry
+ * adds to the ones before, so a call that began and never ended reads as unfinished.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { readFile, truncate } from 'node:fs/promises'
@@ -56,6 +56,7 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   outcome: z.enum(activityOutcomes).optional(),
   reason: z.string().optional(),
   detail: z.string().optional(),
+  said: z.string().optional(),
   agreed: z.boolean().optional(),
   waited: z.number().optional(),
   of: z.array(z.string()).optional(),
@@ -384,6 +385,8 @@ export class CallRecord {
   waited = 0
   /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
   over = false
+  /** The task it is of is over, as its agent said in these words. */
+  said: string | undefined
   /** What its agent is called, where it has a name of its own: which of several asks, or did it. */
   agent: string | undefined
   /** The questions it waits for the answer of now, by id. */

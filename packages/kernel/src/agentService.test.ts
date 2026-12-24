@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import { Activity } from './activity'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
 import { OWNER } from './auth'
@@ -102,6 +103,8 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
     grants,
     new NodeTypes([]),
     await Ledger.open(join(at, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    false,
+    await Activity.open(join(at, 'agent', 'activity.jsonl'), { cut: (text) => text, warn: (e) => expect.fail(e) }),
   )
   sessions.push(opened)
   return opened
@@ -394,6 +397,20 @@ describe('AgentService', () => {
       expect(await receipt(turn)).toMatchObject({ outcome: 'error', message, detail: said, failure })
     },
   )
+
+  it.each<[string, FauxResponseStep, object]>([
+    ['with what the agent said last', fauxAssistantMessage('加好了。'), { outcome: 'done', said: '加好了。' }],
+    [
+      'with why it failed',
+      fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'OpenAI API error (401): no' }),
+      { outcome: 'failed', reason: '「Faux」拒绝了 API 密钥：在「设置 › Agent」更换密钥', detail: 'OpenAI API error (401): no' },
+    ],
+  ])('has the activity say that a turn is over, %s', async (_, reply, expected) => {
+    const { agent, session, receipt } = await setup({ models: fauxAgentModels([reply]) })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await receipt(turn)
+    expect(session.activity!.list(1).entries).toMatchObject([{ kind: 'end', turn, task: expect.stringContaining('在画布上'), ...expected }])
+  })
 
   it('a turn the kernel itself could not run ends in words, what the system said kept for 明细 without its paths', async () => {
     const broken = Object.assign(new Error("EROFS: read-only file system, open '/home/owner/data/agent.json'"), { code: 'EROFS' })

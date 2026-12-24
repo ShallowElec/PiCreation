@@ -21,7 +21,7 @@ import type { AskAnswer, AskRequest } from '../shared/ask'
 import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { SpendGate, type Spending } from '../spend'
-import { Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
+import { finishTask, Dispatcher, Plans, type ApprovedPlan, type Scope, type Tier } from './dispatcher'
 import { write } from './edit'
 import { handle } from './handles'
 import { ToolRegistry } from './registry'
@@ -626,6 +626,28 @@ describe('Dispatcher', () => {
       expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '查看', cost: [] }),
       expect.objectContaining({ actor: 'agent:a', kind: 'tool', title: '删除图片', targets: [a], cost: [] }),
     ])
+  })
+
+  it('has the activity say that a task is over in its agent’s words, and what comes after undo by itself', async () => {
+    const { a, call, registry } = await setup()
+    registry.register(finishTask)
+    const move = (x: number) =>
+      session.bus.execute({ command: 'node.move', args: { moves: [{ id: a, position: { x, y: 0 } }] }, actor: 'agent:a', turn: 't1' })
+    move(1)
+    expect(await call('finish_task', { summary: '换成了夜景。' }, { audience: 'mcp', tier: 'read' })).not.toHaveProperty('isError')
+    move(2)
+    const end = session.activity!.list(9).entries.find((e) => e.kind === 'end')
+    expect(end).toMatchObject({ turn: 't1', said: '换成了夜景。', outcome: 'done' })
+    session.bus.undo({ actor: 'user' })
+    expect(session.bus.document.nodes[a]?.position.x).toBe(1)
+  })
+
+  it('refuses to finish a task when it is not told which', async () => {
+    const { registry, dispatcher, stop } = await setup()
+    registry.register(finishTask)
+    const nobody = { actor: 'external:x' as Actor, signal: stop.signal, progress: () => undefined }
+    const said = await dispatcher.call('finish_task', { summary: '好了' }, nobody, { audience: 'mcp', tier: 'read' })
+    expect(said).toMatchObject({ isError: true, text: expect.stringContaining('as task') })
   })
 
   it('names in the ledger the card a call made, rather than the one it was pointed at', async () => {

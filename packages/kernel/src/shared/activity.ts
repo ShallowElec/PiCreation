@@ -5,9 +5,10 @@ import { z } from 'zod'
 
 /**
  * `tool`, a call of an agent's; `edit`, a step of the undo history made otherwise, by a person or a plugin; `undo` and
- * `redo` of a step; `run`, what one picture's run made; `setting`, a change of a setting or a key.
+ * `redo` of a step; `run`, what one picture's run made; `setting`, a change of a setting or a key; `end`, an agent's
+ * turn or task that is over.
  */
-export const activityKinds = ['tool', 'edit', 'undo', 'redo', 'run', 'setting'] as const
+export const activityKinds = ['tool', 'edit', 'undo', 'redo', 'run', 'setting', 'end'] as const
 export type ActivityKind = (typeof activityKinds)[number]
 
 /** `refused`, not allowed; `declined`, a person said no; `unanswered`, nobody said anything. */
@@ -61,12 +62,14 @@ export interface ActivityEntry {
   /** Why it did not come to `done`, in a sentence, and what the system said. */
   reason?: string
   detail?: string
+  /** For an `end`, what the agent said it did, in its own words: nothing here vouches for them. */
+  said?: string
   /** A person said yes to it, and how long it waited for their answer in all, in ms. */
   agreed?: boolean
   waited?: number
   /** For an undo or redo, the entries whose step it was; for a run, the call that started it. */
   of?: string[]
-  /** What it did was undone since. */
+  /** What it did was undone since, all of it. */
   undone?: boolean
 }
 

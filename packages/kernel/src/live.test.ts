@@ -89,6 +89,23 @@ it('says of a picture that only waits for its turn that it is queued', () => {
   expect(live.list()[0]?.step?.title).toBe('排队中')
 })
 
+it('no longer lists an agent that said its task is done, once what it started is over, unless it goes on', () => {
+  const { live, call, runs } = project()
+  runs.push({ node: 'a', state: 'running', origin: codex })
+  const done = () => {
+    const { over } = call('1', '完成任务')
+    live.taskEnded(codex.actor)
+    over()
+  }
+  done()
+  expect(live.list()).toHaveLength(1)
+  runs.pop()
+  expect(live.list()).toEqual([])
+  done()
+  call('2', '移动').over()
+  expect(live.list()).toHaveLength(1)
+})
+
 it('gives agents at work together a colour each while there are any, and hands on that of one that left', () => {
   const { live, call } = project()
   const agent = (n: number) => call(`${n}`, '移动', [], { actor: `external:${n}`, name: `${n}` })

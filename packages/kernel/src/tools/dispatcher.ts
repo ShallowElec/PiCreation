@@ -233,7 +233,9 @@ export class Dispatcher {
       record.over = true
       const ms = Date.now() - at
       const say = (more: Omit<Partial<ActivityEntry>, 'id'>) =>
-        looks ? activity.add({ ...entry, ...more }) : activity.end(record.id, more)
+        looks
+          ? activity.add({ ...entry, ...(record.said === undefined ? {} : { kind: 'end', said: record.said }), ...more })
+          : activity.end(record.id, more)
       const said = this.#tried(name, () => {
         const names = record.targets.length
           ? record.targets
@@ -327,6 +329,13 @@ export class Dispatcher {
         record.task = { turn, task: title }
         this.#options.live?.taskBegan(caller.actor, title)
         return handles.of('t', turn)
+      },
+      finishTask: (summary) => {
+        if (caller.turn === undefined) throw new Error('no task to finish')
+        // What comes after is a step of its own, so undoing the task takes back what the person was shown of it.
+        session.bus.endTurn(caller.turn)
+        record.said = summary
+        this.#options.live?.taskEnded(caller.actor)
       },
       grant(command) {
         // A grant is the person's yes to a delete; it must never stand in for a yes nobody gave.
@@ -460,6 +469,26 @@ export const startTask: ToolDef<{ title: string }> = {
   audience: ['mcp'],
   async run({ title }, ctx) {
     return { text: `Started task ${ctx.startTask(title)}.` }
+  },
+}
+
+/** How an external agent says that a task is done, which nobody could tell from its silence. */
+export const finishTask: ToolDef<{ summary: string }> = {
+  name: 'finish_task',
+  title: '完成任务',
+  description:
+    'Says that a task is done, once all it started has ended: pass its handle as task, and one sentence for the person on what came of it. They then see what the task changed, made and spent, and your sentence as yours.',
+  effect: 'read',
+  input: z.object({
+    summary: z.string().trim().min(1).max(200).describe('What came of the task, in one sentence in the person’s language.'),
+  }),
+  source: 'builtin',
+  does: [],
+  audience: ['mcp'],
+  async run({ summary }, ctx) {
+    if (ctx.turn === undefined) throw new KernelError('invalid', 'Say which task is done: pass the handle start_task gave as task.')
+    ctx.finishTask(summary)
+    return { text: 'The task is finished. Start another for the next request.' }
   },
 }
 
