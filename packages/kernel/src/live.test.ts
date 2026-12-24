@@ -11,14 +11,18 @@ function project() {
   const runs: { node: string; state: 'running' | 'queued'; paused?: true; origin: { actor: string; turn?: string } }[] = []
   const paid: { id: string; node: string; status: string; charged?: true }[] = []
   const cancelled: string[] = []
+  /** While set, a run called off goes on ending, as one does that waits for its platform. */
+  const slow = { ending: false }
   const session = {
     bus: { document: { nodes: { a: { params: { name: '灯塔' } }, b: { params: { name: '渡轮' } } } } },
     runs: {
       states: () => runs,
       origin: (node: string) => runs.find((r) => r.node === node)?.origin,
+      latest: () => 1,
       listen: () => () => undefined,
       cancel: (node: string) => {
         cancelled.push(node)
+        if (slow.ending) return
         runs.splice(
           runs.findIndex((r) => r.node === node),
           1,
@@ -31,11 +35,17 @@ function project() {
   } as unknown as Session
   let told = 0
   const downloads = new Set<string>()
+  /** The files of one download, for a model of several. */
+  const folder: string[] = []
   let open = session
   const live = new Live({
     open: () => open,
     emit: () => (told += 1),
-    downloads: { underWay: (id) => downloads.has(id), cancel: (id) => downloads.delete(id) },
+    downloads: {
+      underWay: (id) => downloads.has(id),
+      filesOf: (id) => (folder.includes(id) ? folder : [id]),
+      cancel: (id) => downloads.delete(id),
+    },
   })
   const call = (id: string, title: string, given: string[] = [], caller: Parameters<Live['began']>[0] = codex) => {
     const record = new CallRecord(id)
@@ -44,7 +54,14 @@ function project() {
   }
   /** Another project is opened, with nothing in it. */
   const elsewhere = () => (open = { ...session, paidRequests: () => [], runs: { ...session.runs, states: () => [] } } as unknown as Session)
-  return { elsewhere, downloads, live, session, runs, paid, cancelled, call, told: () => told }
+  /** `caller` has file `id` downloaded: `queued` for it, or asked for once more. */
+  const fetch = (id: string, caller?: Parameters<Live['began']>[0], queued = true) => {
+    const { record, over } = call(`fetch ${id}`, '下载模型到模型库', [], caller)
+    downloads.add(id)
+    callUnderWay.run(record, () => live.downloadAsked(id, queued))
+    over()
+  }
+  return { elsewhere, downloads, folder, fetch, slow, live, session, runs, paid, cancelled, call, told: () => told }
 }
 
 beforeEach(() => void vi.useFakeTimers())
@@ -208,16 +225,70 @@ it('counts a run by its own request, not one a run before it left open, and as s
 })
 
 it('calls off the downloads the agent stopped had started, no one else’s, and goes on naming it while they last', () => {
-  const { live, call, downloads } = project()
-  for (const id of ['mine', 'theirs']) downloads.add(id)
-  const { record, over } = call('1', '下载模型到模型库')
-  callUnderWay.run(record, () => live.downloading(['mine']))
-  over()
+  const { live, fetch, downloads } = project()
+  downloads.add('theirs')
+  live.downloadAsked('theirs', true)
+  fetch('mine')
   vi.advanceTimersByTime(OVER_MS)
   expect(live.list()[0]).toMatchObject({ step: { title: '正在下载模型', at: 'models' } })
   live.stop('external:codex')
   expect([...downloads]).toEqual(['theirs'])
   expect(live.list()[0]?.stopped).toMatchObject({ downloads: 1 })
+})
+
+it.each<[string, (p: ReturnType<typeof project>) => void]>([
+  ['a person asked for since', ({ live }) => live.downloadAsked('mine', false)],
+  ['another agent asked for since', ({ fetch }) => fetch('mine', { actor: 'external:claude' }, false)],
+  ['has a file of someone else’s', ({ folder }) => folder.push('theirs', 'mine')],
+])('leaves a download going that %s, and does not count it', (_, since) => {
+  const p = project()
+  p.fetch('mine')
+  since(p)
+  p.live.stop('external:codex')
+  expect([...p.downloads]).toEqual(['mine'])
+  expect(p.live.list().find((a) => a.actor === 'external:codex')?.stopped).toMatchObject({ downloads: 0 })
+})
+
+it('calls off the files of one model as one download, asked for twice by the agent itself too', () => {
+  const { live, fetch, folder } = project()
+  folder.push('one', 'two')
+  for (const id of folder) fetch(id)
+  fetch('one', codex, false)
+  live.stop('external:codex')
+  expect(live.list()[0]?.stopped).toMatchObject({ downloads: 1 })
+})
+
+it('goes on listing an agent whose download lasts once another project is open, and calls it off there', () => {
+  const { live, fetch, downloads, elsewhere } = project()
+  fetch('mine')
+  elsewhere()
+  expect(live.list()).toMatchObject([{ name: 'Codex', step: { title: '正在下载模型' } }])
+  live.stop('external:codex')
+  expect(downloads.size).toBe(0)
+  expect(live.list()[0]?.stopped).toMatchObject({ downloads: 1 })
+})
+
+it('counts a run once that is still ending as the call that waited for it ends', () => {
+  const { live, call, runs, paid, slow } = project()
+  slow.ending = true
+  runs.push({ node: 'a', state: 'running', origin: codex })
+  paid.push({ id: 'r', node: 'a', status: 'cancelling' })
+  const { over } = call('1', '等待生成')
+  live.stop('external:codex')
+  over()
+  expect(live.list()[0]?.stopped).toMatchObject({ cancelled: 0, submitted: 0, unsure: 1 })
+})
+
+it('no longer counts a run as submitted once its platform says that it failed, which costs nothing', () => {
+  const { live, call, runs, paid } = project()
+  runs.push({ node: 'a', state: 'running', origin: codex })
+  paid.push({ id: 'r', node: 'a', status: 'cancelling' })
+  call('1', '开始生成').over()
+  live.stop('external:codex')
+  paid[0]!.status = 'stopped'
+  expect(live.list()[0]?.stopped).toMatchObject({ cancelled: 0, submitted: 1 })
+  paid[0]!.status = 'failed'
+  expect(live.list()[0]?.stopped).toMatchObject({ cancelled: 1, submitted: 0 })
 })
 
 it('calls off what a call still started while it was being stopped', () => {
@@ -250,7 +321,9 @@ it.each([
   ['one that was charged and is gone', ['r'], [], true, 'submitted'],
 ] as const)('counts a run with %s as one of its own kind', (_, requests, open, charged, kind) => {
   const none = { cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 5 }
-  expect(stoppedOf([{ node: 'a', requests: [...requests] }], open, () => charged, { downloads: 0, kept: 5 })).toEqual({
+  expect(
+    stoppedOf([{ node: 'a', requests: new Map(requests.map((id) => [id, false])) }], open, () => charged, { downloads: 0, kept: 5 }),
+  ).toEqual({
     ...none,
     [kind]: 1,
   })

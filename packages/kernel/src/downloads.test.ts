@@ -118,6 +118,7 @@ async function open(
   const waits: { test(list: DownloadInfo[]): boolean; resolve(): void }[] = []
   const served: (Served | undefined)[] = []
   const deleted: string[] = []
+  const asked: [id: string, queued: boolean][] = []
   const rules = mirrorRules()
   const net = new Net({
     rules: async () => rules,
@@ -137,6 +138,7 @@ async function open(
         served.push(by)
       },
       deleted: (file) => deleted.push(file),
+      asked: (id, queued) => asked.push([id, queued]),
       kept: (folder) => folder === kept,
       ...(hashed ? { hashed } : {}),
       error: (what, error) => {
@@ -150,7 +152,7 @@ async function open(
   await queue.load()
   const until = (test: (list: DownloadInfo[]) => boolean) =>
     test(queue.list()) ? Promise.resolve() : new Promise<void>((resolve) => waits.push({ test, resolve }))
-  return { queue, until, served, deleted }
+  return { queue, until, served, deleted, asked }
 }
 
 const viaMirror: MirrorSettings = { mirrors: 'auto', picks: { site: 'm' } }
@@ -436,6 +438,20 @@ describe('Downloads', () => {
     queue.clear()
     expect(queue.list().map((d) => d.state)).toEqual(['done', 'failed'])
     expect(queue.pending(folder)).toBe(true)
+  })
+
+  it('tells who asks for a file from who asks for one under way, and names the files a cancel takes along', async () => {
+    const { queue, asked } = await open()
+    queue.limit(0)
+    const member = (name: string) => ({ ...request(`pipe/${name}`), folder: join(dir, 'pipe') })
+    const [a, b] = [queue.add('test', member('a')), queue.add('test', member('b'))]
+    queue.add('test', member('a'))
+    expect(asked).toEqual([
+      [a, true],
+      [b, true],
+      [a, false],
+    ])
+    expect(queue.filesOf(a)).toEqual([a, b])
   })
 
   it('makes a file under way one of the files of a model folder asked for after it', async () => {

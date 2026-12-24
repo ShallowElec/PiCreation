@@ -34,12 +34,15 @@ export interface LiveCaller {
   accountName?: string
 }
 
-/** A run a stop called off: the paid requests it had out then, by their ids. */
+/** A run a stop called off, by its number in the queue (`RunQueue.latest`), as it goes on ending after the stop. */
 interface CalledOff {
   node: string
-  requests: string[]
-  /** Counted as submitted once: that stays so when the person takes its request off the list. */
-  submitted?: true
+  run?: number
+  /**
+   * The paid requests it had out then, by their ids, and whether each was submitted as last seen: that stays so when the
+   * person takes it off the list.
+   */
+  requests: Map<string, boolean>
 }
 
 interface Stop {
@@ -51,6 +54,8 @@ interface Stop {
   counts?: AgentStopped
   runs: CalledOff[]
   downloads: number
+  /** The files of those downloads, by their ids, which take a moment to end. */
+  files: Set<string>
   kept: number
   /** It called `start_task` since, which was refused as well. */
   wants?: true
@@ -67,8 +72,6 @@ interface Work {
   /** The pictures it had made before this task (`Session.generated`). */
   before: number
   task?: string
-  /** The downloads it started, by their ids. */
-  downloads: Set<string>
   calls: Map<string, { record: CallRecord; title: string; at?: Place }>
   step?: AgentStep
   /** Aborts what it does now. */
@@ -91,10 +94,10 @@ export function stoppedOf(
   const by = new Map(requests.map((r) => [r.id, r]))
   const counts = { cancelled: 0, submitted: 0, unsure: 0, downloads, kept }
   for (const run of runs) {
-    const { node, requests: ids } = run
-    const open = ids.flatMap((id) => by.get(id) ?? [])
-    if (charged(node) || open.some((r) => r.charged || r.status === 'lost' || r.status === 'stopped')) run.submitted = true
-    if (run.submitted) counts.submitted += 1
+    const { node, requests: had } = run
+    const open = [...had.keys()].flatMap((id) => by.get(id) ?? [])
+    for (const { id, status, charged } of open) had.set(id, !!charged || status === 'lost' || status === 'stopped')
+    if (charged(node) || [...had.values()].includes(true)) counts.submitted += 1
     else if (open.some((r) => ['sending', 'sent', 'cancelling', 'unknown'].includes(r.status))) counts.unsure += 1
     else counts.cancelled += 1
   }
@@ -117,9 +120,12 @@ function rank({ waiting, stopped, step, runs, silent }: AgentAtWork): number {
 
 const isBuiltin = (actor: Actor) => actor.startsWith('agent:')
 
-/** The machine's downloads: whether one is still to finish, and what calls it off. */
+/** The machine's downloads, each a file by its id. */
 export interface LiveDownloads {
+  /** Whether it is still to finish. */
   underWay(id: string): boolean
+  /** The files that `cancel` calls off with it, itself among them, those done included. */
+  filesOf(id: string): string[]
   cancel(id: string): void
 }
 
@@ -130,6 +136,8 @@ export class Live {
   readonly #works = new Map<string, Work>()
   /** The external agents a person stopped, by who each is: in whatever project is open, until they let it go on. */
   readonly #stops = new Map<string, Stop>()
+  /** The files each agent alone had downloaded, by their ids: in whatever project is open, as they are the machine's. */
+  readonly #fetched = new Map<string, { caller: LiveCaller; files: Set<string> }>()
   readonly #heard = new WeakSet<Session>()
   #telling: NodeJS.Timeout | undefined
   #again = false
@@ -192,11 +200,18 @@ export class Live {
     }
   }
 
-  /** The call under way queued downloads `ids`, which are its agent's to have called off. */
-  downloading(ids: readonly string[]): void {
+  /**
+   * Download `id` was asked for, by the agent whose call is under way or by anyone else: that agent's to have called off
+   * when it was `queued` for it, and no other agent's any more.
+   */
+  downloadAsked(id: string, queued: boolean): void {
     const call = callUnderWay.getStore()?.id
     const work = call === undefined ? undefined : [...this.#works.values()].find(({ calls }) => calls.has(call))
-    for (const id of ids) work?.downloads.add(id)
+    for (const [agent, { files }] of this.#fetched) if (agent !== work?.id) files.delete(id)
+    if (!work || !queued) return
+    const fetched = this.#fetched.get(work.id) ?? { caller: work.caller, files: new Set() }
+    fetched.files.add(id)
+    this.#fetched.set(work.id, fetched)
   }
 
   /** A new task of `actor` begins, which has its own time, cost and pictures. */
@@ -213,7 +228,15 @@ export class Live {
     // From another page, or by a second press: what the first came to stays told.
     if (work.stop) return
     const { session, caller } = work
-    const stop: Stop = { at: Date.now(), caller, session, runs: [], downloads: 0, kept: session.generated(id) - work.before }
+    const stop: Stop = {
+      at: Date.now(),
+      caller,
+      session,
+      runs: [],
+      downloads: 0,
+      files: new Set(),
+      kept: session.generated(id) - work.before,
+    }
     work.stop = stop
     work.last = stop.at
     // A turn of the built-in agent is over once stopped, so there is nothing of it to refuse later.
@@ -225,21 +248,34 @@ export class Live {
     this.#tell()
   }
 
-  /** Calls off the runs and downloads of `work` that are not over, and counts them to `stop`. */
+  /** Calls off the runs and downloads of `work` that are not over, and counts each to `stop` once, however often it looks. */
   #callOff(work: Work, stop: Stop): void {
     const { session } = work
-    const nodes = this.#runsOf(work)
     // Not one a run before it left open, which no run waits for.
     const out = session.paidRequests().filter((r) => !r.charged && ['sending', 'sent', 'cancelling'].includes(r.status))
-    stop.runs.push(...nodes.map((node) => ({ node, requests: out.flatMap((r) => (r.node === node ? [r.id] : [])) })))
-    for (const node of nodes) session.runs.cancel(node)
+    for (const node of this.#runsOf(work)) {
+      const run = session.runs.latest(node)
+      const known = stop.runs.find((r) => r.node === node && r.run === run)
+      const { requests } = known ?? { requests: new Map<string, boolean>() }
+      for (const r of out) if (r.node === node && !stop.runs.some((o) => o.requests.has(r.id))) requests.set(r.id, false)
+      if (known) continue
+      stop.runs.push({ node, ...(run === undefined ? {} : { run }), requests })
+      session.runs.cancel(node)
+    }
+    const own = this.#fetched.get(work.id)?.files
     for (const id of this.#downloadsOf(work)) {
-      // The files of one model are one download, so the first of them called off takes the rest along.
-      if (!this.#downloads.underWay(id)) continue
-      stop.downloads += 1
+      if (!own?.has(id) || stop.files.has(id)) continue
+      const files = this.#downloads.filesOf(id)
+      if (!files.every((file) => own.has(file))) {
+        // Someone else wants part of it, so it goes on, and is not this agent's any more.
+        for (const file of files) own.delete(file)
+        continue
+      }
+      // One more file of a download that was called off already is no further download.
+      if (!files.some((file) => stop.files.has(file))) stop.downloads += 1
+      for (const file of files) stop.files.add(file)
       this.#downloads.cancel(id)
     }
-    work.downloads.clear()
   }
 
   /** Lets agent `id` go on that was stopped, whichever project it was stopped in. */
@@ -255,6 +291,7 @@ export class Live {
 
   /** Forgets that `actor` was stopped, whose token is no more. */
   gone(actor: Actor): void {
+    if (this.#stops.has(actor)) this.#fetched.delete(actor)
     if (this.#stops.delete(actor) && this.#works.delete(actor)) this.#tell()
   }
 
@@ -269,6 +306,11 @@ export class Live {
     const now = Date.now()
     for (const [id, work] of this.#works) if (work.session !== session || this.#isOver(work, now)) this.#works.delete(id)
     if (session) for (const [actor, stop] of this.#stops) if (!this.#works.has(actor)) this.#workOf(stop.caller, session)
+    for (const [agent, { caller, files }] of this.#fetched) {
+      if (!session || this.#works.has(agent)) continue
+      if ([...files].some((id) => this.#downloads.underWay(id))) this.#workOf(caller, session)
+      else this.#fetched.delete(agent)
+    }
     return [...this.#works.values()]
       .sort((a, b) => b.since - a.since)
       .map((work) => this.#viewOf(work, now))
@@ -305,7 +347,6 @@ export class Live {
       since: now,
       last: now,
       before: session.generated(id),
-      downloads: new Set(),
       calls: new Map(),
       halt: new AbortController(),
       ...(stop ? { stop } : {}),
@@ -352,7 +393,7 @@ export class Live {
       })
   }
 
-  #downloadsOf = (work: Work): string[] => [...work.downloads].filter((id) => this.#downloads.underWay(id))
+  #downloadsOf = (work: Work): string[] => [...(this.#fetched.get(work.id)?.files ?? [])].filter((id) => this.#downloads.underWay(id))
 
   #isOver(work: Work, now: number): boolean {
     if (work.end || work.calls.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false

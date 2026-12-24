@@ -126,6 +126,8 @@ interface Running {
 }
 
 export interface QueueEvents {
+  /** Someone asked for the file of download `id`: `queued` for them now, or there or under way already. */
+  asked?(id: string, queued: boolean): void
   /** `file` could not be downloaded, for `error`, which the list tells in words. */
   failed?(file: string, error: unknown): void
   /** The list changed; called a few times a second at most. */
@@ -423,6 +425,7 @@ export class Downloads {
           this.#pump()
         }
       }
+      this.#events.asked?.(same.id, false)
       return same.id
     }
     if (same) this.#items = this.#items.filter((i) => i !== same)
@@ -439,6 +442,7 @@ export class Downloads {
       order,
       ...(avoid ? { avoid } : {}),
     })
+    this.#events.asked?.(id, true)
     this.#changed(true)
     this.#pump()
     return id
@@ -614,6 +618,11 @@ export class Downloads {
     if (next.group !== undefined) item.group = next.group
     else delete item.group
     return true
+  }
+
+  /** The ids of the files `cancel` calls off with the file `id`, itself among them. */
+  filesOf(id: string): string[] {
+    return this.#members(id).map((item) => item.id)
   }
 
   /** The files of the download the file `id` is a part of, itself among them. */

@@ -201,7 +201,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const live = new Live({
     open: () => session,
     emit: () => undefined,
-    downloads: { underWay: () => false, cancel: () => undefined },
+    downloads: { underWay: () => false, filesOf: (id) => [id], cancel: () => undefined },
   })
   const dispatcher = new Dispatcher({
     registry,
