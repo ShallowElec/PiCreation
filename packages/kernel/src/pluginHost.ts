@@ -29,6 +29,13 @@ const STOP_GRACE_MS = 10_000
 export const SETTLE_MS = 30_000
 /** How long a cloud call goes on after it was called off (`InvokeOptions.cloud`): what provider-kit takes at most. */
 export const CLOUD_GRACE_MS = 15_000
+/**
+ * How long an engine's call that was called off may say nothing before it counts as unanswered (`PluginHost.silent`): a
+ * slow computer takes the better part of a minute over the sampling step an engine finishes first.
+ */
+export const ENGINE_GRACE_MS = 60_000
+/** How long after it was called off an engine's call counts as unanswered though it still reports: it may have missed that. */
+export const ENGINE_LIMIT_MS = 5 * 60_000
 /** How long a call may go unanswered when its caller does not say, so a plugin that hangs cannot stall what waits on it. */
 export const INVOKE_TIMEOUT_MS = 60_000
 /** Told of a call a platform charges for, which nobody answers any more: trying it again could be paid for twice. */
@@ -62,6 +69,10 @@ export interface HostEvents {
   library(backend: string, state: LibraryState | null): void
   /** The plugin started, failed, crashed or was struck; see `status`. */
   status(): void
+  /** A call called off for `reason` has said nothing for ENGINE_GRACE_MS, or has not ended after ENGINE_LIMIT_MS. */
+  silent(reason: unknown): void
+  /** A call called off for `reason` reported something: what else ends for that waits for it (`PluginHost.heard`). */
+  heard(reason: unknown): void
   /** A line for the app's log: from the plugin, under its id, or about its process, under `kernel`. */
   log(source: string, level: LogLevel, message: string): void
   /** The folders an engine's words may name that a page and the log are told no name of (`shownSaid`). */
@@ -128,11 +139,13 @@ export const paidFor = (error: unknown): boolean =>
 export interface InvokeOptions {
   /**
    * It may cost money at a platform. Called off, it has CLOUD_GRACE_MS to cancel its job there and to say what became of
-   * it, and what it made by then still settles it. An engine's own cancel is not timed, as its GPU stays taken meanwhile.
+   * it, and what it made by then still settles it. An engine's own cancel does not end so, as its GPU stays taken
+   * meanwhile: after ENGINE_GRACE_MS without a report, or ENGINE_LIMIT_MS in all, it is told of (`HostEvents.silent`), and
+   * the person may restart the engine.
    */
   cloud?: boolean
   signal?: AbortSignal
-  /** What it answers settles what the plugin waits on, for a report it waits on (`sending`). */
+  /** What it answers settles what the plugin waits on, for a report it waits on (`sending`, `submitted`). */
   progress?(kind: ProgressKind, value: unknown): unknown
   /** How long the plugin has to answer before the call is cancelled and rejected: 60 s when left out, never when null. */
   timeoutMs?: number | null
@@ -173,6 +186,10 @@ interface Pending {
   engine?: string
   /** It may have sent a request a platform charges for. */
   cloud?: boolean
+  /** Called off, it has said nothing for ENGINE_GRACE_MS, or has not ended after ENGINE_LIMIT_MS. */
+  silent?: true
+  /** What it was called off for, and what begins its ENGINE_GRACE_MS anew. */
+  calledOff?: { why: unknown; heard(): void }
 }
 
 /**
@@ -208,6 +225,19 @@ export class PluginHost {
 
   status(): PluginStatus {
     return this.#status
+  }
+
+  /** Whether a call it was told to end counts as unanswered (`HostEvents.silent`). */
+  get silent(): boolean {
+    return [...this.#pending.values()].some((p) => p.silent)
+  }
+
+  /**
+   * Something called off for `reason` is at work yet, so its calls called off for that are not unanswered: an edit step's
+   * waits for its engine's, which ends for the same reason, and both are to be restarted together.
+   */
+  heard(reason: unknown): void {
+    for (const { calledOff } of this.#pending.values()) if (calledOff && calledOff.why === reason) calledOff.heard()
   }
 
   /**
@@ -308,8 +338,23 @@ export class PluginHost {
       let cancellation: ReturnType<typeof setTimeout> | undefined
       const abort = () => {
         const why: unknown = signal?.reason
+        const pending = this.#pending.get(call)
         const grace = why instanceof Unwatched && why.now ? 0 : CLOUD_GRACE_MS
-        if (cloud) cancellation = setTimeout(() => this.#pending.get(call)?.reject(why as Error), grace)
+        if (cloud) cancellation = setTimeout(() => pending?.reject(why as Error), grace)
+        else if (pending) {
+          const limit = Date.now() + ENGINE_LIMIT_MS
+          const heard = () => {
+            clearTimeout(cancellation)
+            if (pending.silent) return
+            const silent = () => {
+              pending.silent = true
+              this.#events.silent(why)
+            }
+            cancellation = setTimeout(silent, Math.min(ENGINE_GRACE_MS, limit - Date.now()))
+          }
+          pending.calledOff = { why, heard }
+          heard()
+        }
         over.abort()
         this.#send({ type: 'cancel', call, ...(cloud && jobRunsOn(why) ? { unwatched: true } : {}) })
       }
@@ -471,14 +516,19 @@ export class PluginHost {
   /** Hands on what a call reports, and once whoever made the call has dealt with it, lets a plugin that waits on that go on. */
   #reported(from: ChildProcess, { call, kind, value, request }: Extract<HostMessage, { type: 'progress' }>): void {
     const pending = this.#pending.get(call)
+    if (pending?.calledOff) {
+      pending.calledOff.heard()
+      this.#events.heard(pending.calledOff.why)
+    }
     if (request === undefined) {
       pending?.progress?.(kind, value)
       return
     }
     const answer = (reply: KernelMessage) => from.connected && from.send(reply)
     void (async () => {
-      if (!pending) throw new Error('这次调用已经结束')
-      await pending.progress?.(kind, value)
+      // A job is only told of: nothing leaves after it that must not, and a plugin need not wait to hear that nobody does.
+      if (!pending && kind !== 'submitted') throw new Error('这次调用已经结束')
+      await pending?.progress?.(kind, value)
     })().then(
       () => answer({ type: 'reply', request, ok: true }),
       (error: unknown) => answer({ type: 'reply', request, ok: false, error: worded(error).message }),

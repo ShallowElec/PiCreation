@@ -71,6 +71,7 @@ export {
   patchDraft,
   pictureEdit,
   picturesAt,
+  restartEngine,
   retryPicture,
   retrySteps,
   run,

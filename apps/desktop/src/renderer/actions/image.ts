@@ -905,6 +905,9 @@ export function stopRun(store: Store, id: string): void {
   )
 }
 
+/** Restarts the engine that does not answer the stop of a run, which ends that. */
+export const restartEngine = (): void => void api.restartEngine().catch(failed)
+
 /**
  * Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again, at what the
  * button pressed `said` that costs.

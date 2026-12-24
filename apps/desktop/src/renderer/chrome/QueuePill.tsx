@@ -12,6 +12,7 @@ import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { isUnanswered, RESTART, RESTART_TIP } from '../canvas/CardControls'
 import { useAgainCosts, useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting, waitText } from '../canvas/RecipeBar'
 import { saidOf } from '../canvas/prices'
@@ -374,7 +375,7 @@ function QueueRow({
     r.state === 'failed'
       ? (failure?.line ?? r.message)
       : r.state === 'running' && !waiting(r)
-        ? (r.waits?.why ?? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`)
+        ? (r.waits?.why ?? (isUnanswered(r) ? phaseOf(r) : `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`))
         : isPaused(r)
           ? '已暂停'
           : waitText(r)
@@ -428,6 +429,11 @@ function QueueRow({
           {mayContinue && (
             <icon.IconButton label="继续" small onClick={() => void act.continueRuns(store, [r.node], saidOf(r))}>
               <icon.Play playing={false} />
+            </icon.IconButton>
+          )}
+          {isUnanswered(r) && (
+            <icon.IconButton label={`${RESTART}：${RESTART_TIP}`} small onClick={act.restartEngine}>
+              <icon.Again />
             </icon.IconButton>
           )}
           {/* Cancelling a failed run forgets its failure, which takes it off the queue and out of the header's count. */}

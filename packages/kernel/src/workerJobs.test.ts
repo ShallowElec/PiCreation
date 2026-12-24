@@ -729,3 +729,34 @@ it('counts the time a job held the GPU when its plugin was found only after it s
   await running.make('picture')
   expect((await ended).at(-1)).toMatchObject({ type: 'done', gpuSeconds: 4 })
 })
+
+it('counts no GPU time against whoever cancelled a job once its engine counts as stuck, though that works on', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const running = await run(0)
+  turn = 'p'
+  jobs.gpuChanged()
+  const ended = events(jobs, id)
+  clock += 2000
+  const cancelled = jobs.cancel(id, C)
+  jobs.unanswered(running.signal.reason)
+  clock += 3_600_000
+  jobs.gpuChanged()
+  clock += 3_600_000
+  await cancelled
+  expect((await ended).at(-1)).toMatchObject({ type: 'cancelled', gpuSeconds: 2 })
+})
+
+it('marks a cancelled job whose engine has not stopped, until it ends', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, 'k', C, ALICE)
+  await vi.waitFor(() => expect(asked).toHaveLength(1))
+  const marks = () => [jobs.held(), jobs.list(ADMIN).queue?.map((job) => job.unanswered)]
+  const cancelled = jobs.cancel(jobs.list(ADMIN).queue![0]!.id, ADMIN)
+  jobs.unanswered(new Error('another call'))
+  expect(marks()).toEqual([undefined, [undefined]])
+  jobs.unanswered(asked[0]!.signal.reason)
+  expect(marks()).toEqual(['gpu', [true]])
+  await cancelled
+  await vi.waitFor(() => expect(marks()).toEqual([undefined, []]))
+})

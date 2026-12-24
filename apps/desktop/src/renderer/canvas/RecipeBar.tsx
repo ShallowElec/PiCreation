@@ -847,6 +847,9 @@ export const PAUSED = '已暂停：上次关闭时未完成，继续后才会运
 /** Whether running `run`, with `left` of the time its status says, has run past its estimate with none left to tell. */
 export const overdue = (run: RunState & { state: 'running' }, left: number | undefined): boolean => left === undefined && !!run.overdue
 
+/** What a run called off says whose engine has not stopped (`RunState.unanswered`), as does the machine it is on. */
+export const UNANSWERED = '引擎还没有停止'
+
 /** What a run that has run past its estimate says in place of the time left. */
 export const LATE = '比预计久'
 
@@ -855,7 +858,11 @@ export const LATE = '比预计久'
  * that step alone; else the backend's phase, or when it reports none, making or editing the picture.
  */
 export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): string =>
-  run.stopping ? '正在停止' : (run.waits?.why ?? step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中'))
+  run.unanswered
+    ? UNANSWERED
+    : run.stopping
+      ? '正在停止'
+      : (run.waits?.why ?? step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中'))
 
 /**
  * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says: while it makes them too when edit

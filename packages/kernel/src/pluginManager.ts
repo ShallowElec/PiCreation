@@ -323,6 +323,8 @@ export interface PluginManagerOptions {
   changed(plugins: Plugins): void
   /** A plugin's event for its pages, checked and throttled. */
   event(event: PluginEvent): void
+  /** An engine or an edit step told to stop for `reason` has not answered in time (`HostEvents.silent`). */
+  silent(reason: unknown): void
 }
 
 export class PluginManager {
@@ -395,6 +397,10 @@ export class PluginManager {
       restarting: (backend) => backends.restarting(backend),
       library: (backend, state) => backends.library(backend, state),
       status: () => options.changed(this.info()),
+      silent: options.silent,
+      heard: (reason) => {
+        for (const host of this.#hosts.values()) host.heard(reason)
+      },
       log: (source, level, message) => logs.add(source, level, message),
       ownFolders: options.ownFolders,
       shared: () => ({ models: { dir: library.dir, models: library.list() }, downloads: queue.list(), proxy: options.net().proxy }),
@@ -451,8 +457,8 @@ export class PluginManager {
               }
               if (kind === 'submitted') {
                 const state = jobState(value)
-                if (state !== undefined) submitted(state)
-                else progressError = invalidBackendReply('提交状态')
+                if (state !== undefined) return submitted(state)
+                progressError = invalidBackendReply('提交状态')
                 return undefined
               }
               if (signal.aborted) return undefined
@@ -690,6 +696,17 @@ export class PluginManager {
     })
   }
 
+  /**
+   * Restarts the plugins that did not answer a cancel (`PluginHost.silent`), with their engines, as the person asks: every
+   * one, as an edit step that does not end may only be waiting for its engine. Looked for as its turn comes, so a second
+   * press restarts nothing the first did. Other people's runs in it end too, and say why.
+   */
+  restartSilent(): Promise<void> {
+    return this.#serially(async () => {
+      for (const [id, host] of [...this.#hosts]) if (host.silent) await this.#start(id, '引擎已重新启动，这次运行中断了')
+    })
+  }
+
   #serially<T>(work: () => Promise<T>): Promise<T> {
     const run = this.#busy.then(work)
     // The next one waits for this one to settle, however it went; this one's caller hears how.
@@ -756,7 +773,8 @@ export class PluginManager {
     }
   }
 
-  async #start(restart?: string): Promise<void> {
+  /** Starts what is on and stops what is not; `restart` is stopped first, its calls under way ending with `reason`. */
+  async #start(restart?: string, reason?: string): Promise<void> {
     const { dataDir, backends, contributions } = this.#o
     const recipeFields = contributions.list('recipeFields', { enabled: true })
     this.#declared = contributions.list('backends', { enabled: true }).map(({ id, data, plugin, version }) => ({
@@ -780,7 +798,7 @@ export class PluginManager {
         this.#hosts.delete(id)
         this.#closeGate(id)
         // One restarted starts again below: its backends read as starting while its old process stops, not as gone.
-        return [this.#stopHost(id, host, wanted.has(id))]
+        return [this.#stopHost(id, host, wanted.has(id), reason)]
       }),
     )
     for (const id of this.#startable.keys()) if (!wanted.has(id) || id === restart) this.#startable.delete(id)
@@ -838,8 +856,8 @@ export class PluginManager {
    * Stops a plugin's process, then what still runs for it, and resolves once all of it has exited. Its backends read
    * as starting meanwhile if it `restarts`.
    */
-  async #stopHost(id: string, host: PluginHost | undefined, restarts = false): Promise<void> {
-    await host?.stop(undefined, restarts)
+  async #stopHost(id: string, host: PluginHost | undefined, restarts = false, reason?: string): Promise<void> {
+    await host?.stop(reason, restarts)
     await this.#o.processes.stopOwner(id)
   }
 

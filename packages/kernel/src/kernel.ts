@@ -469,6 +469,7 @@ const SERVER_OWNED = {
   machineKeep: MACHINES_OWNED,
   machineShutdown: MACHINES_OWNED,
   machineJobs: MACHINES_OWNED,
+  machineRestartEngine: MACHINES_OWNED,
   machineServe: MACHINES_OWNED,
   machineOwnerInvite: MACHINES_OWNED,
   machineServerUpdate: MACHINES_OWNED,
@@ -1014,6 +1015,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       tellPersons()
     },
     event: (event) => emit('plugin', event),
+    silent: (reason) => {
+      session?.runs.unanswered(reason)
+      jobs?.unanswered(reason)
+    },
   })
   const computers = ownFolders
   ownFolders = () => [...computers(), ...library.folders(), ...plugins.workerPlugins().map((plugin) => plugin.dir)]
@@ -1718,6 +1723,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
                 read: (plugin, importer, file, name, mime) => formats.readCopy(plugin, importer, file, name, mime),
               },
               carried: carriedModels,
+              restartEngine: () => plugins.restartSilent(),
               state: () => ({
                 backend: listedByWorker(backends.info(OWNER), library.list(), shown),
                 models: { ...library.state(), updates: updates.current() },
@@ -1727,6 +1733,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
                 gpu: gpuMonitor.state(),
                 plugins: plugins.info(),
                 idle: idle.state(),
+                unanswered: jobs.held(),
               }),
             }),
           ).dispatch,

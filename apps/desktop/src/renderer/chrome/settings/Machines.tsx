@@ -16,6 +16,8 @@ import { money } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { RESTART, RESTART_TIP } from '../../canvas/CardControls'
+import { UNANSWERED } from '../../canvas/RecipeBar'
 import {
   Again,
   Clock,
@@ -449,6 +451,7 @@ function ServerCard({
               <Chip tone="warn">无显卡</Chip>
             )}
             <Chip icon={<StatusDot tone={view.busy ? 'accent' : 'neutral'} />}>{view.busy ? '生成中' : '空闲'}</Chip>
+            {online && view.unanswered && <Chip tone="warn">{UNANSWERED}</Chip>}
           </span>
           <span className="machine-part">
             <span className="machine-label">
@@ -536,6 +539,14 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
         )}
       </span>
       <Problem why={m.idle?.shutdown?.failed && `关机失败：${m.idle.shutdown.failed}`} />
+      {m.unanswered && (
+        <div className="machine-remove">
+          <p>{UNANSWERED}</p>
+          <button className="pill" data-tip={RESTART_TIP} onClick={() => void api.machineRestartEngine(m.id).catch(act.failed)}>
+            {RESTART}
+          </button>
+        </div>
+      )}
       <MachineSession m={m} now={now} />
       {gpu && <Vram gpu={gpu} connected={connected} />}
       {m.engines.length > 0 && (

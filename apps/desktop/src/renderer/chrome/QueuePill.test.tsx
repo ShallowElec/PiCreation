@@ -461,6 +461,15 @@ it('a run that asks the person says 等待确认 in the queue, with no share don
   expect([page.text().includes('等待确认'), page.text().includes('%')]).toEqual([true, false])
 })
 
+it('a run whose engine does not answer the stop says so in the queue, and its row restarts the engine', async () => {
+  const restarted = vi.spyOn(api, 'restartEngine').mockResolvedValue(undefined)
+  const page = queued(1, { ...here, stopping: true, unanswered: true })
+  await page.click('生成中 1')
+  expect([page.text().includes('引擎还没有停止'), page.text().includes('%')]).toEqual([true, false])
+  await page.click('重新启动引擎：引擎中的其他任务也会中断')
+  expect(restarted).toHaveBeenCalledOnce()
+})
+
 it.each([
   ['its row’s 继续', '继续'],
   ['the queue’s 继续全部', '继续全部'],

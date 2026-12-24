@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
 import type {
@@ -43,7 +43,7 @@ import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type StepsRun, type Unpriced } from './shared/steps'
 import type { NamedPlaces, ShownPrice } from './shared/places'
-import { Backends, nothing, requestFor, type BackendCalls, type Job } from './backend'
+import { Backends, nothing, requestFor, type BackendCalls, type Call, type Job } from './backend'
 import { codec } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
@@ -582,6 +582,40 @@ describe('Session', () => {
     expect(session.runs.states().map((r) => r.state === 'failed' && r.message)).toEqual(says)
   })
 
+  it('lets an engine that keeps its jobs go on with one only once that is written down', async () => {
+    const engines = await RequestFolders.create()
+    const real = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      engines,
+    )
+    const [written, handing] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const went = vi.fn()
+    real.attach([{ id: 'comfy', name: 'ComfyUI', plugin: 'c', version: '1.0.0' }], {
+      check: async () => ({ ok: true }),
+      generate: async (_: string, _request: GenerateRequest, call: Call) => {
+        const kept = call.submitted({ key: 'k' })
+        handing.resolve()
+        await kept
+        went()
+        throw new Error('没有生成')
+      },
+    } as unknown as BackendCalls)
+    const models = [{ id: 'local', name: 'local', tiers: ['high'], capabilities: ['text-to-image'] }]
+    real.catalog('comfy', { ...nothing(''), ready: true, models })
+    const set = vi.spyOn(KeptRuns.prototype, 'set').mockImplementation((kept) => (kept.state ? written.promise : Promise.resolve()))
+    onTestFinished(() => set.mockRestore())
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, runner: (path) => real.runner(path) })
+    session.runs.start([create(params({ model: 'local', count: 1 }))])
+    await handing.promise
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(went).not.toHaveBeenCalled()
+    written.resolve()
+    await idle()
+    expect(went).toHaveBeenCalledOnce()
+    await engines.close()
+  })
+
   /** A run of ann's on a platform that has its job, which she called off and the platform never confirms; its plugin `says` when it sends. */
   async function cancelledCloud(full = false, says = true) {
     const end = Promise.withResolvers<void>()
@@ -595,7 +629,7 @@ describe('Session', () => {
           const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
           states.push(call.state)
           if (call.state === undefined && says) await call.sending(yuan(0.6))
-          call.submitted({ id: 'private-job-token' })
+          await call.submitted({ id: 'private-job-token' })
           sent.resolve()
           await end.promise
           throw call.failed(hooks.signal.reason, hooks.signal.reason)
@@ -664,7 +698,7 @@ describe('Session', () => {
         generate: async (_, hooks) => {
           const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
           await call.sending(yuan(0.6))
-          call.submitted({ id: 'job' })
+          await call.submitted({ id: 'job' })
           const error = new PluginError(words, 'acme.cloud', code, [], 'EACCES')
           throw call.failed(error, error)
         },
@@ -1780,7 +1814,7 @@ describe('Session', () => {
             ...hooks,
             agreed: async (index, check) => {
               if (hooks.from?.index !== index || hooks.from.state === undefined) await hooks.agreed?.(index, check)
-              hooks.submitted(index, { id: 'j' })
+              await hooks.submitted(index, { id: 'j' })
               if (quitting && index === 1)
                 await new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled'))))
             },
@@ -2161,7 +2195,7 @@ describe('Session', () => {
         generate: async (_job, { paid }) => {
           const call = paid!(0, { backend: 'acme', plugin: 'acme.cloud', platform: 'ACME' }, { seed: 1 } as GenerateRequest)
           await call.sending(yuan(0.25))
-          call.submitted({ job: 1 })
+          await call.submitted({ job: 1 })
           sent.resolve(() => call.failed(new Error('断开'), new Error('断开')))
           // As while the folder of the request is removed.
           await ended.promise
@@ -2282,7 +2316,7 @@ describe('Session', () => {
       const call = paid!(0, ACME, { seed: 1 } as GenerateRequest)
       if (call.state === undefined) {
         await call.sending()
-        call.submitted({ job: 1 })
+        await call.submitted({ job: 1 })
         throw call.failed(new Error('断开'), new Error('断开'))
       }
       reached.resolve()
@@ -2317,7 +2351,7 @@ describe('Session', () => {
           const call = await hooks.pay(job.steps[0]!)(ACME, { seed: 1, ...request } as GenerateRequest, async () => undefined)
           if (!('sending' in call)) return
           if (call.state === undefined) await call.sending(yuan(0.6))
-          call.submitted({ job: 1 })
+          await call.submitted({ job: 1 })
           throw call.failed(new Error('断开'), new Error('断开'))
         },
       },
@@ -2355,7 +2389,7 @@ describe('Session', () => {
         if (call.state === undefined) {
           did.push('ordered')
           await call.sending(yuan(0.5))
-          call.submitted({ job: 1 })
+          await call.submitted({ job: 1 })
           throw call.failed(new Error('断开'), new Error('断开'))
         }
         did.push('fetched')
@@ -2421,7 +2455,7 @@ describe('Session', () => {
         const call = await hooks.pay(first!)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
         if ('made' in call) throw new Error('nothing was made before')
         await call.sending(yuan(0.5))
-        call.submitted({ job: 1 })
+        await call.submitted({ job: 1 })
         call.failed(new Error('断开'), new Error('断开'))
         if (stored) await hooks.store(first!, (await makeOne(first!, job.input)).made, job.input.asset, [])
         reached.resolve()
@@ -2459,7 +2493,7 @@ describe('Session', () => {
             if ('made' in call) throw new Error('nothing was made before')
             if (call.state === undefined) {
               await call.sending(yuan(0.5))
-              call.submitted({ job: 1 })
+              await call.submitted({ job: 1 })
               throw call.failed(new Error('断开'), new Error('断开'))
             }
             const file = made.outputs[0]!.path
@@ -2570,7 +2604,7 @@ describe('Session', () => {
         const call = await pay(to, { seed: 1 } as GenerateRequest, async () => undefined)
         if ('made' in call) throw new Error('nothing was made before')
         if (call.state === undefined) await call.sending(yuan(0.5))
-        call.submitted({ job: 1 })
+        await call.submitted({ job: 1 })
         await count()
         const lost = ++runs < 3 && call.failed(new Error('断开'), new Error('断开'))
         if (!lost) await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', ...size }], cost: yuan(0.5) })
@@ -2665,7 +2699,7 @@ describe('Session', () => {
           const paid = await pay!(ACME, { seed: ++made } as GenerateRequest, async () => undefined)
           if ('made' in paid) throw new Error('nothing was made before')
           await paid.sending(call.model ? undefined : yuan(0.5))
-          paid.submitted({ job: made })
+          await paid.submitted({ job: made })
           const left = chain.filter((s) => s.id !== deleted).map((s) => ({ ...s, on: s.id !== off }))
           if (made === 1) session.execute({ command: 'image.setSteps', args: { id, steps: left } }, undefined)
           if (!early) await weigh()
@@ -2766,7 +2800,7 @@ describe('Session', () => {
           if ('made' in call) continue
           if (call.state === undefined) await call.sending(yuan(0.5))
           else seen.push((await session.estimate(id, 'steps', undefined)).cost)
-          call.submitted({ job: seed })
+          await call.submitted({ job: seed })
           if (seed === 2) throw call.failed(new Error('断开'), new Error('断开'))
           await call.finished?.({ outputs: [], cost: yuan(0.5) })
         }

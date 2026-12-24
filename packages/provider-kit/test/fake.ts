@@ -164,6 +164,8 @@ export async function runOn(
     sending?: () => Promise<void>
     heard?: string[]
     submitted?: JobState[]
+    /** Writes a job down, which the backend waits for. */
+    kept?: () => Promise<void>
   } = {},
 ): Promise<Ran> {
   const r = await requestFor(request)
@@ -176,6 +178,7 @@ export async function runOn(
     submitted: (state: JobState) => {
       submitted.push(state)
       options.heard?.push('submitted')
+      return options.kept?.()
     },
     sending: async () => {
       await options.sending?.()
