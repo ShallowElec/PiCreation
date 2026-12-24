@@ -1,15 +1,21 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { feedbackProject, sendCount, type CountRevisions } from './feedbackHttp'
 import { writeAtomic } from './project'
 import { KernelError } from './shared/rpc'
 
-export interface ActivityOptions {
-  origin: string
+export interface ActivityOptions extends CountRevisions {
   launch: boolean
 }
-const choices = z.strictObject({ origin: z.string(), usage: z.boolean().nullable(), funnel: z.boolean().nullable() })
-type Choices = z.infer<typeof choices>
+const choices = z.object({
+  project: z.string().optional(),
+  usageRevision: z.int().positive().optional(),
+  funnelRevision: z.int().positive().optional(),
+  usage: z.boolean().nullable(),
+  funnel: z.boolean().nullable(),
+})
+type Choices = Pick<z.infer<typeof choices>, 'usage' | 'funnel'>
 type Outcome = 'ok' | 'failed' | 'cancelled'
 type Metric = 'launch' | 'export_ok' | 'export_failed' | 'generate_ok' | 'generate_failed' | 'generate_cancelled'
 const today = () => Math.floor(Date.now() / 86400000)
@@ -19,7 +25,7 @@ type Flow = { assets: string[]; day: number; accepted: number }
 
 export class Activity {
   readonly #file: string
-  readonly #version: string
+  readonly #revisions: CountRevisions
   #choices: Choices
   #usage = new AbortController()
   #funnel = new AbortController()
@@ -29,29 +35,31 @@ export class Activity {
   #saving = false
 
   static async open(dir: string, version: string, options?: ActivityOptions) {
-    const origin = options?.origin
-    if (!origin || !URL.canParse(origin) || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version)) return
-    const url = new URL(origin)
-    if (url.protocol !== 'https:' || url.origin !== origin) return
+    if (!options || !/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version)) return
+    const { usageRevision, funnelRevision } = options
+    if (![usageRevision, funnelRevision].every((n) => Number.isSafeInteger(n) && n > 0)) return
     const file = join(dir, 'activity.json')
-    let saved: Choices = { origin, usage: null, funnel: null }
+    const saved: Choices = { usage: null, funnel: null }
     try {
       const previous = choices.parse(JSON.parse(await readFile(file, 'utf8')))
-      if (previous.origin === origin) saved = previous
+      if (previous.project === feedbackProject.uuid) {
+        if (previous.usageRevision === usageRevision) saved.usage = previous.usage
+        if (previous.funnelRevision === funnelRevision) saved.funnel = previous.funnel
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn('[activity] cannot read participation choices')
         return
       }
     }
-    const service = new Activity(file, version, saved)
+    const service = new Activity(file, { usageRevision, funnelRevision }, saved)
     if (saved.usage && options.launch) service.#count(service.#usage.signal, 'launch')
     return service
   }
 
-  private constructor(file: string, version: string, saved: Choices) {
+  private constructor(file: string, revisions: CountRevisions, saved: Choices) {
     this.#file = file
-    this.#version = version
+    this.#revisions = revisions
     this.#choices = saved
   }
 
@@ -75,7 +83,7 @@ export class Activity {
     }
     try {
       const next = { ...this.#choices, ...patch }
-      await writeAtomic(this.#file, JSON.stringify(next), 0o600)
+      await writeAtomic(this.#file, JSON.stringify({ project: feedbackProject.uuid, ...this.#revisions, ...next }), 0o600)
       this.#choices = next
     } catch {
       throw new KernelError('unavailable', '无法保存统计设置，请检查本机存储空间。')
@@ -128,17 +136,15 @@ export class Activity {
     return this.#pending
   }
 
-  // The relay counts each POST once. Retrying an uncertain response here would inflate its totals.
   #count(usage?: AbortSignal, metric?: Metric, funnel?: AbortSignal, flow?: Flow, step?: number) {
     if (this.#queued >= 32) return
     this.#queued++
     this.#pending = this.#pending
       .then(async () => {
         const signals: AbortSignal[] = []
-        const body: { usage?: Metric; version?: string; step?: number } = {}
+        const body: { usage?: Metric; step?: number } = {}
         if (metric && usage && !usage.aborted) {
           body.usage = metric
-          body.version = this.#version
           signals.push(usage)
         }
         if (flow && funnel && !funnel.aborted && flow.day === today() && step === flow.accepted + 1) {
@@ -146,17 +152,9 @@ export class Activity {
           signals.push(funnel)
         }
         if (!signals.length) return
-        const response = await fetch(this.#choices.origin + '/v1/count', {
-          method: 'POST',
-          body: JSON.stringify(body),
-          credentials: 'omit',
-          redirect: 'error',
-          referrerPolicy: 'no-referrer',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.any([...signals, AbortSignal.timeout(5000)]),
-        })
-        await response.body?.cancel()
-        if (response.status === 204 && flow && body.step) flow.accepted = body.step
+        const signal = AbortSignal.any([...signals, AbortSignal.timeout(5000)])
+        const accepted = await sendCount(feedbackProject, this.#revisions, JSON.stringify(body), signal)
+        if (accepted && flow && body.step) flow.accepted = body.step
       })
       .catch(() => {
         // An optional counter must never block generation or generate a diagnostic about itself.

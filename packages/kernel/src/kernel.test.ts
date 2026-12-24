@@ -1646,14 +1646,15 @@ it('counts the actual local image run and its export without forwarding the owne
   await mkdir(join(dir, 'plugins'))
   await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
   const requests: { url: string; init: RequestInit }[] = []
-  const origin = 'https://counts.example'
   const token = 'private-owner-credential'
+  const revisions = feedbackProject.counts
+  if (!revisions) throw new Error('Missing hosted count revisions')
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
     pluginDirs: [join(dir, 'plugins')],
     version: '1.2.3',
-    activity: { origin, launch: true },
+    activity: { ...revisions, launch: true },
     fakeBackend: true,
     token,
   })
@@ -1689,11 +1690,11 @@ it('counts the actual local image run and its export without forwarding the owne
     await kernel.dispatch('exportPictures', [options, dir, 'private-job'], { principal })
     expect(requests.map((r) => JSON.parse(String(r.init.body)))).toEqual([
       { step: 1 },
-      { usage: 'generate_ok', version: '1.2.3', step: 2 },
-      { usage: 'export_ok', version: '1.2.3', step: 3 },
+      { usage: 'generate_ok', step: 2 },
+      { usage: 'export_ok', step: 3 },
     ])
     for (const { url, init } of requests) {
-      expect(url).toBe(origin + '/v1/count')
+      expect(url).toBe('https://shitfind.com/v1/feedback/' + feedbackProject.uuid + '/activity/1/1/v1/count')
       expect(init.headers).toEqual({ 'Content-Type': 'application/json' })
     }
     expect(JSON.stringify(requests)).not.toContain('private')

@@ -151,10 +151,7 @@ function ActivityPrompt() {
       <section>
         <h2>愿意分享匿名统计吗？</h2>
         <p>感谢你帮助改进 PiCreation。你可以分别选择，也可以跳过并继续生成。</p>
-        <p>
-          只向 {question.choices.origin} 发送步骤编号或使用次数及版本号，汇总后交给
-          Shitfind。不会上传凭证、设备标识、提示词、图片或项目内容。可在帮助与反馈中随时关闭。
-        </p>
+        <p>只向 shitfind.com 发送所选的操作类别或步骤编号。不会上传凭证、设备标识、提示词、图片或项目内容。可在帮助与反馈中随时关闭。</p>
         {question.choices.usage === null && (
           <label>
             <input type="checkbox" checked={usage} onChange={(event) => setUsage(event.currentTarget.checked)} />
@@ -263,9 +260,8 @@ export function FeedbackSettings({ store }: { store: Store }) {
         </Row>
       </Group>
     )
-  const note = '确认后，反馈将发送到 shitfind.com。故障摘要只含固定分类，不会上传敏感数据、项目内容或原始日志。'
   return (
-    <Group title="帮助与反馈" note={view.activity ? note + '匿名统计由 ' + view.activity.origin + ' 汇总后发送给 Shitfind。' : note}>
+    <Group title="帮助与反馈" note="确认后，反馈将发送到 shitfind.com。故障摘要只含固定分类，不会上传敏感数据、项目内容或原始日志。">
       <FeedbackConsent view={view} call={call} />
       {view.activity &&
         (['usage', 'funnel'] as const).map((key) => {
@@ -276,8 +272,8 @@ export function FeedbackSettings({ store }: { store: Store }) {
               label={label}
               note={
                 key === 'usage'
-                  ? '仅发送正式版版本号和启动、图片生成或导出结果。不上传凭证或用户标识。'
-                  : '只统计开始生成、生成成功和导出成功的次数，不上传图片。'
+                  ? '只向 shitfind.com 发送启动、图片生成或导出结果的类别，不上传凭证或用户标识。'
+                  : '只向 shitfind.com 发送开始生成、生成成功和导出成功的步骤编号，不上传图片。'
               }
             >
               <input

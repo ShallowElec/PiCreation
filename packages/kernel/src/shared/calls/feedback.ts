@@ -36,7 +36,7 @@ export interface FeedbackReceipt {
   reply: string
 }
 export interface FeedbackView {
-  activity?: { origin: string; usage: boolean | null; funnel: boolean | null }
+  activity?: { usage: boolean | null; funnel: boolean | null }
   configured: boolean
   enabled: boolean | null
   kernel?: boolean | null

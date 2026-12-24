@@ -156,7 +156,7 @@ it('requires a recovery report to be previewed before it can be sent', async () 
 })
 
 it.each(['本次跳过', '不再询问', '确认并生成'])('makes the first generation optional and leaves counters off on %s', async (button) => {
-  reported.mockResolvedValue({ ...enabled, enabled: false, activity: { origin: 'https://counts.example', usage: null, funnel: null } })
+  reported.mockResolvedValue({ ...enabled, enabled: false, activity: { usage: null, funnel: null } })
   const page = mount(<FeedbackPrompt store={owner()} />)
   await page.settle()
   expect(page.text()).not.toContain('分享匿名统计')
@@ -165,7 +165,8 @@ it.each(['本次跳过', '不再询问', '确认并生成'])('makes the first ge
     pending = beforeGeneration()
   })
   expect(page.text()).toContain('分享匿名统计')
-  expect(page.text()).toContain('https://counts.example')
+  expect(page.text()).toContain('shitfind.com')
+  expect(page.text()).not.toContain('版本号')
   expect(beforeGeneration()).toBe(pending)
   await page.click(button)
   await pending

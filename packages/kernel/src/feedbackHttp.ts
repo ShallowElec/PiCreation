@@ -4,10 +4,16 @@ import { setImmediate, setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { KernelError } from './shared/rpc'
 
-export type FeedbackProject = { readonly uuid: string; readonly difficulty: 0 | 14 | 16 | 18 }
+export type CountRevisions = { readonly usageRevision: number; readonly funnelRevision: number }
+export type FeedbackProject = { readonly uuid: string; readonly difficulty: 0 | 14 | 16 | 18; readonly counts?: CountRevisions }
 
 // The public submission address is shared by all clients. Only receipt tokens grant access to private replies.
-export const feedbackProject: FeedbackProject = { uuid: '0d681102-2738-852e-97c3-b21f3d338aa0', difficulty: 0 }
+export const feedbackProject: FeedbackProject = {
+  uuid: '0d681102-2738-852e-97c3-b21f3d338aa0',
+  difficulty: 0,
+  // Only the approved counts-only revisions belong here. Changing one resets its local consent.
+  counts: { usageRevision: 1, funnelRevision: 1 },
+}
 
 const accepted = z.object({ accepted: z.literal(true), id: z.uuidv7(), deduplicated: z.boolean() })
 const status = z.object({
@@ -24,6 +30,28 @@ async function proof({ uuid, difficulty }: FeedbackProject, body: string, signal
     const hash = createHash('sha256').update(`${uuid}:${minute}:${n}:`).update(body).digest()
     if (Math.clz32(hash.readUInt32BE()) >= difficulty) return `${minute}:${n}`
   }
+}
+
+const feedbackUrl = (config: FeedbackProject) => `https://shitfind.com/v1/feedback/${config.uuid}`
+
+/** Each accepted count increments the total. Unlike feedback, a lost response can never be retried. */
+export async function sendCount(config: FeedbackProject, revisions: CountRevisions, body: string, signal: AbortSignal) {
+  if (Buffer.byteLength(body) > 128) throw new KernelError('invalid', '匿名统计请求过大。')
+  const url = `${feedbackUrl(config)}/activity/${revisions.usageRevision}/${revisions.funnelRevision}/v1/count`
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (config.difficulty) headers['X-PoW-Nonce'] = await proof(config, body, signal)
+  signal.throwIfAborted()
+  const response = await fetch(url, {
+    method: 'POST',
+    body,
+    headers,
+    signal,
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+  })
+  await response.body?.cancel()
+  return response.status === 204
 }
 
 /** A request may already have arrived. Only a retry of the identical bytes can reuse its receipt. */
@@ -47,7 +75,7 @@ const failures: Record<number, string> = {
 
 async function post(config: FeedbackProject, body: string, cancel: AbortSignal, reading: boolean): Promise<unknown> {
   if (Buffer.byteLength(body) > 65536) throw new KernelError('invalid', failures[413]!)
-  const endpoint = `https://shitfind.com/v1/feedback/${config.uuid}`
+  const endpoint = feedbackUrl(config)
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(8000)])
   const end = performance.now() + 8000
   const noResponse = () =>

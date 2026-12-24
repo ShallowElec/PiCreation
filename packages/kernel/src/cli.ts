@@ -51,6 +51,7 @@ import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from '
 import { serveCommand } from './gateway/serve'
 import { updateCommand } from './gateway/update'
 import { basePath, serve, type Server } from './http'
+import { feedbackProject } from './feedbackHttp'
 import { createKernel, type Busy, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
 import { lockDataFolder } from './lock'
@@ -292,8 +293,6 @@ if (values['client-of'] !== undefined && values['worker-token-file'] !== undefin
 // A shell passes the token in the environment, out of the process list; plugins have no use for it.
 const token = values.token ?? process.env['PICREATION_TOKEN'] ?? randomBytes(32).toString('base64url')
 delete process.env['PICREATION_TOKEN']
-const origin = process.env['PICREATION_ACTIVITY_ORIGIN']
-delete process.env['PICREATION_ACTIVITY_ORIGIN']
 /**
  * A worker's folder is followed through a link, as a server's gateway reaches the folder the worker had before it through
  * one (`<root>/worker`): the paths the worker keeps, of its models and environments, stay the ones it wrote. One not
@@ -342,8 +341,8 @@ try {
     pluginCatalog: values['plugin-catalog'],
     ...(values['plugin-catalog-key'] ? { pluginCatalogKey: await readFile(resolve(values['plugin-catalog-key']), 'utf8') } : {}),
     version: values['app-version'] ?? version,
-    ...(origin && (values.activity === 'launch' || values.activity === 'resume') && process.send && !people && !worker
-      ? { activity: { origin, launch: values.activity === 'launch' } }
+    ...(feedbackProject.counts && (values.activity === 'launch' || values.activity === 'resume') && process.send && !people && !worker
+      ? { activity: { ...feedbackProject.counts, launch: values.activity === 'launch' } }
       : {}),
     base,
     fakeBackend: values['fake-backend'],

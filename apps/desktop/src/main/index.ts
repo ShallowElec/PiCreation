@@ -240,7 +240,6 @@ async function startKernel(token: string, asked: number, activity: 'launch' | 'r
   const node = nodeBinary()
   await checkNode(node)
   const extra = process.env['PICREATION_PLUGIN_DIRS']?.split(delimiter).filter(Boolean) ?? []
-  const counts = app.isPackaged && process.env['PICREATION_ACTIVITY_ORIGIN']
   const args = [
     ...['--host', '127.0.0.1'],
     ...['--port', String(asked)],
@@ -264,7 +263,7 @@ async function startKernel(token: string, asked: number, activity: 'launch' | 'r
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
     ...((await hasKeychain()) ? ['--keychain'] : []),
     ...['--app-version', app.getVersion()],
-    ...(counts ? ['--activity', activity] : []),
+    ...(app.isPackaged ? ['--activity', activity] : []),
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
   const env = { ...process.env, PICREATION_TOKEN: token }
