@@ -7,6 +7,7 @@ import {
   type Material,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
+import { shotsNaming, withNamedShots } from '@picreation/kernel/shared/shotNames'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react'
@@ -141,6 +142,9 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   const [origin, setOrigin] = useState('')
   const [entityName, setEntityName] = useUnsent(store, 'setting', '')
   const [entityKind, setEntityKind] = useUnsent<Entity['kind']>(store, 'setting kind', 'character')
+  /** The setting just added here, which the shots before may tell of. */
+  const [added, setAdded] = useState<string | null>(null)
+  const naming = added === null ? [] : shotsNaming(film, added)
   const [url, setUrl] = useUnsent(store, 'picture address', '')
   const [projects, setProjects] = useState<ProjectSummary[]>([])
   const [fromProject, setFromProject] = useState<string>('')
@@ -226,7 +230,8 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     const entity: Entity = { id: newId('entity'), name: entityName.trim(), kind: entityKind, revisions: [revision], current: revision.id }
     // It shows in the list at once, and the next one may be typed while it is saved.
     setEntityName('')
-    if (!(await commit({ ...film, entities: [...film.entities, entity] }))) setEntityName((now) => now || entityName)
+    if (await commit({ ...film, entities: [...film.entities, entity] })) setAdded(entity.id)
+    else setEntityName((now) => now || entityName)
   }
   const revise = (entity: Entity) => {
     const current = entity.revisions.find((revision) => revision.id === entity.current)!
@@ -254,7 +259,8 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
       }),
     }))
   }
-  const assign = (entity: Entity, revision = entity.current) => {
+  /** Has the shot have `entity` at version `revision`, or with null not have it, whatever its words name from then on. */
+  const assign = (entity: Entity, revision: string | null = entity.current) => {
     if (!shotId || readOnly) return
     void commit((currentFilm) => {
       const currentEpisode = currentFilm.episodes.find((item) => item.id === episode.id)
@@ -262,10 +268,10 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
       const savedShot = currentEpisode.shots.find((item) => item.id === shotId) ?? { id: shotId, references: [] }
       const references = savedShot.references
         .filter((reference) => reference.entityId !== entity.id)
-        .concat({ entityId: entity.id, revisionId: revision })
+        .concat(revision === null ? [] : { entityId: entity.id, revisionId: revision })
       const shots = currentEpisode.shots.some((item) => item.id === shotId)
-        ? currentEpisode.shots.map((item) => (item.id === shotId ? { ...item, references } : item))
-        : [...currentEpisode.shots, { ...savedShot, references }]
+        ? currentEpisode.shots.map((item) => (item.id === shotId ? { ...item, references, chosen: true } : item))
+        : [...currentEpisode.shots, { ...savedShot, references, chosen: true }]
       return replaceEpisode(currentFilm, { ...currentEpisode, shots })
     })
   }
@@ -635,6 +641,22 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
               </button>
             </form>
           )}
+          {added !== null && naming.length > 0 && !readOnly && (
+            <div className="film-library-naming" role="status">
+              <span>
+                有 {naming.length} 个镜头提到{film.entities.find(({ id }) => id === added)?.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => void commit((now) => withNamedShots(now, added)).then((saved) => saved && setAdded(null))}
+              >
+                全部加上
+              </button>
+              <button type="button" aria-label="忽略" onClick={() => setAdded(null)}>
+                ×
+              </button>
+            </div>
+          )}
           <div className="film-library-list">
             {film.entities.map((entity) => {
               const current = entity.revisions.find((revision) => revision.id === entity.current)!
@@ -799,6 +821,11 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       {assigned && assigned.revisionId !== entity.current && (
                         <button type="button" disabled={readOnly} onClick={() => assign(entity, entity.current)}>
                           更新版本
+                        </button>
+                      )}
+                      {assigned && !readOnly && (
+                        <button type="button" aria-label={`从此镜移除「${entity.name}」`} onClick={() => assign(entity, null)}>
+                          移除
                         </button>
                       )}
                     </div>

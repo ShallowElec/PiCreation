@@ -409,3 +409,14 @@
 .board-shell > .board-lacking {
   margin-bottom: 14px;
 }
+.film-library-naming {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t1);
+  font-size: 12.5px;
+}
+.film-library-naming span {
+  flex: 1;
+  min-width: 0;
+}
