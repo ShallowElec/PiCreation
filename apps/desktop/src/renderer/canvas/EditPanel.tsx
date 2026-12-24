@@ -3,7 +3,7 @@
  * its foot the one bright button, named by what it does, with what that takes and costs. What keeps it from working
  * stands in a line over it (EditReason.tsx).
  */
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
 import { offerWords } from '@picreation/kernel/shared/places'
@@ -43,6 +43,23 @@ export function EditPanel({ store, page, kinds }: { store: Store; page: EditPage
   const { link, doc } = page
   if (link) return <StepPanel store={store} page={page} link={link} kinds={kinds} />
   return doc.recipe ? <OriginalPanel store={store} page={page} recipe={doc.recipe} /> : <ImportedPanel store={store} page={page} />
+}
+
+/** How long, in ms, the kernel may take to start a run before the panel says that it is being started. */
+const AT_ONCE_MS = 300
+
+/** Whether `on` has been so for longer than what comes at once. */
+function useTakesLong(on: boolean): boolean {
+  const [long, setLong] = useState(false)
+  useEffect(() => {
+    if (!on) return
+    const timer = setTimeout(() => setLong(true), AT_ONCE_MS)
+    return () => {
+      clearTimeout(timer)
+      setLong(false)
+    }
+  }, [on])
+  return on && long
 }
 
 function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage; link: FrameLink; kinds: StepKinds }) {
@@ -144,7 +161,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     return selects && marks?.type === 'mask' && marks.required === text ? `点选要${c?.data.verb ?? c?.data.name}的对象` : text
   }
 
-  const busy = !instant && isBusy(run)
+  const isStarting = useTakesLong(page.starting) && !isBusy(run)
+  const busy = isStarting || (!instant && isBusy(run))
   // A crop tells what its frame keeps as it is dragged and at once when it is let go; the check answers a moment later.
   const dragged = useDraggedCrop()
   const cut = tool?.type === 'crop' ? (inputSize(links, checks.checks, step.id) ?? link.in) : undefined
@@ -156,7 +174,9 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const foot = (
     <>
       {reason}
-      {busy ? (
+      {isStarting ? (
+        <span className="run-estimate">准备中</span>
+      ) : busy ? (
         <Progress store={store} page={page} />
       ) : fetching?.working && fetching.bar ? (
         <Percent label={fetching.bar.label} share={fetching.bar.value / fetching.bar.max} />
@@ -170,7 +190,9 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       )}
     </>
   )
-  const action = busy ? (
+  const action = isStarting ? (
+    <StopAction onStop={undefined} />
+  ) : busy ? (
     mayRun && <BusyAction store={store} page={page} />
   ) : !mayRun || !c?.enabled ? undefined : fetching?.working ? (
     <StopAction onStop={fetching.stop} />

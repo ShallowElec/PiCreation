@@ -83,6 +83,8 @@ export interface EditPage extends Place {
   once: boolean
   /** It is to run by itself once it may (`EditActs.wait`), which nothing has started yet. */
   due: boolean
+  /** It is being started by itself, which the kernel has not answered yet: nothing more is marked until then. */
+  starting: boolean
   /** The tool in hand was put away for one the person set in another window, and nothing was taken or looked at since. */
   elsewhere: boolean
   /** There is a state before the one the picture shows, to hold up against it. */
@@ -103,9 +105,10 @@ export interface EditPage extends Place {
 interface StepEdits {
   /**
    * What is set at once, by a press, a drag let go or a stroke. What is stored first, as a mask is, was made on what the
-   * page showed as `seen`, which others can have changed since.
+   * page showed as `seen`, which others can have changed since. A mark a person drew on picture `on` is worked on by
+   * itself where that is still the one the step works on (`EditPage.once`).
    */
-  now(settings: Settings, seen?: Settings): void
+  now(settings: Settings, seen?: Settings, on?: string): void
   /** Words as they are written: all until `left`, as their field is, are one undo step. */
   typed(settings: Settings): void
   left(): void
@@ -268,12 +271,16 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   const current = !!link && !staleBefore(links, link).length
   const instant = current && !!c && atOnce(c) && !check?.blocker && !check?.waits && !check?.costs.length
   /**
-   * The step that is to run by itself, until another is held or looked at: since a `mark` of it was made, or since what it
-   * lacks is being fetched (`fetch`). From the `start` of that run on, until it is answered, nothing more is marked.
+   * The step that is to run by itself, until another is held or looked at or someone has it work on another picture:
+   * since a `mark` of it was made, or since what it lacks is being fetched (`fetch`). From the `start` of that run on,
+   * until it is answered, nothing more is marked.
    */
   const [due, setDue] = useState<{ step: string; since: 'mark' | 'fetch' | 'start' } | null>(null)
+  const input = link?.in?.asset
   const since = due?.step === step ? due.since : undefined
   useEffect(() => () => setDue(null), [id, step])
+  // A run being started says itself that it is not of the picture seen.
+  useEffect(() => setDue((due) => (due?.since === 'start' ? due : null)), [input])
   const price = useStepsPrice(store, [weighed(check)])
   const worksAtOnce = useWorksAtOnce()
   useEffect(() => {
@@ -334,11 +341,12 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     return {
       left,
       typed: (settings) => change(settings, { visit: (visit ??= randomId()) }),
-      now(settings, seen) {
+      now(settings, seen, on) {
         left()
         const { page } = latest.current
-        // A mark just made, which alone has what it was made on, is one undo step with the run it starts.
-        const work = seen && page?.once && page.link?.step.id === step ? step : undefined
+        // A mark just drawn, which alone has what it was drawn on, is one undo step with the run it starts.
+        const isWork = on !== undefined && page?.once && page.link?.step.id === step && page.link.in?.asset === on
+        const work = isWork ? step : undefined
         if (work) setDue({ step: work, since: 'mark' })
         if (field !== undefined && field in settings) {
           dropFile(file, !seen)
@@ -640,6 +648,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
     instant,
     once,
     due: since === 'mark' || since === 'fetch',
+    starting: since === 'start',
     elsewhere: editing.elsewhere === true,
     comparable,
     held: heldName(p, look, kinds),
