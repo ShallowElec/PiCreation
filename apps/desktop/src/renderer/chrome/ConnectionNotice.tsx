@@ -6,6 +6,7 @@ import { Said } from '../said'
 import { signOut } from '../shell'
 import { reopen, useUnsavedWords } from '../unsaved'
 import { CopyWords } from './CopyWords'
+import { LeaveQuestion } from './LeaveQuestion'
 
 /**
  * The page's link to its kernel when it is not whole, at the top of the page: lost while the page tries again, with
@@ -113,4 +114,17 @@ export const StartFailed = ({ why }: { why: Worded }) => (
     </button>
     <Said text={why.detail} />
   </PageGone>
+)
+
+/** The page once an error took all of it, `error` its own words. What waits to be saved is kept, and goes on once loaded. */
+export const PageFailed = ({ error }: { error: string }) => (
+  <>
+    <PageGone reason="PiCreation 出错了">
+      <button type="button" className="pill primary" onClick={() => void reopen()}>
+        重新载入
+      </button>
+      <Said text={error} />
+    </PageGone>
+    <LeaveQuestion />
+  </>
 )

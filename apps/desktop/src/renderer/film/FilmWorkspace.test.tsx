@@ -526,3 +526,13 @@ it('has one panel at the right: the clip selected, the settings of the cut with 
   await shown.fire('pointerdown', 'film-lane')
   expect([...seen, panels()]).toEqual([['检视器'], ['版本与审阅'], [], ['检视器'], ['剪辑设置'], ['剪辑设置']])
 })
+
+it('keeps a caption being typed, whose caret it follows letter by letter', async () => {
+  const store = page()
+  store.set({ workspace: 'edit' })
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  const shown = mount(<FilmWorkspace store={store} />)
+  await shown.click('字幕')
+  await shown.enter('字幕文字', '雾散了')
+  expect(shown.valueOf('字幕文字')).toBe('雾散了')
+})
