@@ -1813,7 +1813,7 @@ describe('Session', () => {
             ...hooks,
             agreed: async (index, check) => {
               if (hooks.from?.index !== index || hooks.from.state === undefined) await hooks.agreed?.(index, check)
-              hooks.submitted(index, { id: 'j' })
+              await hooks.submitted(index, { id: 'j' })
               if (quitting && index === 1)
                 await new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled'))))
             },
