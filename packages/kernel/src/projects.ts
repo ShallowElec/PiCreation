@@ -445,7 +445,7 @@ export class Projects {
       const listed = this.#recent(account).filter((d) => d !== at)
       const place = recentProjects.indexOf(at)
       // One it pushed off the end as a new one is back too.
-      const others = [...listed, ...(place < 0 ? recentProjects.slice(RECENT_LIMIT - 1) : [])]
+      const others = [...listed, ...(place < 0 ? recentProjects.slice(RECENT_LIMIT - 1).filter((d) => !listed.includes(d)) : [])]
       // Where it was: before the first of those it stood before that is still there.
       const after = place < 0 ? [] : recentProjects.slice(place + 1)
       const index = others.findIndex((d) => after.includes(d))

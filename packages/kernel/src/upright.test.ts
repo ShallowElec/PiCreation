@@ -176,8 +176,10 @@ describe('asBroughtIn', () => {
   })
 
   /** Noise, as an even picture may be whole by the middle of its file. */
+  // The same every time: of random pictures, a few read well without their end marker.
+  const pixels = createHash('shake256', { outputLength: 200 * 200 * 3 }).digest()
   const noise = (format: 'png' | 'jpeg' | 'webp') =>
-    sharp({ create: { width: 200, height: 200, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 40 } } })
+    sharp(pixels, { raw: { width: 200, height: 200, channels: 3 } })
       .toFormat(format)
       .toBuffer()
 
@@ -204,10 +206,15 @@ describe('asBroughtIn', () => {
     ).toEqual(await sharp(bytes).raw().toBuffer())
   })
 
-  it.each(['png', 'jpeg', 'webp'] as const)('refuses a %s that was cut in half', async (format) => {
+  it.each([
+    ['png', 0.5],
+    ['jpeg', 0.5],
+    ['jpeg', 0.99],
+    ['webp', 0.5],
+  ] as const)('refuses a %s of which only %f is there', async (format, part) => {
     const bytes = await noise(format)
     expect(await asBroughtIn(bytes)).toBe(bytes)
-    await expect(asBroughtIn(bytes.subarray(0, bytes.length / 2))).rejects.toMatchObject({
+    await expect(asBroughtIn(bytes.subarray(0, bytes.length * part))).rejects.toMatchObject({
       code: 'refused',
       message: '图片已损坏，无法读取',
     })

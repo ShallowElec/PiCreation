@@ -63,13 +63,6 @@ async function turned(bytes: Uint8Array): Promise<Uint8Array> {
   })
 }
 
-/** Reads all of the picture `bytes`; rejects when it cannot, or finds what `failOn` names. */
-async function readWhole(bytes: Uint8Array, failOn: 'truncated' | 'warning'): Promise<void> {
-  const sharp = await loadSharp()
-  // One pixel of it takes reading the whole file, and never holds it all unpacked.
-  await sharp(bytes, { failOn, limitInputPixels: false, sequentialRead: true }).resize(1, 1, { fit: 'fill' }).raw().toBuffer()
-}
-
 /** PNG `bytes` with the checksum over its pixels made anew, the pixels in one chunk; rejects when any of them are missing. */
 async function withChecksum(bytes: Buffer): Promise<Uint8Array> {
   const pixels: Buffer[] = []
@@ -96,15 +89,24 @@ async function withChecksum(bytes: Buffer): Promise<Uint8Array> {
  * programs write, comes back with that put right, as most of what reads it later would refuse it too.
  */
 async function whole(bytes: Uint8Array): Promise<Uint8Array> {
+  const sharp = await loadSharp()
+  const options = { limitInputPixels: false, sequentialRead: true }
   try {
-    await readWhole(bytes, 'truncated')
+    // One pixel of it takes reading the file, and never holds it all unpacked, which takes hundreds of MB for a large photo.
+    await sharp(bytes, { ...options, failOn: 'truncated' })
+      .resize(1, 1, { fit: 'fill' })
+      .raw()
+      .toBuffer()
     return bytes
   } catch (error) {
     try {
       const file = Buffer.from(bytes)
       const mended = file[0] === 0xff ? Buffer.concat([file, Buffer.of(0xff, 0xd9)]) : await withChecksum(file)
-      // With a marker after it, a JPEG that lacks more is only warned of.
-      await readWhole(mended, 'warning')
+      // With a marker after it, a JPEG that lacks more is only warned of, at its last rows, which making it smaller can be
+      // done without: so this one, which is rare, is held unpacked.
+      await sharp(mended, { ...options, failOn: 'warning' })
+        .raw()
+        .toBuffer()
       return mended
     } catch {
       throw new KernelError('refused', DAMAGED, { cause: error })

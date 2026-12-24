@@ -212,6 +212,19 @@ it('taking back that a project was opened leaves what else changed on the list m
   expect(persons.get(OWNER)).toMatchObject({ lastProject: c, recentProjects: [c, b], projectNames: { [b]: 'B' } })
 })
 
+it('taking back a project from a full list has the one it pushed off back, and once only', async () => {
+  const recentProjects = Array.from({ length: 50 }, (_, n) => join(folder, `${n}`))
+  const last = recentProjects[49]!
+  await persons.patch(OWNER, { recentProjects })
+  const back = await library.opened(join(folder, 'a'), OWNER)
+  await back()
+  expect(persons.get(OWNER).recentProjects).toEqual(recentProjects)
+  const again = await library.opened(join(folder, 'a'), OWNER)
+  await library.opened(last, OWNER)
+  await again()
+  expect(persons.get(OWNER).recentProjects?.filter((dir) => dir === last)).toEqual([last])
+})
+
 it('taking back the first project ever opened leaves none as the last', async () => {
   const back = await library.opened(join(folder, 'a'), OWNER)
   await back()
