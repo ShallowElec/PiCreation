@@ -422,6 +422,11 @@ export class WorkerJobs {
     return id
   }
 
+  /** What a backend offers changed, as once it told it after a start: a queued job may be the processor's line's only now. */
+  offersChanged(): void {
+    this.#pump()
+  }
+
   /** What runs now, at most one of each line. */
   #running(): Running[] {
     return this.#lines.flatMap((line) => line.running ?? [])

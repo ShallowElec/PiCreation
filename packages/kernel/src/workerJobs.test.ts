@@ -65,6 +65,8 @@ let clock: number
 let turn: string | undefined
 /** The plugin of each backend, as the worker's plugins declare them once they are found. */
 let plugins: Record<string, string>
+/** Whether the backends told what they offer, which they do some time after a start. */
+let told: boolean
 let asked: Asked[]
 let woken: () => void
 /** The GPU time of each job that ended, as the worker counts it. */
@@ -77,6 +79,7 @@ beforeEach(async () => {
   clock = Date.now()
   turn = undefined
   plugins = { b: 'p' }
+  told = true
   asked = []
   woken = () => undefined
   used = []
@@ -120,7 +123,7 @@ async function start(): Promise<WorkerJobs> {
     },
     refused: (_, model) => (model === 'mine' ? '所有者还没有批准这个工作流' : undefined),
     pluginOf: (backend) => plugins[backend],
-    processorOnly: (_, model) => model === 'sam' || model === 'cut',
+    processorOnly: (_, model) => told && (model === 'sam' || model === 'cut'),
     turn: () => turn,
     now: () => clock,
     log: () => undefined,
@@ -558,6 +561,23 @@ it('has a click wait for no more than the cut-out that runs, however many anothe
   expect([listed, started]).toEqual([
     ['running cut', '1 sam', '2 cut', '3 cut'],
     ['cut', 'sam', 'cut', 'cut'],
+  ])
+})
+
+it('starts a click queued before a restart beside the GPU’s job once its backend tells that it runs on the processor', async () => {
+  const jobs = await start()
+  jobs.pause()
+  for (const model of ['video', 'sam']) await jobs.submit('b', { ...REQUEST, model }, randomUUID(), C, ALICE)
+  told = false
+  const again = await restart(jobs)
+  await run(0)
+  const queue = () => again.list(ADMIN).queue!.map((j) => `${j.state} ${j.model}`)
+  const before = queue()
+  told = true
+  again.offersChanged()
+  expect([before, queue()]).toEqual([
+    ['running video', 'queued sam'],
+    ['running video', 'running sam'],
   ])
 })
 
