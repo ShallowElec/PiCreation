@@ -75,10 +75,9 @@ describe('what goes back into a picture drawn anew', () => {
     for (const [x, y] of [[70, 65], [86, 80]] as const) expect(at(picture, x, y)).toEqual(at(kept, x, y)) // prettier-ignore
   })
 
-  it('keeps a picture spoilt all over out of everything but the marked place, and says so', async () => {
+  it('keeps a picture spoilt all over out of everything but the marked place', async () => {
     const stained: Painter = (x, y) => (y < 100 ? [255, 0, 255] : room(x, y))
-    const { bitmap: picture, astray } = await putBack(kept, paint(stained), white(disc(70, 60, 20)))
-    expect(astray).toBe(true)
+    const { bitmap: picture } = await putBack(kept, paint(stained), white(disc(70, 60, 20)))
     for (const [x, y] of [[70, 38], [92, 60], [150, 60]] as const) expect(at(picture, x, y)).toEqual(at(kept, x, y)) // prettier-ignore
   })
 
@@ -201,37 +200,28 @@ describe('what goes back into a picture drawn anew', () => {
     expect(at(picture, 100, 104)).toEqual(at(bare, 100, 104))
   })
 
-  const cream: Painter = (x, y) => (x > 150 && x < 362 && y > 200 ? [120, 60, 30] : [0, 0, 0, 0])
-  const folds = (x: number, y: number): Pixel => [0, 1, 2].map(() => 247 + 8 * Math.sin(x / 9) * Math.sin(y / 11))
-  it.each<[string, Painter, number]>([
-    ['clear where hair was made shorter', (x, y) => (y > 300 ? cream(x, y) : WHITE), 0],
-    ['whole where a shirt was made white', (x, y) => (cream(x, y)[3] === 0 ? WHITE : folds(x, y)), 255],
-  ])('comes back on white ground %s', async (_, made, alpha) => {
-    const mark = paint((x, y) => (y > 150 && y < 400 ? WHITE : [0, 0, 0]), wide)
-    const { bitmap: picture } = await putBack(
-      paint(cream, wide),
-      paint(
-        (x, y) =>
-          made(x, y)
-            .slice(0, 3)
-            .concat(made(x, y)[3] === 0 ? [255] : []),
-        wide,
-      ),
-      mark,
-    )
-    expect([at(picture, 256, 240)[3], at(picture, 200, 260)[3], at(picture, 256, 350)[3]]).toEqual([alpha, alpha, 255])
+  it('shows a sleeve made plain white on white ground whole', async () => {
+    const shirt = (x: number, y: number) => x > 150 && x < 362 && y > 200
+    const sleeve = (x: number, y: number) => shirt(x, y) && x < 230 && y < 380
+    const cutOut = paint((x, y) => (shirt(x, y) ? [60, 40, 90] : [0, 0, 0, 0]), wide)
+    const made = paint((x, y) => (sleeve(x, y) ? [251, 251, 251] : shirt(x, y) ? [60, 40, 90] : WHITE), wide)
+    const mark = paint((x, y) => (x > 120 && x < 240 && y > 180 && y < 390 ? WHITE : [0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(cutOut, made, mark, { within: true })
+    const places = [[156, 290], [190, 206], [190, 290], [190, 370]] as const // prettier-ignore
+    expect(places.map(([x, y]) => at(picture, x, y)[3])).toEqual([255, 255, 255, 255])
+    expect(at(picture, 190, 290)[0]).toBeGreaterThan(240)
   })
 
   it('holds a scene drawn on the clear ground of a cut-out to what was marked', async () => {
     const grass: Painter = (x, y) => (y > 330 ? [60 + ((x * 7 + y * 3) % 40), 140, 50] : WHITE)
     const cutOut = paint((x, y) => (disc(256, 200, 50)(x, y) ? RED : [0, 0, 0, 0]), wide)
     const mark = paint((x, y) => (disc(256, 350, 60)(x, y) ? WHITE : [0, 0, 0]), wide)
-    const { bitmap: picture, astray } = await putBack(
+    const { bitmap: picture } = await putBack(
       cutOut,
       paint((x, y) => (disc(256, 200, 50)(x, y) ? RED : grass(x, y)), wide),
       mark,
     )
-    expect([at(picture, 256, 360)[3], at(picture, 60, 450)[3], astray]).toEqual([255, 0, true])
+    expect([at(picture, 256, 360)[3], at(picture, 60, 450)[3]]).toEqual([255, 0])
   })
 
   it('shows the white eye of a thing drawn on white ground past the mark', async () => {
