@@ -487,6 +487,71 @@ describe('a selection shown to a model that takes no mask', () => {
     expect(at(made, 188, 188)).toEqual(RED)
   })
 
+  describe('of a cut-out for an engine that reads colours alone', () => {
+    const [GREEN, BLUE] = [[0, 177, 64], [30, 90, 210]] // prettier-ignore
+    const hat = (x: number, y: number) => x > 190 && x < 320 && y > 120 && y < 225
+    const shield = (x: number, y: number) => x > 350 && x < 420 && y > 300 && y < 400
+    /** A figure with a shield, and the model that draws `made` on it: the grounds it is shown, its phases and what comes of it. */
+    async function drawn(made: (x: number, y: number) => Colour | null | undefined, free = true, fails = false) {
+      const input = ground()
+      for (let i = 0; i < SIDE ** 2; i++) {
+        const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
+        input.data.set(shield(x, y) ? [150, 60, 60, 255] : x > 200 && x < 310 && y > 220 ? [180, 120, 80, 255] : [0, 0, 0, 0], i * 4)
+      }
+      const [grounds, phases]: [number[][], Set<string | undefined>] = [[], new Set()]
+      const engine: InstructEngine = async (picture, _size, _ask, progress) => {
+        grounds.push(at(picture, 5, 5))
+        // Paler than it was shown, as such a model gives a ground back.
+        const under = at(picture, 5, 5).map((v) => Math.round(v * 0.6 + 40))
+        progress({ fraction: 0.5 })
+        if (fails && grounds.length > 1) throw new Error('引擎已停止')
+        const bitmap = { ...picture, data: new Uint8Array(picture.data) }
+        for (let i = 0; i < SIDE ** 2; i++) {
+          const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
+          const own = made(x, y) ?? (made(x, y) === null || !input.data[i * 4 + 3] ? under : undefined)
+          if (own) bitmap.data.set([...own, 255], i * 4)
+        }
+        return { bitmap }
+      }
+      const spec = { input, mask: mask(SIDE, SIDE, { x: 100, y: 60, width: 350, height: 380 }), prompt: '换一件', seed: 7 }
+      const progress = (p: Progress) => phases.add(p.phase)
+      const [out] = await instruct(spec, { codec, engine, limits, shown: {}, free, plain: true, progress })
+      const seen = (x: number, y: number) => [...out!.bitmap.data.subarray((y * SIDE + x) * 4, (y * SIDE + x) * 4 + 4)]
+      return { grounds, phases: [...phases], hat: seen(250, 170), shield: seen(385, 350) }
+    }
+    const inHat = (colour: Colour) => (x: number, y: number) => (hat(x, y) ? colour : undefined)
+
+    it.each<[string, Colour]>([
+      ['frog green', [70, 150, 50]],
+      ['pale mint', [190, 235, 205]],
+      ['the green of the ground itself', [40, 146, 78]],
+    ])('is drawn once more on another ground when a thing seems taken for the first: %s', async (_, colour) => {
+      const { grounds, phases, hat: seen } = await drawn(inHat(colour))
+      expect(grounds).toEqual([GREEN, BLUE])
+      expect(phases).toContain('换底色重画')
+      expect(seen[3]).toBe(255)
+      expect(Math.max(...colour.map((v, n) => Math.abs(v - seen[n]!)))).toBeLessThanOrEqual(8)
+    })
+
+    it('is drawn once when the thing stands out from the ground', async () => {
+      const { grounds, hat: seen } = await drawn(inHat([200, 40, 40]))
+      expect([grounds, seen[3]]).toEqual([[GREEN], 255])
+    })
+
+    it('loses something solid only when it is left out on either ground', async () => {
+      const { grounds, shield: seen } = await drawn((x, y) => (shield(x, y) ? null : undefined))
+      expect([grounds, seen[3]]).toEqual([[GREEN, BLUE], 0])
+    })
+
+    it.each([
+      ['a second drawing would cost', false, false, 1],
+      ['the second drawing fails', true, true, 2],
+    ])('keeps what was solid, and the first drawing, when %s', async (_, free, fails, drawings) => {
+      const { grounds, shield: seen } = await drawn((x, y) => (shield(x, y) ? null : undefined), free, fails)
+      expect([grounds.length, seen[3]]).toEqual([drawings, 255])
+    })
+  })
+
   describe('that seems left in the picture', () => {
     const PALE: Colour = [224, 16, 224]
     type Fill = (x: number, y: number) => Colour

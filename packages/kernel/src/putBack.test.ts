@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Bitmap } from './edits'
+import type { Colour } from './keyGround'
 import { putBack, widened } from './putBack'
 
 type Pixel = readonly number[]
@@ -271,9 +272,14 @@ describe('what goes back into a picture drawn anew', () => {
     const place = paint((x, y) => (x > 60 && x < 450 && y > 60 && y < 420 ? WHITE : [0, 0, 0]), wide)
     const cutOut = paint((x, y) => (figure(x, y) ? [60, 100, 170] : [0, 0, 0, 0]), wide)
     /** What comes back at `places` when the model drew `what`, with the figure and the ground where that gives nothing. */
-    const drawn = async (what: (x: number, y: number) => Pixel | undefined, places: [number, number][], from = cutOut) => {
-      const made = paint((x, y) => what(x, y) ?? (figure(x, y) ? [60, 100, 170] : GREEN), wide)
-      const { bitmap: picture } = await putBack(from, made, place, { on })
+    const drawn = async (
+      what: (x: number, y: number) => Pixel | undefined,
+      places: [number, number][],
+      from = cutOut,
+      more: Parameters<typeof putBack>[3] = {},
+    ) => {
+      const made = paint((x, y) => what(x, y) ?? (figure(x, y) ? [60, 100, 170] : (more.on ?? GREEN)), wide)
+      const { bitmap: picture } = await putBack(from, made, place, { on, ...more })
       return places.map(([x, y]) => at(picture, x, y))
     }
 
@@ -308,7 +314,7 @@ describe('what goes back into a picture drawn anew', () => {
         disc(250, 170, 6)(x, y)
           ? [4, 11, 7]
           : disc(250, 210, 14)(x, y)
-            ? [150, 215, 165]
+            ? [228, 236, 227]
             : disc(250, 180, 90)(x, y)
               ? [240, 238, 230]
               : undefined
@@ -317,11 +323,27 @@ describe('what goes back into a picture drawn anew', () => {
       expect(seen[1]![1]! - Math.max(seen[1]![0]!, seen[1]![2]!)).toBeLessThanOrEqual(1)
     })
 
-    it('takes away something solid, with its soft rim, that the model left out', async () => {
+    it.each<[string, Pixel, Colour]>([
+      ['emerald', [15, 130, 80], [0, 177, 64]],
+      ['navy', [25, 35, 90], [30, 90, 210]],
+      ['the colour of the ground itself', GREEN, [0, 177, 64]],
+    ])('keeps a dress whole, in its new colour, that was made %s', async (_, colour, laid) => {
+      const dress = (x: number, y: number) => x > 180 && x < 330 && y > 200 && y < 400
+      const whole = paint((x, y) => (dress(x, y) ? [170, 60, 50] : [0, 0, 0, 0]), wide)
+      const [middle, side] = await drawn((x, y) => (dress(x, y) ? colour : undefined), [[250, 300], [190, 300]], whole, { on: laid }) // prettier-ignore
+      expect([middle![3], side![3]]).toEqual([255, 255])
+      expect(apart(middle!, colour)).toBeLessThanOrEqual(3)
+    })
+
+    it.each<[string, 'gone' | undefined, number[]]>([
+      ['leaves something solid that came back as the ground', undefined, [255, 255]],
+      ['takes it away, with its soft rim, once it is sure that the model left it out', 'gone', [0, 255]],
+    ])('%s', async (_, sure, alphas) => {
       const shield = fade(120, 250, 40, 3)
       const whole = paint((x, y) => (figure(x, y) ? [60, 100, 170] : [45, 110, 100, 255 * shield(x, y)]), wide)
-      const seen = await drawn(() => undefined, [[120, 250], [161, 250], [162, 250], [250, 400]], whole) // prettier-ignore
-      expect(seen.map((c) => c[3])).toEqual([0, 0, 0, 255])
+      const seen = await drawn(() => undefined, [[120, 250], [250, 400], [161, 250], [162, 250]], whole, { sure }) // prettier-ignore
+      expect(seen.slice(0, 2).map((c) => c[3])).toEqual(alphas)
+      expect(seen.slice(2).every((c) => c[3] === 0)).toBe(sure === 'gone')
     })
   })
 

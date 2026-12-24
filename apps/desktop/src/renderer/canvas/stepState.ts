@@ -241,10 +241,10 @@ export interface RunStep {
 }
 
 /**
- * The phases in which an engine does not get on with its step, as the plugin API documents them (`Progress.phase`);
- * one that waits its turn is `waiting`.
+ * The phases in which an engine does not get on with its step, as the plugin API documents them (`Progress.phase`), or
+ * the kernel has it drawn once more on another ground (`instruct`); one that waits its turn is `waiting`.
  */
-const HOLDS = ['启动引擎', '加载模型', '连接中断，正在重连']
+const HOLDS = ['启动引擎', '加载模型', '连接中断，正在重连', '换底色重画']
 
 /**
  * What run `run` of a picture whose steps are `links` is on: the step's name, as `kinds` name it, or while its engine

@@ -7,11 +7,15 @@ export const WHITE: Colour = [255, 255, 255]
 /**
  * What a cut-out is laid on for a model that knows no transparency, the first that neither the picture nor the request
  * has itself: on white a white hat band is lost in the ground, and a shadow is as gray as a gray thing. Never magenta,
- * which marks a selection.
+ * which marks a selection. The `words` only guess at what the model draws; `Doubt` tells when they guessed wrong.
  */
 const GROUNDS: { colour: Colour; words: RegExp }[] = [
-  { colour: [0, 177, 64], words: /[绿草叶树]|植物|\b(?:green|grass|lea(?:f|ves)|trees?|plants?)\b/i },
-  { colour: [30, 90, 210], words: /[蓝海]|天空|牛仔|\b(?:blue|sky|sea|ocean|denim|jeans)\b/i },
+  {
+    colour: [0, 177, 64],
+    words:
+      /[绿草叶树]|植物|青蛙|花环|迷彩|仙人掌|翡翠|森林|西瓜|\b(?:(?:ever)?green|emerald|camouflage|cactus|forest|frog|ivy|wreath|grass|lea(?:f|ves)|trees?|plants?)\b/i,
+  },
+  { colour: [30, 90, 210], words: /[蓝海紫]|藏青|警服|警察|天空|牛仔|\b(?:blue|navy|purple|violet|lavender|sky|sea|ocean|denim|jeans)\b/i },
 ]
 /** For a picture that has all of those: white and black still stand out from it. */
 const GRAY: Colour = [128, 128, 128]
@@ -42,6 +46,14 @@ export async function groundFor({ width, height, data }: Bitmap, prompt: string)
   })
   if (clear <= HAS.clear * width * height) return null
   return GROUNDS.find(({ words }, n) => has[n]! <= HAS.share * solid && !words.test(prompt))?.colour ?? GRAY
+}
+
+/** Of the grounds but `ground` itself, the one farthest from `colour`: a thing of that colour is told from it best. */
+export function farthestFrom(colour: Colour, ground: Colour): Colour {
+  const off = (from: Colour) => Math.hypot(...from.map((v, n) => v - colour[n]!))
+  return [...GROUNDS.map((g) => g.colour), GRAY]
+    .filter((g) => String(g) !== String(ground))
+    .reduce((best, g) => (off(g) > off(best) ? g : best))
 }
 
 /** `picture` laid on `ground`, with nothing see-through left. */

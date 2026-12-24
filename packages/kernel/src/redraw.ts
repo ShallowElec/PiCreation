@@ -44,8 +44,8 @@ import {
   type Bitmap,
   type Codec,
 } from './edits'
-import { groundFor, laidOn } from './keyGround'
-import { putBack, smaller, widened, wider } from './putBack'
+import { type Colour, farthestFrom, groundFor, laidOn } from './keyGround'
+import { type Doubt, putBack, smaller, widened, wider } from './putBack'
 import { sumCosts } from './shared/image'
 import { sizeBlocker, type Box, type Size } from './shared/steps'
 
@@ -672,10 +672,14 @@ export interface InstructSpec extends Pick<EngineAsk, 'prompt' | 'seed'> {
 const resized = (codec: Codec, b: Bitmap, size: Size): Promise<Bitmap> =>
   b.width === size.width && b.height === size.height ? Promise.resolve(b) : codec.resize(b, size.width, size.height)
 
+/** A part of this share of the selection that may be a thing taken for the ground it was drawn on is worth a second drawing. */
+const DOUBTFUL = 0.025
+
 /**
  * `spec.input` edited as `spec.prompt` says, as many times as `spec.count` asks, with the mask `shown` to the model; see
  * `instructPlan`. Where the model seems to have left the mark in, another seed is tried once with `free`, as its calls
  * cost nothing, and the picture with less of the mark is the result; if that still has some, it says so (`Redrawn.note`).
+ * So is another ground, where a thing on a cut-out seems taken for the one it was drawn on. No picture is drawn a third time.
  */
 export async function instruct(
   spec: InstructSpec,
@@ -706,44 +710,67 @@ export async function instruct(
   const blendMask = mask && within(mask)
   // What is taken out or added at the sides goes by what is round it, not by the ground.
   const ground = tools.plain && blendMask && !shown?.margins && !shown?.erased ? await groundFor(kept, spec.prompt) : null
-  const reference = await resized(codec, ground ? await laidOn(kept, ground) : kept, size)
   // The gray beside a margin is the old picture; of a selection all that is not black counts, as with an erase.
   const part = blendMask && shown && (await solid(blendMask, shown.margins ? 255 : 1))
-  const seen = part && (await marked(reference, await maskAt(codec, part, size), shown))
-  const hole = seen && (shown.margins ? part : await solid(await resized(codec, seen.hole, box), 128))
-  const prompt = (seen && shown.words?.replaceAll('{prompt}', () => spec.prompt.trim())) ?? spec.prompt
+  const small = part && (await maskAt(codec, part, size))
+  const sent = async (on: Colour | null) => {
+    const reference = await resized(codec, on ? await laidOn(kept, on) : kept, size)
+    const seen = small && (await marked(reference, small, shown!))
+    return { on, seen, picture: seen?.picture ?? reference }
+  }
+  const first = await sent(ground)
+  const { seen } = first
+  const hole = shown && seen && (shown.margins ? part : await solid(await resized(codec, seen.hole, box), 128))
+  const prompt = (seen && shown?.words?.replaceAll('{prompt}', () => spec.prompt.trim())) ?? spec.prompt
   const variants: Redrawn[] = []
   for (let i = 0; i < count; i++) {
-    const draw = async (at: number) => {
+    const draw = async (at: number, { seen, picture } = first, phase?: string) => {
       const seed = spec.seed === null ? null : (spec.seed + at) % 2 ** 32
       const started = performance.now()
       const progress = (p: Progress) =>
-        tools.progress(wholeRun({ ...p, fraction: p.fraction ?? 0 }, (performance.now() - started) / 1000, i, count))
-      const drawn = await tools.engine(seen?.picture ?? reference, size, { prompt, seed }, progress)
+        tools.progress(
+          wholeRun({ ...p, fraction: p.fraction ?? 0, ...(phase ? { phase } : {}) }, (performance.now() - started) / 1000, i, count),
+        )
+      const drawn = await tools.engine(picture, size, { prompt, seed }, progress)
       const left = shown && seen?.painted ? await unfilled(await resized(codec, drawn.bitmap, size), seen.picture, seen.painted, shown) : 0
       return { drawn, seed, left }
     }
     let best = await draw(i)
-    if (best.left > LEFT.share && tools.free) {
+    let again = !!tools.free
+    if (best.left > LEFT.share && again) {
+      again = false
       // With a seed no other picture of the set is asked for with. When this one fails, the first is there all the same.
       const other = await draw(i + count).catch(() => best)
       if (other.left <= best.left) best = other
     }
+    const put = async ({ drawn }: typeof best, on: Colour | null, sure?: Doubt['like']) =>
+      // Not shown the selection, the model may change what is round it too, which says nothing of the light in it.
+      putBack(kept, await resized(codec, drawn.bitmap, box), hole ?? blendMask!, {
+        ...(hole ? { erased: !!shown?.erased } : { within: true }),
+        ...(on ? { on, sure } : {}),
+      })
+    let bitmap: Bitmap
+    if (!blendMask || shown?.margins) {
+      bitmap = await resized(codec, best.drawn.bitmap, box)
+      if (blendMask) bitmap = await widened(kept, bitmap, hole!)
+    } else {
+      let came = await put(best, ground)
+      const { doubt } = came
+      if (ground && again && doubt && doubt.share > DOUBTFUL) {
+        // On another ground a thing of this one's hue is told for what it is. When that fails, the first is there all the same.
+        const other = await sent(farthestFrom(doubt.colour, ground))
+        const next = await draw(i, other, '换底色重画').catch(() => undefined)
+        const then = next && (await put(next, other.on))
+        const spoilt = !!next && next.left > Math.max(best.left, LEFT.share)
+        // What was left out comes back as either ground and smoke in the light of it, a thing of the one's colour does not.
+        if (doubt.like && then?.doubt?.like === doubt.like && then.doubt.share > doubt.share / 2) came = await put(best, ground, doubt.like)
+        else if (next && !spoilt && then?.doubt && then.doubt.share < doubt.share) [best, came] = [next, then]
+      }
+      bitmap = came.bitmap
+    }
     const { drawn, seed, left } = best
-    const back = await resized(codec, drawn.bitmap, box)
-    let bitmap = back
     if (blendMask) {
-      const changed = hole
-        ? await faded(
-            kept,
-            shown?.margins
-              ? await widened(kept, back, hole)
-              : (await putBack(kept, back, hole, { erased: !!shown?.erased, ...(ground ? { on: ground } : {}) })).bitmap,
-            box,
-            input,
-          )
-        : // Not shown the selection, the model may change what is round it too, which says nothing of the light in it.
-          (await putBack(kept, back, blendMask, { within: true, ...(ground ? { on: ground } : {}) })).bitmap
+      const changed = hole ? await faded(kept, bitmap, box, input) : bitmap
       if (kept === input) bitmap = changed
       else {
         bitmap = await copied(input)
