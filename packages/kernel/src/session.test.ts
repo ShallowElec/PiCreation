@@ -40,7 +40,7 @@ import {
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
-import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type Unpriced } from './shared/steps'
+import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepsRun, type Unpriced } from './shared/steps'
 import type { NamedPlaces } from './shared/places'
 import { Backends, nothing, type BackendCalls, type Job } from './backend'
 import { codec } from './codec'
@@ -147,6 +147,7 @@ function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
       named = hooks.named
       let input = job.input
       for (const step of job.steps.filter((s) => s.on)) {
+        if (hooks.wanted?.(step) === false) continue
         if (step.kind === BLOCKED) throw new Error('尚未涂抹需要重绘的区域')
         edits.push(`${step.id}<${input.asset}`)
         const { made, spent, producer } = await make(step, input)
@@ -1931,12 +1932,16 @@ describe('Session', () => {
     await idle()
   })
 
-  it('an edit step whose job is fetched after its run ended is followed by the free steps after it, up to one that costs', async () => {
+  it.each([
+    ['is followed by the free steps after it, up to one that costs', {}, ['s0', 's1']],
+    ['is kept, as it is paid for, though its settings changed before its turn', { scale: 4 }, ['s0']],
+  ])('an edit step whose job is fetched after its run ended %s', async (_, settings, outputs) => {
     const steps: SessionBackends['steps'] = {
       ...stepsOf(),
       run: async (job, hooks) => {
         let input = job.input
         for (const one of job.steps) {
+          if (hooks.wanted?.(one) === false) continue
           const { made, spent } = await makeOne(one, input)
           if (spent.length) {
             const call = await hooks.pay(one)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
@@ -1959,9 +1964,10 @@ describe('Session', () => {
     session.runSteps(id)
     await idle()
     session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)
+    session.execute({ command: 'image.setStep', args: { id, step: 's0', version: 1, settings } }, undefined)
     await idle()
     const made = Object.keys(readImage(session.bus.document.nodes[id])!.outputs)
-    expect({ made, runs: runs(), spent: session.ledger.total() }).toEqual({ made: ['s0', 's1'], runs: [], spent: [yuan(0.5)] })
+    expect({ made, runs: runs(), spent: session.ledger.total() }).toEqual({ made: outputs, runs: [], spent: [yuan(0.5)] })
   })
 
   it.each([
@@ -2064,7 +2070,7 @@ describe('Session', () => {
     silent?: boolean
     first?: 'made' | 'lost'
     model?: string | undefined
-    budget?: number
+    budget?: number | undefined
     set?: number | undefined
     early?: boolean
     chain?: string
@@ -2178,12 +2184,14 @@ describe('Session', () => {
   })
 
   it.each<[string, Parameters<typeof besideCalls>[0], string[]]>([
-    ['one switched off', { off: 't' }, ['0.75']],
-    ['one deleted', { deleted: 't' }, ['0.75']],
+    ['one switched off', { off: 't' }, ['1.25']],
+    ['one deleted', { deleted: 't' }, ['1.25']],
+    ['one deleted, begun with no budget', { deleted: 't', budget: undefined, set: 10 }, ['1.25']],
+    ['those after one deleted under way, begun with no budget', { deleted: 's', budget: undefined, set: 10 }, ['1.25']],
     ['one deleted that cannot run', { chain: 'sx', deleted: 'x' }, ['0.75']],
-    ['one deleted after others it was to follow', { chain: 'stu', deleted: 'u' }, ['1.25', '1.25']],
-    ['one switched off before the one it fails on', { chain: 'stx', off: 't' }, ['0.75', 'x fails']],
-  ])('a run of edit steps leaves out %s before its turn, which costs nothing from then on', async (_, how, totals) => {
+    ['one deleted after others it was to follow', { chain: 'stu', deleted: 'u' }, ['1.75', '1.75']],
+    ['one switched off before the one it fails on', { chain: 'stx', off: 't' }, ['1.25', 'x fails']],
+  ])('a run of edit steps leaves out %s, which counts until its turn, as it may be put back', async (_, how, totals) => {
     expect(await besideCalls({ budget: 10, calls: [1, 1, 1], ...how })).toEqual(totals)
   })
 
@@ -3159,6 +3167,34 @@ describe('Session', () => {
       expect(image()?.outputs['a']?.made.at).toBe(5000)
     })
 
+    it.each<[string, (a: Step, b: Step, c: Step) => Step[], string[]]>([
+      ['it was set to something else, nor the one after it', (a, b, c) => [a, { ...b, settings: { brightness: 1 } }, c], ['a']],
+      ['it changed places with the next, which is made', (a, b, c) => [a, c, b], ['a', 'c']],
+      ['another was put before it', (a, b, c) => [a, step('new'), b, c], ['a']],
+      ['the one before it was set to something else', (a, b, c) => [{ ...a, settings: { brightness: 1 } }, b, c], ['a']],
+      ['the one before it was switched off', (a, b, c) => [{ ...a, on: false }, b, c], ['a']],
+    ])('makes no step that would be out of date at once, as %s while the first was made', async (_, change, made) => {
+      const steps = [step('a'), step('b'), step('c')] as const
+      const changed: MakeStep = async (s, input) => {
+        if (s.id === 'a') session.execute({ command: 'image.setSteps', args: { id, steps: change(...steps) } }, undefined)
+        return makeOne(s, input)
+      }
+      const { session, id, run, image } = await edited([...steps], {}, { ...backends, steps: stepsOf(changed) })
+      await run()
+      expect(Object.keys(image()!.outputs)).toEqual(made)
+    })
+
+    it.each<[string, StepsRun, string[]]>([
+      ['is left to be made', { until: 'a' }, []],
+      ['is made as it was by a run that spends nothing, so the picture follows a slider', { until: 'a', free: true }, ['a']],
+    ])('a step set to something else before its turn %s', async (_, how, made) => {
+      const { session, id, idle, image } = await edited([step('a')])
+      session.runSteps(id, undefined, NOTHING, how)
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a', FREE, { brightness: 1 })] } }, undefined)
+      await idle()
+      expect(Object.keys(image()!.outputs)).toEqual(made)
+    })
+
     it('keeps an output current whose step its plugin ran with settings migrated from the version saved', async () => {
       const steps = stepsOf()
       const migrated: SessionBackends = {
@@ -3310,12 +3346,15 @@ describe('Session', () => {
     })
 
     it('keeps what a tool’s run made with its draft when the press was undone meanwhile, so running it again costs nothing', async () => {
-      const { session, id, idle, image } = await edited([], { model: 'cloud' })
+      const undone: MakeStep = async (s, input) => {
+        session.bus.undo({ actor: 'user' })
+        return makeOne(s, input)
+      }
+      const { session, id, idle, image } = await edited([], { model: 'cloud' }, { ...backends, steps: stepsOf(undone) })
       const press = { command: 'image.putStep', args: { id, after: null, step: step('t', PAID) } }
       session.execute({ ...press, args: { ...press.args, step: { ...step('t', PAID), on: false } } }, undefined)
       session.execute(press, undefined)
       session.runSteps(id, { actor: 'user' }, NOTHING, { until: 't' })
-      session.bus.undo({ actor: 'user' })
       await idle()
       expect([image()?.steps[0]?.draft, image()?.outputs['t'] !== undefined]).toEqual(['owner', true])
       session.execute(press, undefined)
