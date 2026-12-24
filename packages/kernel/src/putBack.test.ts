@@ -231,7 +231,9 @@ describe('what goes back into a picture drawn anew', () => {
     expect(at(picture, 70, 80)[3]).toBe(100)
   })
 
-  it('compares a large photo at a megapixel and leaves every pixel beside the thing exact', async () => {
+  // A picture past a megapixel takes a second here, nearly all of it in what is tested, and five on a busy runner.
+  const LARGE = { timeout: 20_000 }
+  it('compares a large photo at a megapixel and leaves every pixel beside the thing exact', LARGE, async () => {
     const large = { width: 1500, height: 800 }
     const thing = disc(500, 400, 100)
     const photo = paint(room, large)
@@ -240,7 +242,7 @@ describe('what goes back into a picture drawn anew', () => {
     expect(at(picture, 700, 400)).toEqual(at(photo, 700, 400))
   })
 
-  it('takes what was made of a line in a large photo that is thinner than a pixel it is compared by', async () => {
+  it('takes what was made of a line in a large photo that is thinner than a pixel it is compared by', LARGE, async () => {
     const large = { width: 1500, height: 800 }
     // Rows 400 and 401 are one there.
     const line = paint((_, y) => (y === 400 ? [255] : [0]), large)
