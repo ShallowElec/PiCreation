@@ -19,7 +19,7 @@ import {
   type Recipe,
   type Result,
 } from './image'
-import { shotAt, shotNow } from './shotPlaces'
+import { cardSettings, shotAt, shotNow } from './shotPlaces'
 import type { Output } from './steps'
 import type { FilmSource } from './timeline'
 
@@ -248,7 +248,7 @@ export function keptWords(doc: ProjectDocument, last: (shot: string, card: strin
     if (shotAt(doc.nodes, shot)) return lastWords ? says('', {}) : []
     const recipe = readImage(node)?.recipe
     const had = recipe && !recipe.prompt.trim() ? last(shot, node.id) : undefined
-    const words = had && recipe && shotPrompt(had, shot, recipe.output)
+    const words = had && recipe && shotPrompt(had, shot, recipe.output, cardSettings(had.nodes, params))
     return words ? says(words, { lastWords: true }) : []
   })
 }

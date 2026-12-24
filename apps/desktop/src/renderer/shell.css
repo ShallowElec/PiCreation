@@ -1376,6 +1376,11 @@ input.number {
 }
 
 /* An input in the inspector: its row, then how strongly its role steers the picture. */
+.input-cast {
+  display: flex;
+  gap: 4px;
+}
+
 .input-item {
   display: flex;
   flex-direction: column;

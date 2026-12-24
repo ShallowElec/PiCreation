@@ -3,13 +3,17 @@ import {
   canMake,
   fitChange,
   inputEdges,
+  isSettingNode,
   isVideo,
   modelInputs,
   ownRecipe,
   placeOf,
   PROMPT,
+  promptOf,
   promptSource,
   runnableModels,
+  settingsFor,
+  shotPrompt,
   shownResult,
   wordedRecipe,
 } from '@picreation/kernel/shared/image'
@@ -381,9 +385,16 @@ export function useEditMode(m: EditMode) {
       const made = item.p.results[result ?? item.p.current]?.made
       const source = promptSource(doc, id)
       const text = source && !(made && snippetDifference(doc, id, made)) ? source : undefined
-      const recipe = made && !text ? made.recipe : wordedRecipe(doc, id, made ? ownRecipe(doc, id, made) : item.p.recipe)
+      const was =
+        made && source && !text
+          ? { ...made.recipe, negative: made.ownNegative ?? made.recipe.negative }
+          : wordedRecipe(doc, id, made ? ownRecipe(doc, id, made) : item.p.recipe)
+      // What its settings look like comes with them again, so taking one off takes that away too.
+      const follows = promptOf(doc, id, { ...was, prompt: '' }).text === was.prompt
+      const recipe = { ...was, prompt: (follows && shotPrompt(doc, item.p.shotId, was.output, [])) || was.prompt }
+      const cast = (made ? (made.cast ?? []) : settingsFor(doc, id, recipe)).map(({ entityId, revisionId }) => ({ entityId, revisionId }))
       const pictures = made
-        ? made.inputs.flatMap((i) => (doc.nodes[i.node] ? [{ from: i.node, role: i.role }] : []))
+        ? made.inputs.flatMap((i) => (doc.nodes[i.node] && !isSettingNode(i.node) ? [{ from: i.node, role: i.role }] : []))
         : inputEdges(doc, id).map(({ edge, role }) => ({ from: edge.from.node, role }))
       const inputs: act.Draft['inputs'] = text ? [...pictures, { from: text.edge.from.node, role: PROMPT }] : pictures
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
@@ -394,7 +405,7 @@ export function useEditMode(m: EditMode) {
       )
       // A line drawn before lines chose stays one.
       const join = text ? (text.mode ?? null) : undefined
-      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, undefined, undefined, join)
+      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, cast.length ? { cast } : undefined, undefined, join)
     },
     [byId, items, store, startDraft],
   )

@@ -4,9 +4,9 @@
  * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
  */
 import { CommandError, type ProjectDocument } from '@picreation/core'
-import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
+import { activeEpisode, filmId, openFilm, readFilm, type Entity, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
+import { castOf, kindOf, readImage, shownResult, stillOf, type CastMember } from '@picreation/kernel/shared/image'
 import { withJoined } from '@picreation/kernel/shared/editCut'
 import { cutWithout, shotRuns, takenOut } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
@@ -53,12 +53,17 @@ interface ShotMedia {
   name?: string
 }
 
-interface ShotRefStatus {
+export interface ShotRefStatus {
   validCount: number
   staleIds: string[]
-  checkedNames: string[]
-  missingNames: string[]
-  olderNames: string[]
+  /** The settings whose pictures go along. */
+  withNames: string[]
+  /** Those of its settings that have no picture. */
+  missing: Entity[]
+  /** Those it has an older version of. */
+  older: Entity[]
+  /** The model of its card takes no reference. */
+  unsupported: boolean
   needsAttention: boolean
   label: string
 }
@@ -69,23 +74,44 @@ const UNKNOWN = '未连接，提交状态待确认'
 /** Display number for a shot: explicit number when given, otherwise its 1-based position in the list. */
 export const shotDisplayNumber = (shot: Pick<StoryShot, 'number'>, index: number): string => shot.number.trim() || String(index + 1)
 
-/** Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. */
-export function shotRefStatus(shot: StoryShot, validIds: ReadonlySet<string>, film?: OpenFilm): ShotRefStatus {
+/**
+ * Evaluates a shot's reference picture state, catching both missing references and removed/invalid canvas image ids. `cast`
+ * is what its card is made with (`castOf`), where it has one; a shot without one will be made with all it is bound to.
+ */
+export function shotRefStatus(
+  shot: StoryShot,
+  validIds: ReadonlySet<string>,
+  film?: OpenFilm,
+  cast?: readonly CastMember[],
+): ShotRefStatus {
   const staleIds = shot.imageIds.filter((id) => !validIds.has(id))
   const validCount = shot.imageIds.length - staleIds.length
   const settings = film ? shotSettings(film, shot) : []
   const visualSettings = settings.filter((setting) => setting.entity.kind !== 'voice')
-  const checkedNames = visualSettings.map((setting) => setting.entity.name)
-  const missingNames = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity.name)
-  const olderNames = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity.name)
+  const names = cast
+    ? cast.filter((one) => one.sent.length)
+    : visualSettings.flatMap(({ entity, missingPicture }) => (missingPicture || entity.kind === 'world' ? [] : [entity]))
+  const withNames = names.map(({ name }) => name)
+  const unsupported = !!cast?.some((one) => one.lacks === 'unsupported')
+  const missing = visualSettings.filter((setting) => setting.missingPicture).map((setting) => setting.entity)
+  const older = visualSettings.filter((setting) => setting.stale).map((setting) => setting.entity)
   const wantsRef = Boolean(shot.references.trim() || shot.people.trim() || shot.scene.trim())
   const labels = [
     ...(staleIds.length > 0 ? ['参考图已失效'] : []),
-    ...(missingNames.length > 0 ? [`缺${missingNames.join('、')}参考`] : []),
-    ...(olderNames.length > 0 ? [`${olderNames.join('、')}旧版`] : []),
+    ...(missing.length > 0 ? [`${missing.map(({ name }) => name).join('、')}缺图`] : []),
+    ...(older.length > 0 ? [`${older.map(({ name }) => name).join('、')}旧版`] : []),
     ...(visualSettings.length === 0 && validCount === 0 && !staleIds.length && wantsRef ? ['缺参考图'] : []),
   ]
-  return { validCount, staleIds, checkedNames, missingNames, olderNames, needsAttention: labels.length > 0, label: labels.join(' · ') }
+  return {
+    validCount,
+    staleIds,
+    withNames,
+    missing,
+    older,
+    unsupported,
+    needsAttention: labels.length > 0,
+    label: labels.join('，'),
+  }
 }
 
 /** What stands for `source` when small; null for a video without a poster. */
@@ -237,6 +263,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setSubmittedRequest(null)
   }, [episode.suggestions, pendingRequest, submittedRequest])
 
+  const refOf = (shot: StoryShot) => {
+    const card = linked(shot.id)
+    const recipe = card === undefined ? undefined : readImage(doc.nodes[card])?.recipe
+    return shotRefStatus(shot, validChoiceIds, film, card !== undefined && recipe ? castOf(doc, card, recipe, backend) : undefined)
+  }
   const lengthOf = (shot: StoryShot) => ({ ...shotLength(doc, shot, backend), ...shotRuns(doc, shot, backend) })
 
   const locateAllOnCanvas = () => {
@@ -532,17 +563,16 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const splitBoardShot = (id: string, at: number) => {
     if (!mayEdit || busy) return
     const newId = newShot().id
-    change((prev) => {
-      const index = prev.shots.findIndex((shot) => shot.id === id)
-      const current = prev.shots[index]
-      if (!current || index < 0) return prev
-      const split = splitShot(current, at, newId)
-      if (!split) return prev
-      const shots = [...prev.shots]
-      shots.splice(index, 1, split.before, split.after)
-      return { ...prev, shots }
+    editEpisode((_, episode) => {
+      const current = episode.story.shots.find((shot) => shot.id === id)
+      const split = current && splitShot(current, at, newId)
+      if (!split) return { episode }
+      const shots = episode.story.shots.flatMap((shot) => (shot === current ? [split.before, split.after] : [shot]))
+      // Both parts have the people and places of the one, as far as somebody said or its words name them.
+      const { references, chosen } = episode.shots.find((record) => record.id === id) ?? {}
+      const record = references && { id: newId, references, ...(chosen !== undefined && { chosen }) }
+      return { episode: { ...episode, story: { ...episode.story, shots }, shots: [...episode.shots, ...(record ? [record] : [])] } }
     })
-    setLocalError('')
   }
 
   const mergeBoardShot = (id: string) => {
@@ -632,8 +662,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             store={store}
             doc={doc}
             plan={plan}
-            film={film}
-            validChoiceIds={validChoiceIds}
+            refOf={refOf}
             mayEdit={mayEdit}
             locked={busy}
             focus={scriptFocus}
@@ -679,6 +708,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             doc={doc}
             plan={plan}
             film={film}
+            refOf={refOf}
             choices={choices}
             validChoiceIds={validChoiceIds}
             mayEdit={mayEdit}

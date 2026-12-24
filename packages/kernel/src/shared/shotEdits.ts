@@ -97,7 +97,11 @@ export function withNextJoined(doc: ProjectDocument, episode: Episode, id: strin
     { shot: next.id, ...(shown !== undefined && { card: shown }) },
     ...[next, first].flatMap((shot) => recordOf(shot)?.joined ?? []),
   ]
-  records.push({ id: first.id, references, ...(card !== undefined && { card }), joined })
+  // What a person said of either holds for both; what only their words name goes on following those.
+  const had = [first, next].map(recordOf)
+  const said = had.some((record) => record?.chosen)
+  const named = references.length > 0 && had.every((record) => record?.chosen === false || !record?.references.length)
+  records.push({ id: first.id, references, ...((said || named) && { chosen: said }), ...(card !== undefined && { card }), joined })
   const shots = story.shots.flatMap((one) => (one === next ? [] : one === first ? mergeShots(first, next) : one))
   const cuts = cutsWithout(doc, episode, new Set([next.id]), (cut) => withJoined(cut, first.id, next.id))
   const reviews = reviewsJoined(doc, episode, first.id, next.id)

@@ -1,4 +1,5 @@
 import type { BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
+import type { Entity } from '@picreation/kernel/shared/film'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
@@ -13,6 +14,7 @@ import { useToasts } from '../toast'
 import type { MenuEntry } from './AddPanel'
 import { useAdding } from './hooks/useAdding'
 import { incoming } from './incoming'
+import { linOf } from '../storyboard/fakeStory'
 import { SelectionBar } from './SelectionBar'
 import { CardTools } from './SelectionToolbar'
 import { noteStepChecks } from './stepState'
@@ -644,6 +646,25 @@ it('does not offer 用作参考 on a video because videos cannot be connected as
   const clip = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video', width: 4, height: 3 }
   store.set({ doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...params, results: [clip] } } } } })
   expect(entry(await menuOf(store, ['p']), '用作参考')).toBeUndefined()
+})
+
+it('设为参考 gives the picture to the person picked under it, and greys one who has it', async () => {
+  const store = page(['view', 'edit', 'run'], true)
+  const shown = `${'a'.repeat(64)}.png`
+  const given = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const { nodes, edges } = store.state.doc
+  store.set({ doc: { nodes: { ...nodes, ...linOf() }, edges } })
+  const verbs = { variant: none, same: none, reference: none }
+  const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
+  await toolbar.click('更多')
+  await toolbar.click('设为设定图')
+  await toolbar.click('林夏角色')
+  await vi.waitFor(() => expect(given).toHaveBeenCalled())
+  const { put } = (given.mock.lastCall![0] as { args: { put: { params: Entity }[] } }).args
+  expect(put[0]?.params.revisions[0]?.references).toEqual([{ asset: shown, kind: 'image', name: '灯塔', nodeId: 'p' }])
+  store.set({ doc: { nodes: { ...nodes, ...linOf(shown) }, edges } })
+  const menu = await menuOf(store, ['p'])
+  expect(entry(menu, '设为设定图')?.choices).toEqual([expect.objectContaining({ label: '林夏', disabled: '已是「林夏」的主图' })])
 })
 
 const OPEN = '在 ComfyUI 中打开'

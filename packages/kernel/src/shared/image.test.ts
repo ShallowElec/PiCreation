@@ -596,6 +596,34 @@ describe('what a model can actually receive', () => {
     expect(inputIssue(both, 'm', 'video', ['first', 'last'])).toBeNull()
   })
 
+  it('counts neither the picture it starts from nor its layout among the most references of a model', () => {
+    const able = {
+      capabilities: ['text-to-image' as const, 'image-to-image' as const, 'references' as const, 'control' as const],
+      imageInputs: { maxReferences: 4 },
+    }
+    const info = { ...catalog(able), controls: [{ id: 'depth', name: 'Depth', kinds: ['depth'] }] }
+    const names = ['a', 'b', 'c', 'd', 'base', 'lay', 'e', 'to']
+    const lines = (['reference', 'reference', 'reference', 'reference', 'init', 'control'] as const).map(
+      (role, i): [string, string, Role] => [names[i]!, 'to', role],
+    )
+    const full = doc(
+      names.map((id) => picture(id)),
+      lines,
+    )
+    expect(runBlocker(full, 'to', info)).toBeNull()
+    expect(connectBlocker(full, 'e', 'to', 'reference', info)).toBe('最多添加 4 张参考图')
+    expect(
+      runBlocker(
+        doc(
+          names.map((id) => picture(id)),
+          [...lines, ['e', 'to', 'reference']],
+        ),
+        'to',
+        info,
+      ),
+    ).toBe('最多添加 4 张参考图')
+  })
+
   it('exposes redraw strength only for workflows that can set denoise', () => {
     const info = catalog({ capabilities: ['image-to-image'], imageInputs: { required: ['init'] } })
     expect(modelInputs(info, 'm', 'image').strength).toBe(false)

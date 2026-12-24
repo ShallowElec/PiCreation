@@ -4,8 +4,9 @@ import { lstat } from 'node:fs/promises'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import { activeEpisode, filmEdit, openFilm, readFilm, replaceEpisode, type Episode, type Film, type FilmEdit } from '../shared/film'
-import { kindOf, readImage, shownResult, type Offering } from '../shared/image'
+import { castOf, kindOf, readImage, shownResult, type CastMember, type Offering } from '../shared/image'
 import { shotRuns } from '../shared/followCut'
+import { cardOfShot } from '../shared/shots'
 import { proposedShots, type StoryDraft } from '../shared/story'
 import { suggestionSchema, type StorySuggestion } from '../shared/storySuggestions'
 import { KernelError } from '../shared/rpc'
@@ -78,12 +79,19 @@ async function hasFile(ctx: ToolContext, asset: string): Promise<boolean> {
   }
 }
 
+const sentOf = (one: CastMember | undefined) =>
+  one ? { picturesSent: one.sent.length, ...(one.lacks && { notSent: one.lacks }) } : ('taken off' as const)
+
 /** Pinned settings are separate from reusable canvas nodes. Never substitute an unapproved, newer version. */
-async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory, shots: StoryDraft['shots']) {
+async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory, shots: StoryDraft['shots'], offering: Offering) {
+  const doc = ctx.session.bus.document
   const ids = new Set(shots.map((shot) => shot.id))
   const settings = []
   for (const shot of episode.shots) {
     if (!ids.has(shot.id)) continue
+    const card = cardOfShot(doc, shot.id)
+    const recipe = card === undefined ? undefined : readImage(doc.nodes[card])?.recipe
+    const cast = card !== undefined && recipe ? castOf(doc, card, recipe, offering) : undefined
     for (const ref of shot.references) {
       const entity = film.entities.find((e) => e.id === ref.entityId)
       const version = entity?.revisions.find((v) => v.id === ref.revisionId)
@@ -101,6 +109,8 @@ async function pinnedSettings(ctx: ToolContext, { film, episode }: LocatedStory,
         variant: version.variant,
         avoid: version.avoid,
         pictures,
+        // Of the card that shows the shot, what goes along when it is made, as people read there.
+        ...(cast && { onCard: sentOf(cast.find((one) => one.entityId === entity.id)) }),
       })
     }
   }
@@ -235,7 +245,7 @@ export function registerStoryTools(registry: ToolRegistry, options: StoryToolsOp
         const references = await scopedReferences(ctx, shots)
         const allowed = new Set(references.map((reference) => reference.id))
         const offering = options.catalog(ctx.account ?? OWNER)
-        const settings = await pinnedSettings(ctx, located, shots)
+        const settings = await pinnedSettings(ctx, located, shots, offering)
         if (ctx.session.bus.rev !== initial) throw new KernelError('conflict', 'The project changed. Read the scene again.')
         return scenePage(
           JSON.stringify({

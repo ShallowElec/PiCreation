@@ -306,3 +306,19 @@ it('draws what someone else has selected with their dashed outline and name, and
     text: expect.stringContaining('阿明'),
   })
 })
+
+it.each([
+  ['over its note while the two lie as the board laid them', 1, ['note', 'n1']],
+  ['under its note once somebody brought that to the front', 5, ['n1', 'note']],
+])('draws the card of a shot %s', (_, order, want) => {
+  const card = { ...IMPORTED, order: 0, params: { ...IMPORTED.params, shotId: 's1' } }
+  const note = {
+    id: 'note',
+    type: 'note',
+    order,
+    position: { ...IMPORTED.position, y: 240 },
+    params: { name: '镜头 1', text: '来源：她回头' },
+  }
+  const { page } = layer(card, false, [note])
+  expect(page.tagged('div').flatMap((d) => (d['data-node'] ? [d['data-node']] : []))).toEqual(want)
+})

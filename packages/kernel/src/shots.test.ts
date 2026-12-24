@@ -456,3 +456,83 @@ describe('a video made of what a shot shows', () => {
     expect(takesOver(bus.document, 'video', [{ from, role: 'first' }])).toBe(takes)
   })
 })
+
+describe('the people and places the words of a shot name', () => {
+  const people = [
+    lin,
+    setting('wan', '林晚晴', 'character'),
+    setting('pier', '防波堤', 'place'),
+    setting('hai', '海', 'place'),
+    setting('al', 'Al', 'character'),
+    setting('kay', 'K.（少年）', 'character'),
+  ]
+  const ref = (entityId: string, revisionId = 'v1') => ({ entityId, revisionId })
+  const says = (action: string, words: Partial<StoryShot> = {}) => [shot('s1', { action, ...words }), shot('s2')]
+
+  it.each<[string, Partial<StoryShot>, string[]]>([
+    ['one in what is seen and one in the script', { action: '林晚回头', source: '夜，防波堤。' }, ['lin', 'pier']],
+    ['the longer of two names, one of which holds the other', { action: '林晚晴回头' }, ['wan']],
+    ['both of those where both stand', { action: '林晚晴看着林晚' }, ['lin', 'wan']],
+    ['none of a single character', { action: '海面起雾' }, []],
+    ['a Latin name as a word only', { action: 'Also Al waits' }, ['al']],
+    ['no Latin name inside another word', { action: 'Also waits' }, []],
+    ['a Latin name in capitals, as a script first has it', { action: 'AL waits' }, ['al']],
+    ['a name with signs in it', { people: 'K.（少年）' }, ['kay']],
+  ])('are its own as they are written: %s', (_, words, found) => {
+    const { edit, episode } = setup(people)
+    edit({ story: { ...episode().story, shots: [shot('s1', words), shot('s2')] } })
+    expect(episode().shots.find(({ id }) => id === 's1')?.references ?? []).toEqual(found.map((id) => ref(id)))
+  })
+
+  it('go again with their names, and one that stays keeps its version', () => {
+    const { edit, episode, run } = setup(people)
+    edit({ story: { ...episode().story, shots: says('林晚在防波堤') } })
+    const { id, type: _, position: _at, params } = lin
+    const revisions = [...(params.revisions as object[]), { id: 'v2', created: 2, notes: '长发', avoid: '', references: [], variant: '' }]
+    run('film.save', { put: [{ id, params: { ...params, revisions, current: 'v2' } }], remove: [] })
+    edit({ story: { ...episode().story, shots: says('林晚转身') } })
+    expect(episode().shots).toEqual([{ id: 's1', references: [ref('lin')], chosen: false }])
+  })
+
+  it('stay when one is called something else and the words do not change that name', () => {
+    const { edit, episode, run } = setup(people)
+    edit({ story: { ...episode().story, shots: says('林晚走来') } })
+    run('film.save', { put: [{ id: lin.id, params: { ...lin.params, name: '少女' } }], remove: [] })
+    edit({ story: { ...episode().story, shots: says('林晚走来。') } })
+    expect(episode().shots[0]?.references).toEqual([ref('lin')])
+  })
+
+  it('come with a shot table read in', () => {
+    const { run, episode } = setup(people)
+    expect(run('shot.replace', { episode: 'episode-1', shots: [shot('n1', { action: '林晚回头' })] }).ok).toBe(true)
+    expect(episode().shots).toEqual([{ id: 'n1', references: [ref('lin')], chosen: false }])
+  })
+
+  it.each([
+    ['one taken off', []],
+    ['one put in by hand', [ref('pier')]],
+  ])('do not change what a person said the shot has: %s', (_, references) => {
+    const { edit, episode } = setup(people)
+    edit({ shots: [{ id: 's1', references, chosen: true }] })
+    edit({ story: { ...episode().story, shots: says('林晚走来') } })
+    expect(episode().shots[0]?.references).toEqual(references)
+  })
+
+  it.each([
+    ['follow the words of both', undefined, ['lin', 'pier'], false],
+    ['stay what a person said of one', [ref('lin')], ['lin'], true],
+  ])('in a shot joined to the next %s', (_, chosen, found, isChosen) => {
+    const { edit, episode, run } = setup(people)
+    if (chosen) edit({ shots: [{ id: 's1', references: chosen, chosen: true }] })
+    const shots = [shot('s1', { action: '林晚走来' }), shot('s2', { action: chosen ? '起雾' : '防波堤起雾' })]
+    edit({ story: { ...episode().story, shots } })
+    expect(run('shot.join', { shot: 's1' }).ok).toBe(true)
+    expect(episode().shots[0]).toMatchObject({ id: 's1', references: found.map((id) => ref(id)), chosen: isChosen })
+  })
+
+  it('leave a shot of an older project as it is until its words change', () => {
+    const { edit, episode } = setup(people, { shots: says('林晚走来') })
+    edit({ story: { ...episode().story, title: '潮声' } })
+    expect(episode().shots).toEqual([])
+  })
+})
