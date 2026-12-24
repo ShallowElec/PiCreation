@@ -744,7 +744,7 @@ export function workerRoutes({
         return checked.reason === undefined ? checked : { ...checked, reason: told(checked.reason) }
       } catch (error) {
         // Told apart from one that cannot run it, which over the wire is no more than unavailable too.
-        if (error instanceof Starting) return { ok: false, reason: told(error.message), starting: true }
+        if (error instanceof Starting) return { ok: false, reason: told(worded(error).message), starting: true }
         throw error
       }
     },

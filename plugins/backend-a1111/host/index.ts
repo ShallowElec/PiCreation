@@ -92,6 +92,20 @@ function failure(status: number, answer: Answer): WebUiError {
   return new WebUiError(status, message, code, answer)
 }
 
+/** What the system and Node's `fetch` call a connection that was made and then ended early. */
+const BROKEN = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'])
+
+/** `error` of a call whose connection broke before the whole answer was in, as when the WebUI dies; undefined for any other. */
+function broken(error: unknown): RunError | undefined {
+  // `fetch` keeps the system's error as its own one's cause.
+  const { cause = error } = error as { cause?: unknown }
+  const { code, message } = cause as { code?: string; message?: string }
+  if (code === undefined || !BROKEN.has(code)) return undefined
+  return Object.assign(runError('WebUI 在响应过程中断开了连接，请确认它仍在运行后重试', 'webui_disconnected'), {
+    said: `${code}: ${message}`,
+  })
+}
+
 /** `error` of a run on `model` as the app shows it: the exception that ended it, in words. */
 function told(error: unknown, model: string, vae: boolean): unknown {
   if (!(error instanceof WebUiError) || error.code !== 'webui_request_failed') return error
@@ -159,13 +173,16 @@ async function call<T>(server: Server, path: string, options: { body?: unknown; 
   ).catch((error: unknown) => {
     if (late()) throw timeout()
     if (signal?.aborted || error instanceof WebUiError) throw error
-    throw runError(`无法连接到 ${serverName(server.base)} 上的 WebUI：请确认它已用 --api 参数启动`, 'webui_unreachable')
+    throw broken(error) ?? runError(`无法连接到 ${serverName(server.base)} 上的 WebUI：请确认它已用 --api 参数启动`, 'webui_unreachable')
   })
-  if (!response.ok) throw failure(response.status, answerOf(response.status, await response.text()))
   try {
+    if (!response.ok) throw failure(response.status, answerOf(response.status, await response.text()))
     return (await response.json()) as T
-  } catch {
-    throw late() ? timeout() : runError('WebUI 返回的数据格式无效：请更新 WebUI 或检查反向代理', 'webui_invalid_response')
+  } catch (error) {
+    if (error instanceof WebUiError) throw error
+    throw late()
+      ? timeout()
+      : (broken(error) ?? runError('WebUI 返回的数据格式无效：请更新 WebUI 或检查反向代理', 'webui_invalid_response'))
   }
 }
 

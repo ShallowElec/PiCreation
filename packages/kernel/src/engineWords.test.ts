@@ -319,7 +319,7 @@ describe('a page shows of', () => {
     [
       'stable-diffusion.cpp that something else killed',
       sdcppEnded('stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）'),
-      'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样',
+      'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样，请重试',
       'exited',
       [],
       'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',

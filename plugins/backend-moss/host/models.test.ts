@@ -82,11 +82,16 @@ describe('choicesFrom', () => {
     })
   })
 
-  it('lists a DiT that borrows a bundle without weights as one that does not run when there is no text encoder file', () => {
+  it('lists a DiT that borrows a bundle without weights as lacking the text encoder and VAE files the library does not have', () => {
     const found = choicesFrom([{ path: '/m/config', complete: false }], [file('/m/moss.safetensors', { kind: 'dit' })])
     expect(found.models).toMatchObject([
-      { id: '/m/moss.safetensors', capabilities: [], unfit: '缺少文本编码器文件，请在「模型库」中下载或导入' },
+      {
+        id: '/m/moss.safetensors',
+        lacking: ['文本编码器文件', 'VAE 文件'],
+        note: '缺少文本编码器文件、VAE 文件，请在「模型库」中下载或导入',
+      },
     ])
+    expect(found.models[0]).not.toHaveProperty('unfit')
     expect([...found.sources]).toEqual([])
     expect(found.skipped.get('/m/moss.safetensors')).toContain('文本编码器')
   })
@@ -152,6 +157,12 @@ it.each<[string, string, number | undefined, string[]]>([
   ['nvfp4', 'int8', 12, ['turbo']],
 ])('offers a %s model with a %s text encoder on compute capability %s at %j', (dit, encoder, card, tiers) => {
   expect(tiersFor(INSPECTED[dit]!, dit, encoder, card)).toEqual(tiers)
+})
+
+it('says a model this card cannot run does not run, not that a part of it is to be downloaded', () => {
+  const nvfp4 = file('/m/sft_nvfp4.safetensors', { kind: 'dit', tiers: ['turbo'], precision: 'nvfp4' })
+  const [model] = choicesFrom([], [nvfp4], 8.9).models
+  expect([model?.unfit, model?.lacking]).toEqual(['这张显卡不能运行 nvfp4 权重', undefined])
 })
 
 it('lists a model that no tier runs on this card as one that does not run, and says why', () => {

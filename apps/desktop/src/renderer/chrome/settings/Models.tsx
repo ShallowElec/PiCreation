@@ -142,10 +142,11 @@ const stateLook = (state: Standing): { tone: Tone; label: string } =>
 
 /**
  * How a model stands (`modelStanding`), as its card, its row and its details show it: a platform's model that can run
- * says 云端, and a blocked one says why in its tip.
+ * says 云端, a blocked one says why in its tip, and one its engine lacks things for counts them, as the model picker does.
  */
 function look(m: LibraryModel, { state, why }: ModelStanding): { tone: Tone; label: string; tip?: string } {
   if (isBlocked(state)) return { ...stateLook(state), tip: blockedTip(state, why) }
+  if (state === 'partial' && m.lacking) return { ...STATES.partial, label: `缺 ${m.lacking.count} 项`, tip: m.lacking.why }
   return m.source === 'cloud' ? { tone: 'ok', label: '云端' } : STATES[state]
 }
 

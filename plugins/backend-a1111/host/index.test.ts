@@ -11,6 +11,7 @@ interface Received {
   path: string
   headers: IncomingMessage['headers']
   json?: Record<string, unknown>
+  socket: IncomingMessage['socket']
 }
 type Handler = (received: Received) => unknown
 
@@ -88,7 +89,7 @@ async function webui(routes: Record<string, Handler>): Promise<{ url: string; re
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
       const body = Buffer.concat(chunks).toString('utf8')
-      const r: Received = { path: req.url ?? '/', headers: req.headers, ...(body ? { json: JSON.parse(body) } : {}) }
+      const r: Received = { path: req.url ?? '/', headers: req.headers, socket: req.socket, ...(body ? { json: JSON.parse(body) } : {}) }
       received.push(r)
       const route = routes[`${req.method} ${r.path.split('?')[0]}`]
       if (!route) return void res.writeHead(404).end('{"detail":"Not Found"}')
@@ -599,6 +600,26 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     await backend.refresh()
     const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)
     await expect(run).rejects.toMatchObject({ code: 'engine_error', said: 'HTTP 799 odd' })
+  })
+
+  it.each([
+    ['before it answered', ''],
+    ['in the middle of its answer', 'HTTP/1.1 200 OK\r\ncontent-length: 1000\r\n\r\n{"images":['],
+  ])('says the connection broke when the WebUI dies %s, with the system’s code', async (_, sent) => {
+    const { url } = await webui({
+      ...generating('txt2img'),
+      'POST /sdapi/v1/txt2img': ({ socket }) => {
+        socket.end(sent)
+        return new Promise(() => {})
+      },
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)
+    await expect(run).rejects.toMatchObject({
+      message: 'WebUI 在响应过程中断开了连接，请确认它仍在运行后重试',
+      said: expect.stringMatching(/^ECONNRESET: /),
+    })
   })
 
   it('ends a cancelled run although the WebUI is stuck and does not take the interrupt', async () => {

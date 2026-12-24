@@ -11,6 +11,7 @@ import type {
   PluginContext,
   RunError,
 } from '@picreation/plugin-api'
+import { worded } from '../shared/reason.ts'
 
 /** What the offers read and act on: the plugin's own services. */
 export interface OffersHost extends Pick<PluginContext, 'dataDir' | 'log'> {
@@ -124,10 +125,10 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
       refused.delete(id)
       void enqueue(offer)
         .catch((error: unknown) => {
-          const message = messageOf(error)
-          log(`download of ${id} failed: ${message}`, 'error')
+          log(`download of ${id} failed: ${messageOf(error)}`, 'error')
+          const { message, detail } = worded(error)
           // What the system said, which the kernel sends beside its sentence.
-          const { said } = error as Partial<RunError>
+          const { said = detail } = error as Partial<RunError>
           refused.set(id, { problem: message, ...(said ? { detail: said } : {}) })
         })
         .finally(changed)

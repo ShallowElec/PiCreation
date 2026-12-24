@@ -189,10 +189,12 @@ class MossBackend implements Backend {
     const caps = this.#hello?.capabilities ?? {}
     const values = this.#hello?.values ?? {}
     const f = this.#found
-    const noModels = this.#hello && !this.#busy && f.sources.size === 0
+    // One that only lacks a part is told on the model (`lacking`), as an engine that is not ready would hide it.
+    const offers = f.models.some((m) => m.unfit === undefined)
+    const noModels = this.#hello && !this.#busy && !offers
     const busy = this.#phase ?? this.#busy
     return {
-      ready: !this.#problem && !this.#phase && !noModels && f.sources.size > 0,
+      ready: !this.#problem && !this.#phase && !noModels && offers,
       ...(this.#problem
         ? { problem: this.#problem }
         : noModels
@@ -415,7 +417,8 @@ class MossBackend implements Backend {
 
   #params(r: GenerateRequest) {
     const source = this.#found.sources.get(r.model)
-    if (!source) throw new Error('未找到该模型的文件，请更换模型，或在「模型库」中重新导入')
+    const lacks = this.#found.models.find((m) => m.id === r.model && m.lacking)?.note
+    if (!source) throw new Error(lacks ?? '未找到该模型的文件，请更换模型，或在「模型库」中重新导入')
     if (r.kind !== 'image') throw new Error('MOSS 本地引擎只能生成图片')
     return engineParams(r, source, this.#found.edits[0], join(r.dir, PICTURE))
   }

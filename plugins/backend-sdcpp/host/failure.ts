@@ -50,7 +50,7 @@ const killed = (why: string) => /^.*可能是内存不足/.test(why)
 export const ended = (why: string): RunError => {
   if (killed(why)) return failure('exited', `${ENDED}，可能是${RAM_SHORT}`, why)
   const other = /^.*被系统或其他程序结束/.test(why)
-  return failure('exited', other ? 'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样' : ENDED, why)
+  return failure('exited', other ? 'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样，请重试' : ENDED, why)
 }
 
 /**

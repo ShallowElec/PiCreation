@@ -113,6 +113,11 @@ it.each([
   ['a ready model', {}, ['可用', '23.8 GB', 'ComfyUI', '图片']],
   ['a model lacking a part a backend offers', { state: 'partial', missing: [VAE] }, ['缺配件', '补全 VAE', '335 MB']],
   ['a model lacking a part nothing offers', { state: 'partial', missing: [{ kind: 'text-encoder', offers: [] }] }, ['缺 文本编码器']],
+  [
+    'a model its engine lacks two things for',
+    { lacking: { count: 2, why: '缺少 Qwen3 4B、Flux.2 VAE' } },
+    ['缺 2 项', 'data-tip="缺少 Qwen3 4B、Flux.2 VAE"', 'ComfyUI'],
+  ],
   ['a model downloading', { state: 'downloading', progress: { bytes: 6e9, size: 24e9 } }, ['下载中', '25%']],
   ['a model with a newer version', { state: 'update' }, ['可更新']],
   [

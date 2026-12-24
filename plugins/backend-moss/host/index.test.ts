@@ -243,10 +243,10 @@ describe('the moss backend', () => {
     expect(b.catalog().busy).toBeUndefined()
   })
 
-  it('is not ready with nothing but a model that lacks a part, which it lists with why', async () => {
+  it('runs with nothing but a model that lacks a part, which it lists with what it lacks', async () => {
     const { backend: b } = backend([file('lone.safetensors')])
-    await vi.waitFor(() => expect(b.catalog().models).toMatchObject([{ unfit: expect.stringContaining('缺少模型包') }]))
-    expect(b.catalog()).toMatchObject({ ready: false, noModels: true })
+    await vi.waitFor(() => expect(b.catalog().models).toMatchObject([{ note: expect.stringContaining('缺少模型包') }]))
+    expect(b.catalog()).toMatchObject({ ready: true, models: [{ lacking: ['模型包（分词器和配置）'] }] })
   })
 
   it('logs why its engine cannot start once, not again at each rescan that runs into it', async () => {

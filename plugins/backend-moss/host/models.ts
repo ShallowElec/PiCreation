@@ -88,7 +88,7 @@ export interface Found {
   controls: ControlChoice[]
   /** LoRAs that make reference pictures work (an edit adapter); the first is added when references are used. */
   edits: string[]
-  /** Why the engine cannot use a file, by its path; a model among them stands in `models` too, as `unfit`. */
+  /** Why the engine cannot use a file, by its path; a model among them stands in `models` too, as `unfit` or `lacking`. */
   skipped: Map<string, string>
 }
 
@@ -171,17 +171,32 @@ export function choicesFrom(bundles: Bundle[], inspected: (Inspected & { size: n
   const vae = (found.vaes.find((v) => /small/i.test(v.name)) ?? found.vaes[0])?.id
   for (const file of usable.filter((f) => f.kind === 'dit')) {
     const bundle = bundleFor(file.path, bundles)
-    const missing = !bundle ? '模型包（分词器和配置）' : bundle.complete ? null : !encoder ? '文本编码器文件' : !vae ? 'VAE 文件' : null
-    if (missing) {
-      found.skipped.set(file.path, `单文件 DiT 缺少${missing}`)
-      unfit(file, `缺少${missing}，请在「模型库」中下载或导入`)
-      continue
-    }
-    const tiers = tiersFor(file.tiers ?? [], file.precision, bundle!.complete ? 'bf16' : encoder!.precision, card)
+    const missing = !bundle
+      ? ['模型包（分词器和配置）']
+      : bundle.complete
+        ? []
+        : [...(encoder ? [] : ['文本编码器文件']), ...(vae ? [] : ['VAE 文件'])]
+    // Of the text encoders still to get, the INT8 one leaves the most models running, so a card that cannot run this one
+    // with it cannot at all, and nothing is downloaded in vain.
+    const tiers = tiersFor(file.tiers ?? [], file.precision, bundle?.complete ? 'bf16' : encoder ? encoder.precision : 'int8', card)
     if (file.tiers?.length && !tiers.length) {
       const why = `这张显卡不能运行 ${file.precision ?? ''} 权重`
       found.skipped.set(file.path, why)
       unfit(file, why)
+      continue
+    }
+    if (missing.length) {
+      const lacks = `缺少${missing.join('、')}`
+      found.skipped.set(file.path, `单文件 DiT ${lacks}`)
+      found.models.push({
+        id: file.path,
+        name: nameOf(file.path),
+        tiers: tiers.length ? tiers : ['high'],
+        lacking: missing,
+        note: `${lacks}，请在「模型库」中下载或导入`,
+        file: file.path,
+        family: 'moss-image',
+      })
       continue
     }
     const note = [file.precision, gib(file.size)].filter(Boolean).join(' · ')

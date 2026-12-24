@@ -283,6 +283,18 @@ describe('the models sd-server runs', () => {
       undefined,
       ['--diffusion-model', '/m/flux1-schnell.gguf'],
     ],
+    [
+      'a GGUF file of Qwen-Image with its text encoder, as a whole checkpoint',
+      entry('/m/x.gguf', { format: 'gguf' }),
+      tensors({ 'model.diffusion_model.txt_norm.weight': [3584], 'text_encoders.llm.model.norm.weight': [3584] }),
+      ['--model', '/m/x.gguf'],
+    ],
+    [
+      'a GGUF file of Lumina 2 with its text encoder, as a whole checkpoint',
+      entry('/m/x.gguf', { format: 'gguf' }),
+      tensors({ 'model.diffusion_model.noise_refiner.0.x': [1], 'cond_stage_model.model.norm.weight': [2304] }),
+      ['--model', '/m/x.gguf'],
+    ],
     ['a GGUF file whose header names a family it does not run', entry('/m/x.gguf', { format: 'gguf' }), tensors({}, 'hidream'), null],
     ['a safetensors file of no known family', entry('/m/x.safetensors'), undefined, null],
     ['a pickled SD 1.5 checkpoint', entry('/m/x.ckpt', { format: 'ckpt', architecture: 'sd1' }), undefined, null],
@@ -291,7 +303,8 @@ describe('the models sd-server runs', () => {
     ['a text encoder', T5XXL, undefined, null],
   ])('offers %s', (_, model, header, args) => {
     const headers = new Map(header ? [[model.path, header]] : [])
-    expect(choicesFrom([model], headers).runs.get(model.path)?.args ?? null).toEqual(args)
+    const run = choicesFrom([model], headers).runs.get(model.path)
+    expect([run?.args ?? null, run?.unfit]).toEqual([args, undefined])
   })
 
   const ofFlux = { architecture: 'flux' }
@@ -331,7 +344,7 @@ describe('the models sd-server runs', () => {
       'a Z-Image GGUF file whose header names no family',
       entry('/m/x.gguf', { format: 'gguf' }),
       tensors({ 'noise_refiner.0.attention.qkv.weight': [3840] }),
-      'Z-Image 和 Lumina 2',
+      'Z-Image、Lumina 2、OmniGen2 一类模型',
     ],
     [
       'SD 3.5 without its text encoders',
