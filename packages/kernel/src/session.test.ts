@@ -2304,6 +2304,51 @@ describe('Session', () => {
     expect(named?.['s']?.[task]).toMatchObject({ backend: 'acme', name: 'ACME', paid: {} })
   })
 
+  it.each<[string, (session: Session, id: string) => void]>([
+    ['the step was run again', (session, id) => session.runSteps(id)],
+    ['重新连接 was pressed', (session) => session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)],
+  ])('a lost job of an edit step goes on by itself once its plugin is up, when %s before that', async (_, press) => {
+    const did: string[] = []
+    let up = true
+    const own = stepsOf()
+    const steps: SessionBackends['steps'] = {
+      ...own,
+      check: async (job) =>
+        up ? own.check(job) : job.steps.map(({ id }) => ({ id, costs: [], blocker: '正在启动「抠图」', cause: 'starting' as const })),
+      run: async (job, hooks) => {
+        const [one] = job.steps
+        if (!one) return
+        const call = await hooks.pay(one)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
+        if (!('sending' in call)) throw new Error('nothing was made before')
+        if (call.state === undefined) {
+          did.push('ordered')
+          await call.sending(yuan(0.5))
+          call.submitted({ job: 1 })
+          throw call.failed(new Error('断开'), new Error('断开'))
+        }
+        did.push('fetched')
+        const { made } = await makeOne(one, job.input)
+        const file = made.outputs[0]!.path
+        await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', width: 96, height: 64 }], cost: yuan(0.5) })
+        await hooks.store(one, made, job.input.asset, [])
+      },
+    }
+    const platforms = { ...backends.platforms, holds: () => up }
+    const { session, create, idle, runs } = await open(APP_NODE_TYPES, { ...backends, steps, platforms, running: () => up })
+    const id = create({ ...params(), results: [{ asset: await photo(session), width: 96, height: 64 }], steps: step(PAID) })
+    session.runSteps(id)
+    await idle()
+    up = false
+    press(session, id)
+    await idle()
+    session.pluginsChanged()
+    const before = [...did]
+    up = true
+    session.pluginsChanged()
+    await idle()
+    expect({ before, did, runs: runs() }).toEqual({ before: ['ordered'], did: ['ordered', 'fetched'], runs: [] })
+  })
+
   it('a run counts no more at an edit step it was weighed at and that was turned off since', async () => {
     const [reached, ended] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
     const generate = async () => {
