@@ -1,0 +1,161 @@
+/** How 活动 says what was done: its fields and values by the names the rest of the app has for them. */
+import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
+import type { Cost } from '@picreation/plugin-api'
+import { money, RECIPE_TITLES, roleName, type Role } from '@picreation/kernel/shared/image'
+import { SETTINGS, type SettingId } from '../chrome/settings/settingsIndex'
+import { modelTitle, tierName } from '../labels'
+import { placeAt, type Where } from '../places/places'
+import type { State } from '../store'
+import type { Tone } from '../ui/labels'
+
+type Names = Pick<State, 'backend' | 'models' | 'contributions'>
+
+/** The settings the settings place names otherwise than what keeps them. */
+const SETTING_IDS: Readonly<Record<string, SettingId>> = {
+  'new.model': 'model',
+  'new.tier': 'tier',
+  'new.width': 'size',
+  'new.height': 'size',
+  'new.count': 'count',
+  'agent.provider': 'agentProvider',
+  'agent.model': 'agentModel',
+  'agent.effort': 'effort',
+  'agent.turnCap': 'turnCap',
+  'net.picks': 'mirrors',
+}
+
+/** Those the settings place has no row for: each one's name, and the section it is in. */
+const UNLISTED: Readonly<Record<string, [string, string?]>> = {
+  sky: ['星空背景', 'motion'],
+  still: ['动画', 'motion'],
+  budget: ['项目预算', 'engine'],
+  aiMark: ['AI 标识'],
+}
+
+const settingId = (field: string): SettingId | undefined => {
+  const id = SETTING_IDS[field] ?? field.replace(/^net\./, '')
+  return Object.hasOwn(SETTINGS, id) ? (id as SettingId) : undefined
+}
+
+/** What the changed field is called. */
+function fieldName({ field, title }: ActivityChange, { contributions }: Pick<Names, 'contributions'>): string {
+  if (title) return title
+  if (field === 'new.width' || field === 'new.height') return field === 'new.width' ? '图片宽度' : '图片高度'
+  const id = settingId(field)
+  if (id) return SETTINGS[id].label
+  const [group, ...rest] = field.split('.')
+  if (group === 'keys') {
+    const command = contributions.entries.find((e) => e.kind === 'commands' && [e.id, `${e.plugin}.${e.id}`].includes(rest.join('.')))
+    return `快捷键${command?.kind === 'commands' ? `「${command.data.title}」` : ''}`
+  }
+  if (group === 'taskModels') return '付费工具确认'
+  if (group === 'recipe') {
+    const known = RECIPE_TITLES[rest[0] as keyof typeof RECIPE_TITLES] as string | { title: string } | undefined
+    return typeof known === 'string' ? known : (known?.title ?? '参数')
+  }
+  if (group === 'input') return rest[0] === 'prompt' ? '提示词片段' : (roleName[rest[0] as Role] ?? '连线')
+  return UNLISTED[field]?.[0] ?? OWN[field] ?? '内容'
+}
+
+/** What a card or a film's record keeps of its own. */
+const OWN: Readonly<Record<string, string>> = {
+  card: '卡片',
+  picture: '画面',
+  position: '位置',
+  name: '名称',
+  title: '标题',
+  text: '文字',
+  script: '剧本',
+  size: '大小',
+  liked: '喜欢',
+  steps: '编辑步骤',
+  shots: '镜头',
+  note: '备注',
+  duration: '时长',
+  number: '镜号',
+  description: '画面描述',
+  dialogue: '对白',
+}
+
+/** The words of the settings that are one of a few. */
+const CHOICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  wheel: { zoom: '缩放画布', pan: '平移画布' },
+  minimap: { auto: '自动', shown: '展开', hidden: '收起' },
+  motion: { system: '跟随系统', slow: '慢', normal: '标准', fast: '快', off: '关闭' },
+  updateChannel: { stable: '稳定版', nightly: '预览版' },
+  'agent.effort': { low: '低', medium: '中', high: '高' },
+  'net.mirrors': { auto: '自动', off: '关闭' },
+  'recipe.output': { image: '图片', video: '视频', audio: '声音' },
+}
+
+const isCost = (v: unknown): v is Cost => typeof v === 'object' && v !== null && 'amount' in v && 'currency' in v
+
+/** `value` of `field` in words; undefined for a picture, and for what has none, as a list. */
+export function valueText(field: string, value: ActivityValue | undefined, names: Names): string | undefined {
+  if (!value || 'asset' in value) return undefined
+  const v = 'text' in value ? value.text : value.value
+  if (typeof v === 'boolean') return v ? '开' : '关'
+  if (v === null) return field === 'budget' ? '不限' : field.startsWith('agent.') ? '自动' : '无'
+  if (isCost(v)) return money(v)
+  if (typeof v === 'number') return String(v)
+  if (typeof v !== 'string') return undefined
+  const choice = CHOICES[field]?.[v]
+  if (choice) return choice
+  if (/^(?:recipe|new)\.tier$/.test(field)) return tierName(v)
+  if (/^(?:recipe|new)\.model$/.test(field)) return modelTitle(names.backend, names.models.models, { model: v, refs: [] })
+  return v || '空'
+}
+
+/** A change in one line, 「数量：1 → 4」; with a picture or a value that has no words, the field alone. */
+export function changeText(change: ActivityChange, names: Names): string {
+  const name = fieldName(change, names)
+  if (change.secret) return `${name}：${change.secret === 'replaced' ? '已更换' : '已移除'}`
+  const [was, is] = [valueText(change.field, change.before, names), valueText(change.field, change.after, names)]
+  if (was === undefined && is === undefined) return name
+  return `${name}：${was ?? '无'} → ${is ?? '无'}`
+}
+
+/** What was done to what: 「修改提示词「灯塔」」, and of several, how many. */
+export function entryTitle({ title, kind, targets = [], changes }: ActivityView, names: Names): string {
+  if (kind === 'setting' && changes?.[0]) return `${title}「${fieldName(changes[0], names)}」`
+  const verb = kind === 'undo' ? `撤销：${title}` : kind === 'redo' ? `重做：${title}` : title
+  const name = targets[0]?.name
+  if (!name) return verb
+  const said = name.includes('「') ? name : `「${name}」`
+  return `${verb}${said}${targets.length > 1 ? ` 等 ${targets.length} 项` : ''}`
+}
+
+/** How it ended, for what did not simply come to be done. */
+export const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: Tone }>> = {
+  running: { word: '进行中', tone: 'info' },
+  failed: { word: '失败', tone: 'warn' },
+  refused: { word: '被拒', tone: 'warn' },
+  declined: { word: '你没有同意', tone: 'warn' },
+  unanswered: { word: '没人回答', tone: 'warn' },
+  unfinished: { word: '没有做完', tone: 'warn' },
+}
+
+/** The page the setting `field` is on; undefined for one kept where it is used, as the export card's. */
+export function settingPlace(field: string): Where | undefined {
+  const [group, plugin] = [field.split('.')[0], field.replace(/^(?:plugin|credential)\.|\.[^.]+$/g, '')]
+  if (group === 'plugin' || group === 'credential') return { place: 'plugins', plugin }
+  if (group === 'keys') return placeAt('keys')
+  if (group === 'agentLogin') return placeAt('agent')
+  const id = settingId(field)
+  if (id) return { ...placeAt(SETTINGS[id].section), setting: id }
+  const section = UNLISTED[field]?.[1]
+  return section === undefined ? undefined : placeAt(section)
+}
+
+const CLOCK = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+export const clock = (at: number): string => CLOCK.format(at)
+
+/** The day `at` is on, as the list's heads say it. */
+export function dayOf(at: number, now = Date.now()): string {
+  const [day, today] = [new Date(at), new Date(now)]
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  if (day.toDateString() === today.toDateString()) return '今天'
+  if (day.toDateString() === yesterday.toDateString()) return '昨天'
+  const words = `${day.getMonth() + 1} 月 ${day.getDate()} 日`
+  return day.getFullYear() === today.getFullYear() ? words : `${day.getFullYear()} 年 ${words}`
+}

@@ -6,6 +6,8 @@ import { place, Popover } from '../popover'
 export function MenuButton({
   look,
   label,
+  tip = true,
+  description,
   menuClass,
   role,
   disabled,
@@ -14,8 +16,12 @@ export function MenuButton({
   children,
 }: {
   look: string
-  /** The name of a button that shows only an icon, and its tip. */
+  /** The name of a button that shows only an icon, or a mark beside its word. */
   label?: string
+  /** Whether it shows only an icon now, so its name is its tip too. */
+  tip?: boolean
+  /** What stands beside its name, read out after it. */
+  description?: string | undefined
   menuClass: string
   role?: string
   disabled?: boolean
@@ -34,7 +40,8 @@ export function MenuButton({
         type="button"
         className={look}
         aria-label={label}
-        data-tip={open ? undefined : label}
+        aria-description={description}
+        data-tip={open || !tip ? undefined : label}
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(!open)}

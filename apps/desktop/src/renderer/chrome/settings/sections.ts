@@ -305,8 +305,8 @@ export function useSections(store: Store): Sections {
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */
 export const groupsOf = (sections: readonly SectionDef[]): string[] => [...new Set([...GROUPS, ...sections.map((s) => s.group)])]
 
-/** The places a message can name, each by its name; 服务器 holds no sections, so it leads nowhere. */
-const NAMED = (Object.entries(PLACE_NAMES) as [Away, string][]).filter(([place]) => place !== 'servers')
+/** The places a message can name, each by its name; 服务器 and 活动 hold no sections, so they lead nowhere. */
+const NAMED = (Object.entries(PLACE_NAMES) as [Away, string][]).filter(([place]) => place !== 'servers' && place !== 'activity')
 const SEP = ' › '
 
 /**
