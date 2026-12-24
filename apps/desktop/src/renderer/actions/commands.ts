@@ -115,7 +115,7 @@ const told = new Map<unknown, number>()
 export function logFault(where: string, error: unknown): void {
   const stack = error instanceof Error ? error.stack : undefined
   // The stack may begin with the message, whose numbers may change each time; where it was thrown does not.
-  const at = stack === undefined ? error : `${where}\n${stack.slice(Math.max(0, stack.indexOf('\n    at ')))}`
+  const at = stack ? `${where}\n${stack.slice(Math.max(0, stack.indexOf('\n    at ')))}` : error
   const now = Date.now()
   for (const [fault, when] of told) if (now - when >= QUIET_MS) told.delete(fault)
   if (told.has(at)) return
