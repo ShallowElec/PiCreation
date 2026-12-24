@@ -1451,6 +1451,40 @@ body,
   white-space: nowrap;
 }
 
+.cast-older {
+  flex: none;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+  font-size: 11px;
+}
+
+/* Whom its shot brings along, not a line: a dashed edge, and its name and kind in place of a role. */
+.card2d-input-chip.cast {
+  box-shadow: none;
+  outline: 1px dashed var(--sr-t4);
+  outline-offset: -1px;
+}
+
+.card2d-input-chip.cast.warn {
+  outline-color: var(--sr-warn);
+}
+
+.card2d-input-chip small {
+  color: var(--sr-t3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.card2d-input-name {
+  overflow: hidden;
+  max-width: 96px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .card2d-input-bad {
   padding: 1px 4px;
   border-radius: 4px;
@@ -2391,15 +2425,6 @@ body,
 .card2d-box > .pulse.still {
   animation: none;
   opacity: 1;
-}
-
-.card2d.by-agent .card2d-box::before {
-  content: '';
-  position: absolute;
-  inset: -6px;
-  border-radius: 19px;
-  pointer-events: none;
-  box-shadow: 0 0 0 1.5px oklch(0.8 0.045 240 / 0.55);
 }
 
 /* Far away (`block`, `dot`), sized by the card's width so they read at the zoom they are drawn at. */
@@ -4375,6 +4400,17 @@ p.start-words {
   font: inherit;
   font-size: 11px;
   color: var(--sr-t4);
+}
+
+.context-menu button.menu-choice-row,
+.menu-item.menu-choice-row {
+  padding-left: 30px;
+}
+
+.context-menu button > svg,
+.menu-action > svg {
+  width: 12px;
+  margin-left: auto;
 }
 
 .add-where {

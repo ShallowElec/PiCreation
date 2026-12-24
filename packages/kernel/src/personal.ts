@@ -10,6 +10,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { shownTo } from './ask'
 import { accountOf, OWNER, refusal } from './auth'
 import type { ActivityNews, ActivityView } from './shared/activity'
+import type { AgentAtWork } from './shared/live'
 import type { AgentState } from './shared/agent'
 import type { Principal } from './shared/auth'
 import {
@@ -95,6 +96,18 @@ function ownServer(info: ServerInfo, account: string): ServerInfo {
   }
 }
 
+/** The agents at work as `account` sees them: of another person's, whose it is, and not what it spends; only the project's owner may stop that. */
+const agentsFor = (list: AgentAtWork[], account: string, principal: Principal | undefined): AgentAtWork[] =>
+  list.map(({ spent, person, ...agent }) =>
+    (agent.account ?? OWNER) === account
+      ? { ...agent, ...(spent ? { spent } : {}) }
+      : {
+          ...agent,
+          ...(person === undefined ? {} : { person }),
+          ...(principal?.projectOwner === undefined ? {} : { locked: true as const }),
+        },
+  )
+
 /** How each person channel reads for a hearer. */
 export function personalViews(of: PersonViews) {
   const views: { [C in PersonChannel]: (payload: Events[C], hearer: Hearer, account: string) => Events[C] } = {
@@ -114,6 +127,7 @@ export function personalViews(of: PersonViews) {
     openRequests: (_list, _hearer, account) => of.openRequests(account),
     llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),
+    agents: (list, { principal }, account) => agentsFor(list, account, principal),
     activity: (news, _hearer, account) => (news.own || !news.entry ? news : { ...news, entry: of.activity(news.entry, account) }),
     server: (info, _hearer, account) => ownServer(info, account),
     // Only a kernel on a computer opens one, for the person at it; a server's kernels have none to tell of.

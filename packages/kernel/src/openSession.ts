@@ -132,7 +132,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       offering: (account) => backends.info(account),
       platforms: backends,
       running: (kind) => parts.plugins.running(kind.slice(0, kind.indexOf(':'))),
-      laneOf: (model, account) => laneAt(placed(model, account)?.backend),
+      laneOf: (model, account, on) =>
+        laneAt(on === undefined ? placed(model, account)?.backend : backends.info(account).backends.find((b) => b.id === on)),
       steps: parts.steps,
       // A selection answers the page's call; only the session's end cancels it, or a look at a picture nobody waits for any
       // more, and neither reports progress.
@@ -182,7 +183,11 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         emit('runs', runs)
       },
       // As the owner sees them, which the person channel turns into each hearer's own (`personal.ts`).
-      openRequests: () => emit('openRequests', session.openRequests(OWNER)),
+      openRequests: () => {
+        emit('openRequests', session.openRequests(OWNER))
+        // What a stopped agent's runs may still cost.
+        parts.live.changed()
+      },
       llmSpent: () => emit('llmSpent', parts.spend.outsideRuns(OWNER, session)),
       spent: () => emit('spent', parts.spend.spent(OWNER, session)),
       save: (state) => emit('save', state),

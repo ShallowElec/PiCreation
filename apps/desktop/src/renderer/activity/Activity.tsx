@@ -7,6 +7,7 @@ import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/ke
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import * as act from '../actions'
+import { stopCounts } from '../agent/AtWork'
 import { costsText } from '../agent/receiptText'
 import { Choice } from '../canvas/controls'
 import { timeLeft } from '../chrome/settings/primitives'
@@ -288,7 +289,10 @@ function StepRow(o: {
   const worded = (entry.changes ?? []).filter((c) => !pictures.includes(c))
   const title = looks ? `看了 ${looks} 处` : entryTitle(entry, names)
   // A failure's reason comes before what was changed all the same.
-  const line = entry.reason ?? (worded[0] && worded[0].field !== 'card' ? changeText(worded[0], names) : undefined)
+  const line =
+    entry.reason ??
+    (entry.stopped ? stopCounts(entry.stopped) : undefined) ??
+    (worded[0] && worded[0].field !== 'card' ? changeText(worded[0], names) : undefined)
   const more = !looks && (worded.length > 1 || entry.args !== undefined || entry.detail !== undefined || entry.more !== undefined)
   const what: ReactNode = (
     <>

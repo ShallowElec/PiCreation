@@ -1502,6 +1502,37 @@ describe('EditSteps.run', () => {
     expect([asked.length, entries.flatMap((e) => (e.actor === actor ? e.cost : []))]).toEqual([1, cost])
   })
 
+  it('spends nothing on a step whose run is stopped as the step before it is stored', async () => {
+    const { gate, entries } = budgeted(null, 'accept')
+    const paid = vi.fn(async () => [usd(0.6)])
+    const stop = new AbortController()
+    const steps = editSteps(
+      {
+        'cut.run': async (args, options) => {
+          await options?.spend?.({ kind: 'spend', title: '生成配音', estimate: async () => [], spend: paid })
+          return doubles(args)
+        },
+      },
+      {},
+      gate,
+    )
+    const store = storing()
+    const ran = steps.run(job([step('s'), step('t')]), {
+      signal: stop.signal,
+      pay,
+      progress: () => {},
+      store: async (...made) => {
+        const next = await store(...made)
+        stop.abort(new Error('stopped'))
+        return next
+      },
+      origin: { actor: 'agent:a' },
+      named: {},
+    })
+    await expect(ran).rejects.toThrow('stopped')
+    expect([paid.mock.calls.length, entries.length]).toEqual([1, 1])
+  })
+
   const ask = { input: join(ROOT, 'base.png'), prompt: '', strength: 0.5, seed: null }
   const dub = { kind: 'spend', title: '生成配音', estimate: async () => [], spend: async () => [] } as const
   it.each<[string, (steps: EditSteps, run: string, options?: InvokeOptions) => unknown, string | undefined]>([

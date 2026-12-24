@@ -4,8 +4,16 @@ import type { AgentState } from '../agent'
 import { call, type CallTable } from '../rpc'
 
 export const agentCalls = {
-  /** Stops the calling page's turn; its runs already started go on, as their money is committed. */
-  agentAbort: call('edit').returns({ title: '停止', at: 'agent', risks: ['interrupt'], undo: 'none' }),
+  /** Stops an agent at work, by its id (`AgentAtWork`): what it does is aborted, its runs are called off, and its later calls refused. */
+  stopAgent: call('edit', z.string().min(1)).returns({
+    title: '停止 Agent',
+    at: 'agent',
+    risks: ['interrupt'],
+    undo: { by: 'resumeAgent' },
+    note: '没做完的生成会取消；已经提交给平台的可能仍会计费',
+  }),
+  /** Lets an external agent go on that was stopped; what was called off stays so. */
+  resumeAgent: call('edit', z.string().min(1)).returns({ title: '让 Agent 继续', at: 'agent', risks: [], undo: { by: 'stopAgent' } }),
   /** Logs the agent in with a provider; what the login asks reaches the calling page as questions. */
   agentLogin: call('own', z.string().min(1), z.enum(['api_key', 'oauth'])).returns({
     title: '登录',

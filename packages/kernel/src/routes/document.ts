@@ -71,6 +71,7 @@ export function documentRoutes(
         openRequests: s.openRequests(account),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
+        agents: personal('agents', parts.live.list(), hearer),
         filmJob: s.films.job,
         settings: parts.settings(account),
         preferences: parts.preferences(account),
@@ -175,7 +176,7 @@ export function documentRoutes(
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
-    checkNew: (recipe, inputs, ctx) => current().checkNew(recipe, inputs, accountOf(ctx.principal)),
+    checkNew: (recipe, inputs, of, ctx) => current().checkNew(recipe, inputs, accountOf(ctx.principal), of),
     pipeline: (node, result, ctx) => current().pipeline(node, accountOf(ctx.principal), result),
     engineEdit: (node, ctx) => {
       const s = current()

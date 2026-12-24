@@ -144,9 +144,9 @@ export class Ledger {
     return this.#entries.filter((e) => e.kind === 'run')
   }
 
-  /** What `actor` has spent in the project, per currency, in runs that are over and in everything else it did. */
-  spent(actor: Actor): Cost[] {
-    return sumCosts(this.#entries.flatMap((e) => (e.actor === actor ? e.cost : [])))
+  /** What `actor` has spent in the project, per currency, in runs that are over and in everything else it did, `since` then. */
+  spent(actor: Actor, since = 0): Cost[] {
+    return sumCosts(this.#entries.flatMap((e) => (e.actor === actor && e.at >= since ? e.cost : [])))
   }
 
   /** What the person `account` has spent in the project, per currency: everything put down to them, runs included. */

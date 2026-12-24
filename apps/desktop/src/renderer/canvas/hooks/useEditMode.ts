@@ -3,13 +3,17 @@ import {
   canMake,
   fitChange,
   inputEdges,
+  isSettingNode,
   isVideo,
   modelInputs,
   ownRecipe,
   placeOf,
   PROMPT,
+  promptOf,
   promptSource,
   runnableModels,
+  settingsFor,
+  shotPrompt,
   shownResult,
   wordedRecipe,
 } from '@picreation/kernel/shared/image'
@@ -31,7 +35,7 @@ import { isNarrow, isSheet } from '../../narrow'
 import { goTo } from '../../pages'
 import { usePanel } from '../../panels'
 import { drafterOf, holds, NO_FOCUS, useStore, type PictureAsked, type Store } from '../../store'
-import { fitInto, toScreen, type Camera, type Rect } from '../camera'
+import { fitInto, sameSight, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
 import { availability, editable, padOf, type StepKinds } from '../EditLayer'
 import { editArea, handOf, inUse, maskIn, opensOn, setOf, toolsOf, type Left, type Place } from '../editPage'
@@ -294,6 +298,8 @@ export function useEditMode(m: EditMode) {
   }
 
   // Keep a manual pan or zoom until the space available, shape or border changes. A comparison never moves the camera.
+  // The picture's box on the canvas follows what its steps make, so it changes under a picture that looks the same, as
+  // when a crop has run: the camera goes along at once, and nothing moves on screen.
   const item = page && byId.get(page.node)
   const pad = page?.hand ? padOf(page.p, page.hand.id, steps) : null
   const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
@@ -305,7 +311,7 @@ export function useEditMode(m: EditMode) {
     if (view.open) view.closeDepth(FLATTEN_MS, target)
     else view.glide(target, FLATTEN_MS)
   }
-  const framed = useRef<string | null>(null)
+  const framed = useRef<{ key: string; rect: Rect } | null>(null)
   const opened = useView(view, (v) => !!v.open && !v.open.closing)
   useLayoutEffect(() => {
     if (!editing) {
@@ -322,10 +328,21 @@ export function useEditMode(m: EditMode) {
       return
     }
     if (editing.held || editing.peek !== null) return
-    const key = JSON.stringify([editing.node, item.rect, border, unfolded, library, viewport])
-    if (key === framed.current) return
-    framed.current = key
-    fitEdit()
+    const { rect } = item
+    const key = JSON.stringify([editing.node, border, unfolded, library, viewport])
+    const was = framed.current
+    framed.current = { key, rect }
+    // Within what the box's own arithmetic rounds off.
+    const alike = was?.key === key && Math.abs(rect.h / rect.w - was.rect.h / was.rect.w) < 1e-4
+    if (alike && rect.x === was.rect.x && rect.y === was.rect.y && rect.w === was.rect.w) return
+    // On the way out of the 3D view the camera is on a flight, which ends where the picture is now.
+    if (!alike || view.open) {
+      fitEdit()
+      return
+    }
+    const { camera, heading } = view
+    view.setCamera(sameSight(camera, was.rect, rect), { resized: true })
+    if (heading !== camera) view.glide(sameSight(heading, was.rect, rect), FLATTEN_MS)
   })
 
   /** Makes a draft only with the explicitly selected, runnable model and its selected run location. */
@@ -381,9 +398,16 @@ export function useEditMode(m: EditMode) {
       const made = item.p.results[result ?? item.p.current]?.made
       const source = promptSource(doc, id)
       const text = source && !(made && snippetDifference(doc, id, made)) ? source : undefined
-      const recipe = made && !text ? made.recipe : wordedRecipe(doc, id, made ? ownRecipe(doc, id, made) : item.p.recipe)
+      const was =
+        made && source && !text
+          ? { ...made.recipe, negative: made.ownNegative ?? made.recipe.negative }
+          : wordedRecipe(doc, id, made ? ownRecipe(doc, id, made) : item.p.recipe)
+      // What its settings look like comes with them again, so taking one off takes that away too.
+      const follows = promptOf(doc, id, { ...was, prompt: '' }).text === was.prompt
+      const recipe = { ...was, prompt: (follows && shotPrompt(doc, item.p.shotId, was.output, [])) || was.prompt }
+      const cast = (made ? (made.cast ?? []) : settingsFor(doc, id, recipe)).map(({ entityId, revisionId }) => ({ entityId, revisionId }))
       const pictures = made
-        ? made.inputs.flatMap((i) => (doc.nodes[i.node] ? [{ from: i.node, role: i.role }] : []))
+        ? made.inputs.flatMap((i) => (doc.nodes[i.node] && !isSettingNode(i.node) ? [{ from: i.node, role: i.role }] : []))
         : inputEdges(doc, id).map(({ edge, role }) => ({ from: edge.from.node, role }))
       const inputs: act.Draft['inputs'] = text ? [...pictures, { from: text.edge.from.node, role: PROMPT }] : pictures
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
@@ -394,7 +418,7 @@ export function useEditMode(m: EditMode) {
       )
       // A line drawn before lines chose stays one.
       const join = text ? (text.mode ?? null) : undefined
-      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, undefined, undefined, join)
+      startDraft({ x: at.x + size.w / 2, y: at.y + size.h / 2 }, inputs, recipe, cast.length ? { cast } : undefined, undefined, join)
     },
     [byId, items, store, startDraft],
   )

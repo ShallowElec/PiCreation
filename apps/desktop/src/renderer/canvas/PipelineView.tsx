@@ -10,6 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
 import {
   currentInputs,
+  inputName as nodeName,
   inputSlot,
   modelInputs,
   olderMade,
@@ -17,6 +18,7 @@ import {
   readImage,
   roleName,
   runRecipe,
+  settingsFor,
   takes,
   type Role,
 } from '@picreation/kernel/shared/image'
@@ -101,7 +103,7 @@ function Stages({
                 <span className="role-dot" />
                 {inputName(input.role)}
               </span>
-              <span>{readImage(doc.nodes[input.node])?.name || '未命名'}</span>
+              <span>{nodeName(doc, input.node)}</span>
             </span>
             {input.role === 'init' && showsStrength && r.init && (
               <span className="flow-stats">
@@ -232,7 +234,9 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const older = olderMade(doc, id)
   const result = older ? p?.current : undefined
   // What it runs with: its own recipe with the words of a text that feeds it joined, which change on the text and the line.
-  const made = older ? [older.recipe, older.inputs] : recipe && [runRecipe(doc, id, recipe), currentInputs(doc, id)]
+  const made = older
+    ? [older.recipe, older.inputs]
+    : recipe && [runRecipe(doc, id, recipe), currentInputs(doc, id), settingsFor(doc, id, recipe)]
   const key = recipe ? JSON.stringify([made, result, stepsOf(p), placesKey(backend, [(older?.recipe ?? recipe).model])]) : ''
   const [shown, setShown] = useState<{ info: PipelineInfo } | { error: Worded } | null>(null)
   const [raw, setRaw] = useState(false)

@@ -180,10 +180,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     store.set({ openAgent: false })
   }, [openAgent, openLine, store])
   // What this page's running turn does; undefined while none runs.
-  const agentStatus = useStore(store, (s) => s.agent?.running.find((t) => t.client === client)?.status)
-  const agentRunning = agentStatus !== undefined
-  // The line says what the turn does while it is open; closed, the rail's item does.
-  const agentUnseen = agentRunning && !agentOpen
   const searchField = useRef<HTMLInputElement>(null)
   const openSearch = useStore(store, (s) => s.openSearch)
   useEffect(() => {
@@ -217,11 +213,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
     agent: {
-      label: agentUnseen ? `Agent 正在做：${agentStatus}` : `交给 Agent ${keyOf('agent')}`,
+      label: `交给 Agent ${keyOf('agent')}`,
       icon: <icon.Spark />,
       onClick: openLine,
       on: agentOpen,
-      busy: agentUnseen,
     },
     onlyLiked: {
       label: `${onlyLiked ? '显示全部图片' : '只看喜欢的图片'} ${keyOf('onlyLiked')}`,
@@ -439,7 +434,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     <>
       <div ref={setCorner} className="corner">
         <button
-          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : running + queued > 0 || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : running + queued > 0 ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble || waiting ? ' marked' : ''}`}
           aria-expanded={unfolded}
           aria-label={starTip}
           data-tip={unfolded ? undefined : starTip}

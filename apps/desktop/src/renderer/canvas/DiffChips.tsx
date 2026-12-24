@@ -7,7 +7,7 @@
  */
 import type { ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
-import { offersFor, readImage, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { inputName, offersFor, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import * as icon from '../icons'
 import { modelTitle, vaeName } from '../labels'
 import type { Store } from '../store'
@@ -45,7 +45,7 @@ export function DiffChips({
   const names = {
     model: (r: Recipe) => modelTitle(backend, models.models, r),
     vae: (r: Recipe) => vaeName(offersFor(backend, r.model), models.models, recorded, r.vae),
-    node: (n: string) => readImage(doc.nodes[n])?.name ?? '未命名',
+    node: (n: string) => inputName(doc, n),
     field: recipeFieldOf(backend.models, contributions.entries),
   }
   const diffs = of && then ? resultDifferences(doc, of.id, then, of.recipe, names) : differences(then, now, names)

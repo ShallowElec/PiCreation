@@ -10,17 +10,24 @@ import { canMergeShots } from '@picreation/kernel/shared/joinShots'
 import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
 import { shotVersions, type Version } from '@picreation/kernel/shared/shots'
 import { useCallback, useEffect, useId, useRef, useState, type DragEvent } from 'react'
+import { AgentMark } from '../agent/AgentMark'
+import { filmPiece } from '../agent/marks'
 import { Flyout } from '../chrome/Flyout'
 import { PanelButton } from '../chrome/PanelButton'
 import { SidePart } from '../chrome/Part'
 import { SidePanel } from '../chrome/SidePanel'
 import { Item } from '../chrome/ViewMenu'
+import { SettingPicture } from '../film/SettingPicture'
+import { changeFilm } from '../film/project'
+import { OlderElsewhere } from '../film/OlderElsewhere'
+import { ScriptPeople } from '../film/ScriptPeople'
+import { givePicture, lacksPicture, withCurrent, withLatest } from '../film/settingPictures'
 import * as icon from '../icons'
 import type { Store } from '../store'
 import { Card, Chip, Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
 import { ImportSummary } from './ImportSummary'
-import { resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage, stillUrl } from './StoryEditor'
+import { resolveShotMedia, shotDisplayNumber, ShotThumbImage, stillUrl, type ShotRefStatus } from './StoryEditor'
 import { ShotState } from './ShotState'
 
 export type BoardLayout = 'read' | 'grid' | 'strip'
@@ -63,8 +70,9 @@ function CutLength({ runs: { seconds, clips }, readOnly, onSet }: { runs: ShotRu
 export function BoardWorkspace({
   store,
   doc,
-  plan,
   film,
+  plan,
+  refOf,
   choices,
   validChoiceIds,
   mayEdit,
@@ -110,6 +118,8 @@ export function BoardWorkspace({
   doc: ProjectDocument
   plan: StoryDraft
   film: OpenFilm
+  /** What a shot's picture is made with, and what that lacks. */
+  refOf(shot: StoryShot): ShotRefStatus
   choices: readonly { id: string; name: string }[]
   validChoiceIds: ReadonlySet<string>
   mayEdit: boolean
@@ -178,11 +188,51 @@ export function BoardWorkspace({
   const canReorder = editable && filter === 'all'
   const linkedCount = plan.shots.filter((shot) => Boolean(linked(shot.id))).length
   const unlinkedCount = plan.shots.length - linkedCount
-  const missingCount = plan.shots.filter((shot) => shotRefStatus(shot, validChoiceIds, film).needsAttention).length
+  /** The settings of `shots` that have no picture, each once, with the ways to give it one. */
+  const pictureless = (shots: readonly StoryShot[], named = true) =>
+    mayEdit &&
+    [...new Map(shots.flatMap((shot) => refOf(shot).missing).map((entity) => [entity.id, entity])).values()].map((entity) => (
+      <div key={entity.id} className="board-lacking">
+        {named && <b>{entity.name}</b>}
+        {named && <Status tone="warn">缺图</Status>}
+        {lacksPicture(entity) ? (
+          <SettingPicture writes store={store} film={film} entity={entity} give={(source) => void givePicture(store, entity, source)} />
+        ) : (
+          <button type="button" className="story-btn xs" onClick={() => void changeFilm(store, (now) => withCurrent(now, entity.id))}>
+            更新版本
+          </button>
+        )}
+      </div>
+    ))
+  /** The settings `shots` have an older version of, each once, with the way on: for shot `only`, or for all the episode's. */
+  const outdated = (shots: readonly StoryShot[], only?: string) =>
+    mayEdit &&
+    [...new Map(shots.flatMap((shot) => refOf(shot).older).map((entity) => [entity.id, entity])).values()].map((entity) => (
+      <div key={entity.id} className="board-lacking">
+        <b>{entity.name}</b>
+        <Status tone="warn">旧版</Status>
+        <button
+          type="button"
+          className="story-btn xs"
+          aria-label={`更新「${entity.name}」`}
+          onClick={() =>
+            void changeFilm(store, (now) =>
+              withLatest(now, entity.id, only === undefined ? { episodes: [film.activeEpisode] } : { shot: only }),
+            )
+          }
+        >
+          {only === undefined ? '全部更新' : '更新版本'}
+        </button>
+        {only === undefined && (
+          <OlderElsewhere film={film} entity={entity} change={(next) => changeFilm(store, next)} className="story-btn xs" />
+        )}
+      </div>
+    ))
+  const missingCount = plan.shots.filter((shot) => refOf(shot).needsAttention).length
   const total = lengthText(plan.shots.reduce((sum, shot) => sum + lengthOf(shot).seconds, 0))
 
   const passes = (shot: StoryShot, by: BoardFilter) => {
-    if (by === 'missing') return shotRefStatus(shot, validChoiceIds, film).needsAttention
+    if (by === 'missing') return refOf(shot).needsAttention
     if (by === 'linked') return Boolean(linked(shot.id))
     return true
   }
@@ -205,7 +255,7 @@ export function BoardWorkspace({
   const renderThumb = (shot: StoryShot, index: number) => {
     const linkedId = linked(shot.id)
     const media = resolveShotMedia(doc, shot, linkedId)
-    const refStatus = shotRefStatus(shot, validChoiceIds, film)
+    const refStatus = refOf(shot)
     const num = shotDisplayNumber(shot, index)
     return (
       <div className="board-still-col">
@@ -237,7 +287,7 @@ export function BoardWorkspace({
   const renderShotNotes = (shot: StoryShot) => {
     const linkedId = linked(shot.id)
     const media = resolveShotMedia(doc, shot, linkedId)
-    const refStatus = shotRefStatus(shot, validChoiceIds, film)
+    const refStatus = refOf(shot)
     // Show the missing/stale reference hint once per shot: in the empty thumbnail when visible, or as an independent
     // button below the prose when stills are hidden or the thumbnail is occupied by an image/pending canvas card.
     const thumbShowsGap = !hideStills && !media.url && media.kind !== 'linked-pending' && refStatus.needsAttention
@@ -474,6 +524,7 @@ export function BoardWorkspace({
         className={`story-shot board-row${hideStills ? ' no-still' : ''}${selected ? ' selected' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
         {...shotProps(shot, index)}
       >
+        <AgentMark store={store} place={filmPiece(shot.id)} />
         <div className="board-row-main">
           <div className="board-num-col">
             <span className="board-num mono">{num}</span>
@@ -542,6 +593,7 @@ export function BoardWorkspace({
         className={`story-shot board-grid-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
         {...shotProps(shot, index)}
       >
+        <AgentMark store={store} place={filmPiece(shot.id)} />
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
@@ -584,6 +636,7 @@ export function BoardWorkspace({
         className={`story-shot board-strip-card${hideStills ? ' no-still' : ''}${selected ? ' expanded' : ''}${draggedShotId === shot.id ? ' dragging' : ''}${dropShotId === shot.id ? ' drop-target' : ''}`}
         {...shotProps(shot, index)}
       >
+        <AgentMark store={store} place={filmPiece(shot.id)} />
         <header>
           <span className="board-num mono">{num}</span>
           <div className="story-inline-row">
@@ -660,7 +713,7 @@ export function BoardWorkspace({
     const versions = shotVersions(doc, detailShot.id)
     const length = lengthOf(detailShot)
     const selectedRefs = new Set(detailShot.imageIds)
-    const refStatus = shotRefStatus(detailShot, validChoiceIds, film)
+    const refStatus = refOf(detailShot)
 
     return (
       <SidePanel label="镜头详情" name={`镜头 ${num}`} close={closeDetail}>
@@ -725,9 +778,9 @@ export function BoardWorkspace({
             </datalist>
           </label>
           <label className="detail-field">
-            <span>人物</span>
+            <span>角色</span>
             <input
-              aria-label="人物"
+              aria-label="角色"
               placeholder="选填"
               readOnly={!mayEdit}
               value={detailShot.people}
@@ -786,12 +839,14 @@ export function BoardWorkspace({
               <Status tone="warn">{refStatus.label}</Status>
             ) : refStatus.validCount > 0 ? (
               <Chip>已关联 {refStatus.validCount} 张</Chip>
-            ) : refStatus.checkedNames.length > 0 ? (
-              <Chip>已核对 {refStatus.checkedNames.join('、')}</Chip>
             ) : (
-              <span className="detail-muted">无参考图</span>
+              !refStatus.withNames.length && !refStatus.unsupported && <span className="detail-muted">无参考图</span>
             )}
+            {refStatus.withNames.length > 0 && <Chip>参考：{refStatus.withNames.join('、')}</Chip>}
+            {refStatus.unsupported && <Status tone="warn">不支持参考图</Status>}
           </div>
+          {pictureless([detailShot], refStatus.missing.length > 1)}
+          {outdated([detailShot], detailShot.id)}
           {editable && choices.length > 0 && (
             <select
               aria-label="选择参考图"
@@ -1045,6 +1100,14 @@ export function BoardWorkspace({
             </div>
           </header>
 
+          {filter === 'missing' && (
+            <>
+              {mayEdit && <ScriptPeople store={store} film={film} />}
+              {pictureless(plan.shots)}
+              {outdated(plan.shots)}
+            </>
+          )}
+
           {importOpen && mayEdit && (
             <section className="story-import-panel" aria-label="粘贴分镜表">
               <div className="story-import-head">
@@ -1146,7 +1209,7 @@ export function BoardWorkspace({
                         return (
                           <div
                             key={shot.id}
-                            className={`ruler-seg${shotRefStatus(shot, validChoiceIds, film).needsAttention ? ' missing' : ''}`}
+                            className={`ruler-seg${refOf(shot).needsAttention ? ' missing' : ''}`}
                             style={{ flex: seconds }}
                           >
                             <div className="ruler-seg-top">

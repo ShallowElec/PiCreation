@@ -1,0 +1,216 @@
+/* The agents at work, in the bar or the corner and in the list it opens (AtWork.tsx). */
+.at-work-slot {
+  display: flex;
+  min-width: 0;
+}
+
+.at-work-slot:empty {
+  display: none;
+}
+
+/* Where the bar has it, so it stays put as a place comes in. */
+.at-work-corner {
+  position: fixed;
+  top: 8px;
+  right: 14px;
+  z-index: 3;
+}
+
+.at-work-corner > .at-work {
+  padding-right: 4px;
+  border-radius: 7px;
+  background: var(--sr-s1);
+}
+
+/* A page short of room says who it is, with 停止. */
+@media (width < 900px) {
+  :is(.at-work-corner, .home-nav) .at-work .wide-word {
+    display: none;
+  }
+}
+
+.at-work-all {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px 0;
+}
+
+.at-work {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.at-work-doing {
+  overflow: hidden;
+  max-width: 260px;
+  color: var(--sr-t3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-work-spent {
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+
+.agent-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.agent-who > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-who i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: oklch(var(--agent));
+}
+
+.at-work-list {
+  box-sizing: border-box;
+  width: min(392px, calc(100vw - 16px));
+  padding: 8px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+.at-work-list ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.at-work-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+}
+
+/* One that did nothing for a while: a line of who, what last and when, as tall with 停止 as without. */
+.at-work-list li.folded {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding-block: 0;
+}
+
+.at-work-list li.over {
+  opacity: 0.6;
+}
+
+/* Always two lines, so that no row pushes those below it: its task and what it does, or what its stop came to. */
+.at-work-now {
+  width: 100%;
+  height: 40px;
+  line-height: 20px;
+}
+
+.at-work-now > div {
+  display: flex;
+  gap: 10px;
+}
+
+.at-work-now > div > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.at-work-list :is(li.folded > p, .at-work-task, .at-work-now .link) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-work-list li.folded > p {
+  flex: 1;
+}
+
+.at-work-now > div > p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.at-work-now > .at-work-task + div > p {
+  -webkit-line-clamp: 1;
+}
+
+.at-work-now .ui-stat {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.at-work-list time {
+  white-space: nowrap;
+}
+
+.at-work-list li.waiting {
+  background: var(--sr-warn-soft);
+}
+
+.at-work-list header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 28px;
+}
+
+.at-work-list header > .agent-who {
+  overflow: hidden;
+  margin-right: auto;
+}
+
+.at-work-list p {
+  margin: 0;
+  color: var(--sr-t2);
+  overflow-wrap: anywhere;
+}
+
+.at-work-list .at-work-task {
+  color: var(--sr-t1);
+}
+
+.at-work-list .at-work-ask {
+  color: var(--sr-warn);
+}
+
+.at-work-list footer {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.at-work-list .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--sr-t2);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.at-work-list .link:hover {
+  color: var(--sr-t1);
+  text-decoration: underline;
+}

@@ -50,6 +50,7 @@ import type { ExportProgress, ShareInfo } from './delivery'
 import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
+import type { AgentAtWork } from './live'
 import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
@@ -319,13 +320,14 @@ export const leftOf = (run: RunState | undefined, count: number): number =>
  */
 export type RunState =
   /**
-   * `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. `lane` is
+   * `cost` is about what a priced run will cost, the edit steps it goes on to included, and once it has made something,
+   * what it has spent so far with what those steps are to cost. `lane` is
    * the place it waits its turn at, a remote machine or a cloud platform (`runs.ts`), with how many of its runs go at
    * once; absent for the kernel's machine, which runs one: a run waits only for those of its own lane. `held` says it
    * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
    * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped, or is the
    * rest of a run that was under way then, which had made `partial`. It starts only once the person lets it go
-   * (`continueRuns`): it has no place in its lane and holds up no run. `unpriced` says of a paused one that its `cost`
+   * (`continueRuns`): it has no place in its lane and holds up no run. `unpriced` says that its `cost`
    * leaves out something, or that it has none, as nobody knows the price. `asks` is what of that it was held to no price
    * for as it was started, as one of an agent's, for the press that lets it go to carry.
    */
@@ -364,6 +366,7 @@ export type RunState =
       overdue?: true
       preview?: number
       cost?: Cost
+      unpriced?: true
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
       lane?: RunLane
@@ -875,6 +878,8 @@ export interface Session {
   llmSpent: Cost[]
   /** What the project has spent, as on `spent`. */
   spent: Cost[]
+  /** As on `agents`. */
+  agents?: AgentAtWork[]
   /** As on `filmJob`; null when there was none since the project opened, nor one that its opening interrupted. */
   filmJob: FilmJob | null
   settings: Settings
@@ -1083,6 +1088,8 @@ export const EVENTS = {
    * a server, what the hearer spent there.
    */
   spent: person<Cost[]>('view'),
+  /** The agents at work in the project, those that wait for an answer first, ten times a second at most. */
+  agents: person<AgentAtWork[]>('view'),
   /** An entry of 活动 that is new or changed, of the open project or of the hearer's own settings. */
   activity: person<ActivityNews>('view'),
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */

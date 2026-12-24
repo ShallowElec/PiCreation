@@ -59,6 +59,16 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   agreed: z.boolean().optional(),
   waited: z.number().optional(),
   of: z.array(z.string()).optional(),
+  stopped: z
+    .object({
+      cancelled: z.number(),
+      submitted: z.number(),
+      charged: z.number(),
+      unsure: z.number(),
+      downloads: z.number(),
+      kept: z.number(),
+    })
+    .optional(),
   undone: z.boolean().optional(),
 }) satisfies z.ZodType<ActivityEntry>
 /** A line of the file: a new entry, or what is to be added to one. */
@@ -384,6 +394,12 @@ export class CallRecord {
   waited = 0
   /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
   over = false
+  /** What its agent is called, where it has a name of its own: which of several asks, or did it. */
+  agent: string | undefined
+  /** The questions it waits for the answer of now, by id. */
+  readonly asking = new Set<string>()
+  /** Hears that any of this changed (`live.ts`). */
+  tell: () => void = () => undefined
 
   constructor(id: string) {
     this.id = id
@@ -394,7 +410,18 @@ export class CallRecord {
     if (this.over) return false
     this.changes = joined(this.changes, of.changes ?? [])
     this.targets = [...new Map([...this.targets, ...(of.targets ?? [])].map((target) => [target.id, target])).values()]
+    this.tell()
     return true
+  }
+
+  /** Question `id` waits for the person; what it answers hears that it no longer does. */
+  asked(id: string): () => void {
+    this.asking.add(id)
+    this.tell()
+    return () => {
+      this.asking.delete(id)
+      this.tell()
+    }
   }
 
   answered(action: AskAnswer['action'], ms: number): void {

@@ -8,6 +8,7 @@ import { aiLabel, APP, labelledPicture } from '../shared/aiLabel'
 import type { ColabPreview } from '../shared/calls/colab'
 import { isPictureAsset, promptOf, readImage, runRecipe, shownAsset, type Result } from '../shared/image'
 import { KernelError } from '../shared/rpc'
+import { cardSettings } from '../shared/shotPlaces'
 import { colabSd15Recipe as sd } from './recipe'
 
 export function colabPicture(session: Session, node: string, asset: string, seed?: number): ColabPreview {
@@ -32,9 +33,14 @@ export function confirmedJob(session: Session, review: ColabPreview): Job {
   const current = colabPicture(session, node, asset, seed)
   if (current.seed !== seed || current.prompt !== prompt) throw new KernelError('conflict', '生成参数已更改，请重新确认')
   const { text, follows } = promptOf(session.bus.document, node)
+  // Their words are in the prompt; no picture but the base one is sent.
+  const cast = cardSettings(session.bus.document.nodes, session.bus.document.nodes[node]?.params).map(
+    ({ entityId, revisionId, pictures }) => ({ entityId, revisionId, pictures: [...pictures] }),
+  )
   return {
     node,
     ...(follows && { followed: text }),
+    ...(cast.length && { cast }),
     recipe: {
       output: 'image',
       prompt,
@@ -108,6 +114,7 @@ export async function colabResult(session: Session, job: Job, image: Uint8Array,
       recipe: job.recipe,
       ...(job.followed === undefined ? {} : { followed: job.followed }),
       inputs: job.inputs,
+      ...(job.cast && { cast: job.cast }),
       ...(job.recipe.seed === null ? {} : { seed: job.recipe.seed }),
       at: Date.now(),
       ms: Math.round(performance.now() - started),

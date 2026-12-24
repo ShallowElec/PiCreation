@@ -41,6 +41,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'image.setCurrent',
     'image.replace',
     'image.removeResults',
+    'image.updateSetting',
     'canvas.arrange',
     'page.fitAll',
     'page.zoomReset',
@@ -83,7 +84,8 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
   ],
   queue: ['cancel', 'restartEngine', 'continueRuns', 'dismissRequest', 'saveRequests'],
   export: ['exportPictures', 'saveSheet', 'saveRecipes', 'createShare', 'listShares', 'revokeShare', 'lanShare.set'],
-  agent: ['agentAbort', 'agentNew', 'agentPrompt', 'undoTurn', 'answerAsk'],
+  // An agent neither stops nor lets go on another, nor itself.
+  agent: ['stopAgent', 'resumeAgent', 'agentNew', 'agentPrompt', 'undoTurn', 'answerAsk'],
   projects: [
     'cleanUnused',
     'restoreUnused',

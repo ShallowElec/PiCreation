@@ -59,6 +59,7 @@ import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
 import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
+import { useFollow } from './hooks/useFollow'
 import { useKeepSelection, useSelection, useShowNode } from './hooks/useShowNode'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
 import { useWheel } from './hooks/useWheel'
@@ -113,6 +114,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const steps = useEditSteps(store)
   const editState = useEditing(store, steps)
   const { editing, editingRef, setEditing, page } = editState
+  const flat = editing && !editing.focused ? editing.node : null
   /** The pictures being compared side by side, in canvas order, or two results of one; null when not comparing. */
   const [comparing, setComparing] = useState<Compared[] | null>(null)
   const compareNodes = useCallback((ids: string[]) => setComparing(ids.map((node) => ({ node }))), [])
@@ -189,7 +191,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     return growing && card ? new Map(cardById).set(growing.id, { ...card, rect: { ...card.rect, h: growing.h } }) : cardById
   }, [cardById, growing])
   /** The lines as last rendered, which the glide redraws to whatever it moves. */
-  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById: drawnCards }, worldRef, wires.changed)
+  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById: drawnCards }, worldRef, wires.changed, flat)
   const { rectOf, restOf } = placed
 
   // While a picture is made on this machine's GPU, the decoration stands still: the specks and the looping CSS
@@ -553,6 +555,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     reviewing.closed()
   }
   useShowNode({ store, navigation, byId, cardById, setSelection, uncover, inspectorShown })
+  useFollow({ store, navigation, rectOf, covered: elsewhere })
   // A failed row of the queue asks for the step its run stopped on, which the editor opens on, as the card's 编辑 does.
   const { openPicture } = edit
   const editAsked = useStore(store, (s) => s.editNode)

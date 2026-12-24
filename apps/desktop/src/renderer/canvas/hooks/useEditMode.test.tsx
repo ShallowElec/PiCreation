@@ -20,10 +20,10 @@ import { createSweep } from '../../actions/image'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { storyOf } from '../../storyboard/fakeStory'
+import { linOf, storyOf } from '../../storyboard/fakeStory'
 import { register } from '../../unsaved'
 import type { AddRow } from '../addRows'
-import { toScreen, type Camera, type Rect } from '../camera'
+import { stateBox, toScreen, type Camera, type Rect } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
 import { TOOLBAR_EDGE } from '../geometry'
@@ -177,6 +177,11 @@ function canvas(
     items = new Map([['p', { ...item, rect: { ...item.rect, h }, frame }]])
     page.show(<Probe />)
   }
+  /** The picture's box on the canvas drawn at `rect`, as when a step has run that changes the shape of its card. */
+  const rebox = (rect: Rect) => {
+    items = new Map([['p', { ...item, rect }]])
+    page.show(<Probe />)
+  }
   /** The kernel has made the text added, as node `id`. */
   const made = (id: string) => {
     act(() => store.set({ added: [{ key: text ?? '', asks: { command: 'node.create', args: null, id: 'r' }, id }] }))
@@ -203,6 +208,7 @@ function canvas(
     held,
     add,
     reshape,
+    rebox,
     write,
     made,
     select,
@@ -642,6 +648,32 @@ it('a picture the editor shows at another shape, as a crop makes it, is framed a
   frames(20)
   const reshaped = middle()
   expect({ x: Math.round(reshaped.x), y: Math.round(reshaped.y) }).toEqual({ x: Math.round(entered.x), y: Math.round(entered.y) })
+})
+
+it.each([
+  ['as fitted', 20, false, 768, 763],
+  ['where a person panned it', 20, true, 768, 763],
+  ['on its way there as the page opens', 4, false, 768, 763],
+  // 0.84375, which the arithmetic of the box puts now below and now above.
+  ['as fitted, in a shape on the edge of rounding', 20, false, 864, 616],
+])('a picture whose box on the canvas changes under it, as once a crop has run, stays %s on screen', (_, opened, panned, height, crop) => {
+  const { view, modes, rebox, item } = canvas()
+  const boxed = (width: number) => stateBox({ ...item.rect, h: (item.rect.w * height) / width }, height / 1024)
+  const whole = boxed(1024)
+  rebox(whole)
+  act(() => void modes().enterEdit('p'))
+  frames(opened)
+  if (panned) act(() => view.setCamera({ ...view.camera, x: view.camera.x - 90 }))
+  const grown = boxed(crop)
+  const seen = (camera: Camera, r: Rect) => {
+    const at = [toScreen(camera, r), toScreen(camera, { x: r.x + r.w, y: r.y + r.h })]
+    return at.flatMap((p) => [Math.round(p.x), Math.round(p.y)])
+  }
+  const [now, end] = [seen(view.camera, whole), seen(view.heading, whole)]
+  rebox(grown)
+  expect(seen(view.camera, grown)).toEqual(now)
+  frames(20)
+  expect(seen(view.camera, grown)).toEqual(end)
 })
 
 it('a picture padded on one side, shown as its result with the pad tool down, is framed again in the middle with no room for the border', () => {
@@ -1143,6 +1175,26 @@ it.each<[string, (m: Making) => unknown, string]>([
   ['做同款, of no shot, has what the shot says as its own', drafted((m) => m.edit.sameAs('p')), '船靠岸'],
 ])('of a card that follows its shot, %s', async (_, make, prompt) => {
   expect((await madeBy(make, '')).map((p) => p.recipe?.prompt)).toEqual([prompt])
+})
+
+it.each<[string, (m: Making) => unknown, object]>([
+  ['做同款, as its own, and leaves what she looks like to her', drafted((m) => m.edit.sameAs('p')), { cast: ['lin'], prompt: '船靠岸' }],
+  ['图生视频, by the shot', drafted((m) => m.edit.imageToVideo('p')), { shot: 's3', prompt: '' }],
+  ['变体, by the shot', (m) => m.edit.variant('p'), { shot: 's3', prompt: '' }],
+])('of a card with 林夏 of its shot, she stays with %s', async (_, make, kept) => {
+  const story = { ...storyOf('s3', '船靠岸'), ...linOf(`${'8'.repeat(64)}.png`, 's3') }
+  const [p] = await madeBy(make, '', { story })
+  const found = { cast: p?.cast?.map((ref) => ref.entityId), shot: p?.shotId, prompt: p?.recipe?.prompt }
+  expect(JSON.parse(JSON.stringify(found))).toEqual(kept)
+})
+
+it('a cell of 参数网格 of a card with 林夏 leaves to her what she adds to its words', async () => {
+  const story = { ...storyOf('s3', '船靠岸'), ...linOf(undefined, 's3') }
+  const cell = { ...shotRecipe, prompt: '船靠岸。林夏：短发。', negative: '眼镜', cfg: 9 }
+  const [p] = await madeBy((m) => createSweep(m.store, 'p', [{ row: 0, col: 0, name: '1', recipe: cell }], '网格', () => false), '', {
+    story,
+  })
+  expect(p?.recipe).toMatchObject({ prompt: '', negative: '', cfg: 9 })
 })
 
 it('对比 weighs what another model would make of a card that follows its shot with the words of the shot', async () => {

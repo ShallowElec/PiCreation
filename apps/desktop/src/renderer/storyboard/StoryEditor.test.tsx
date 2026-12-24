@@ -12,6 +12,7 @@ import { Header } from '../chrome/Header'
 import { makePicture } from '../film/assemble'
 import { Store, useStore } from '../store'
 import { register } from '../unsaved'
+import { linOf, storyOf } from './fakeStory'
 import type { Shot } from './plan'
 import type { StoryDraft, StoryShot } from './draft'
 import { findSourceRange, isSourceChanged, resolveShotMedia, shotRefStatus, StoryEditor } from './StoryEditor'
@@ -741,19 +742,24 @@ it('splits a shot at the text caret while preserving the existing canvas linkage
       { ...makeShot({ action: '渡轮靠岸。', duration: '2s' }), id: 's2' },
     ],
   }
-  draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'canvas-1' : undefined))
-  const store = storyStore()
+  const shots = [{ id: 's1', references: [{ entityId: 'lin', revisionId: 'v1' }], chosen: true }]
+  const { nodes, edges } = savedStoryDocument('', '', { story: draftHarness.initial, shots })
+  const store = storyStore({ document: { nodes: { ...nodes, ...linOf() }, edges } })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
-  // The visible command reads the last caret and preserves the original linked card on the first part.
+  takeSaves(store)
+  // The visible command reads the last caret and keeps the shot its card names on the first part.
   await shown.fire('mouseup', '画面', {}, { selectionStart: 5 })
   await shown.click('拆分')
-  expect(draftHarness.latest?.shots).toEqual([
+  const { story, shots: records } = savedEpisode(store)
+  expect(story.shots).toEqual([
     expect.objectContaining({ id: 's1', action: '阿遥转身，', sound: '海浪', duration: '3s', imageIds: ['ref-1'] }),
     expect.objectContaining({ action: '看向渡轮。', people: '阿遥', scene: '防波堤', sound: '', duration: '', imageIds: ['ref-1'] }),
     expect.objectContaining({ id: 's2' }),
   ])
+  // Who a person put in goes on being in both.
+  expect(records).toEqual([shots[0], { ...shots[0], id: story.shots[1]!.id }])
 })
 
 it('shows real linked canvas thumbnails with error fallback and turns primary CTA into 定位到画布 once all shots are linked', async () => {
@@ -941,9 +947,9 @@ it('checks every matching visual setting without treating another entity referen
   const shot = { ...makeShot({ people: '林遥', scene: '防波堤', action: '林遥握紧录音机', sound: '父亲旁白' }), id: 's1' }
   const status = shotRefStatus(shot, new Set(), openFilm(configured, { cuts: {} }))
 
-  expect(status.missingNames).toEqual(['林遥'])
-  expect(status.olderNames).toEqual(['林遥'])
-  expect(status.label).toBe('缺林遥参考 · 林遥旧版')
+  expect(status.missing.map(({ name }) => name)).toEqual(['林遥'])
+  expect(status.older.map(({ name }) => name)).toEqual(['林遥'])
+  expect(status.label).toBe('林遥缺图，林遥旧版')
   expect(status.label).not.toContain('防波堤')
   expect(status.label).not.toContain('录音机')
   expect(status.label).not.toContain('父亲')
@@ -957,11 +963,40 @@ it('checks every matching visual setting without treating another entity referen
   const boardStore = storyStore({ document })
   boardStore.set({ workspace: 'board' })
   const board = mount(<StoryEditor store={boardStore} mode="board" />)
-  expect(board.text()).toContain('缺林遥参考 · 林遥旧版')
+  expect(board.text()).toContain('林遥缺图，林遥旧版')
 
   const scriptStore = storyStore({ document })
   const script = mount(<StoryEditor store={scriptStore} mode="script" />)
-  expect(script.text()).toContain('缺林遥参考 · 林遥旧版')
+  expect(script.text()).toContain('林遥缺图，林遥旧版')
+})
+
+it('缺参考 lists who has no picture, and a picture of the canvas picked there is theirs', async () => {
+  const execute = takeCommands()
+  const shot = { ...makeShot({ action: '她回头' }), id: 's1' }
+  draftHarness.initial = { title: '潮声', script: '', shots: [shot] }
+  const document = {
+    nodes: { ...storyOf('s1', '她回头'), ...linOf(undefined, 's1'), pic: pictureNode('pic', '定妆', asset('d')) },
+    edges: {},
+  }
+  const store = storyStore({ document })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('缺参考')
+  await shown.click('添加图片：定妆')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
+  expect(execute.mock.lastCall![0]).toMatchObject({
+    command: 'film.save',
+    args: {
+      put: [{ params: { name: '林夏', revisions: [{ id: 'v1', references: [{ asset: asset('d'), name: '定妆', nodeId: 'pic' }] }] } }],
+    },
+  })
+})
+
+it('says what a shot takes along by the settings it is bound to, not by names in its words', () => {
+  const shot = { ...makeShot({ action: '林夏回头' }), id: 's1' }
+  const filmWith = (bound?: string) => openFilm(readFilm({ ...storyOf('s1', ''), ...linOf(asset('a'), bound) }).film, { cuts: {} })
+  expect(shotRefStatus(shot, new Set(), filmWith()).withNames).toEqual([])
+  expect(shotRefStatus(shot, new Set(), filmWith('s1')).withNames).toEqual(['林夏'])
 })
 
 it('locks the workspace content with inert while cards are added and unlocks for retry on failure', async () => {
@@ -1145,4 +1180,29 @@ it.each([
   await shown.click('列表')
   await shown.click('缺参考')
   expect(shown.text().match(/镜头 \d/g)).toEqual(shows)
+})
+
+it('缺参考 offers the people the script has speak who are not there yet in any case, and adds them all in one step', async () => {
+  const execute = takeCommands()
+  const shot = { ...makeShot({ action: '林夏回头', people: '林夏' }), id: 's1' }
+  const script = '林夏：等等。\n陈伯：没有船了。\nMARY: Wait.\nMary: Please.\nANNA: No.'
+  draftHarness.initial = { title: '潮声', script, shots: [shot] }
+  const [story] = Object.values(storyOf('s1', '林夏回头'))
+  const [anna] = Object.values(linOf(asset('a')))
+  const document = {
+    nodes: {
+      [story!.id]: { ...story!, params: { ...story!.params, script } },
+      [anna!.id]: { ...anna!, params: { ...anna!.params, name: 'Anna' } },
+    },
+    edges: {},
+  }
+  const store = storyStore({ document })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('缺参考 1')
+  expect(shown.said()).toContain('添加角色「陈伯」')
+  await shown.click('全部添加')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+  const { put } = execute.mock.lastCall![0].args as { put: { params: { name?: string; kind?: string } }[] }
+  expect(put.flatMap(({ params }) => (params.kind === 'character' ? [params.name] : []))).toEqual(['林夏', '陈伯', 'Mary'])
 })

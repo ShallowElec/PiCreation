@@ -10,6 +10,7 @@ import { Activity, callUnderWay } from '../activity'
 import { Ask, type AskVia } from '../ask'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
+import { Live } from '../live'
 import { NodeTypes } from '../nodeTypes'
 import { Grants } from '../permissions'
 import { Project } from '../project'
@@ -197,8 +198,14 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   const ran: string[] = []
   register(registry, ran)
   const plans = new Plans()
+  const live = new Live({
+    open: () => session,
+    emit: () => undefined,
+    downloads: { underWay: () => false, filesOf: (id) => [id], cancel: () => undefined },
+  })
   const dispatcher = new Dispatcher({
     registry,
+    live,
     session: () => session,
     grants,
     plans,
@@ -224,7 +231,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
   // The model knows the pictures by the handles a read tool gave it.
   await call('look', {})
   ran.length = 0
-  return { a, b, call, ran, asked, started, errors, registry, stop, asks }
+  return { a, b, call, ran, asked, started, errors, registry, stop, asks, live, dispatcher }
 }
 
 describe('Dispatcher', () => {
@@ -257,6 +264,48 @@ describe('Dispatcher', () => {
       asked: expected === 'asks',
       isError: expected === 'refused',
     })
+  })
+
+  it('asks in the name of the external agent, so of several the person knows which', async () => {
+    const { registry, dispatcher, asked } = await setup()
+    registry.register({
+      name: 'burn',
+      title: '烧掉',
+      description: 'Burns.',
+      effect: 'destructive',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: () => Promise.resolve({ text: 'gone' }),
+    })
+    const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
+    await dispatcher.call('burn', {}, codex, { audience: 'mcp', tier: 'run' })
+    expect(asked.map(({ title }) => title)).toEqual(['Codex想烧掉'])
+  })
+
+  it('ends the call of an agent a person stops, and refuses its next with a sentence it can pass on', async () => {
+    const { registry, dispatcher, live, ran } = await setup()
+    registry.register({
+      name: 'wait',
+      title: '等待',
+      description: 'Waits.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: (_args, ctx) => new Promise((_, reject) => ctx.signal.addEventListener('abort', () => reject(new Error('aborted')))),
+    })
+    const codex = { actor: 'external:codex' as Actor, name: 'Codex', signal: new AbortController().signal, progress: () => undefined }
+    const call = (name: string) => dispatcher.call(name, {}, codex, { audience: 'mcp', tier: 'run' })
+    const waiting = call('wait')
+    live.stop('external:codex', { actor: 'user' })
+    expect(await waiting).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了你在这里的工作，等用户点「继续」') })
+    ran.length = 0
+    expect(await call('look')).toMatchObject({ isError: true, text: expect.stringContaining('用户停止了你在这里的工作，等用户点「继续」') })
+    expect(ran).toEqual([])
+    expect(session.activity!.list(1).entries[0]).toMatchObject({ outcome: 'refused', reason: '用户停止了这个 Agent' })
+    live.resume('external:codex', { actor: 'user' })
+    expect(await call('look')).not.toHaveProperty('isError')
   })
 
   it.each<[string, string, unknown, AskAnswer['action'], object]>([

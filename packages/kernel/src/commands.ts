@@ -1,12 +1,14 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
 import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Sender, type Transaction } from '@picreation/core'
 import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
+import { withoutSetting } from './shared/shotPlaces'
 import { z } from 'zod'
 import { OWNER } from './shared/calls/worker'
-import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
+import { filmPlace, filmTypeNames, readFilm, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
 import {
+  imageParamsSchema,
   keptRecipe,
   OUT,
   PROMPT,
@@ -23,6 +25,55 @@ import { choicesOf, placeAfter, stepsOf, toolSchema, withDrafts, type Step } fro
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 import { shotCommands, storeFilm, takeOver } from './shotCommands'
 
+const castArgs = z.strictObject({ cast: imageParamsSchema.shape.cast, castOut: imageParamsSchema.shape.castOut })
+
+/** Has picture `id` go by the settings of its shot, less those of `castOut`, or by those of `cast` in their place. */
+function putCast(tx: Transaction, id: string, { cast, castOut }: z.infer<typeof castArgs>): void {
+  const node = tx.node(id)
+  if (!readImage(node)?.recipe) throw new CommandError('this picture has no recipe')
+  const { cast: _cast, castOut: _out, ...params } = node.params
+  tx.put('nodes', { ...node, params: { ...params, ...(cast && { cast }), ...(castOut?.length && { castOut }) } })
+}
+
+/** Which settings a picture is made with: what is its own of them, all of it, so that an empty one follows its shot again. */
+const setCast = defineCommand({
+  id: 'image.setCast',
+  title: '修改参考',
+  effect: 'edit',
+  about: { at: 'canvas', risks: [] },
+  args: castArgs.extend({ id: z.string() }),
+  run(tx, { id, ...cast }) {
+    putCast(tx, id, cast)
+  },
+})
+
+/** Has one setting go along no more with a picture, whatever was taken off it since the page last heard. */
+const takeSettingOff = defineCommand({
+  id: 'image.takeSettingOff',
+  title: '修改参考',
+  effect: 'edit',
+  about: { at: 'canvas', risks: [] },
+  args: z.strictObject({ id: z.string(), entityId: z.string() }),
+  run(tx, { id, entityId }) {
+    putCast(tx, id, withoutSetting(readImage(tx.node(id)) ?? {}, entityId))
+  },
+})
+
+/** Has one setting of a picture that has its own go along as the version it is at, whatever changed since the page last heard. */
+const updateSetting = defineCommand({
+  id: 'image.updateSetting',
+  title: '修改参考',
+  effect: 'edit',
+  about: { at: 'canvas', risks: [] },
+  args: z.strictObject({ id: z.string(), entityId: z.string() }),
+  run(tx, { id, entityId }) {
+    const { cast } = readImage(tx.node(id)) ?? {}
+    const entity = readFilm(tx.document.nodes).film.entities.find((one) => one.id === entityId)
+    if (!cast || !entity) throw new CommandError('this picture has no such setting of its own')
+    putCast(tx, id, { cast: cast.map((ref) => (ref.entityId === entityId ? { entityId, revisionId: entity.current } : ref)) })
+  },
+})
+
 /**
  * Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given.
  * The file the recipe's model was brought in by (`Recipe.source`) goes once the recipe names another model, in the same
@@ -32,7 +83,9 @@ import { shotCommands, storeFilm, takeOver } from './shotCommands'
  * a shot set to just what its shot says goes on following it (`keptRecipe`), and another prompt is no longer the last its
  * shot said.
  */
-function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string): void {
+function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string, cast?: z.infer<typeof castArgs>): void {
+  // Before the prompt, as what a card says that follows its shot tells of the settings it goes by.
+  if (cast) putCast(tx, id, cast)
   const node = tx.node(id)
   const p = readImage(node)
   if (!p?.recipe) throw new CommandError('this picture has no recipe')
@@ -54,9 +107,15 @@ const setRecipe = defineCommand({
   title: '修改参数',
   effect: 'edit',
   about: { at: 'canvas', risks: [] },
-  args: z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()), name: z.string().optional() }),
-  run(tx, { id, recipe, name }) {
-    mergeRecipe(tx, id, recipe, name)
+  args: z.strictObject({
+    id: z.string(),
+    recipe: z.record(z.string(), z.json()),
+    name: z.string().optional(),
+    /** What is the picture's own of its settings from then on (`image.setCast`), as it takes back an older result's; left as it is without. */
+    cast: castArgs.optional(),
+  }),
+  run(tx, { id, recipe, name, cast }) {
+    mergeRecipe(tx, id, recipe, name, cast)
   },
 })
 
@@ -68,7 +127,7 @@ const setRecipes = defineCommand({
   about: { at: 'canvas', risks: [], note: '一次改几张图片，撤销也是一步' },
   args: z.strictObject({ items: z.array(setRecipe.args).min(1) }),
   run(tx, { items }) {
-    for (const { id, recipe, name } of items) mergeRecipe(tx, id, recipe, name)
+    for (const { id, recipe, name, cast } of items) mergeRecipe(tx, id, recipe, name, cast)
   },
 })
 
@@ -515,6 +574,9 @@ export const appCommands = (kindOf: StepKindOf) => [
   saveFilm,
   setRecipe,
   setRecipes,
+  setCast,
+  takeSettingOff,
+  updateSetting,
   setSteps(kindOf),
   putStep(kindOf),
   chooseVariant,

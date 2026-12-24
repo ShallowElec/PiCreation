@@ -37,6 +37,7 @@ import { ImageFormats } from './imageFormats'
 import { KeptRuns } from './keptRuns'
 import { KeptSources } from './keptSources'
 import { OwnActivity } from './ownActivity'
+import { Live } from './live'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle, serverRelease, type Bundle } from './machines/bundle'
@@ -784,6 +785,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const queue = new Downloads(
     join(dataDir, 'downloads.json'),
     {
+      asked: (id, queued) => live.downloadAsked(id, queued),
       changed: (list) => {
         emit('downloads', downloads())
         plugins.downloads(list)
@@ -1248,8 +1250,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   tools.register(generatedProviders.trialProvider)
   tools.register(generatedProviders.proposeProviderInstall)
   const plans = new Plans()
+  const live = new Live({
+    open: () => session,
+    emit: () => emit('agents', live.list()),
+    downloads: {
+      underWay: (id) => queue.list().some((d) => d.id === id && ['queued', 'running', 'paused'].includes(d.state)),
+      filesOf: (id) => queue.filesOf(id),
+      cancel: (id) =>
+        void queue.cancel(id).catch((error: unknown) => logs.add('kernel', 'warn', `could not cancel a download: ${messageOf(error)}`)),
+    },
+  })
   const dispatcher = new Dispatcher({
     registry: tools,
+    live,
     session: current,
     grants,
     plans,
@@ -1266,6 +1279,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...(options.agentModels ? { models: options.agentModels } : {}),
     registry: tools,
     dispatcher,
+    live,
     plans,
     asks,
     preferences: (account) => preferences(account).agent,
@@ -1303,7 +1317,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const principals = new Principals(join(dataDir, 'tokens.json'), options.token ?? randomBytes(32).toString('base64url'), (message) =>
     logs.add('kernel', 'warn', message),
   )
-  principals.onRevoke((id) => mcp.revoke(id))
+  principals.onRevoke((id) => {
+    mcp.revoke(id)
+    live.gone(`external:${id}`)
+  })
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
   // Remote access stays on the port the owner set; share links have no port to set, so they move off a taken one.
@@ -1575,6 +1592,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     keptSources,
     keptSource,
     ownActivity,
+    live,
     personAt: (actor) => {
       const principal = clients.principalOf(actor)
       return principal && namedAccount(principal)

@@ -13,6 +13,7 @@ import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf, without } from '../activityChanges'
 import type { AskVia } from '../ask'
 import type { Grants } from '../permissions'
+import { STOPPED, STOPPED_BY_PERSON, type Live } from '../live'
 import type { Session } from '../session'
 import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
@@ -92,6 +93,8 @@ export interface DispatcherOptions {
   ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
   /** The person's own activity, for a call their agent makes while no project is open; none to do without. */
   own?(account: string | undefined): Promise<Activity | null>
+  /** Which agents are at work, for the pages, and which were stopped. */
+  live?: Live
   /** Whether the kernel serves members, whose agents are told no folder of the server's. */
   served?: boolean
   /** Reports a tool that failed in a way it did not name, or a call the ledger could not record, for the log. */
@@ -139,15 +142,23 @@ export class Dispatcher {
   async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
     const session = this.#openSession()
     const activity = session ? session.activity : await this.#own(caller)
-    const { record, ended } = this.#recorded(activity, session, name, rawArgs, caller)
+    const live = session && this.#options.live
+    // A person who stops the agent ends the call as its own client's going away does.
+    const heard = live ? { ...caller, signal: AbortSignal.any([caller.signal, live.signal(caller, session)]) } : caller
+    const { record, ended } = this.#recorded(activity, session, name, rawArgs, heard)
+    const stopped = live?.refuses(caller, name) ?? false
+    const def = this.#options.registry.get(name)
+    const over = stopped ? undefined : live?.began(caller, session!, record, def?.title ?? '未知工具', def?.does)
     let failure: unknown
     const result = await callUnderWay.run(record, () =>
-      this.#answered(name, rawArgs, caller, scope, record, (error) => {
+      this.#answered(name, rawArgs, heard, scope, record, stopped, (error) => {
         failure = error
       }),
     )
     ended(result, failure)
-    return result
+    over?.()
+    const halted = result.isError && heard.signal.aborted && !caller.signal.aborted
+    return stopped || halted ? { text: STOPPED, isError: true } : result
   }
 
   /** Records a call that was turned away before it could be made, for `error`, as one of a task there is none of. */
@@ -182,6 +193,7 @@ export class Dispatcher {
   #recorded(activity: Activity | undefined, session: Session | undefined, name: string, rawArgs: unknown, caller: CallerContext) {
     const { registry } = this.#options
     const record = new CallRecord(randomUUID())
+    record.agent = caller.name
     if (!activity)
       return {
         record,
@@ -257,9 +269,11 @@ export class Dispatcher {
     caller: CallerContext,
     scope: Scope,
     record: CallRecord,
+    stopped: boolean,
     failed: (error: unknown) => void,
   ): Promise<ToolResult> {
     try {
+      if (stopped) throw new KernelError('forbidden', STOPPED_BY_PERSON)
       return await this.#call(name, rawArgs, caller, scope, record)
     } catch (error) {
       failed(error)
@@ -311,6 +325,7 @@ export class Dispatcher {
         const turn = this.#options.newId()
         tasks.set(turn, `${agentLabel(caller.actor)}：${title}`)
         record.task = { turn, task: title }
+        this.#options.live?.taskBegan(caller.actor, title)
         return handles.of('t', turn)
       },
       grant(command) {
@@ -337,6 +352,7 @@ export class Dispatcher {
     }
     const targets = def.targets?.(args, ctx) ?? []
     record.given = targets
+    record.tell()
     if (def.effect === 'destructive') {
       // A tool that names no targets is approved for nothing in particular, so it always asks.
       const planned = plan !== undefined && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))

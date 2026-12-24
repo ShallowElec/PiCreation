@@ -136,6 +136,27 @@ export function ActionButton({ action: a, compact = false }: { action: CardActio
 
 /** Action `action` as a row of a toolbar's menu, which `close` closes before it runs from `anchor`. */
 export function ActionRow({ action: a, close, anchor }: { action: CardAction; close: () => void; anchor: HTMLElement | null }) {
+  const [asking, setAsking] = useState(false)
+  if (a.choices)
+    return (
+      <>
+        <MenuAction icon={a.icon} label={a.label} open={asking} onPick={() => setAsking(!asking)} />
+        {asking &&
+          a.choices.map(({ label, hint, disabled, run }) => (
+            <MenuAction
+              key={label + hint}
+              inner
+              label={label}
+              {...(hint ? { hint } : {})}
+              {...(disabled ? { disabled } : {})}
+              onPick={() => {
+                close()
+                run()
+              }}
+            />
+          ))}
+      </>
+    )
   return (
     <MenuAction
       icon={a.icon}

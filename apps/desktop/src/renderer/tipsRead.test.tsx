@@ -83,7 +83,7 @@ it.each([
   ],
   [
     'the text a prompt takes words from',
-    () => mount(<PromptWith store={store()} from="t" mode="after" prompt="海边的灯塔" own={null} />),
+    () => mount(<PromptWith store={store()} from="t" mode="after" prompt="海边的灯塔" settings={[]} own={null} />),
     'prompt-snippet-name',
   ],
   [

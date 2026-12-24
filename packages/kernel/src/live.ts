@@ -1,0 +1,536 @@
+/**
+ * The agents at work in the open project: who, on what, and whether a person stopped them. It hears of each call from
+ * the dispatcher, with the record 活动 is written from, and reads the rest where it is kept, the runs in the queue and the
+ * money in the ledger, so it never says other than those do.
+ */
+import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import type { Actor, Place } from '@picreation/core'
+import { nameOf } from './activityChanges'
+import { callUnderWay, type CallRecord } from './activity'
+import type { PaidRequest } from './keptRuns'
+import type { RunOrigin } from './runs'
+import type { Session } from './session'
+import { CALLS } from './shared/api'
+import { filmPlace } from './shared/film'
+import { COLOURS, type AgentAtWork, type AgentStep, type AgentStopped } from './shared/live'
+import { KernelError, type CallTable } from './shared/rpc'
+
+/** How long an external agent does nothing before it is said, and before its task counts as over. */
+export const SILENT_MS = 2 * 60_000
+export const OVER_MS = 10 * 60_000
+/** The least time between two lists told to the pages. */
+export const TELL_MS = 100
+
+/** Why a call of a stopped agent is refused, in words for the person. */
+export const STOPPED_BY_PERSON = '用户停止了这个 Agent'
+/** What the agent is told then, in the person's words too, as it may quote them. */
+export const STOPPED =
+  '用户停止了你在这里的工作，等用户点「继续」。The person stopped your work in PiCreation: every call you make is refused, start_task as well, until they press 继续 there. Tell them so, and call nothing until they say you may go on.'
+
+/** Who calls, as far as it matters here. */
+export interface LiveCaller {
+  actor: Actor
+  name?: string
+  turn?: string
+  account?: string
+  accountName?: string
+}
+
+/** A run a stop called off, by its number in the queue (`RunQueue.latest`), as it goes on ending after the stop. */
+interface CalledOff {
+  node: string
+  run?: number
+  /** The call that started it (`RunOrigin.call`), which tells what is its own from what the picture gets later. */
+  call?: string | undefined
+  /** The pictures that call had added to its card by the stop. */
+  made: number
+  /**
+   * The paid requests it had out then, by their ids, and what its platform was last seen to do with each, once that is
+   * known: that stays so when the person takes it off the list.
+   */
+  requests: Map<string, 'submitted' | 'charged' | undefined>
+}
+
+interface Stop {
+  at: number
+  caller: LiveCaller
+  /** What it came to, as last counted. */
+  counts: AgentStopped
+  /** Its entry in the activity of that project, which says so too. */
+  entry: string
+  runs: CalledOff[]
+  downloads: number
+  /** The files of those downloads, by their ids, which take a moment to end. */
+  files: Set<string>
+  /** The pictures the agent had made in the task that was stopped by then. */
+  made: number
+  /** It called `start_task` since, which was refused as well. */
+  wants?: true
+}
+
+interface Work {
+  id: string
+  colour: number
+  caller: LiveCaller
+  session: Session
+  since: number
+  /** When it last did anything. */
+  last: number
+  /** The pictures it had made before this task (`Session.generated`). */
+  before: number
+  task?: string
+  calls: Map<string, { record: CallRecord; title: string; at?: Place }>
+  step?: AgentStep
+  /** Aborts what it does now. */
+  halt: AbortController
+  /** For a turn of the built-in agent under way: ends it. */
+  end?: () => void
+  stop?: Stop
+}
+
+/**
+ * What became of `runs`, as `requests`, the paid requests there still are, and `charged`, whether anything was put down
+ * for a run since, have it: a request that is gone and was not charged was called off in time. A charged one whose
+ * pictures, or some of them, `came` since is told by those, which are among the `kept`. The rest is told as given.
+ */
+export function stoppedOf(
+  runs: CalledOff[],
+  requests: readonly Pick<PaidRequest, 'id' | 'status' | 'charged'>[],
+  charged: (run: CalledOff) => boolean,
+  came: (run: CalledOff) => boolean,
+  { downloads, kept }: Pick<AgentStopped, 'downloads' | 'kept'>,
+): AgentStopped {
+  const by = new Map(requests.map((r) => [r.id, r]))
+  const counts = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads, kept }
+  for (const run of runs) {
+    const had = run.requests
+    const open = [...had.keys()].flatMap((id) => by.get(id) ?? [])
+    for (const { id, status, charged } of open)
+      had.set(id, charged ? 'charged' : status === 'lost' || status === 'stopped' ? 'submitted' : undefined)
+    const known = [...had.values()]
+    if (known.includes('submitted') && !charged(run)) counts.submitted += 1
+    else if (open.some((r) => !r.charged && ['sending', 'sent', 'cancelling', 'unknown'].includes(r.status))) counts.unsure += 1
+    else if (charged(run) || known.includes('charged')) counts.charged += came(run) ? 0 : 1
+    else counts.cancelled += 1
+  }
+  return counts
+}
+
+/** The place of the first action in `does`, by its id, which says so; one that changes a card or a film is where that is. */
+function placeOf([id = '']: readonly string[] = []): Place | undefined {
+  if (id.startsWith('setting.')) return 'settings'
+  const said = Object.hasOwn(CALLS, id) ? (CALLS as CallTable)[id]!.said : undefined
+  return said && 'at' in said ? said.at : undefined
+}
+
+/** Those that wait for the person, those with something under way, those between two calls, then those long silent. */
+function rank({ waiting, stopped, step, runs, silent }: AgentAtWork): number {
+  if (waiting !== undefined || stopped?.wants) return 0
+  if (runs || (step && !step.over)) return 1
+  return silent === undefined ? 2 : 3
+}
+
+const isBuiltin = (actor: Actor) => actor.startsWith('agent:')
+
+/** What tells the agent at work from others (`AgentAtWork.id`): a turn of the built-in one is an agent of its own. */
+const idOf = ({ actor, turn }: LiveCaller): string => (isBuiltin(actor) && turn !== undefined ? turn : actor)
+
+/** The machine's downloads, each a file by its id. */
+export interface LiveDownloads {
+  /** Whether it is still to finish. */
+  underWay(id: string): boolean
+  /** The files that `cancel` calls off with it, itself among them, those done included. */
+  filesOf(id: string): string[]
+  cancel(id: string): void
+}
+
+export class Live {
+  readonly #emit: () => void
+  readonly #open: () => Session | null
+  readonly #downloads: LiveDownloads
+  readonly #works = new Map<string, Work>()
+  /** The external agents a person stopped, by who each is: in whatever project is open, until they let it go on. */
+  readonly #stops = new Map<string, Stop>()
+  /** The stops in the project open now, those let go on too: what a platform says late still changes what they came to. */
+  readonly #counted = new Map<Stop, Session>()
+  /** The files each agent alone had downloaded, by their ids: in whatever project is open, as they are the machine's. */
+  readonly #fetched = new Map<string, { caller: LiveCaller; files: Set<string> }>()
+  readonly #heard = new WeakSet<Session>()
+  #telling: NodeJS.Timeout | undefined
+  #again = false
+  #waking: NodeJS.Timeout | undefined
+
+  constructor(options: { open(): Session | null; emit(): void; downloads: LiveDownloads }) {
+    this.#downloads = options.downloads
+    this.#open = options.open
+    this.#emit = options.emit
+  }
+
+  /** The built-in agent began `turn`; `end` stops it. */
+  turnBegan(caller: LiveCaller & { turn: string }, session: Session, end: () => void): void {
+    const work = this.#workOf(caller, session)
+    work.end = end
+    this.#tell()
+  }
+
+  turnEnded(turn: string): void {
+    const work = this.#works.get(turn)
+    if (!work) return
+    delete work.end
+    this.#tell()
+  }
+
+  /** What aborts when a person stops `caller`; heard from before its call is recorded. */
+  signal(caller: LiveCaller, session: Session): AbortSignal {
+    return this.#workOf(caller, session).halt.signal
+  }
+
+  /** Whether a person stopped `caller`, so its call `name` is refused; the pages then have its 继续 to press. */
+  refuses({ actor }: LiveCaller, name: string): boolean {
+    const stop = this.#stops.get(actor)
+    if (!stop) return false
+    if (name === 'start_task') stop.wants = true
+    this.#tell()
+    return true
+  }
+
+  /** `caller` calls a tool that does `does`; answers what hears that the call ended. */
+  began(caller: LiveCaller, session: Session, record: CallRecord, title: string, does?: readonly string[]): () => void {
+    const work = this.#workOf(caller, session)
+    work.last = Date.now()
+    if (record.task.task !== undefined) work.task = record.task.task
+    const at = placeOf(does)
+    work.calls.set(record.id, { record, title, ...(at === undefined ? {} : { at }) })
+    record.tell = () => {
+      this.#takeStep(work, record)
+      this.#tell()
+    }
+    record.tell()
+    return () => {
+      this.#takeStep(work, record)
+      work.calls.delete(record.id)
+      work.last = Date.now()
+      if (work.step?.id === record.id) work.step.over = true
+      // What the call still started while it was being stopped is called off too.
+      if (work.stop) this.#callOff(work, work.stop)
+      this.#tell()
+    }
+  }
+
+  /**
+   * Download `id` was asked for, by the agent whose call is under way or by anyone else: that agent's to have called off
+   * when it was `queued` for it, and no other agent's any more.
+   */
+  downloadAsked(id: string, queued: boolean): void {
+    const call = callUnderWay.getStore()?.id
+    const work = call === undefined ? undefined : [...this.#works.values()].find(({ calls }) => calls.has(call))
+    for (const [agent, { files }] of this.#fetched) if (agent !== work?.id) files.delete(id)
+    if (!work || !queued) return
+    const fetched = this.#fetched.get(work.id) ?? { caller: work.caller, files: new Set() }
+    fetched.files.add(id)
+    this.#fetched.set(work.id, fetched)
+  }
+
+  /** A new task of `actor` begins, which has its own time, cost and pictures. */
+  taskBegan(actor: Actor, title: string): void {
+    const work = this.#works.get(actor)
+    if (!work) return
+    Object.assign(work, { task: title, since: Date.now(), before: work.session.generated(actor) })
+    this.#tell()
+  }
+
+  /**
+   * Stops agent `id` for the person `by`: what it does is aborted, its runs that are not over are called off, and what it
+   * calls next is refused.
+   */
+  stop(id: string, by: RunOrigin): void {
+    const work = this.#mine(id)
+    // From another page, or by a second press: what the first came to stays told.
+    if (work.stop) return
+    const { session, caller } = work
+    const stop: Stop = {
+      at: Date.now(),
+      caller,
+      runs: [],
+      downloads: 0,
+      files: new Set(),
+      made: session.generated(id) - work.before,
+      counts: { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 },
+      entry: '',
+    }
+    work.stop = stop
+    work.last = stop.at
+    // A turn of the built-in agent is over once stopped, so there is nothing of it to refuse later.
+    if (!isBuiltin(caller.actor)) this.#stops.set(caller.actor, stop)
+    work.halt.abort(new Error('stopped'))
+    work.halt = new AbortController()
+    work.end?.()
+    this.#callOff(work, stop)
+    this.#count(stop, session)
+    stop.entry = this.#record(by, session, '停止', caller, stop.counts)
+    this.#counted.set(stop, session)
+    this.#tell()
+  }
+
+  /** Calls off the runs and downloads of `work` that are not over, and counts each to `stop` once, however often it looks. */
+  #callOff(work: Work, stop: Stop): void {
+    const { session } = work
+    // Not one a run before it left open, which no run waits for.
+    const out = session.paidRequests().filter((r) => !r.charged && ['sending', 'sent', 'cancelling'].includes(r.status))
+    for (const node of this.#runsOf(work)) {
+      const run = session.runs.latest(node)
+      const known = stop.runs.find((r) => r.node === node && r.run === run)
+      const requests: CalledOff['requests'] = known?.requests ?? new Map()
+      for (const r of out) if (r.node === node && !stop.runs.some((o) => o.requests.has(r.id))) requests.set(r.id, undefined)
+      if (known) continue
+      const call = session.runs.origin(node)?.call
+      const made = call === undefined ? 0 : session.generated(call, node)
+      stop.runs.push({ node, ...(run === undefined ? {} : { run }), call, made, requests })
+      session.runs.cancel(node)
+    }
+    const own = this.#fetched.get(work.id)?.files
+    for (const id of this.#downloadsOf(work)) {
+      if (!own?.has(id) || stop.files.has(id)) continue
+      const files = this.#downloads.filesOf(id)
+      if (!files.every((file) => own.has(file))) {
+        // Someone else wants part of it, so it goes on, and is not this agent's any more.
+        for (const file of files) own.delete(file)
+        continue
+      }
+      // One more file of a download that was called off already is no further download.
+      if (!files.some((file) => stop.files.has(file))) stop.downloads += 1
+      for (const file of files) stop.files.add(file)
+      this.#downloads.cancel(id)
+    }
+  }
+
+  /** Lets agent `id` go on that was stopped, whichever project it was stopped in, as the person `by` says. */
+  resume(id: string, by: RunOrigin): void {
+    const stop = this.#stops.get(id as Actor)
+    if (!stop) throw new KernelError('not-found', '这个 Agent 没有被停止')
+    this.#stops.delete(id as Actor)
+    const session = this.#open()
+    if (session) this.#record(by, session, '继续', stop.caller)
+    const work = this.#works.get(id)
+    if (work) {
+      delete work.stop
+      work.last = Date.now()
+    }
+    this.#tell()
+  }
+
+  /** Has the activity of `session` say that `by` did `what` to the agent of `caller`; answers its entry. */
+  #record(by: RunOrigin, session: Session, what: string, { name = 'Agent' }: LiveCaller, stopped?: AgentStopped): string {
+    const id = randomUUID()
+    session.activity?.add({
+      id,
+      at: Date.now(),
+      kind: 'agent',
+      actor: by.actor,
+      // Of the one person at a computer nothing more is said, as of what they edit.
+      ...(by.accountName === undefined ? {} : { name: by.accountName, account: by.account }),
+      title: `${what}「${name}」`,
+      ...(stopped ? { stopped } : {}),
+      outcome: 'done',
+    })
+    return id
+  }
+
+  /** Forgets that `actor` was stopped, whose token is no more. */
+  gone(actor: Actor): void {
+    if (this.#stops.has(actor)) this.#fetched.delete(actor)
+    if (this.#stops.delete(actor) && this.#works.delete(actor)) this.#tell()
+  }
+
+  /** The person whose agent `id` is, for whoever wants to stop it or let it go on. */
+  ownerOf(id: string): string | undefined {
+    return (this.#stops.get(id) ?? this.#mine(id)).caller.account
+  }
+
+  /** The agents at work in the open project and those stopped: those the person has something to do with first (`rank`), each the one begun last. */
+  list(): AgentAtWork[] {
+    const session = this.#open()
+    const now = Date.now()
+    for (const [stop, its] of this.#counted) {
+      // A closed project is not held in memory for its counts, which stay as last told.
+      if (its === session) this.#count(stop, its)
+      else this.#counted.delete(stop)
+    }
+    for (const [id, work] of this.#works) if (work.session !== session || this.#isOver(work, now)) this.#works.delete(id)
+    if (session) for (const [actor, stop] of this.#stops) if (!this.#works.has(actor)) this.#workOf(stop.caller, session)
+    for (const [agent, { caller, files }] of this.#fetched) {
+      if (!session || this.#works.has(agent)) continue
+      if ([...files].some((id) => this.#downloads.underWay(id))) this.#workOf(caller, session)
+      else this.#fetched.delete(agent)
+    }
+    return [...this.#works.values()]
+      .sort((a, b) => b.since - a.since)
+      .map((work) => this.#viewOf(work, now))
+      .sort((a, b) => rank(a) - rank(b))
+  }
+
+  /** Something the agents did elsewhere moved, such as a run's request or the ledger. */
+  changed(): void {
+    if (this.#works.size || this.#counted.size) this.#tell()
+  }
+
+  #mine(id: string): Work {
+    const work = this.#works.get(id)
+    if (!work || work.session !== this.#open()) throw new KernelError('not-found', '这个 Agent 已经不在工作了')
+    return work
+  }
+
+  #workOf(caller: LiveCaller, session: Session): Work {
+    const { actor } = caller
+    const id = idOf(caller)
+    const now = Date.now()
+    const had = this.#works.get(id)
+    if (had && had.session === session && !this.#isOver(had, now)) {
+      had.caller = { ...had.caller, ...caller }
+      had.last = now
+      return had
+    }
+    const stop = isBuiltin(actor) ? undefined : this.#stops.get(actor)
+    const work: Work = {
+      id,
+      colour: this.#freeColour(id),
+      caller,
+      session,
+      since: now,
+      last: now,
+      before: session.generated(id),
+      calls: new Map(),
+      halt: new AbortController(),
+      ...(stop ? { stop } : {}),
+    }
+    this.#works.set(id, work)
+    if (!this.#heard.has(session)) {
+      this.#heard.add(session)
+      session.runs.listen(() => this.changed())
+      session.ledger.listen(() => this.changed())
+    }
+    return work
+  }
+
+  /** The first colour none of the others at work has, or of those the fewest have. */
+  #freeColour(id: string): number {
+    const had = Array.from({ length: COLOURS }, () => 0)
+    for (const work of this.#works.values()) if (work.id !== id) had[work.colour]! += 1
+    return had.indexOf(Math.min(...had))
+  }
+
+  /** `record` is what `work` does now: at the card it wrote to last, or at the first it was pointed at. */
+  #takeStep(work: Work, record: CallRecord): void {
+    const call = work.calls.get(record.id)
+    if (!call) return
+    const given = record.given.map((id) => ({ id, name: nameOf(work.session.bus.document, id) }))
+    const all = record.targets.length ? record.targets : given
+    const target = record.targets.at(-1) ?? given[0]
+    work.step = {
+      id: record.id,
+      title: call.title,
+      ...(target ? { at: filmPlace(target.id) ? ('film' as const) : ('canvas' as const), target } : call.at && { at: call.at }),
+      ...(all.length > 1 ? { more: all.length - 1 } : {}),
+    }
+  }
+
+  /** The pictures whose runs `work` started that are not over; one held since a restart waits for its person, not for it. */
+  #runsOf({ id, caller, session }: Work): string[] {
+    const states = session.runs.states().filter((r) => r.state === 'running' || (r.state === 'queued' && !r.paused))
+    return states
+      .sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running'))
+      .flatMap(({ node }) => {
+        const origin = session.runs.origin(node)
+        return (isBuiltin(caller.actor) ? origin?.turn === id : origin?.actor === caller.actor) ? [node] : []
+      })
+  }
+
+  #downloadsOf = (work: Work): string[] => [...(this.#fetched.get(work.id)?.files ?? [])].filter((id) => this.#downloads.underWay(id))
+
+  #isOver(work: Work, now: number): boolean {
+    if (work.end || work.calls.size || this.#runsOf(work).length || this.#downloadsOf(work).length) return false
+    if (!isBuiltin(work.caller.actor)) return !work.stop && now - work.last >= OVER_MS
+    return !work.stop || now - work.stop.at >= SILENT_MS
+  }
+
+  /** Counts what `stop` came to by now, and has its entry say so. */
+  #count(stop: Stop, session: Session): void {
+    const { caller, runs, downloads } = stop
+    const since = session.ledger.runs().filter((e) => e.at >= stop.at && e.actor === caller.actor && e.cost.some((c) => c.amount > 0))
+    const late = ({ call, node, made }: CalledOff) => (call === undefined ? 0 : session.generated(call, node) - made)
+    const counts = stoppedOf(
+      runs,
+      session.paidRequests(),
+      ({ call, node }) => since.some((e) => e.call === call && !!e.targets?.includes(node)),
+      (run) => late(run) > 0,
+      { downloads, kept: runs.reduce((sum, run) => sum + late(run), stop.made) },
+    )
+    if (stop.entry && !isDeepStrictEqual(counts, stop.counts)) session.activity?.amend(stop.entry, { stopped: counts })
+    stop.counts = counts
+  }
+
+  #viewOf(work: Work, now: number): AgentAtWork {
+    const { id, caller, session, step, task, stop, calls } = work
+    const runs = this.#runsOf(work)
+    // Those being made come first, so none is where the first only waits.
+    const making = session.runs.states().some((r) => r.node === runs[0] && r.state === 'running')
+    const downloads = this.#downloadsOf(work)
+    const [waiting] = [...calls.values()].flatMap(({ record }) => [...record.asking])
+    const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || work.end !== undefined
+    const builtin = isBuiltin(caller.actor)
+    // With no call under way, what it does is what it had made.
+    const made: AgentStep | undefined =
+      !calls.size && runs[0] !== undefined
+        ? {
+            id: `run:${runs[0]}`,
+            title: making ? '正在生成' : '排队中',
+            at: 'canvas',
+            target: { id: runs[0], name: nameOf(session.bus.document, runs[0]) },
+            ...(runs.length > 1 ? { more: runs.length - 1 } : {}),
+          }
+        : !calls.size && downloads.length
+          ? { id: 'downloads', title: '正在下载模型', at: 'models' }
+          : undefined
+    return {
+      id,
+      actor: caller.actor,
+      colour: work.colour,
+      ...(caller.name === undefined ? {} : { name: caller.name }),
+      ...(caller.account === undefined ? {} : { account: caller.account }),
+      ...(caller.accountName === undefined ? {} : { person: caller.accountName }),
+      ...(task === undefined ? {} : { task }),
+      ...((made ?? step) ? { step: { ...(made ?? step)! } } : {}),
+      runs: runs.length,
+      ...(waiting === undefined ? {} : { waiting }),
+      ...(!busy && !stop && now - work.last >= SILENT_MS ? { silent: work.last } : {}),
+      spent: builtin ? session.ledger.turn(id).total : session.ledger.spent(caller.actor, work.since),
+      ...(stop ? { stopped: { ...stop.counts, ...(stop.wants ? { wants: true } : {}) } } : {}),
+    }
+  }
+
+  /** Tells the pages, `TELL_MS` apart at the least; what came to be meanwhile is told at the end of that. */
+  #tell(): void {
+    this.#wake()
+    if (this.#telling) {
+      this.#again = true
+      return
+    }
+    this.#emit()
+    this.#telling = setTimeout(() => {
+      this.#telling = undefined
+      if (!this.#again) return
+      this.#again = false
+      this.#tell()
+    }, TELL_MS).unref()
+  }
+
+  /** Looks again when the next agent will have been silent for so long that it is said, or that it is over. */
+  #wake(): void {
+    clearTimeout(this.#waking)
+    const now = Date.now()
+    const next = [...this.#works.values()].flatMap(({ last, stop }) => [last + SILENT_MS, last + OVER_MS, (stop?.at ?? 0) + SILENT_MS])
+    const at = Math.min(...next.filter((t) => t > now))
+    if (at < Infinity) this.#waking = setTimeout(() => this.#tell(), at - now).unref()
+  }
+}

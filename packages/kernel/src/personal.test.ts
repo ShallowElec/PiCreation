@@ -125,3 +125,21 @@ it.each([
     allowsUnlisted: false,
   })
 })
+
+it('tells everyone in a shared project which agents are at work, whose they are, and what one spends to its person alone', () => {
+  const agent = {
+    id: 'external:x',
+    actor: 'external:x',
+    name: 'Codex',
+    account: 'a',
+    person: '小林',
+    colour: 0,
+    runs: 0,
+    spent: spentOf('a'),
+  } as const
+  const heard = (principal: Principal) => personal('agents', [agent], { principal, client: undefined })[0]
+  const { person, spent, ...bare } = agent
+  expect(heard(of('a'))).toEqual({ ...bare, spent })
+  expect(heard(of('b'))).toEqual({ ...bare, person })
+  expect(heard({ ...of('b'), projectOwner: '小林' })).toEqual({ ...bare, person, locked: true })
+})

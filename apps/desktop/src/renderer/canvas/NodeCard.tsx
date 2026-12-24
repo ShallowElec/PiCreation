@@ -32,10 +32,12 @@ import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { withoutSetting } from '@picreation/kernel/shared/shotPlaces'
 import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
+import { AgentMark } from '../agent/AgentMark'
 import * as act from '../actions'
 import {
   Alert,
@@ -130,6 +132,8 @@ import { InputPorts } from './Ports'
 import { runLook } from './runLook'
 import { Instead } from './RunStatus'
 import { blockerWords, type RunStep } from './stepState'
+import { updateOnCard } from '../film/settingPictures'
+import { useCast } from './hooks/useCast'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown, type NotMade } from './hooks/useDraft'
 import { useNewPicture } from './hooks/useNewPicture'
@@ -427,8 +431,6 @@ interface CardProps {
   pulse: Pulse | null
   /** A search is open that does not find it. */
   dimmed: boolean
-  /** The agent's running turn has written to it. */
-  agent: boolean
   /** Someone else with the project open who has it selected. */
   seenBy?: Presence | undefined
   actions: CardActions
@@ -525,11 +527,10 @@ function PictureCardView(props: CardProps) {
     drop,
     wired,
     feeds,
-    takes,
+    takes: dragTakes,
     away,
     pulse,
     dimmed,
-    agent,
     seenBy,
     actions,
     also,
@@ -615,6 +616,7 @@ function PictureCardView(props: CardProps) {
       }
     })
   }, [linkedKey, mayEdit, store])
+  const cast = useCast(store, id)
   const [justMade, seen] = useJustMade(p, run, selected)
   // The start it waits on, carried over from the new picture a press away made it from (`awaitingStart`).
   const awaited = useStore(store, (s) => s.awaitingStart?.picture === id)
@@ -627,10 +629,11 @@ function PictureCardView(props: CardProps) {
   const liked = !!p.results[p.current]?.liked
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
-    `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}${agent ? ' by-agent' : ''}` +
-    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${takes ? ' taking' : ''}`
+    `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}` +
+    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${dragTakes ? ' taking' : ''}`
   const dropHue = drop && !drop.choose && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
+  const mark = <AgentMark store={store} place={id} />
   const media = { height: rect.h }
 
   if (tier === 'dot')
@@ -638,6 +641,7 @@ function PictureCardView(props: CardProps) {
       <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
         <div className="card2d-box" style={media}>
           {ring}
+          {mark}
         </div>
       </div>
     )
@@ -648,6 +652,7 @@ function PictureCardView(props: CardProps) {
           <div className="card2d-media">{shown && <img src={shown} alt={p.name} draggable={false} />}</div>
           {liked && <span className="card2d-liked-dot" role="img" aria-label="喜欢" />}
           {ring}
+          {mark}
         </div>
       </div>
     )
@@ -722,6 +727,7 @@ function PictureCardView(props: CardProps) {
         {older > 0 && <span className="card2d-peek far" />}
         {older > 0 && <span className="card2d-peek" />}
         <div className="card2d-box">
+          {mark}
           <div className="card2d-media" style={media}>
             {overview ? (
               <JustMade
@@ -794,8 +800,12 @@ function PictureCardView(props: CardProps) {
                 <CardInputs
                   store={store}
                   model={recipe.model}
+                  takesNegative={takes(backend, recipe).negative}
                   output={recipe.output}
                   linked={linkedInputs}
+                  cast={cast}
+                  takeOff={(entityId) => void act.takeSettingOff(id, entityId)}
+                  update={(entityId) => updateOnCard(store, id, entityId)}
                   hasPromptLink={!!fromText}
                   expanded={solo}
                   mayEdit={mayEdit}
@@ -811,6 +821,7 @@ function PictureCardView(props: CardProps) {
                     from={fromText}
                     mode={storedTextMode(node)}
                     prompt={words}
+                    settings={cast}
                     own={own}
                     invalid={!prompted(backend, p) ? '当前工作流不接收提示词' : undefined}
                     {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})}
@@ -893,7 +904,15 @@ function PictureCardView(props: CardProps) {
             </div>
           )}
           {p.recipe && (
-            <InputPorts store={store} model={p.recipe.model} output={p.recipe.output} h={rect.h} wired={wired} takes={takes} drop={drop} />
+            <InputPorts
+              store={store}
+              model={p.recipe.model}
+              output={p.recipe.output}
+              h={rect.h}
+              wired={wired}
+              takes={dragTakes}
+              drop={drop}
+            />
           )}
           <span
             className={`card2d-out${feeds ? ' fed' : ''}`}
@@ -1077,15 +1096,18 @@ export function DraftCard({
   }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
+  const of = act.draftOf(doc, draft)
   const { blocked, issue, starts, choosing, menu, go, cost, ready } = useNewPicture({
     store,
     recipe,
     others,
     inputs: draft.inputs,
+    of,
     change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
     create: (cost) => create(true, others, cost),
     runKey,
   })
+  const cast = act.newCast({ doc, backend }, of, draft.inputs, recipe)
   const spec = modelInputs(backend, recipe.model, recipe.output)
   const takesPrompt = spec.prompt
   const linkedInputs: LinkedInput[] = pictures.map((input, index) => {
@@ -1307,8 +1329,11 @@ export function DraftCard({
             <CardInputs
               store={store}
               model={recipe.model}
+              takesNegative={takes(backend, recipe).negative}
               output={recipe.output}
               linked={linkedInputs}
+              cast={cast}
+              takeOff={(entityId) => change((d) => ({ ...d, ...withoutSetting(act.draftOf(store.state.doc, d), entityId) }))}
               hasPromptLink={!!fromText}
               expanded
               mayEdit
@@ -1322,6 +1347,7 @@ export function DraftCard({
                   from={fromText}
                   mode={act.draftTextMode(draft)}
                   prompt={words}
+                  settings={cast}
                   own={field}
                   invalid={!takesPrompt ? '当前工作流不接收提示词' : undefined}
                   unlink={() => change(({ textMode: _kept, ...d }) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
@@ -1715,6 +1741,7 @@ export const TextCard = memo(function TextCard({
         </TitleRow>
       )}
       <div className="card2d-box" style={{ height: rect.h }}>
+        <AgentMark store={store} place={id} />
         {/* Too far to read its words, it shows what it is, as a picture shows its thumbnail. */}
         {tier === 'block' && (
           <span className="card2d-kind" role="img" aria-label={text.name}>
@@ -1820,6 +1847,7 @@ export const OtherCard = memo(function OtherCard({
     >
       {near && <TitleRow icon={<Plugin />} name={view.title} titled={titled} />}
       <div className="card2d-box" style={{ height: rect.h }}>
+        <AgentMark store={store} place={id} />
         {near &&
           (view.kind === 'undrawn' ? (
             <PluginMount

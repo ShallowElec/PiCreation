@@ -81,6 +81,12 @@ it('says who did what, what changed, and why a step came to nothing', async () =
   for (const words of ['Codex', '修改参数「灯塔」', '步数：4 → 8', '删除图片', '被拒', '没有权限']) expect(view.text()).toContain(words)
 })
 
+it('says what became of the work of an agent the person stopped', async () => {
+  const stopped = { cancelled: 2, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 3 }
+  const { text } = await shown(page([entry('s', { kind: 'agent', actor: 'user', name: undefined, title: '停止「Codex」', stopped })]))
+  expect(text()).toMatch(/停止「Codex」.*取消 2 个，保留 3 张/)
+})
+
 it('goes to the card a step was of, and offers none for one deleted since', async () => {
   const gone = entry('b', { title: '移动', targets: [{ id: 'p2', name: '渡轮' }] })
   const view = await shown(page([gone, entry('a', { targets: [{ id: 'p1', name: '灯塔' }] })]))
