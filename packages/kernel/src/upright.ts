@@ -40,6 +40,8 @@ export async function liesTurned(file: string): Promise<boolean> {
   return isTurned
 }
 
+const DAMAGED = '图片已损坏，无法读取'
+
 /** The picture of `bytes` turned as its tag says, and with all else it holds. */
 async function turned(bytes: Uint8Array): Promise<Uint8Array> {
   // What a page shows of a photo cut off in transfer is worth handing on, too.
@@ -55,15 +57,30 @@ async function turned(bytes: Uint8Array): Promise<Uint8Array> {
   if (format === 'jpeg') image.jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
   if (format === 'webp') image.webp(Buffer.from(bytes).includes('VP8L') ? { lossless: true } : { quality: 95 })
   return image.toBuffer().catch((error: unknown) => {
-    throw new KernelError('refused', '图片已损坏，无法读取', { cause: error })
+    throw new KernelError('refused', DAMAGED, { cause: error })
   })
+}
+
+/** Refuses a picture that is cut off or cannot be read: it would show in part or not at all, and no engine takes it. */
+async function refuseDamaged(bytes: Uint8Array): Promise<void> {
+  const sharp = await loadSharp()
+  // One pixel of it takes reading the whole file, and never holds it all unpacked.
+  await sharp(bytes, { failOn: 'truncated', limitInputPixels: false, sequentialRead: true })
+    .resize(1, 1, { fit: 'fill' })
+    .raw()
+    .toBuffer()
+    .catch((error: unknown) => {
+      throw new KernelError('refused', DAMAGED, { cause: error })
+    })
 }
 
 /**
  * The bytes to store for a picture that a person brings into a project: as they came, or, for a WebP that lies otherwise
- * than it shows, turned. An animated one stays as it is, for only its first frame would be left.
+ * than it shows, turned. An animated one stays as it is, for only its first frame would be left. One that is damaged is
+ * refused.
  */
 export async function asBroughtIn(bytes: Uint8Array): Promise<Uint8Array> {
+  await refuseDamaged(bytes)
   if (Buffer.from(bytes.subarray(8, 12)).toString('latin1') !== 'WEBP') return bytes
   // One that cannot be read is for whoever shows it to say so.
   const image = (await loadSharp())(bytes)

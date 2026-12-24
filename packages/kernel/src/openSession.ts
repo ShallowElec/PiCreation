@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
@@ -17,13 +17,13 @@ import { inWords, UNKNOWN } from './shared/reason'
 import { newPictureRecipe } from './shared/standing'
 
 /**
- * Opens the project in `dir`, and returns how to start it, with the runs kept from its last time, as a session wired to
- * the kernel's backends, log and events. The caller closes its current session between the two, reading which one that
- * is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has its session
- * closed rather than left running. The kept runs and the ledger are read only at the start, so when the project is the one
- * that was open, they hold what that session's runs left and spent as they stopped.
+ * Opens the project in `dir`, and returns its name and how to start it, with the runs kept from its last time, as a
+ * session wired to the kernel's backends, log and events. The caller closes its current session between the two, reading
+ * which one that is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has
+ * its session closed rather than left running. The kept runs and the ledger are read again at the start, so when the
+ * project is the one that was open, they hold what that session's runs left and spent as they stopped.
  */
-export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
+export async function openSession(parts: KernelParts, dir: string, name: string): Promise<{ name: string; start: () => Promise<Session> }> {
   const { dataDir, version, logs, projects } = parts
   // One made here only now is not the one that was in this folder before. With its `assets/` there it is that one, which
   // lost its file.
@@ -31,9 +31,16 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
   const keptFile = KeptRuns.fileOf(dataDir, dir)
   await mkdir(dirname(keptFile), { recursive: true })
-  return async () => {
-    const kept = await keptRuns(parts, keptFile, dir)
-    return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
+  for (const file of [keptFile, join(dir, LEDGER)])
+    await readFile(file).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+  return {
+    name: project.name,
+    async start() {
+      const kept = await keptRuns(parts, keptFile, dir)
+      return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
+    },
   }
 }
 

@@ -174,4 +174,17 @@ describe('asBroughtIn', () => {
     const bytes = await (await stored()).toBuffer()
     expect(await asBroughtIn(bytes)).toBe(bytes)
   })
+
+  it.each(['png', 'jpeg', 'webp'] as const)('refuses a %s that was cut in half', async (format) => {
+    // Noise, as an even picture may be whole by the middle of its file.
+    const noise = sharp({
+      create: { width: 200, height: 200, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 40 } },
+    })
+    const bytes = await noise.toFormat(format).toBuffer()
+    expect(await asBroughtIn(bytes)).toBe(bytes)
+    await expect(asBroughtIn(bytes.subarray(0, bytes.length / 2))).rejects.toMatchObject({
+      code: 'refused',
+      message: '图片已损坏，无法读取',
+    })
+  })
 })

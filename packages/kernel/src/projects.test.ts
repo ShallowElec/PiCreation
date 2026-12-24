@@ -10,6 +10,7 @@ import { OWNER } from './auth'
 import { PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
 import { lockProject } from './lock'
+import { Project } from './project'
 import { MOVING_NOW, Projects } from './projects'
 import { emptyEpisode, filmEdit, filmPlace, readFilm } from './shared/film'
 import { defaultRecipe, IMAGE } from './shared/image'
@@ -194,6 +195,17 @@ it('calls a recent that is gone or cannot be read what it was called when last l
   const later = new Date(Date.now() + 60_000)
   await utimes(join(damaged, 'project.json'), later, later)
   expect((await library.list(OWNER)).map((p) => p.name)).toEqual(['海边灯塔', '旧城'])
+})
+
+it.each([
+  ['other JSON', { hello: 1 }],
+  ['a list', []],
+  ['a document with a card that is none', { version: FORMAT, name: 'A', document: { nodes: { a: 1 }, edges: {} } }],
+])('lists a project whose file holds %s as damaged, as opening it says', async (_, json) => {
+  const dir = await project(join(folder, 'A'))
+  await writeFile(join(dir, 'project.json'), JSON.stringify(json))
+  await expect(Project.open(dir, 'A', '1.2.3')).rejects.toThrow('项目文件已损坏，无法读取')
+  expect(await library.list(OWNER)).toMatchObject([{ dir, problem: '项目文件已损坏，无法读取' }])
 })
 
 it('forgets a recent without touching its folder', async () => {
