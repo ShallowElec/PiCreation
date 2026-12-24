@@ -1,7 +1,7 @@
 import { kindOf, readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
 import { readFilm, type Entity, type EntityRevision, type Film, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
-import { makePicture } from '../actions'
+import { makePicture, once } from '../actions'
 import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import type { SaidCost } from '../canvas/prices'
@@ -190,15 +190,8 @@ export function madeHere(store: Store, entityId: string): { own: ReadonlySet<str
  * Makes a picture of setting `entity` as a card of the canvas; it is the setting's main one as it comes in, if that has
  * none then. Until its run shows, `State.starting` has the setting, and a second press orders nothing.
  */
-export async function makeFor(store: Store, entity: Entity, recipe: Recipe, said: SaidCost | undefined): Promise<void> {
-  if (store.state.starting.has(entity.id)) return
-  store.set({ starting: new Map([...store.state.starting, [entity.id, entity.name]]) })
-  try {
-    await makePicture(store, recipe, said, (card) => becomesMain(store, entity, card))
-  } finally {
-    store.set({ starting: new Map([...store.state.starting].filter(([id]) => id !== entity.id)) })
-  }
-}
+export const makeFor = (store: Store, entity: Entity, recipe: Recipe, said: SaidCost | undefined): Promise<void> =>
+  once(store, entity.id, undefined, () => makePicture(store, recipe, said, (card) => becomesMain(store, entity, card)))
 
 function becomesMain(store: Store, entity: Entity, card: string): void {
   madeOf(store).set(card, entity.id)

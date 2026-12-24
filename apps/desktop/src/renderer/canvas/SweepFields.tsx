@@ -30,7 +30,7 @@ import {
   type AxisKind,
   type Cell,
 } from '@picreation/kernel/shared/sweep'
-import type * as act from '../actions'
+import * as act from '../actions'
 import { Key, Off } from '../icons'
 import { gridNames, loraName, modelName, pickTier } from '../labels'
 import { useStore, type Store } from '../store'
@@ -393,6 +393,7 @@ export function SweepFields({
   const library = useStore(store, (s) => s.models)
   const plugins = useStore(store, (s) => s.plugins)
   const envs = useStore(store, (s) => s.envs)
+  const ordering = useStore(store, (s) => s.starting.has(act.gridOf(id)))
   const principal = useStore(store, (s) => s.principal)
   // What keeps a cell from running here, as a card says it, which the grid then adds without starting.
   const stop = (r: Recipe) => {
@@ -445,13 +446,13 @@ export function SweepFields({
         {/* Waiting is no mistake: aria-disabled keeps the tip of what is left to set in reach. */}
         <button
           className="chip"
-          disabled={status.bad}
+          disabled={status.bad || ordering}
           aria-disabled={'waiting' in plan ? 'true' : undefined}
           aria-description={'waiting' in plan ? WAITING : undefined}
           data-tip={'waiting' in plan ? WAITING : undefined}
           onClick={() => 'cells' in plan && create(plan.cells, plan.title, status.prices)}
         >
-          生成网格
+          {ordering ? '生成中' : '生成网格'}
         </button>
       </div>
     </div>

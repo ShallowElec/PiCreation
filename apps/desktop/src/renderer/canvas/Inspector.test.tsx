@@ -2043,7 +2043,13 @@ it.each<[string, ReturnType<typeof storyOf>, string]>([
   await page.settle()
   await page.click('对比与网格')
   await page.type('横轴的值', '3, 5')
+  const answer = Promise.withResolvers<{ grant?: string }>()
+  run.mockReturnValueOnce(answer.promise)
   await page.click('生成网格')
+  expect(gridButton(page)).toMatchObject({ disabled: '' })
+  expect(page.text()).toContain('生成中')
+  await page.settle(() => answer.resolve({}))
+  expect(page.text()).toContain('生成网格')
   const { nodes } = execute.mock.calls[0]?.[0].args as { nodes: ReturnType<typeof picture>[] }
   expect({
     weighed: run.mock.calls[0]?.[1]?.planned?.map(({ recipe }) => recipe.prompt),
