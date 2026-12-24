@@ -3,6 +3,7 @@ export {
   type Broadcast,
   type Invocation,
   type Outcome,
+  type StepNews,
   type Travel,
   type Undone,
   type UndoPreview,

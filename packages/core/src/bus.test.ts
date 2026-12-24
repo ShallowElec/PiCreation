@@ -10,7 +10,7 @@ const rethrow = (error: unknown) => {
   throw error
 }
 
-function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'prose' | 'shown'> = {}) {
+function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'prose' | 'shown' | 'onStep'> = {}) {
   let n = 0
   const bus = new CommandBus(builtinCommands, { newId: () => `id${++n}`, onListenerError: rethrow, ...options })
   const run = (command: string, args: unknown, extra: Partial<Invocation> = {}) => bus.execute({ command, args, actor: 'user', ...extra })
@@ -23,6 +23,22 @@ function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'pros
 }
 
 describe('CommandBus', () => {
+  it('tells of a step under one id as it is made, joined, undone and redone, and not of what the app does', () => {
+    const steps: [number, string][] = []
+    const { bus, run, create } = setup({ onStep: ({ id, kind }) => steps.push([id, kind]) })
+    const node = create({ turn: 't' })
+    run('node.setParams', { id: node, params: { prompt: 'a fox' } }, { turn: 't' })
+    run('node.setParams', { id: node, params: { seed: 1 } }, { actor: 'system' })
+    bus.undo({ actor: 'user' })
+    bus.redo({ actor: 'user' })
+    expect(steps).toEqual([
+      [1, 'done'],
+      [1, 'done'],
+      [1, 'undo'],
+      [1, 'redo'],
+    ])
+  })
+
   it('applies commands, bumps the revision and broadcasts the changed records', () => {
     const { bus, run, create } = setup()
     const seen: Broadcast[] = []

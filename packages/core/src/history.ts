@@ -16,6 +16,8 @@ import { merge, type Clash } from './merge'
 import type { Remainder, Texts, Words } from './words'
 
 export interface HistoryEntry {
+  /** The revision its first write was made at, which an undo and a redo keep: it names the step while the document is open. */
+  id: number
   actor: Actor
   label: string
   /** Set for a turn's commands; they form one entry until the turn ends. */
