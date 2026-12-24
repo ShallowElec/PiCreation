@@ -50,7 +50,7 @@ const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)))
  * Goes over `count` lines of `length` pixels in bands of about a megapixel, with a turn for whatever else waits after
  * each: the kernel does this work on its one thread, where all of a photo at once would hold up everything for seconds.
  */
-async function inBands(count: number, length: number, work: (from: number, to: number) => void): Promise<void> {
+export async function inBands(count: number, length: number, work: (from: number, to: number) => void): Promise<void> {
   const band = Math.ceil(2 ** 20 / length)
   for (let at = 0; at < count; at += band) {
     work(at, Math.min(count, at + band))
@@ -191,12 +191,12 @@ export function paste(into: Bitmap, b: Bitmap, at: { x: number; y: number }, fad
   }
 }
 
-/** `mask` in black and white alone: white wherever it is not black. */
-export async function solid(mask: Bitmap): Promise<Bitmap> {
+/** `mask` in black and white alone: white wherever it is not black, or at least `least`. */
+export async function solid(mask: Bitmap, least = 1): Promise<Bitmap> {
   const data = new Uint8Array(mask.data.length)
   await inBands(mask.height, mask.width, (from, to) => {
     for (let i = from * mask.width * 4; i < to * mask.width * 4; i += 4) {
-      data[i] = data[i + 1] = data[i + 2] = mask.data[i] ? 255 : 0
+      data[i] = data[i + 1] = data[i + 2] = (mask.data[i] ?? 0) >= least ? 255 : 0
       data[i + 3] = 255
     }
   })

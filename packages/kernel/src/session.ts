@@ -315,9 +315,14 @@ const placesOf = ({ id, shown }: StepCheck, places: RunPlaces): NamedPlaces =>
  */
 function sentTo({ to, request }: PaidRequest, { output, model, tier, width, height, duration }: Recipe): NamedPlaces {
   if (!to || !request) return {}
-  const task = request.task ?? (request.mask ? 'inpaint' : 'image-to-image')
   const card = { output, model, tier, width, height, duration }
-  return { [task]: { backend: to.backend, name: to.platform, model: request.model, tier: request.tier, card, paid: {} } }
+  const place = { backend: to.backend, name: to.platform, model: request.model, tier: request.tier, card, paid: {} }
+  // A model shown a selection is asked for an edit from words, whichever of these the step makes (`ModelChoice.selection`).
+  const tasks =
+    request.task === 'instruct-edit'
+      ? ['instruct-edit', 'inpaint', 'erase']
+      : [request.task ?? (request.mask ? 'inpaint' : 'image-to-image')]
+  return Object.fromEntries(tasks.map((task) => [task, place]))
 }
 
 export class Session {

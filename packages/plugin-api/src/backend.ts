@@ -137,6 +137,18 @@ export interface ModelField {
 /** A recipe setting a model may take: the description, what must not appear, the seed, steps, CFG, size and a video's length. */
 export type ModelSetting = 'prompt' | 'negative' | 'seed' | 'steps' | 'cfg' | 'size' | 'duration'
 
+/**
+ * How a model that edits from words is shown a part of a picture: `fill` paints it over in `colour`, `outline` draws its
+ * edge in it. `words`, in the language the model reads best, say what the colour stands for and what to do there;
+ * `{prompt}` in them is what the person wrote.
+ */
+export interface SelectionWay {
+  as: 'fill' | 'outline'
+  /** As #rrggbb. */
+  colour: string
+  words: string
+}
+
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
   /**
@@ -148,6 +160,13 @@ export interface ModelChoice extends Choice {
   levels?: Record<string, QualityLevel>
   /** What it can do; left out, what the backend's catalog says. */
   capabilities?: Capability[]
+  /**
+   * For a model that takes no mask but edits a picture as words say (`instruct-edit`), how it is shown what to paint anew
+   * (`redraw`), what to take out (`erase`) and the margins of a picture made wider (`extend`). With `redraw` it counts as
+   * able to `inpaint`, with `erase` to `erase`: the app marks the picture, asks for an `instruct-edit` of it and puts back
+   * only what was asked for, so its backend never gets either task.
+   */
+  selection?: { redraw?: SelectionWay; erase?: SelectionWay; extend?: SelectionWay }
   /** Picture inputs that share one list or a single source, or are required by a marked workflow. */
   imageInputs?: {
     mode?: 'references' | 'source'

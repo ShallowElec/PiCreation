@@ -52,6 +52,8 @@ export interface EngineCall {
   count?: number
   /** A redraw through a mask; `mask`, when known, is that mask's file, which tells the region it draws. */
   masked?: boolean
+  /** A redraw in `extend` mode. */
+  extend?: boolean
   mask?: string
   /**
    * For a redraw through a mask the run has yet to write: the box, in this call's size, of what that mask redraws
@@ -83,9 +85,10 @@ export interface RedrawRequest {
   /**
    * 'redraw' (init + strength), 'instruct' (picture as reference + instruction, model with task 'instruct-edit') or
    * 'erase' (what the mask marks goes, model with task 'erase'), which makes one picture and uses no prompt, strength
-   * or seed.
+   * or seed. 'extend' is a redraw of a picture made wider, `input` holding the old one within new margins: what is all
+   * white in the mask is margin, and gray is how the new fades into the old.
    */
-  mode?: 'redraw' | 'instruct' | 'erase'
+  mode?: 'redraw' | 'instruct' | 'erase' | 'extend'
   model?: string
   count?: number
 }

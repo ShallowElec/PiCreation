@@ -107,6 +107,46 @@ it('a step’s 自动 model names the model its check says it runs on in its tip
   expect(page.tagged('button').find((b) => b.class === 'chip')?.['data-tip']).toBe('模型：自动（RMBG）')
 })
 
+it.each([
+  ['shows', 'the step’s model takes a mask', 'sdxl', 'klein', true],
+  ['has no', 'the step’s model is shown what to redraw', 'klein', 'sdxl', false],
+  ['has no', 'the picture’s own is, and the step names none', '', 'klein', false],
+])('a redraw %s 重绘幅度 where %s', (_, __, model, own, there) => {
+  const redraw = {
+    ...cutOut,
+    data: {
+      name: '局部重绘',
+      version: 1,
+      settings: {
+        strength: { type: 'number', title: '重绘幅度', min: 0.1, max: 1, format: 'percent', strength: true },
+        model: { type: 'model', title: '模型', task: 'inpaint' },
+      },
+    },
+  } as unknown as Contribution<'editSteps'>
+  const shown = { redraw: { as: 'fill', colour: '#ff00ff', words: 'Paint {prompt}.' } }
+  const models = {
+    ...offering,
+    models: [
+      { ...cutter('sdxl', 'SDXL', 'local'), capabilities: ['inpaint'] },
+      { ...cutter('klein', 'klein', 'local'), capabilities: ['instruct-edit', 'inpaint'], selection: shown },
+    ],
+  } as unknown as BackendInfo
+  const page = mount(
+    <StepSettings
+      store={store(models)}
+      step={redraw}
+      settings={{ strength: 1, model }}
+      input={null}
+      check={undefined}
+      models={models}
+      own={own}
+      {...typing}
+      onChange={() => undefined}
+    />,
+  )
+  expect(page.tagged('input').some((i) => i['aria-label'] === '重绘幅度')).toBe(there)
+})
+
 it.each<[string, StepCheck | undefined, BackendInfo['models'], boolean]>([
   ['before its check answers, so that nothing moves as it does', undefined, offering.models, true],
   ['not once that knows of none', { id: 's', costs: [] }, offering.models, false],

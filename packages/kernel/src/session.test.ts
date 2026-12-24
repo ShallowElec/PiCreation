@@ -2269,6 +2269,33 @@ describe('Session', () => {
     await idle()
   })
 
+  it.each<[string, Partial<GenerateRequest>, string]>([
+    ['an instruction edit', { task: 'instruct-edit' }, 'instruct-edit'],
+    ['a redraw', {}, 'image-to-image'],
+    ['a redraw by a model that was shown the selection', { task: 'instruct-edit' }, 'inpaint'],
+    ['an erase by one', { task: 'instruct-edit' }, 'erase'],
+  ])('the job of %s, fetched after its run was lost, is asked for at the platform that has it', async (_, request, task) => {
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      steps: {
+        ...stepsOf(),
+        run: async (job, hooks) => {
+          named = hooks.named
+          const call = await hooks.pay(job.steps[0]!)(ACME, { seed: 1, ...request } as GenerateRequest, async () => undefined)
+          if (!('sending' in call)) return
+          if (call.state === undefined) await call.sending(yuan(0.6))
+          call.submitted({ job: 1 })
+          throw call.failed(new Error('断开'), new Error('断开'))
+        },
+      },
+    })
+    session.runSteps(create({ ...params(), results: [{ asset: await photo(session), width: 40, height: 30 }], steps: step(PAID) }))
+    await idle()
+    session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)
+    await idle()
+    expect(named?.['s']?.[task]).toMatchObject({ backend: 'acme', name: 'ACME', paid: {} })
+  })
+
   it('a run counts no more at an edit step it was weighed at and that was turned off since', async () => {
     const [reached, ended] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
     const generate = async () => {

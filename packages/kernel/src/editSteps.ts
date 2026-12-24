@@ -186,6 +186,7 @@ const planSchema = z.object({
         ...size,
         count: z.int().min(1).max(8).optional(),
         masked: z.boolean().optional(),
+        extend: z.boolean().optional(),
         mask: z.string().min(1).optional(),
         region: z.object({ x: z.int().min(0), y: z.int().min(0), width: z.int().positive(), height: z.int().positive() }).optional(),
         model: z.string().min(1).optional(),
@@ -551,6 +552,7 @@ export class EditSteps implements StepRuns {
       ...on,
       ...(r.count ? { count: r.count } : {}),
       ...(r.mask ? { mask: r.mask } : {}),
+      ...(r.mode === 'extend' ? { extend: true } : {}),
     }
     const drawn = await this.#paid(scope, call, (pay) =>
       r.mode === 'instruct'
@@ -558,7 +560,7 @@ export class EditSteps implements StepRuns {
         : this.#d.backends.redraw(
             scope.recipe,
             account,
-            { model: r.model, named: scope.named },
+            { model: r.model, named: scope.named, extend: call.extend },
             { ...ask, strength: r.strength },
             codec,
             scope.signal,
@@ -871,6 +873,7 @@ export class EditSteps implements StepRuns {
       return this.#d.backends.checkRedraw(recipe, account, c, region, !!region || !!c.masked || c.task === 'inpaint', {
         model: c.model,
         named,
+        extend: c.extend,
       })
     }
     return this.#d.backends.checkTask(taskOf(c, recipe, kind, account, named))

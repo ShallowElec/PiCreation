@@ -546,6 +546,32 @@ describe('EditSteps.check', () => {
     expect([going?.model ?? recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
   })
 
+  it('checks and makes a redraw of the margins of a picture made wider as one', async () => {
+    const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
+    const redraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['redraw']>) => [{ bitmap: picture, seed: 7 }])
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({ output: { width: 8, height: 6 }, calls: [{ task: 'inpaint', extend: true, width: 8, height: 6 }] }),
+        'cut.run': async (args) => {
+          const [{ input, assets }, { run }] = args as [StepCall, StepRunScope]
+          await steps.redraw(PLUGIN, run, { input: input.path, mask: assets.mask!, prompt: '海', strength: 1, seed: 3, mode: 'extend' })
+          return doubles(args)
+        },
+      },
+      { checkRedraw, redraw },
+    )
+    await steps.check(job([step('s')]))
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
+    expect([checkRedraw.mock.calls[0]?.[5]?.extend, redraw.mock.calls[0]?.[2].extend]).toEqual([true, true])
+  })
+
   it('checks a plan’s redraw through a mask painted at another size as drawn at the size of the call', async () => {
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
     const plan = () => ({ output: { width: 16, height: 12 }, calls: [{ task: 'inpaint', mask: join(ROOT, MASK), width: 16, height: 12 }] })

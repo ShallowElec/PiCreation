@@ -312,6 +312,7 @@ function StepBody({
         input={size && { ...size, kind: mediaOf(page.doc) }}
         check={check}
         models={store.state.backend}
+        own={(page.p.recipe ?? act.newRecipe(store)).model}
         {...(area ? { area } : {})}
         onChange={(next) => set.now(settled.parse(next))}
         onType={(next, composing) => !composing && set.typed(settled.parse(next))}

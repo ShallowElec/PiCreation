@@ -13,18 +13,23 @@
  * as a reference picture rather than one to redraw from, so it never goes in tiles, and since such a model drifts in
  * identity and tone even where nothing was asked, what it draws is blended back through the mask like a redraw.
  *
+ * Some such models redraw a part, take a thing out or fill new margins when the picture they get is marked (`Shown`),
+ * since they take no mask. What they are shown is a wish to them rather than a border, so what goes back is what they
+ * changed there, whole (putBack.ts), and not what the mask lets through.
+ *
  * An erase (`erase`) hands the picture whole to a model that fills in what a mask marks from what is round it, since how
  * much of that it looks at is the model's own matter, and puts back only what was marked and a soft edge round it.
  *
  * The plan of engine calls is computed apart from running them, so an estimate counts exactly the calls a run makes.
  */
-import type { Cost, Limits, Progress } from '@picreation/plugin-api'
+import type { Cost, Limits, Progress, SelectionWay } from '@picreation/plugin-api'
 import {
   blend,
   blurred,
   crop,
   cut,
   grown,
+  inBands,
   matchTone,
   outlined,
   padded,
@@ -37,6 +42,7 @@ import {
   type Bitmap,
   type Codec,
 } from './edits'
+import { putBack, widened, wider } from './putBack'
 import { sumCosts } from './shared/image'
 import { sizeBlocker, type Box, type Size } from './shared/steps'
 
@@ -345,6 +351,134 @@ async function drawPass(
   return drawn
 }
 
+const MEGAPIXEL = 2 ** 20
+
+/**
+ * How a model that takes no mask learns which part of a picture to change, and with that how its answer goes back: `as`,
+ * `colour` and `words` mark the part, and without them the instruction alone says what to do, to a part the model sees
+ * as it is.
+ */
+export interface Shown extends Partial<SelectionWay> {
+  /** The mask marks the margins of a picture made wider, which stays as it was. */
+  margins?: true
+}
+
+/**
+ * How far past a thing it is painted over, how wide a line round it is, and over what width a window's result fades into
+ * the picture, in pixels of a picture of a megapixel. All as the pictures were made that such models were judged by, as
+ * are the sizes of a window (`windowOn`).
+ */
+const LOOSE = 30
+const LINE = 5
+const FADE = 24
+/**
+ * A thing is painted over with its dents filled, or the model paints one of its shape again. What fills less of that
+ * than this is no such thing: hair round a face, a ring or a frame would take what it surrounds with it.
+ */
+const FILLS = 2 / 3
+
+/** How much larger than its native size a picture still goes to the model whole. */
+const WHOLE = 1.1
+
+/** The part of a picture of `input`'s size a model is shown for a selection in `mask`: 2.5 times as wide, on which the model draws at its best. */
+function windowOn(input: Size, mask: Box, limits: EngineLimits): Box {
+  if (input.width * input.height <= WHOLE * limits.native) return { x: 0, y: 0, width: input.width, height: input.height }
+  const side = Math.round(Math.max(Math.sqrt(limits.native) / 2, 2.5 * Math.max(mask.width, mask.height)))
+  const [width, height] = [Math.min(side, input.width), Math.min(side, input.height)]
+  const from = (start: number, length: number, of: number, all: number) =>
+    Math.max(0, Math.min(all - of, Math.round(start + (length - of) / 2)))
+  return { x: from(mask.x, mask.width, width, input.width), y: from(mask.y, mask.height, height, input.height), width, height }
+}
+
+/** For each row the leftmost pixel of the smallest shape without dents round one whose rows start at `starts`; Infinity where it has none. */
+function undented(starts: number[]): number[] {
+  const corners: { x: number; y: number }[] = []
+  for (const [y, x] of starts.entries()) {
+    if (x === Infinity) continue
+    for (let last = corners.at(-1), before = corners.at(-2); last && before; last = corners.at(-1), before = corners.at(-2)) {
+      // Still a corner when it sticks out of the line from the one before it to this one.
+      if ((last.x - before.x) * (y - before.y) < (x - before.x) * (last.y - before.y)) break
+      corners.pop()
+    }
+    corners.push({ x, y })
+  }
+  const rows = starts.map(() => Infinity)
+  for (const [i, { x, y }] of corners.entries()) {
+    rows[y] = x
+    const next = corners[i + 1]
+    for (let at = y + 1; next && at < next.y; at++) rows[at] = x + ((next.x - x) * (at - y)) / (next.y - y)
+  }
+  return rows
+}
+
+/** What is painted over for what is white in `part`: a loose shape, so that neither an edge nor the outline of a thing is left. */
+function loose(part: Bitmap, by: number): Uint8Array {
+  const { width, height } = part
+  const hole = new Uint8Array(width * height)
+  // Each thing by itself: a shape round two would take in all between them.
+  for (const box of partsOf(part, Math.ceil(by))) {
+    const starts: number[] = []
+    const ends: number[] = []
+    let marked = 0
+    for (let y = box.y; y < box.y + box.height; y++) {
+      let [first, last] = [Infinity, -Infinity]
+      for (let x = box.x; x < box.x + box.width; x++) {
+        if (!part.data[(y * width + x) * 4]) continue
+        hole[y * width + x] = 1
+        first = Math.min(first, x)
+        last = x
+        marked++
+      }
+      starts.push(first)
+      ends.push(-last)
+    }
+    const right = undented(ends)
+    const rows = undented(starts).map((from, i): [number, number] => [Math.ceil(from), Math.floor(-(right[i] ?? 0))])
+    const area = rows.reduce((sum, [from, to]) => (from === Infinity ? sum : sum + to - from + 1), 0)
+    if (marked < FILLS * area) continue
+    for (const [i, [from, to]] of rows.entries()) {
+      const row = (box.y + i) * width
+      if (from !== Infinity) hole.fill(1, row + from, row + to + 1)
+    }
+  }
+  return wider(hole, by, part)
+}
+
+/** `picture` with `part`, white over black and its size, marked as `shown` says, and what of it the model is to change, in the same way. */
+async function marked(picture: Bitmap, part: Bitmap, { as, colour = '', margins }: Shown): Promise<{ picture: Bitmap; hole: Bitmap }> {
+  if (!as) return { picture, hole: part }
+  const px = Math.sqrt((picture.width * picture.height) / MEGAPIXEL)
+  const own = Uint8Array.from({ length: part.data.length / 4 }, (_, i) => Number(!!part.data[i * 4]))
+  const hole = margins ? own : as === 'fill' ? loose(part, LOOSE * px) : wider(own, LINE * px, part)
+  const [shown, gone] = [new Uint8Array(picture.data), new Uint8Array(part.data)]
+  const paint = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16))
+  await inBands(picture.height, picture.width, (from, to) => {
+    for (let i = from * picture.width; i < to * picture.width; i++) {
+      if (!hole[i]) continue
+      gone.fill(255, i * 4, i * 4 + 4)
+      if (as === 'fill' || !own[i]) shown.set([...paint, 255], i * 4)
+    }
+  })
+  return { picture: { ...picture, data: shown }, hole: { ...part, data: gone } }
+}
+
+/** `made` fading into `kept` along each side of the window `box` that lies inside a picture of `input`'s size, where a thing may reach out of it. */
+async function faded(kept: Bitmap, made: Bitmap, box: Box, input: Size): Promise<Bitmap> {
+  if (box.width === input.width && box.height === input.height) return made
+  const over = FADE * Math.sqrt((box.width * box.height) / MEGAPIXEL)
+  const ramp = (length: number, starts: boolean, ends: boolean) =>
+    Array.from({ length }, (_, i) => Math.min(1, starts ? (i + 0.5) / over : 1, ends ? (length - i - 0.5) / over : 1))
+  const across = ramp(box.width, box.x > 0, box.x + box.width < input.width)
+  const down = ramp(box.height, box.y > 0, box.y + box.height < input.height)
+  const through = { width: box.width, height: box.height, data: new Uint8Array(made.data.length) }
+  await inBands(box.height, box.width, (from, to) => {
+    for (let y = from; y < to; y++) {
+      for (let x = 0; x < box.width; x++) through.data[(y * box.width + x) * 4] = 255 * Math.min(across[x] ?? 1, down[y] ?? 1)
+    }
+  })
+  return blend(kept, made, through)
+}
+
 /** An instruction edit's one engine call, and when it draws the region smaller than it is, a note that says so. */
 export interface InstructPlan {
   pass: Pass
@@ -356,12 +490,20 @@ export interface InstructPlan {
  * what the mask changes) is null, else that box and the context around it. A model with a list of `sizes` draws at the
  * one nearest the region's shape, and of those the one nearest the size it would draw otherwise: the region scaled as
  * a masked redraw scales it. Past the model's limits the region is drawn smaller rather than in tiles, as each tile's
- * call would change what it shows by the words alone. A blocker instead when the picture is too large to make at all.
+ * call would change what it shows by the words alone. A model the mask is `shown` to sees a window on it. A blocker
+ * instead when the picture is too large to make at all.
  */
-export function instructPlan(input: Size, mask: Box | null, limits: EngineLimits, sizes: Size[] = []): InstructPlan | string {
+export function instructPlan(
+  input: Size,
+  mask: Box | null,
+  limits: EngineLimits,
+  sizes: Size[] = [],
+  shown?: Shown,
+): InstructPlan | string {
   const blocker = sizeBlocker(input)
   if (blocker) return blocker
-  const box = mask ? around(input, mask) : { x: 0, y: 0, ...input }
+  const part = shown?.margins ? null : mask
+  const box = part ? (shown ? windowOn(input, part, limits) : around(input, part)) : { x: 0, y: 0, ...input }
   const scale = scaleOf(box, limits)
   const size = nearest(sizes, { width: box.width * scale, height: box.height * scale }) ?? drawnSize(box, scale, limits)
   // Smaller than the region rounded down onto the grid is a real loss; a few pixels less is the grid's rounding.
@@ -407,7 +549,7 @@ export interface InstructSpec extends Pick<EngineAsk, 'prompt' | 'seed'> {
 const resized = (codec: Codec, b: Bitmap, size: Size): Promise<Bitmap> =>
   b.width === size.width && b.height === size.height ? Promise.resolve(b) : codec.resize(b, size.width, size.height)
 
-/** `spec.input` edited as `spec.prompt` says, as many times as `spec.count` asks; see `instructPlan`. */
+/** `spec.input` edited as `spec.prompt` says, as many times as `spec.count` asks, with the mask `shown` to the model; see `instructPlan`. */
 export async function instruct(
   spec: InstructSpec,
   tools: {
@@ -415,32 +557,42 @@ export async function instruct(
     engine: InstructEngine
     limits: EngineLimits
     sizes?: Size[]
+    shown?: Shown
     progress(p: Progress & { fraction: number }): void
   },
 ): Promise<Redrawn[]> {
   const { input, mask, count = 1 } = spec
+  const { shown, codec } = tools
   if (mask) checkMask(input, mask)
   const painted = mask && maskBox(mask)
   // A mask that lets nothing through changes nothing, as with a redraw.
   if (mask && !painted) return Array.from({ length: count }, () => ({ bitmap: { ...input, data: new Uint8Array(input.data) } }))
-  const plan = instructPlan(input, painted, tools.limits, tools.sizes)
+  const plan = instructPlan(input, painted, tools.limits, tools.sizes, shown)
   if (typeof plan === 'string') throw new Error(plan)
   const { box, size } = plan.pass
   const kept = crop(input, box)
-  const reference = await resized(tools.codec, kept, size)
+  const reference = await resized(codec, kept, size)
   const blendMask = mask && crop(mask, box)
+  // The gray beside a margin is the old picture; of a selection all that is not black counts, as with an erase.
+  const part = blendMask && shown && (await solid(blendMask, shown.margins ? 255 : 1))
+  const seen = part && (await marked(reference, await solid(await resized(codec, part, size), 128), shown))
+  const hole = seen && (shown.margins ? part : await resized(codec, seen.hole, box))
+  const prompt = (seen && shown.words?.replaceAll('{prompt}', () => spec.prompt.trim())) ?? spec.prompt
   const variants: Redrawn[] = []
   for (let i = 0; i < count; i++) {
     const seed = spec.seed === null ? null : (spec.seed + i) % 2 ** 32
     const started = performance.now()
     const progress = (p: Progress) =>
       tools.progress(wholeRun({ ...p, fraction: p.fraction ?? 0 }, (performance.now() - started) / 1000, i, count))
-    const drawn = await tools.engine(reference, size, { prompt: spec.prompt, seed }, progress)
-    const back = await resized(tools.codec, drawn.bitmap, box)
+    const drawn = await tools.engine(seen?.picture ?? reference, size, { prompt, seed }, progress)
+    const back = await resized(codec, drawn.bitmap, box)
     let bitmap = back
     if (blendMask) {
       bitmap = { ...input, data: new Uint8Array(input.data) }
-      paste(bitmap, await blend(kept, await matchTone(kept, back, blendMask), blendMask), box, { left: 0, top: 0 })
+      const changed = hole
+        ? await faded(kept, shown?.margins ? await widened(kept, back, hole) : (await putBack(kept, back, hole)).bitmap, box, input)
+        : await blend(kept, await matchTone(kept, back, blendMask), blendMask)
+      paste(bitmap, changed, box, { left: 0, top: 0 })
     }
     const used = drawn.seed ?? seed
     variants.push({ bitmap, ...(used === null ? {} : { seed: used }), ...(drawn.cost ? { cost: drawn.cost } : {}) })

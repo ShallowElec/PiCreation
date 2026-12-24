@@ -297,6 +297,7 @@ interface Family {
   capabilities?: Capability[]
   imageInputs?: { mode: 'references'; maxImages: number }
   takes?: ModelChoice['takes']
+  selection?: ModelChoice['selection']
   limits?: Limits
   /**
    * For a whole checkpoint: what its text encoder's tensors are named with, as the diffusion model alone has the same
@@ -347,6 +348,27 @@ const FAMILIES: Record<string, Family> = {
     steps: 4,
     least: { free: 5 * GIB, shared: 16 * GIB },
     capabilities: ['text-to-image', 'references', 'instruct-edit'],
+    // It takes away what is painted over and leaves what is only outlined. Pictures of holes and margins filled in with
+    // these words had no colour left in them; without the natural colours, paper and snow turned pink.
+    selection: {
+      redraw: {
+        as: 'fill',
+        colour: '#ff00ff',
+        words:
+          "Paint this into the magenta area: {prompt}. It is whole, fits inside the area, has its natural colours and stands in the picture's own light and perspective. The background continues around it, and no magenta is left.",
+      },
+      erase: {
+        as: 'fill',
+        colour: '#ff00ff',
+        words: 'The magenta area is a hole in the picture. Fill it with the background that continues around it. Put no object there.',
+      },
+      extend: {
+        as: 'fill',
+        colour: '#ff00ff',
+        words:
+          'The magenta margins of this picture are empty. Continue the picture into them, up to its new edges: {prompt}. There is no frame, no border and no magenta left, and nothing in the picture is repeated.',
+      },
+    },
     imageInputs: { mode: 'references', maxImages: 4 },
     takes: ['prompt', 'seed', 'size'],
     limits: { pixels: { native: MEGAPIXEL, max: MEGAPIXEL }, grid: 16 },
@@ -365,6 +387,15 @@ const FAMILIES: Record<string, Family> = {
     shift: 3,
     least: { free: 7 * GIB, shared: 32 * GIB },
     capabilities: ['instruct-edit', 'camera-angle'],
+    // Where something is painted over it puts another thing, so what is to go is outlined.
+    selection: {
+      erase: {
+        as: 'outline',
+        colour: '#ff00ff',
+        words:
+          'Remove the object inside the magenta outline, and the outline itself. Fill its place with the background that is behind it.',
+      },
+    },
     imageInputs: { mode: 'references', maxImages: 3 },
     takes: ['prompt', 'seed', 'size'],
     limits: { pixels: { native: MEGAPIXEL, max: MEGAPIXEL }, grid: 32 },
@@ -507,7 +538,7 @@ export function choicesFrom(
         bytes += file.size
       }
     }
-    const { capabilities, imageInputs, takes, limits, steps, shift, least } = family
+    const { capabilities, selection, imageInputs, takes, limits, steps, shift, least } = family
     const unfit = unsupported
       ? `stable-diffusion.cpp 不能运行 ${unsupported}`
       : least && devices && unfitFor(least, devices, all ?? devices)
@@ -525,6 +556,7 @@ export function choicesFrom(
       ...(unfit ? { unfit, capabilities: [] } : capabilities ? { capabilities } : {}),
       ...(imageInputs ? { imageInputs: { ...imageInputs, maxImages: picturesOn(devices, imageInputs.maxImages) } } : {}),
       ...(takes ? { takes } : {}),
+      ...(selection ? { selection } : {}),
       ...(limits ? { limits } : {}),
     })
     const run: Model = { name: m.card.name, kind: family.kind, args, bytes, grid: family.grid, distilled: !!family.distilled, missing }

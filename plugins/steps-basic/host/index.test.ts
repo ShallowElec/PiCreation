@@ -58,7 +58,7 @@ describe('the basic steps', () => {
       'an extension, exactly as large as its pads make it',
       'outpaint',
       call({ ...outpaint, pad: { left: 0, top: 0, right: 10, bottom: 0 } }, 70, 50),
-      { output: { width: 80, height: 50 }, calls: [{ task: 'inpaint', width: 80, height: 50, masked: true }] },
+      { output: { width: 80, height: 50 }, calls: [{ task: 'inpaint', width: 80, height: 50, masked: true, extend: true }] },
     ],
     [
       'an extension of a picture without a description',
@@ -105,8 +105,8 @@ describe('the basic steps', () => {
     const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(70, 50) })
     const asked = { ...outpaint, pad: { left: 0, top: 0, right: 10, bottom: 0 }, count: 2, model: 'sdxl' }
     const made = await runners()['outpaint']?.run(call(asked, 70, 50), ctx)
-    const redraw = { input: '/run/init.png', mask: '/run/mask.png', prompt: '灯塔', strength: 1, seed: null, count: 2, model: 'sdxl' }
-    expect(redraws).toEqual([redraw])
+    const drawn = { prompt: '灯塔', strength: 1, seed: null, count: 2, mode: 'extend', model: 'sdxl' }
+    expect(redraws).toEqual([{ input: '/run/init.png', mask: '/run/mask.png', ...drawn }])
     expect([pictures['/run/init.png'], pictures['/run/mask.png']].map((b) => b && `${b.width}×${b.height}`)).toEqual(['80×50', '80×50'])
     expect(made?.outputs).toEqual([{ path: '/run/drawn.png', kind: 'image', width: 1, height: 1, seed: 5 }])
   })

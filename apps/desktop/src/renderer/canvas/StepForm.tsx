@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
-import { placeOf, placesOf } from '@picreation/kernel/shared/image'
+import { placeOf, placesOf, shownFor } from '@picreation/kernel/shared/image'
 import { SMALL_TOOLS } from '@picreation/kernel/shared/standing'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { ChevronDown, FlipAcross, FlipDown, QuarterLeft, QuarterRight } from '../icons'
@@ -87,6 +87,8 @@ interface FormProps extends Changes {
   input: (StepInputSize & { kind: 'image' | 'video' }) | null
   check: StepCheck | undefined
   models: Offered
+  /** The picture's own model, which redraws a part of it while the step has none chosen. */
+  own?: string
   /** What stands for the field an overlay tool sets: the part it has, small, or nothing; the tool's own controls without it. */
   area?: ReactNode
 }
@@ -125,8 +127,15 @@ export function StepSettings({ step, ...props }: FormProps & { step: Contributio
  * the seed and a border's numbers, waits folded under 更多参数.
  */
 function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribution, 'id'> }) {
-  const { settings, onChange } = props
-  const fields = Object.entries(step.settings)
+  const { settings, onChange, models, own } = props
+  const all = Object.entries(step.settings)
+  const redraws = all.find(([, f]) => f.type === 'model')?.[0]
+  const on = (redraws !== undefined && settings[redraws]) || own
+  const masked = !shownFor(
+    models.models.find((m) => m.id === on),
+    'inpaint',
+  )
+  const fields = all.filter(([, f]) => masked || f.type !== 'number' || !f.strength)
   const words = fields.some(([, f]) => f.type === 'mask') ? fields.filter(([, f]) => f.type === 'text') : []
   const ordered = [...words, ...fields.filter((f) => !words.includes(f))]
   // Quarter turns and a mirror are pressed as what they do to the picture as it shows (`Turns`).

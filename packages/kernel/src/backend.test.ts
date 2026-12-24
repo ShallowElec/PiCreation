@@ -1669,6 +1669,11 @@ describe('Backends', () => {
     const cut = (id: string): ModelChoice => ({ id, name: id.toUpperCase(), tiers: ['standard'], capabilities: ['remove-background'] })
     // The recipe's model `r` lives on backend `active` and only draws from words.
     const r: ModelChoice = { id: 'r', name: 'R', tiers: ['high'], capabilities: ['text-to-image'] }
+    /** What makes a model that changes pictures from words one that erases too. */
+    const ERASES: Partial<ModelChoice> = {
+      capabilities: ['instruct-edit'],
+      selection: { erase: { as: 'fill', colour: '#ff00ff', words: 'Fill the hole.' } },
+    }
     const taskCall = (overrides: Partial<TaskCall> = {}): TaskCall => ({
       task: 'remove-background',
       recipe: { ...recipe, model: 'r' },
@@ -1802,6 +1807,15 @@ describe('Backends', () => {
       const models = { active: [r, at(task, 'a', first)], local: [at(task, 'b', second)], cloud: [at(task, 'c', 'reference')] }
       expect(await tasks(models, { check }).checkTask(call({ task }))).toMatchObject({ runs: { model: expected } })
       expect(check).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+      ['a model made for it, though one that draws the picture anew is listed first', r, 'E'],
+      ['the picture’s own model that is shown what is to go', { ...cut('r'), ...ERASES }, 'R'],
+    ])('erasing goes to %s', async (_, own, expected) => {
+      const models = { active: [own, { ...cut('k'), ...ERASES }], local: [at('erase', 'e')], cloud: [] }
+      const check = async () => ({ ok: true })
+      expect(await tasks(models, { check }).checkTask(call({ task: 'erase' }))).toMatchObject({ runs: { model: expected } })
     })
 
     /** How this computer's engine stands: what its catalog lists, why it does not run and what its library offers. */
@@ -2817,6 +2831,84 @@ describe('Backends', () => {
       const size = { width: 96, height: 64 }
       expect(sent).toEqual([['erase', 'm', 96, 64, [size, size], [255, 0]]])
       expect(made).toEqual({ bitmap: input, cost })
+    })
+
+    describe('on a model that takes no mask but is shown what to change', () => {
+      const way = (words: string) => ({ as: 'fill' as const, colour: '#ff00ff', words })
+      const model = {
+        limits: { pixels: { native: 64 * 64, max: 64 * 64 } },
+        // What makes it one that is paid for; what a call costs, its check says.
+        prices: [{ tier: 'high', per: 'run' as const, amount: 0.04, currency: 'USD' }],
+        selection: { redraw: way('Paint {prompt}.'), erase: way('Fill the hole.'), extend: way('Continue {prompt}.') },
+      }
+      const input = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(200) }
+      const mask = { ...input, data: painted(64).data }
+      const { signal } = new AbortController()
+      const spec = { input, mask, prompt: '灯塔', strength: 0.3, seed: 7 }
+      const on = { ...recipe, model: 'm' }
+
+      /** Such a model on a platform that asks what `price` says, and what it was sent: each answer is the picture it got. */
+      function shown(price = { amount: 0.04 }) {
+        const cost = () => ({ amount: price.amount, currency: 'USD' })
+        const sent: GenerateRequest[] = []
+        const asked: GenerateRequest[] = []
+        const generate = async (_backend: string, r: GenerateRequest) => {
+          sent.push(r)
+          const file = join(r.dir, 'made.png')
+          await sharp(r.references![0]).toFile(file)
+          return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], cost: cost() }
+        }
+        const check = async (_backend: string, r: GenerateRequest) => {
+          asked.push(r)
+          return { ok: true, cost: cost() }
+        }
+        return { backends: editing({ generate, check }, ['instruct-edit'], model), sent, asked, cost }
+      }
+      const as = (r: GenerateRequest | undefined) => [r?.task, r?.width, r?.height, r?.references?.length, r?.init, r?.mask, r?.media]
+      const WORDS = ['instruct-edit', 64, 64, 1, undefined, undefined, undefined]
+
+      it.each([
+        ['a redraw', false, 'Paint 灯塔.'],
+        ['the margins of a picture made wider', true, 'Continue 灯塔.'],
+      ])('asks for %s as an edit from words, as its check does', async (_, extend, words) => {
+        const { backends, sent, asked, cost } = shown()
+        const checked = await backends.checkRedraw(on, OWNER, input, mask, true, { extend })
+        const named = checked.shown as NamedPlaces
+        const [made] = await backends.redraw(on, OWNER_ACCOUNT, { named, extend }, spec, codec, signal, () => {})
+        expect([checked.ok, checked.cost, made?.cost]).toEqual([true, cost(), cost()])
+        expect([sent.map(as), as(asked[0])]).toEqual([[WORDS], WORDS])
+        expect(sent[0]?.prompt).toBe(words)
+      })
+
+      it('lists it as one that redraws a part and erases', () => {
+        expect(shown().backends.info(OWNER).models[0]?.capabilities).toEqual(['instruct-edit', 'inpaint', 'erase'])
+      })
+
+      it('has it take a thing out the same way', async () => {
+        const { backends, sent, cost } = shown()
+        const { shown: named } = await backends.checkTask({ task: 'erase', recipe: on, account: OWNER, model: 'm', width: 64, height: 64 })
+        const made = await backends.erase(on, OWNER_ACCOUNT, 'm', named as NamedPlaces, { input, mask }, codec, signal, () => {})
+        expect([sent.map(as), sent[0]?.prompt, made.cost]).toEqual([[WORDS], 'Fill the hole.', cost()])
+      })
+
+      it('draws nothing for more than its check said', async () => {
+        const price = { amount: 0.04 }
+        const { backends, sent } = shown(price)
+        const { shown: named } = await backends.checkRedraw(on, OWNER, input, mask)
+        price.amount = 0.5
+        const drawn = backends.redraw(on, OWNER_ACCOUNT, { named: named as NamedPlaces }, spec, codec, signal, () => {})
+        await expect(drawn).rejects.toThrow('US$0.50')
+        expect(sent).toEqual([])
+      })
+
+      it('gets no mask from a step that hands one over itself', async () => {
+        const { backends, sent } = shown()
+        const call = { task: 'erase', recipe: on, account: OWNER, model: 'm', width: 64, height: 64, media: ['a.png', 'b.png'] }
+        const { shown: named } = await backends.checkTask(call)
+        const drawn = backends.task({ ...call, named: named as NamedPlaces }, tmpdir(), signal, () => {})
+        await expect(drawn).rejects.toThrow('「m」不接收蒙版：换一个模型')
+        expect(sent).toEqual([])
+      })
     })
 
     it('refuses an instruction edit on a platform the run’s check did not name, with the price of the calls it would make', async () => {

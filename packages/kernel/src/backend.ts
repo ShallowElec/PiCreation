@@ -45,6 +45,7 @@ import {
   levelOf,
   resolvePlace,
   runnableModels,
+  shownFor,
   sumCosts,
   type Input,
   type Provenance,
@@ -114,6 +115,7 @@ import {
   type InstructSpec,
   type Redrawn,
   type RedrawSpec,
+  type Shown,
   wholeRun,
 } from './redraw'
 
@@ -157,6 +159,8 @@ export interface TaskCall {
   prices?: Listed['prices']
   /** What it makes; a picture unless said. */
   kind?: MediaKind
+  /** The picture an `inpaint` is for was made wider, and its mask marks the margins (`RedrawRequest.mode`). */
+  extend?: boolean
   media?: string[]
   /** Pictures it follows; for `instruct-edit`, the one picture it changes. */
   references?: string[]
@@ -337,10 +341,11 @@ interface Waiting {
   waitsFor: string
 }
 
-/** The model chosen for a redraw, when one was, and what its run's checks named (`TaskCall`). */
+/** The model chosen for a redraw, when one was, what its run's checks named, and whether it fills new margins (`TaskCall`). */
 interface Going {
   model?: string | undefined
   named?: NamedPlaces | undefined
+  extend?: boolean | undefined
 }
 
 const isChosen = (goes: Chosen | Waiting | Error): goes is Chosen => 'ready' in goes
@@ -585,6 +590,14 @@ const listed = (list: string[], wanted: string) => (list.length === 0 || list.in
 /** The quality a task in a picture of `recipe` is asked at on `model`: a tier is the recipe's model's; another starts from its own. */
 const tierOn = (model: ModelChoice, recipe: Recipe) => (model.id === recipe.model ? recipe.tier : (model.tiers[0] ?? ''))
 
+/** How `model` is shown the selection of `call` in place of a mask; undefined for one its result goes back through. */
+function shownIn(model: ModelChoice, { task, extend }: Pick<TaskCall, 'task' | 'extend'>): Shown | undefined {
+  const margins = task === 'inpaint' && extend && model.selection?.extend
+  if (margins) return { ...margins, margins: true }
+  // An instruction speaks of what is there, which the model has to see, so its selection is not marked.
+  return task === 'instruct-edit' ? model.selection?.redraw && {} : shownFor(model, task)
+}
+
 /** The request for a task on `model` of `catalog`, writing into `dir`. */
 function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice, dir: string): GenerateRequest {
   const r = call.recipe
@@ -603,7 +616,7 @@ function taskRequest(call: TaskCall, catalog: BackendCatalog, model: ModelChoice
           scheduler: listed(catalog.schedulers, r.scheduler),
         }),
     model: model.id,
-    task: call.task,
+    task: shownFor(model, call.task) ? 'instruct-edit' : call.task,
     prompt: call.prompt ?? '',
     seed: call.seed ?? null,
     width: call.width,
@@ -1397,7 +1410,7 @@ export class Backends {
           const family = familyOf(m, this.#files)
           return {
             ...m,
-            capabilities: m.capabilities ?? c.capabilities,
+            capabilities: capabilitiesOf(c, m.id),
             backend: id,
             ...(sha256 ? { sha256 } : {}),
             ...(family ? { family } : {}),
@@ -1665,18 +1678,24 @@ export class Backends {
   async redraw(
     asked: Recipe,
     account: Account | undefined,
-    { model, named }: Going,
+    going: Going,
     spec: RedrawSpec,
     codec: Codec,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
     pay?: Paying,
   ): Promise<Redrawn[]> {
+    const { model, named } = going
     const recipe = model ? { ...asked, model } : asked
     // The limits are the model's, known once its backend has started.
     await this.#started(signal, recipe, account?.id)
-    const goes = named && this.#redrawCall(asked, account?.id, { model, named }, spec.input, spec.mask !== null)
+    const goes = this.#redrawCall(asked, account?.id, going, spec.input, spec.mask !== null)
+    if (goes && shownFor(goes.chosen.model, goes.call.task)) {
+      const call = { ...goes.call, model: goes.chosen.model.id, ...(account ? { accountName: account.name } : {}) }
+      return this.#instructed(call, spec, codec, signal, progress, pay)
+    }
     const refused =
+      named &&
       goes &&
       (await this.#notAgreed(goes.call, goes.chosen, async () =>
         times(await this.checkRedraw(asked, account?.id, spec.input, spec.mask, spec.mask !== null, { model }), spec.count),
@@ -1753,8 +1772,9 @@ export class Backends {
     size: Size,
     mask: Bitmap | Box | null,
     masked = mask !== null,
-    { model: own, named }: Going = {},
+    going: Going = {},
   ): Promise<CallCheck> {
+    const own = going.model
     const recipe = own ? { ...asked, model: own } : asked
     const ready = this.#ready(recipe, account)
     const { backend, catalog } = ready
@@ -1764,6 +1784,10 @@ export class Backends {
     const bitmap = mask && 'data' in mask ? mask : null
     if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
       return { ok: false, reason: `蒙版是 ${bitmap.width}×${bitmap.height}，图片是 ${size.width}×${size.height}` }
+    }
+    const goes = this.#redrawCall(asked, account, going, size, masked)
+    if (goes && shownFor(goes.chosen.model, goes.call.task)) {
+      return this.#withPlace(goes.call, goes.chosen, await this.#selectionCheck(goes.call, goes.chosen, size, mask))
     }
     const limits = this.#limits(recipe.model, account)
     const region = mask && !('data' in mask) ? mask : masked ? { x: 0, y: 0, ...size } : null
@@ -1797,7 +1821,6 @@ export class Backends {
     const task = masked ? 'inpaint' : 'image-to-image'
     const all: CheckResult = { ok: true, ...(cost ? { cost } : {}), ...(seconds === undefined ? {} : { seconds }) }
     const checked: CallCheck = { ...all, runs, ...this.#priceKind(task, backend, model, all, plan.length) }
-    const goes = this.#redrawCall(asked, account, { model: own, named }, size, masked)
     return goes ? this.#withPlace(goes.call, goes.chosen, checked) : checked
   }
 
@@ -1834,7 +1857,7 @@ export class Backends {
   #redrawCall(
     recipe: Recipe,
     account: string | undefined,
-    { model: own, named }: Going,
+    { model: own, named, extend }: Going,
     { width, height }: Size,
     masked: boolean,
   ): { call: TaskCall; chosen: Chosen } | undefined {
@@ -1849,6 +1872,7 @@ export class Backends {
       height,
       ...(own ? { model: own } : {}),
       ...(named ? { named } : {}),
+      ...(extend ? { extend } : {}),
       ...(account === undefined ? {} : { account }),
     }
     return { call, chosen: { ready, model } }
@@ -1866,7 +1890,9 @@ export class Backends {
    * platform for, where it is nothing the call asks.
    */
   checkTask(call: TaskCall): Promise<CallCheck> {
-    return this.#checked(call, (chosen) => this.#taskCheck(call, chosen))
+    return this.#checked(call, (chosen) =>
+      shownFor(chosen.model, call.task) ? this.#instructCheck(call, chosen, call, null) : this.#taskCheck(call, chosen),
+    )
   }
 
   /** What a check of `call` tells, `check` being what the place it goes to says. */
@@ -2007,7 +2033,8 @@ export class Backends {
 
   /** What `chosen` says of `call` when it reads all of its picture. */
   #checkAt(call: TaskCall, chosen: Chosen): Promise<CallCheck> {
-    return call.task === 'instruct-edit' ? this.#instructCheck(call, chosen, call, null) : this.#taskCheck(call, chosen)
+    const instructed = call.task === 'instruct-edit' || shownFor(chosen.model, call.task)
+    return instructed ? this.#instructCheck(call, chosen, call, null) : this.#taskCheck(call, chosen)
   }
 
   /**
@@ -2035,14 +2062,33 @@ export class Backends {
       height: spec.input.height,
       ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
     }
+    return this.#instructed(call, spec, codec, signal, progress, pay)
+  }
+
+  /** `spec` edited by the model `call` goes to, which changes a picture as words say, with its mask as that model is shown one. */
+  async #instructed(
+    call: TaskCall,
+    spec: InstructSpec,
+    codec: Codec,
+    signal: AbortSignal,
+    progress: (progress: RunProgress) => void,
+    pay: Paying | undefined,
+  ): Promise<Redrawn[]> {
     const { model: on } = await this.#chosen(call, signal, progress, async (chosen) =>
       times(await this.#instructCheck(call, chosen, spec.input, spec.mask && maskBox(spec.mask)), spec.count),
     )
     // Every call goes to the model chosen above, whose sizes the plan was made for.
     const engine: InstructEngine = (reference, size, ask, report) =>
       this.#pictured({ ...call, model: on.id, ...ask, ...size }, 'references', [reference], codec, signal, report, pay)
-    const sizes = on.limits?.sizes
-    return instruct(spec, { codec, engine, limits: engineLimits(on.limits), ...(sizes ? { sizes } : {}), progress })
+    const [sizes, shown] = [on.limits?.sizes, shownIn(on, call)]
+    return instruct(spec, {
+      codec,
+      engine,
+      limits: engineLimits(on.limits),
+      ...(sizes ? { sizes } : {}),
+      ...(shown ? { shown } : {}),
+      progress,
+    })
   }
 
   /**
@@ -2069,6 +2115,13 @@ export class Backends {
       width,
       height,
       ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
+    }
+    const goes = await this.#awaitPlace(call, signal, progress, (chosen) => this.#checkAt(call, chosen))
+    if (goes instanceof Error) throw goes
+    if (shownFor(goes.model, call.task)) {
+      const asked = { ...call, model: goes.model.id }
+      const [made] = await this.#instructed(asked, { ...spec, prompt: '', seed: null }, codec, signal, progress, pay)
+      return made!
     }
     const engine: EraseEngine = (picture, hole) => this.#pictured(call, 'media', [picture, hole], codec, signal, progress, pay)
     return erase(spec, { codec, engine })
@@ -2126,9 +2179,13 @@ export class Backends {
       height: size.height,
       ...(account === undefined ? {} : { account }),
     }
+    return this.#checked(call, (chosen) => this.#selectionCheck(call, chosen, size, mask))
+  }
+
+  /** `#instructCheck` through `mask`, or the box of one; one that lets nothing through makes no call. */
+  async #selectionCheck(call: TaskCall, chosen: Chosen, size: Size, mask: Bitmap | Box | null): Promise<CallCheck> {
     const box = mask && 'data' in mask ? maskBox(mask) : mask
-    // A mask that lets nothing through makes no call.
-    return this.#checked(call, async (chosen) => (mask && !box ? { ok: true } : this.#instructCheck(call, chosen, size, box)))
+    return mask && !box ? { ok: true } : this.#instructCheck(call, chosen, size, box)
   }
 
   async #instructCheck(
@@ -2137,7 +2194,7 @@ export class Backends {
     size: Size,
     box: Box | null,
   ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
-    const plan = instructPlan(size, box, engineLimits(model.limits), model.limits?.sizes)
+    const plan = instructPlan(size, box, engineLimits(model.limits), model.limits?.sizes, shownIn(model, call))
     if (typeof plan === 'string') return { ok: false, reason: plan }
     const task = this.#currentCall({ ...call, model: model.id, references: ['reference.png'], ...plan.pass.size })
     const result = await this.#checkPlan(ready, taskRequest(task, ready.catalog, model, ''))
@@ -2154,6 +2211,8 @@ export class Backends {
    */
   async task(call: TaskCall, dir: string, signal: AbortSignal, progress: (progress: RunProgress) => void, pay?: Paying): Promise<Made> {
     const { ready, model } = await this.#chosen(call, signal, progress, (chosen) => this.#taskCheck(call, chosen))
+    // Marked by the app it comes as a reference (`#instructed`); a step that hands over a mask itself reaches only a model that takes one.
+    if (shownFor(model, call.task) && !call.references) throw new RunFailure(`「${model.name}」不接收蒙版：换一个模型`)
     const own = await this.#folder(ready.backend, 'task')
     try {
       // A copy-on-write clone where the file system makes one, so a video is not copied byte by byte.
@@ -2310,12 +2369,13 @@ export class Backends {
   /**
    * The model a task runs on: the one the user chose; else the one the run's check named, unless the picture's own model
    * is another by now; else the recipe's, when it can do the task; else the first that can on a ready local backend, in
-   * the order `PREFERS` gives the task, then on a ready cloud one, the named one first. While a local one that may do it
-   * is still starting, or has not said which models it runs, the task waits for it: no cloud one is taken by itself but
-   * what the run's check named, or with `now`, for the person to choose. A small tool goes to nothing that costs unless
-   * the user chose it, whatever a check named (`SMALL_TOOLS`), and a `free` call to no platform at all. An error says why
-   * there is none: what a backend able to do it, or its model, lacks, that a platform which may is still `Starting`, or
-   * that none offers it, which it says too of a platform that lacks something where an engine here could be set up for it.
+   * the order `PREFERS` gives the task, one made for it before one shown the selection, then on a ready cloud one, the
+   * named one first. While a local one that may do it is still starting, or has not said which models it runs, the task
+   * waits for it: no cloud one is taken by itself but what the run's check named, or with `now`, for the person to
+   * choose. A small tool goes to nothing that costs unless the user chose it, whatever a check named (`SMALL_TOOLS`), and
+   * a `free` call to no platform at all. An error says why there is none: what a backend able to do it, or its model,
+   * lacks, that a platform which may is still `Starting`, or that none offers it, which it says too of a platform that
+   * lacks something where an engine here could be set up for it.
    */
   #choose(asked: TaskCall, now = false): Chosen | Waiting | Error {
     const call = this.#currentCall(asked)
@@ -2353,8 +2413,8 @@ export class Backends {
     const where = (cloud: boolean) => this.#declared.filter((d) => !d.billed && !!this.#catalogs.get(d.id)?.cloud === cloud)
     const local = where(false)
     const prefers = PREFERS[call.task]
+    const away = (d: DeclaredBackend) => Number(d.machine !== undefined && d.machine !== SERVER_MACHINE)
     if (prefers) {
-      const away = (d: DeclaredBackend) => Number(d.machine !== undefined && d.machine !== SERVER_MACHINE)
       // The level the task runs at is the model's first; a model that names none counts as an ordinary one.
       const level = (d: DeclaredBackend) => {
         const model = able(d.id)
@@ -2363,6 +2423,9 @@ export class Backends {
       // A remote machine's stay behind this computer's, however good: the picture would have to travel there and back.
       local.sort((a, b) => away(a) - away(b) || (prefers === 'best' ? level(b) - level(a) : level(a) - level(b)))
     }
+    // One made for the task is lighter to run than one that draws the picture anew with the selection marked on it.
+    const drawsAnew = (d: DeclaredBackend) => Number(!!shownFor(able(d.id), call.task))
+    if (local.some(drawsAnew)) local.sort((a, b) => away(a) - away(b) || drawsAnew(a) - drawsAnew(b))
     const namedFirst = (of: DeclaredBackend[]) =>
       of.map((d): [string] => [d.id]).sort(([a], [b]) => Number(b === was?.backend) - Number(a === was?.backend))
     const own: [string | undefined, string] = [this.#placeOf(call.recipe.model, call.account), call.recipe.model]

@@ -123,7 +123,7 @@ const outpaint: EditStepRunner = {
     const output = extended(s.pad, call.input)
     // The seam mask is written only when the step runs; its box is what that redraw draws, and so what it costs.
     const region = seamBox(call.input, s.pad, output, feather(call.input))
-    const calls = region ? [{ task: 'inpaint', ...output, masked: true, region, count: s.count, ...asked(s.model) }] : []
+    const calls = region ? [{ task: 'inpaint', ...output, masked: true, extend: true, region, count: s.count, ...asked(s.model) }] : []
     return { ...undescribed(call, s.prompt), output, calls }
   },
   async run(call, ctx) {
@@ -133,8 +133,9 @@ const outpaint: EditStepRunner = {
     await ctx.image.write(extend(await ctx.image.read(call.input.path), s.pad, size), init)
     await ctx.image.write(seam(call.input, s.pad, size, feather(call.input)), mask)
     const { seed, count } = s
+    const prompt = s.prompt || call.description
     // The new area is drawn anew, so all the way.
-    return drawn(await ctx.redraw({ input: init, mask, prompt: s.prompt || call.description, strength: 1, seed, count, ...asked(s.model) }))
+    return drawn(await ctx.redraw({ input: init, mask, prompt, strength: 1, seed, count, mode: 'extend', ...asked(s.model) }))
   },
   // Version 1 made one picture and left the model to the app.
   migrate: (settings) => ({ ...settings, count: 1, model: '' }),

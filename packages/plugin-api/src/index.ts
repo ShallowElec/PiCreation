@@ -25,6 +25,7 @@ export type {
   Progress,
   RequestDescription,
   RunError,
+  SelectionWay,
 } from './backend'
 export { contributesSchema, KINDS, type ContributionData, type Contributes, type Kind } from './contributions'
 export { loginProviderSchema, modelPattern, type LoginProvider } from './contributions/agentProviders'

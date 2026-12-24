@@ -174,6 +174,15 @@ describe('the models sd-server runs', () => {
       expect.objectContaining({
         family: 'qwen-image-edit',
         capabilities: ['instruct-edit', 'camera-angle'],
+        // It is shown what to take away, and not asked to put something in its place.
+        selection: {
+          erase: {
+            as: 'outline',
+            colour: '#ff00ff',
+            words:
+              'Remove the object inside the magenta outline, and the outline itself. Fill its place with the background that is behind it.',
+          },
+        },
         imageInputs: { mode: 'references', maxImages: 3 },
         limits: { pixels: { native: 2 ** 20, max: 2 ** 20 }, grid: 32 },
         lacking: ['Qwen2.5-VL 7B', 'Qwen2.5-VL 7B mmproj', 'Qwen-Image VAE', 'Lightning LoRA', 'Multiple-Angles LoRA'],
@@ -186,6 +195,25 @@ describe('the models sd-server runs', () => {
       expect.objectContaining({
         family: 'flux2',
         capabilities: ['text-to-image', 'references', 'instruct-edit'],
+        selection: {
+          redraw: {
+            as: 'fill',
+            colour: '#ff00ff',
+            words:
+              "Paint this into the magenta area: {prompt}. It is whole, fits inside the area, has its natural colours and stands in the picture's own light and perspective. The background continues around it, and no magenta is left.",
+          },
+          erase: {
+            as: 'fill',
+            colour: '#ff00ff',
+            words: 'The magenta area is a hole in the picture. Fill it with the background that continues around it. Put no object there.',
+          },
+          extend: {
+            as: 'fill',
+            colour: '#ff00ff',
+            words:
+              'The magenta margins of this picture are empty. Continue the picture into them, up to its new edges: {prompt}. There is no frame, no border and no magenta left, and nothing in the picture is repeated.',
+          },
+        },
         imageInputs: { mode: 'references', maxImages: 4 },
         takes: ['prompt', 'seed', 'size'],
         limits: { pixels: { native: 2 ** 20, max: 2 ** 20 }, grid: 16 },

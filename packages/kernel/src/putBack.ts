@@ -9,7 +9,7 @@
  * size, which loses nothing the model drew, and only mixed at its own.
  */
 import { setImmediate as turn } from 'node:timers/promises'
-import type { Bitmap } from './edits'
+import { inBands, type Bitmap } from './edits'
 import type { Size } from './shared/steps'
 
 const MEGAPIXEL = 2 ** 20
@@ -115,18 +115,6 @@ export async function widened(page: Bitmap, made: Bitmap, margin: Bitmap): Promi
   const edge = distance(fresh, c).map((d) => smooth(1 - d / (SOFT * c.unit)))
   await turn()
   return mixed(page, made, c, edge, await correction(c, fresh), await shown(c, fresh))
-}
-
-/**
- * Goes over `count` lines of `length` pixels in bands of about a megapixel, with a turn for whatever else waits after
- * each: the kernel does this work on its one thread, where all of a photo at once would hold up everything.
- */
-async function inBands(count: number, length: number, work: (from: number, to: number) => void): Promise<void> {
-  const band = Math.ceil(MEGAPIXEL / length)
-  for (let at = 0; at < count; at += band) {
-    work(at, Math.min(count, at + band))
-    await turn()
-  }
 }
 
 /** 0 to 1 with no corner at either end. */
@@ -270,7 +258,8 @@ function distance(mask: Mask, { width, height }: Size): Plane {
   return d.map(Math.sqrt)
 }
 
-function wider(mask: Mask, by: number, size: Size): Mask {
+/** `mask` with all that is within `by` pixels of it. */
+export function wider(mask: Uint8Array, by: number, size: Size): Uint8Array {
   const away = distance(mask, size)
   return where(away.length, (i) => away[i]! <= by)
 }
