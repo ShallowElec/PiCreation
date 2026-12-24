@@ -347,7 +347,7 @@ function backendTarget(target: string, backend: Backend): TargetHandler {
       signal,
       credentials: given,
       progress: (value: Progress) => progress('progress', value),
-      submitted: (state: JobState) => progress('submitted', state),
+      submitted: async (state: JobState) => void (await asked('submitted', state)),
       sending: async (cost?: Cost) => void (await asked('sending', cost)),
       ended: () => progress('ended', null),
     }

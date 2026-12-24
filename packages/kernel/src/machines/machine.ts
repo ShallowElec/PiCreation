@@ -1883,6 +1883,7 @@ export class Machine {
 
   async #generate(remote: string, request: GenerateRequest, call: Call): Promise<Made> {
     let handed = call.state === undefined ? undefined : handedOf(call.state)
+    let job: string | undefined
     try {
       if (handed === undefined) {
         // A worker being updated takes no new job: the run waits for the new one.
@@ -1900,18 +1901,21 @@ export class Machine {
         const key = randomUUID()
         // Kept before the submit, so a submit whose answer is lost, with the connection or as the kernel stops, is made
         // again under the same key, which gets the job the first made rather than a second.
-        call.submitted({ machine: this.id, key } satisfies Handed)
+        await call.submitted({ machine: this.id, key } satisfies Handed)
         handed = { machine: this.id, key }
       }
-      const job = handed.job ?? (await this.#submitted(remote, request, handed.key, call))
+      job = handed.job ?? (await this.#submitted(remote, request, handed.key, call))
+      // Before anything is waited for, so a machine taken away meanwhile cancels it (`hide`).
+      this.#following.add(job)
       if (handed.job === undefined) {
         // The job is on the machine now, so a phase shown while waiting to submit is no longer true; the job's own
         // progress may be a while coming, as it waits in the worker's queue or loads its model.
         call.progress({ fraction: 0 })
-        call.submitted({ machine: this.id, key: handed.key, job } satisfies Handed)
+        await call.submitted({ machine: this.id, key: handed.key, job } satisfies Handed)
       }
       return await this.#followed(job, request, call)
     } finally {
+      if (job !== undefined) this.#following.delete(job)
       void this.#tryUpdate()
     }
   }
@@ -2025,7 +2029,6 @@ export class Machine {
       throw signal.reason
     }
     signal.addEventListener('abort', cancel, { once: true })
-    this.#following.add(job)
     let from = 0
     // Before the job says anything, its share is the 0 the handover reported: left out of what the run reports while
     // the connection is gone, it would be estimated from the time gone by, which says nothing of a job waiting in the
@@ -2078,7 +2081,6 @@ export class Machine {
       }
     } finally {
       signal.removeEventListener('abort', cancel)
-      this.#following.delete(job)
     }
   }
 

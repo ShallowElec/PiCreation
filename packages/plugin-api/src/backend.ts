@@ -439,9 +439,11 @@ export interface JobContext {
   progress(progress: Progress): void
   /**
    * Says the job now lives somewhere that outlives the app, such as a provider's queue, with what `resume` needs to
-   * find it again (its id, the endpoint). The app keeps the latest state until the job ends.
+   * find it again (its id, the endpoint). The app keeps the latest state until the job ends. It resolves once the app has
+   * written that down: wait for it before anything else is done with a job that costs money, or the app stopping
+   * meanwhile knows of no job, and may order another.
    */
-  submitted(state: JobState): void
+  submitted(state: JobState): void | Promise<void>
   /**
    * Called right before each request that may cost money leaves, once its inputs are ready, with what it is expected to
    * cost. The request may be sent only once this resolves, as the app has then written it down; it rejects when the app
@@ -474,7 +476,8 @@ export interface PluginFix {
  * a job the provider did, and charges for, but whose result it no longer has: the app writes the cost down and waits
  * for it no more. `unfetched` is for such a job whose result cannot be fetched, though the provider does not say that
  * it is gone: the app writes the cost down and keeps the job, to fetch it when asked. `missing` is for a job the
- * provider took and does not know any more: the app keeps it, as one that may be charged for. `said` is what the engine
+ * provider took and does not know any more, or took without saying what finds it again: the app keeps it, as one that may
+ * be charged for. `said` is what the engine
  * or platform itself said, as it came: the message is one sentence for the person, and the app shows this behind 「详情」
  * and writes it to the log, without the computer's paths and the user's keys. At most its last 4,000 characters are
  * kept; leave out what the request held, such as the prompt. Host code has no runtime import of this package, so a

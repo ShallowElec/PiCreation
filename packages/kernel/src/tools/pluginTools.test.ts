@@ -484,6 +484,8 @@ describe('a plugin tool through the plugin host', () => {
       api: async (_, method, args) => (method === 'agentTools.execute' ? api.call(caller, method, args) : undefined),
       emit: () => {},
       exited: () => {},
+      silent: () => {},
+      heard: () => {},
     }
     host = new PluginHost(
       {

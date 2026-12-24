@@ -153,6 +153,7 @@ export function documentRoutes(
     run: (nodes, options, ctx) =>
       spend.run({ ...options, ...originOf(ctx.principal), call: randomUUID(), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
+    restartEngine: () => plugins.restartSilent(),
     reconnect: (id, ctx) => current().reconnect(accountOf(ctx.principal), id),
     checkRequest: (id, ctx) => current().checkRequest(accountOf(ctx.principal), id),
     dismissRequest: (id, ctx) => current().dismissRequest(accountOf(ctx.principal), id),

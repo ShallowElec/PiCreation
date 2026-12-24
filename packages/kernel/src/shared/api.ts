@@ -350,7 +350,8 @@ export type RunState =
    * which pages tell from its state while the connection is lost. `lane` is as for a queued run. `asking` says it waits
    * for the person to answer a question, such as what it costs, and holds up no run meanwhile. `waits` says the step it
    * is on has not begun, as it waits for an engine to start, and what the person may press to go on at once for money.
-   * `stopping` says it was called off and has yet to end, so it tells no cost.
+   * `stopping` says it was called off and has yet to end, so it tells no cost; with `unanswered`, what it runs on has not
+   * answered that in time, and the person may restart it (`restartEngine`).
    */
   | {
       node: string
@@ -367,6 +368,7 @@ export type RunState =
       machine?: string
       lane?: RunLane
       stopping?: true
+      unanswered?: true
       asking?: true
       waits?: EngineWait
     }

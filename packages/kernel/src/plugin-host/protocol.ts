@@ -67,7 +67,7 @@ export interface Topics extends SharedState {
 export type TopicEvent = { [T in keyof Topics]: { type: 'event'; topic: T; payload: Topics[T] } }[keyof Topics]
 
 /**
- * What an `invoke` reports while it runs: `submitted` carries the state of a job handed to a provider; `sending` that a
+ * What an `invoke` reports while it runs: `submitted` carries the state of a job handed to a provider; `sending` says that a
  * paid request is about to leave, with its expected cost, and `ended` that it makes nothing (`JobContext`).
  */
 export type ProgressKind = 'progress' | 'submitted' | 'sending' | 'ended'
