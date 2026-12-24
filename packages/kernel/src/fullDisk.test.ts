@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import type * as FsPromises from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -16,7 +17,7 @@ import { NO_ROOM } from './shared/reason'
 import { gguf } from './testing'
 
 /**
- * While it `refuses` for a reason, what `writeAtomic` and `appendWhole` write with fails for it, and with `cuts` false so
+ * While it `refuses` for a reason, copies and what `writeAtomic` and `appendWhole` write with fail for it, and with `cuts` false so
  * does what takes back the part that was written, its first `fits` characters; with `closes` false, a file that was written says only as it is closed
  * that it was not. Both are as on a network drive, where another may write `meanwhile`.
  */
@@ -28,6 +29,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...fs,
     writeFile: ((...args) => (disk.refuses ? refuse(args[0]) : fs.writeFile(...args))) as typeof fs.writeFile,
+    copyFile: ((...args) => (disk.refuses ? refuse(args[1]) : fs.copyFile(...args))) as typeof fs.copyFile,
     truncate: ((...args) => (disk.cuts ? fs.truncate(...args) : disk.meanwhile().then(() => refuse(args[0])))) as typeof fs.truncate,
     open: (async (...args) => {
       const handle = await fs.open(...args)
@@ -102,6 +104,18 @@ it('stops with the disk still full, though nothing it keeps can be saved', async
   disk.refuses = 'ENOSPC'
   await addPicture(kernel)
   await expect(kernel.close()).resolves.toBeUndefined()
+})
+
+it('fails to bring a picture over from another project for the full disk, not as one that is missing', async () => {
+  const picture = Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)
+  const asset = `${createHash('sha256').update(picture).digest('hex')}.png`
+  await mkdir(join(dir, 'projects', 'other', 'assets'), { recursive: true })
+  await writeFile(join(dir, 'projects', 'other', 'assets', asset), picture)
+  const kernel = await start()
+  disk.refuses = 'ENOSPC'
+  await expect(kernel.adoptAssets([asset])).rejects.toMatchObject({ code: 'ENOSPC' })
+  disk.refuses = ''
+  expect(await kernel.adoptAssets([asset])).toEqual([])
 })
 
 it('tells a full disk once for all that could not be saved, and saves the project by itself once there is room', async () => {
