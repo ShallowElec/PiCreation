@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import type { RunLane } from '../api'
 import { ASSET_ID } from '../image'
+import type { Worded } from '../reason'
 import { call, nodeId, type CallTable } from '../rpc'
 
 /** Where the person accepts Colab's terms, and sees and ends their sessions. */
@@ -39,10 +40,13 @@ export interface ColabStatus {
   name: string
   cli: 'ready' | 'missing' | 'unsupported' | 'login' | 'unknown'
   version?: string
+  /** Why the CLI cannot be used. */
   message?: string
+  /** What the system said of `message`, for 「详情」. */
+  detail?: string
   pending: ColabPending[]
   /** Why `pending` could not be told: an ended task may have left a GPU all the same. */
-  unread?: string
+  unread?: Worded
   /** The next task waits for one of `pending`, or until that can be told; one whose record is damaged holds up none. */
   blocked?: true
   held: ColabHeld[]

@@ -10,7 +10,7 @@ import { api, randomId } from '../../bridge'
 import { recordName } from '../../film/names'
 import { cardsSaved, changeStep, endVisit, type Taken } from '../../film/project'
 import { drafterOf, holds, useStore, type Store } from '../../store'
-import { dropFile, endsInEdit, isStoring, stored } from '../../unsaved'
+import { dropFile, endsInEdit, isStoring, isUnstored, saveAll, stored } from '../../unsaved'
 import {
   frames,
   heldName,
@@ -380,7 +380,9 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       }
       // One clicked while what looks for it is still being fetched is not in what would be paid for either.
       if (objectPending()) return says('没有选中对象')
-      if (!press.holds() || !(await act.written(store, [node], '运行'))) return false
+      // One that could not be stored is stored anew. Where that fails again, the panel says why, with 重试.
+      if (isUnstored(file)) await saveAll(false, [node])
+      if (isUnstored(file) || !press.holds() || !(await act.written(store, [node], '运行'))) return false
       if (!waited) return true
       // An undo asked for meanwhile goes once the mask is saved, too.
       await Promise.race([store.settled(), press.cut])

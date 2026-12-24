@@ -311,7 +311,11 @@ it('says why it cannot tell of a GPU left held, and neither starts a task nor re
   await kernel.colabConfigure('GPU')
   await mkdir(join(folder, 'data', 'colab'), { recursive: true })
   await writeFile(join(folder, 'data', 'colab', 'records'), 'a file where the folder was')
-  expect(await kernel.colabStatus(false)).toMatchObject({ pending: [], unread: UNREAD, blocked: true })
+  expect(await kernel.colabStatus(false)).toMatchObject({
+    pending: [],
+    unread: { message: UNREAD, detail: expect.stringContaining('ENOTDIR') as unknown },
+    blocked: true,
+  })
   await expect(kernel.colabConfigure(null)).rejects.toMatchObject({ code: 'conflict' })
 
   const preview = await kernel.colabPreview(node, asset)

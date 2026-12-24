@@ -992,8 +992,9 @@ it('locks the workspace content with inert while cards are added and unlocks for
   expect(draftHarness.latest?.shots[0]?.action).toBe('第一镜')
 
   // Failure unlocks the content, preserves the draft, shows the error, and lets the user retry.
-  await shown.settle(() => rejectApply(new Error('添加到画布失败')))
-  expect(shown.text()).toContain('添加到画布失败')
+  await shown.settle(() => rejectApply(new TypeError('Failed to fetch')))
+  expect(shown.text()).toContain('添加到画布失败，请重试')
+  expect(shown.text()).not.toContain('Failed to fetch')
   const unlockedDiv = shown.tagged('div').find((d) => d.class === 'story-content')
   expect(unlockedDiv?.['aria-busy']).toBeUndefined()
   expect('inert' in (unlockedDiv ?? {})).toBe(false)

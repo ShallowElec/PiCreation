@@ -90,12 +90,14 @@ export function dropFiles(): number {
 /** Whether a file for `place` is being stored. */
 export const isStoring = (place: string): boolean => [...storing.values()].some((file) => file.place === place)
 export const useIsStoring = (place: string): boolean => useSyncExternalStore(subscribe, () => isStoring(place))
+/** Whether the file for `place` could not be stored. */
+export const isUnstored = (place: string): boolean => unstored.has(place)
 /** Why the file for `place` could not be stored; undefined where none waits to be. */
 export const useUnstored = (place: string): Worded | undefined => useSyncExternalStore(subscribe, () => unstored.get(place)?.why)
 /** Waits for the files being stored for `place` by now, not for later ones, as one of them may wait here; whether none is left out. */
 export async function stored(place: string): Promise<boolean> {
   await Promise.allSettled([...storing].flatMap(([work, file]) => (file.place === place ? [work] : [])))
-  return !unstored.has(place)
+  return !isUnstored(place)
 }
 
 const says = ({ file: { name }, why }: { file: File; why: Worded }): Worded => ({ ...why, message: `${name}：${why.message}` })

@@ -13,7 +13,7 @@ import { readFilm } from '../shared/film'
 import type { FilmSource } from '../shared/timeline'
 import type { assetsCalls } from '../shared/calls/assets'
 import { defaultRecipe, readImage, type Recipe } from '../shared/image'
-import { messageOf } from '../shared/reason'
+import { isFull, messageOf } from '../shared/reason'
 import { applyRefs } from '../shared/refs'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { mediaOf } from '../shared/shots'
@@ -138,6 +138,8 @@ export function assetsRoutes({
           const put = id.endsWith('.json') ? s.project.putSource(await readFile(at, 'utf8')) : s.project.putFile(at)
           return (await put) === id
         } catch (error) {
+          // No copy fits on a full disk, and the file is there all the same.
+          if (isFull(error)) throw error
           // Another project may hold a good copy; the id is missing only when none does.
           warn(`could not take ${file} for a pasted picture: ${messageOf(error)}`)
           return false

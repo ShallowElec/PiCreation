@@ -18,7 +18,7 @@ import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
 import { installFailure } from './installFailure'
-import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
+import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet, type Unusable } from './runtimes'
 
 /** A component as the index declares it: by the app or a plugin turned on, with what settings list it by. */
 export interface DeclaredComponent {
@@ -59,7 +59,7 @@ interface Status {
   /** Why the last look for it failed. */
   unlooked?: Worded
   /** Why it cannot be used on this machine at all, e.g. the NVIDIA driver is missing or too old. */
-  unusable?: { reason: string; link?: string } | null
+  unusable?: Unusable | null
   /** The bytes the app's own download takes, which removing it frees. */
   disk?: number
 }
@@ -209,8 +209,10 @@ export class Components {
       return { ...base, state: update ? 'update' : 'installed', ...(update ? { latest: s.latest!.version, size: s.latest!.size } : {}) }
     }
     // A library on the machine is of no use either without a driver that runs it.
-    if (s.unusable)
-      return { ...base, state: 'unavailable', problem: s.unusable.reason, ...(s.unusable.link ? { link: s.unusable.link } : {}) }
+    if (s.unusable) {
+      const { reason, detail, link } = s.unusable
+      return { ...base, state: 'unavailable', ...toldAs({ message: reason, ...(detail && { detail }) }), ...(link ? { link } : {}) }
+    }
     if (s.system) return { ...base, state: 'system' }
     if (s.problem) return { ...base, state: 'failed' }
     return { ...base, state: 'missing', ...(s.unlooked ? toldAs(s.unlooked) : {}) }
@@ -319,7 +321,7 @@ export class Components {
     // The app's own is given even when it does not fit: downloading it again would give the same.
     const found = [s.ours, s.system].find((f) => f && fits(f)) ?? s.ours
     if (found && !s.job) return found
-    if (s.unusable) throw new Error(s.unusable.reason)
+    if (s.unusable) throw new KernelError('unavailable', s.unusable.reason, { detail: s.unusable.detail })
     // `install` names the runtime for the page that installs it; whoever needs it here names what failed in its own
     // words, so its failure is passed on bare, not as 「…」没有装好 inside the caller's own.
     await this.install(id).catch((error: unknown) => {

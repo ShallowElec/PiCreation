@@ -20,6 +20,7 @@ import {
   type StoredCut,
 } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
+import * as act from '../actions'
 import { api, randomId } from '../bridge'
 import { IconMenu, MenuAction } from '../canvas/controls'
 import { PanelButton } from '../chrome/PanelButton'
@@ -51,7 +52,7 @@ import './workspace.css'
 type Panel = 'inspector' | 'versions' | 'settings'
 const audioUrl = (s: FilmSource) => assetUrl(s.asset)
 const positions = new WeakMap<Store, Map<string, number>>()
-const message = (e: unknown) => toast(e instanceof Error && /\p{Script=Han}/u.test(e.message) ? e.message : '无法编辑片段')
+const message = (e: unknown) => act.tell(act.wordsOf(e, '无法编辑片段，请重试'))
 const sizes = [
   [1920, 1080],
   [1080, 1920],
@@ -375,7 +376,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     signal.throwIfAborted()
     if (!editor.isCurrent(film)) throw new Error('剪辑已更改')
     const job = randomId()
-    const cancel = () => void api.cancelFilm(job).catch((reason: unknown) => message(reason))
+    const cancel = () => void api.cancelFilm(job).catch(act.failed)
     signal.addEventListener('abort', cancel, { once: true })
     try {
       const value = await api.transcribeFilmSound(

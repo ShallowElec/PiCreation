@@ -130,6 +130,19 @@ it.each([
   ['an English sentence that names a file in Chinese', new Error('Input file is missing: /home/ming/图片/雾港.png'), undefined],
   ['one whose folder has a space in its name', new Error('Input file is missing: /srv/bob/情人节 惊喜/assets/gone.png'), undefined],
   ['one that quotes it', new Error("cannot use '雾 港.png'"), undefined],
+  ['one whose file has a space in its name', new Error('Input file is missing: /srv/bob/情人节 惊喜.png'), undefined],
+  ['one that names a file alone', new Error('Cannot read 雾 港（终稿）.safetensors: bad header'), undefined],
+  ['a sentence that ends in a file’s name', new Error('ComfyUI 找不到灯塔.png'), 'ComfyUI 找不到灯塔.png'],
+  ['one that starts in English', new Error('sd server 启动失败：找不到 灯塔.gguf'), 'sd server 启动失败：找不到 灯塔.gguf'],
+  [
+    'one that starts with a folder’s spaces',
+    new Error('/data/my big models 里已经有 ae.safetensors'),
+    '/data/my big models 里已经有 ae.safetensors',
+  ],
+  ['one that ends in an English name', new Error('sd server 没有这个文件 model.safetensors'), 'sd server 没有这个文件 model.safetensors'],
+  ['one that quotes an English name', new Error('「gpu box」上没有模型「ae.safetensors」'), '「gpu box」上没有模型「ae.safetensors」'],
+  ['one that quotes a Chinese name', new Error('sd server 没有模型「灯塔.safetensors」'), 'sd server 没有模型「灯塔.safetensors」'],
+  ['one that ends in English', new Error('无法读取 灯塔.png: no such file'), '无法读取 灯塔.png: no such file'],
   [
     'a sentence that starts with a folder and has a slash later',
     new Error('/srv/models 不是空文件夹：先移走图片/视频'),
@@ -140,6 +153,13 @@ it.each([
   ['nothing at all', undefined, undefined],
 ])('takes %s for words, or for none', (_, error, words) => {
   expect(inWords(error)).toBe(words)
+})
+
+// Read again from each of its characters, this takes over ten seconds on the kernel's one thread; read once, milliseconds.
+it('reads a long text that names no file in time that grows with its length', () => {
+  const started = performance.now()
+  inWords(new Error(`cannot open ${'字'.repeat(40_000)}`))
+  expect(performance.now() - started).toBeLessThan(1000)
 })
 
 it('says what failed and why, and leaves the system’s own words behind it', () => {
