@@ -19,6 +19,7 @@ import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
 import { messageOf, worded } from './shared/reason'
 import { KernelError, type CallContext } from './shared/rpc'
+import type { Live } from './live'
 import { tierOf, type Dispatcher, type Plans, type Scope } from './tools/dispatcher'
 import type { CallerContext, ToolRegistry } from './tools/registry'
 import { withoutPaths } from './withoutPaths'
@@ -78,6 +79,8 @@ export interface AgentServiceOptions {
   models?(providers: readonly LoginProvider[], secrets: AgentSecrets): AgentModels
   registry: Pick<ToolRegistry, 'list' | 'schema'>
   dispatcher: Pick<Dispatcher, 'call'>
+  /** Hears of each turn as it begins and ends, and stops one. */
+  live?: Pick<Live, 'turnBegan' | 'turnEnded'>
   plans: Pick<Plans, 'of'>
   asks: Pick<Ask, 'ask' | 'cancel'>
   /** `account`'s choices of provider, model and effort, and their cap on a turn. */
@@ -342,6 +345,10 @@ export class AgentService {
     conversation.running = running
     this.#turns.set(running.turn, running)
     this.#listen(session)
+    const { turn, actor, accountName } = running
+    this.#o.live?.turnBegan({ turn, actor, account, ...(accountName === undefined ? {} : { accountName }) }, session, () =>
+      this.#stop(running),
+    )
     this.#changed()
     void this.#run(running, text, choice)
     return { turn: running.turn }
@@ -590,6 +597,7 @@ export class AgentService {
     } finally {
       session.bus.endTurn(turn)
       this.#turns.delete(turn)
+      this.#o.live?.turnEnded(turn)
       if (conversation.running === running) delete conversation.running
     }
     const changes = session.bus.turnChanges(turn)

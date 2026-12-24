@@ -71,6 +71,7 @@ export function documentRoutes(
         openRequests: s.openRequests(account),
         llmSpent: personal('llmSpent', parts.spend.outsideRuns(OWNER, s), hearer),
         spent: personal('spent', parts.spend.spent(OWNER, s), hearer),
+        agents: personal('agents', parts.live.list(), hearer),
         filmJob: s.films.job,
         settings: parts.settings(account),
         preferences: parts.preferences(account),

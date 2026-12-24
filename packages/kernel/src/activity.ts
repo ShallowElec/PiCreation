@@ -384,6 +384,10 @@ export class CallRecord {
   waited = 0
   /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
   over = false
+  /** How many questions it waits for the answer of now. */
+  asking = 0
+  /** Hears that any of this changed (`live.ts`). */
+  tell: () => void = () => undefined
 
   constructor(id: string) {
     this.id = id
@@ -394,10 +398,18 @@ export class CallRecord {
     if (this.over) return false
     this.changes = joined(this.changes, of.changes ?? [])
     this.targets = [...new Map([...this.targets, ...(of.targets ?? [])].map((target) => [target.id, target])).values()]
+    this.tell()
     return true
   }
 
+  asked(): void {
+    this.asking += 1
+    this.tell()
+  }
+
   answered(action: AskAnswer['action'], ms: number): void {
+    this.asking -= 1
+    this.tell()
     if (this.over) return
     this.answer = action
     this.agreed ||= action === 'accept'

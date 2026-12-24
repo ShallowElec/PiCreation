@@ -50,6 +50,7 @@ import type { ExportProgress, ShareInfo } from './delivery'
 import type { FilmJob } from './filmExport'
 import type { ProjectRole } from './gateway'
 import type { Input, Provenance, Recipe } from './image'
+import type { AgentAtWork } from './live'
 import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
@@ -875,6 +876,8 @@ export interface Session {
   llmSpent: Cost[]
   /** What the project has spent, as on `spent`. */
   spent: Cost[]
+  /** As on `agents`. */
+  agents: AgentAtWork[]
   /** As on `filmJob`; null when there was none since the project opened, nor one that its opening interrupted. */
   filmJob: FilmJob | null
   settings: Settings
@@ -1083,6 +1086,8 @@ export const EVENTS = {
    * a server, what the hearer spent there.
    */
   spent: person<Cost[]>('view'),
+  /** The agents at work in the project, those that wait for an answer first, ten times a second at most. */
+  agents: person<AgentAtWork[]>('view'),
   /** An entry of 活动 that is new or changed, of the open project or of the hearer's own settings. */
   activity: person<ActivityNews>('view'),
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */

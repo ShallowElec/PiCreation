@@ -65,9 +65,11 @@ export class Ask {
    */
   async ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer> {
     const at = Date.now()
+    // Whatever tool call it is asked for: about a delete, a plan, or what a run costs.
+    const call = callUnderWay.getStore()
+    call?.asked()
     const answer = await this.#ask(request, signal, via)
-    // Whatever tool call it was asked for: about a delete, a plan, or what a run costs.
-    callUnderWay.getStore()?.answered(answer.action, Date.now() - at)
+    call?.answered(answer.action, Date.now() - at)
     return answer
   }
 

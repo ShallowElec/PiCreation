@@ -1,0 +1,54 @@
+/** Which agents are at work in the open project, as a page shows it: the kernel knows it (`live.ts`), and writes none of it down. */
+import type { Actor, Place } from '@picreation/core'
+import type { Cost } from '@picreation/plugin-api'
+
+/** What an agent does now, or did last: a call of a tool, or the pictures it has made. */
+export interface AgentStep {
+  /** Its entry in 活动. */
+  id: string
+  /** In words for the person. */
+  title: string
+  /** Where in the app that is; none for a tool of a plugin's. */
+  at?: Place
+  /** The one card or film record it is at, by its id and name, and how many more it is of. */
+  target?: { id: string; name: string }
+  more?: number
+  over?: true
+}
+
+/** What became of the work of a stopped agent, each run and picture counted once. */
+export interface AgentStopped {
+  /** Runs called off that cost nothing. */
+  cancelled: number
+  /** Runs a platform had already, and may charge for or has. */
+  submitted: number
+  /** Runs whose platform has yet to say which of the two it is. */
+  unsure: number
+  /** Pictures it had made. */
+  kept: number
+}
+
+export interface AgentAtWork {
+  /** What `stopAgent` and `resumeAgent` take: the turn of the built-in agent, or who an external one is. */
+  id: string
+  actor: Actor
+  /** An external agent's, as its token is called; none for the built-in one. */
+  name?: string
+  account?: string
+  /** On a server, the name of the person whose agent it is; a page is told it of others' alone. */
+  person?: string
+  /** What it was asked for, where it said so. */
+  task?: string
+  step?: AgentStep
+  /** How many pictures and edit steps it has queued or being made. */
+  runs: number
+  /** It waits for a person's answer. */
+  waiting?: true
+  /** It has done nothing for `SILENT_MS`. */
+  silent?: true
+  /** What the task has cost so far; left out for whoever may not see that. */
+  spent?: Cost[]
+  stopped?: AgentStopped
+  /** The one asking may not stop it, as it is another's. */
+  locked?: true
+}

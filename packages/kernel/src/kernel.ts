@@ -37,6 +37,7 @@ import { ImageFormats } from './imageFormats'
 import { KeptRuns } from './keptRuns'
 import { KeptSources } from './keptSources'
 import { OwnActivity } from './ownActivity'
+import { Live } from './live'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle, serverRelease, type Bundle } from './machines/bundle'
@@ -1248,8 +1249,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   tools.register(generatedProviders.trialProvider)
   tools.register(generatedProviders.proposeProviderInstall)
   const plans = new Plans()
+  const live = new Live({ open: () => session, emit: () => emit('agents', live.list()) })
   const dispatcher = new Dispatcher({
     registry: tools,
+    live,
     session: current,
     grants,
     plans,
@@ -1266,6 +1269,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...(options.agentModels ? { models: options.agentModels } : {}),
     registry: tools,
     dispatcher,
+    live,
     plans,
     asks,
     preferences: (account) => preferences(account).agent,
@@ -1575,6 +1579,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     keptSources,
     keptSource,
     ownActivity,
+    live,
     personAt: (actor) => {
       const principal = clients.principalOf(actor)
       return principal && namedAccount(principal)

@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { CallRecord } from './activity'
+import { Live, OVER_MS, SILENT_MS, stoppedOf, TELL_MS } from './live'
+import type { Session } from './session'
+
+const codex = { actor: 'external:codex', name: 'Codex' } as const
+
+/** The parts of an open project that say what its agents do. */
+function project() {
+  const runs: { node: string; state: 'running' | 'queued'; paused?: true; origin: { actor: string; turn?: string } }[] = []
+  const paid: { id: string; node: string; status: string; charged?: true }[] = []
+  const cancelled: string[] = []
+  const session = {
+    bus: { document: { nodes: { a: { params: { name: '灯塔' } }, b: { params: { name: '渡轮' } } } } },
+    runs: {
+      states: () => runs,
+      origin: (node: string) => runs.find((r) => r.node === node)?.origin,
+      listen: () => () => undefined,
+      cancel: (node: string) => {
+        cancelled.push(node)
+        runs.splice(
+          runs.findIndex((r) => r.node === node),
+          1,
+        )
+      },
+    },
+    ledger: { listen: () => undefined, spent: () => [], turn: () => ({ total: [] }), runs: () => [] },
+    generated: () => 0,
+    paidRequests: () => paid,
+  } as unknown as Session
+  let told = 0
+  const live = new Live({ open: () => session, emit: () => (told += 1) })
+  const call = (id: string, title: string, given: string[] = [], caller: Parameters<Live['began']>[0] = codex) => {
+    const record = new CallRecord(id)
+    record.given = given
+    return { record, over: live.began(caller, session, record, title) }
+  }
+  return { live, session, runs, paid, cancelled, call, told: () => told }
+}
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => void vi.useRealTimers())
+
+it('says an agent is at one place at a time: the card its newest call wrote to last', () => {
+  const { live, call } = project()
+  call('1', '移动', ['a', 'b'])
+  expect(live.list()[0]?.step).toEqual({ id: '1', title: '移动', at: 'canvas', target: { id: 'a', name: '灯塔' }, more: 1 })
+  call('2', '修改').record.wrote({ targets: [{ id: 'b', name: '渡轮' }], changes: [] })
+  expect(live.list()[0]?.step).toEqual({ id: '2', title: '修改', at: 'canvas', target: { id: 'b', name: '渡轮' } })
+})
+
+it('says what an agent has made once its call is over, with how many more', () => {
+  const { live, call, runs } = project()
+  runs.push({ node: 'b', state: 'queued', origin: codex }, { node: 'a', state: 'running', origin: codex })
+  call('1', '开始生成').over()
+  expect(live.list()[0]).toMatchObject({ runs: 2, step: { title: '生成', target: { id: 'a' }, more: 1 } })
+})
+
+it('puts the agent that waits for an answer first', () => {
+  const { live, call } = project()
+  call('1', '删除', ['a']).record.asked()
+  vi.advanceTimersByTime(5)
+  call('2', '移动', ['b'], { actor: 'external:claude', name: 'Claude Code' })
+  expect(live.list().map((a) => [a.name, a.waiting])).toEqual([
+    ['Codex', true],
+    ['Claude Code', undefined],
+  ])
+})
+
+it('says an agent is silent after two minutes without a call, and lets it go after ten', () => {
+  const { live, call, told } = project()
+  call('1', '移动').over()
+  expect(live.list()[0]?.silent).toBeUndefined()
+  vi.advanceTimersByTime(TELL_MS)
+  const before = told()
+  vi.advanceTimersByTime(SILENT_MS)
+  expect(told()).toBeGreaterThan(before)
+  expect(live.list()[0]?.silent).toBe(true)
+  vi.advanceTimersByTime(OVER_MS)
+  expect(live.list()).toEqual([])
+})
+
+it('never says an agent is silent, nor lets it go, while its picture is being made', () => {
+  const { live, call, runs } = project()
+  runs.push({ node: 'a', state: 'running', origin: codex })
+  call('1', '开始生成').over()
+  vi.advanceTimersByTime(2 * OVER_MS)
+  expect(live.list()).toEqual([expect.not.objectContaining({ silent: true })])
+})
+
+it('tells the pages at most once in a tenth of a second, and always the last', () => {
+  const { call, told } = project()
+  const { record } = call('1', '移动')
+  for (let i = 0; i < 50; i += 1) record.tell()
+  expect(told()).toBe(1)
+  vi.advanceTimersByTime(TELL_MS)
+  expect(told()).toBe(2)
+})
+
+it('calls off only the runs of the agent stopped, and refuses its calls until a person lets it go on', () => {
+  const { live, session, call, runs, cancelled } = project()
+  runs.push({ node: 'a', state: 'running', origin: codex }, { node: 'b', state: 'queued', origin: { actor: 'user' } })
+  const signal = live.signal(codex, session)
+  call('1', '开始生成')
+  live.stop('external:codex')
+  expect(cancelled).toEqual(['a'])
+  expect(signal.aborted).toBe(true)
+  expect(live.isStopped(codex, 'move')).toBe(true)
+  vi.advanceTimersByTime(2 * OVER_MS)
+  expect(live.isStopped(codex, 'move')).toBe(true)
+  live.signal(codex, session)
+  live.resume('external:codex')
+  expect(live.isStopped(codex, 'move')).toBe(false)
+})
+
+it('lets a stopped agent begin a new task, and still refuses what is of the old one', () => {
+  const { live, call } = project()
+  call('1', '移动', [], { ...codex, turn: 'old' })
+  live.stop('external:codex')
+  expect(live.isStopped(codex, 'start_task')).toBe(false)
+  live.taskBegan('external:codex', '换成夜景')
+  expect(live.isStopped({ ...codex, turn: 'new' }, 'move')).toBe(false)
+  expect(live.isStopped({ ...codex, turn: 'old' }, 'move')).toBe(true)
+  expect(live.list()[0]).toMatchObject({ task: '换成夜景' })
+  expect(live.list()[0]?.stopped).toBeUndefined()
+})
+
+it('tells what was stopped anew as its platform answers', () => {
+  const { live, call, runs, paid } = project()
+  runs.push({ node: 'a', state: 'running', origin: codex })
+  paid.push({ id: 'r', node: 'a', status: 'cancelling' })
+  call('1', '开始生成').over()
+  live.stop('external:codex')
+  expect(live.list()[0]?.stopped).toEqual({ cancelled: 0, submitted: 0, unsure: 1, kept: 0 })
+  paid.length = 0
+  expect(live.list()[0]?.stopped).toEqual({ cancelled: 1, submitted: 0, unsure: 0, kept: 0 })
+})
+
+it.each([
+  ['nothing sent', [], [], false, 'cancelled'],
+  ['a request called off in time', ['r'], [], false, 'cancelled'],
+  ['one the platform has yet to answer for', ['r'], [{ id: 'r', status: 'cancelling' }], false, 'unsure'],
+  ['one nobody knows of', ['r'], [{ id: 'r', status: 'unknown' }], false, 'unsure'],
+  ['one the platform never said is cancelled', ['r'], [{ id: 'r', status: 'stopped' }], false, 'submitted'],
+  ['one that was charged and is gone', ['r'], [], true, 'submitted'],
+] as const)('counts a run with %s as one of its own kind', (_, requests, open, charged, kind) => {
+  const none = { cancelled: 0, submitted: 0, unsure: 0, kept: 5 }
+  expect(stoppedOf([{ node: 'a', requests: [...requests] }], open, () => charged, 5)).toEqual({ ...none, [kind]: 1 })
+})

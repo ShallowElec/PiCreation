@@ -765,9 +765,14 @@ export class Session {
     }
   }
 
-  /** How many results the runs started in `turn` have added to their pictures so far, free ones included. */
-  generated(turn: string): number {
-    return this.#generated.get(turn) ?? 0
+  /** How many results the runs started in turn `by`, or by the actor `by`, have added to their pictures so far, free ones included. */
+  generated(by: string): number {
+    return this.#generated.get(by) ?? 0
+  }
+
+  /** The requests that cost money and have not come to their platform's final answer. */
+  paidRequests(): PaidRequest[] {
+    return this.#paid.all()
   }
 
   /**
@@ -3314,7 +3319,7 @@ export class Session {
       if (i < shown) current ??= at
     }
     this.#system(node, { results: listed, current: current ?? p.current })
-    if (origin?.turn !== undefined) this.#generated.set(origin.turn, this.generated(origin.turn) + results.length)
+    for (const by of [origin?.turn, origin?.actor]) if (by !== undefined) this.#generated.set(by, this.generated(by) + results.length)
     return true
   }
 }

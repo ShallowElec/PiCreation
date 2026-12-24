@@ -182,7 +182,11 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         emit('runs', runs)
       },
       // As the owner sees them, which the person channel turns into each hearer's own (`personal.ts`).
-      openRequests: () => emit('openRequests', session.openRequests(OWNER)),
+      openRequests: () => {
+        emit('openRequests', session.openRequests(OWNER))
+        // What a stopped agent's runs may still cost.
+        parts.live.changed()
+      },
       llmSpent: () => emit('llmSpent', parts.spend.outsideRuns(OWNER, session)),
       spent: () => emit('spent', parts.spend.spent(OWNER, session)),
       save: (state) => emit('save', state),
