@@ -171,6 +171,8 @@ export interface ModelChoice extends Choice {
   imageInputs?: {
     mode?: 'references' | 'source'
     maxImages?: number
+    /** The most reference pictures it takes, for a model that takes a source picture and a control picture besides them. */
+    maxReferences?: number
     strength?: boolean
     /** Exact number of images required by marked reference slots. */
     references?: number

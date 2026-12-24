@@ -1014,8 +1014,8 @@ export function modelBlocker(catalog: Offering, model: string, roles: readonly R
   const limits = catalog.models.find((m) => m.id === model)?.imageInputs
   if (limits?.mode === 'source' && roles.filter((r) => r === 'init' || r === 'reference').length > 1) return '最多添加 1 张原图'
   if (limits?.maxImages !== undefined && roles.length > limits.maxImages) return `最多添加 ${limits.maxImages} 张图片`
-  if (limits?.references !== undefined && roles.filter((r) => r === 'reference').length > limits.references)
-    return `最多添加 ${limits.references} 张参考图`
+  const most = limits?.references ?? limits?.maxReferences
+  if (most !== undefined && roles.filter((r) => r === 'reference').length > most) return `最多添加 ${most} 张参考图`
   return null
 }
 
@@ -1039,7 +1039,7 @@ export function modelInputs(catalog: Offering, model: string, output: MediaKind)
     if (role === 'reference') {
       const min =
         limits?.references ?? (limits?.mode === 'references' && !capabilities.includes('text-to-image') && output === 'image' ? 1 : 0)
-      const max = limits?.references ?? limits?.maxImages
+      const max = limits?.references ?? limits?.maxReferences ?? limits?.maxImages
       images.push({ role, name: '参考图', min, ...(max !== undefined ? { max } : {}) })
     } else {
       const required =

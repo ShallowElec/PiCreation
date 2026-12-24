@@ -124,8 +124,11 @@ export function tiersFor(tiers: string[], dit: string | null | undefined, encode
   return tiers.filter((tier) => (tier === 'reference' ? !quantized : tier === 'high' ? quantized || !exact : true))
 }
 
-/** The engine takes four reference pictures at most, and says how far a picture it starts from may change. */
-const TAKES = { maxImages: 4, strength: true }
+/**
+ * The engine takes four reference pictures at most, the one it starts from and the one that sets the layout not among
+ * them (`engineParams`), and says how far the one it starts from may change.
+ */
+const TAKES = { maxReferences: 4, strength: true }
 
 /**
  * The choices the found files make on a card of compute capability `card`. Complete bundles hold bf16 weights, which run

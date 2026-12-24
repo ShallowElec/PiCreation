@@ -68,3 +68,19 @@ it.each<[string, string[], number, Role[], (string[] | string)[][]]>([
   const cast = castAmong(two, lines, { model: 'm', output: video ? 'video' : 'image' } as never, { models: [model] } as never)
   expect(cast.map(({ lacks = '', sent }) => [lacks, sent])).toEqual(want)
 })
+
+it('has room for as many references as its model takes beside the picture the card starts from', () => {
+  const model = {
+    id: 'm',
+    name: 'M',
+    tiers: [''],
+    backend: 'b',
+    capabilities: ['image-to-image', 'references'],
+    imageInputs: { maxReferences: 2 },
+  }
+  const cast = castAmong(two, [{ role: 'init', asset: 'base' }], { model: 'm', output: 'image' }, {
+    models: [model],
+    backends: [],
+  } as never)
+  expect(cast.map(({ sent }) => sent)).toEqual([['lin-main'], ['chen-main']])
+})
