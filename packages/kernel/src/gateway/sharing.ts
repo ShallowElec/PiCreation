@@ -19,6 +19,8 @@ export interface SharingOptions {
   kernels: Kernels
   /** Names the people who may open `project` to its kernel's client of the worker (`GatewayWorker.nameAccounts`). */
   workerAccounts(project: ProjectEntry): Promise<void>
+  /** Hears that a project is no longer shared with the person `account`, or only to view, as that is so and before it is written. */
+  lessened(account: string): void
   /** Tells the person `account` of a project newly shared with them, which otherwise only turns up on their project page. */
   shared(account: string, project: ProjectShared): void
   log(line: string): void
@@ -60,7 +62,9 @@ export function sharingHandlers(o: SharingOptions): Pick<GatewayHandlers, Sharin
       const before = roleIn(project, account)
       if (before === 'owner') throw new KernelError('invalid', '这是你自己的项目')
       if (before === role) return
-      await o.projects.setMember(project, account, role)
+      const written = o.projects.setMember(project, account, role)
+      if (before === 'edit') o.lessened(account)
+      await written
       o.log(`shared the project ${project.id} with ${account} to ${role}`)
       await changed(project, account)
       if (before === undefined) o.shared(account, { id: project.id, name: project.name, owner: nameOf(project.owner), role })
@@ -68,7 +72,9 @@ export function sharingHandlers(o: SharingOptions): Pick<GatewayHandlers, Sharin
     'projects.unshare': async (id, account, caller) => {
       const project = owned(id, caller)
       if (!project.members.some((member) => member.account === account)) throw new KernelError('not-found', '这个项目没有共享给这个人')
-      await o.projects.setMember(project, account, null)
+      const written = o.projects.setMember(project, account, null)
+      o.lessened(account)
+      await written
       o.log(`stopped sharing the project ${project.id} with ${account}`)
       await changed(project, account, GONE)
     },

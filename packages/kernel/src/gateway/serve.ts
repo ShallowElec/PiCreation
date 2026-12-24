@@ -443,6 +443,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for (const res of open.get(id) ?? []) res.destroy()
       queueMicrotask(() => revoking.delete(id))
     }
+    /** The requests passed on to the projects' kernels and not answered yet, each with its person's account (`passOn`). */
+    const passing = new Map<ServerResponse, string>()
+    /**
+     * Ends what `account` has yet to send whole to any project's kernel, as they may do less than when it began: what they
+     * might do then went ahead of it, and with that the folders shared with them. What came whole runs on to its end.
+     */
+    const endUnsent = (account: string) => {
+      for (const [res, of] of passing) if (of === account && !res.req.complete) res.destroy()
+    }
     // Before the handlers listen to revocations too, so a device signed out is gone before anyone is told of it.
     const stopRevoke = devices.onRevoke(close)
     const stopAgentRevoke = agentTokens.onRevoke(close)
@@ -476,6 +485,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         projects,
         kernels,
         workerAccounts: (project) => worker.nameAccounts(project),
+        lessened: endUnsent,
         shared: (account, project) => streams.emit('projectShared', (c) => (c.account.id === account ? project : undefined)),
         log,
       }),
@@ -532,8 +542,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     ) => {
       if (res.destroyed) return
       track(res, 'agent' in person ? person.agent.id : person.device.id)
+      passing.set(res, person.account.id)
       const request = workerAdmin.open(project, person, events)
-      res.on('close', request.close)
+      res.on('close', () => {
+        passing.delete(res)
+        request.close()
+      })
       forward(req, res, path, kernel.port, { token: kernel.token, person, request: request.id }, body)
     }
 

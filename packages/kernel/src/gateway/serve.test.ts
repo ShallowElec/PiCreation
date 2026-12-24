@@ -1208,6 +1208,28 @@ function holdWrites(file: string): () => void {
   return resolve
 }
 
+/**
+ * A POST to `path` as `cookie`'s, whose body is yet to come once the gateway took it. What sends the body answers with
+ * the status it got, or `cut` where the gateway ended it.
+ */
+async function heldBack(url: string, path: string, cookie: string): Promise<(body: string) => Promise<number | 'cut' | undefined>> {
+  const call = request(new URL(path, url), {
+    method: 'POST',
+    headers: { cookie, 'x-picreation-client': 'tab-1', expect: '100-continue' },
+  })
+  const answered = (once(call, 'response') as Promise<[IncomingMessage]>).then(
+    ([answer]) => answer.resume().statusCode,
+    () => 'cut' as const,
+  )
+  call.flushHeaders()
+  // The gateway asks for the body as it takes the request, whose person it looks up at once.
+  await once(call, 'continue')
+  return (body) => {
+    call.end(body)
+    return answered
+  }
+}
+
 /** The sites call `name` of the extension holding `token`, with `args`. */
 const sitesCall = (url: string, token: string, name: string, args: unknown[] = []) =>
   fetch(new URL(`/rpc/${name}`, url), {
@@ -2139,6 +2161,43 @@ describe('sharing a project', () => {
     })
   })
 
+  it.each([
+    ['ends a call to the project once it is no longer shared with them', 'rpc/execute', 'edit', null, 'cut'],
+    ['ends an upload to the project once it is no longer shared with them', 'assets', 'edit', null, 'cut'],
+    ['ends a call to the project once they may only view it', 'rpc/execute', 'edit', 'view', 'cut'],
+    ['ends an upload to the project once they may only view it', 'assets', 'edit', 'view', 'cut'],
+    ['ends a call to their own project, which could read the one no longer shared with them', 'own', 'view', null, 'cut'],
+    ['lets a call to the project go on once they may edit it', 'rpc/execute', 'view', 'edit', 200],
+  ] as const)('%s, of someone who has yet to send its body', async (_, path, from, to, ends) => {
+    const { url, owner, project } = await ownerAndMember()
+    const c = await another(url, owner, '小蓝')
+    await callGateway(url, owner, 'projects.share', project, c.id, from)
+    const at = path === 'own' ? c.project : project
+    await opened(url, at, c.cookie)
+    const send = await heldBack(url, `/p/${at}/${path === 'own' ? 'rpc/listProjects' : path}`, c.cookie)
+    // Sent as early as it can be: the change is made, and not written down yet.
+    const write = holdWrites('projects.json')
+    const change = to
+      ? callGateway(url, owner, 'projects.share', project, c.id, to)
+      : callGateway(url, owner, 'projects.unshare', project, c.id)
+    await vi.waitFor(() => expect(saving.waiting).toBe(1))
+    const sent = await send('[]')
+    write()
+    expect([sent, (await change).status]).toEqual([ends, 200])
+  })
+
+  it('lets a call that runs go on to its end, though the project is no longer shared with who made it', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    const release = holdWrites(`${memberId}/prefs.json`)
+    const running = ask(url, project, cookie, { op: 'patch', account: memberId, patch: { preferences: { sky: true } } })
+    await vi.waitFor(() => expect(saving.waiting).toBe(1))
+    expect((await callGateway(url, owner, 'projects.unshare', project, memberId)).status).toBe(200)
+    release()
+    expect(await running).toMatchObject({ value: { preferences: { sky: true } } })
+  })
+
   it('shuts a disabled member out of a project shared with them, shares it again once they are back, and drops it when they are deleted', async () => {
     const { url, owner, cookie, project, ownerId, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
@@ -2176,19 +2235,9 @@ describe('sharing a project', () => {
   it('runs no call of a member who was disabled before its body came', async () => {
     const { url, owner, ownerId } = await ownerAndMember()
     const c = await another(url, owner, '小蓝')
-    const call = request(new URL('/gateway/rpc/projects.share', url), {
-      method: 'POST',
-      headers: { cookie: c.cookie, 'x-picreation-client': 'tab-1', expect: '100-continue' },
-    })
-    const answered = once(call, 'response') as Promise<[IncomingMessage]>
-    call.flushHeaders()
-    // The gateway asks for the body as it takes the request, whose person it looks up at once.
-    await once(call, 'continue')
+    const send = await heldBack(url, '/gateway/rpc/projects.share', c.cookie)
     expect((await callGateway(url, owner, 'members.disable', c.id)).status).toBe(200)
-    call.end(JSON.stringify([c.project, ownerId, 'edit']))
-    const [answer] = await answered
-    answer.resume()
-    expect(answer.statusCode).toBe(401)
+    expect(await send(JSON.stringify([c.project, ownerId, 'edit']))).toBe(401)
     expect((await entries()).find((project) => project.id === c.project)?.members).toEqual([])
   })
 
