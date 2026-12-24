@@ -905,3 +905,19 @@ it('opens the first episode when someone takes away the one open, and stays ther
   page.others((film) => ({ ...film, episodes: [film.episodes[0]!, twoEpisodes.episodes[1]!] }))
   expect(page.read().film.activeEpisode).toBe('episode-1')
 })
+
+it('keeps the first words someone writes in a blank caption as it is tidied away, and asks nobody', async () => {
+  const page = open()
+  const captioned = (...texts: string[]) => {
+    const captions = texts.map((text) => ({ id: 'line', start: 0, frames: 24, text }))
+    return (film: Film) => inEpisode(0, { cuts: [{ ...film.episodes[0]!.cuts[0]!, captions }] })(film)
+  }
+  const texts = (film: Film) => film.episodes[0]!.cuts[0]!.captions.map(({ text }) => text)
+  page.others(captioned(''))
+  const release = page.hold()
+  await act(async () => void (await page.read().change((film) => ({ ...film, ...captioned()(film) }), { yields: true })))
+  await page.pass(400)
+  page.others(captioned('船来了'))
+  await release()
+  expect([texts(page.stored()), texts(page.read().film), page.read().status]).toEqual([['船来了'], ['船来了'], 'saved'])
+})

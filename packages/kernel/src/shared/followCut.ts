@@ -7,7 +7,7 @@ import { equal, type ProjectDocument } from '@picreation/core'
 import { withoutShots } from './editCut'
 import { FIRST_CUT, type Episode } from './film'
 import { kindOf, NOTHING_OFFERED, readImage, type Offering } from './image'
-import { linesOf, shotLength } from './shotLength'
+import { linesOf, shotLength, wordsIn } from './shotLength'
 import { shotAt, shotNow } from './shotPlaces'
 import { allCardsOf, cardShows, shotShows } from './shots'
 import type { StoryShot } from './story'
@@ -220,7 +220,7 @@ export function cutWithout(doc: ProjectDocument, cut: Cut, shots: readonly Story
   const made = allCardsOf(doc.nodes, ids).flatMap((card) => readImage(card)?.results ?? [])
   return withoutShots(cut, ids, {
     voices: new Set(made.flatMap((result) => (kindOf(result) === 'audio' ? result.asset : []))),
-    words: new Set(shots.flatMap(({ sound }) => linesOf(sound).map(({ words }) => words))),
+    words: new Set(shots.flatMap(({ sound }) => [...linesOf(sound).map(({ words }) => words), ...wordsIn(sound)])),
   })
 }
 

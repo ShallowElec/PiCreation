@@ -355,7 +355,13 @@
   font-size: 12px;
 }
 
-@container edit-head (width <= 908px) {
+@container edit-head (width <= 1016px) {
+  .edit-export > span {
+    display: none;
+  }
+}
+
+@container edit-head (width <= 956px) {
   .marks-place {
     min-width: 440px;
   }
@@ -373,7 +379,7 @@
   }
 }
 
-@container edit-head (width <= 708px) {
+@container edit-head (width <= 756px) {
   .marks-place {
     min-width: 364px;
   }
@@ -413,7 +419,7 @@
 }
 
 /* No room beside the way back and the view: the marks stand under them, clear of the tools. */
-@container edit-head (width <= 570px) {
+@container edit-head (width <= 612px) {
   .marks-place {
     grid-row: 2;
     grid-column: 1 / -1;

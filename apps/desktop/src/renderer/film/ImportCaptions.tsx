@@ -5,6 +5,7 @@ import { wordsOf } from '../../shared/failure'
 import { useUnsent } from '../panels'
 import { Said } from '../said'
 import type { Store } from '../store'
+import { Stat } from '../ui/labels'
 import {
   applyCaptionImport,
   isCaptionImportCurrent,
@@ -12,6 +13,7 @@ import {
   type CaptionImportMode,
   type PreparedCaptionImport,
 } from './subtitleImport'
+import './exportDialog.css'
 import './subtitleImport.css'
 
 export interface ImportCaptionsProps {
@@ -20,11 +22,23 @@ export interface ImportCaptionsProps {
   onChange(next: Cut): void
 }
 
-/** Independent subtitle import waits for a deliberate append or replace confirmation before changing the cut. */
+/** What a caption file read comes to, beside the captions there are `already`. */
+export function CaptionFigures({ prepared, already = 0 }: { prepared: PreparedCaptionImport; already?: number }) {
+  return (
+    <div className="film-figures">
+      <Stat label="格式">{prepared.format.toUpperCase()}</Stat>
+      <Stat label="条数">{prepared.captions.length}</Stat>
+      {prepared.rounded > 0 && <Stat label="已对齐">{prepared.rounded}</Stat>}
+      {prepared.skipped > 0 && <Stat label="跳过">{prepared.skipped}</Stat>}
+      {already > 0 && <Stat label="已有">{already}</Stat>}
+    </div>
+  )
+}
+
+/** A caption file is read first; 追加, 替换 or 导入 then changes the cut at once, which undo takes back. */
 export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
   const [text, setText] = useUnsent(store, `captions ${cut.id}`, '')
   const [prepared, setPrepared] = useState<PreparedCaptionImport | null>(null)
-  const [choice, setChoice] = useState<CaptionImportMode | null>(null)
   const [error, setProblem] = useState<Worded | null>(null)
   const setError = (message: string) => setProblem(message ? { message } : null)
   const [notice, setNotice] = useState('')
@@ -34,14 +48,12 @@ export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
   useEffect(() => {
     if (!prepared || previewCurrent) return
     setPrepared(null)
-    setChoice(null)
     setNotice('')
     setProblem({ message: '字幕预览已失效' })
   }, [prepared, previewCurrent])
 
   const resetPreview = () => {
     setPrepared(null)
-    setChoice(null)
     setError('')
     setNotice('')
   }
@@ -54,14 +66,10 @@ export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
     try {
       const next = prepareCaptionImport(cut, text)
       setPrepared(next)
-      setChoice(cut.captions.length ? null : 'append')
       setError('')
-      setNotice(
-        `${next.format.toUpperCase()} · ${next.captions.length} 条${next.rounded ? ` · ${next.rounded} 条已对齐` : ''}${next.skipped ? ` · 跳过 ${next.skipped} 条` : ''}`,
-      )
+      setNotice('')
     } catch (reason) {
       setPrepared(null)
-      setChoice(null)
       setNotice('')
       setProblem(wordsOf(reason, '无法读取字幕，请检查格式'))
     }
@@ -77,29 +85,20 @@ export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
       setProblem(wordsOf(reason, '无法读取字幕文件，请重新选择'))
     }
   }
-  const apply = () => {
-    if (!prepared || !choice) return
+  const apply = (mode: CaptionImportMode) => {
+    if (!prepared) return
     try {
-      onChange(applyCaptionImport(cut, prepared, choice))
-      setNotice(choice === 'append' ? `已追加 ${prepared.captions.length} 条` : `已替换为 ${prepared.captions.length} 条`)
+      onChange(applyCaptionImport(cut, prepared, mode))
+      setNotice(mode === 'append' ? `已追加 ${prepared.captions.length} 条` : `已替换为 ${prepared.captions.length} 条`)
       setText('')
       setPrepared(null)
-      setChoice(null)
       setError('')
     } catch (reason) {
       setPrepared(null)
-      setChoice(null)
       setNotice('')
       setProblem(wordsOf(reason, '无法导入字幕，请重试'))
     }
   }
-  const cancel = () => {
-    setPrepared(null)
-    setChoice(null)
-    setNotice('')
-    setError('')
-  }
-  const action = choice === 'replace' ? '替换' : choice === 'append' ? (cut.captions.length ? '追加' : '导入') : ''
 
   return (
     <section className="film-caption-import" aria-label="导入字幕">
@@ -130,26 +129,24 @@ export function ImportCaptions({ store, cut, onChange }: ImportCaptionsProps) {
         <button type="button" disabled={locked || !text.trim()} onClick={check}>
           检查字幕
         </button>
-      ) : choice ? (
-        <div className="film-caption-import-confirm" role="status">
-          <span>{choice === 'append' ? `追加 ${prepared.captions.length} 条` : `替换为 ${prepared.captions.length} 条`}</span>
-          <button type="button" onClick={apply}>
-            确认{action}
-          </button>
-          <button type="button" onClick={cancel}>
-            取消
-          </button>
-        </div>
       ) : (
         <div className="film-caption-import-choice" role="status">
-          <span>已有 {cut.captions.length} 条字幕</span>
-          <button type="button" onClick={() => setChoice('append')}>
-            追加
-          </button>
-          <button type="button" onClick={() => setChoice('replace')}>
-            替换
-          </button>
-          <button type="button" onClick={cancel}>
+          <CaptionFigures prepared={prepared} already={cut.captions.length} />
+          {cut.captions.length ? (
+            <>
+              <button type="button" onClick={() => apply('append')}>
+                追加
+              </button>
+              <button type="button" onClick={() => apply('replace')}>
+                替换
+              </button>
+            </>
+          ) : (
+            <button type="button" onClick={() => apply('append')}>
+              导入
+            </button>
+          )}
+          <button type="button" onClick={resetPreview}>
             取消
           </button>
         </div>

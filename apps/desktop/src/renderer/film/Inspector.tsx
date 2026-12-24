@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
@@ -31,6 +31,7 @@ import {
 import { wordsOf } from '../../shared/failure'
 import { SidePanel } from '../chrome/SidePanel'
 import { Said } from '../said'
+import { CaptionFigures } from './ImportCaptions'
 import './inspector.css'
 
 export interface InspectorProps {
@@ -653,7 +654,10 @@ export function Inspector({
               aria-label="配音素材"
               value={replacementSource?.asset ?? ''}
               disabled={replacementUnavailable}
-              onChange={(event) => setReplacement((current) => ({ ...current, [sound.id]: event.currentTarget.value }))}
+              onChange={(event) => {
+                const { value } = event.currentTarget
+                setReplacement((current) => ({ ...current, [sound.id]: value }))
+              }}
             >
               {!sound.source && <option value="">无素材</option>}
               {audioSources.map((source) => (
@@ -850,10 +854,7 @@ export function Inspector({
           </ActionRow>
           {preparedImport && (
             <div className="film-inspector-import-result" role="status">
-              <p>
-                {preparedImport.format.toUpperCase()} · {preparedImport.captions.length} 条
-                {preparedImport.rounded ? ` · 对齐 ${preparedImport.rounded} 条` : ''}
-              </p>
+              <CaptionFigures prepared={{ ...preparedImport, skipped: 0 }} />
               {preparedImport.outside > 0 && <p className="film-inspector-warning">超范围 {preparedImport.outside} 条，未导入</p>}
               {preparedImport.skipped > 0 && <p className="film-inspector-warning">无效 {preparedImport.skipped} 条，未导入</p>}
               {preparedImport.duplicates > 0 && <p className="film-inspector-note">重复 {preparedImport.duplicates} 条，未导入</p>}
@@ -903,6 +904,10 @@ export function Inspector({
       if (!next) return fail('请在可拆分的字幕文字中放置光标')
       applyChange(next, captionTracks)
     }
+    const keepCaret = (event: SyntheticEvent<HTMLTextAreaElement>) => {
+      const { selectionStart } = event.currentTarget
+      setCaptionCaret((current) => ({ ...current, [caption.id]: selectionStart }))
+    }
     return (
       <>
         <Section title="字幕">
@@ -933,8 +938,8 @@ export function Inspector({
             value={caption.text}
             readOnly={unavailable}
             onChange={(event) => writeCaption(caption, event.currentTarget.value)}
-            onSelect={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
-            onMouseUp={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
+            onSelect={keepCaret}
+            onMouseUp={keepCaret}
           />
           <ActionRow>
             <button type="button" disabled={unavailable} onClick={split}>

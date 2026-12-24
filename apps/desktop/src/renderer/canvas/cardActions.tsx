@@ -11,7 +11,6 @@ import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import {
   canStartFromPicture,
   freshness,
-  isVideo,
   kindOf,
   olderMade,
   placeOf,
@@ -25,7 +24,7 @@ import { staleSteps } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { openDelivery } from '../chrome/ExportCard'
+import { exportName, openDelivery } from '../chrome/ExportCard'
 import { loopback } from '../chrome/LanShare'
 import * as icon from '../icons'
 import { MOD } from '../labels'
@@ -218,12 +217,6 @@ export function cardActions(
   const mayUseImage = mayEdit && !!shown && kindOf(shown) === 'image'
   const copied = copy(doc, ids, stepFieldsOf(store.state.contributions.entries))
   const keepBlocked = p && act.keepLikedBlocker(p)
-  // 导出 says what it hands out: 视频 or 图片 when they are all one kind, neither for some of each.
-  const videos = pictures.filter((id) => {
-    const q = readImage(doc.nodes[id])
-    return q && isVideo(q)
-  }).length
-  const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
   const { exportFolder } = store.state.preferences
   const making = p?.recipe && { ...p.recipe, count: leftOf(first === undefined ? undefined : store.state.runs.get(first), p.recipe.count) }
   // What making it costs, as the check of it says; its button names no price until that has come.
@@ -398,7 +391,7 @@ export function cardActions(
     },
     delivered && {
       id: 'export',
-      label: exported,
+      label: exportName(pictures.map((id) => readImage(doc.nodes[id]))),
       group: 'export',
       icon: <icon.Export />,
       hint: key('export'),
