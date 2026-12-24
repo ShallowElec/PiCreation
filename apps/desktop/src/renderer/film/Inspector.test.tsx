@@ -103,6 +103,26 @@ it('says by how much a version is too short for its clip, and cuts the clip to i
   expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'cutToSource', clip: 'picture' })
 })
 
+/** The cut with a video of `duration` seconds in a clip of `frames`, whose shot was 48 frames long when the cut took it. */
+const taken = (frames: number, duration: number): Cut => {
+  const source = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video' as const, name: '防波堤', duration }
+  return { ...cut, board: [{ id: 'shot-1', frames: 48 }], clips: [{ ...cut.clips[0]!, frames, source }] }
+}
+
+it('says how much of a video longer than its shot is lost, and offers to play all of it', async () => {
+  const { props, page } = render({ cut: taken(48, 3) })
+  expect(page.text()).toContain('素材长 1s，结尾没有播放')
+  await page.click('延长到素材长度')
+  expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'rippleTrim', clip: 'picture', frames: 72 })
+})
+
+it.each([
+  ['a frame longer than its shot, as files are', 48, 2.05],
+  ['whose clip somebody has made shorter', 40, 3],
+])('says nothing of a loss for a video %s', (_, frames, duration) => {
+  expect(render({ cut: taken(frames, duration) }).page.text()).not.toContain('结尾没有播放')
+})
+
 it('uses a frame-accurate edit action for a clip trim', async () => {
   const { props, set } = render()
   await set('时长', '24')

@@ -263,6 +263,17 @@ export function shortBy(item: SourceWindow, fps: number): number {
   return Math.max(0, item.frames - Math.max(0, framesLeft(item, fps)))
 }
 
+/**
+ * How many frames of its video come after `clip`, which is still as long as `cut` took its shot, so that nobody has chosen
+ * to leave them out. Less than a tenth of a second is none: a video is often a frame or two longer than was asked for.
+ */
+export function unplayed(cut: Cut, clip: FilmClip): number {
+  const taken = cut.board?.find(({ id }) => id === clip.shotId)?.frames
+  if (clip.excluded || clip.frames !== taken || clip.source?.duration === undefined || clip.source.kind !== 'video') return 0
+  const left = framesLeft(clip, cut.fps) - clip.frames
+  return left * 10 > cut.fps ? left : 0
+}
+
 /** Whether its file is long enough for a clip or a sound; one of unknown length is. */
 export function fitsSource(item: SourceWindow, fps: number): boolean {
   return item.frames <= framesLeft(item, fps)
