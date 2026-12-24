@@ -553,6 +553,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         // The owner's own jobs, the admin's, run any model; a kernel client's as the owner decided on its workflow.
         refused: (backend, model, account) => (account.id === OWNER ? undefined : carriedModels?.refusal(backend, model)),
         pluginOf: (backend) => backends.pluginOf(backend),
+        processorOnly: (backend, model) => backends.processorOnly(backend, model),
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),

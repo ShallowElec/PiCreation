@@ -85,6 +85,12 @@ class Lines(unittest.TestCase):
         self.assertEqual([answers[place]["error"]["code"] for place in (0, 1)], ["cancelled", "cancelled"])
         self.assertEqual(answers[4], {"result": {"width": 1, "height": 1}})
 
+    @unittest.skipUnless(sys.platform == "linux", "only Linux ends a process when memory runs out")
+    def test_is_ended_before_an_engine_when_memory_runs_out(self):
+        self.ask(("size", {"model": {}, "size": [1, 1]}))
+        with open(f"/proc/{self.server.pid}/oom_score_adj", encoding="ascii") as score:
+            self.assertGreaterEqual(int(score.read()), 500)
+
     def test_exits_when_the_kernel_is_gone_though_a_task_runs(self):
         self.ask(("size", {"model": {}, "size": [1, 1]}))
         self.server.stdin.write(json.dumps({"id": 9, "method": "wait", "params": {"model": {}}}) + "\n")
