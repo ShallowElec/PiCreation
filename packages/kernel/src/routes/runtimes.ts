@@ -67,7 +67,7 @@ export function runtimesRoutes({
       return gpuArbiter.free(plugin)
     },
     // The action is the one the kernel stored with the failure: the page names it only by its place in the list.
-    applyFix: async (node, index, ctx) => {
+    applyFix: async (node, index, said, ctx) => {
       const session = current()
       const failed = session.runs.fix(node, index)
       if (!failed) throw new KernelError('not-found', '这个修复已经不能用了')
@@ -91,6 +91,8 @@ export function runtimesRoutes({
         ...run,
         nodes: [node],
         client: ctx.client,
+        ...(said?.price && { prices: { [node]: said.price } }),
+        ...(said?.steps && { shown: { [node]: said.steps } }),
       })
     },
   }

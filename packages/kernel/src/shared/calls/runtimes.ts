@@ -3,6 +3,7 @@
  * And on the GPU the local runtimes share, which `gpu` shows, and the fixes the kernel offers when a run fails on it.
  */
 import { z } from 'zod'
+import { shownPriceSchema, shownSchema } from '../places'
 import { call, nodeId, type CallTable } from '../rpc'
 
 // Any ids: the kernel answers an environment it does not have as not found.
@@ -24,7 +25,13 @@ export const runtimesCalls = {
   /**
    * Makes fix `index` of those the node's failed run lists (`RunState.fixes`) and starts the picture again, asking past
    * the budget as `run` does. A recipe fix is the caller's edit, one undo step, and needs `edit`; freeing another
-   * runtime's memory or changing a plugin's setting needs `admin`.
+   * runtime's memory or changing a plugin's setting needs `admin`. `price` and `steps` are what the fix said that making
+   * the picture and its edit steps cost, which the run is held to as `run` says.
    */
-  applyFix: call('run', nodeId, z.int().nonnegative()).returns(),
+  applyFix: call(
+    'run',
+    nodeId,
+    z.int().nonnegative(),
+    z.strictObject({ price: shownPriceSchema.optional(), steps: shownSchema.optional() }).optional(),
+  ).returns(),
 } satisfies CallTable

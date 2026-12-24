@@ -17,7 +17,7 @@ import {
   type Input,
   type Recipe,
 } from '@picreation/kernel/shared/image'
-import { priceOf, type JobCheck } from '@picreation/kernel/shared/places'
+import { priceOf, stepsShown, type JobCheck } from '@picreation/kernel/shared/places'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
@@ -36,7 +36,6 @@ import {
   checkStepsOnce,
   countSteps,
   noteStepChecks,
-  placesOf,
   runStepOf,
   stepChecksKey,
   stepName,
@@ -69,8 +68,8 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
 }
 
 /**
- * `recipe` as a check of it is asked again for: its words decide neither whether it runs nor what it costs, so its price
- * stays while they are typed, and as leaving their field or a press writes them.
+ * `recipe` as a check of it is asked again for: what it costs does not depend on its words, so its price stays while they
+ * are typed, and as leaving their field or a press writes them. One that was refused is asked again for (`useAnswers`).
  */
 const butWords = (recipe: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
 
@@ -105,7 +104,7 @@ const CHECK_AGAIN_MAX_MS = 15_000
  * time, while one of them could not be had: a plugin that restarts or a lost connection comes back, and no change of the
  * picture would ask again. Returns what calls it off.
  */
-function untilAnswered(ask: () => Promise<JobCheck>[], tell: (answers: PromiseSettledResult<JobCheck>[]) => void): () => void {
+function untilAnswered<T>(ask: () => Promise<T>[], tell: (answers: PromiseSettledResult<T>[]) => void): () => void {
   let live = true
   let timer: ReturnType<typeof setTimeout>
   const askAfter = (ms: number) => {
@@ -123,6 +122,26 @@ function untilAnswered(ask: () => Promise<JobCheck>[], tell: (answers: PromiseSe
     clearTimeout(timer)
   }
 }
+
+/**
+ * What `ask` was answered as last asked for `key`, by which it is asked (`untilAnswered`); null until it is, and nothing
+ * is asked for ''. An answer stands while the `words` of what is checked, which are not in `key` (`butWords`), change,
+ * but for a refusal, which may be of them, as of a prompt too long for its model.
+ */
+function useAnswers(key: string, words: string, ask: () => Promise<JobCheck>[]): PromiseSettledResult<JobCheck>[] | null {
+  const [last, setLast] = useState<{ key: string; words: string; answers: PromiseSettledResult<JobCheck>[] } | null>(null)
+  const isRefused = last?.key === key && last.answers.some((a) => a.status === 'fulfilled' && !a.value.ok)
+  const answers = last?.key === key && (last.words === words || !isRefused) ? last.answers : null
+  useEffect(() => {
+    // Asked already, where this runs as the words begin or end to count.
+    if (!key || answers?.every((a) => a.status === 'fulfilled')) return
+    return untilAnswered(ask, (told) => setLast({ key, words, answers: told }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the answers depend on, and `words` do once refused
+  }, [key, isRefused && words])
+  return answers
+}
+/** The words of `recipe`, for `useAnswers`. */
+const wordsIn = (recipe: Recipe): string => JSON.stringify([recipe.prompt, recipe.negative])
 
 /**
  * What the backends say about running the picture as it is now, with its own model and then each of `others`: why it
@@ -148,28 +167,23 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         stopped,
       ])
     : ''
-  const [result, setResult] = useState<{ key: string; checks: ModelCheck[] } | null>(null)
-  useEffect(() => {
-    if (!key || !recipe) return
-    const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
-    return untilAnswered(
-      () => picks.map((pick, i) => cardsSaved(store, [id]).then(() => api.check(id, i ? fitChange(recipe, pick, backend) : undefined))),
-      (settled) => {
-        const checks = settled.map((s, i): ModelCheck => {
-          const pick = picks[i]!
-          const model = modelName(backend, library, { ...pick, refs: recipe.refs })
-          if (s.status === 'fulfilled') return { pick, model, result: s.value }
-          // Only the kernel's own words tell more than that it could not be asked, which its button says with what to do.
-          const said = s.reason instanceof Error && /\p{Script=Han}/u.test(s.reason.message)
-          const why = said ? { reason: wordsOf(s.reason).message } : {}
-          return { pick, model, result: { ok: false, ...why }, unavailable: true }
-        })
-        setResult({ key, checks })
-      },
-    )
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
-  }, [key, id])
-  return result?.key === key ? result.checks : null
+  const picks = recipe ? [{ model: recipe.model, tier: recipe.tier }, ...others] : []
+  const answers = useAnswers(key, recipe ? wordsIn(recipe) : '', () =>
+    picks.map((pick, i) => cardsSaved(store, [id]).then(() => api.check(id, i && recipe ? fitChange(recipe, pick, backend) : undefined))),
+  )
+  return useMemo(() => {
+    if (!answers || !recipe) return null
+    return answers.map((s, i): ModelCheck => {
+      const pick = picks[i]!
+      const model = modelName(backend, library, { ...pick, refs: recipe.refs })
+      if (s.status === 'fulfilled') return { pick, model, result: s.value }
+      // Only the kernel's own words tell more than that it could not be asked, which its button says with what to do.
+      const said = s.reason instanceof Error && /\p{Script=Han}/u.test(s.reason.message)
+      const why = said ? { reason: wordsOf(s.reason).message } : {}
+      return { pick, model, result: { ok: false, ...why }, unavailable: true }
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the answers are of the picks as they are now
+  }, [answers])
 }
 
 /** The check of picture `id` while its run button only waits for a job it lost, for the 重新生成 beside it in the menus. */
@@ -240,23 +254,16 @@ export function useNewCost(
   const paid = models.map((model) => mayCharge(backend, model))
   // One of them may still be being made, and a check reads what they show.
   const shown = useStore(store, (s) => JSON.stringify(inputs.map((i) => shownAsset(s.doc, i.node))))
-  const key = JSON.stringify([recipes.map(butWords), inputs, shown, placesKey(backend, models)])
-  const [result, setResult] = useState<{ key: string; checks: JobCheck[] } | null>(null)
   const asks = paid.includes(true)
-  useEffect(() => {
-    if (!asks) return
-    return untilAnswered(
-      () => recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true }))),
-      (settled) => {
-        const checks = settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : []))
-        // Without all of them there is no price, so it is not made, and its run says what is wrong there.
-        if (checks.length === settled.length) setResult({ key, checks })
-      },
-    )
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
-  }, [key, asks])
-  const checks = asks ? (result?.key === key ? result.checks : null) : recipes.map(() => ({ ok: true }))
-  if (!checks?.every((c) => c.ok)) return null
+  const key = asks ? JSON.stringify([recipes.map(butWords), inputs, shown, placesKey(backend, models)]) : ''
+  const answers = useAnswers(key, wordsIn(recipe), () =>
+    recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true }))),
+  )
+  const checks = asks
+    ? (answers ?? []).flatMap((s) => (s.status === 'fulfilled' && s.value.ok ? [s.value] : []))
+    : recipes.map((): JobCheck => ({ ok: true }))
+  // Without all of them there is no price, so it is not made, and its run says what is wrong there.
+  if (checks.length < recipes.length) return null
   return pressCost(
     recipe,
     recipe.count,
@@ -295,24 +302,22 @@ export function useEstimate(store: Store, ids: readonly string[]): RunCost | nul
   const [result, setResult] = useState<RunCost | null>(null)
   useEffect(() => {
     if (!recipes.length) return
-    let live = true
-    const timer = setTimeout(() => {
-      // Each run makes its picture and then runs its edit steps that are on, as one picture's run button says.
-      const steps = recipes.map(({ id }) => {
-        const on = stepsCostKey(store.state, id) !== null
-        return on ? stepsCost(store, id, kinds).catch(() => NO_STEPS) : Promise.resolve(NO_STEPS)
-      })
-      void Promise.all([
-        Promise.allSettled(recipes.map(({ id }) => cardsSaved(store, [id]).then(() => api.check(id)))),
-        Promise.all(steps),
-      ]).then(([settled, after]) => {
+    // Each run makes its picture and then runs its edit steps that are on, as one picture's run button says.
+    const ask = async (id: string) => {
+      const on = stepsCostKey(store.state, id) !== null
+      const steps = on ? stepsCost(store, id, kinds).catch(() => NO_STEPS) : NO_STEPS
+      const one = await cardsSaved(store, [id]).then(() => api.check(id))
+      return { one, steps: await steps }
+    }
+    return untilAnswered(
+      () => recipes.map(({ id }) => ask(id)),
+      (settled) => {
         const fine = recipes.flatMap(({ id, recipe }, i) => {
-          const check = settled[i]
-          if (check?.status !== 'fulfilled' || !check.value.ok) return []
-          const unpriced = isUnpriced(store.state.backend, recipe.model, check.value)
-          return [
-            { ...check.value, id, recipe, one: check.value, unpriced, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS },
-          ]
+          const answer = settled[i]
+          if (answer?.status !== 'fulfilled' || !answer.value.one.ok) return []
+          const { one, steps } = answer.value
+          const unpriced = isUnpriced(store.state.backend, recipe.model, one)
+          return [{ ...one, id, recipe, one, unpriced, count: Number(left.split(',')[i]), steps }]
         })
         const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
         const costs = sumCosts(
@@ -325,13 +330,9 @@ export function useEstimate(store: Store, ids: readonly string[]): RunCost | nul
           ]),
         )
         const unpriced = fine.some((f) => f.unpriced || f.steps.unpriced)
-        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, unpriced, said })
-      })
-    }, CHECK_AFTER_MS)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
+        setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, unpriced, said })
+      },
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key])
   return recipes.length ? result : null
@@ -441,7 +442,7 @@ async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useE
     ...sumSteps(ran),
     // Not the steps it leaves out, as the picture comes out the same or one before them cannot run: where that is no
     // longer so and they run after all, the person was not told of them.
-    places: placesOf(ran),
+    places: stepsShown(ran),
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
     ...(words ? { stop: { name: stepName(kinds, kind), tip: words.tip } } : {}),
   }

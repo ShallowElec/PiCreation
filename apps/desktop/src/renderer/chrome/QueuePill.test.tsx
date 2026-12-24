@@ -466,11 +466,16 @@ it.each([
   ['the queue’s 继续全部', '继续全部'],
 ])('a run held after a restart says 已暂停 in the queue, with no place in it, and %s lets it go', async (_, button) => {
   const continued = vi.spyOn(api, 'continueRuns').mockResolvedValue(undefined)
-  const page = queued(1, { node: 'n1', state: 'queued', kind: 'generate', paused: true })
+  // As one an agent started, which was held to no price then: its row says it, and the press carries it.
+  const price = { cost: { amount: 0.04, currency: 'USD' } }
+  const page = queued(1, { node: 'n1', state: 'queued', kind: 'generate', paused: true, ...price, asks: { price, steps: {} } })
   await page.click('已暂停 1')
   const said = { paused: page.text().includes('已暂停'), place: page.text().includes('第 1 位'), cancel: page.said().includes('全部取消') }
   await page.click(button)
-  expect({ said, continued: continued.mock.calls }).toEqual({ said: { paused: true, place: false, cancel: true }, continued: [[['n1']]] })
+  expect({ said, continued: continued.mock.calls }).toEqual({
+    said: { paused: true, place: false, cancel: true },
+    continued: [[['n1'], { prices: { n1: price } }]],
+  })
 })
 
 it('清除已中断 clears every run the app was closed on at once, and no other run', async () => {

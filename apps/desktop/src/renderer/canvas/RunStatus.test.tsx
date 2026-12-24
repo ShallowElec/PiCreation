@@ -11,6 +11,7 @@ import * as act from '../actions'
 import { Inspector } from './Inspector'
 import { CardTiers } from './lod'
 import { PictureCard } from './NodeCard'
+import type { SaidCost } from './prices'
 import { statusOf } from './RecipeBar'
 import { RunStatus, vramLine } from './RunStatus'
 
@@ -45,7 +46,10 @@ const FAILED: RunState = {
   state: 'failed',
   kind: 'generate',
   message: '显存不足',
-  fixes: [{ label: '释放 ComfyUI' }, { label: '改用 768×768' }],
+  fixes: [
+    { label: '释放 ComfyUI', runs: true },
+    { label: '改用 768×768', runs: true },
+  ],
 }
 
 /** A store with picture `n`, whose run failed out of memory, for a page that may do what `scopes` allow. */
@@ -73,7 +77,7 @@ const none = () => undefined
 const actionsOn = (store: Store) => ({
   run: none,
   cancel: none,
-  fix: (id: string, index: number) => void act.applyFix(store, id, index),
+  fix: (id: string, index: number, said?: SaidCost) => void act.applyFix(store, id, index, said),
   review: none,
   select: none,
   edit: none,
@@ -129,6 +133,35 @@ it.each(Object.keys(PLACES))(
     expect(page.said()).toEqual(expect.arrayContaining(['释放 ComfyUI', '改用 768×768']))
     await page.click('改用 768×768')
     expect(apply).toHaveBeenCalledWith('n', 1)
+  },
+)
+
+it.each(Object.keys(PLACES))(
+  'on the %s a fix that runs the picture again says what its edit steps cost too, and its press carries that',
+  async (place) => {
+    vi.useFakeTimers()
+    const apply = vi.spyOn(api, 'applyFix').mockResolvedValue(undefined)
+    vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+    const cost = { amount: 0.04, currency: 'USD' }
+    vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [cost], shown: { 'instruct-edit': null } }])
+    const store = storeWith(['view', 'edit', 'run'])
+    const card = store.state.doc.nodes['n']!
+    const steps = [{ id: 's', on: true, kind: 'test.edit:instruct', version: 1, settings: {} }]
+    store.set({ doc: { ...store.state.doc, nodes: { n: { ...card, params: { ...(card.params as object), steps } } } } })
+    const fixes = [...FAILED.fixes!, { label: '连接并下载' }]
+    // The picture is made on this computer, for nothing.
+    const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const here = {
+      models: [{ id: 'm', name: 'M', backend: 'b', tiers: [''], capabilities: ['text-to-image'] }],
+      backends: [{ id: 'b', name: '本地', plugin: 'p', ready: true, offers }],
+      runsOn: { m: 'b' },
+    }
+    store.set({ backend: { ...store.state.backend, ...here } as never, runs: new Map([['n', { ...FAILED, fixes }]]) })
+    const page = mount(PLACES[place]!(store))
+    await page.settle(() => vi.advanceTimersByTime(400))
+    expect(page.said()).toEqual(expect.arrayContaining(['释放 ComfyUI · US$0.04', '改用 768×768 · US$0.04', '连接并下载']))
+    await page.click('改用 768×768 · US$0.04')
+    expect(apply).toHaveBeenCalledWith('n', 1, { steps: { s: { places: { 'instruct-edit': null }, cost: [cost] } } })
   },
 )
 

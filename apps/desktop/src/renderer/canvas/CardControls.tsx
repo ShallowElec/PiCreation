@@ -90,7 +90,7 @@ import { Meter } from '../ui/meters'
 import { Chip, RunMenu, Text } from './controls'
 import { JoinItems } from './EdgeChip'
 import { pressCost, useAgainCosts, useCheck, useEstimate, useFailure, useStepsCost, type useNewCost } from './hooks/useCheck'
-import { useDrawn } from './prices'
+import { saidOf, useDrawn } from './prices'
 import type { NodeActions } from './ImageNode'
 import {
   engineAt,
@@ -2427,7 +2427,7 @@ export function Failed({
         className="card2d-reason"
         model={model}
         {...(shown ? {} : { onWhole: details })}
-        {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
+        {...(mayRun ? { onFix: (i, said) => actions.fix(id, i, said) } : {})}
         first={lost && <WaitAgain lost={lost} look="chip card2d-retry" />}
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
@@ -2483,7 +2483,9 @@ export const cancelLabel = (run: RunState | undefined): string =>
 export function BusyRun({ store, id, run, actions }: { store: Store; id: string; run: RunState | undefined; actions: CardActions }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
   const estimate = run?.state === 'queued' && run.cost ? money(run.cost) : undefined
-  const go = () => void act.continueRuns(store, [id])
+  const said = saidOf(run)
+  useDrawn(store, held ? said : null)
+  const go = () => void act.continueRuns(store, [id], said)
   if (held)
     return (
       <span className="card2d-go">

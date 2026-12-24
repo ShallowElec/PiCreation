@@ -7,10 +7,10 @@ import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { Store } from '../../store'
+import { Store, useStore } from '../../store'
 import { storyOf } from '../../storyboard/fakeStory'
 import { useStepChecks } from '../EditLayer'
-import { useCheck, useEstimate, useStepsCost } from './useCheck'
+import { useCheck, useEstimate, useNewCost, useStepsCost } from './useCheck'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -200,15 +200,20 @@ it.each<[string, (store: Store) => void, (store: Store) => void]>([
   expect(shown.text()).toBe('0.3')
 })
 
-it('a card’s check that could not be made is asked again, less often each time, until it answers', async () => {
+it.each<[string, (props: { store: Store }) => ReactNode]>([
+  [
+    'a card’s check',
+    ({ store }) => {
+      const [own] = useCheck(store, 'p', []) ?? []
+      return <p>{own?.unavailable ? '未能预检' : own?.result.cost?.amount}</p>
+    },
+  ],
+  ['a check of 全部生成', ({ store }) => <p>{useEstimate(store, ['p'])?.costs[0]?.amount ?? '未能预检'}</p>],
+])('%s that could not be made is asked again, less often each time, until it answers', async (_, Said) => {
   vi.useFakeTimers()
   const store = page(offering({ sketch: 'cloud' }))
   const check = vi.spyOn(api, 'check').mockRejectedValue(new Error('fetch failed'))
-  const Said = () => {
-    const [own] = useCheck(store, 'p', []) ?? []
-    return <p>{own?.unavailable ? '未能预检' : own?.result.cost?.amount}</p>
-  }
-  const shown = mount(<Said />)
+  const shown = mount(<Said store={store} />)
   const said: [string, number][] = []
   for (const ms of [400, 800, 1600, 1600]) {
     await shown.settle(() => vi.advanceTimersByTime(ms))
@@ -221,6 +226,43 @@ it('a card’s check that could not be made is asked again, less often each time
   }
   const failed = (times: number) => ['未能预检', times]
   expect(said).toEqual([failed(1), failed(2), failed(3), failed(3), ['0.3', 4], ['0.3', 4]])
+})
+
+it.each<[string, (props: { store: Store }) => ReactNode]>([
+  ['a card', ({ store }) => <p>{useCheck(store, 'p', [])?.[0]?.result.cost?.amount ?? '无法生成'}</p>],
+  [
+    'a new picture',
+    ({ store }) => {
+      const written = readImage(useStore(store, (s) => s.doc).nodes['p'])!.recipe!
+      return <p>{useNewCost(store, written, [], [])?.costs[0]?.amount ?? '无法生成'}</p>
+    },
+  ],
+])('%s refused for its words is checked again once they change, and once only for each', async (_, Said) => {
+  vi.useFakeTimers()
+  const store = page(offering({ sketch: 'cloud' }))
+  fed(store, { prompt: '很长的提示词' })
+  const refused = { ok: false, reason: '提示词过长' }
+  const ofCard = vi.spyOn(api, 'check').mockResolvedValue(refused)
+  const ofNew = vi.spyOn(api, 'checkNew').mockResolvedValue(refused)
+  const shown = mount(<Said store={store} />)
+  const said: [string, number][] = []
+  const wait = async () => {
+    await shown.settle(() => vi.advanceTimersByTime(2_000))
+    said.push([shown.text(), ofCard.mock.calls.length + ofNew.mock.calls.length])
+  }
+  await wait()
+  for (const check of [ofCard, ofNew]) check.mockResolvedValue({ ok: true, cost: { amount: 0.3, currency: 'CNY' } })
+  await wait()
+  await shown.settle(() => fed(store, { prompt: '短' }))
+  await wait()
+  await shown.settle(() => fed(store, { prompt: '短些' }))
+  await wait()
+  expect(said).toEqual([
+    ['无法生成', 1],
+    ['无法生成', 1],
+    ['0.3', 2],
+    ['0.3', 2],
+  ])
 })
 
 const made = { asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }
