@@ -32,7 +32,21 @@ import {
   type ProviderOperation,
   type ProviderPoll,
 } from './definition.ts'
-import { ANSWER_MS, answered, build, CallFailed, known, MESSAGES, redact, said, send, type Paid, type Transport } from './http.ts'
+import {
+  ANSWER_MS,
+  answered,
+  build,
+  CallFailed,
+  codeOf,
+  known,
+  MESSAGES,
+  redact,
+  said,
+  send,
+  wordsOf,
+  type Paid,
+  type Transport,
+} from './http.ts'
 import { extension, pictureSize, sniff } from './media.ts'
 import { decodePng, encodePng } from './png.ts'
 import { first, select, type Lazy } from './template.ts'
@@ -408,7 +422,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         else {
           if (!(error instanceof CallFailed) || !error.passing) throw error
           silent += Math.min(performance.now() - asked, ANSWER_MS) + pause * 1000
-          if (silent > SILENT_MS) throw new CallFailed(MESSAGES.unreachable, { cause: error })
+          if (silent > SILENT_MS) throw new CallFailed(MESSAGES.unreachable, { cause: error, said: error.said })
           job.progress({ phase: '连接中断，正在重连' })
         }
         await net.wait(pause * 1000, waiting)
@@ -472,7 +486,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         const { status, reason } = standing(poll, answer)
         if (status === 'failed') {
           job.ended?.()
-          throw new Error(reason)
+          throw Object.assign(new Error(reason), { said: wordsOf(def, answer) || undefined })
         }
         if (status === 'completed') return await resultOf(f, answer, job.signal)
         job.progress({ phase: among(poll.queued, first(answer, poll.status)) ? '排队中' : '生成中' })
@@ -546,10 +560,13 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     const response = await answered(net, request.url, request.init, signal)
     // Its address may be signed, so only where it is is told.
     if ([403, 404, 410].includes(response.status)) throw new FileGone(`HTTP ${response.status} from ${request.url.host}`)
-    if (!response.ok) throw new CallFailed(`下载结果失败，稍后重试（状态码 ${response.status}）`, { status: response.status })
+    if (!response.ok) {
+      const { status } = response
+      throw new CallFailed(`下载结果失败，稍后重试（状态码 ${status}）`, { status, said: `HTTP ${status} from ${request.url.host}` })
+    }
     const bytes = await response.arrayBuffer().catch((error: unknown) => {
       if (signal.aborted) throw signal.reason
-      throw new CallFailed(MESSAGES.unreachable, { cause: error })
+      throw new CallFailed(MESSAGES.unreachable, { cause: error, said: `the file was cut off: ${codeOf(error)}` })
     })
     return new Uint8Array(bytes)
   }

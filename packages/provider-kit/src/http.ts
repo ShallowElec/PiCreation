@@ -72,11 +72,17 @@ export class CallFailed extends Error {
   readonly status: number | undefined
   /** The platform never got the request, as no connection was made. */
   readonly unsent: boolean
+  /** What the platform or the system said of it (`RunError.said`), without what an address is signed by. */
+  readonly said: string | undefined
 
-  constructor(message: string, { status, cause, unsent = false }: { status?: number; cause?: unknown; unsent?: boolean } = {}) {
+  constructor(
+    message: string,
+    { status, cause, unsent = false, said }: { status?: number; cause?: unknown; unsent?: boolean; said?: string | undefined } = {},
+  ) {
     super(message, cause === undefined ? undefined : { cause })
     this.status = status
     this.unsent = unsent
+    this.said = said
   }
 
   /** Asked again later the platform may answer: it could not be reached, had trouble of its own or was asked too often. */
@@ -102,6 +108,14 @@ subscribe('undici:client:connectError', (message) => NOT_CONNECTED.add((message 
 
 /** Whether `error`, a fetch's, says that the request never left, as no connection was made for it. */
 const neverConnected = (error: unknown): boolean => error instanceof Error && (NOT_CONNECTED.has(error) || neverConnected(error.cause))
+
+/** The system's code for why `error`, a fetch's, failed, such as `ECONNREFUSED`: its words name the proxy's address. */
+export function codeOf(error: unknown): string {
+  if (!(error instanceof Error)) return 'no reason given'
+  if (error.cause instanceof Error) return codeOf(error.cause)
+  const { code } = error as NodeJS.ErrnoException
+  return typeof code === 'string' ? code : error.name
+}
 
 /**
  * Whether `message`, the error of a request a provider made, tells of the content, the account or the network rather
@@ -136,7 +150,8 @@ export async function answered(
 ): Promise<Response> {
   const to = URL.parse(url)
   const late = new AbortController()
-  const timer = setTimeout(() => late.abort(), answerMs + bodyBytes(init.body) / SENDING_BYTES_PER_MS)
+  const waits = answerMs + bodyBytes(init.body) / SENDING_BYTES_PER_MS
+  const timer = setTimeout(() => late.abort(), waits)
   try {
     // A platform may answer with an address in its own storage, such as gs://, which `fetch` fails as it does a lost connection.
     if (!/^https?:$/.test(to?.protocol ?? '')) throw new NotAllowed('平台给出的地址不是网址，无法访问')
@@ -144,11 +159,13 @@ export async function answered(
     return await transport.fetch(url, { ...init, signal: AbortSignal.any([signal as AbortSignal, late.signal]) })
   } catch (error) {
     if (signal.aborted) throw signal.reason
-    if (late.signal.aborted) throw new CallFailed(MESSAGES.stalled, { cause: error })
+    if (late.signal.aborted)
+      throw new CallFailed(MESSAGES.stalled, { cause: error, said: `no answer from ${to?.host} in ${Math.round(waits / 1000)} s` })
     // An address may be signed, so only where it leads is told.
     if (error instanceof NotAllowed) throw Object.assign(error, { said: to ? `not sent to ${to.protocol}//${to.host}` : 'not an address' })
     // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause, which the plugin host logs.
-    throw new CallFailed(MESSAGES.unreachable, { cause: error, unsent: neverConnected(error) })
+    const said = `no connection to ${to?.host}: ${codeOf(error)}`
+    throw new CallFailed(MESSAGES.unreachable, { cause: error, unsent: neverConnected(error), said })
   } finally {
     clearTimeout(timer)
   }
@@ -217,7 +234,7 @@ export async function build(
 async function answerOf(response: Response, signal: CancelSignal): Promise<Json> {
   const text = await response.text().catch((error: unknown) => {
     if (signal.aborted) throw signal.reason
-    throw new CallFailed(MESSAGES.unreachable, { cause: error })
+    throw new CallFailed(MESSAGES.unreachable, { cause: error, said: `the answer was cut off: ${codeOf(error)}` })
   })
   if (!text) return null
   try {
@@ -236,6 +253,13 @@ export function said(definition: ProviderDefinition, answer: Json): { codes: str
       (typeof answer === 'string' ? answer.slice(0, 300) : ''),
   )
   return { codes, message }
+}
+
+/** The same as one line, for `CallFailed.said`. */
+export function wordsOf(definition: ProviderDefinition, answer: Json): string {
+  const { codes, message } = said(definition, answer)
+  // Some platforms put their sentence where others have a code.
+  return [...new Set([...codes.map(redact), message])].filter(Boolean).join(' ')
 }
 
 /** Keep a provider's explanation without displaying credentials or signed result links it may have echoed. */
@@ -304,7 +328,11 @@ export async function send(
       const answer = await answerOf(response, signal)
       if (response.ok) return answer
       asked = retryAfter(response)
-      failure = new CallFailed(refusal(definition, response.status, answer, aboutKey), { status: response.status })
+      const { status } = response
+      failure = new CallFailed(refusal(definition, status, answer, aboutKey), {
+        status,
+        said: `HTTP ${status} ${wordsOf(definition, answer)}`.trim(),
+      })
     } catch (error) {
       if (error instanceof NotAllowed) paid?.ended()
       if (!(error instanceof CallFailed)) throw error
@@ -318,7 +346,8 @@ export async function send(
     if (!later) throw failure
     // Without a Retry-After, back off exponentially, as the providers' guides ask.
     const seconds = asked ?? 2 ** (attempt - 1)
-    if (attempt >= ATTEMPTS || seconds > LONGEST_WAIT) throw new CallFailed(MESSAGES.busy, status === undefined ? {} : { status })
+    if (attempt >= ATTEMPTS || seconds > LONGEST_WAIT)
+      throw new CallFailed(MESSAGES.busy, { said: failure.said, ...(status === undefined ? {} : { status }) })
     progress?.({ phase: `请求过多，${Math.ceil(seconds)} 秒后重试` })
     await transport.wait(seconds * 1000, during)
   }

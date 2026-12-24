@@ -478,14 +478,22 @@ describe('a provider definition', () => {
   })
 
   it.each([
-    [{ status: 401, json: { error: { message: 'bad key' } } }, 'API 密钥无效或无权限'],
-    [{ status: 402, json: {} }, '账户余额不足，请充值后重试'],
-    [{ status: 400, json: { error: { code: 'unsafe', message: 'no' } } }, '未通过平台安全审核：修改提示词或输入图片后重试'],
-    [{ status: 400, json: { error: { message: 'width too large' } } }, '平台拒绝了请求（状态码 400）：width too large'],
-    [{ status: 429, json: {} }, '平台请求过多，稍后重试'],
-  ])('turns an error answer into words for the user: %j', async (reply, message) => {
+    [{ status: 401, json: { error: { message: 'bad key Bearer abc' } } }, 'API 密钥无效或无权限', 'HTTP 401 bad key Bearer [已隐藏]'],
+    [{ status: 402, json: {} }, '账户余额不足，请充值后重试', 'HTTP 402'],
+    [
+      { status: 400, json: { error: { code: 'unsafe', message: 'no' } } },
+      '未通过平台安全审核：修改提示词或输入图片后重试',
+      'HTTP 400 unsafe no',
+    ],
+    [
+      { status: 400, json: { error: { message: 'width too large' } } },
+      '平台拒绝了请求（状态码 400）：width too large',
+      'HTTP 400 width too large',
+    ],
+    [{ status: 429, json: {} }, '平台请求过多，稍后重试', 'HTTP 429'],
+  ])('turns an error answer into words for the user, with the platform’s own beside them: %j', async (reply, message, said) => {
     const backend = await provider({ 'POST api.demo.test/v1/images': reply })
-    await expect(runOn(backend, { model: 'pic' })).rejects.toThrow(message)
+    await expect(runOn(backend, { model: 'pic' })).rejects.toMatchObject({ message, said })
   })
 
   it('keeps a provider error useful without exposing credentials or signed URLs', async () => {
@@ -505,13 +513,16 @@ describe('a provider definition', () => {
     await expect(failure).rejects.not.toThrow('secret-signature')
   })
 
-  it('a request that cannot reach the platform says so in Chinese, without what the system said', async () => {
+  it('a request that cannot reach the platform says so in Chinese, with the system’s code and no address of a proxy beside it', async () => {
     // As Node's fetch fails: its own words, and the system's error as the cause.
     const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9'), { code: 'ECONNREFUSED' })
     const transport = { fetch: () => Promise.reject(new TypeError('fetch failed', { cause: refused })), wait: async () => {} }
     const backend = createProvider(definition, {}, transport)
     const failure = runOn(backend, { model: 'pic' })
-    await expect(failure).rejects.toThrow(/^无法连接平台：检查网络或代理后重试$/)
+    await expect(failure).rejects.toMatchObject({
+      message: '无法连接平台：检查网络或代理后重试',
+      said: 'no connection to api.demo.test: ECONNREFUSED',
+    })
   })
 
   it('a request that gets no answer within a minute is given up, as a stalled proxy never answers', async () => {
@@ -533,7 +544,10 @@ describe('a provider definition', () => {
       expect(settled).not.toHaveBeenCalled()
       // A second more, as the minute starts once the small JSON body has gone out.
       await vi.advanceTimersByTimeAsync(2_000)
-      await expect(failure).rejects.toThrow(/^平台长时间没有回应：检查网络或代理后重试$/)
+      await expect(failure).rejects.toMatchObject({
+        message: '平台长时间没有回应：检查网络或代理后重试',
+        said: 'no answer from api.demo.test in 60 s',
+      })
     } finally {
       vi.useRealTimers()
     }
