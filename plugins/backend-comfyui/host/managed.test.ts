@@ -286,7 +286,7 @@ const inUse = (runner: Managed) =>
     .items.filter((i) => i.active)
     .map((i) => i.id)
 /** What the kernel says of a ComfyUI killed as the system does when its memory runs out, which only Linux tells. */
-const KILLED = process.platform === 'linux' ? 'ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）' : 'ComfyUI 已退出（信号 SIGKILL）'
+const KILLED = 'ComfyUI 已退出（信号 SIGKILL）'
 const ADDRESS = /^http:\/\/127\.0\.0\.1:\d+$/
 
 /** A checkpoint file in a folder of its own, as the library lists it. */

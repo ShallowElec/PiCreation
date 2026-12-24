@@ -3,6 +3,7 @@ import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
 import { nothing, Starting } from './backend'
+import { oomKills } from './oomKills'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { lacksMemory, pluginEnvironment, StartError } from './processes'
@@ -388,6 +389,7 @@ export class PluginHost {
     this.#restart = undefined
     const logged = (error: unknown) => this.#events.log('kernel', 'error', `plugin ${this.#plugin.id} process error: ${messageOf(error)}`)
     // Structured clone rather than JSON, so a message arrives as it was sent, undefined fields and all.
+    const before = oomKills()
     let child: ChildProcess
     try {
       child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() })
@@ -410,7 +412,8 @@ export class PluginHost {
       clearTimeout(this.#unheard)
       this.#unheard = undefined
       this.#events.exited(this.#plugin.id)
-      this.#exited(code ?? signal ?? 'unknown', child.killed)
+      // Not one the kernel ended itself (`#ask`).
+      this.#exited(code ?? signal ?? 'unknown', !child.killed && lacksMemory(signal, before))
     })
     this.#send({ type: 'init', plugin: this.#plugin, shared: this.#events.shared() })
   }
@@ -569,8 +572,8 @@ export class PluginHost {
     }
   }
 
-  /** The process exited with `code`, or by the signal of that name; `ended` when the kernel ended it (`#ask`). */
-  #exited(code: number | string, ended: boolean): void {
+  /** The process exited with `code`, or by the signal of that name; `starved` when the computer's memory probably ran out. */
+  #exited(code: number | string, starved: boolean): void {
     if (this.#quitting) return
     const now = Date.now()
     this.#crashes = [...this.#crashes.filter((at) => now - at < CRASH_WINDOW_MS), now]
@@ -589,8 +592,7 @@ export class PluginHost {
     this.#drop((name, cloud) => {
       if (cloud) return new PluginGone(`「${name}」意外退出，正在重新启动。${MAYBE_SENT}`)
       // The computer's memory, not the GPU's, which `out_of_memory` would offer to free.
-      if (!ended && lacksMemory(code))
-        return new PluginGone(`「${name}」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试`, 'exited')
+      if (starved) return new PluginGone(`「${name}」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试`, 'exited')
       return new PluginGone(`「${name}」意外退出，会自动重新启动，可以再试一次`)
     }, 'restarts')
     const restartIn = Math.min(BACKOFF_MS * 2 ** (this.#crashes.length - 1), MAX_BACKOFF_MS)

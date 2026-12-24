@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LogLevel } from '@picreation/plugin-api'
+import { oomKills } from './oomKills'
 import { jsonLines } from './plugin-host/process'
 import { pluginEnvironment, ProcessSupervisor, stderrLevel, unlockedInstall, type ProcessDeps, type SupervisedProcess } from './processes'
+
+vi.mock('./oomKills', { spy: true })
 
 let dir: string
 let supervisor: ProcessSupervisor | undefined
@@ -400,9 +403,12 @@ describe('ProcessSupervisor', () => {
   })
 
   it.each([
-    ['linux', 'lines 意外退出，可能是内存不足（信号 SIGKILL）'],
-    ['darwin', 'lines 已退出（信号 SIGKILL）'],
-  ])('a program killed on %s by something else ends as 「%s」', async (platform, why) => {
+    ['linux for want of memory', 'linux', [7, 8], 'lines 意外退出，可能是内存不足（信号 SIGKILL）'],
+    ['linux by hand', 'linux', [7, 7], 'lines 已退出（信号 SIGKILL）'],
+    ['a linux that does not count', 'linux', [undefined, undefined], 'lines 意外退出，可能是内存不足（信号 SIGKILL）'],
+    ['darwin', 'darwin', [undefined, undefined], 'lines 已退出（信号 SIGKILL）'],
+  ])('a program something else killed on %s ends saying so', async (_, platform, counts, why) => {
+    vi.mocked(oomKills).mockReturnValueOnce(counts[0]).mockReturnValueOnce(counts[1])
     const own = Object.getOwnPropertyDescriptor(process, 'platform')!
     Object.defineProperty(process, 'platform', { value: platform })
     try {
@@ -413,6 +419,7 @@ describe('ProcessSupervisor', () => {
       expect((await ended).message).toBe(why)
     } finally {
       Object.defineProperty(process, 'platform', own)
+      vi.mocked(oomKills).mockReset()
     }
   })
 

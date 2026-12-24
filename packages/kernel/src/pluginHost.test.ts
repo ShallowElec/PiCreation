@@ -9,6 +9,7 @@ import type { BackendCatalog } from '@picreation/plugin-api'
 import type { LedgerEntry } from './ledger'
 import type { ModelLibrary } from './modelLibrary'
 import { Net } from './net/service'
+import { oomKills } from './oomKills'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
 import { PluginError, PluginHost, type HostEvents } from './pluginHost'
@@ -18,6 +19,8 @@ import type { Aside } from './runs'
 import type { AskAnswer } from './shared/ask'
 import { DEFAULT_NET } from './shared/prefs'
 import { NOTHING, SpendGate, type Spending } from './spend'
+
+vi.mock('./oomKills', { spy: true })
 
 let dir: string
 let host: PluginHost | undefined
@@ -222,17 +225,22 @@ describe('PluginHost', () => {
     await expect(crash()).rejects.toThrow(STRUCK_REASON)
   })
 
-  it('says that memory may have run out when the system killed the plugin, as Linux does then', async () => {
+  it.each([
+    [
+      'that memory may have run out when the system killed the plugin',
+      8,
+      { message: '「引擎甲」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试', code: 'exited' },
+    ],
+    ['nothing of memory when it was killed by hand', 7, { message: '「引擎甲」意外退出，会自动重新启动，可以再试一次' }],
+  ])('says %s', async (_, after, said) => {
+    vi.mocked(oomKills).mockReturnValueOnce(7).mockReturnValueOnce(after)
     const source = `export function activate(context) {
   const killed = () => process.kill(process.pid, 'SIGKILL')
   context.backends.register({ id: 'b', catalog: () => ({ ready: true, models: [] }), onCatalog: () => {}, generate: killed })
 }`
     const host = await start(source, events(), { backends: [{ id: 'b', name: '引擎甲' }] })
     await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
-    await expect(host.invoke('backend:b', 'generate', [{}, {}])).rejects.toMatchObject({
-      message: '「引擎甲」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试',
-      code: 'exited',
-    })
+    await expect(host.invoke('backend:b', 'generate', [{}, {}])).rejects.toMatchObject(said)
   })
 
   it('does not ask to try again what a platform may already charge for, when a crash ends it', async () => {

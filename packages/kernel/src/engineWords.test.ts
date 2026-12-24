@@ -5,6 +5,7 @@ import { answerOf, explain as explainWebUi } from '../../../plugins/backend-a111
 import { nodeFailure, startFailure, type NodeFailure } from '../../../plugins/backend-comfyui/host/failure.ts'
 import { runError } from '../../../plugins/backend-diffusers/host/failure.ts'
 import { explain as explainMoss } from '../../../plugins/backend-moss/host/failure.ts'
+import { ended as sdcppEnded } from '../../../plugins/backend-sdcpp/host/failure.ts'
 import type { GenerateHooks, Job } from './backend'
 import { gpuRunner } from './gpu/fixes'
 import { PluginError } from './pluginHost'
@@ -289,6 +290,14 @@ describe('a page shows of', () => {
       'out_of_memory',
       [SMALLER],
       'RuntimeError: cuBLASLt: CUDA_ERROR_OUT_OF_MEMORY',
+    ],
+    [
+      'stable-diffusion.cpp that the system killed',
+      sdcppEnded('stable-diffusion.cpp 意外退出，可能是内存不足（信号 SIGKILL）'),
+      'stable-diffusion.cpp 意外退出，可能是内存不足：关闭其他程序后重试',
+      'exited',
+      [],
+      'stable-diffusion.cpp 意外退出，可能是内存不足（信号 SIGKILL）',
     ],
     [
       'Diffusers that the system killed',

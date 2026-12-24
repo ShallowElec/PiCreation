@@ -225,12 +225,12 @@ describe('the diffusers backend', () => {
     expect(await noted()).toEqual(['start env-a', 'start env-a'])
   })
 
-  it('says that memory may have run out when the system killed the server', async () => {
+  it('does not blame the memory for a server ended by hand', async () => {
     const b = await backend(installed())
     await expect(b.generate(request('killed'), job())).rejects.toMatchObject({
-      message: 'Diffusers 本地引擎意外退出，可能是内存不足，请关闭占用内存的程序后重试',
+      message: 'Diffusers 本地引擎意外退出，请重试',
       code: 'exited',
-      said: 'diffusers 意外退出，可能是内存不足（信号 SIGKILL）',
+      said: 'diffusers 已退出（信号 SIGKILL）',
     })
   })
 

@@ -11,6 +11,7 @@ import { basename, dirname, isAbsolute } from 'node:path'
 import type { Readable } from 'node:stream'
 import { z } from 'zod'
 import type { ComponentId, LogLevel, ProcessSpec, ProcessState, StartFailure } from '@picreation/plugin-api'
+import { oomKills } from './oomKills.ts'
 import type { PluginProcess } from './shared/api'
 import { because, worded } from './shared/reason.ts'
 
@@ -245,6 +246,8 @@ interface Launched {
   child: ChildProcess
   /** Settles once, when it exited or could not be started. */
   ended: Promise<Outcome>
+  /** What `oomKills` said as it was started. */
+  oomKills: number | undefined
   tail: string[]
   /** Set when the kernel stopped it on request. */
   stopped?: true
@@ -300,14 +303,20 @@ async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string
 
 /**
  * Whether a program that ended with `signal`, which the app did not send, probably ran out of the computer's memory: on
- * Linux a SIGKILL is nearly always the system taking it back. Windows and macOS do not tell.
+ * Linux a SIGKILL is the system taking it back, or a person who ends the program by hand. The system counts what it
+ * kills, and `before` is that count from when the program was started; where it does not count, it is taken for the
+ * system's. Windows and macOS do not tell.
  */
-export const lacksMemory = (signal: unknown): boolean => signal === 'SIGKILL' && process.platform === 'linux'
+export function lacksMemory(signal: unknown, before: number | undefined): boolean {
+  if (signal !== 'SIGKILL' || process.platform !== 'linux') return false
+  const now = oomKills()
+  return before === undefined || now === undefined || now > before
+}
 
 /** Why `name` ended by itself, for the user. */
-function endedText(name: string, { code, signal }: Outcome): string {
+function endedText(name: string, { code, signal }: Outcome, before: number | undefined): string {
   const why = signal ? `信号 ${signal}` : `代码 ${code}`
-  return lacksMemory(signal) ? `${name} 意外退出，可能是内存不足（${why}）` : `${name} 已退出（${why}）`
+  return lacksMemory(signal, before) ? `${name} 意外退出，可能是内存不足（${why}）` : `${name} 已退出（${why}）`
 }
 
 /** `message` with the lines that say why, as a failure carries them. */
@@ -362,6 +371,7 @@ class Launcher {
     const { name, command, cwd, log: options } = spec
     if (unlockedInstall(command, args)) this.log('warn', `未锁定的运行时安装：${[command, ...args].join(' ')}`)
     const skip = options?.skip === undefined ? null : containsAny(options.skip)
+    const before = oomKills()
     const child = spawn(command, args, { ...(cwd ? { cwd } : {}), env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     const ended = new Promise<Outcome>((resolve) => {
       // After the exit, once its output is read to the end, so the tail holds its last words.
@@ -372,7 +382,7 @@ class Launcher {
         else this.log('error', `${name}: ${error.message}`)
       })
     })
-    const l: Launched = { child, ended, tail: [] }
+    const l: Launched = { child, ended, oomKills: before, tail: [] }
     if (child.pid !== undefined) {
       if (!exitHooked) process.on('exit', killLive)
       exitHooked = true
@@ -563,7 +573,7 @@ export class SupervisedProcess {
       if (launched.stopped) return this.#stopped()
       if (launched.ending !== undefined) return this.#failed('timed-out', launched.ending, launched.tail)
       if (outcome.error) return this.#failed('never-ran', ...this.#launcher.unable(`${this.name} 无法启动`, outcome.error))
-      return this.#failed('exited', endedText(this.name, outcome), launched.tail)
+      return this.#failed('exited', endedText(this.name, outcome, launched.oomKills), launched.tail)
     })
     const first = await Promise.race([this.#readiness(launched).then(() => null), gone])
     // Readiness also ends when the program does, or was to as its time was up; then why it ended is the answer.
