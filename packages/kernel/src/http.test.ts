@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { get as getPlain, request } from 'node:http'
 import { get } from 'node:https'
@@ -1119,6 +1120,23 @@ describe('tokens and their scopes', () => {
     expect(await callAs(token, 'session')).toEqual({ status: 401, body: expired })
   })
 
+  it('runs no call of a device removed before its body came', async () => {
+    const { principal, token } = await makeToken([...ROLES.editor])
+    const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '迟到的便签', text: '' } } }
+    const late = request(`${base}/rpc/execute`, { method: 'POST', headers: { authorization: `Bearer ${token}`, expect: '100-continue' } })
+    const ended = once(late, 'response').then(
+      () => 'answered',
+      () => 'cut',
+    )
+    late.flushHeaders()
+    // The kernel asks for the body as it takes the request, whose token it looks up at once.
+    await once(late, 'continue')
+    expect((await call('revokeDevice', principal.id)).status).toBe(200)
+    late.end(JSON.stringify([note]))
+    expect(await ended).toBe('cut')
+    expect(JSON.stringify(((await call('session')).body as Session).document)).not.toContain('迟到的便签')
+  })
+
   it('closes the event stream of a token that expires, and refuses the token from then on', async () => {
     // Only the clock and the server's sweep of its streams are faked; the sockets run as they do.
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
@@ -1639,6 +1657,8 @@ describe('a gateway naming the person a request is for', () => {
       for (const listener of listeners) listener(message)
     }
     const people = new Map<string, Person>()
+    /** What the gateway waits for before it answers who someone is. */
+    let personHeld = Promise.resolve()
     /** Each person's projects in the gateway's index, beside the open one, which 阿明 shared. */
     const indexed = new Map<string, string[]>()
     const theirs = (account: string) => (indexed.get(account) ?? []).map((dir) => ({ dir, name: basename(dir) }))
@@ -1667,7 +1687,7 @@ describe('a gateway naming the person a request is for', () => {
                 : ask.op === 'list'
                   ? [{ dir: dirOf(), name: '海边', owner: '阿明' }, ...theirs(ask.account)]
                   : null
-        queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
+        void (ask.op === 'person' ? personHeld : Promise.resolve()).then(() => push({ type: 'answer', id: report.id, value }))
       },
       (listener) => listeners.push(listener),
     )
@@ -1770,6 +1790,29 @@ describe('a gateway naming the person a request is for', () => {
         await staying.next<Presence[]>('clients', (list) => !list.some((p) => p.account === 'b'))
       } finally {
         await Promise.all([gone.close(), staying.close()])
+      }
+    })
+
+    it('counts no one as present whose page left before their stream opened', async () => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      personHeld = promise
+      const leaves = new AbortController()
+      const stream = fetch(`${served.url}events?client=tab-left`, {
+        headers: { authorization: `Bearer ${TOKEN}`, 'x-picreation-principal': person('left', [...ROLES.member]) },
+        signal: leaves.signal,
+      })
+      await vi.waitFor(() => expect(asked).toContainEqual({ op: 'person', account: 'left' }))
+      leaves.abort()
+      await expect(stream).rejects.toThrow()
+      // Answered by when the kernel heard that the page's connection closed, which was before.
+      await fetch(`${served.url}hello`)
+      resolve()
+      const page = await pageOf(person('a', [...ROLES.member]), 'tab-a')
+      try {
+        const present = await page.next<Presence[]>('clients', (list) => list.some((p) => p.account === 'a'))
+        expect(present.map((p) => p.account)).not.toContain('left')
+      } finally {
+        await page.close()
       }
     })
 

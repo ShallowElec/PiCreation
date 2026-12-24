@@ -196,6 +196,16 @@
   white-space: nowrap;
 }
 
+.step-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+  color: var(--sr-t1);
+  font-size: 13px;
+}
+
 .side-body .choice {
   display: flex;
   flex-wrap: wrap;

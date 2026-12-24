@@ -1,7 +1,9 @@
 /** For the page's tests: a project others work in too, with its kernel, and the page that has it open. */
-import { CommandBus, type CommandDef, type ProjectDocument } from '@picreation/core'
+import { CommandBus, CommandError, defineCommand, type CommandDef, type ProjectDocument, type Transaction } from '@picreation/core'
 import type { Session, Update } from '@picreation/kernel/shared/api'
+import { readImage } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
+import { placeAfter, withDrafts, type Step } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
 import { vi } from 'vitest'
 import { api } from './bridge'
@@ -15,6 +17,35 @@ export const FULL: Required<Worded> = {
 
 /** Arguments a command takes as they are. */
 export const anyArgs = <A>() => ({ safeParse: (data: unknown) => ({ success: true, data }) }) as unknown as CommandDef<A>['args']
+
+const write = (tx: Transaction, id: string, change: (steps: Step[]) => Step[]) => {
+  const node = tx.document.nodes[id]!
+  tx.put('nodes', { ...node, params: { ...node.params, steps: change(readImage(node)!.steps) } })
+}
+/** What sets the edit steps of a picture, for its owner alone. */
+export const stepCommands = [
+  defineCommand({
+    id: 'image.putStep',
+    title: '添加步骤',
+    effect: 'edit',
+    args: anyArgs<{ id: string; after: string | null; step: Step }>(),
+    run: (tx, { id, after, step }) =>
+      write(tx, id, (had) => {
+        const steps = had.filter((s) => s.draft === undefined)
+        const at = placeAfter(steps, after)
+        if (at < 0) throw new CommandError(`this picture has no step ${after}`)
+        return steps.toSpliced(at, 0, step.on ? step : { ...step, draft: 'owner' })
+      }),
+  }),
+  defineCommand({
+    id: 'image.setSteps',
+    title: '修改编辑步骤',
+    effect: 'edit',
+    args: anyArgs<{ id: string; steps: Step[] }>(),
+    run: (tx, { id, steps }) =>
+      write(tx, id, (had) => withDrafts(steps, steps.some((s) => s.draft) ? had.filter((s) => s.draft === undefined) : had)),
+  }),
+]
 
 /** The project holds `document` and takes `commands`; the page's session says what else `session` does. */
 export function openProject(commands: readonly Pick<CommandDef, 'id'>[], document?: ProjectDocument, session: object = {}) {

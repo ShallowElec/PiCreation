@@ -429,6 +429,13 @@ it('a platform’s models, which name no family, are listed under 云端, never 
   expect({ cloud: text.indexOf('云端') < text.indexOf('Kontext'), other: text.includes('其他') }).toEqual({ cloud: true, other: false })
 })
 
+it('a model that a plugin has a name of its own for, and no family, is listed under 其他', () => {
+  const info = offeredBy({})
+  const models = ['sdxl', 'lama-onnx'].map((family) => ({ ...info.models[0]!, id: `/${family}`, name: `m-${family.length}`, family }))
+  const text = modelMenu({ ...info, models } as BackendInfo, '').text()
+  expect(['SDXL', '其他', 'lama-onnx'].map((group) => text.includes(group))).toEqual([true, true, false])
+})
+
 /** The chooser of where picture `n`, of model `m` making `count` a run, runs, once its check there says `seconds` a picture. */
 async function timedChooser(seconds: number, count: number) {
   vi.useFakeTimers()

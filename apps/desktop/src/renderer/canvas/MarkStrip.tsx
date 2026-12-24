@@ -1,7 +1,8 @@
 /**
  * How to mark the part of the picture a tool works on, along the top of its page: there only with a tool that takes a
  * part. With one that works on the whole picture as well it is one quiet button, 选区, which opens the ways to mark and,
- * pressed again, folds them and keeps the mark. While the picture runs it waits, dimmed.
+ * pressed again, folds them and keeps the mark. A tool that works on each mark at once has no mark to add to, turn round
+ * or clear. While the picture runs it waits, dimmed.
  */
 import type { ReactNode } from 'react'
 import { readImage } from '@picreation/kernel/shared/image'
@@ -16,7 +17,7 @@ import { maskIn } from './editPage'
 import { FirstUse } from './FirstUse'
 import type { EditPage } from './hooks/useEditPage'
 import { BRUSH, chooseMaskMode, dropSearch, eraseMask, invertMask, sizeBrush, useMaskTool, type MaskMode } from './MaskTool'
-import { OBJECT_TASK, OBJECT_TASKS, ObjectPlace, runTaskOn, useTaskPlatform } from './objectPlace'
+import { OBJECT_TASK, OBJECT_TASKS, runTaskOn, SmallToolPlace, useTaskPlatform } from './objectPlace'
 
 const WAYS: { mode: MaskMode; name: string; command: 'maskBrush' | 'maskLasso' | 'maskObject'; icon: ReactNode }[] = [
   { mode: 'brush', name: '画笔', command: 'maskBrush', icon: <Pencil /> },
@@ -106,25 +107,29 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
               </button>
             )
           })}
-          <i />
-          <button
-            className={`square${erase ? '' : ' on'}`}
-            aria-label="添加"
-            aria-pressed={!erase}
-            data-tip="添加"
-            onClick={() => eraseMask(false)}
-          >
-            <Plus />
-          </button>
-          <button
-            className={`square${erase ? ' on' : ''}`}
-            aria-label="减去"
-            aria-pressed={erase}
-            data-tip="减去（或按住 Alt）"
-            onClick={() => eraseMask(true)}
-          >
-            <Minus />
-          </button>
+          {!page.once && (
+            <>
+              <i />
+              <button
+                className={`square${erase ? '' : ' on'}`}
+                aria-label="添加"
+                aria-pressed={!erase}
+                data-tip="添加"
+                onClick={() => eraseMask(false)}
+              >
+                <Plus />
+              </button>
+              <button
+                className={`square${erase ? ' on' : ''}`}
+                aria-label="减去"
+                aria-pressed={erase}
+                data-tip="减去（或按住 Alt）"
+                onClick={() => eraseMask(true)}
+              >
+                <Minus />
+              </button>
+            </>
+          )}
           {mode === 'brush' && (
             <>
               {/* Beside the slider alone, ＋ and − would read as its ends. */}
@@ -142,17 +147,21 @@ export function MarkStrip({ store, page }: { store: Store; page: EditPage }) {
               </label>
             </>
           )}
-          <i />
-          <button className="word" disabled={mask === null || lost} onClick={() => page.set.once(inverted(), inverted)}>
-            反选
-          </button>
-          <button className="word" disabled={mask === null} onClick={() => page.set.now({ [tool.key]: null })}>
-            清除
-          </button>
+          {!page.once && (
+            <>
+              <i />
+              <button className="word" disabled={mask === null || lost} onClick={() => page.set.once(inverted(), inverted)}>
+                反选
+              </button>
+              <button className="word" disabled={mask === null} onClick={() => page.set.now({ [tool.key]: null })}>
+                清除
+              </button>
+            </>
+          )}
           {mode === 'object' && platform?.chosen && (
             <>
               <i />
-              <ObjectPlace store={store} platform={platform} />
+              <SmallToolPlace store={store} tasks={OBJECT_TASKS} platform={platform} away />
             </>
           )}
         </>

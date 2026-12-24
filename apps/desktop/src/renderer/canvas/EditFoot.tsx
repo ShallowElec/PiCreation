@@ -104,26 +104,33 @@ export function Bright({
 /** How long, in ms, 停止 takes no press after it came: it stands where the button was, and the end of a double click there is no stop. */
 const STOPS_AFTER_MS = 500
 
-/** Stops the run under way, or takes it out of the queue; one held after a restart goes on with the bright button. */
-export function BusyAction({ store, page: { run, node } }: { store: Store; page: EditPage }) {
-  const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
-  const estimate = run?.state === 'queued' && run.cost ? money(run.cost) : undefined
+/** Stops what is under way, where the bright button was; off while there is nothing to stop yet (no `onStop`). */
+export function StopAction({ label = '停止', onStop }: { label?: string; onStop: (() => void) | undefined }) {
   const came = useRef(Infinity)
   useEffect(() => {
     came.current = performance.now()
   }, [])
   return (
+    <button
+      className="edit-action quiet"
+      disabled={!onStop}
+      onClick={() => {
+        if (performance.now() - came.current >= STOPS_AFTER_MS) onStop?.()
+      }}
+    >
+      <Stop />
+      {label}
+    </button>
+  )
+}
+
+/** Stops the run under way, or takes it out of the queue; one held after a restart goes on with the bright button. */
+export function BusyAction({ store, page: { run, node } }: { store: Store; page: EditPage }) {
+  const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
+  const estimate = run?.state === 'queued' && run.cost ? money(run.cost) : undefined
+  return (
     <span className="edit-actions">
-      <button
-        className="edit-action quiet"
-        onClick={() => {
-          if (performance.now() - came.current < STOPS_AFTER_MS) return
-          act.stopRun(store, node)
-        }}
-      >
-        <Stop />
-        {run?.state === 'queued' ? cancelLabel(run) : '停止'}
-      </button>
+      <StopAction {...(run?.state === 'queued' && { label: cancelLabel(run) })} onStop={() => act.stopRun(store, node)} />
       {held && (
         <Bright
           store={store}
@@ -172,18 +179,27 @@ export function Progress({ store, page: { run, node } }: { store: Store; page: E
         )}
       </span>
     )
-  const percent = Math.round(progress * 100)
   return (
-    <span className="run-estimate">
-      <span className="edit-progress" role="progressbar" aria-label={text} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-        <i style={{ width: `${percent}%` }} />
-      </span>
+    <Percent label={text} share={progress}>
       {late ? <Chip tone="warn">{LATE}</Chip> : eta === undefined ? <Stat label="状态">{text}</Stat> : null}
       {eta !== undefined && (
         <Stat label="还需" mono>
           {aboutSeconds(eta)}
         </Stat>
       )}
+    </Percent>
+  )
+}
+
+/** How far what is under way is (`share`), as a line along the foot's edge and in figures after what `children` say of it. */
+export function Percent({ label, share, children }: { label: string; share: number; children?: ReactNode }) {
+  const percent = Math.round(share * 100)
+  return (
+    <span className="run-estimate">
+      <span className="edit-progress" role="progressbar" aria-label={label} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+        <i style={{ width: `${percent}%` }} />
+      </span>
+      {children}
       <Stat label="进度" mono>
         {percent}%
       </Stat>

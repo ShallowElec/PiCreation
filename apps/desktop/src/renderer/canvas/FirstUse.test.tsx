@@ -169,6 +169,16 @@ it('a download that stopped says why, and 重试 fetches only what is not there'
   })
 })
 
+it('重试 of two that stopped counts as under way though the kernel has told of one of them alone', async () => {
+  const { page, store, stand } = card()
+  await stand({ state: 'failed' }, { state: 'failed' })
+  await page.click('重试')
+  await page.settle(() => store.set({ envs: store.state.envs.map((env) => ({ ...env, state: 'installing' as const })) }))
+  const [one, before] = [page.text(), page.said()]
+  await stand({ state: 'installing' }, { state: 'failed' })
+  expect([one, before.includes('重试'), page.said().includes('重试')]).toEqual(['选择对象下载中0 / 235 MB', false, true])
+})
+
 const failure = { state: 'failed', problem: '无法连接下载源：检查网络或代理后重试', detail: 'dns error' } as const
 it.each([
   ['an environment that did not install', failure, { state: 'installed' }],
