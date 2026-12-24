@@ -111,7 +111,7 @@ import { lacks, type Due, type Finished, type KeptRun, type KeptRuns, type PaidR
 import type { Ledger, LedgerEntry } from './ledger'
 import { beyond, NOTHING, toCome, together, unpaid, type Estimate, type Making, type Spend, type WeighMore } from './spend'
 import type { NodeTypes } from './nodeTypes'
-import { PaidRequests, requestKey, unsure, type About, type Followed, type Paying } from './paid'
+import { PaidRequests, requestKey, type About, type Followed, type Paying } from './paid'
 import { folderThere, type Project } from './project'
 import type { Account } from './shared/calls/worker'
 import {
@@ -146,6 +146,8 @@ const PRICE_AGAIN_MS = 400
 const PRICE_AGAIN_MAX_MS = 15_000
 /** What a run the app closed on in the middle of a request says after the next start (`Session.resume`). */
 const INTERRUPTED = '已中断：应用关闭时还在生成'
+/** What it was cut off on may cost money: nobody knows whether the platform had it. */
+const INTERRUPTED_PAID = '已中断：平台可能已经计费'
 
 /** What each command does to the project, by id; the field types only name undo steps, so none are needed here. */
 const EFFECTS = new Map<string, Effect>([...builtinCommands, ...appCommands(() => null)].map((c) => [c.id, c.effect]))
@@ -1643,6 +1645,7 @@ export class Session {
    */
   pluginsChanged(): void {
     this.#pluginNews++
+    this.#placeHeld()
     this.#goOnWhereBack()
   }
 
@@ -1891,13 +1894,13 @@ export class Session {
     }
     for (const failed of failures) if (this.bus.document.nodes[failed.node]) this.runs.restore(failed)
     for (const request of this.#paid.all()) {
-      const { id, node, status, of, to, late } = request
+      const { id, node, status, of, late } = request
       if (status === 'made' && (!this.#placeFor(request) || (this.#isUsed(request) && !late))) this.#paid.release(id)
       // An edit step's run is not kept, so its card says what became of one the app was stopped on as it left.
       if (this.#kept.wasCut(id) && node !== undefined && of?.kind === 'step' && this.#asksStill(request)) {
         const { input, call } = of.from
         const step = { id: of.step, input, call }
-        this.runs.restore({ node, kind: 'steps', message: unsure(to), step, until: of.step, interrupted: true, request: id })
+        this.runs.restore({ node, kind: 'steps', message: INTERRUPTED_PAID, step, until: of.step, interrupted: true, request: id })
       }
       // Its run was not kept, so it goes on as one whose plugin was gone, once that is there.
       if (status === 'sent' && !(node !== undefined && this.runs.has(node))) this.#paid.keep({ ...request, status: 'lost', gone: true })
@@ -1924,7 +1927,8 @@ export class Session {
         const cut = this.#paid
           .all()
           .findLast((r) => r.status === 'unknown' && r.node === node && r.of?.kind === 'generate' && r.of.index === kept.index)
-        const message = cut ? unsure(cut.to) : INTERRUPTED
+        // A plugin that says nothing of its requests leaves none, but the person was told a price for this one.
+        const message = cut || kept.told ? INTERRUPTED_PAID : INTERRUPTED
         if (this.bus.document.nodes[node])
           this.runs.restore({
             node,
@@ -1975,7 +1979,7 @@ export class Session {
     const run = this.#generate(kept)
     const held: Held = { kind: making ? 'generate' : 'steps', ...(making && index ? { partial: { made: index, of: recipe.count } } : {}) }
     if (after) this.runs.leave(after, run, held)
-    else this.runs.add(node, run, this.#generationLane(node, recipe.model, origin), origin, madeFrom(recipe, inputs), held)
+    else this.runs.add(node, run, this.#backends.laneOf(recipe.model, origin?.account), origin, madeFrom(recipe, inputs), held)
     this.#held.set(node, { run })
     const spent = spentOn(kept.results)
     if (spent) this.runs.spent(run, spent)
@@ -2048,7 +2052,45 @@ export class Session {
       const kept = this.#kept.list().find((k) => k.job.node === node)
       if (kept) this.#keep(letGo(kept, prices[node], shown[node]))
     }
-    this.runs.unpause(own)
+    this.runs.unpause(own, (node) => {
+      const kept = this.#kept.list().find((k) => k.job.node === node)
+      return kept && this.#generationLane(node, kept.job.recipe.model, kept.origin)
+    })
+  }
+
+  /**
+   * Names where each held run makes its picture, which nothing knew as it was held before its plugin started. It holds
+   * no place in any lane, so the one its edit steps may need is told only once it is let go. A model no plugin offers
+   * now, as one that stopped, says nothing of where it runs.
+   */
+  #placeHeld(): void {
+    this.runs.place((node) => {
+      const kept = this.#kept.list().find((k) => k.job.node === node)
+      const lane = kept && this.#backends.laneOf(kept.job.recipe.model, kept.origin?.account)
+      return lane?.id === LOCAL_LANE.id ? undefined : lane
+    })
+  }
+
+  /**
+   * The runs that quitting ends for good: how many of those under way nothing picks up as the app starts again, and
+   * whether a platform may charge for one. A request a platform, a machine or an engine has a job for is waited for
+   * again; one that answers with the picture itself comes only to the app that asked. What has not started is held.
+   * One for a platform whose plugin says nothing of its requests may be charged for as well.
+   */
+  endedByQuitting(): { runs: number; billed: boolean } {
+    let [runs, billed] = [0, false]
+    for (const run of this.runs.states()) {
+      if (run.state !== 'running' || run.asking || run.stopping) continue
+      const requests = this.#paid.all().filter((r) => r.node === run.node)
+      const leaving = requests.some((r) => r.status === 'sending')
+      const kept = this.#kept.list().find((k) => k.job.node === run.node)
+      const making = kept && kept.index < kept.job.recipe.count ? kept : undefined
+      if (!leaving && (requests.some((r) => r.status === 'sent') || making?.state !== undefined)) continue
+      runs++
+      billed ||=
+        leaving || (making && this.#backends.laneOf(making.job.recipe.model, making.origin?.account).id.startsWith('cloud:')) === true
+    }
+    return { runs, billed }
   }
 
   /**

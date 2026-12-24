@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -87,6 +87,22 @@ describe('KeptRuns.open', () => {
     const damaged: unknown[] = []
     const kept = await KeptRuns.open(file, (error) => damaged.push(error))
     expect([kept.list(), damaged.length]).toEqual([[run], 1])
+  })
+
+  it.each<[string, (text: string) => string]>([
+    ['cut short', (text) => text.slice(0, -20)],
+    ['with an entry nobody can read', (text) => text.replace('"status":"unknown"', '"status":"?"')],
+  ])('keeps a file %s beside the new one, with what can be read in that, and finds nothing damaged after', async (_, damage) => {
+    const file = join(dir, 'runs.json')
+    const other = { ...paid, id: 'r2', title: '生成 {"一"' }
+    const text = damage(JSON.stringify([{ paid: { ...other, status: 'stopped' } }, { paid: { ...paid, status: 'unknown' } }]))
+    await writeFile(file, text)
+    const damaged: unknown[] = []
+    await KeptRuns.open(file, (error) => damaged.push(error))
+    const again = await KeptRuns.open(file, (error) => damaged.push(error))
+    const beside = (await readdir(dir)).filter((name) => name !== 'runs.json')
+    expect([damaged.length, again.paid().map((r) => r.id), beside.length]).toEqual([1, ['r2'], 1])
+    expect(await readFile(join(dir, beside[0]!), 'utf8')).toBe(text)
   })
 })
 

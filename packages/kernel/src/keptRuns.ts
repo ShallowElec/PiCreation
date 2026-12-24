@@ -7,8 +7,8 @@
  * them. And the project's failed runs (`RunQueue.failures`), so a picture whose run failed still says why after a restart.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { readFile, rename, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, readFile, rename, rm } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { z } from 'zod'
 import type { ProjectDocument } from '@picreation/core'
 import type { GenerateRequest, JobState, Made } from '@picreation/plugin-api'
@@ -228,6 +228,28 @@ export function lacks(document: ProjectDocument, made: Finished): boolean {
   return !!listed && !made.results.every(({ asset }) => listed.some((r) => r.asset === asset))
 }
 
+/** What the name of a file kept as it was damaged has after the file's own (`KeptRuns.open`). */
+const DAMAGED = '.damaged-'
+
+/** The entries of a list of objects in `text` that is no JSON as a whole, such as one cut short, each read by itself. */
+function readable(text: string): unknown[] {
+  const entries: unknown[] = []
+  let [from, depth] = [0, 0]
+  // A string is one token, so the braces in a prompt count for nothing.
+  for (const { 0: token, index } of text.matchAll(/"(?:[^"\\]|\\.)*"|[{}]/g)) {
+    if (token === '{' && depth++ === 0) from = index
+    if (token !== '}' || depth === 0 || --depth > 0) continue
+    const entry = text.slice(from, index + 1)
+    try {
+      entries.push(JSON.parse(entry))
+    } catch {
+      // The damage is in this one; the file, which has it, is kept.
+      continue
+    }
+  }
+  return entries
+}
+
 export class KeptRuns {
   readonly #file: string
   /** By node: a node runs one thing at a time. */
@@ -264,34 +286,45 @@ export class KeptRuns {
 
   /** Deletes what is kept in the data folder `dataDir` for the project that was in `project`, which is gone for good. */
   static async drop(dataDir: string, project: string): Promise<void> {
-    await rm(KeptRuns.fileOf(dataDir, project), { force: true })
+    const file = KeptRuns.fileOf(dataDir, project)
+    await rm(file, { force: true })
+    const there = await readdir(dirname(file)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return []
+      throw error
+    })
+    const damaged = there.filter((name) => name.startsWith(basename(file) + DAMAGED))
+    await Promise.all(damaged.map((name) => rm(join(dirname(file), name), { force: true })))
   }
 
   /**
-   * Reads the runs kept in `file`; none when it is not there. A damaged file is reported to `damaged` and its runs are
-   * given up, so the project still opens; so is each run that cannot be read, such as one an older app kept differently,
-   * and the others are kept.
+   * Reads the runs kept in `file`; none when it is not there. What cannot be read of it, as the file is damaged or an
+   * older app kept a run differently, is reported to `damaged` and given up, so the project still opens, with the runs
+   * that can be read. The file as it was then stays beside the new one, which is written at once, as what was given up
+   * may be a request a platform charges for; the next opening finds nothing damaged.
    */
   static async open(file: string, damaged: (error: unknown) => void): Promise<KeptRuns> {
     const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return '[]'
       throw error
     })
-    let entries: unknown
-    try {
-      entries = JSON.parse(text)
-    } catch (error) {
+    let entries: unknown[]
+    let whole = true
+    const gaveUp = (error: unknown) => {
+      whole = false
       damaged(error)
-      return new KeptRuns(file)
     }
-    if (!Array.isArray(entries)) {
-      damaged(new Error(`${file} holds no list of runs`))
-      return new KeptRuns(file)
+    try {
+      const list: unknown = JSON.parse(text)
+      if (!Array.isArray(list)) throw new Error(`${file} holds no list of runs`)
+      entries = list
+    } catch (error) {
+      gaveUp(error)
+      entries = readable(text)
     }
     const kept = new KeptRuns(file)
     for (const entry of entries) {
       const read = entrySchema.safeParse(entry)
-      if (!read.success) damaged(read.error)
+      if (!read.success) gaveUp(read.error)
       else if ('finished' in read.data) kept.#finished.add(read.data.finished)
       else if ('failed' in read.data) kept.#failures.push(read.data.failed)
       else if ('due' in read.data) kept.owe(read.data.due)
@@ -312,6 +345,10 @@ export class KeptRuns {
         const id = randomUUID()
         kept.#paid.set(id, { id, status: 'sent', at: Date.now(), to, title: '生成', node, of, state, ...(origin ? { origin } : {}) })
       }
+    }
+    if (!whole) {
+      // Renamed, not copied, as that needs no room on a full disk.
+      await rename(file, `${file}${DAMAGED}${randomUUID()}`).then(() => kept.#save(), damaged)
     }
     return kept
   }

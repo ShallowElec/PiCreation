@@ -1424,7 +1424,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     const unlock = locked?.dir === at ? null : await lockProject(at, gateway ? 'home' : 'shared')
     let opened: Session
     try {
-      const start = await openSession(parts, dir, name)
+      const start = await openSession(parts, dir, name, (said) => void (notice = notice ? `${notice}；${said}` : said))
       const closing = session
       if (closing !== leaving?.givenUp) await refuseUnsaved(closing)
       await closing?.close(false, leaving?.now)
@@ -1742,6 +1742,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       async () => ({
         unsaved: (await session?.unsaved()) ?? null,
         runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
+        ended: session?.endedByQuitting() ?? { runs: 0, billed: false },
         turns: (await agent.state(OWNER)).running.length,
         film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
@@ -2040,7 +2041,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         .catch((error: unknown) => logs.add('kernel', 'warn', `could not tell the gateway the project's name: ${messageOf(error)}`))
     }
   }
-  notice = notices.filter((said) => said !== undefined).join('；') || undefined
+  notice = [...notices, notice].filter((said) => said !== undefined).join('；') || undefined
   const { sharesChanged } = options
   // Set by `openProject` above, which the narrowing of `session` cannot see.
   const started = session as Session | null

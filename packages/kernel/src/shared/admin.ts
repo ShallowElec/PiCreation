@@ -84,6 +84,8 @@ export interface Work {
   unsaved: string | null
   /** The open project's runs. */
   runs: Pick<RunState, 'state'>[]
+  /** Of the runs under way, how many the kernel's end cuts off for good, and whether a platform may charge for one. */
+  ended: { runs: number; billed: boolean }
   /** The owner's built-in agent turns under way. */
   turns: number
   /** The open project's film job, while it runs. */

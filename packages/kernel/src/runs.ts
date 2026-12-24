@@ -381,11 +381,13 @@ export class RunQueue {
         progress: progress.fraction,
         ...(phase ? { phase } : {}),
         ...(asking(running) ? { asking: true } : {}),
+        ...(running.abort.signal.aborted ? { stopping: true } : {}),
         ...(progress.step ? { step: progress.step } : {}),
         ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(progress.overdue ? { overdue: true } : {}),
         ...(preview ? { preview: preview.count } : {}),
-        ...(job.cost?.cost ? { cost: job.cost.cost } : {}),
+        // What it was to cost is not what it comes to once it was stopped.
+        ...(job.cost?.cost && !running.abort.signal.aborted ? { cost: job.cost.cost } : {}),
         ...(progress.vram ? { vram: progress.vram } : {}),
         ...(progress.machine ? { machine: progress.machine } : {}),
         ...(progress.waits ? { waits: progress.waits } : {}),
@@ -577,11 +579,26 @@ export class RunQueue {
     this.#pump()
   }
 
-  /** Lets the held runs of `nodes` go (`add`), each in its place in its lane. */
-  unpause(nodes: readonly string[]): void {
+  /** Shows each held run at the place `laneOf` names now; one it names none for stays where it was. */
+  place(laneOf: (node: string) => Lane | undefined): void {
+    let moved = false
+    for (const job of this.#waiting) {
+      const lane = job.paused ? laneOf(job.node) : undefined
+      if (!lane || lane.id === job.lane.id) continue
+      job.lane = lane
+      moved = true
+    }
+    if (moved) this.#changed()
+  }
+
+  /** Lets the held runs of `nodes` go (`add`), each in its place in the lane `laneOf` names. */
+  unpause(nodes: readonly string[], laneOf: (node: string) => Lane | undefined = () => undefined): void {
     const held = this.#waiting.filter((j) => j.paused && nodes.includes(j.node))
     if (!held.length) return
-    for (const job of held) delete job.paused
+    for (const job of held) {
+      delete job.paused
+      job.lane = laneOf(job.node) ?? job.lane
+    }
     this.#changed()
     this.#pump()
   }

@@ -22,8 +22,14 @@ import { newPictureRecipe } from './shared/standing'
  * is only then: a project that cannot open leaves it be, and a switch that finished opening meanwhile has its session
  * closed rather than left running. The kept runs and the ledger are read only at the start, so when the project is the one
  * that was open, they hold what that session's runs left and spent as they stopped.
+ * `tell` hears what the person is to be told of them once.
  */
-export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
+export async function openSession(
+  parts: KernelParts,
+  dir: string,
+  name: string,
+  tell: (notice: string) => void,
+): Promise<() => Promise<Session>> {
   const { dataDir, version, logs, projects } = parts
   // One made here only now is not the one that was in this folder before. With its `assets/` there it is that one, which
   // lost its file.
@@ -32,16 +38,20 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
   const keptFile = KeptRuns.fileOf(dataDir, dir)
   await mkdir(dirname(keptFile), { recursive: true })
   return async () => {
-    const kept = await keptRuns(parts, keptFile, dir)
+    const kept = await keptRuns(parts, keptFile, dir, tell)
     return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
   }
 }
 
 /** The runs kept in `file` for the project in `dir`, and what their people chose, read for them to go on with. */
-async function keptRuns({ logs, persons }: KernelParts, file: string, dir: string): Promise<KeptRuns> {
-  const kept = await KeptRuns.open(file, (error) =>
-    logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`),
-  )
+async function keptRuns({ logs, persons }: KernelParts, file: string, dir: string, tell: (notice: string) => void): Promise<KeptRuns> {
+  let damaged = false
+  const kept = await KeptRuns.open(file, (error) => {
+    damaged = true
+    logs.add('kernel', 'warn', `gave up the runs kept for ${dir}: ${error instanceof Error ? error.message : String(error)}`)
+  })
+  // Nothing says any more which task it was, so nothing else would.
+  if (damaged) tell('部分任务记录已损坏，云端任务可能仍在计费，请到平台网站查看')
   // A kept run goes on where its person chose to run its model, which a server's gateway keeps: had it been picked up
   // before they were read, it would go where no one chose. One who cannot be read, as no longer let into the project,
   // has their runs fail as anyone's with no choice would, and the project opens for the others.

@@ -6,12 +6,12 @@ const EVERY_MS = 250
 /**
  * Which runs there are, in what state, on which edit step and at what cost, without their progress: what must reach the
  * pages at once when it changes. A cost changes a few times a run at most, and a page that shows spend must not lag
- * behind it; nor does a run say which step it is on until just after it has started, and the page would name none.
+ * behind it; a stop is seen to be heard at once; nor does a run say which step it is on until just after it has started, and the page would name none.
  */
 const shape = (runs: readonly RunState[]): string =>
   runs
     .map((r) => {
-      const step = r.state === 'running' && r.step ? `:${r.step.id}` : ''
+      const step = r.state === 'running' ? `${r.step ? `:${r.step.id}` : ''}${r.stopping ? ':stopping' : ''}` : ''
       return `${r.node}:${r.state}${step}${r.state !== 'failed' && r.cost ? `:${r.cost.amount}${r.cost.currency}` : ''}`
     })
     .join('\n')
