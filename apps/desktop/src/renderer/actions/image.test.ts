@@ -858,13 +858,18 @@ it.each(MAKERS)('%s of a shot’s card does not start, and says why, while what 
   expect(did).toEqual(['save'])
 })
 
-it('a card with a prompt of its own starts though something typed in the film cannot be saved', async () => {
+it.each<[string, object, string[]]>([
+  ['of a shot does not start', { shotId: 's1' }, ['save']],
+  ['with people of its own does not start', { cast: [{ entityId: 'lin', revisionId: 'v1' }] }, ['save']],
+  ['of no shot starts', {}, ['run']],
+])('a card %s while something typed in the film cannot be saved, though its prompt is its own', async (_, of, done) => {
   const { store, did } = waiting(() => false)
   const p = store.state.doc.nodes['p']!
-  const own = { ...p, params: { ...p.params, recipe: lighthouse } }
+  const { shotId: _shot, ...params } = p.params
+  const own = { ...p, params: { ...params, ...of, recipe: lighthouse } }
   store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, p: own } } })
   await run(store, ['p'])
-  expect(did).toEqual(['run'])
+  expect(did).toEqual(done)
 })
 
 it('makes no grid of the words its shot had before what was typed was saved', async () => {

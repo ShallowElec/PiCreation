@@ -90,7 +90,8 @@ export function settledIn(nodes: Copied['nodes'], doc: ProjectDocument): Omit<Co
     const { cast: _cast, castOut: _out, ...rest } = params
     const here = settingsNamed(doc.nodes, settings)
     const gone = settings.filter(({ entityId }) => !here.some((one) => one.entityId === entityId))
-    const recipe = params.recipe as Recipe
+    const recipe = params.recipe as Recipe | null
+    if (!recipe) return { ...node, params: rest }
     const prompt = withSettings(words ?? recipe.prompt, gone)
     const cast = here.map(({ entityId, revisionId }) => ({ entityId, revisionId }))
     return {

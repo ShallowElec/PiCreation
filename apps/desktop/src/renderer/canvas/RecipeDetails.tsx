@@ -42,7 +42,7 @@ import { holds, useStore, type Store } from '../store'
 import { stateTip, Chip as Tag } from '../ui/labels'
 import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
 import { DenoiseEnds, hueOf, RoleItems, RoleTag } from './EdgeChip'
-import { castLack, chooseModel } from './CardControls'
+import { castLack, castTip, chooseModel } from './CardControls'
 import { useCast } from './hooks/useCast'
 import { FirstUse, useTaskNeed } from './FirstUse'
 import { PipelineView } from './PipelineView'
@@ -359,7 +359,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                 <TextGlyph />
               </span>
             )}
-            <span className="input-name" data-tip={one.name} aria-description={one.name}>
+            <span className="input-name" data-tip={castTip(one, taken.negative)} aria-description={castTip(one, taken.negative)}>
               {one.name}
             </span>
             <span className="input-cast">
@@ -370,7 +370,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                 </Tag>
               )}
             </span>
-            <CancelButton small label={`去掉「${one.name}」`} onClick={() => act.takeSettingOff(store, id, one.entityId)} />
+            <CancelButton small label={`去掉「${one.name}」`} onClick={() => void act.takeSettingOff(id, one.entityId)} />
           </div>
         )
       })}

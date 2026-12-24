@@ -46,7 +46,7 @@ import { stepsOf } from '@picreation/kernel/shared/steps'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
-import { cardSettings, withoutSetting, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
+import { cardSettings, goesByFilm, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
@@ -236,19 +236,19 @@ export function draftOf(doc: ProjectDocument, d: Draft): Pick<ImageParams, 'shot
 export const newSettings = (doc: ProjectDocument, of: Partial<ImageParams>, recipe: Recipe): readonly ShotSetting[] =>
   recipe.output === 'audio' ? [] : cardSettings(doc.nodes, of)
 
-/** `newSettings` with which of their pictures go along with what `sockets` bring. */
+/** `newSettings` with which of their pictures go along with what `inputs` bring. */
 export const newCast = (
   { doc, backend }: Pick<State, 'doc' | 'backend'>,
   of: Partial<ImageParams>,
-  sockets: readonly Socket[],
+  inputs: Readonly<Draft['inputs']>,
   recipe: Recipe,
-): CastMember[] => castAmong(newSettings(doc, of, recipe), sockets, recipe, backend)
+): CastMember[] => {
+  const lines = inputs.map(({ from, role }) => ({ role, asset: role === PROMPT ? null : shownAsset(doc, from) }))
+  return castAmong(newSettings(doc, of, recipe), lines, recipe, backend)
+}
 
 /** Takes setting `entityId` off picture `id` alone; its shot keeps it. */
-export function takeSettingOff(store: Store, id: string, entityId: string): void {
-  const p = readImage(store.state.doc.nodes[id])
-  if (p) void send('image.setCast', { id, ...withoutSetting(p, entityId) })
-}
+export const takeSettingOff = (id: string, entityId: string) => send('image.takeSettingOff', { id, entityId })
 
 /** Has picture `id` go by all the settings of its shot again. */
 export const followSettings = (id: string) => send('image.setCast', { id })
@@ -617,8 +617,8 @@ function lackingMask(doc: ProjectDocument, ids: readonly string[]): Set<string> 
 }
 
 /**
- * Saves what cards `ids` are run with: what was set on them, and the words that feed them. One without a prompt of its own
- * is made with the words of its shot, so the film's edits are saved first. Resolves with those that may start, or null:
+ * Saves what cards `ids` are run with: what was set on them, and the words that feed them. One that
+ * goes by the film (`goesByFilm`) waits for the edits of that too. Resolves with those that may start, or null:
  * nothing starts, which a toast says, while some of it cannot be saved, nor where the press no longer holds
  * (`watchPress`); a mask that cannot be stored keeps back only what would be made with it. What the person sets while it
  * waits is run too. Of a picture just made of `draft`, the page may know what feeds it from that alone yet. Pictures only
@@ -644,7 +644,7 @@ async function ready(
   const made = draft
     ? [{ ...draftShows(store.state.doc, draft), recipe: draft.recipe }]
     : ids.map((id) => readImage(store.state.doc.nodes[id]))
-  const isFilmed = then === '生成' && made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim())
+  const isFilmed = then === '生成' && made.some(goesByFilm)
   const madeWith = [...ids, ...texts]
   let isSaid = false
   /** Has `ids` say which text their start waits for, if it does for one, and returns what they say. */

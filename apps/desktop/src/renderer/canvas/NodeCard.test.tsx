@@ -3072,17 +3072,27 @@ it('a card of a shot shows who comes along from it, and 去掉 leaves her out of
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   execute.mockClear()
   const page = mount(soloCard(withLin(['text-to-image', 'references']), { id: 'n2' }))
-  expect(page.text()).toContain('林夏人物')
+  expect(page.text()).toContain('林夏角色')
   await page.click('去掉「林夏」')
-  expect(commandsOf(execute)).toEqual([{ command: 'image.setCast', args: { id: 'n2', castOut: ['lin'] } }])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.takeSettingOff', args: { id: 'n2', entityId: 'lin' } }])
 })
 
 it('a card whose model takes no reference says that of her, with the way to another model', async () => {
   const store = withLin(['text-to-image'])
   const page = mount(soloCard(store, { id: 'n2' }))
-  expect(page.text()).toMatch(/林夏人物不支持.*这个模型不支持参考图/)
+  expect(page.text()).toMatch(/林夏角色不支持.*这个模型不支持参考图/)
   await page.click('换模型')
   expect(store.state.choosingModel).toBe('n2')
+})
+
+it.each([
+  ['who she is', {}, '角色：林夏'],
+  ['that its model leaves out what she is to be without', { takes: ['prompt'] }, '不支持反向提示词：不带「林夏」的避免项'],
+])('a card says of her %s', (_, more, tip) => {
+  const store = withLin(['text-to-image', 'references'])
+  store.set({ backend: { ...store.state.backend, models: store.state.backend.models.map((m) => ({ ...m, ...more })) } as never })
+  const page = mount(soloCard(store, { id: 'n2' }))
+  expect(page.tagged('span').flatMap((span) => (span.class?.includes('cast') ? [span['data-tip']] : []))).toEqual([tip])
 })
 
 it('a new picture that has her asks for its price with her, and 去掉 leaves her out of it', async () => {

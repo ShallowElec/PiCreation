@@ -98,9 +98,13 @@ export function cardSettings(nodes: Nodes, params: Record<string, unknown> | und
   return Array.isArray(castOut) && castOut.length ? settings.filter(({ entityId }) => !castOut.includes(entityId)) : settings
 }
 
+/** Whether what a card with `params` is made with stands in the film too: the words of its shot, or settings. */
+export const goesByFilm = (params: { shotId?: unknown; cast?: unknown } | null | undefined): boolean =>
+  params?.shotId !== undefined || params?.cast !== undefined
+
 /** What is a card's own of its settings, `own` until now, once setting `entityId` is taken off it. */
 export const withoutSetting = (own: { cast?: SettingRef[]; castOut?: string[] }, entityId: string) =>
-  own.cast ? { cast: own.cast.filter((ref) => ref.entityId !== entityId) } : { castOut: [...(own.castOut ?? []), entityId] }
+  own.cast ? { cast: own.cast.filter((ref) => ref.entityId !== entityId) } : { castOut: [...new Set([...(own.castOut ?? []), entityId])] }
 
 /** The shot `id` in the storyboard of its episode; undefined for one that is in none, such as one deleted since. */
 export const shotAt = (nodes: Nodes, id: string): ShotPlace | undefined => shotPlaces(nodes).get(id)

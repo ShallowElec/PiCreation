@@ -60,7 +60,7 @@ export function useNewPicture({
   }, [refill, store])
   const blocked = draftBlocker(backend, recipe, envs)
   const sockets = inputs.map((i) => i.role)
-  const sent = useStore(store, (s) => act.newCast(s, of, sockets, recipe).flatMap((one) => one.sent).length)
+  const sent = useStore(store, (s) => act.newCast(s, of, inputs, recipe).flatMap((one) => one.adds).length)
   const issue = cardInputIssue(backend, recipe, [...sockets, ...Array.from({ length: sent }, () => 'reference' as const)])
   const cost = useNewCost(
     store,

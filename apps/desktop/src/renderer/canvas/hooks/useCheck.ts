@@ -20,7 +20,7 @@ import {
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { priceOf, stepsShown, type JobCheck } from '@picreation/kernel/shared/places'
-import type { ShotSetting } from '@picreation/kernel/shared/shotPlaces'
+import { goesByFilm, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import * as act from '../../actions'
@@ -176,7 +176,11 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
     : ''
   const picks = recipe ? [{ model: recipe.model, tier: recipe.tier }, ...others] : []
   const answers = useAnswers(key, recipe ? wordsIn(recipe) : '', () =>
-    picks.map((pick, i) => cardsSaved(store, [id]).then(() => api.check(id, i && recipe ? fitChange(recipe, pick, backend) : undefined))),
+    picks.map((pick, i) =>
+      cardsSaved(store, [id], goesByFilm(readImage(doc.nodes[id]))).then(() =>
+        api.check(id, i && recipe ? fitChange(recipe, pick, backend) : undefined),
+      ),
+    ),
   )
   return useMemo(() => {
     if (!answers || !recipe) return null
@@ -281,7 +285,9 @@ export function useNewCost(
   const asks = paid.includes(true)
   const key = asks ? JSON.stringify([recipes.map(butWords), inputs, shown, cast, placesKey(backend, models)]) : ''
   const answers = useAnswers(key, wordsIn(recipe), () =>
-    recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs], of) : Promise.resolve({ ok: true }))),
+    recipes.map((r, i) =>
+      paid[i] ? cardsSaved(store, [], goesByFilm(of)).then(() => api.checkNew(r, [...inputs], of)) : Promise.resolve({ ok: true }),
+    ),
   )
   const checks = asks
     ? (answers ?? []).flatMap((s) => (s.status === 'fulfilled' && s.value.ok ? [s.value] : []))
@@ -336,7 +342,7 @@ export function useEstimate(store: Store, ids: readonly string[], whole = false)
     const ask = async (id: string) => {
       const on = stepsCostKey(store.state, id) !== null
       const steps = on ? stepsCost(store, id, kinds).catch(() => NO_STEPS) : NO_STEPS
-      const one = await cardsSaved(store, [id]).then(() => api.check(id))
+      const one = await cardsSaved(store, [id], goesByFilm(readImage(store.state.doc.nodes[id]))).then(() => api.check(id))
       return { one, steps: await steps }
     }
     return untilAnswered(

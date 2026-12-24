@@ -868,6 +868,8 @@ export function connectedSockets(doc: ProjectDocument, node: string): Socket[] {
 export interface CastMember extends ShotSetting {
   /** Its pictures that go along. */
   sent: readonly string[]
+  /** Those of `sent` that a run takes for it: the others a line, or a setting before it, brings already. */
+  adds: readonly string[]
   /** Why not all of them do: its model takes none, or no more. None for a model the backends do not list, which cannot run. */
   lacks?: 'unsupported' | 'full'
 }
@@ -881,19 +883,26 @@ const CAST_ORDER = ['character', 'place', 'prop', 'style', 'world'] as const sat
  * the tools of an agent all ask here.
  */
 export const castOf = (doc: ProjectDocument, node: string, recipe: Recipe, catalog: Offering): CastMember[] =>
-  castAmong(settingsFor(doc, node, recipe), connectedSockets(doc, node), recipe, catalog)
+  castAmong(
+    settingsFor(doc, node, recipe),
+    [...currentInputs(doc, node), ...(promptSource(doc, node) ? [{ role: PROMPT } as const] : [])],
+    recipe,
+    catalog,
+  )
 
-/** `castOf` a picture of `settings`, which has `sockets` connected already, as one still being written is told by them. */
+/** `castOf` a picture of `settings`, which `lines` feed already, as one still being written is told by them. */
 export function castAmong(
   settings: readonly ShotSetting[],
-  sockets: readonly Socket[],
+  lines: readonly { role: Socket; asset?: string | null }[],
   { model, output }: Pick<Recipe, 'model' | 'output'>,
   catalog: Offering,
 ): CastMember[] {
-  const taken = sockets.filter((socket) => socket !== PROMPT)
+  const taken = lines.flatMap(({ role }) => (role === PROMPT ? [] : [role]))
   const spec = modelInputs(catalog, model, output)
   const slot = spec.images.find(({ role }) => role === 'reference')
   const known = catalog.models.some((m) => m.id === model)
+  const isReference = (role: Socket) => role !== PROMPT && inputSlot(catalog, model, spec, role) === slot
+  const brought = new Set(lines.flatMap(({ role, asset }) => (asset && isReference(role) ? [asset] : [])))
   const fits = (): boolean => {
     const next: Role[] = [...taken, 'reference']
     const count = next.filter((role) => inputSlot(catalog, model, spec, role) === slot).length
@@ -902,20 +911,25 @@ export function castAmong(
   return settings
     .toSorted((a, b) => CAST_ORDER.indexOf(a.kind) - CAST_ORDER.indexOf(b.kind))
     .map((setting) => {
-      const sent = setting.pictures.filter(() => {
-        if (!known || !slot || !fits()) return false
+      const adds: string[] = []
+      const sent = setting.pictures.filter((asset) => {
+        if (!known || !slot) return false
+        if (brought.has(asset)) return true
+        if (!fits()) return false
         taken.push('reference')
+        brought.add(asset)
+        adds.push(asset)
         return true
       })
       const lacks = known && sent.length < setting.pictures.length ? (slot ? 'full' : 'unsupported') : undefined
-      return { ...setting, sent, ...(lacks && { lacks }) }
+      return { ...setting, sent, adds, ...(lacks && { lacks }) }
     })
 }
 
 /** What feeds picture `node` in a run of `recipe`: what its lines bring, and the pictures of its settings (`castOf`). */
 export const runSockets = (doc: ProjectDocument, node: string, recipe: Recipe, info: Offering): Socket[] => [
   ...connectedSockets(doc, node),
-  ...castOf(doc, node, recipe, info).flatMap(({ sent }) => sent.map(() => 'reference' as const)),
+  ...castOf(doc, node, recipe, info).flatMap(({ adds }) => adds.map(() => 'reference' as const)),
 ]
 
 /** Why `node` cannot run now, or null when it can; `info` says whether its model takes words (`wordsTaken`). */

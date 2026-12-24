@@ -839,8 +839,12 @@ export function castLack(one: CastMember): { badge: string; tip: string } | null
   if (one.lacks === 'unsupported') return { badge: '不支持', tip: '不支持：这个模型不支持参考图' }
   if (one.lacks === 'full')
     return { badge: '超上限', tip: `超上限：参考图已满，「${one.name}」带上 ${one.sent.length}/${one.pictures.length} 张` }
-  return one.pictures.length || one.kind === 'world' ? null : { badge: '无图', tip: `「${one.name}」还没有参考图` }
+  return one.pictures.length || one.kind === 'world' ? null : { badge: '缺图', tip: `「${one.name}」还没有参考图` }
 }
+
+/** Who setting `one` of a card is, and that what it is to be without goes nowhere where the model takes no such words. */
+export const castTip = (one: CastMember, takesNegative: boolean): string =>
+  one.avoid.trim() && !takesNegative ? `不支持反向提示词：不带「${one.name}」的避免项` : `${kindName[one.kind]}：${one.name}`
 
 /** One picture connected into a card (formal or draft), in document order. */
 export interface LinkedInput {
@@ -868,6 +872,7 @@ export function CardInputs({
   linked,
   cast,
   takeOff,
+  takesNegative,
   hasPromptLink,
   expanded,
   mayEdit,
@@ -879,6 +884,7 @@ export function CardInputs({
   linked: readonly LinkedInput[]
   cast: readonly CastMember[]
   takeOff(entityId: string): void
+  takesNegative: boolean
   hasPromptLink: boolean
   expanded: boolean
   mayEdit: boolean
@@ -911,7 +917,7 @@ export function CardInputs({
 
   const knownModel = backend.models.some((m) => m.id === model)
   const spec = modelInputs(backend, model, output)
-  const sent = cast.flatMap((one) => one.sent.map(() => 'reference' as const))
+  const sent = cast.flatMap((one) => one.adds.map(() => 'reference' as const))
   const roles: Socket[] = [...linked.map((i) => i.role), ...sent, ...(hasPromptLink ? ([PROMPT] as const) : [])]
   const issue = knownModel ? inputIssue(backend, model, output, roles) : null
 
@@ -1014,7 +1020,7 @@ export function CardInputs({
               <span
                 key={one.entityId}
                 className={`card2d-input-chip cast${one.lacks ? ' warn' : ''}`}
-                data-tip={lack?.tip ?? `${kindName[one.kind]}：${one.name}`}
+                data-tip={lack?.tip ?? castTip(one, takesNegative)}
               >
                 {still ? (
                   <img className="card2d-input-thumb" src={thumbUrl(still)} alt={one.name} draggable={false} />

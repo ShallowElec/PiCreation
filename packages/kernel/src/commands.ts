@@ -1,6 +1,7 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
 import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Sender, type Transaction } from '@picreation/core'
 import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
+import { withoutSetting } from './shared/shotPlaces'
 import { z } from 'zod'
 import { OWNER } from './shared/calls/worker'
 import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
@@ -42,6 +43,17 @@ const setCast = defineCommand({
   args: castArgs.extend({ id: z.string() }),
   run(tx, { id, ...cast }) {
     putCast(tx, id, cast)
+  },
+})
+
+/** Has one setting go along no more with a picture, whatever was taken off it since the page last heard. */
+const takeSettingOff = defineCommand({
+  id: 'image.takeSettingOff',
+  title: '修改参考',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string(), entityId: z.string() }),
+  run(tx, { id, entityId }) {
+    putCast(tx, id, withoutSetting(readImage(tx.node(id)) ?? {}, entityId))
   },
 })
 
@@ -531,6 +543,7 @@ export const appCommands = (kindOf: StepKindOf) => [
   setRecipe,
   setRecipes,
   setCast,
+  takeSettingOff,
   setSteps(kindOf),
   putStep(kindOf),
   chooseVariant,

@@ -527,7 +527,7 @@ function PictureCardView(props: CardProps) {
     drop,
     wired,
     feeds,
-    takes,
+    takes: dragTakes,
     away,
     pulse,
     dimmed,
@@ -631,7 +631,7 @@ function PictureCardView(props: CardProps) {
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
     `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}${agent ? ' by-agent' : ''}` +
-    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${takes ? ' taking' : ''}`
+    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}${dragTakes ? ' taking' : ''}`
   const dropHue = drop && !drop.choose && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
   const media = { height: rect.h }
@@ -797,10 +797,11 @@ function PictureCardView(props: CardProps) {
                 <CardInputs
                   store={store}
                   model={recipe.model}
+                  takesNegative={takes(backend, recipe).negative}
                   output={recipe.output}
                   linked={linkedInputs}
                   cast={cast}
-                  takeOff={(entityId) => act.takeSettingOff(store, id, entityId)}
+                  takeOff={(entityId) => void act.takeSettingOff(id, entityId)}
                   hasPromptLink={!!fromText}
                   expanded={solo}
                   mayEdit={mayEdit}
@@ -899,7 +900,15 @@ function PictureCardView(props: CardProps) {
             </div>
           )}
           {p.recipe && (
-            <InputPorts store={store} model={p.recipe.model} output={p.recipe.output} h={rect.h} wired={wired} takes={takes} drop={drop} />
+            <InputPorts
+              store={store}
+              model={p.recipe.model}
+              output={p.recipe.output}
+              h={rect.h}
+              wired={wired}
+              takes={dragTakes}
+              drop={drop}
+            />
           )}
           <span
             className={`card2d-out${feeds ? ' fed' : ''}`}
@@ -1094,12 +1103,7 @@ export function DraftCard({
     create: (cost) => create(true, others, cost),
     runKey,
   })
-  const cast = act.newCast(
-    { doc, backend },
-    of,
-    draft.inputs.map((i) => i.role),
-    recipe,
-  )
+  const cast = act.newCast({ doc, backend }, of, draft.inputs, recipe)
   const spec = modelInputs(backend, recipe.model, recipe.output)
   const takesPrompt = spec.prompt
   const linkedInputs: LinkedInput[] = pictures.map((input, index) => {
@@ -1321,6 +1325,7 @@ export function DraftCard({
             <CardInputs
               store={store}
               model={recipe.model}
+              takesNegative={takes(backend, recipe).negative}
               output={recipe.output}
               linked={linkedInputs}
               cast={cast}

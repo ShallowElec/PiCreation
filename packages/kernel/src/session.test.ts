@@ -5709,6 +5709,25 @@ describe('a card of a shot, made with the people and places of the shot', () => 
     expect([request?.references, request?.prompt]).toEqual([references, '她走下舷梯。林夏：短发，灰色风衣。'])
   })
 
+  it('sends a picture once that a line brings already, or that two of them share, and leaves its place to another', async () => {
+    const { run, session, create, id, at, checked } = await shoot(undefined, { maxImages: 2 }, { lin: LIN, twin: LIN, dock: DOCK })
+    expect((await run())?.references).toEqual([file('a'), file('b')])
+    const from = create({ ...params(), results: [{ asset: file('a'), width: 8, height: 8 }] })
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: from, port: 'image' }, to: { node: id, port: 'reference' } } },
+      undefined,
+    )
+    expect((await run())?.references).toEqual([file('a'), file('b')])
+    await session.checkNew(at().recipe!, [{ role: 'reference', node: from }], undefined, { shotId: 's1' })
+    expect(checked.at(-1)?.inputs.map(({ asset }) => asset)).toEqual([file('a'), file('b')])
+  })
+
+  it('leaves out each of two taken off before the page heard of the first', async () => {
+    const { put, at } = await shoot()
+    for (const entityId of ['lin', 'dock', 'lin']) put({ entityId }, 'image.takeSettingOff')
+    expect(at().castOut).toEqual(['lin', 'dock'])
+  })
+
   it('is priced with their pictures, also on another model and before its card is there', async () => {
     const { session, id, put, at } = await shoot()
     const cost = async (recipe?: Recipe) => (await session.check(id, undefined, recipe)).cost?.amount

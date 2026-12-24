@@ -155,6 +155,13 @@ describe('a copied card that follows a shot of a film', () => {
     expect({ words: 'words' in node, shotId, prompt: recipe?.prompt }).toEqual({ words: false, shotId: undefined, ...shot, prompt })
   })
 
+  it('without a recipe is of no shot elsewhere, and is as it was', () => {
+    const plain = { ...film, nodes: { ...film.nodes, p: { ...p, params: { ...p.params, shotId: 's1', recipe: null } } } }
+    const [node] = settledIn(copy(plain, ['p'], () => undefined)!.nodes, described())
+    expect(node!.params).toMatchObject({ recipe: null })
+    expect(node!.params).not.toHaveProperty('shotId')
+  })
+
   const own = { ...p, params: { ...p.params, shotId: 's1', recipe: { ...copiedRecipe(['p', 't']), prompt: '雨中的码头' } } }
   const cast = { nodes: { p: own, ...storyOf('s1', '船靠岸'), ...linOf(file('8'), 's1') }, edges: {} } as unknown as ProjectDocument
   it.each<[string, ProjectDocument, object]>([

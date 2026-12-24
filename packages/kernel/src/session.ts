@@ -185,9 +185,9 @@ function jobOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Off
   return { node, recipe: run, ...own, ...negative, ...inputsOf(doc, node, recipe, offering) }
 }
 
-/** The pictures of `cast` that go along, as inputs. */
+/** The pictures that `cast` adds, as inputs. */
 const castInputs = (cast: readonly CastMember[]): Input[] =>
-  cast.flatMap(({ entityId, sent }) => sent.map((asset): Input => ({ role: 'reference', node: settingNode(entityId), asset })))
+  cast.flatMap(({ entityId, adds }) => adds.map((asset): Input => ({ role: 'reference', node: settingNode(entityId), asset })))
 
 /** The pictures `node` is made from with `recipe`, which its model decides with: those of its lines, then its settings'. */
 function inputsOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Offering): Pick<Job, 'inputs' | 'cast'> {
@@ -976,8 +976,7 @@ export class Session {
     const doc = this.bus.document
     const shown = inputs.map((input) => ({ ...input, asset: shownAsset(doc, input.node) }))
     const settings = recipe.output === 'audio' ? [] : cardSettings(doc.nodes, of)
-    const roles = inputs.map(({ role }) => role)
-    const cast = castInputs(castAmong(settings, roles, recipe, this.#backends.offering(account)))
+    const cast = castInputs(castAmong(settings, shown, recipe, this.#backends.offering(account)))
     const job = { node: '', recipe, inputs: [...shown.filter((i): i is Input => i.asset !== null), ...cast] }
     return this.#checkJob(forAccount(job, account))
   }
