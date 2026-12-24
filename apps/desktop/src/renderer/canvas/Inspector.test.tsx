@@ -2170,6 +2170,20 @@ it('参数网格 on a platform’s model offers only what the model takes, 种�
   expect(page.said().filter((_, i) => roles[i] === 'menuitemradio')).toEqual(['种子✓', '模型', '质量', '提示词'])
 })
 
+it.each([
+  ['none, is held back, as each cell would be refused', '', true],
+  ['some, is made', '渡轮', false],
+])('the grid of a picture whose words are %s', async (_, prompt, held) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const recipe = made({ prompt })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)], [], three)} id="n1" recipe={recipe} backend={three} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.type('横轴的值', '3, 5')
+  expect([page.text().includes('无法生成'), 'disabled' in (gridButton(page) ?? {})]).toEqual([held, held])
+})
+
 it('a sweep of a video counts its cells in 段', async () => {
   const recipe = made({ output: 'video' })
   const page = mount(

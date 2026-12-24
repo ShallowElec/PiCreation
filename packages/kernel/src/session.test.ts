@@ -1741,6 +1741,20 @@ describe('Session', () => {
     expect(await session.estimate(id, 'generate', undefined, undefined, undefined, undefined, told)).toEqual(weighs)
   })
 
+  it.each<[string, string[], unknown]>([
+    ['says what it costs', [], { ok: true, cost: yuan(0.25) }],
+    ['still says what else keeps it from running', ['reference'], { ok: false, reason: '输入「灯塔」还没有图片' }],
+  ])('a check of a picture that has no words yet %s', async (_, roles, answer) => {
+    const { session, create } = await open(APP_NODE_TYPES, platform)
+    const id = create(params({ model: 'cloud', prompt: '' }))
+    for (const port of roles)
+      session.execute(
+        { command: 'edge.connect', args: { from: { node: create(params()), port: 'image' }, to: { node: id, port } } },
+        undefined,
+      )
+    expect(await session.check(id, undefined)).toEqual(answer)
+  })
+
   it('a check of a picture being written is of the pictures its inputs show, without those that show none', async () => {
     const check = vi.fn(async () => ({ ok: true }))
     const { session, create } = await open(APP_NODE_TYPES, { ...backends, check })

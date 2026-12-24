@@ -37,6 +37,7 @@ import {
   promptSource,
   readImage,
   runBlocker,
+  blockerButWords,
   runRecipe,
   sendable,
   shownAsset,
@@ -810,10 +811,11 @@ export class Session {
 
   /**
    * Whether `node` would run for `account` as it is now, or with `recipe` instead of its own, by the backend's own
-   * check, with their keys.
+   * check, with their keys. Words it has none of yet refuse nothing here: they decide neither, so what it costs is told
+   * before they are typed, and its run asks for them.
    */
   check(node: string, account: string | undefined, recipe?: Recipe): Promise<JobCheck> {
-    const job = this.job(node, account)
+    const job = this.job(node, account, blockerButWords)
     if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
     return this.#backends.check(forAccount(recipe ? { ...job, recipe } : job, account), (asset) => this.project.assetPath(asset))
   }
@@ -1700,12 +1702,12 @@ export class Session {
   }
 
   /**
-   * What a generation of `node` would be sent as now, or why it would not run, as the backends are for `account`. After one
-   * that made some of its pictures it makes the others, unless the card asks for more or fewer by now.
+   * What a generation of `node` would be sent as now, or why it would not run (`blockerOf`), as the backends are for
+   * `account`. After one that made some of its pictures it makes the others, unless the card asks for more or fewer by now.
    */
-  job(node: string, account: string | undefined): Job | string {
+  job(node: string, account: string | undefined, blockerOf = runBlocker): Job | string {
     const doc = this.bus.document
-    const blocker = runBlocker(doc, node, this.#backends.offering(account))
+    const blocker = blockerOf(doc, node, this.#backends.offering(account))
     const p = readImage(doc.nodes[node])
     if (blocker || !p?.recipe) return blocker ?? '这不是图片'
     const partial = this.runs.partial(node)

@@ -670,12 +670,15 @@ it.each([
   expect(actions.run).toHaveBeenCalledWith('n1')
 })
 
-it.each<[string, string, { warned: boolean; tip: string }]>([
-  ['with no prompt is no refusal: it asks for one once pressed', ' ', { warned: false, tip: '再生成 1 张' }],
-  ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', { warned: true, tip: '无法生成：输入「海」还没有图片' }],
-])('the run button of a picture %s', async (_, prompt, said) => {
+const refusal = { ok: false, reason: '输入「海」还没有图片' }
+const refused = { warned: true, tip: '无法生成：输入「海」还没有图片' }
+it.each<[string, string, JobCheck, { warned: boolean; tip: string }]>([
+  ['with no prompt is no refusal: it asks for one once pressed', ' ', { ok: true }, { warned: false, tip: '再生成 1 张' }],
+  ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', refusal, refused],
+  ['a backend refuses says so before it has a prompt', ' ', refusal, refused],
+])('the run button of a picture %s', async (_, prompt, answer, said) => {
   vi.useFakeTimers()
-  vi.spyOn(api, 'check').mockResolvedValue({ ok: false, reason: '输入「海」还没有图片' })
+  vi.spyOn(api, 'check').mockResolvedValue(answer)
   const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt } }))))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
@@ -902,28 +905,42 @@ it('a card’s run button agrees to no price of an edit step after one that cann
 })
 
 const never = <T,>() => new Promise<T>(() => undefined)
-it.each<[string, { words?: string; check?: () => Promise<JobCheck>; steps?: () => Promise<StepCheck[]> }]>([
+it.each<[string, { check?: () => Promise<JobCheck>; steps?: () => Promise<StepCheck[]> }]>([
   ['the picture’s own check has not answered, though its steps’ have', { check: never }],
   ['its steps’ checks have not answered, though the picture’s own has', { steps: never }],
   ['its check could not be made', { check: async () => Promise.reject(new Error('fetch failed')) }],
-  ['it has no words yet, which Enter sends first', { words: '江上的渡轮' }],
-])('a card’s run button names no price, and a press of it carries none, while %s', async (_, { words, check, steps }) => {
+])('a card’s run button names no price, and a press of it carries none, while %s', async (_, { check, steps }) => {
   vi.useFakeTimers()
   const cost = { amount: 0.04, currency: 'USD' }
   vi.spyOn(api, 'check').mockImplementation(check ?? (async () => ({ ok: true, cost })))
   vi.spyOn(api, 'checkSteps').mockImplementation(steps ?? (async () => [{ id: 's1', costs: [cost], shown: { 'instruct-edit': fal } }]))
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
   const started = vi.spyOn(api, 'run').mockResolvedValue({})
-  const prompt = words ? '' : recipe.prompt
-  const store = caughtUp(storeWith(picture({ recipe: { ...recipe, prompt }, results: [], steps: [step('s1')] })))
+  const store = caughtUp(storeWith(picture({ results: [], steps: [step('s1')] })))
   const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  if (words) await page.type('描述你想要的画面，回车生成', words)
   const said = page.text().includes('US$')
   await page.press('描述你想要的画面，回车生成', 'Enter')
   await page.settle()
   expect({ said, started: started.mock.calls }).toEqual({ said: false, started: [[['n1']]] })
+})
+
+it('a card with no words yet names its price, so typing them and Enter makes it at that', async () => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+  const started = vi.spyOn(api, 'run').mockResolvedValue({})
+  const store = caughtUp(storeWith(picture({ recipe: { ...recipe, prompt: '' }, results: [] })))
+  const page = mount(soloCard(store, { actions: { ...actions, run: (id) => void run(store, [id]) } }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const said = page.text().includes('US$0.04')
+  await page.type('描述你想要的画面，回车生成', '江上的渡轮')
+  await page.press('描述你想要的画面，回车生成', 'Enter')
+  await page.settle()
+  expect({ said, started: started.mock.calls }).toEqual({ said: true, started: [[['n1'], { prices: { n1: { cost } } }]] })
 })
 
 it.each<[string, number | null, boolean, string]>([

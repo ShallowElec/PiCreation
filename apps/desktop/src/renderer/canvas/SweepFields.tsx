@@ -13,6 +13,7 @@ import {
   offersFor,
   QUALITY_LEVELS,
   takes,
+  wordsBlocker,
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
@@ -393,10 +394,11 @@ export function SweepFields({
   const plugins = useStore(store, (s) => s.plugins)
   const envs = useStore(store, (s) => s.envs)
   const principal = useStore(store, (s) => s.principal)
+  const silent = useStore(store, (s) => wordsBlocker(s.doc, id, s.backend))
   // What keeps a cell from running here, as a card says it, which the grid then adds without starting.
   const stop = (r: Recipe) => {
     const why = recipeStop({ backend, models: library, plugins, envs, principal }, r)
-    return why === 'lacking' ? '缺少的模型和插件' : (why?.reason ?? null)
+    return why === 'lacking' ? '缺少的模型和插件' : (why?.reason ?? silent)
   }
   const rate = useServerRate(store, 'cells' in plan ? fitting(plan.cells).map((c) => c.recipe.model) : [])
   const status =

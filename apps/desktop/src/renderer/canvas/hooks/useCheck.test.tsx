@@ -1,5 +1,7 @@
+import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, OUT, PROMPT, readImage } from '@picreation/kernel/shared/image'
+import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -7,7 +9,7 @@ import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { storyOf } from '../../storyboard/fakeStory'
 import { useStepChecks } from '../EditLayer'
-import { useCheck, useEstimate } from './useCheck'
+import { useCheck, useEstimate, useStepsCost } from './useCheck'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -122,7 +124,7 @@ it('checks a picture again once the place it runs at asks another price, so its 
   expect(check).toHaveBeenCalledTimes(2)
 })
 
-it('checks what another model would make of a shot’s card with the words of the shot, again once they change', async () => {
+it('checks what another model would make of a shot’s card with the words of the shot, and keeps the answer as they change', async () => {
   vi.useFakeTimers()
   const store = page(offering({}))
   const node = store.state.doc.nodes['p']!
@@ -137,8 +139,62 @@ it('checks what another model would make of a shot’s card with the words of th
   const shown = mount(<Checked />)
   await shown.settle(() => vi.advanceTimersByTime(400))
   await shown.settle(() => says('船离岸'))
+  const kept = shown.text()
   await shown.settle(() => vi.advanceTimersByTime(400))
-  expect(check.mock.calls.flatMap(([, recipe]) => (recipe ? [recipe.prompt] : []))).toEqual(['船靠岸', '船离岸'])
+  expect([kept, check.mock.calls.flatMap(([, recipe]) => (recipe ? [recipe.prompt] : []))]).toEqual(['2', ['船靠岸']])
+})
+
+/** Picture `p` of `page`'s store with `change` in its recipe, fed by `sources`, the lines from them ending at `port`. */
+function fed(store: Store, change: object, sources: ProjectDocument['nodes'] = {}, port = PROMPT): void {
+  const { params, ...node } = store.state.doc.nodes['p']!
+  const p = { ...node, params: { ...params, recipe: { ...readImage({ ...node, params })!.recipe!, ...change } } }
+  const lines = Object.values(sources).map(({ id, type }) => {
+    const from = { node: id, port: type === TEXT ? TEXT_OUT : OUT }
+    return [`${id}p`, { id: `${id}p`, from, to: { node: 'p', port } }] as const
+  })
+  store.set({ doc: { ...store.state.doc, nodes: { p, ...sources }, edges: Object.fromEntries(lines) } })
+}
+const at = { x: 0, y: 0 }
+const text = (words: string) => ({ t: { id: 't', type: TEXT, position: at, params: { name: '光线', text: words } } })
+const source = (results: object[]) => ({
+  q: { id: 'q', type: IMAGE, position: at, params: { name: 'q', recipe: null, results, current: 0, size: 260 } },
+})
+
+it.each<[string, (store: Store) => void, (store: Store) => void]>([
+  ['its own words are typed, from none', (s) => fed(s, { prompt: '' }), (s) => fed(s, { prompt: '江上的渡轮' })],
+  ['its own words change', (s) => fed(s, { prompt: '渡轮' }), (s) => fed(s, { prompt: '江上的渡轮', negative: '人' })],
+  ['those of the text that feeds it do', (s) => fed(s, {}, text('柔和的光')), (s) => fed(s, {}, text('正午的光'))],
+])('the price a card’s run button says stays there as %s', async (_, before, after) => {
+  vi.useFakeTimers()
+  const store = page(offering({ sketch: 'cloud' }))
+  before(store)
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.3, currency: 'CNY' } })
+  const Price = () => <p>{useCheck(store, 'p', [])?.[0]?.result.cost?.amount}</p>
+  const shown = mount(<Price />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  await shown.settle(() => after(store))
+  expect(shown.text()).toBe('0.3')
+})
+
+const made = { asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }
+it.each<[string, (store: Store) => void, (store: Store) => void]>([
+  ['a picture that feeds it is made', (s) => fed(s, {}, source([]), 'reference'), (s) => fed(s, {}, source([made]), 'reference')],
+  ['a text no longer feeds it', (s) => fed(s, {}, text('光')), (s) => fed(s, {})],
+])('what refuses a card is asked again once %s, on its button and beside others', async (_, before, after) => {
+  vi.useFakeTimers()
+  const store = page(offering({ sketch: 'cloud' }))
+  before(store)
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: false, reason: '不支持' })
+  const Said = () => (
+    <p>{`${useCheck(store, 'p', [])?.[0]?.result.reason ?? '可生成'} ${useEstimate(store, ['p'])?.costs[0]?.amount ?? '无价格'}`}</p>
+  )
+  const shown = mount(<Said />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  const refused = shown.text()
+  check.mockResolvedValue({ ok: true, cost: { amount: 0.3, currency: 'CNY' } })
+  await shown.settle(() => after(store))
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect([refused, shown.text()]).toEqual(['不支持 无价格', '可生成 0.3'])
 })
 
 /** Picture `p` of `page`'s store with an edit step `s`, as `useStepChecks` reads it, and what it says of the step. */
@@ -155,6 +211,25 @@ function withStep() {
   }
   return { store, Said }
 }
+
+it.each([
+  ['stays there as its words change', '渡轮', '江上的渡轮', ['1', '1']],
+  ['is asked again as it gets its first, which a step may need', '', '渡轮', ['', '2']],
+])('what the edit steps after a picture cost %s', async (_, before, after, says) => {
+  vi.useFakeTimers()
+  const { store } = withStep()
+  fed(store, { prompt: before })
+  const costs = (amount: number) => [{ id: 's', costs: [{ amount, currency: 'CNY' }] }]
+  const check = vi.spyOn(api, 'checkSteps').mockResolvedValue(costs(1))
+  const Price = () => <p>{useStepsCost(store, 'p')?.costs[0]?.amount}</p>
+  const shown = mount(<Price />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  check.mockResolvedValue(costs(2))
+  await shown.settle(() => fed(store, { prompt: after }))
+  const at = shown.text()
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect([at, shown.text()]).toEqual(says)
+})
 
 it('the checks of a picture’s steps are dropped while they are not asked for, so the next ask starts from none', async () => {
   vi.useFakeTimers()

@@ -1,3 +1,4 @@
+import type { ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
@@ -5,9 +6,11 @@ import {
   inputEdges,
   pictureToCome,
   placeOf,
+  promptSource,
   readImage,
   remakesSame,
   runRecipe,
+  shownAsset,
   stepChain,
   sumCosts,
   type Input,
@@ -62,12 +65,26 @@ export function placesKey(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backend
   })
 }
 
+/**
+ * `recipe` as a check of it is asked again for: its words decide neither whether it runs nor what it costs, so its price
+ * stays while they are typed, and as leaving their field or a press writes them.
+ */
+const butWords = (recipe: Recipe): Recipe => ({ ...recipe, prompt: '', negative: '' })
+
+/** What feeds picture `id`, as its check reads it: each picture with what it shows, and whether a text does. */
+const fedBy = (doc: ProjectDocument, id: string): unknown[] => [
+  inputEdges(doc, id).map((e) => [e.role, e.edge.from.node, shownAsset(doc, e.edge.from.node)]),
+  promptSource(doc, id) !== null,
+]
+
 /** How long a check waits after the last change, so typing or dragging a slider asks once. */
 const CHECK_AFTER_MS = 400
+/** How long, at most, one that could not be made waits to be asked again. */
+const CHECK_AGAIN_MAX_MS = 15_000
 
 /**
  * What the backends say about running the picture as it is now, with its own model and then each of `others`: why it
- * would not run, or about how long it would take and what it would cost.
+ * would not run, or about how long it would take and what it would cost, whether or not it has its words yet.
  */
 export function useCheck(store: Store, id: string, others: act.ModelPick[]): ModelCheck[] | null {
   const doc = useStore(store, (s) => s.doc)
@@ -81,9 +98,9 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   const key = recipe
     ? JSON.stringify([
         id,
-        recipe,
+        butWords(recipe),
         others,
-        inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
+        fedBy(doc, id),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
         stopped,
       ])
@@ -165,8 +182,7 @@ export function pressCost(
 /**
  * What the button of a picture that is only being written says that it costs, by the checks of the places it runs on, as
  * its card's will: `recipe`, a copy with each of `others`, and the pictures `inputs` feed them. A place that charges
- * nothing is not asked. Null until all have answered as the recipe is now, and where one would refuse it. Its words
- * decide no price, so writing them asks nothing anew.
+ * nothing is not asked. Null until all have answered as the recipe is now, and where one would refuse it.
  */
 export function useNewCost(
   store: Store,
@@ -178,20 +194,27 @@ export function useNewCost(
   const recipes = [recipe, ...others.map((pick) => fitChange(recipe, pick, backend))]
   const models = recipes.map((r) => r.model)
   const paid = models.map((model) => mayCharge(backend, model))
-  const key = JSON.stringify([recipes.map((r) => ({ ...r, prompt: '', negative: '' })), inputs, placesKey(backend, models)])
+  // One of them may still be being made, and a check reads what they show.
+  const shown = useStore(store, (s) => JSON.stringify(inputs.map((i) => shownAsset(s.doc, i.node))))
+  const key = JSON.stringify([recipes.map(butWords), inputs, shown, placesKey(backend, models)])
   const [result, setResult] = useState<{ key: string; checks: JobCheck[] } | null>(null)
   const asks = paid.includes(true)
   useEffect(() => {
     if (!asks) return
     let live = true
-    const timer = setTimeout(() => {
-      const checks = recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true })))
-      Promise.all(checks).then(
-        (answers) => live && setResult({ key, checks: answers }),
-        // Its run says what is wrong there, before it orders anything.
-        () => live && setResult(null),
-      )
-    }, CHECK_AFTER_MS)
+    let timer: ReturnType<typeof setTimeout>
+    const askAfter = (ms: number) => {
+      timer = setTimeout(() => {
+        const checks = recipes.map((r, i) => (paid[i] ? api.checkNew(r, [...inputs]) : Promise.resolve({ ok: true })))
+        Promise.all(checks).then(
+          (answers) => live && setResult({ key, checks: answers }),
+          // A plugin that restarts or a lost connection comes back, and no change of the picture would ask again. Without
+          // a price it is not made, and its run says what is wrong there.
+          () => live && askAfter(Math.min(ms * 2, CHECK_AGAIN_MAX_MS)),
+        )
+      }, ms)
+    }
+    askAfter(CHECK_AFTER_MS)
     return () => {
       live = false
       clearTimeout(timer)
@@ -232,12 +255,7 @@ export function useEstimate(store: Store, ids: readonly string[]): RunCost | nul
   const key = JSON.stringify([
     left,
     stopped,
-    recipes.map(({ id, recipe }) => [
-      id,
-      recipe,
-      inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
-      placesKey(backend, [recipe.model]),
-    ]),
+    recipes.map(({ id, recipe }) => [id, recipe, fedBy(doc, id), placesKey(backend, [recipe.model])]),
     stepsKeys,
   ])
   const [result, setResult] = useState<RunCost | null>(null)
@@ -247,8 +265,8 @@ export function useEstimate(store: Store, ids: readonly string[]): RunCost | nul
     const timer = setTimeout(() => {
       // Each run makes its picture and then runs its edit steps that are on, as one picture's run button says.
       const steps = recipes.map(({ id }) => {
-        const at = stepsCostKey(store.state, id)
-        return at === null ? Promise.resolve(NO_STEPS) : stepsCost(store, id, at, kinds).catch(() => NO_STEPS)
+        const on = stepsCostKey(store.state, id) !== null
+        return on ? stepsCost(store, id, kinds).catch(() => NO_STEPS) : Promise.resolve(NO_STEPS)
       })
       void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
         const fine = recipes.flatMap(({ id, recipe }, i) => {
@@ -321,7 +339,7 @@ export function useStepsCost(store: Store, id: string): StepsEstimate | null {
     if (key === null) return
     let live = true
     const timer = setTimeout(() => {
-      void stepsCost(store, id, key, kinds).then(
+      void stepsCost(store, id, kinds).then(
         (estimate) => live && setResult({ key, estimate }),
         () => live && setResult({ key, estimate: NO_STEPS }),
       )
@@ -337,27 +355,29 @@ export function useStepsCost(store: Store, id: string): StepsEstimate | null {
 
 /**
  * What `stepsCost` of picture `id` is worked out from, which changes as it does; null while no step is on. Whether the
- * run makes the picture it has again counts too (`remakesSame`).
+ * run makes the picture it has again counts too (`remakesSame`), and of its words only whether it has any, which a step
+ * may need (`butWords`).
  */
 function stepsCostKey(s: Store['state'], id: string): string | null {
   const p = readImage(s.doc.nodes[id])
-  return p?.steps.some((step) => step.on) ? `${remakesSame(s.doc, id)}\n${stepChecksKey(p, s)}` : null
+  if (!p?.steps.some((step) => step.on)) return null
+  const words = !!p.recipe?.prompt.trim()
+  return `${remakesSame(s.doc, id)} ${words}\n${stepChecksKey({ ...p, recipe: p.recipe && butWords(p.recipe) }, s)}`
 }
 
 /**
- * What picture `id`'s edit steps that a run making it again comes to would take and cost (`useStepsCost`), by the
- * checks `key` names (`stepChecksKey`): every step that is on, as the new picture puts each out of date, or, when the run
- * makes the same picture again (`remakesSame`), only those out of date now, as the kernel runs no step on a picture it
- * has run it on.
+ * What picture `id`'s edit steps that a run making it again comes to would take and cost (`useStepsCost`), by their
+ * checks: every step that is on, as the new picture puts each out of date, or, when the run makes the same picture again
+ * (`remakesSame`), only those out of date now, as the kernel runs no step on a picture it has run it on.
  */
-async function stepsCost(store: Store, id: string, key: string, kinds: ReturnType<typeof useEditSteps>): Promise<StepsEstimate> {
+async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useEditSteps>): Promise<StepsEstimate> {
   const { doc } = store.state
   const p = readImage(doc.nodes[id])
   const same = remakesSame(doc, id)
   const fresh = new Set(p ? stepChain(p).flatMap((l) => (l.fresh ? [l.step.id] : [])) : [])
   const on = p?.steps.filter((step) => step.on && !(same && fresh.has(step.id))) ?? []
   const { entries } = store.state.contributions
-  const steps = key.slice(key.indexOf('\n') + 1)
+  const steps = p ? stepChecksKey(p, store.state) : ''
   // As the picture is, the checks read what steps made that ran on it, which a new picture has them make again.
   const toCome = p && (pictureToCome(p) || (!same && fresh.size)) ? true : undefined
   const checks = await checkStepsOnce(store, id, steps, toCome)

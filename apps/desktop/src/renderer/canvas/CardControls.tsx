@@ -1593,8 +1593,8 @@ export function SoloControls({
 /**
  * What keeps picture `id`'s recipe from running, else what running it takes and costs with its own model and `others`:
  * where it runs, the files and plugins it lacks, or a backend's refusal, as 「无法生成：why」. Its readiness is worked
- * out here and its run checked with the backends, so only what is mounted for the selection reads them. A picture with
- * no words is refused by the backends too, but is no refusal here: its run button asks for them (`runOrFix`).
+ * out here and its run checked with the backends, so only what is mounted for the selection reads them. That it has no
+ * words yet keeps back no price: its run button asks for them (`runOrFix`), and Enter in their field runs it at once.
  */
 function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
   const doc = useStore(store, (s) => s.doc)
@@ -1606,13 +1606,12 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const principal = useStore(store, (s) => s.principal)
   const placed = placeStop({ backend, plugins, envs, principal }, recipe)
   const lacks = useLacks(store, recipe, made)
-  const silent = useStore(store, () => wordless(store, id))
   // The sample board's cards say nothing of what they lack until one is run, the backend's refusal included.
   const quiet = useStore(store, quietSample)
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
   const input = quiet ? null : cardInputIssue(backend, recipe, connectedSockets(doc, id))
-  const answers = input || silent || quiet ? null : check
+  const answers = input || quiet ? null : check
   const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
   const unasked = answers?.find((c) => c.unavailable)
   const refusal = refused
@@ -1631,7 +1630,7 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const left = useStore(store, (s) => leftOf(s.runs.get(id), recipe.count))
   // A run makes the picture and then runs its edit steps that are on, up to the first that cannot run, so it takes and
   // costs both, and says neither until both are known.
-  const answered = blocked || needs || silent || input || refusal || !steps ? null : pressCost(recipe, left, others, check, steps, backend)
+  const answered = blocked || needs || input || refusal || !steps ? null : pressCost(recipe, left, others, check, steps, backend)
   // A platform whose check tells no time still has the time its model's runs here took, as a new picture's button says.
   const usual = useStore(store, (s) => usualSeconds(s.backend, s.doc, recipe))
   const seconds = answered?.seconds ?? usual

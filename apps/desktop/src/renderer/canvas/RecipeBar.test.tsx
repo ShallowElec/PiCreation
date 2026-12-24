@@ -1024,6 +1024,47 @@ it('a new picture’s run button drops its price as the size changes, until that
   expect(says).toEqual(['US$0.23', undefined, 'US$0.13'])
 })
 
+it('a new picture’s run button names its price once the picture that feeds it is made', async () => {
+  vi.useFakeTimers()
+  const store = onPlatform()
+  const feeds = (results: object[]) => {
+    const params = { name: '海', recipe: null, results, current: 0, size: 260 }
+    store.set({ doc: { nodes: { q: { id: 'q', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } })
+  }
+  feeds([])
+  const { backend } = store.state
+  store.set({ backend: { ...backend, models: backend.models.map((m) => ({ ...m, capabilities: ['text-to-image', 'references'] })) } })
+  const asked = vi.spyOn(api, 'checkNew').mockResolvedValue({ ok: false, reason: '需要参考图' })
+  const { page } = drafting(store, {
+    recipe: { ...act.newRecipe(store, '猫'), ...large },
+    inputs: [{ from: 'q', role: 'reference' }],
+  })
+  await page.settle(() => vi.advanceTimersByTime(400))
+  const before = page.text().includes('US$')
+  asked.mockResolvedValue({ ok: true, cost: { amount: 0.23, currency: 'USD' } })
+  await page.settle(() => feeds([{ asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }]))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect([before, page.text().includes('US$0.46')]).toEqual([false, true])
+})
+
+it('a new picture’s run button names its price once a check that failed can be made, asked less often each time', async () => {
+  vi.useFakeTimers()
+  const asked = vi.spyOn(api, 'checkNew').mockClear().mockRejectedValue(new Error('fetch failed'))
+  const { page } = drafting(onPlatform(), { recipe: { ...act.newRecipe(onPlatform(), '猫'), ...large } })
+  const calls: number[] = []
+  for (const ms of [400, 800, 1600, 1600]) {
+    await page.settle(() => vi.advanceTimersByTime(ms))
+    calls.push(asked.mock.calls.length)
+  }
+  asked.mockResolvedValue({ ok: true, cost: { amount: 0.23, currency: 'USD' } })
+  await page.settle(() => vi.advanceTimersByTime(1600))
+  const said = page.text().includes('US$0.46')
+  await page.settle(() => vi.advanceTimersByTime(60_000))
+  vi.useRealTimers()
+  expect({ calls, said, after: asked.mock.calls.length }).toEqual({ calls: [1, 2, 3, 3], said: true, after: 4 })
+})
+
 it('a new picture on this computer is ready to press at once, no price asked for', async () => {
   const store = firstRun()
   store.set({ backend: reported(true) })
