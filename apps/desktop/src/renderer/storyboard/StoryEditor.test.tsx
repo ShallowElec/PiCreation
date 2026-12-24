@@ -742,19 +742,24 @@ it('splits a shot at the text caret while preserving the existing canvas linkage
       { ...makeShot({ action: '渡轮靠岸。', duration: '2s' }), id: 's2' },
     ],
   }
-  draftHarness.linked = vi.fn((id: string) => (id === 's1' ? 'canvas-1' : undefined))
-  const store = storyStore()
+  const shots = [{ id: 's1', references: [{ entityId: 'lin', revisionId: 'v1' }], chosen: true }]
+  const { nodes, edges } = savedStoryDocument('', '', { story: draftHarness.initial, shots })
+  const store = storyStore({ document: { nodes: { ...nodes, ...linOf() }, edges } })
   store.set({ workspace: 'board' })
   const shown = mount(<StoryEditor store={store} mode="board" />)
 
-  // The visible command reads the last caret and preserves the original linked card on the first part.
+  takeSaves(store)
+  // The visible command reads the last caret and keeps the shot its card names on the first part.
   await shown.fire('mouseup', '画面', {}, { selectionStart: 5 })
   await shown.click('拆分')
-  expect(draftHarness.latest?.shots).toEqual([
+  const { story, shots: records } = savedEpisode(store)
+  expect(story.shots).toEqual([
     expect.objectContaining({ id: 's1', action: '阿遥转身，', sound: '海浪', duration: '3s', imageIds: ['ref-1'] }),
     expect.objectContaining({ action: '看向渡轮。', people: '阿遥', scene: '防波堤', sound: '', duration: '', imageIds: ['ref-1'] }),
     expect.objectContaining({ id: 's2' }),
   ])
+  // Who a person put in goes on being in both.
+  expect(records).toEqual([shots[0], { ...shots[0], id: story.shots[1]!.id }])
 })
 
 it('shows real linked canvas thumbnails with error fallback and turns primary CTA into 定位到画布 once all shots are linked', async () => {

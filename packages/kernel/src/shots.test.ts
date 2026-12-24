@@ -476,6 +476,7 @@ describe('the people and places the words of a shot name', () => {
     ['none of a single character', { action: '海面起雾' }, []],
     ['a Latin name as a word only', { action: 'Also Al waits' }, ['al']],
     ['no Latin name inside another word', { action: 'Also waits' }, []],
+    ['a Latin name in capitals, as a script first has it', { action: 'AL waits' }, ['al']],
     ['a name with signs in it', { people: 'K.（少年）' }, ['kay']],
   ])('are its own as they are written: %s', (_, words, found) => {
     const { edit, episode } = setup(people)
@@ -491,6 +492,14 @@ describe('the people and places the words of a shot name', () => {
     run('film.save', { put: [{ id, params: { ...params, revisions, current: 'v2' } }], remove: [] })
     edit({ story: { ...episode().story, shots: says('林晚转身') } })
     expect(episode().shots).toEqual([{ id: 's1', references: [ref('lin')], chosen: false }])
+  })
+
+  it('stay when one is called something else and the words do not change that name', () => {
+    const { edit, episode, run } = setup(people)
+    edit({ story: { ...episode().story, shots: says('林晚走来') } })
+    run('film.save', { put: [{ id: lin.id, params: { ...lin.params, name: '少女' } }], remove: [] })
+    edit({ story: { ...episode().story, shots: says('林晚走来。') } })
+    expect(episode().shots[0]?.references).toEqual([ref('lin')])
   })
 
   it('come with a shot table read in', () => {

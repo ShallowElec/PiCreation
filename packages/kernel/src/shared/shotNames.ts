@@ -18,10 +18,11 @@ function finder(entities: readonly Entity[]): (words: string) => string[] {
   // A name in Latin letters is a word of its own, as Al is not in Also.
   const whole = (name: string) =>
     (/^\w/.test(name) ? '(?<!\\w)' : '') + name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&') + (/\w$/.test(name) ? '(?!\\w)' : '')
-  const any = new RegExp(names.map(whole).join('|'), 'g')
+  // A script in English writes a name in capitals where the person first comes in.
+  const any = new RegExp(names.map(whole).join('|'), 'gi')
   return (words) => {
-    const found = new Set(words.match(any))
-    return named.filter(({ name }) => found.has(name.trim())).map(({ id }) => id)
+    const found = new Set(words.match(any)?.map((name) => name.toLowerCase()))
+    return named.filter(({ name }) => found.has(name.trim().toLowerCase())).map(({ id }) => id)
   }
 }
 
@@ -30,7 +31,8 @@ const isChosen = (record: ShotRecord | undefined) => record?.chosen ?? !!record?
 
 /**
  * `to`, made of `from`, with the shots whose words changed having the settings those name, at the version each is at. One
- * that had a setting keeps it at its version, and a shot stays as it is once a person said what it has.
+ * that had a setting keeps it at its version until the name goes from its words, not when the setting is called something
+ * else, and a shot stays as it is once a person said what it has.
  */
 export function withNamesFound(from: Film, to: Film): Film {
   const find = finder(to.entities)
@@ -45,9 +47,10 @@ export function withNamesFound(from: Film, to: Film): Film {
       const record = records.get(shot.id)
       if (before.get(shot.id) === words || isChosen(record)) continue
       const had = record?.references ?? []
-      const references = find(words).map(
-        (entityId) => had.find((ref) => ref.entityId === entityId) ?? { entityId, revisionId: current.get(entityId)! },
-      )
+      const [named, stood] = [find(words), find(before.get(shot.id) ?? '')].map((ids) => new Set(ids)) as [Set<string>, Set<string>]
+      const kept = had.filter(({ entityId }) => named.has(entityId) || !stood.has(entityId))
+      const added = [...named].filter((id) => !had.some(({ entityId }) => entityId === id))
+      const references = [...kept, ...added.map((entityId) => ({ entityId, revisionId: current.get(entityId)! }))]
       const same = references.length === had.length && references.every((ref, i) => ref === had[i])
       if (!same) records.set(shot.id, { ...record, id: shot.id, references, chosen: false })
     }

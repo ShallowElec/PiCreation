@@ -562,17 +562,16 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const splitBoardShot = (id: string, at: number) => {
     if (!mayEdit || busy) return
     const newId = newShot().id
-    change((prev) => {
-      const index = prev.shots.findIndex((shot) => shot.id === id)
-      const current = prev.shots[index]
-      if (!current || index < 0) return prev
-      const split = splitShot(current, at, newId)
-      if (!split) return prev
-      const shots = [...prev.shots]
-      shots.splice(index, 1, split.before, split.after)
-      return { ...prev, shots }
+    editEpisode((_, episode) => {
+      const current = episode.story.shots.find((shot) => shot.id === id)
+      const split = current && splitShot(current, at, newId)
+      if (!split) return { episode }
+      const shots = episode.story.shots.flatMap((shot) => (shot === current ? [split.before, split.after] : [shot]))
+      // Both parts have the people and places of the one, as far as somebody said or its words name them.
+      const { references, chosen } = episode.shots.find((record) => record.id === id) ?? {}
+      const record = references && { id: newId, references, ...(chosen !== undefined && { chosen }) }
+      return { episode: { ...episode, story: { ...episode.story, shots }, shots: [...episode.shots, ...(record ? [record] : [])] } }
     })
-    setLocalError('')
   }
 
   const mergeBoardShot = (id: string) => {
