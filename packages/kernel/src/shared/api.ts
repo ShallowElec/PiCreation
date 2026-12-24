@@ -215,6 +215,14 @@ export interface RunLane {
 /** Making a picture from its recipe, or running its edit steps. */
 export type RunKind = 'generate' | 'steps'
 
+/** The project whose kept runs were damaged as it was opened, so that some of its tasks are lost. */
+export interface LostTasks {
+  /** Its name. */
+  project: string
+  /** One of a platform may be among them, which goes on charging for it. */
+  mayBill: boolean
+}
+
 /**
  * A request that cost money, or may, and whose run is over: only the account that sent it sees it. `unknown`: whether the
  * platform got it is not known. `lost`: the platform has it, and no run waits for it. `cancelling` and `stopped`: the
@@ -340,6 +348,8 @@ export type RunState =
    * which pages tell from its state while the connection is lost. `lane` is as for a queued run. `asking` says it waits
    * for the person to answer a question, such as what it costs, and holds up no run meanwhile. `waits` says the step it
    * is on has not begun, as it waits for an engine to start, and what the person may press to go on at once for money.
+   * `stopping` says it was called off and has yet to end, so it tells no cost; with `unanswered`, what it runs on has not
+   * answered that in time, and the person may restart it (`restartEngine`).
    */
   | {
       node: string
@@ -355,6 +365,8 @@ export type RunState =
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
       lane?: RunLane
+      stopping?: true
+      unanswered?: true
       asking?: true
       waits?: EngineWait
     }
@@ -884,6 +896,8 @@ export interface Session {
   server?: { name: string; role: 'owner' | 'member' }
   /** Something to tell the user once, when the page loads. */
   notice?: string
+  /** Told once likewise, of the project last opened with some of its tasks lost. */
+  lostTasks?: LostTasks
   /** The server's worker, as `server` is on the channel; only a kernel that runs on one has it (`KernelOptions.clientOf`). */
   serverState?: ServerInfo
 }

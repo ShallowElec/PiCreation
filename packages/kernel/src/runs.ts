@@ -341,6 +341,8 @@ interface Running {
   ended?: Promise<void>
   /** It stands aside (`Aside`); once it has its answer, `back` gives it its lane's next free slot. */
   aside?: { back?(): void }
+  /** Called off, and what it runs on has not answered that in time (`unanswered`). */
+  unanswered?: true
   /** Called off for another run of its node, which starts once it has ended (`start`). */
   replaced?: true
 }
@@ -381,11 +383,14 @@ export class RunQueue {
         progress: progress.fraction,
         ...(phase ? { phase } : {}),
         ...(asking(running) ? { asking: true } : {}),
+        ...(running.abort.signal.aborted ? { stopping: true } : {}),
+        ...(running.unanswered ? { unanswered: true } : {}),
         ...(progress.step ? { step: progress.step } : {}),
         ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(progress.overdue ? { overdue: true } : {}),
         ...(preview ? { preview: preview.count } : {}),
-        ...(job.cost?.cost ? { cost: job.cost.cost } : {}),
+        // What it was to cost is not what it comes to once it was stopped.
+        ...(job.cost?.cost && !running.abort.signal.aborted ? { cost: job.cost.cost } : {}),
         ...(progress.vram ? { vram: progress.vram } : {}),
         ...(progress.machine ? { machine: progress.machine } : {}),
         ...(progress.waits ? { waits: progress.waits } : {}),
@@ -577,11 +582,26 @@ export class RunQueue {
     this.#pump()
   }
 
-  /** Lets the held runs of `nodes` go (`add`), each in its place in its lane. */
-  unpause(nodes: readonly string[]): void {
+  /** Shows each held run at the place `laneOf` names now; one it names none for stays where it was. */
+  place(laneOf: (node: string) => Lane | undefined): void {
+    let moved = false
+    for (const job of this.#waiting) {
+      const lane = job.paused ? laneOf(job.node) : undefined
+      if (!lane || lane.id === job.lane.id) continue
+      job.lane = lane
+      moved = true
+    }
+    if (moved) this.#changed()
+  }
+
+  /** Lets the held runs of `nodes` go (`add`), each in its place in the lane `laneOf` names. */
+  unpause(nodes: readonly string[], laneOf: (node: string) => Lane | undefined = () => undefined): void {
     const held = this.#waiting.filter((j) => j.paused && nodes.includes(j.node))
     if (!held.length) return
-    for (const job of held) delete job.paused
+    for (const job of held) {
+      delete job.paused
+      job.lane = laneOf(job.node) ?? job.lane
+    }
     this.#changed()
     this.#pump()
   }
@@ -708,6 +728,15 @@ export class RunQueue {
   /** Whether the run under way for `node` was called off, which takes a moment to end. */
   stopping(node: string): boolean {
     return !!this.#runningOf(node)?.abort.signal.aborted
+  }
+
+  /**
+   * What the runs called off for `reason` run on has not answered that in time. They keep their place, as the GPU may
+   * still be taken, until it answers or the person restarts it.
+   */
+  unanswered(reason: unknown): void {
+    for (const running of this.#running) if (running.abort.signal.reason === reason) running.unanswered = true
+    this.#changed()
   }
 
   /** Waits for the runs under way to end, however each ends; the runs still queued are not waited for. */

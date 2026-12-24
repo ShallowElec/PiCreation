@@ -94,6 +94,11 @@ export const documentCalls = {
   ).returns<{ grant?: string }>(),
   cancel: call('run', nodeId).returns(),
   /**
+   * Restarts what does not answer that runs on it were called off (`RunState.unanswered`), which ends whatever else it
+   * does; nothing once it has answered after all.
+   */
+  restartEngine: call('run').returns(),
+  /**
    * Lets the runs of these pictures go that were held after a restart (`RunState.paused`), those the caller started; on
    * a server, someone else's stays held, as it spends their money. It asks past the budget as `run` does, weighing each
    * at what is left of it. `shown` and `prices` are, as `run` takes them, what the page said it costs, of a run that was

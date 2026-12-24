@@ -12,6 +12,7 @@ import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { isUnanswered, RESTART } from '../canvas/CardControls'
 import { useAgainCosts, useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting, waitText } from '../canvas/RecipeBar'
 import { saidOf } from '../canvas/prices'
@@ -151,12 +152,12 @@ function QueuePanel({ store, close, show }: { store: Store; close: () => void; s
               </button>
             )}
             {interrupted.length > 1 && (
-              <button className="link" onClick={() => void act.cancelRuns(interrupted)}>
+              <button className="link" onClick={() => void act.cancelRuns(store, interrupted)}>
                 清除已中断
               </button>
             )}
             {(going.length > 1 || paused.length > 0) && (
-              <button className="link" onClick={() => void act.cancelRuns(going)}>
+              <button className="link" onClick={() => void act.cancelRuns(store, going)}>
                 全部取消
               </button>
             )}
@@ -374,7 +375,7 @@ function QueueRow({
     r.state === 'failed'
       ? (failure?.line ?? r.message)
       : r.state === 'running' && !waiting(r)
-        ? (r.waits?.why ?? `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`)
+        ? (r.waits?.why ?? (isUnanswered(r) ? phaseOf(r) : `${phaseOf(r, step)} ${Math.round(r.progress * 100)}%`))
         : isPaused(r)
           ? '已暂停'
           : waitText(r)
@@ -430,8 +431,18 @@ function QueueRow({
               <icon.Play playing={false} />
             </icon.IconButton>
           )}
+          {isUnanswered(r) && (
+            <icon.IconButton label={RESTART} small onClick={act.restartEngine}>
+              <icon.Again />
+            </icon.IconButton>
+          )}
           {/* Cancelling a failed run forgets its failure, which takes it off the queue and out of the header's count. */}
-          <icon.IconButton label={r.state === 'failed' ? '移除' : '取消'} small onClick={() => void api.cancel(r.node).catch(act.failed)}>
+          <icon.IconButton
+            label={r.state === 'failed' ? '移除' : r.state === 'running' && r.stopping ? '正在停止' : '取消'}
+            small
+            disabled={r.state === 'running' && !!r.stopping}
+            onClick={() => (r.state === 'running' ? act.stopRun(store, r.node) : void api.cancel(r.node).catch(act.failed))}
+          >
             {r.state === 'failed' ? <icon.Close size={16} /> : <icon.Stop />}
           </icon.IconButton>
         </span>

@@ -46,11 +46,11 @@ import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackgr
 import { api, client, onConnection, standStill, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
 import { shouldStartOnHome } from './home/home'
-import { CANVAS, type Away, type Where } from './places/places'
+import { CANVAS, openPlace, type Away, type Where } from './places/places'
 import type { DraggedModel } from './canvas/incoming'
 import { loadPage } from './reload'
 import { shell } from './shell'
-import { toast } from './toast'
+import { keep as keepToast, toast } from './toast'
 import { giveUp, leaveField, left, saveToOpen } from './unsaved'
 
 /** A start asked for while nothing could run, which a new picture waits on to run (`State.awaitingStart`). */
@@ -734,6 +734,7 @@ export class Store {
           : {}),
         machines: null,
       })
+      tellOnce(this, session)
       if (changedPerson)
         void restoreBackground(this).catch((error: unknown) => console.warn('[background] could not restore device background:', error))
       // Missed with the rest while the connection was lost.
@@ -1062,6 +1063,18 @@ const ON_HOME = 'picreation.onHome'
 /** Where a page keeps, over the reload, what the next one is to remove (`State.toRemove`). */
 const TO_REMOVE = 'picreation.toRemove'
 
+/**
+ * Tells what `session` says only once. That tasks of the project are lost stays until it is closed, with the way to the
+ * platforms where one may still charge, as nothing else tells of them.
+ */
+function tellOnce(store: Store, { notice, lostTasks }: Session): void {
+  if (notice) toast(notice, 8000)
+  if (!lostTasks) return
+  const said = `「${lostTasks.project}」的部分任务记录已损坏`
+  const go = { label: '去引擎与平台', run: () => openPlace(store, 'engines') }
+  keepToast(lostTasks.mayBill ? toast(`${said}，云端任务可能仍在计费`, 8000, go) : toast(said, 8000))
+}
+
 /** Has the page that loads next, with another project open, remove `project`. */
 export const removeNext = (project: ToRemove): void => sessionStorage.setItem(TO_REMOVE, JSON.stringify(project))
 
@@ -1133,13 +1146,13 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   })
   await start()
   const [session, updates] = await Promise.all([api.session(), shell ? shell.updates() : ({ state: 'unsupported' } as const)])
-  if (session.notice) toast(session.notice, 8000)
   const switchedBy = sessionStorage.getItem(SWITCHED_BY)
   if (switchedBy !== null) {
     sessionStorage.removeItem(SWITCHED_BY)
     if (switchedBy) toast(`${switchedBy} 打开了另一个项目`)
   }
   const ready = new Store(session, updates)
+  tellOnce(ready, session)
   ready.set({ toRemove: JSON.parse(sessionStorage.getItem(TO_REMOVE) ?? 'null') as ToRemove | null })
   sessionStorage.removeItem(TO_REMOVE)
   keepFolds(ready, localStorage)

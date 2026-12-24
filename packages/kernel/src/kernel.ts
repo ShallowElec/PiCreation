@@ -132,6 +132,7 @@ import {
   type Channel,
   type Events,
   type History,
+  type LostTasks,
   type Preferences,
   type Session as SessionInfo,
   type Settings,
@@ -183,6 +184,7 @@ import { NEW_PROJECT } from './shared/calls/project'
 import { messageOf, saying } from './shared/reason'
 import { workerCalls, type RequestedDownload } from './shared/calls/worker'
 import { SERVER_MACHINE } from './shared/calls/machines'
+import { Unfinished } from './unfinished'
 import { recordInstall, Workspace } from './workspace'
 
 interface CommonOptions {
@@ -592,6 +594,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     : null
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
+  let lostTasks: LostTasks | undefined
 
   const logs = new Logs((batch) => emit('log', batch), {
     file: join(dataDir, 'logs', 'kernel.log'),
@@ -1011,6 +1014,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       tellPersons()
     },
     event: (event) => emit('plugin', event),
+    silent: (reason) => session?.runs.unanswered(reason),
   })
   const computers = ownFolders
   ownFolders = () => [...computers(), ...library.folders(), ...plugins.workerPlugins().map((plugin) => plugin.dir)]
@@ -1312,6 +1316,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // A plan's cap is offered at no less than what one agent turn's model calls may spend.
     turnCap: () => ownerPreferences().agent.turnCap,
   })
+  const unfinished = new Unfinished(join(dataDir, 'unfinished'), (message) => logs.add('kernel', 'warn', message))
   const projects = new Projects({
     workspace,
     ...(!gateway && !options.worker ? { moveJournal: join(dataDir, 'local-project-moves') } : {}),
@@ -1407,7 +1412,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   /**
    * Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. The one open
-   * before stays open while its file cannot be written, unless the person gave up what it lacks (`leaving`).
+   * before stays open while its file cannot be written, unless the person gave up what it lacks (`leaving`). One that is
+   * open stays as it stands: opened from its file again, it would lose what is done to it meanwhile.
    */
   async function openProject(dir: string, name: string, account: string, leaving?: Leaving): Promise<void> {
     const at = resolve(dir)
@@ -1419,20 +1425,26 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // one its gateway made.
     if (options.project !== undefined || projects.isListed(at, account)) await holdsProject(at)
     else await refuseMissing(at)
+    if (projects.isOpen(at)) return
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
     const unlock = locked?.dir === at ? null : await lockProject(at, gateway ? 'home' : 'shared')
     let opened: Session
+    let takeBack: (() => Promise<void>) | undefined
     try {
-      const start = await openSession(parts, dir, name)
+      const { name: called, start } = await openSession(parts, dir, name, (lost) => void (lostTasks = lost))
       const closing = session
       if (closing !== leaving?.givenUp) await refuseUnsaved(closing)
+      // Before the one open closes, as a full disk may refuse it.
+      takeBack = await projects.opened(dir, account)
+      await projects.named({ [at]: called }, account)
       await closing?.close(false, leaving?.now)
       // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
       if (session === closing) session = null
       opened = await start()
       if (closing) opened.films.follow(closing.films.job)
     } catch (error) {
+      await takeBack?.().catch((left: unknown) => logs.failed('could not take a project that did not open off the list', left))
       await unlock?.()
       throw error
     }
@@ -1451,8 +1463,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     await other?.close()
     // The lock of one whose disk went stays there with it.
     if (unlock) await before?.unlock().catch((error: unknown) => logs.failed('could not let go of the project before', error))
-    await projects.opened(dir, account)
-    await projects.named({ [at]: opened.project.name }, account)
   }
 
   /** Where a model download goes on a kernel that runs on a server's worker: to the worker, for the person who asked. */
@@ -1503,6 +1513,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     persons,
     workspace,
     projects,
+    unfinished,
     current,
     async leave({ principal, client }) {
       // On a server the open one stays, as each has a page of its own.
@@ -1513,7 +1524,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async openProject(dir, name, by, leaving) {
       const { principal, client } = by
       if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
-      await openProject(dir, name, accountOf(principal), leaving ?? (await parts.leave(by)))
+      await openProject(dir, name, accountOf(principal), leaving ?? (projects.isOpen(dir) ? undefined : await parts.leave(by)))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
       return null
     },
@@ -1573,8 +1584,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     serverCancel,
   }
   const takeNotice = () => {
-    const once = notice
-    notice = undefined
+    const once = { ...(notice && { notice }), ...(lostTasks && { lostTasks }) }
+    notice = lostTasks = undefined
     return once
   }
 
@@ -1742,6 +1753,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       async () => ({
         unsaved: (await session?.unsaved()) ?? null,
         runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
+        ended: session?.endedByQuitting() ?? { runs: 0, billed: false },
         turns: (await agent.state(OWNER)).running.length,
         film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
@@ -2079,6 +2091,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     .catch((error: unknown) =>
       logs.add('kernel', 'warn', `could not look for what moving projects left: ${error instanceof Error ? error.message : String(error)}`),
     )
+  void unfinished.clear().catch((error: unknown) => logs.failed('could not clear what was left unfinished', error))
   // The kernel serves this machine all the same, and the error says why the network is not.
   await remote
     .start()

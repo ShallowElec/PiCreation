@@ -70,6 +70,8 @@ async function hosted(source: string): Promise<{ host: PluginHost; said: string[
     api: async () => undefined,
     emit: () => {},
     exited: () => {},
+    silent: () => {},
+    heard: () => {},
   })
   const started = host
   await expect.poll(() => started.status().state, { timeout: 10_000 }).toBe('active')

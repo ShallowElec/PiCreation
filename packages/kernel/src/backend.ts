@@ -253,7 +253,8 @@ export interface Call {
   credentials: Credentials
   signal: AbortSignal
   progress(progress: Progress): void
-  submitted(state: JobState): void
+  /** See JobContext.submitted. */
+  submitted(state: JobState): void | Promise<void>
   /** What keeps a request that may cost money; a call without it is not one. */
   paid?: Pick<PaidCall, 'sending' | 'ended'>
   state?: JobState
@@ -2326,7 +2327,7 @@ export class Backends {
           ...(call.account ? { account: { id: call.account, name: call.accountName ?? call.account } } : {}),
           // On a machine a task runs again after a restart rather than being picked up, as an edit step does: nothing is
           // kept but what lets its files go once they are moved, and the request is cancelled as the kernel stops.
-          submitted: (state) => (handed = state),
+          submitted: (state) => void (handed = state),
           progress: (p) => {
             const now = estimated(p, (Date.now() - started) / 1000, model.seconds, last)
             last = now.fraction
@@ -3124,7 +3125,7 @@ export class Backends {
           ...(account ? { account } : {}),
           // On a machine an edit step runs again after a restart rather than being picked up: nothing is kept but what lets
           // its files go once they are read, and the request is cancelled as the kernel stops.
-          submitted: (state) => (handed = state),
+          submitted: (state) => void (handed = state),
           progress,
         },
         pay,

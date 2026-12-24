@@ -73,14 +73,41 @@ export const test = playwrightTest.extend<{ closeLeftoverApps: void }, { stopLef
 /** What a line of the app's output starts with that holds a native question no test expected. */
 const ASKED = '[e2e] asked '
 
+/** Whether the app is being closed by its test. */
+type Closing = typeof globalThis & { isClosing?: boolean }
+
+/** What `answerWith` answered, in the app's own process. */
+type Answered = typeof globalThis & { answered?: string[] }
+
+/** Answers the app's native questions from now on with their button `label`, which `answered` then lists; one without it is said in the app's output. */
+export const answerWith = (app: ElectronApplication, label: string) =>
+  app.evaluate(
+    ({ dialog }, { label, ASKED }) => {
+      const said = globalThis as Answered
+      dialog.showMessageBox = (...given: unknown[]) => {
+        const { message, detail, buttons = [] } = given.at(-1) as Electron.MessageBoxOptions
+        const asked = [message, detail, ...buttons].join(' ')
+        ;(said.answered ??= []).push(asked)
+        if (!buttons.includes(label)) console.error(ASKED + asked.replaceAll('\n', ' '))
+        return Promise.resolve({ response: buttons.indexOf(label), checkboxChecked: false })
+      }
+    },
+    { label, ASKED },
+  )
+
+/** The questions `answerWith` answered so far, each with its buttons. */
+export const answered = (app: ElectronApplication) => app.evaluate(() => (globalThis as Answered).answered ?? [])
+
 /**
  * Has the app's native questions answered at once by the button that goes on, such as 仍然退出, and said in its output:
  * nobody is there to answer one, and the app would wait until the test's time is up. A test that expects one puts its own
- * answer in place of this. A notice, with one button, holds up nothing unless the app waits for it (`Sync`).
+ * answer in place of this (`answerWith`). A notice, with one button, holds up nothing unless the app waits for it
+ * (`Sync`). Tests may close the app on a run that never ends, so then the question about that alone is expected.
  */
 const answerQuestions = (app: ElectronApplication) =>
   app.evaluate(({ dialog }, ASKED) => {
     const answer = ({ message, detail, buttons = [], cancelId = 0 }: Electron.MessageBoxOptions, isNotice = false): number => {
+      if ((globalThis as Closing).isClosing && /^还有 \d+ 个任务正在生成$/.test(message)) return buttons.indexOf('关闭')
       if (!isNotice) console.error(ASKED + [message, detail, ...buttons].join(' ').replaceAll('\n', ' '))
       const goesOn = buttons.findIndex((button) => /^(仍然|退出)/.test(button))
       return goesOn < 0 ? cancelId : goesOn
@@ -139,9 +166,12 @@ async function record(app: ElectronApplication, home: string) {
     phase = 'saving trace'
     // An app that quit or crashed by itself, maybe only now, has no context left to stop tracing in.
     if (!context.isClosed())
-      await context.tracing.stop({ path }).catch((error: unknown) => {
-        if (!context.isClosed() && child.exitCode === null) throw error
-      })
+      await context.tracing
+        .stop({ path })
+        .then(() => app.evaluate(() => void ((globalThis as Closing).isClosing = true)))
+        .catch((error: unknown) => {
+          if (!context.isClosed() && child.exitCode === null) throw error
+        })
     phase = 'waiting for quit'
     await close()
     phase = 'close returned'

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -18,6 +19,7 @@ import { PaidRequests } from './paid'
 import { PluginError } from './pluginHost'
 import { PluginGone } from './runs'
 import type { Principal } from './shared/auth'
+import type { Work } from './shared/admin'
 import { leftOf, type OpenRequest, type Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
 import { priceOf, type ShownPlaces, type ShownPrice } from './shared/places'
@@ -34,6 +36,8 @@ const platform = {
   says: 'running' as 'running' | 'completed' | 'garbled',
   /** How often it was asked where a job stands. */
   looks: 0,
+  /** Hears of each look at a job, before it is answered. */
+  looked: (): void => undefined,
   /** How many of the next looks at a job end the plugin's process. */
   crashes: 0,
   /** It ends a job it is asked to. */
@@ -50,6 +54,8 @@ const platform = {
   made: 200,
   /** The status it answers with at the address of what a job made; 0 while its answer holds the file itself. */
   file: 0,
+  /** It says the number of the job it took. */
+  numbers: true,
   /** It knows the jobs it took. */
   knows: true,
   /** The side of the pictures it makes. */
@@ -133,7 +139,7 @@ beforeEach(async () => {
     } else if (req.method === 'POST')
       void platform.held.then(() => {
         if (order === platform.refuses) answer({ error: 'no' }, 400)
-        else answer(of === 'once' ? made() : { id: `j${++jobs}` })
+        else answer(of === 'once' ? made() : platform.numbers ? { id: `j${++jobs}` } : { queued: true })
       })
     else if (verb === 'cancel') {
       platform.cancels++
@@ -149,6 +155,7 @@ beforeEach(async () => {
     else if (!platform.knows) answer({ error: 'no such job' }, 404)
     else {
       platform.looks++
+      platform.looked()
       const crashes = platform.crashes > 0
       if (crashes) platform.crashes--
       answer({ status: crashes ? 'crash' : cancelled.has(id) ? 'cancelled' : id === `j${platform.stuck}` ? 'running' : platform.says })
@@ -276,10 +283,7 @@ async function offline(id: string): Promise<void> {
 
 /** The file that keeps the requests of the project that is open. */
 const runsFile = async () => KeptRuns.fileOf(join(dir, 'data'), (await kernel.session()).project.dir)
-/**
- * Resolves once the order the platform took is on disk. Its card says 生成中 a moment before: killed until then, the app
- * does not know the job, and says that it may cost money.
- */
+/** Resolves once the order the platform took is on disk. */
 const orderKept = () => soon(async () => expect(await readFile(await runsFile(), 'utf8')).toContain('"status":"sent"'))
 const failure = async () => (await kernel.session()).runs.find((r) => r.state === 'failed')
 
@@ -886,7 +890,6 @@ it.each(things)(
   async (thing) => {
     const id = await ordered(thing)
     const files = [await runsFile(), join((await kernel.session()).project.dir, 'project.json')]
-    await orderKept()
     for (const file of files) await copyFile(file, `${file}-killed`)
     expect(await readFile(files[0]!, 'utf8')).not.toContain('charged')
     platform.says = 'completed'
@@ -958,7 +961,7 @@ describe('opening another project while a platform is still making a picture', (
     expect(await opened).toBe('')
     expect(performance.now() - since).toBeLessThan(10_000)
     await kernel.openProject(from)
-    expect(await failure()).toMatchObject({ node: id, message: '不确定「云平台」是否收到了这次请求，可能会计费' })
+    expect(await failure()).toMatchObject({ node: id, message: '已中断：平台可能已经计费' })
     answer()
   }, 60_000)
 
@@ -1064,6 +1067,18 @@ it('a picture changed since its job was lost says that what the job makes is of 
   expect({ before, after: await outdated() }).toEqual({ before: [undefined], after: [true] })
 }, 60_000)
 
+it('quitting ends a request the platform answers with the picture itself, and not one it keeps a job for', async () => {
+  const ended = async () => ((await kernel.admin('work', [])) as Work).ended
+  await ordered('video')
+  const kept = await ended()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  platform.held = promise
+  await make(await add('picture', 1, 'Q'))
+  await soon(async () => expect(platform.orders).toBe(2))
+  expect({ kept, answered: await ended() }).toEqual({ kept: { runs: 0, billed: false }, answered: { runs: 1, billed: true } })
+  resolve()
+}, 60_000)
+
 it('an edit step the app was killed on as its request left says so on its card once the app starts again', async () => {
   const id = await add('step')
   const answer = Promise.withResolvers<void>()
@@ -1079,6 +1094,7 @@ it('an edit step the app was killed on as its request left says so on its card o
   const [request] = await open()
   expect(request).toMatchObject({ status: 'unknown', node: id })
   expect(await failure()).toMatchObject({ node: id, kind: 'steps', step: { id: 's' }, interrupted: true, request: request!.id })
+  expect(await failure()).toMatchObject({ message: '已中断：平台可能已经计费' })
   answer.resolve()
 }, 60_000)
 
@@ -1455,6 +1471,28 @@ it('keeps what a plugin that speaks no Chinese said of a request that may cost m
   expect(ends).toMatchObject({ message: '不确定「云平台」是否收到了这次请求，可能会计费', detail: 'socket hang up', request: 'r1' })
 })
 
+it.each(['picture', 'step'] as const)(
+  'has the number of a %s’s job on disk before the platform is asked about it',
+  async (thing) => {
+    const id = await add(thing)
+    const file = await runsFile()
+    const kept: string[] = []
+    // A disk behind with its writes, so that the platform can answer again before the number is on it.
+    const { keepPaid } = KeptRuns.prototype
+    const slow = vi.spyOn(KeptRuns.prototype, 'keepPaid').mockImplementation(function (this: KeptRuns, request) {
+      const { state, ...before } = request
+      if (state !== undefined) for (let i = 0; i < 50; i++) void keepPaid.call(this, before)
+      return keepPaid.call(this, request)
+    })
+    onTestFinished(() => slow.mockRestore())
+    Object.assign(platform, { says: 'completed', looked: () => kept.push(readFileSync(file, 'utf8')) })
+    await run(thing, id)
+    await arrived(thing, id)
+    expect(kept[0]).toContain('"job":{"id":"j1"}')
+  },
+  60_000,
+)
+
 it('says that a request whose answer never came may cost money, and orders it again only as the person asks', async () => {
   const id = await add('picture')
   platform.drops = 1
@@ -1463,6 +1501,22 @@ it('says that a request whose answer never came may cost money, and orders it ag
   await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'failed', message, interrupted: true }]))
   expect({ open: (await open()).map((r) => r.status), orders: platform.orders }).toEqual({ open: ['unknown'], orders: 1 })
 }, 60_000)
+
+it.each(['picture', 'step'] as const)(
+  'a %s whose platform took the order without a number may cost money, and is neither waited for nor ordered again by itself',
+  async (thing) => {
+    const id = await add(thing)
+    platform.numbers = false
+    await run(thing, id)
+    const message = '「云平台」没有给出任务编号，可能已经计费'
+    const detail = 'no id in the answer to the request'
+    await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'failed', message, detail, interrupted: true }]))
+    const [request] = await open()
+    expect({ ...request, orders: platform.orders }).toMatchObject({ status: 'unknown', orders: 1 })
+    expect([request?.reconnects, request?.checkable]).toEqual([undefined, undefined])
+  },
+  60_000,
+)
 
 it('orders nothing while it cannot be written down', async () => {
   const id = await add('picture')

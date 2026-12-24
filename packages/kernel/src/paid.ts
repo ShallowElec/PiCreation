@@ -32,7 +32,8 @@ export interface PaidCall {
   state?: JobState
   /** See JobContext.sending. */
   sending(cost?: Cost): Promise<void>
-  submitted(state: JobState): void
+  /** See JobContext.submitted; one that cannot be written down is told of (`keep`), and its job goes on. */
+  submitted(state: JobState): Promise<void>
   /** See JobContext.ended. */
   ended(): void
   /** Learns by `price` what a job sent before costs, when the app that sent it wrote down no price. */
@@ -284,11 +285,12 @@ export class PaidRequests {
         release()
         throw signal.aborted ? (signal.reason as Error) : new Unwatched()
       },
-      submitted: (state) => {
+      submitted: async (state) => {
         // A plugin made before `sending` was says only now that it sent something.
         record ??= start()
         now({ status: calledOff() ? 'cancelling' : 'sent', state })
         priced()
+        await this.#kept.saved()
       },
       ended: release,
       priced,
@@ -341,9 +343,10 @@ export class PaidRequests {
           return unstored(error)
         }
         if (error instanceof PluginError && error.code === 'missing') {
-          // Kept with its job, which the platform can be asked about once more.
+          // Kept with its job, which the platform can be asked about once more, where it said what that is.
           now({ status: 'unknown' })
-          return new RunFailure(`「${to.platform}」已找不到这个任务，可能已经计费`, { detail: error.detail, request: id })
+          const why = record.state === undefined ? '没有给出任务编号' : '已找不到这个任务'
+          return new RunFailure(`「${to.platform}」${why}，可能已经计费`, { detail: error.detail, request: id })
         }
         if (record.state !== undefined) return this.#lost(record, to, shown, error)
         now({ status: 'unknown' })
@@ -378,7 +381,7 @@ export class PaidRequests {
 }
 
 /** What is said of a request whose answer never came. */
-export const unsure = (to: Pick<Platform, 'platform'> | undefined): string =>
+const unsure = (to: Pick<Platform, 'platform'> | undefined): string =>
   `不确定${to ? `「${to.platform}」` : '平台'}是否收到了这次请求，可能会计费`
 
 /**

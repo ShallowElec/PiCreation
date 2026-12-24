@@ -6,12 +6,12 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import * as act from '../actions'
 import { mayContinue } from '../chrome/queue'
 import { SidePanel } from '../chrome/SidePanel'
-import { Film, Picture, Spark, Stop } from '../icons'
+import { Again, Film, Picture, Spark, Stop } from '../icons'
 import { openPanel } from '../panels'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
-import { cancelLabel, useStopped } from './CardControls'
+import { cancelLabel, isStopping, isUnanswered, RESTART, RESTART_TIP, useStopped } from './CardControls'
 import { mediaOf } from './EditLayer'
 import { Reason } from './EditReason'
 import { useRunStep } from './hooks/useCheck'
@@ -127,9 +127,21 @@ export function StopAction({ label = '停止', onStop }: { label?: string; onSto
 export function BusyAction({ store, page: { run, node } }: { store: Store; page: EditPage }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
   const estimate = heldCost(run)
+  if (isUnanswered(run))
+    return (
+      <span className="edit-actions">
+        <button className="edit-action quiet" data-tip={RESTART_TIP} onClick={act.restartEngine}>
+          <Again />
+          {RESTART}
+        </button>
+      </span>
+    )
   return (
     <span className="edit-actions">
-      <StopAction {...(run?.state === 'queued' && { label: cancelLabel(run) })} onStop={() => act.stopRun(store, node)} />
+      <StopAction
+        {...((run?.state === 'queued' || isStopping(run)) && { label: cancelLabel(run) })}
+        onStop={isStopping(run) ? undefined : () => act.stopRun(store, node)}
+      />
       {held && (
         <Bright
           store={store}

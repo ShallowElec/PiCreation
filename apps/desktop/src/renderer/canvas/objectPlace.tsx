@@ -9,6 +9,8 @@ import { useMemo } from 'react'
 import { equal } from '@picreation/core'
 import type { Contribution, TaskPlace } from '@picreation/kernel/shared/api'
 import { placeOf } from '@picreation/kernel/shared/image'
+import { wordsIn } from '@picreation/kernel/shared/shotLength'
+import { shotAt } from '@picreation/kernel/shared/shotPlaces'
 import { costsNothing, platformsFor, SMALL_TOOLS } from '@picreation/kernel/shared/standing'
 import { asksNoMore, type Listed, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
@@ -80,17 +82,28 @@ export function runTaskOn(store: Store, task: string, place?: Listed): void {
 }
 
 /**
- * `settings` as a new step of `c` starts with them: a small tool runs on the model the person has it run on for a price,
- * and on no other that costs, though the step before, whose settings these are, still does.
+ * `settings` as a new step of `c` on a picture of shot `shot` starts with them: a small tool runs on the model the person
+ * has it run on for a price, and on no other that costs, though the step before, whose settings these are, still does.
+ * What reads a text aloud has the shot's lines to read until something else is written there.
  */
-export function startOn(state: Pick<State, 'backend' | 'preferences'>, c: Contribution<'editSteps'>, settings: Settings): Settings {
+export function startOn(
+  state: Pick<State, 'backend' | 'preferences' | 'doc'>,
+  c: Contribution<'editSteps'>,
+  settings: Settings,
+  shot: string | undefined,
+): Settings {
   const models = Object.entries(c.data.settings).flatMap(([key, f]) => {
     if (f.type !== 'model' || !SMALL_TOOLS.has(f.task)) return []
     const platform = taskPlatform(state, f.task)
     const own = settings[key]
     return [[key, platform?.chosen ? platform.place.model : typeof own === 'string' && isPaid(state.backend, own) ? '' : own]]
   })
-  return { ...settings, ...Object.fromEntries(models) }
+  const read = c.data.needs.includes('text-to-speech')
+    ? Object.keys(settings).find((key) => c.data.settings[key]?.type === 'text')
+    : undefined
+  const lines =
+    read !== undefined && settings[read] === '' && shot !== undefined ? wordsIn(shotAt(state.doc.nodes, shot)?.shot.sound ?? '') : []
+  return { ...settings, ...Object.fromEntries(models), ...(lines.length && { [read!]: lines.join('\n') }) }
 }
 
 /**

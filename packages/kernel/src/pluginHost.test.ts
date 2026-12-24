@@ -12,7 +12,7 @@ import { Net } from './net/service'
 import { oomKills } from './oomKills'
 import type { HostedPlugin } from './plugin-host/protocol'
 import { pluginApi, PluginApiError, type Payer, type PluginApiServices } from './pluginApi'
-import { PluginError, PluginHost, type HostEvents } from './pluginHost'
+import { ENGINE_GRACE_MS, ENGINE_LIMIT_MS, PluginError, PluginHost, type HostEvents } from './pluginHost'
 import { StartError } from './processes'
 import { STRUCK_REASON } from './shared/api'
 import type { Aside } from './runs'
@@ -47,6 +47,8 @@ function events(overrides: Partial<HostEvents> = {}): HostEvents {
     api: async () => undefined,
     emit: () => {},
     exited: () => {},
+    silent: () => {},
+    heard: () => {},
     ...overrides,
   }
 }
@@ -377,6 +379,7 @@ export function activate(context) {
       job.progress({ fraction: 0.5 })
       if (request.prompt === 'leak') throw new Error('平台返回 ' + job.credentials.key, { cause: new Error(encodeURIComponent(job.credentials.key)) })
       if (request.prompt === 'hang') return
+      if (request.prompt === 'slow') return job.signal.addEventListener('abort', () => job.progress({ fraction: 0.6 }))
       if (request.prompt === 'confirm') return job.signal.addEventListener('abort', () => { job.ended(); resolve({ outputs: [] }) })
       if (request.prompt !== 'wait') resolve({ outputs: [] })
       else job.signal.addEventListener('abort', () => { context.log('aborted'); resolve({ outputs: [] }) })
@@ -524,6 +527,68 @@ export function activate(context) {
       expect(await pending()).toBe('pending')
       await vi.advanceTimersByTimeAsync(1)
       expect(await pending()).toBe('over')
+    })
+
+    it('tells of an engine that has not answered a cancel after a minute, and still takes its answer', async () => {
+      const silent = vi.fn()
+      const host = await active(events({ silent }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const abort = new AbortController()
+      const running = host.invoke('backend:b', 'generate', [{ prompt: 'hang' }, {}], { signal: abort.signal, timeoutMs: null })
+      const over = expect(running).rejects.toThrow('插件已停止')
+      vi.advanceTimersByTime(ENGINE_GRACE_MS)
+      const reason = new Error('插件已停止')
+      abort.abort(reason)
+      vi.advanceTimersByTime(ENGINE_GRACE_MS - 1)
+      expect([silent.mock.calls, host.silent]).toEqual([[], false])
+      vi.advanceTimersByTime(1)
+      expect([silent.mock.calls, host.silent]).toEqual([[[reason]], true])
+      vi.useRealTimers()
+      await host.stop()
+      await over
+      expect(host.silent).toBe(false)
+    })
+
+    it('counts the minute from the last report of an engine that is only slow to stop', async () => {
+      const [silent, progress] = [vi.fn(), vi.fn()]
+      const host = await active(events({ silent }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const abort = new AbortController()
+      const options = { signal: abort.signal, timeoutMs: null, progress }
+      const over = expect(host.invoke('backend:b', 'generate', [{ prompt: 'slow' }, {}], options)).rejects.toThrow()
+      const reported = (fraction: number) =>
+        expect.poll(() => progress.mock.calls, { timeout: 10_000 }).toContainEqual(['progress', { fraction }])
+      await reported(0.5)
+      abort.abort()
+      // Polling moves the faked clock on too, so none of these goes to the last moment.
+      vi.advanceTimersByTime(ENGINE_GRACE_MS / 2)
+      await reported(0.6)
+      vi.advanceTimersByTime(ENGINE_GRACE_MS * 0.8)
+      expect(silent).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(ENGINE_GRACE_MS * 0.2)
+      expect(silent).toHaveBeenCalledOnce()
+      vi.useRealTimers()
+      await host.stop()
+      await over
+    })
+
+    it('tells of an engine that works on after a cancel, reporting all the while, once five minutes are over', async () => {
+      const silent = vi.fn()
+      const host = await active(events({ silent }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      const abort = new AbortController()
+      const run = host.invoke('backend:b', 'generate', [{ prompt: 'hang' }, {}], { signal: abort.signal, timeoutMs: null })
+      const over = expect(run).rejects.toThrow()
+      abort.abort()
+      for (let at = 0; at < ENGINE_LIMIT_MS; at += ENGINE_GRACE_MS / 2) {
+        expect(silent).not.toHaveBeenCalled()
+        host.heard(abort.signal.reason)
+        vi.advanceTimersByTime(ENGINE_GRACE_MS / 2)
+      }
+      expect(silent).toHaveBeenCalledOnce()
+      vi.useRealTimers()
+      await host.stop()
+      await over
     })
 
     it('cancels a call the plugin leaves unanswered for 60 s, rejects it as unavailable and logs it under the plugin', async () => {

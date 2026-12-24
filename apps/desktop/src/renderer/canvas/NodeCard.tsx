@@ -74,6 +74,7 @@ import {
   draftText,
   newEstimate,
   Failed,
+  isUnanswered,
   LacksMenu,
   LikeButton,
   OVER_STYLE,
@@ -289,8 +290,8 @@ function RunBadge({
     )
   if (run?.state === 'failed')
     return run.interrupted ? (
-      <span className="card2d-state" data-tip={run.message}>
-        已中断
+      <span className="card2d-state waits" data-tip={run.message}>
+        <span>{run.message.startsWith('已中断') ? run.message : `已中断：${run.message}`}</span>
       </span>
     ) : (
       <span className="card2d-state failed" data-tip={run.message}>
@@ -349,7 +350,7 @@ function RunDot({
       : look === 'paused'
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
-          ? (run.waits?.why ?? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`)
+          ? (run.waits?.why ?? (isUnanswered(run) ? phaseOf(run) : `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`))
           : `${waitText(run)}${queue ? `：第 ${queue.position} 位` : starting ? `：${starting}` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }

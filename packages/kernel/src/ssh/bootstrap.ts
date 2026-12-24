@@ -415,7 +415,7 @@ export async function install(
  * Whether a pid runs (a zombie does not; no pid neither, which would read /proc//stat, the system's); the pid in a
  * worker folder's `worker.json`; and whether that pid is the worker of the folder, its argv holding `--data <folder>`.
  * A worker.json outlives a worker that crashed, and a container that restarted counts its pids from 1 again, so the pid
- * alone may by now be someone else's process.
+ * alone may by now be someone else's process. `nap` is the pause between two looks at one of them.
  */
 const PROCESSES = `
 running() {
@@ -439,6 +439,11 @@ has() {
   }
 }
 worker() { has "$(pid "$1")" --data "$1"; }
+# Sleeps a fifth of a second and counts the fifths in \`waited\`; POSIX promises whole seconds only, so 1 s where the
+# machine's sleep refuses a fraction.
+nap() {
+  if sleep 0.2 2>/dev/null; then waited=$((waited + 1)); else sleep 1; waited=$((waited + 5)); fi
+}
 # Whether a server runs on root $1: the run.sh started for it, which starts its gateway again after an update or a
 # crash, or the gateway itself, however it was started.
 serving() {
@@ -486,9 +491,8 @@ waited=0
 until [ -s "$data/worker.json" ]; do
   if ! running "$started"; then echo "it exited before it was ready:" >&2; tail -n 20 "$data/worker.log" >&2; exit 1; fi
   # The kernel starts its plugins before it listens: seconds, on a slow disk tens of them.
-  waited=$((waited + 1))
-  if [ "$waited" -gt 120 ]; then echo "not ready after 120 s, see $data/worker.log" >&2; exit 1; fi
-  sleep 1
+  if [ "$waited" -ge $((120 * 5)) ]; then echo "not ready after 120 s, see $data/worker.log" >&2; exit 1; fi
+  nap
 done
 cat "$data/worker.json"
 `
@@ -520,9 +524,8 @@ if worker "$data"; then
   kill -TERM "$p"
   waited=0
   while running "$p"; do
-    waited=$((waited + 1))
-    if [ "$waited" -gt "$grace" ]; then kill -s KILL -- "-$p" 2>/dev/null || true; break; fi
-    sleep 1
+    if [ "$waited" -ge $((grace * 5)) ]; then kill -s KILL -- "-$p" 2>/dev/null || true; break; fi
+    nap
   done
 fi
 rm -f "$data/worker.json"
@@ -634,7 +637,7 @@ undo() {
   tail -n 20 "$root/serve.log" >&2
   kill -TERM -- "-$started" 2>/dev/null || true
   waited=0
-  while running "$started" && [ "$waited" -lt 30 ]; do waited=$((waited + 1)); sleep 1; done
+  while running "$started" && [ "$waited" -lt $((30 * 5)) ]; do nap; done
   kill -s KILL -- "-$started" 2>/dev/null || true
   if [ -n "$wrote" ]; then rm -f "$root/worker/gateway.json"; fi
   if [ -n "$made" ]; then rm -f "$root/worker"; fi
@@ -646,9 +649,8 @@ until worker "$root/worker"; do
   # run.sh starts a gateway that exited again 5 s later, which would only fail the same way.
   if ! running "$started" || grep -q 'exited with' "$root/serve.log"; then undo 'the server exited before it was ready'; fi
   # The gateway makes its certificate, then the worker starts its plugins: seconds, on a slow disk tens of them.
-  waited=$((waited + 1))
-  if [ "$waited" -gt 180 ]; then undo 'the server was not ready after 180 s'; fi
-  sleep 1
+  if [ "$waited" -ge $((180 * 5)) ]; then undo 'the server was not ready after 180 s'; fi
+  nap
 done
 `
 
@@ -664,7 +666,7 @@ end() {
   has "$1" "$2" "$3" || return 0
   kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null || true
   waited=0
-  while running "$1" && [ "$waited" -lt 30 ]; do waited=$((waited + 1)); sleep 1; done
+  while running "$1" && [ "$waited" -lt $((30 * 5)) ]; do nap; done
   kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || true
 }
 end "$(cat "$root/serve.pid" 2>/dev/null || true)" --root "$root"

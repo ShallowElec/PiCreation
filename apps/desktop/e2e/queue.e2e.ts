@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { draftAt, launch, makePicture, newHome, resizeCopiedRecipes, test } from './app'
+import { answered, answerWith, draftAt, launch, makePicture, newHome, resizeCopiedRecipes, test } from './app'
 
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
@@ -158,6 +158,8 @@ test('after a restart the queue’s head keeps 继续全部 and 全部取消 tog
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await makePicture(window, [0.7, 0.3], '海边的小屋')
     await expect(window.locator('[data-node]', { hasText: '海边的小屋' }).locator('.card2d-state')).toContainText('排队中')
+    // The one running is cut off for good; the one waiting is held.
+    await answerWith(first, '关闭')
   } finally {
     await first.close()
   }
@@ -188,6 +190,24 @@ test('after a restart the queue’s head keeps 继续全部 and 全部取消 tog
   } finally {
     await app.close()
   }
+})
+
+test('quitting asks about the picture being made: 继续生成 keeps the window and the run, 关闭 ends both', async () => {
+  const app = await launch(undefined, SLOW)
+  const window = await app.firstWindow()
+  await makePicture(window, [0.5, 0.4], '雾中灯塔')
+  await expect(window.locator('.bar-status')).toHaveText(/^生成中/)
+
+  await answerWith(app, '继续生成')
+  await app.evaluate(({ app }) => app.quit())
+  await expect.poll(() => answered(app), { timeout: 10_000 }).toEqual(['还有 1 个任务正在生成 关闭后会中断 继续生成 关闭'])
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true)
+  await expect(window.locator('.bar-status')).toHaveText(/^生成中/)
+
+  await answerWith(app, '关闭')
+  const child = app.process()
+  await app.close()
+  await expect.poll(() => child.exitCode).toBe(0)
 })
 
 test('a queue that fills while it is open keeps its head where it was, under the header', async () => {

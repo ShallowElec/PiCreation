@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -37,7 +38,10 @@ vi.mock(import('node:timers/promises'), async (original) => {
 const SKILLS = join(import.meta.dirname, '../../../../packages/agent/skills')
 const URL = 'http://127.0.0.1:47620/mcp'
 const TOKEN = 'pc_made_for_this_install'
-const CODEX = `[mcp_servers.picreation]\nurl = "${URL}"\nhttp_headers = { "Authorization" = "Bearer ${TOKEN}" }\n`
+const SENT = `\n[mcp_servers.picreation.http_headers]\nAuthorization = "Bearer ${TOKEN}"\n`
+const CODEX = `[mcp_servers.picreation]\nurl = "${URL}"\n${SENT}`
+/** Each agent's configuration in the test's home folder. */
+const CONFIG = { codex: '.codex/config.toml', 'claude-code': '.claude.json' }
 
 let root = ''
 let home = ''
@@ -47,7 +51,7 @@ const made = () => ({ undo: vi.fn(() => Promise.resolve()), done: vi.fn((_replac
 let token = made()
 
 /** What the app calls all it makes on the way to its place. */
-const OWN = /\/\.picreation-[0-9a-f-]{36}$/
+const OWN = /\/\.picreation-install-[0-9a-f-]{36}$/
 
 /** Writes `text` at `path`, making its folders. */
 async function put(path: string, text: string): Promise<void> {
@@ -103,6 +107,66 @@ it('installs every skill whole and the connection into Codex, keeping what its c
   expect(await tree(join(home, '.codex', 'skills'))).toMatchObject(await tree(shipped))
 })
 
+it.each<AgentClient>(['codex', 'claude-code'])(
+  'keeps a private copy of the %s configuration from before its first change',
+  async (client) => {
+    const config = join(home, CONFIG[client])
+    const copy = `${config}.before-picreation`
+    const held = client === 'codex' ? '# mine\na = 1\n' : '{ "a": 1 }'
+    await put(config, held)
+    const asked: unknown[] = []
+    const confirm: AgentInstallation['confirm'] = (plan) => Promise.resolve(asked.push(plan.copy) > 0)
+    await install(client, { confirm })
+    await install(client, { confirm })
+    // The person took the connection out, and installs once more.
+    await put(config, held.replace('1', '2'))
+    await install(client, { confirm })
+    expect([await readFile(copy, 'utf8'), statSync(copy).mode & 0o777]).toEqual([held, 0o600])
+    const since = statSync(copy).mtime
+    expect(asked).toEqual([{ path: copy }, { path: copy, since }, { path: copy, since }])
+  },
+)
+
+it('killed while it copies the configuration, leaves nothing that the next install takes for the copy', async () => {
+  const logged = vi.spyOn(console, 'error').mockReturnValue()
+  const config = join(home, CONFIG.codex)
+  const held = 'a = 1\nb = 2\n'
+  await put(config, held)
+  let killed = false
+  disk.before = (call, path, data) => {
+    if (call === 'writeFile' && data === held) {
+      writeFileSync(path, 'a =')
+      killed = true
+    }
+    if (killed) throw new Error('killed')
+  }
+  await expect(install('codex')).rejects.toThrow('killed')
+  disk.before = undefined
+  logged.mockRestore()
+  expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(`${config}.before-picreation`, 'utf8')).toBe(held)
+  expect((await readdir(dirname(config))).sort()).toEqual(['config.toml', 'config.toml.before-picreation', 'skills'])
+})
+
+it.each<[string, (path: string) => Promise<unknown>]>([
+  ['a file', (path) => put(path, 'mine')],
+  ['a link to nowhere', (path) => symlink(join(root, 'gone'), path)],
+])('stops at %s that takes the name of the copy after the person agreed, and leaves it as it is', async (_, appear) => {
+  const config = join(home, CONFIG.codex)
+  const copy = `${config}.before-picreation`
+  await put(config, 'a = 1\n')
+  let there = {}
+  const confirm = async () => {
+    await appear(copy)
+    there = await tree(home)
+    return true
+  }
+  expect(await install('codex', { confirm })).toEqual({ state: 'conflict', kind: 'busy', path: copy })
+  expect(await tree(home)).toEqual(there)
+  expect(existsSync(join(root, 'gone'))).toBe(false)
+  expect(token.undo).toHaveBeenCalledOnce()
+})
+
 it('writes the token for the person alone to read, on its way to the configuration too', async () => {
   const config = join(home, '.codex', 'config.toml')
   await put(config, 'a = 1\n')
@@ -116,52 +180,98 @@ it('writes the token for the person alone to read, on its way to the configurati
 })
 
 const HEADERS = `"headers": {\n        "Authorization": "Bearer ${TOKEN}"\n      }`
-it.each([
+it.each<[AgentClient, string, string, string]>([
   [
+    'claude-code',
     'on several lines',
     '{\n  "theme": "dark",\n  "mcpServers": {\n    "other": { "url": "https://a.example" }\n  }\n}\n',
     `{\n  "theme": "dark",\n  "mcpServers": {\n    "other": { "url": "https://a.example" },\n    "picreation": {\n      "type": "http",\n      "url": "${URL}",\n      ${HEADERS}\n    }\n  }\n}\n`,
   ],
   [
+    'claude-code',
     'indented with tabs, with no servers yet',
     '{\n\t"mcpServers": {},\n\t"list": ["}", "\\""]\n}',
     `{\n\t"mcpServers": {\n\t\t"picreation": {\n\t\t\t"type": "http",\n\t\t\t"url": "${URL}",\n\t\t\t"headers": {\n\t\t\t\t"Authorization": "Bearer ${TOKEN}"\n\t\t\t}\n\t\t}\n\t},\n\t"list": ["}", "\\""]\n}`,
   ],
   [
+    'claude-code',
     'on one line',
     '{ "theme": "dark" }',
     `{ "theme": "dark", "mcpServers": {"picreation":{"type":"http","url":"${URL}","headers":{"Authorization":"Bearer ${TOKEN}"}}} }`,
   ],
   [
+    'claude-code',
     'that is blank',
     '\n',
     `{\n  "mcpServers": {\n    "picreation": {\n      "type": "http",\n      "url": "${URL}",\n      ${HEADERS}\n    }\n  }\n}\n`,
   ],
-])('adds the connection to a Claude Code configuration %s in its own layout, every other byte as it was', async (_, before, after) => {
-  await put(join(home, '.claude.json'), before)
-  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
-  expect(await readFile(join(home, '.claude.json'), 'utf8')).toBe(after)
+  [
+    'codex',
+    'with no line end after its last value, too large for a number',
+    'a = 9223372036854775807',
+    `a = 9223372036854775807\n\n${CODEX}`,
+  ],
+  ['codex', 'with the line ends of Windows', '[a]\r\nb = 1\r\n', `[a]\r\nb = 1\r\n\r\n${CODEX.replaceAll('\n', '\r\n')}`],
+])('adds the connection to a %s configuration %s in its own layout, every other byte as it was', async (client, _, before, after) => {
+  await put(join(home, CONFIG[client]), before)
+  expect(await install(client)).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(join(home, CONFIG[client]), 'utf8')).toBe(after)
 })
 
-it('installing again renews the address and token where they are, says the type Claude Code skips it without, and only then lets go of the token before', async () => {
-  const config = join(home, '.claude.json')
-  const mine = (url: string, bearer: string, type = '') =>
-    `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}${type}}}, "a": 1}`
-  await put(config, mine('http://localhost:47621/mcp', 'pc_before'))
+const OLD = 'http://localhost:47621/mcp'
+it.each<[AgentClient, string, (url: string, bearer: string, again?: boolean) => string]>([
+  [
+    'claude-code',
+    'says the type it skips it without',
+    (url, bearer, again) =>
+      `{"mcpServers": {"picreation": {"timeout": 9, "url": "${url}", "headers": {"X-Mine": "1", "authorization": "Bearer ${bearer}"}${again ? ', "type": "http"' : ''}}}, "a": 1}`,
+  ],
+  [
+    'codex',
+    'switches it on',
+    (url, bearer, again = false) =>
+      `# was "${OLD}", false\n[mcp_servers]\nother = { url = "${OLD}", enabled = false }\npicreation = { url = '${url}', enabled = ${again}, http_headers = { X-Mine = "1", authorization = "Bearer ${bearer}" } } # mine\n`,
+  ],
+])('installing into %s again renews its connection in place, %s, and only then lets go of the token before', async (client, _, mine) => {
+  const config = join(home, CONFIG[client])
+  await put(config, mine(OLD, 'pc_before'))
   const letGo: unknown[] = []
   token.done.mockImplementation(async (replaced) => void letGo.push(replaced, await readFile(config, 'utf8')))
-  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
-  expect(letGo).toEqual(['pc_before', mine(URL, TOKEN, ', "type": "http"')])
+  expect(await install(client)).toEqual({ state: 'installed', kept: [] })
+  expect(letGo).toEqual(['pc_before', mine(URL, TOKEN, true)])
   expect(token.undo).not.toHaveBeenCalled()
+})
+
+it.each<AgentClient>(['codex', 'claude-code'])('installing into %s twice leaves one connection, with the last token', async (client) => {
+  await install(client)
+  const once = await readFile(join(home, CONFIG[client]), 'utf8')
+  await install(client, { connect: () => Promise.resolve({ url: URL, token: 'pc_again', ...token }) })
+  expect(await readFile(join(home, CONFIG[client]), 'utf8')).toBe(once.replace(TOKEN, 'pc_again'))
+})
+
+it.each([
+  ['a quoted name', `[mcp_servers."picreation"]\nurl = "${OLD}"\n`],
+  ['a comment after its header', `[mcp_servers.picreation] # mine\nurl = "${OLD}"\n`],
+  ['spaces in its header', `[ mcp_servers . picreation ]\nurl = "${OLD}"\n`],
+  ['dotted keys', `[mcp_servers]\npicreation.url = "${OLD}"\n`],
+])('knows its own connection in Codex by any way to write it, as with %s, and adds no second one', async (_, before) => {
+  await put(join(home, CONFIG.codex), before)
+  expect(await install('codex')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(join(home, CONFIG.codex), 'utf8')).toBe(before.replace(OLD, URL) + SENT)
 })
 
 const claude = (config: string) => () => put(join(home, '.claude.json'), config)
 const codex = (config: string) => () => put(join(home, '.codex/config.toml'), config)
+/** PiCreation's connection in Codex, which says `more` too. */
+const ours = (more: string) => codex(`[mcp_servers.picreation]\nurl = "${OLD}"\n${more}\n`)
 it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
-  ['another server of its name', 'codex', codex('[mcp_servers.picreation]\n'), 'taken', '.codex/config.toml'],
-  ['its name in quotes', 'codex', codex('[mcp_servers."picreation"] # mine\n'), 'taken', '.codex/config.toml'],
+  ['another server of its name', 'codex', codex('[mcp_servers.picreation]\nenabled = false\n'), 'taken', '.codex/config.toml'],
+  ['headers alone under its name', 'codex', codex('[mcp_servers.picreation.http_headers]\nA = "1"\n'), 'taken', '.codex/config.toml'],
+  ['its name inline, without a token', 'codex', codex(`mcp_servers.picreation = { url = "${OLD}" }\n`), 'taken', '.codex/config.toml'],
+  ['its token in the environment', 'codex', ours('bearer_token_env_var = "MINE"'), 'taken', '.codex/config.toml'],
+  ['its headers in the environment', 'codex', ours('env_http_headers = { Authorization = "MINE" }'), 'taken', '.codex/config.toml'],
   ['servers in one inline table', 'codex', codex('mcp_servers = { a = { command = "a" } }\n'), 'manual', '.codex/config.toml'],
-  ['a key of its name', 'codex', codex('[mcp_servers]\npicreation.command = "a"\n'), 'manual', '.codex/config.toml'],
+  ['a configuration that is no TOML', 'codex', codex('[a]\n[a]\n'), 'unreadable', '.codex/config.toml'],
   [
     'a server of its name elsewhere',
     'claude-code',
@@ -185,6 +295,13 @@ it.each<[string, AgentClient, () => Promise<unknown>, string, string]>([
     () => symlink(join(root, 'gone.json'), join(home, '.claude.json')),
     'link',
     '.claude.json',
+  ],
+  [
+    'a link to nowhere where its copy goes',
+    'codex',
+    () => codex('a = 1\n')().then(() => symlink(join(root, 'gone'), join(home, '.codex/config.toml.before-picreation'))),
+    'link',
+    '.codex/config.toml.before-picreation',
   ],
   ['a folder linked to nowhere', 'codex', () => symlink(join(root, 'gone'), join(home, '.codex')), 'link', '.codex'],
   ['a file where its folder goes', 'codex', () => put(join(home, '.codex'), ''), 'denied', '.codex/config.toml'],
@@ -226,6 +343,13 @@ it('keeps what the agent saves while the person decides', async () => {
   const confirm = () => put(config, 'a = 1\nb = 2\n').then(() => true)
   expect(await install('codex', { confirm })).toEqual({ state: 'installed', kept: [] })
   expect(await readFile(config, 'utf8')).toBe(`a = 1\nb = 2\n\n${CODEX}`)
+})
+
+it('leaves alone a project on its way into the folder of the configuration', async () => {
+  const exported = join(home, `.picreation-${randomUUID()}`)
+  await put(exported, 'half a project')
+  expect(await install('claude-code')).toEqual({ state: 'installed', kept: [] })
+  expect(await readFile(exported, 'utf8')).toBe('half a project')
 })
 
 /** Has the agent save its configuration at each call that `when` picks, `times` at most, with one more line each time. */
@@ -339,7 +463,7 @@ it('has all in place or nothing at all, the token too, whichever call fails', as
     const result = await install('claude-code', { connect: connect(TOKEN) }).catch(() => undefined)
     disk.before = undefined
     // What could not be tidied up goes with the next install, and the agent's lock once that is old.
-    const left = Object.fromEntries(Object.entries(await tree(home)).filter(([path]) => !/\.picreation-|\.lock$/.test(path)))
+    const left = Object.fromEntries(Object.entries(await tree(home)).filter(([path]) => !/\.picreation-install-|\.lock$/.test(path)))
     const stands = at > placed || result !== undefined
     const installed = { state: 'installed', kept: [], ...(call === 'done ' && { unrevoked: true }) }
     expect(result, call).toEqual(stands ? installed : undefined)

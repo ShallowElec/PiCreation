@@ -85,7 +85,7 @@ test('makes a short video from a picture connected as its first frame, plays and
     await window.mouse.up()
 
     await window.keyboard.press('Control+e')
-    const card = window.getByRole('dialog', { name: '导出图片' })
+    const card = window.getByRole('dialog', { name: '导出视频' })
     await card.getByRole('button', { name: '保存…' }).click()
     await expect(card.getByRole('status')).toContainText('已保存 1 个文件')
     expect(readdirSync(folder)).toEqual(['海浪.mp4'])

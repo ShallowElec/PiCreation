@@ -523,7 +523,9 @@ it('runs a job of a model on the processor alone beside one on the GPU, which al
   const submit = (model: string, account: Account) => jobs.submit('b', { ...REQUEST, model }, randomUUID(), C, account)
   const video = await submit('video', ALICE)
   const click = await submit('sam', BOB)
-  const [first, second] = [await run(0), await run(1)]
+  // The two begin side by side, so either may be the first to reach the engine.
+  const begun = [await run(0), await run(1)]
+  const of = (model: string) => begun.find((r) => r.request.model === model)!
   await submit('sam', ALICE)
   await submit('video', BOB)
   const listed = () => jobs.list(ADMIN).queue!.map((j) => [j.account.id, j.model, j.position ?? j.state])
@@ -537,9 +539,9 @@ it('runs a job of a model on the processor alone beside one on the GPU, which al
   const ended = events(jobs, click)
   await jobs.cancel(click, C)
   await ended
-  expect([first.signal.aborted, second.signal.aborted, (await run(2)).request.model]).toEqual([false, true, 'sam'])
+  expect([of('video').signal.aborted, of('sam').signal.aborted, (await run(2)).request.model]).toEqual([false, true, 'sam'])
   expect(jobs.list(ADMIN).queue?.[0]).toMatchObject({ id: video, state: 'running' })
-  ;(await run(0)).fail(new Error('显存不足'))
+  of('video').fail(new Error('显存不足'))
   await events(jobs, video)
   expect(used.map(({ model, gpuSeconds }) => [model, gpuSeconds])).toEqual([
     ['sam', 0],
