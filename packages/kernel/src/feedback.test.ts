@@ -125,6 +125,51 @@ it('submits only reviewed bytes and keeps private status credentials with the ac
   expect(JSON.stringify(updated)).not.toContain('secret')
 })
 
+async function sendDraft() {
+  const { preview } = await web(draft)
+  await web({ action: 'send', draft: preview!.draft })
+}
+
+const refresh = () => web({ action: 'refresh', id })
+
+it('retries only the status lookup while a newly accepted report is still being stored', async () => {
+  await sendDraft()
+  codes.push(404, 200)
+  const view = await refresh()
+  expect(view.receipts[0]).toMatchObject({ status: 'in_progress', reply: '<b>已收到</b>' })
+  expect(received.map((r) => r.path)).toEqual([projectPath(), projectPath() + '/status', projectPath() + '/status'])
+  expect(received[2]!.body === received[1]!.body).toBe(true)
+})
+
+it.each([
+  { code: 404, attempts: 3 },
+  { code: 408, attempts: 1 },
+])('keeps the last reply after HTTP $code and lets the user refresh again', async ({ code, attempts }) => {
+  await sendDraft()
+  const known = await refresh()
+  received.length = 0
+  codes.push(...Array<number>(attempts).fill(code))
+  await expect(refresh()).rejects.toThrow('无需重新提交')
+  expect(received.map((r) => r.path)).toEqual(Array<string>(attempts).fill(projectPath() + '/status'))
+  expect((await web({ action: 'info' })).receipts).toEqual(known.receipts)
+  await refresh()
+  expect(received).toHaveLength(attempts + 1)
+})
+
+it('shares overlapping refreshes of the same private receipt', async () => {
+  await sendDraft()
+  const [first, second] = await Promise.all([refresh(), refresh()])
+  expect(received.map((r) => r.path)).toEqual([projectPath(), projectPath() + '/status'])
+  expect(first.receipts).toEqual(second.receipts)
+})
+
+it('reports a missing submission address without retrying or claiming a receipt exists', async () => {
+  codes.push(404)
+  await expect(sendDraft()).rejects.toThrow('反馈地址')
+  expect(received.map((r) => r.path)).toEqual([projectPath()])
+  expect((await web({ action: 'info' })).receipts).toEqual([])
+})
+
 it.each([
   '  ',
   '字'.repeat(2731),

@@ -60,6 +60,7 @@ export class Feedback {
   readonly #vault: SecretStore
   readonly #crashFile: string
   readonly #profiles = new Map<string, Profile>()
+  readonly #refreshing = new Map<PrivateReceipt, Promise<void>>()
   readonly #closed = new AbortController()
   #kernel: Diagnostics | undefined
   #kernelChoice: Permission | undefined
@@ -286,8 +287,17 @@ export class Feedback {
       case 'refresh': {
         const receipt = p.receipts.find((r) => r.id === command.id)
         if (!receipt) throw denied()
-        Object.assign(receipt, await readFeedback(config, receipt.id, receipt.token, this.#closed.signal))
-        await this.#save(key, p)
+        // Overlapping refreshes must not let a slow response overwrite a newer reply.
+        const refresh =
+          this.#refreshing.get(receipt) ??
+          readFeedback(config, receipt.id, receipt.token, this.#closed.signal)
+            .then((result) => {
+              Object.assign(receipt, result)
+              return this.#save(key, p)
+            })
+            .finally(() => this.#refreshing.delete(receipt))
+        this.#refreshing.set(receipt, refresh)
+        await refresh
       }
     }
     return {

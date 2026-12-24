@@ -40,9 +40,9 @@ const failures: Record<number, string> = {
   403: '反馈验证失败，请检查系统时间或联系维护者。',
   409: '反馈编号与内容冲突，请检查原来的提交。',
   413: '反馈过大，请减少附加信息。',
-  429: '提交过于频繁，请稍后重试。',
+  429: '请求过于频繁，请稍后重试。',
   503: '反馈服务暂时不可用，请稍后重试。',
-  404: '暂时没有查到这条反馈，已保留上次的状态。',
+  404: '反馈地址不可用，请更新应用或联系维护者。',
 }
 
 async function post(config: FeedbackProject, body: string, cancel: AbortSignal, reading: boolean): Promise<unknown> {
@@ -50,6 +50,8 @@ async function post(config: FeedbackProject, body: string, cancel: AbortSignal, 
   const endpoint = `https://shitfind.com/v1/feedback/${config.uuid}`
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(8000)])
   const end = performance.now() + 8000
+  const noResponse = () =>
+    reading ? new KernelError('unavailable', '未能刷新反馈状态，请检查网络后再试。无需重新提交。') : new DeliveryUnknown()
   try {
     for (let attempt = 0; ; attempt++) {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -58,8 +60,10 @@ async function post(config: FeedbackProject, body: string, cancel: AbortSignal, 
       const answer = await fetch(endpoint + (reading ? '/status' : ''), { method: 'POST', redirect: 'error', headers, body, signal })
       if (answer.status === (reading ? 200 : 202)) return await answer.json()
       await answer.body?.cancel()
-      if (answer.status === 408) throw new DeliveryUnknown()
-      if ((answer.status === 429 || answer.status === 503) && attempt < 2) {
+      if (answer.status === 408) throw noResponse()
+      // A 202 can precede storage. Only a receipt lookup can recover from this 404.
+      const missingReceipt = reading && answer.status === 404
+      if ((missingReceipt || answer.status === 429 || answer.status === 503) && attempt < 2) {
         const after = Number(answer.headers.get('retry-after') ?? '0') * 1000
         const wait = Math.max(after, 250 * 2 ** attempt) + Math.random() * 100
         if (performance.now() + wait < end) {
@@ -67,12 +71,13 @@ async function post(config: FeedbackProject, body: string, cancel: AbortSignal, 
           continue
         }
       }
+      if (missingReceipt) throw new KernelError('unavailable', '暂时没有查到这条反馈，已保留上次的状态。请稍后刷新，无需重新提交。')
       throw new KernelError('unavailable', failures[answer.status] ?? '未能确认反馈状态，请稍后重试。')
     }
   } catch (error) {
     if (error instanceof KernelError) throw error
     if (cancel.aborted) throw new KernelError('unavailable', '已取消反馈请求。')
-    throw new DeliveryUnknown()
+    throw noResponse()
   }
 }
 
