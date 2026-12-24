@@ -72,6 +72,7 @@ function register(registry: ToolRegistry, ran: string[]): void {
     effect: 'read',
     input: z.object({ page: z.int().min(1).default(1) }),
     source: 'builtin',
+    does: [],
     async run(_args, ctx) {
       ran.push('look')
       const ids = Object.keys(ctx.session.bus.document.nodes)
@@ -85,6 +86,7 @@ function register(registry: ToolRegistry, ran: string[]): void {
     effect: 'edit',
     input: items,
     source: 'builtin',
+    does: [],
     async run({ items }) {
       ran.push(`rename ${items.join(',')}`)
       return { text: 'renamed' }
@@ -97,6 +99,7 @@ function register(registry: ToolRegistry, ran: string[]): void {
     effect: 'destructive',
     input: items,
     source: 'builtin',
+    does: [],
     targets: ({ items }) => items,
     async run({ items }, ctx) {
       const outcome = ctx.session.bus.execute({
@@ -117,6 +120,7 @@ function register(registry: ToolRegistry, ran: string[]): void {
     effect: 'run',
     input: items,
     source: 'builtin',
+    does: [],
     async run({ items }, ctx) {
       await ctx.spend({ kind: 'generate', nodes: items })
       ran.push(`make ${items.join(',')}`)
@@ -316,6 +320,7 @@ describe('Dispatcher', () => {
       effect: 'edit',
       input: z.object({ item: handle('p') }),
       source: 'builtin',
+      does: [],
       async run({ item }, ctx) {
         ctx.session.bus.execute({ command: 'node.delete', args: { ids: [item] }, actor: ctx.actor, grant: ctx.grant('node.delete') })
         return { text: 'tidied' }
@@ -369,6 +374,7 @@ describe('Dispatcher', () => {
       effect: 'read',
       input: z.object({}),
       source: 'builtin',
+      does: [],
       run: () => Promise.reject(error),
     })
     expect(await call('repair', {})).toEqual({ isError: true, text })
@@ -386,6 +392,7 @@ describe('Dispatcher', () => {
       effect: 'read',
       input: z.object({}),
       source: 'builtin',
+      does: [],
       run: () => Promise.reject(new KernelError('refused', '文件夹「/srv/models/flux」已经在用')),
     })
     expect(await call('repair', {}, { admin })).toEqual({ isError: true, text: `${folder}已经在用` })
@@ -416,6 +423,7 @@ describe('Dispatcher', () => {
       effect: 'edit',
       input: z.object({ items: z.array(handle('p')).min(1) }),
       source: 'builtin',
+      does: [],
       targets: ({ items }) => items,
       async run(_args, ctx) {
         write(ctx, 'node.create', { type: 'note', position: { x: 400, y: 0 }, params: { name: '新' } }, [])
@@ -437,6 +445,7 @@ describe('Dispatcher', () => {
       effect: 'read',
       input: z.object({ items: z.array(handle('p')).min(1) }),
       source: 'builtin',
+      does: [],
       targets: ({ items }) => items,
       run: () => Promise.resolve({ text: 'seen' }),
     })
@@ -453,6 +462,7 @@ describe('Dispatcher', () => {
       effect: 'run',
       input: z.object({}),
       source: 'builtin',
+      does: [],
       run: async () => ({ text: 'tried', spent: { cost: [usd(0.04)], estimated: true } }),
     })
     expect(await call('trial', {})).toEqual({ text: 'tried' })
@@ -482,6 +492,7 @@ describe('Dispatcher', () => {
       effect: 'read',
       input: z.object({ page: z.int().min(1).default(1) }),
       source: 'builtin',
+      does: [],
       run: async () => ({ text: 'x'.repeat(9000), images: [image, image, image] }),
     })
     const result = await call('dump', { page: 1 })
@@ -499,6 +510,7 @@ describe('Dispatcher', () => {
     admin: true,
     input: z.object({}),
     source: 'builtin' as const,
+    does: [],
     confirm: () => ({ title: '下载 Pixel？', accept: '下载' }),
     async run() {
       ran.push('fetch')
@@ -548,6 +560,7 @@ describe('Dispatcher', () => {
       effect: 'read',
       input: z.object({}),
       source: 'builtin',
+      does: [],
       audience: ['builtin'],
       run: async () => ({ text: 'ok' }),
     })

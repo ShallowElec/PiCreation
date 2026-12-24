@@ -73,6 +73,7 @@ const saveFilm = defineCommand({
   id: 'film.save',
   title: '编辑影片',
   effect: 'edit',
+  about: { plumbing: 'a test' },
   args: anyArgs<FilmEdit>(),
   run(tx, { put, remove }) {
     for (const { id, params } of put) tx.put('nodes', { id, type: filmPlace(id)!.type, position: { x: 0, y: 0 }, params })

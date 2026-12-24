@@ -42,6 +42,7 @@ function setup() {
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
+    does: [],
     run: () => Promise.reject(new Error('the fake dispatcher runs no tool')),
   })
   const path = (id: string) => join(dir, 'open', 'assets', id)

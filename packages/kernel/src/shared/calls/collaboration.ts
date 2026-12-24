@@ -1,5 +1,6 @@
 /** Only the local desktop speaks this API. A peer gets a small project view and never a kernel token. */
 import { z } from 'zod'
+import { risksBy } from '../actions'
 import { call, type CallTable } from '../rpc'
 import { MEDIA_ID } from '../mediaId'
 import { sourceSchema } from '../timeline'
@@ -109,23 +110,77 @@ export interface PeerUpdate {
 
 const room = z.uuid()
 export const collaborationCalls = {
-  peerEnable: call('admin', z.boolean()).returns<PeerSettings>(),
-  peerSettings: call('admin').returns<PeerSettings>(),
-  peerInspect: call('admin', z.enum(['service', 'invite']), z.string().trim().min(1).max(16384)).returns<PeerIdentityReview>(),
-  peerCheck: call('admin', z.uuid()).returns<PeerIdentityReview>(),
-  peerAccept: call('admin', z.uuid()).returns<PeerRoom | null>(),
-  peerForget: call('admin').returns(),
-  peerHost: call('admin', permission).returns<PeerRoom>(),
-  peerApprove: call('admin', room, z.uuid()).returns(),
-  peerPoll: call('admin', room).returns<PeerUpdate>(),
-  peerMedia: call('admin', room, z.string().regex(MEDIA_ID)).returns(),
-  peerSignal: call('admin', room, peerSignal).returns(),
-  peerRelay: call('admin', room).returns<{ urls: string[]; username: string; credential: string }>(),
-  peerReady: call('admin', room, z.int().positive(), z.enum(['direct', 'relay']), z.string().max(192).optional()).returns<boolean>(),
-  peerReceive: call('admin', room, z.string().min(1).max(65536)).returns(),
-  peerDraft: call('admin', room, z.string().min(1).max(512), z.string().max(100000)).returns(),
-  peerSubmit: call('admin', room, z.boolean(), z.int().nonnegative()).returns(),
-  peerDiscard: call('admin', room).returns(),
-  peerPause: call('admin', room).returns(),
-  peerLeave: call('admin', room).returns(),
+  peerEnable: call('admin', z.boolean().meta(risksBy({ true: ['expose'], false: ['interrupt'] }))).returns<PeerSettings>({
+    title: '启用协作',
+    at: 'collaboration',
+    risks: 'fields',
+    undo: 'again',
+  }),
+  peerSettings: call('admin').returns<PeerSettings>({ plumbing: 'What the page draws 协作服务 from' }),
+  peerInspect: call('admin', z.enum(['service', 'invite']), z.string().trim().min(1).max(16384)).returns<PeerIdentityReview>({
+    plumbing: 'Reads a pasted service or invite for the person to compare',
+    of: 'peerAccept',
+  }),
+  peerCheck: call('admin', z.uuid()).returns<PeerIdentityReview>({
+    plumbing: 'Asks the service who it is before the person agrees',
+    of: 'peerAccept',
+  }),
+  peerAccept: call('admin', z.uuid()).returns<PeerRoom | null>({
+    title: '确认协作服务或邀请',
+    at: 'collaboration',
+    risks: ['rights', 'send'],
+    undo: 'none',
+    note: '信任这个协作服务，或加入别人的协作',
+  }),
+  peerForget: call('admin').returns({
+    title: '移除协作服务',
+    at: 'collaboration',
+    risks: ['rights'],
+    undo: 'none',
+    note: '界面上还没有这个按钮',
+  }),
+  peerHost: call('admin', permission).returns<PeerRoom>({
+    title: '邀请协作',
+    at: 'collaboration',
+    risks: ['expose', 'rights'],
+    undo: { by: 'peerLeave' },
+    note: '拿到邀请链接并经同意的人能看到这个项目，可编辑的还能提交修改',
+  }),
+  peerApprove: call('admin', room, z.uuid()).returns({
+    title: '同意',
+    at: 'collaboration',
+    risks: ['expose', 'rights'],
+    undo: { by: 'peerLeave' },
+    note: '先核对对方读出的核对码',
+  }),
+  peerPoll: call('admin', room).returns<PeerUpdate>({ plumbing: 'The connection asks for what is new' }),
+  peerMedia: call('admin', room, z.string().regex(MEDIA_ID)).returns({ plumbing: 'The connection fetches a picture shown in it' }),
+  peerSignal: call('admin', room, peerSignal).returns({ plumbing: 'The connection’s own handshake' }),
+  peerRelay: call('admin', room).returns<{ urls: string[]; username: string; credential: string }>({
+    plumbing: 'The connection’s own handshake',
+  }),
+  peerReady: call('admin', room, z.int().positive(), z.enum(['direct', 'relay']), z.string().max(192).optional()).returns<boolean>({
+    plumbing: 'The connection’s own handshake',
+  }),
+  peerReceive: call('admin', room, z.string().min(1).max(65536)).returns({ plumbing: 'The connection’s own frames' }),
+  peerDraft: call('admin', room, z.string().min(1).max(512), z.string().max(100000)).returns({
+    plumbing: 'Keeps the words being written until they are sent',
+    of: 'peerSubmit',
+  }),
+  peerSubmit: call('admin', room, z.boolean(), z.int().nonnegative()).returns({
+    title: '提交',
+    at: 'collaboration',
+    risks: ['send'],
+    undo: 'none',
+    note: '修改发给项目的所有者；有冲突时可以选择覆盖项目版本',
+  }),
+  peerDiscard: call('admin', room).returns({ title: '放弃草稿', at: 'collaboration', risks: ['purge'], undo: 'none' }),
+  peerPause: call('admin', room).returns({ plumbing: 'The connection says it dropped' }),
+  peerLeave: call('admin', room).returns({
+    title: '退出协作',
+    at: 'collaboration',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '所有者退出会结束对方的连接，要新的邀请才能再加入',
+  }),
 } satisfies CallTable

@@ -324,33 +324,63 @@ const sshServer = z.strictObject({ alias: draftId, host: sshHost, port, user: ss
 export type SshServer = z.infer<typeof sshServer>
 
 export const machinesCalls = {
-  machinesList: call('admin').returns<MachinesState>(),
+  machinesList: call('admin').returns<MachinesState>({ title: '远程机器', at: 'engines', risks: [], undo: 'look' }),
   /** Adds a machine and connects to it. The first one added keeps where each model runs now, as if chosen. */
-  machinesAdd: call('admin', newMachineSchema).returns<MachineInfo>(),
+  machinesAdd: call('admin', newMachineSchema).returns<MachineInfo>({
+    plumbing: 'Adds one without the steps the page takes the person through',
+    of: 'machineInstall',
+  }),
   /** Disconnects from a machine and forgets it; the models chosen to run there run where the app finds them again. */
-  machinesRemove: call('admin', machineId).returns(),
-  machinesRename: call('admin', machineId, machineName).returns(),
+  machinesRemove: call('admin', machineId).returns({
+    title: '移除机器',
+    at: 'engines',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '在这台机器上运行的任务会取消；要重新添加才能再用',
+  }),
+  machinesRename: call('admin', machineId, machineName).returns({ title: '重命名机器', at: 'engines', risks: [], undo: 'again' }),
   /** Connects to a machine. */
-  machinesConnect: call('admin', machineId).returns(),
+  machinesConnect: call('admin', machineId).returns({
+    title: '连接机器',
+    at: 'engines',
+    risks: ['money'],
+    undo: { by: 'machinesDisconnect' },
+    note: '按时计费的机器从连接起开始计费',
+  }),
   /** Stops talking to a machine; what runs there goes on, and its results are fetched once it is connected again. */
-  machinesDisconnect: call('admin', machineId).returns(),
+  machinesDisconnect: call('admin', machineId).returns({
+    title: '断开机器',
+    at: 'engines',
+    risks: ['interrupt'],
+    undo: { by: 'machinesConnect' },
+    note: '机器上的任务继续运行，连接后再取回结果',
+  }),
   /**
    * Adding a machine over SSH, in the order of its screens. `machineParse` reads a pasted command such as
    * `ssh -p 10309 root@host`, `ssh root@host -p 10309` or `ssh://root@host:10309`.
    */
-  machineParse: call('admin', z.string().max(2000)).returns<SshTarget & { note?: string }>(),
+  machineParse: call('admin', z.string().max(2000)).returns<SshTarget & { note?: string }>({
+    plumbing: 'Reads a pasted SSH command',
+    of: 'machineInstall',
+  }),
   /** Reads the machine's host keys, for the person to compare, and starts a draft that lasts 30 minutes. */
   machineScan: call('admin', z.strictObject({ name: machineName, host: sshHost, port, user: sshUser })).returns<{
     draft: string
     keys: HostKeyInfo[]
-  }>(),
+  }>({ plumbing: 'Reads the machine’s fingerprints for the person to compare', of: 'machineInstall' }),
   /**
    * Pins the host keys scanned and installs the app's key on the machine, logging in once with `password`, which is
    * neither kept nor logged; then proves that the key alone logs in. A machine that already takes the key needs none.
    */
-  machineTrust: call('admin', draftId, z.string().max(1024).optional()).returns(),
+  machineTrust: call('admin', draftId, z.string().max(1024).optional()).returns({
+    plumbing: 'Pins the fingerprints the person compared, and puts the app’s key on the machine',
+    of: 'machineInstall',
+  }),
   /** What the machine has, with the sources it reaches, and the data folder suggested. */
-  machineProbe: call('admin', draftId).returns<MachineProbe>(),
+  machineProbe: call('admin', draftId).returns<MachineProbe>({
+    plumbing: 'Looks what the machine has before anything is installed',
+    of: 'machineInstall',
+  }),
   /**
    * Installs the worker in `dataDir` (Node, the bundle, a start), telling each step on the channel `machineInstall`,
    * and adds the machine; with `rate` it is billed.
@@ -365,7 +395,13 @@ export const machinesCalls = {
       idleMinutes: minutes,
       idleShutdown: z.boolean().optional(),
     }),
-  ).returns<MachineInfo>(),
+  ).returns<MachineInfo>({
+    title: '添加机器',
+    at: 'engines',
+    risks: ['code', 'rights', 'money'],
+    undo: { by: 'machinesRemove' },
+    note: '先和服务商页面上的指纹核对；PiCreation 的密钥会装到机器上，再下载并启动远程程序，同时定下费用和花费上限；装好后随即连接，按时计费的机器从这时开始计费',
+  }),
   /**
    * Changes how machine `machine` is billed and shut down; null takes a rate or a cap away. A machine with a rate is
    * billed by the time.
@@ -379,16 +415,37 @@ export const machinesCalls = {
       idleMinutes: minutes.optional(),
       idleShutdown: z.boolean().optional(),
     }),
-  ).returns(),
+  ).returns({
+    title: '更改计费与关机',
+    at: 'engines',
+    risks: ['money', 'rights'],
+    undo: 'again',
+    note: '花费上限和空闲关机决定机器最多花多少钱',
+  }),
   /** Keeps machine `machine` on `minutes` longer than idle shutdown would: the billing pill's 「保持开机 +15 分钟」. */
-  machineKeep: call('admin', machineId, minutes).returns(),
+  machineKeep: call('admin', machineId, minutes).returns({
+    title: '保持开机',
+    at: 'engines',
+    risks: ['money'],
+    undo: 'none',
+    note: '按时计费的机器会继续计费',
+  }),
   /**
    * Shuts machine `machine` down as soon as no job runs or waits there, whether or not idle shutdown is on: what the
    * person chooses on quitting the app while the machine would go on billing (`staysBilling`).
    */
-  machineShutdown: call('admin', machineId).returns(),
+  machineShutdown: call('admin', machineId).returns({
+    title: '关机',
+    at: 'engines',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '等运行中和排队的任务结束后关机；要在服务商处重新开机',
+  }),
   /** How many jobs run and wait on machine `machine`'s worker, everyone's: what shutting it down would cut short. */
-  machineJobs: call('admin', machineId).returns<{ running: number; queued: number }>(),
+  machineJobs: call('admin', machineId).returns<{ running: number; queued: number }>({
+    plumbing: 'Counts what a shutdown would wait for, for its question',
+    of: 'machineShutdown',
+  }),
   /**
    * Opens machine `machine`, added over SSH, to several people (开放给多人使用): fetches the server's release of this
    * app's version onto it, stops its worker and starts the server's gateway in its place on the same folder, which then
@@ -396,42 +453,70 @@ export const machinesCalls = {
    * cost cap and when idle, as its billing says, while this computer is off too. Refused while jobs run or wait there.
    * Answers the owner's invite, which only this computer reads.
    */
-  machineServe: call('admin', machineId, z.strictObject({ port, tls: serverTlsSchema })).returns<ServerOpened>(),
+  machineServe: call('admin', machineId, z.strictObject({ port, tls: serverTlsSchema })).returns<ServerOpened>({
+    title: '开放给多人使用',
+    at: 'servers',
+    risks: ['code', 'expose', 'rights', 'interrupt'],
+    undo: 'none',
+    note: '在机器上安装并启动服务器，能访问它的人用邀请登录；计费设置之后不能再改',
+  }),
   /**
    * The owner's invite of the server on machine `machine`, as `machineServe` answered it, again, until it was used: for
    * signing this computer in as the owner after that failed (用所有者邀请登录).
    */
-  machineOwnerInvite: call('admin', machineId).returns<ServerOpened>(),
+  machineOwnerInvite: call('admin', machineId).returns<ServerOpened>({
+    title: '用所有者邀请登录',
+    at: 'servers',
+    risks: ['rights'],
+    undo: 'none',
+  }),
   /** Updates the server on machine `machine` to this app's version (更新服务器), telling each step on the channel `machineServe`. */
-  machineServerUpdate: call('admin', machineId).returns(),
+  machineServerUpdate: call('admin', machineId).returns({ title: '更新服务器', at: 'servers', risks: ['code', 'interrupt'], undo: 'none' }),
   /**
    * Has machine `machine` download model `model` of the library from where it came from, as this machine would, through
    * its own queue and mirror rules; its site's login goes along only once the person agreed for that machine and site.
    * Answers the download's id, or null when the machine has the model already. Refused when it would not fit.
    */
-  machineDownload: call('admin', machineId, z.string().min(1)).returns<string | null>(),
+  machineDownload: call('admin', machineId, z.string().min(1)).returns<string | null>({
+    title: '下载到机器',
+    at: 'models',
+    risks: ['code', 'send', 'money'],
+    undo: 'none',
+    note: '机器自己下载；需要登录的网站，经同意后会把登录信息发到这台机器；机器未连接时会先连接，按时计费的从这时开始计费',
+  }),
   /**
    * Starts sending model `model`, a file of this machine's with no source to download from, to machine `machine`'s
    * library, once the person agreed to its size and expected time, and answers the id the downloads list shows it by;
    * null when the machine holds it already. Refused when it would not fit.
    */
-  machineUpload: call('admin', machineId, z.string().min(1)).returns<string | null>(),
+  machineUpload: call('admin', machineId, z.string().min(1)).returns<string | null>({
+    title: '上传到机器',
+    at: 'models',
+    risks: ['send', 'money'],
+    undo: 'none',
+    note: '把这台电脑上的模型文件发到这台机器；机器未连接时会先连接，按时计费的从这时开始计费',
+  }),
   /**
    * Makes call `name` of the worker of the server the kernel runs on, with `args`, as the worker's admin: what an
    * owner's page administers of it beyond the kernel's own calls (`serverAdmin.ts`), made by the server's gateway for
    * the owner's request. Unavailable to a kernel that is not on a server.
    */
-  serverWorker: call('admin', z.enum(SERVER_WORKER_CALLS), z.array(z.json()).max(4)).returns<unknown>(),
+  serverWorker: call('admin', z.enum(SERVER_WORKER_CALLS), z.array(z.json()).max(4)).returns<unknown>({
+    plumbing: 'Carries the worker’s calls the owner’s page makes, each an action of its own',
+  }),
   /**
    * Opens a tunnel to server `server`'s gateway, or answers the one open, and keeps it open, opening it again after a
    * drop, until `sshTunnelClose`; answers the port of this computer's 127.0.0.1 it listens on: `local` when that is free.
    */
-  sshTunnel: call('admin', sshServer, port.optional()).returns<number>(),
+  sshTunnel: call('admin', sshServer, port.optional()).returns<number>({
+    plumbing: 'The desktop app reaches a server through it',
+    of: 'shell.addServer',
+  }),
   /** Closes the tunnel to the server whose keys are pinned under `alias`. */
-  sshTunnelClose: call('admin', draftId).returns(),
+  sshTunnelClose: call('admin', draftId).returns({ plumbing: 'The desktop app reaches a server through it', of: 'shell.addServer' }),
   /**
    * Answers nothing while the tunnel to the server whose keys are pinned under `alias` stands, up or being opened
    * again; refuses with why it closed for good, as `sshTunnel` would, or as `unavailable` when none is open.
    */
-  sshTunnelCheck: call('admin', draftId).returns(),
+  sshTunnelCheck: call('admin', draftId).returns({ plumbing: 'The desktop app reaches a server through it', of: 'shell.addServer' }),
 } satisfies CallTable

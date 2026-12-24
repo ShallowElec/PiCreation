@@ -2,6 +2,7 @@
  * How a call to the kernel is defined: once, with the schemas of its arguments and the type of its result. The page's
  * client, the kernel's handlers, the HTTP routes and the checking of arguments all follow from that one definition.
  */
+import type { Said } from '@picreation/core'
 import { z } from 'zod'
 import type { Needs, Principal } from './auth'
 
@@ -65,6 +66,8 @@ export interface CallDef<A extends Schemas = Schemas, R = unknown> {
   /** What the caller's token must allow; required, so no call is left open by forgetting it. */
   readonly scope: Needs
   readonly args: z.ZodTuple<A, null>
+  /** What it is to the person; required, so no new call is left out of the catalogue of actions (`catalogue.ts`). */
+  readonly said: Said
   /** Never set: it carries the result's type. */
   readonly result?: R
 }
@@ -88,13 +91,13 @@ export type Handlers<T extends CallTable> = {
 }
 
 /**
- * `call('own', z.string(), absolutePath('项目文件夹')).returns<void>()`: a call that needs the scope `own`, takes
- * two arguments and answers nothing.
+ * `call('own', z.string(), absolutePath('项目文件夹')).returns<void>({ title: '移动项目', … })`: a call that needs the scope
+ * `own`, takes two arguments, answers nothing and is the action 移动项目.
  */
-export function call<const A extends Schemas>(scope: Needs, ...args: A): { returns<R = void>(): CallDef<A, R> } {
+export function call<const A extends Schemas>(scope: Needs, ...args: A): { returns<R = void>(said: Said): CallDef<A, R> } {
   // z.tuple's overloads want a non-empty literal tuple or []; any list of schemas makes the same tuple.
   const schema = z.tuple(args as unknown as [z.ZodType]) as unknown as z.ZodTuple<A, null>
-  return { returns: () => ({ scope, args: schema }) }
+  return { returns: (said) => ({ scope, args: schema, said }) }
 }
 
 /** The arguments `def` takes, checked; refuses wrong ones and extra ones, naming the argument by its index. */

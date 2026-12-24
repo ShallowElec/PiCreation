@@ -4,13 +4,17 @@ import { z } from 'zod'
 import { handle } from './handles'
 import { ToolRegistry, type ToolDef } from './registry'
 
-const tool = (name: string, source: ToolDef['source'] = 'builtin', more: Partial<ToolDef<unknown>> = {}): ToolDef<unknown> => ({
+const tool = (
+  name: string,
+  source: ToolDef['source'] = 'builtin',
+  more: Partial<Pick<ToolDef<unknown>, 'effect' | 'input' | 'audience'>> = {},
+): ToolDef<unknown> => ({
   name,
   title: name,
   description: `Does ${name}.`,
   effect: 'read',
   input: z.object({ items: z.array(handle('p')), page: z.int().default(1) }),
-  source,
+  ...(source === 'builtin' ? { source, does: [] } : { source }),
   run: async () => ({ text: name }),
   ...more,
 })

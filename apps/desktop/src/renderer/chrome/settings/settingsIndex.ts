@@ -6,6 +6,7 @@
  */
 import type { AgentPreferences, AnimationId, Contribution, Preferences } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
+import type { SettingRow } from '@picreation/kernel/shared/catalogue'
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import { DEFAULT_BACKGROUND, saveBackground } from '../../background'
@@ -20,6 +21,8 @@ export interface SettingDef {
   note?: string
   /** Other words it is looked for by. */
   synonyms?: readonly string[]
+  /** The action that changes it, and the fields it changes, which tell the catalogue of actions what it risks. */
+  change: SettingRow['change']
   /** What a page must hold to have it, beyond its section, as only one that may manage the machine reads the log. */
   scope?: Scope
   /** The names of what the plugins bring to it, such as the mirrors, which it is looked for by too. */
@@ -32,8 +35,9 @@ export interface SettingDef {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const preferred = (s: State) => defaultPreferences(s.app.version)
 
-function preference<K extends keyof Preferences>(key: K): Pick<SettingDef, 'modified' | 'reset'> {
+function preference<K extends keyof Preferences>(key: K): Pick<SettingDef, 'change' | 'modified' | 'reset'> {
   return {
+    change: { action: 'savePreferences', fields: [key] },
     modified: (s) => !same(s.preferences[key], preferred(s)[key]),
     reset: (store) => {
       const patch: Partial<Preferences> = {}
@@ -43,8 +47,9 @@ function preference<K extends keyof Preferences>(key: K): Pick<SettingDef, 'modi
   }
 }
 
-function agent(...keys: (keyof AgentPreferences)[]): Pick<SettingDef, 'modified' | 'reset'> {
+function agent(...keys: (keyof AgentPreferences)[]): Pick<SettingDef, 'change' | 'modified' | 'reset'> {
   return {
+    change: { action: 'savePreferences', fields: keys.map((k) => `agent.${k}`) },
     modified: (s) => keys.some((k) => !same(s.preferences.agent[k], preferred(s).agent[k])),
     reset: (store) => {
       const start = preferred(store.state).agent
@@ -54,8 +59,9 @@ function agent(...keys: (keyof AgentPreferences)[]): Pick<SettingDef, 'modified'
   }
 }
 
-function net(...keys: (keyof NetSettings)[]): Pick<SettingDef, 'modified' | 'reset'> {
+function net(...keys: (keyof NetSettings)[]): Pick<SettingDef, 'change' | 'modified' | 'reset'> {
   return {
+    change: { action: 'saveNetSettings', fields: keys },
     modified: (s) => keys.some((k) => !same(s.downloads.net[k], DEFAULT_NET[k])),
     reset: (store) =>
       void act.downloads.save({ ...store.state.downloads.net, ...Object.fromEntries(keys.map((k) => [k, DEFAULT_NET[k]])) }),
@@ -91,6 +97,7 @@ const animations = Object.fromEntries(
       label,
       note,
       synonyms: ['动画', '动效'],
+      change: { action: 'savePreferences', fields: ['still'] },
       modified: (s) => s.preferences.still.includes(id),
       reset: (store) => act.savePreferences(store, { still: store.state.preferences.still.filter((x) => x !== id) }),
     },
@@ -124,12 +131,14 @@ export const SETTINGS = {
     label: '项目位置',
     note: '新项目放在这里，更改后可以把已有项目移过来。',
     synonyms: ['数据', '数据位置', '文件夹', '存储', '路径', '保存位置', '磁盘'],
+    change: { action: 'moveProjects' },
   },
   modelsFolder: {
     section: 'general',
     label: '模型位置',
     note: '应用下载的模型放在这里，已下载的留在原处。',
     synonyms: ['数据', '数据位置', '文件夹', '存储', '下载', '路径', '磁盘'],
+    change: { action: 'setDownloadFolder' },
   },
   wheel: {
     section: 'canvas',
@@ -157,6 +166,7 @@ export const SETTINGS = {
     label: '画布背景',
     note: '选择纯色、图片或星空。图片只保存在当前设备，不随项目分享。',
     synonyms: ['背景', '星空', '星星', '壁纸', '图片', '颜色', '亮度'],
+    change: { action: 'shell.saveDeviceBackground' },
     modified: (s) => !same(s.background, DEFAULT_BACKGROUND),
     reset: (store) => saveBackground(store, DEFAULT_BACKGROUND),
   },
@@ -168,19 +178,33 @@ export const SETTINGS = {
     ...preference('motion'),
   },
   ...animations,
-  model: { section: 'new', label: '模型', note: '新图片使用的生成模型。', synonyms: ['默认模型'] },
+  model: {
+    section: 'new',
+    label: '模型',
+    note: '新图片使用的生成模型。',
+    synonyms: ['默认模型'],
+    change: { action: 'saveSettings', fields: ['model'] },
+  },
   runsOn: {
     section: 'new',
     label: '运行于',
     note: '默认模型在哪里运行，和画布上「运行于」的选择相同。',
     synonyms: ['运行位置', '平台', '引擎'],
+    change: { action: 'runOn' },
   },
-  tier: { section: 'new', label: '质量', note: '质量越高，画面越精细，耗时也越长。', synonyms: ['画质', '档位'] },
+  tier: {
+    section: 'new',
+    label: '质量',
+    note: '质量越高，画面越精细，耗时也越长。',
+    synonyms: ['画质', '档位'],
+    change: { action: 'saveSettings', fields: ['tier'] },
+  },
   size: {
     section: 'new',
     label: '图片尺寸',
     note: '宽 × 高，单位为像素。',
     synonyms: ['分辨率', '宽', '高', '比例'],
+    change: { action: 'saveSettings', fields: ['width', 'height'] },
     modified: (s) => s.settings.width !== NEW.width || s.settings.height !== NEW.height,
     reset: (store) => act.saveSettings(store, { width: NEW.width, height: NEW.height }),
   },
@@ -189,6 +213,7 @@ export const SETTINGS = {
     label: '数量',
     note: '每次生成的图片数量。',
     synonyms: ['张数', '数量', '批量'],
+    change: { action: 'saveSettings', fields: ['count'] },
     modified: (s) => s.settings.count !== NEW.count,
     reset: (store) => act.saveSettings(store, { count: NEW.count }),
   },
@@ -250,12 +275,14 @@ export const SETTINGS = {
     label: '新建访问令牌',
     note: '每个 Agent 客户端用一个访问令牌，便于分别撤销。',
     synonyms: ['MCP', 'Claude Code', 'Cursor', 'Codex', 'token'],
+    change: { action: 'tokens.create' },
   },
   agentTokens: {
     section: 'external-agents',
     label: '已发出的令牌',
     note: '外部 Agent 的访问令牌，可以随时撤销。',
     synonyms: ['访问令牌', '撤销', 'MCP', 'token'],
+    change: { action: 'devices' },
   },
   // Not a setting but where the app, its engines and its plugins say what went wrong, which a search for it is after.
   logs: {
@@ -263,6 +290,7 @@ export const SETTINGS = {
     label: '日志',
     note: 'PiCreation、各引擎和插件的运行记录与错误，可按来源筛选。',
     synonyms: ['错误', '报错', '出错', '排查', 'log', '引擎日志'],
+    change: { action: 'logs' },
     scope: 'admin',
   },
   // The server's, whose defaults are the server's own, so none is marked 已修改.
@@ -271,24 +299,28 @@ export const SETTINGS = {
     label: '显卡费率',
     note: '成员每使用 1 小时显卡的费用，计入其预算；留空则免费。',
     synonyms: ['费用', '价格', 'GPU', '计费', '收费'],
+    change: { action: 'setGpuRate' },
   },
   downloadsAnyone: {
     section: 'server',
     label: '免批准下载',
     note: '关闭时，成员下载模型要等你批准。',
     synonyms: ['下载', '批准', '审批', '模型'],
+    change: { action: 'downloadsAnyone' },
   },
   carriedAnyone: {
     section: 'server',
     label: '免批准工作流',
     note: '关闭时，成员拖入的工作流要等你批准才能生成。',
     synonyms: ['工作流', 'ComfyUI', '拖入', '批准', '审批'],
+    change: { action: 'carriedAnyone' },
   },
   idleProjects: {
     section: 'server',
     label: '空闲停止项目',
     note: '项目空闲超过此时长即停止，下次打开时重新启动。',
     synonyms: ['空闲', '无人使用', '分钟', '内存'],
+    change: { action: 'server.saveSettings' },
   },
 } satisfies Record<string, SettingDef>
 

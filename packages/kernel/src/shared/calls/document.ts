@@ -43,7 +43,7 @@ export interface Dearer {
 const planned = z.strictObject({ on: nodeId, recipe: recipeSchema, price: shownPriceSchema.optional() })
 
 export const documentCalls = {
-  session: call('view').returns<Session>(),
+  session: call('view').returns<Session>({ plumbing: 'What a page starts from' }),
   /**
    * Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. Its
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`. On a server's
@@ -59,17 +59,22 @@ export const documentCalls = {
       id: z.string().min(1).max(64).optional(),
       visit: z.string().min(1).max(64).optional(),
     }),
-  ).returns<Outcome | Declined | Unsaved>(),
+  ).returns<Outcome | Declined | Unsaved>({ plumbing: 'Carries a document command, each an action of its own' }),
   /**
    * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
    * deletes what the person edited since, it asks them first. With `step`, the revision the step the page means last
    * wrote at (`History.undoRev`), it is refused as `other_step` when it would take back another.
    */
-  undo: call('edit', baseRev, z.strictObject({ step: z.int().positive() }).optional()).returns<UndoOutcome>(),
+  undo: call('edit', baseRev, z.strictObject({ step: z.int().positive() }).optional()).returns<UndoOutcome>({
+    title: '撤销',
+    at: 'canvas',
+    risks: [],
+    undo: { by: 'redo' },
+  }),
   /** Brings back the newest undone step, of anyone for the owner and only one's own for anyone else, as `undo` takes them. */
-  redo: call('edit', baseRev).returns<Outcome>(),
+  redo: call('edit', baseRev).returns<Outcome>({ title: '重做', at: 'canvas', risks: [], undo: { by: 'undo' } }),
   /** Takes back the newest step of `turn` wherever it is in history, leaving later steps, and asks as `undo` does. */
-  undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>(),
+  undoTurn: call('edit', z.string().min(1)).returns<UndoOutcome>({ title: '撤销这一轮', at: 'agent', risks: [], undo: { by: 'redo' } }),
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
@@ -91,8 +96,20 @@ export const documentCalls = {
         prices: z.record(z.string(), shownPriceSchema).optional(),
       })
       .optional(),
-  ).returns<{ grant?: string }>(),
-  cancel: call('run', nodeId).returns(),
+  ).returns<{ grant?: string }>({
+    title: '生成',
+    at: 'canvas',
+    risks: ['money', 'send', 'code'],
+    undo: 'none',
+    note: '在云端平台上运行时会花钱，提示词和输入图会发给平台；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
+  }),
+  cancel: call('run', nodeId).returns({
+    title: '取消生成',
+    at: 'queue',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '平台上已经开始的任务可能仍会计费',
+  }),
   /**
    * Restarts what does not answer that runs on it were called off (`RunState.unanswered`), which ends whatever else it
    * does; nothing once it has answered after all.
@@ -113,14 +130,38 @@ export const documentCalls = {
         prices: z.record(z.string(), shownPriceSchema).optional(),
       })
       .optional(),
-  ).returns(),
+  ).returns({
+    title: '继续',
+    at: 'queue',
+    risks: ['money', 'send', 'code'],
+    undo: { by: 'cancel' },
+    note: '重启后暂停的任务从这里继续，花费和生成时一样；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
+  }),
   /** Goes on waiting for the job of one of the caller's open requests (`OpenRequest.reconnects`), at no cost. */
-  reconnect: call('run', z.uuid()).returns(),
+  reconnect: call('run', z.uuid()).returns({
+    title: '重新连接',
+    at: 'queue',
+    risks: ['code'],
+    undo: 'none',
+    note: '继续等待已提交的任务，不会再次计费；取回后接着运行免费的编辑步骤，缺少运行环境（如 FFmpeg）时会先下载安装',
+  }),
   /** Asks the platform where the job of an open request stands, and fetches what it made when it is done. */
-  checkRequest: call('run', z.uuid()).returns<JobStatus>(),
-  dismissRequest: call('run', z.uuid()).returns(),
+  checkRequest: call('run', z.uuid()).returns<JobStatus>({
+    title: '查询平台',
+    at: 'queue',
+    risks: ['code'],
+    undo: 'none',
+    note: '任务已完成时，结果会一并取回；取回后接着运行免费的编辑步骤，缺少运行环境（如 FFmpeg）时会先下载安装',
+  }),
+  dismissRequest: call('run', z.uuid()).returns({
+    title: '移出列表',
+    at: 'queue',
+    risks: ['purge'],
+    undo: 'none',
+    note: '平台上的任务不会取消，可能仍在计费；还没取回的结果之后也取不回了',
+  }),
   /** Writes the open requests down again, once that failed (`OpenRequest.unsaved`). */
-  saveRequests: call('run').returns(),
+  saveRequests: call('run').returns({ title: '重新保存', at: 'queue', risks: [], undo: 'none', note: '把还没有保存的任务记录再保存一次' }),
   /**
    * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
    * that picture; `cancel` stops it. With `again`, the step given runs even when it is current, and its results join
@@ -142,25 +183,48 @@ export const documentCalls = {
         shown: shownSchema.optional(),
       })
       .optional(),
-  ).returns(),
+  ).returns({
+    title: '运行编辑步骤',
+    at: 'canvas',
+    risks: ['money', 'send', 'code'],
+    undo: 'none',
+    note: '在云端平台上运行时会花钱，图片会发给平台；视频和本机引擎缺少运行环境（如 FFmpeg）时会先下载安装',
+  }),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.
    */
-  check: call('view', nodeId, recipeSchema.optional()).returns<JobCheck>(),
+  check: call('view', nodeId, recipeSchema.optional()).returns<JobCheck>({
+    plumbing: 'Shows whether a picture can run and its price before 生成',
+    of: 'run',
+  }),
   /** The same of a picture that is only being written: `recipe`, fed in their roles by the pictures its `inputs` name. */
-  checkNew: call('view', recipeSchema, z.array(inputSchema.omit({ asset: true }))).returns<JobCheck>(),
+  checkNew: call('view', recipeSchema, z.array(inputSchema.omit({ asset: true }))).returns<JobCheck>({
+    plumbing: 'Shows the same of a picture not added yet',
+    of: 'run',
+  }),
   /**
    * What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. With a
    * result's index, what made that result: the recipe and the input pictures it was made from.
    */
-  pipeline: call('view', nodeId, z.int().min(0).optional()).returns<PipelineInfo>(),
+  pipeline: call('view', nodeId, z.int().min(0).optional()).returns<PipelineInfo>({
+    title: '查看提交内容',
+    at: 'canvas',
+    risks: [],
+    undo: 'look',
+  }),
   /**
    * Puts what the node's picture would run as now into its engine's own editor, such as a workflow into ComfyUI's list,
    * and answers the address of the engine's page to open. Nothing is uploaded or paid for; it needs `run`, as it writes
    * into the engine.
    */
-  engineEdit: call('run', nodeId).returns<{ url: string }>(),
+  engineEdit: call('run', nodeId).returns<{ url: string }>({
+    title: '在引擎中打开',
+    at: 'canvas',
+    risks: ['overwrite'],
+    undo: 'none',
+    note: '在引擎里存一份这张图的工作流，换掉之前存的同名那份，再打开它的页面',
+  }),
   /**
    * What each of a picture's edit steps would do as it is now: why it cannot run, the size it makes, what its engine
    * calls would cost and who runs them. With a `tool`, the steps up to where it works, and last the one it would add;
@@ -168,7 +232,7 @@ export const documentCalls = {
    */
   checkSteps: call('view', nodeId, z.strictObject({ tool: toolSchema.optional(), anew: z.literal(true).optional() }).optional()).returns<
     StepCheck[]
-  >(),
+  >({ plumbing: 'Shows what each edit step would do and its price', of: 'runSteps' }),
   /**
    * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
    * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size. With no points it has
@@ -176,11 +240,17 @@ export const documentCalls = {
    * is no mask. Given a place, that one selects, as one that costs does only when the person chose it (`SMALL_TOOLS`).
    * Where it asks more than the prices given with it, nothing is sent, and the answer is why, with what it asks now.
    */
-  selectObject: call('edit', z.string(), z.array(objectPoint).max(64), listedSchema.optional()).returns<string | null | Dearer>(),
+  selectObject: call('edit', z.string(), z.array(objectPoint).max(64), listedSchema.optional()).returns<string | null | Dearer>({
+    title: '选择对象',
+    at: 'canvas',
+    risks: ['money', 'send'],
+    undo: 'look',
+    note: '得到的蒙版要另外存进步骤；选了云端模型时会花钱，图片会发给平台',
+  }),
   /**
    * The depth map of the project's picture `asset`, gray, the nearest white, as the id of an asset: what a layout input
    * that is a photo is followed by. An engine reads it the first time it is asked for; refused, with what is lacking,
    * while none can.
    */
-  depthMap: call('edit', z.string()).returns<string>(),
+  depthMap: call('edit', z.string()).returns<string>({ plumbing: 'The card shows the depth of its 构图 picture by itself, at no cost' }),
 } satisfies CallTable

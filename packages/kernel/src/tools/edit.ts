@@ -502,6 +502,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: createInput,
     source: 'builtin',
+    does: ['node.create', 'canvas.paste', 'runOn', 'page.variant'],
     targets: ({ beside }) => beside ?? [],
     confirm: ({ pictures: wanted }) => billedPlaces(wanted.map((p) => p.runsOn)),
     async run({ pictures: wanted, beside }, ctx) {
@@ -666,6 +667,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: editInput,
     source: 'builtin',
+    does: ['image.setRecipe', 'image.setRecipes', 'runOn'],
     targets: ({ items }) => items,
     confirm: ({ runsOn }) => billedPlaces([runsOn]),
     async run({ items, prompt, runsOn, fields: own, ...fields }, ctx) {
@@ -771,6 +773,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: connectInput,
     source: 'builtin',
+    does: ['edge.connect', 'edge.connectText', 'edge.connectLayout', 'edge.rewire', 'edge.disconnect'],
     targets: ({ links }) => [...new Set(links.map((l) => l.to))],
     async run({ links }, ctx) {
       // Checked before anything is written: a refused strength must not leave a line behind that the model hears failed.
@@ -868,6 +871,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: textsInput,
     source: 'builtin',
+    does: ['node.create', 'node.setParams'],
     targets: ({ texts }) => texts.flatMap((t) => ('item' in t ? [t.item] : (t.feeds ?? []))),
     async run({ texts }, ctx) {
       return each(texts, (op) => {
@@ -920,6 +924,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: arrangeInput,
     source: 'builtin',
+    does: ['node.move', 'node.create', 'node.setParams'],
     targets: ({ items }) => items,
     async run({ items, tidy, move, align, distribute, frame, rename }, ctx) {
       if (!tidy && !move && !align && !distribute && !frame && rename === undefined)
@@ -992,6 +997,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: z.object({ items: pictures, liked: z.boolean() }),
     source: 'builtin',
+    does: ['image.like'],
     targets: ({ items }) => items,
     async run({ items, liked }, ctx) {
       const empty = items.filter((id) => !currentResult(pictureOf(ctx, id)))
@@ -1009,6 +1015,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: stepsInput,
     source: 'builtin',
+    does: ['image.setSteps', 'image.putStep'],
     targets: ({ item }) => [item],
     async run({ item, ops }, ctx) {
       const steps = stepsOf(pictureOf(ctx, item))
@@ -1048,6 +1055,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'destructive',
     input: z.object({ items: z.array(z.union([picture, handle('f'), text])).min(1) }),
     source: 'builtin',
+    does: ['node.delete'],
     targets: ({ items }) => items,
     async run({ items }, ctx) {
       const named = items.map((id) => handleOf(ctx, id))
@@ -1064,6 +1072,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'read',
     input: z.object({ items: pictures, compare: z.boolean().default(false) }),
     source: 'builtin',
+    does: ['page.fitSelection', 'page.compare'],
     async run({ items, compare }, ctx) {
       if (compare && (items.length < 2 || items.length > 4)) throw new KernelError('invalid', 'compare takes 2 to 4 pictures.')
       const client = ctx.client ?? views.active(personOf(ctx))?.client
