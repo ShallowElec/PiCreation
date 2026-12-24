@@ -153,19 +153,21 @@ const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>
   )
 
 /** One of the people, places and the like of a picture's shot, and what of them goes along with it when it is made. */
-function castText({ name, kind, pictures, sent, lacks }: CastMember): string {
+function castText({ name, kind, pictures, sent, lacks, older }: CastMember): string {
   const all = plural(pictures.length, 'picture')
   const goes =
     lacks === 'unsupported'
       ? 'description only, as the model takes no reference'
       : lacks === 'full'
         ? `description and ${sent.length} of ${all}, as the model takes no more`
-        : !pictures.length
-          ? 'description only, as it has no picture'
-          : sent.length
-            ? `description and ${all}`
-            : 'description only, as its model is not here'
-  return `「${excerpt(name, 30)}」 (${kind}): ${goes}`
+        : lacks === 'first-frame'
+          ? 'description only, as the video starts from a frame'
+          : !pictures.length
+            ? 'description only, as it has no picture'
+            : sent.length
+              ? `description and ${all}`
+              : 'description only, as its model is not here'
+  return `「${excerpt(name, 30)}」 (${kind}${older ? ', an older version' : ''}): ${goes}`
 }
 
 /** Where a text's words go in the prompt of a picture it feeds, by how they join it. */

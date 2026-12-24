@@ -15,8 +15,10 @@ export interface ShotSetting extends SettingRef, Described {
   kind: Exclude<Entity['kind'], 'voice'>
   /** What it is to be without. */
   avoid: string
-  /** The pictures that show it; none for a world, which its description alone tells of. */
+  /** The pictures that show it, its main one first; none for a world, which its description alone tells of. */
   pictures: readonly string[]
+  /** The setting has gone on to another version. */
+  older?: true
 }
 
 export interface ShotPlace {
@@ -39,7 +41,8 @@ function settingsOf(entities: ReadonlyMap<string, Entity>, refs: readonly Settin
     const { name, kind } = entity
     const seen = kind === 'world' ? [] : revision.references.filter((source) => source.kind === 'image')
     const pictures = [...new Set(seen.map(({ asset }) => asset))]
-    return [{ entityId, revisionId, name, kind, description: revision.notes, avoid: revision.avoid, pictures }]
+    const older = revisionId !== entity.current && { older: true as const }
+    return [{ entityId, revisionId, name, kind, description: revision.notes, avoid: revision.avoid, pictures, ...older }]
   })
 }
 

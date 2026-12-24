@@ -870,17 +870,20 @@ export interface CastMember extends ShotSetting {
   sent: readonly string[]
   /** Those of `sent` that a run takes for it: the others a line, or a setting before it, brings already. */
   adds: readonly string[]
-  /** Why not all of them do: its model takes none, or no more. None for a model the backends do not list, which cannot run. */
-  lacks?: 'unsupported' | 'full'
+  /**
+   * Why not all of them do: its model takes none, or no more, or the video starts from a frame, which shows them. None for
+   * a model the backends do not list, which cannot run.
+   */
+  lacks?: 'unsupported' | 'full' | 'first-frame'
 }
 
 /** Whose pictures go first where a model takes only so many. */
 const CAST_ORDER = ['character', 'place', 'prop', 'style', 'world'] as const satisfies readonly ShotSetting['kind'][]
 
 /**
- * The settings picture `node` is made with, of recipe `recipe`, with which of their pictures go along: after those its own
- * lines bring, as many as its model takes. The one place that says so: a run, its price, the card and the storyboard, and
- * the tools of an agent all ask here.
+ * The settings picture `node` is made with, of recipe `recipe`, with which of their pictures go along: after those
+ * its own lines bring, as many as its model takes, the main picture of each (its first) before anyone's second. The
+ * one place that says so: a run, its price, the card and the storyboard, and the tools of an agent all ask here.
  */
 export const castOf = (doc: ProjectDocument, node: string, recipe: Recipe, catalog: Offering): CastMember[] =>
   castAmong(
@@ -908,22 +911,26 @@ export function castAmong(
     const count = next.filter((role) => inputSlot(catalog, model, spec, role) === slot).length
     return modelBlocker(catalog, model, next) === null && (slot?.max === undefined || count <= slot.max)
   }
-  return settings
+  const isFramed = spec.images.some(({ role, min }) => role === 'first' && (min > 0 || taken.includes(role)))
+  const cast = settings
     .toSorted((a, b) => CAST_ORDER.indexOf(a.kind) - CAST_ORDER.indexOf(b.kind))
-    .map((setting) => {
-      const adds: string[] = []
-      const sent = setting.pictures.filter((asset) => {
-        if (!known || !slot) return false
-        if (brought.has(asset)) return true
-        if (!fits()) return false
-        taken.push('reference')
-        brought.add(asset)
-        adds.push(asset)
-        return true
-      })
-      const lacks = known && sent.length < setting.pictures.length ? (slot ? 'full' : 'unsupported') : undefined
-      return { ...setting, sent, adds, ...(lacks && { lacks }) }
-    })
+    .map((setting) => ({ setting, sent: new Set<string>(), adds: new Set<string>() }))
+  const give = ({ sent, adds }: (typeof cast)[number], asset: string) => {
+    if (!known || !slot) return
+    if (!brought.has(asset)) {
+      if (!fits()) return
+      taken.push('reference')
+      brought.add(asset)
+      adds.add(asset)
+    }
+    sent.add(asset)
+  }
+  for (const one of cast) for (const main of one.setting.pictures.slice(0, 1)) give(one, main)
+  for (const one of cast) for (const more of one.setting.pictures.slice(1)) give(one, more)
+  return cast.map(({ setting, sent, adds }) => {
+    const lacks = known && sent.size < setting.pictures.length && (slot ? 'full' : isFramed ? 'first-frame' : 'unsupported')
+    return { ...setting, sent: [...sent], adds: [...adds], ...(lacks && { lacks }) }
+  })
 }
 
 /** What feeds picture `node` in a run of `recipe`: what its lines bring, and the pictures of its settings (`castOf`). */
