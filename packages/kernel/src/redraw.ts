@@ -182,11 +182,15 @@ export function maskBox(mask: Bitmap): Box | null {
   return right < 0 ? null : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }
 }
 
-/** Refuses a mask that is not of the size of the picture it is for. */
+/** Why `mask` does not go with the picture it is for, of size `input`, as when that has changed since; null when it does. */
+export const maskIssue = (input: Size, mask: Size): string | null =>
+  mask.width === input.width && mask.height === input.height
+    ? null
+    : `蒙版是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}：请重新绘制蒙版`
+
 function checkMask(input: Size, mask: Size): void {
-  if (mask.width !== input.width || mask.height !== input.height) {
-    throw new Error(`蒙版是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}`)
-  }
+  const issue = maskIssue(input, mask)
+  if (issue) throw new Error(issue)
 }
 
 /** The engine calls that redraw a picture of `input`'s size where `mask` (its size) is not black, or all of it. */

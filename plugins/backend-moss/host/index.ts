@@ -415,7 +415,7 @@ class MossBackend implements Backend {
 
   #params(r: GenerateRequest) {
     const source = this.#found.sources.get(r.model)
-    if (!source) throw new Error('未找到该模型的文件')
+    if (!source) throw new Error('未找到该模型的文件，请更换模型，或在「模型库」中重新导入')
     if (r.kind !== 'image') throw new Error('MOSS 本地引擎只能生成图片')
     return engineParams(r, source, this.#found.edits[0], join(r.dir, PICTURE))
   }

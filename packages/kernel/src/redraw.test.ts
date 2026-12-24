@@ -145,6 +145,11 @@ describe('redraw', () => {
     expect(out?.note).toBe('没有使用 ControlNet；尺寸有调整')
   })
 
+  it('refuses a mask of another size than the picture, and says what to do', async () => {
+    const drawn = run(picture(64, 48), mask(32, 24, { x: 0, y: 0, width: 8, height: 8 }), recording().engine)
+    await expect(drawn).rejects.toThrow('蒙版是 32×24，图片是 64×48：请重新绘制蒙版')
+  })
+
   it('draws each variant with the next seed', async () => {
     const { calls, engine } = recording(undefined, 0)
     const variants = await run(picture(64, 64), null, engine, engineLimits(), { count: 3 })

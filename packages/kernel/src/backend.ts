@@ -109,6 +109,7 @@ import {
   instruct,
   instructPlan,
   maskBox,
+  maskIssue,
   type EngineLimits,
   type EraseEngine,
   type EraseSpec,
@@ -1826,9 +1827,8 @@ export class Backends {
     const blocker = redrawBlocker(catalog, model, masked, going.extend)
     if (blocker) return { ok: false, reason: blocker }
     const bitmap = mask && 'data' in mask ? mask : null
-    if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
-      return { ok: false, reason: `蒙版是 ${bitmap.width}×${bitmap.height}，图片是 ${size.width}×${size.height}` }
-    }
+    const issue = bitmap && maskIssue(size, bitmap)
+    if (issue) return { ok: false, reason: issue }
     const goes = this.#redrawCall(asked, account, going, size, masked)
     if (goes && shownFor(goes.chosen.model, goes.call.task)) {
       return this.#withPlace(goes.call, goes.chosen, await this.#selectionCheck(goes.call, goes.chosen, size, mask))

@@ -428,7 +428,7 @@ class SdcppBackend implements Backend {
 
   /** Why `r` cannot run on `model`, in words for the user. */
   #unrunnable(r: GenerateRequest, model: Model | undefined): string | undefined {
-    if (!model) return '未找到该模型的文件'
+    if (!model) return '未找到该模型的文件，请更换模型，或在「模型库」中重新导入'
     if (model.unfit) return model.unfit
     if (model.missing.length) return lacks(model.missing)
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
