@@ -2487,7 +2487,7 @@ it('says on a run waiting on a machine, and on the machine, that the engine of t
   const liar = await lyingWorker([])
   const events = '/jobs/j-0000000000000000/events?from=0'
   const never = Promise.withResolvers<void>()
-  Object.assign(liar.answers, { [events]: null, '/rpc/jobsCancel': null, '/rpc/restartEngine': null })
+  Object.assign(liar.answers, { [events]: null, '/rpc/jobsCancel': null, '/rpc/jobsRestartEngine': null })
   liar.hold[events] = never.promise
   relay = await startRelay(Number(new URL(liar.url).port))
   const stop = new AbortController()
@@ -2504,7 +2504,7 @@ it('says on a run waiting on a machine, and on the machine, that the engine of t
     news('gpu')
     await vi.waitFor(() => expect(seen()).toEqual([true, '前一个任务还没有停止']), WAIT)
     await c.machines.machine(machine.id).restartEngine()
-    expect(liar.calls).toContain('/rpc/restartEngine')
+    expect(liar.calls).toContain('/rpc/jobsRestartEngine')
     news()
     await vi.waitFor(() => expect(seen()).toEqual([undefined, undefined]), WAIT)
     stop.abort(new Error('已取消'))

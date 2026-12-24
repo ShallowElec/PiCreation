@@ -307,7 +307,7 @@ export const SERVER_WORKER_CALLS = [
   'workerHello',
   'jobsList',
   'jobsCancel',
-  'restartEngine',
+  'jobsRestartEngine',
   'queuePause',
   'queueResume',
   'usage',
@@ -453,7 +453,13 @@ export const machinesCalls = {
    * Restarts the engines on machine `machine` that did not answer that a run was cancelled (`MachineInfo.unanswered`),
    * which ends whatever else runs on them, everyone's.
    */
-  machineRestartEngine: call('admin', machineId).returns(),
+  machineRestartEngine: call('admin', machineId).returns({
+    title: '重新启动引擎',
+    at: 'engines',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '引擎中的其他任务也会中断',
+  }),
   /**
    * Opens machine `machine`, added over SSH, to several people (开放给多人使用): fetches the server's release of this
    * app's version onto it, stops its worker and starts the server's gateway in its place on the same folder, which then

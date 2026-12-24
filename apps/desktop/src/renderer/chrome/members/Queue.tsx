@@ -90,7 +90,7 @@ export function Queue({ store }: { store: Store }) {
                   <small>{modelTitle(backend, library, { model: job.model, refs: [] })}</small>
                 </div>
                 {job.unanswered ? (
-                  <button className="link" data-tip={RESTART_TIP} onClick={() => after(onWorker('restartEngine'))}>
+                  <button className="link" data-tip={RESTART_TIP} onClick={() => after(onWorker('jobsRestartEngine'))}>
                     {RESTART}
                   </button>
                 ) : asking === job.id ? (

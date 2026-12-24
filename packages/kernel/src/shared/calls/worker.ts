@@ -101,7 +101,7 @@ export interface ServerView {
   /** A job runs now. */
   busy: boolean
   /**
-   * The line held by a cancelled job whose engine has not stopped (`restartEngine`), the GPU's when both are; none
+   * The line held by a cancelled job whose engine has not stopped (`jobsRestartEngine`), the GPU's when both are; none
    * from an older worker, which does not say.
    */
   unanswered?: WorkerLine
@@ -340,7 +340,7 @@ export interface QueuedJob {
   state: 'queued' | 'running'
   /** While queued: its place among the jobs that wait for the GPU, or for the processor, as they would start now, from 1. */
   position?: number
-  /** While running: cancelled, and its engine has not stopped (`restartEngine`). */
+  /** While running: cancelled, and its engine has not stopped (`jobsRestartEngine`). */
   unanswered?: true
 }
 
@@ -478,7 +478,7 @@ export const workerCalls = {
    * Restarts the engines that did not answer that a job of theirs was cancelled (`ServerView.unanswered`), which ends
    * whatever else runs on them, everyone's.
    */
-  restartEngine: call('admin').returns({
+  jobsRestartEngine: call('admin').returns({
     title: '重新启动引擎',
     at: 'members',
     risks: ['interrupt'],

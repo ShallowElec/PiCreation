@@ -43,5 +43,5 @@ it('offers to restart the engine of a cancelled job that has not stopped, in pla
   await page.settle()
   expect([page.text().includes('引擎还没有停止'), page.said().includes('取消任务')]).toEqual([true, false])
   await page.click('重新启动引擎')
-  expect(calls).toHaveBeenCalledWith('restartEngine', [])
+  expect(calls).toHaveBeenCalledWith('jobsRestartEngine', [])
 })
