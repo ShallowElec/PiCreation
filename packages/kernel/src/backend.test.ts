@@ -2925,7 +2925,7 @@ describe('Backends', () => {
         const { backends, sent } = shown(undefined, true, more)
         const { shown: named } = await backends.checkRedraw(on, OWNER, input, mask)
         const made = await backends.redraw(on, OWNER_ACCOUNT, { named: named as NamedPlaces }, spec, codec, signal, () => {})
-        expect(made.map((m) => m.note)).toEqual(['选区里可能残留标记色，可重试或换一个模型'])
+        expect(made.map((m) => m.note)).toEqual(['选区里可能残留标记色，可换一个模型'])
         expect(sent.map((r) => r.seed)).toEqual([7, 8].slice(0, times))
       })
 
@@ -3115,7 +3115,10 @@ describe('Backends', () => {
       })
     })
 
-    it('says a redraw the model cannot do will not run, without asking the backend', async () => {
+    it.each([
+      ['a redraw', false, '当前模型不能局部重绘'],
+      ['a picture made wider', true, '当前模型不能扩图'],
+    ])('says %s the model cannot do will not run, without asking the backend', async (_, extend, reason) => {
       const check = vi.fn(async () => ({ ok: true }))
       const masked = await editing({ check }, ['image-to-image']).checkRedraw(
         { ...recipe, model: 'm' },
@@ -3123,8 +3126,9 @@ describe('Backends', () => {
         { width: 512, height: 384 },
         null,
         true,
+        { extend },
       )
-      expect(masked).toEqual({ ok: false, reason: '当前模型不能局部重绘' })
+      expect(masked).toEqual({ ok: false, reason })
       expect(check).not.toHaveBeenCalled()
     })
   })

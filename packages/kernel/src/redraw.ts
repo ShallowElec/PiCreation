@@ -678,7 +678,10 @@ export async function instruct(
       bitmap,
       ...(used === null ? {} : { seed: used }),
       ...(drawn.cost ? { cost: drawn.cost } : {}),
-      ...(left > LEFT.share ? { note: `${shown?.margins ? '新的部分' : '选区'}里可能残留标记色，可重试或换一个模型` } : {}),
+      // With the seed the person fixed, trying again would make the same picture.
+      ...(left > LEFT.share
+        ? { note: `${shown?.margins ? '新的部分' : '选区'}里可能残留标记色，可${spec.seed === null ? '重试或' : ''}换一个模型` }
+        : {}),
     })
   }
   return variants

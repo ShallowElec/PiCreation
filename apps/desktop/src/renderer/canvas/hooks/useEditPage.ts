@@ -485,7 +485,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
         const link = now && stepChain(now).find((l) => l.step.id === step)
         if (!link) return
         // The page goes on from a step whose result is there already (`stands`).
-        if (link.fresh && page.c && (made || sameResult(page.c, link.step.settings) !== undefined)) return
+        if (link.fresh && page.c && (made || sameResult(page.c, link.step.settings, link.used) !== undefined)) return
         // Left up to compare, the state before would stand over what the run makes.
         const hand = editingRef.current?.hand
         change({ held: false, ...(hand?.id === step && { hand: { ...hand, ran: true } }) })

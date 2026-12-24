@@ -914,6 +914,12 @@ it('says what is wrong with the result of the step it is on', async () => {
   expect(page.text()).toContain(note)
 })
 
+it('can run again unchanged where its model draws by a seed there is no field for', async () => {
+  const result = ran(paint({ text: '金色' }))
+  const { button } = await open({ checks: [check()], outputs: { s: { ...result, made: { ...result.made, seed: 5 } } } })
+  expect(button()?.['aria-disabled']).toBeUndefined()
+})
+
 it('says under a failed run that its engine is starting again', async () => {
   const checks = [check({ blocker: '正在启动引擎', cause: 'starting' as const })]
   const { page } = await open({ checks, run: failed({ message: '引擎意外退出' }) })
@@ -1335,6 +1341,14 @@ it('with 选好后立即擦除 on, each mark is erased as it is made and the too
   const { instant } = keyHandlers({ store, scene: {}, page: at() } as unknown as Parameters<typeof keyHandlers>[0])
   await page.click('完成')
   expect([instant, at()!.hand, button()?.['data-tip']]).toEqual([true, null, expect.stringContaining('设置没变')])
+})
+
+it('with 选好后立即擦除 on, says what is wrong with what it just erased, though the tool is there for the next', async () => {
+  const { page, kernel, marked } = await erasing({})
+  await marked()
+  const note = '选区里可能残留标记色，可重试或换一个模型'
+  await page.settle(() => kernel.made(kernel.step(), note))
+  expect(page.text()).toContain(note)
 })
 
 /** The project of `store` with a kernel that joins, undoes and redoes what the page sends as the app's does. */
@@ -2158,9 +2172,10 @@ function kernelOf(store: Store) {
     store.set({ runs: new Map([['p', { ...onStep, step: { id: step!, index: 0, count: 1 } } as RunState]]) })
     return Promise.resolve()
   })
-  /** The run under way ends, having made a picture of `step`. */
-  const made = (step: Step) => {
-    change(step, { outputs: { [step.id]: ran(step) } })
+  /** The run under way ends, having made a picture of `step`, with a `note` on it. */
+  const made = (step: Step, note?: string) => {
+    const result = ran(step)
+    change(step, { outputs: { [step.id]: { ...result, made: { ...result.made, ...(note && { note }) } } } })
     store.set({ runs: new Map() })
   }
   return { change, made, execute, run, step: () => readImage(store.state.doc.nodes['p'])!.steps[0]! }

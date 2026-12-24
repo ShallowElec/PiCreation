@@ -422,17 +422,17 @@ describe('a selection shown to a model that takes no mask', () => {
   describe('that seems left in the picture', () => {
     const PALE: Colour = [224, 16, 224]
     type Fill = (x: number, y: number) => Colour
-    const NOTE = '选区里可能残留标记色，可重试或换一个模型'
+    const NOTE = '选区里可能残留标记色，可换一个模型'
 
     /**
      * `count` pictures of a model whose answers fill the mark as `fills` say, one after another, and that fails when there
      * is none left: the seeds asked for, and of each picture its seed, its colour at the right of the mark and its note.
      */
-    async function tried(fills: Fill[], free: boolean, { count = 1, shown = FILL } = {}) {
+    async function tried(fills: Fill[], free: boolean, { count = 1, shown = FILL, seed = 7 as number | null } = {}) {
       const seeds: (number | null)[] = []
-      const engine: InstructEngine = async (picture, _size, { seed }) => {
+      const engine: InstructEngine = async (picture, _size, ask) => {
         const fill = fills[seeds.length]
-        seeds.push(seed)
+        seeds.push(ask.seed)
         if (!fill) throw new Error('引擎已停止')
         const bitmap = { ...picture, data: new Uint8Array(picture.data) }
         for (let i = 0; i < SIDE ** 2; i++) {
@@ -441,7 +441,7 @@ describe('a selection shown to a model that takes no mask', () => {
         }
         return { bitmap }
       }
-      const spec = { input: ground(), mask: mask(SIDE, SIDE, box), prompt: '一只猫', seed: 7, count }
+      const spec = { input: ground(), mask: mask(SIDE, SIDE, box), prompt: '一只猫', seed, count }
       const made = await instruct(spec, { codec, engine, limits, shown, free, progress: () => undefined })
       return { seeds, made: made.map(({ seed, bitmap, note }) => [seed, at(bitmap, 250, 250), note]) }
     }
@@ -491,7 +491,12 @@ describe('a selection shown to a model that takes no mask', () => {
 
     it('is said of the new part where a picture was made wider', async () => {
       const { made } = await tried([pale], false, { shown: { ...FILL, margins: true } })
-      expect(made[0]?.[2]).toBe('新的部分里可能残留标记色，可重试或换一个模型')
+      expect(made[0]?.[2]).toBe('新的部分里可能残留标记色，可换一个模型')
+    })
+
+    it('says that trying again may help only where no seed is fixed', async () => {
+      const { made } = await tried([pale], false, { seed: null })
+      expect(made[0]?.[2]).toBe('选区里可能残留标记色，可重试或换一个模型')
     })
 
     it('is told from a thing in magenta light', async () => {

@@ -9,7 +9,7 @@ const VERBS: Record<KnownCapability, string> = {
   'text-to-image': '根据提示词生成图片',
   'image-to-image': '从底图生成',
   inpaint: '局部重绘',
-  outpaint: '向外扩展画面',
+  outpaint: '扩图',
   upscale: '放大图片',
   references: '使用参考图',
   control: '用 ControlNet 构图',

@@ -8,7 +8,7 @@
 import { equal } from '@picreation/core'
 import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
 import { placeOf, stepChain, takesNoMask, type ImageParams } from '@picreation/kernel/shared/image'
-import { failedStep, stepsOf, worksAtOnce, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { failedStep, stepsOf, worksAtOnce, type Step, type StepCheck, type StepResult } from '@picreation/kernel/shared/steps'
 import { STEP_GROUPS, stepKind } from '@picreation/plugin-api'
 import { randomId } from '../bridge'
 import type { Rect, Viewport } from './camera'
@@ -128,10 +128,13 @@ export function weighed(check: StepCheck | undefined): StepCheck | undefined {
   return rest
 }
 
-/** Why a step of `c`, up to date with `settings`, would only make its result again; undefined when chance may make another. */
-export function sameResult({ data }: StepDef, settings: Settings): string | undefined {
+/**
+ * Why a step of `c`, up to date with `settings`, would only make its result `used` again; undefined when chance may make
+ * another. A step with no seed to set, as 擦除, may still go to a model that draws by one, which its result then names.
+ */
+export function sameResult({ data }: StepDef, settings: Settings, used: StepResult | undefined): string | undefined {
   const seed = Object.entries(data.settings).find(([, f]) => f.type === 'seed')?.[0]
-  if (seed === undefined) return '设置没变，结果会一样'
+  if (seed === undefined) return used?.made.seed === undefined ? '设置没变，结果会一样' : undefined
   return typeof settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
 }
 
