@@ -82,18 +82,18 @@ describe('redraw', () => {
 
   it('the engine gets the mask white a little past the painted area, fading out further the stronger the redraw', async () => {
     // The painted area and its context are the whole picture, at the native size, so the engine's mask lines up with it.
-    const painted = mask(1024, 1024, { x: 200, y: 200, width: 624, height: 624 })
+    const painted = mask(512, 512, { x: 100, y: 100, width: 312, height: 312 })
     const along = async (strength: number) => {
       const { calls, engine } = recording()
-      await run(picture(1024, 1024), painted, engine, engineLimits(), { strength })
+      await run(picture(512, 512), painted, engine, engineLimits({ pixels: { native: 512 * 512, max: 4.2e6 } }), { strength })
       const m = calls[0]?.mask
       // On the middle row, `d` pixels out from the painted area's left edge.
-      return (d: number) => m?.data[(512 * 1024 + 200 - d) * 4]
+      return (d: number) => m?.data[(256 * 512 + 100 - d) * 4]
     }
     const [strong, light] = [await along(1), await along(0.2)]
-    expect([strong(5), light(5)]).toEqual([255, 255])
-    expect(strong(40)).toBeGreaterThan(0)
-    expect(light(40)).toBe(0)
+    expect([strong(2), light(2)]).toEqual([255, 255])
+    expect(strong(20)).toBeGreaterThan(0)
+    expect(light(20)).toBe(0)
   })
 
   it('tiles fade into the tiles drawn before them across their overlap, with no seam', async () => {
