@@ -335,15 +335,15 @@ describe('what goes back into a picture drawn anew', () => {
       expect(apart(middle!, colour)).toBeLessThanOrEqual(3)
     })
 
-    it.each<[string, 'gone' | undefined, number[]]>([
-      ['leaves something solid that came back as the ground', undefined, [255, 255]],
-      ['takes it away, with its soft rim, once it is sure that the model left it out', 'gone', [0, 255]],
-    ])('%s', async (_, sure, alphas) => {
+    it.each<[string, boolean, number[]]>([
+      ['leaves something solid that came back as the ground', false, [255, 255]],
+      ['takes it away, with its soft rim, where it came back so on another ground too', true, [0, 255]],
+    ])('%s', async (_, both, alphas) => {
       const shield = fade(120, 250, 40, 3)
       const whole = paint((x, y) => (figure(x, y) ? [60, 100, 170] : [45, 110, 100, 255 * shield(x, y)]), wide)
-      const seen = await drawn(() => undefined, [[120, 250], [250, 400], [161, 250], [162, 250]], whole, { sure }) // prettier-ignore
+      const seen = await drawn(() => undefined, [[120, 250], [250, 400], [161, 250], [162, 250]], whole, both ? { sure: { gone: new Uint8Array(wide.width * wide.height).fill(1) } } : {}) // prettier-ignore
       expect(seen.slice(0, 2).map((c) => c[3])).toEqual(alphas)
-      expect(seen.slice(2).every((c) => c[3] === 0)).toBe(sure === 'gone')
+      expect(seen.slice(2).every((c) => c[3] === 0)).toBe(both)
     })
   })
 

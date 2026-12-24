@@ -79,7 +79,7 @@ const LEAST = 0.001
  * shadow has is black itself, and so is what is shut in and below `pitch`. A thing may have the share `tint` of the hue
  * at its rim, and that of the `glow` the ground throws on it from `deep` pixels in, and still show whole; over `turns`
  * more it comes to show as much as it hides. Its `edge` is so wide. With the share `thrown` of its hue the ground lights
- * a thing further in. Of what was left out the share `same` is `flat`, no more than so many levels off the ground.
+ * a thing further in. What one drawing left out may lie `aside` by so many pixels in another.
  */
 const KEYED = {
   hue: 32,
@@ -94,8 +94,7 @@ const KEYED = {
   deep: 12,
   edge: 5,
   thrown: 0.15,
-  flat: 10,
-  same: 0.8,
+  aside: 3,
 }
 
 /** A mask, 1 where it holds, or a number for each pixel. */
@@ -103,14 +102,26 @@ type Mask = Uint8Array
 type Plane = Float32Array
 
 /** The largest part of what was drawn that may be a thing taken for the ground: how much of the hole it is, and its colour. */
-export interface Doubt {
+interface Doubt {
   share: number
   colour: Colour
-  /**
-   * What it is if it is no thing of the ground's hue, which a drawing on another ground tells: `gone`, solid before and now
-   * as flat as the ground, or `lit`, so pale that the hue may be the ground's behind smoke or glass.
-   */
-  like?: 'gone' | 'lit'
+  /** Whether it is so pale that the hue may be the ground's behind smoke or glass. */
+  lit: boolean
+  /** What was solid and came back as the ground, at the size the pictures are compared at. */
+  gone: Mask
+}
+
+/** A part of this share of the hole that may be a thing taken for the ground is worth another drawing, or is kept `whole`. */
+export const DOUBTFUL = 0.025
+
+/** What a drawing on another ground makes sure of, or the lack of one makes necessary. */
+export interface Sure {
+  /** What came back as the ground there too (`Doubt.gone`): where both say so, it was left out. */
+  gone?: Mask
+  /** That what is pale has the ground's hue from the ground. */
+  lit?: boolean
+  /** That what is `DOUBTFUL` stays solid and as it was drawn: its tint may be a little wrong, but it is no hole. */
+  whole?: boolean
 }
 
 /** What came of putting a picture back, and for a cut-out whose ground was told, the `doubt` about that. */
@@ -153,19 +164,14 @@ interface Compared extends Size {
  * but for its clear ground: nothing is lost where a thing drawn in the hole goes on over that. How much of `kept` shows
  * stays its own, but in what is taken it is the made picture's where that has clear places itself. Of one that has none
  * it goes by what stands out from the clear ground (`standing`), or else, inside the hole, by what is round it, and is
- * less than its own only with `erased`, where something was taken out, or where a second drawing, on another ground than
- * the one this was laid `on`, made `sure` that it is gone.
+ * less than its own only with `erased`, where something was taken out, or where another drawing, on another ground than
+ * the one this was laid `on`, makes `sure` that it is gone.
  */
 export async function putBack(
   kept: Bitmap,
   made: Bitmap,
   hole: Bitmap | null,
-  {
-    within = false,
-    erased = false,
-    sure,
-    on = WHITE,
-  }: { within?: boolean; erased?: boolean; sure?: Doubt['like'] | undefined; on?: Colour } = {},
+  { within = false, erased = false, sure = {}, on = WHITE }: { within?: boolean; erased?: boolean; sure?: Sure; on?: Colour } = {},
 ): Promise<PutBack> {
   const c = await compared(kept, made, on)
   // Whatever holds any of the hole is of it, or one thinner than a pixel of these would be none.
@@ -908,7 +914,7 @@ async function fadingFrom(from: Mask, clear: Mask, off: Plane[], c: Compared): P
  * asked for from the scene round it. A place of that colour shut in by what it drew, as the band of a hat, is part of the
  * thing. The kept picture is then compared as it shows on that colour too.
  */
-async function standing(c: Compared, hole: Mask, on: Colour, sure: Doubt['like']): Promise<Standing | undefined> {
+async function standing(c: Compared, hole: Mask, on: Colour, sure: Sure): Promise<Standing | undefined> {
   const { width, height, made, kept, alpha } = c
   if (!alpha) return undefined
   const clear = where(alpha.length, (i) => alpha[i]! < 16)
@@ -965,28 +971,7 @@ async function standing(c: Compared, hole: Mask, on: Colour, sure: Doubt['like']
   const now = reached(open, fades, c, 4)
   for (let i = 0; i < show.length; i++) if (open[i] && before[i] && !now[i]) show[i] = 255
   rebased()
-  return { show, differs: show, doubt: { share: 0, colour: WHITE } }
-}
-
-/**
- * What of the solid picture in the `hole` came back `like` the ground and goes on into it: something the model left out,
- * as the shield of a figure, or a thing of the ground's colour. Only the first is as `flat` as the ground on any of them.
- */
-async function likeGround(c: Compared, hole: Mask, ground: Plane[], like: (i: number) => boolean): Promise<{ patch: Mask; flat: boolean }> {
-  const alpha = c.alpha!
-  const flat = where(alpha.length, (i) => c.made.every((plane, n) => Math.abs(plane[i]! - ground[n]![i]!) <= KEYED.flat))
-  await turn()
-  const from = where(alpha.length, (i) => alpha[i]! < 16 && !!flat[i])
-  const joined = reached(
-    where(alpha.length, (i) => !!from[i] || (!!hole[i] && like(i))),
-    from,
-    c,
-    4,
-  )
-  await turn()
-  const patch = where(alpha.length, (i) => !!joined[i] && alpha[i]! >= 240)
-  const same = where(alpha.length, (i) => !!patch[i] && !!flat[i])
-  return { patch, flat: sizeOf(same) >= KEYED.same * sizeOf(patch) }
+  return { show, differs: show, doubt: { share: 0, colour: WHITE, lit: false, gone: new Uint8Array(show.length) } }
 }
 
 /**
@@ -994,14 +979,7 @@ async function likeGround(c: Compared, hole: Mask, ground: Plane[], like: (i: nu
  * that colour, or that and darker, is ground or a shadow on it, and what has some of its hue lets it through, as hair,
  * smoke and glass do. So ground shows between the legs of a thing, and where something solid was taken away.
  */
-async function keyed(
-  c: Compared,
-  hole: Mask,
-  off: Plane[],
-  ground: number[],
-  key: number,
-  sure: Doubt['like'],
-): Promise<Standing | undefined> {
+async function keyed(c: Compared, hole: Mask, off: Plane[], ground: number[], key: number, sure: Sure): Promise<Standing | undefined> {
   const { made } = c
   const alpha = c.alpha!
   const [least, most] = STANDS_OUT
@@ -1033,8 +1011,17 @@ async function keyed(
   })
   if (2 * bare < all) return undefined
   const hue = (i: number, of: Plane[]) => above(key, of[0]![i]!, of[1]![i]!, of[2]![i]!)
-  const like = await likeGround(c, hole, local, (i) => stands[i]! < 0.5)
-  const goes = sure === 'gone' && like.flat ? like.patch : new Uint8Array(alpha.length)
+  // What was solid and goes on into the ground as if it were that.
+  const joined = reached(
+    where(alpha.length, (i) => !!plain[i] || (!!hole[i] && stands[i]! < 0.5)),
+    plain,
+    c,
+    4,
+  )
+  const gone = where(alpha.length, (i) => !!joined[i] && alpha[i]! >= 240)
+  await turn()
+  const aside = sure.gone && (await distance(sure.gone, c, KEYED.aside * c.unit))
+  const goes = where(alpha.length, (i) => !!gone[i] && !!aside && aside[i]! <= KEYED.aside * c.unit)
   const beside = await distance(goes, c, KEYED.edge * c.unit)
   const may = where(alpha.length, (i) => alpha[i]! < 240 || (!!hole[i] && beside[i]! <= KEYED.edge * c.unit))
   const open = where(alpha.length, (i) => (alpha[i]! < 240 && stands[i]! < 0.5) || !!goes[i])
@@ -1102,7 +1089,7 @@ async function keyed(
   const carried = sizeOf(known) ? await spread(its, known, c) : its
   for (let i = 0; i < its.length; i++) {
     if (!deep[i]) its[i] = carried[i]!
-    if (sure === 'lit' && alpha[i]! < 240) its[i] = 0
+    if (sure.lit && alpha[i]! < 240) its[i] = 0
   }
   // What has much of the hue on clear ground, and is no shadow, which fades into it and is of its colour, may be a thing let through.
   const clear = where(alpha.length, (i) => alpha[i]! < 16)
@@ -1115,8 +1102,10 @@ async function keyed(
   )
   const dark = where(alpha.length, (i) => !!clear[i] && !!hole[i] && !fades[i] && !flat(i) && stands[i]! < 0.5)
   const came = (i: number) =>
-    !!hole[i] && !like.patch[i] && (alpha[i]! < 240 ? alpha[i]! < 16 && stands[i]! >= 0.5 : off.some((plane) => Math.abs(plane[i]!) > most))
-  const part = [like.patch, largest(maybe, c, Infinity), largest(dark, c, Infinity)].reduce((a, b) => (sizeOf(a) > sizeOf(b) ? a : b))
+    !!hole[i] && !gone[i] && (alpha[i]! < 240 ? alpha[i]! < 16 && stands[i]! >= 0.5 : off.some((plane) => Math.abs(plane[i]!) > most))
+  const part = [where(gone.length, (i) => !!gone[i] && !goes[i]), largest(maybe, c, Infinity), largest(dark, c, Infinity)].reduce((a, b) =>
+    sizeOf(a) > sizeOf(b) ? a : b,
+  )
   const isPale = (of: readonly number[]) => Math.min(...of) > Math.max(...of) / 2
   const colour = sizeOf(part) ? made.map((plane) => plane.reduce((sum, v, i) => (part[i] ? sum + v : sum), 0) / sizeOf(part)) : ground
   // Where nothing came but what is like the ground, that may be a thing of its very colour.
@@ -1124,7 +1113,23 @@ async function keyed(
   const doubt = {
     share: none ? 1 : sizeOf(part) / sizeOf(hole),
     colour: [colour[0]!, colour[1]!, colour[2]!] as const,
-    ...(part === like.patch ? like.flat && { like: 'gone' as const } : isPale(colour) && { like: 'lit' as const }),
+    lit: isPale(colour),
+    gone,
+  }
+  const enough = DOUBTFUL * sizeOf(hole)
+  const doubtful = largest(
+    where(alpha.length, (i) => !!maybe[i] || !!dark[i]),
+    c,
+    enough,
+  )
+  if (sure.whole && sizeOf(doubtful) >= enough) {
+    const off = await distance(doubtful, c, KEYED.edge * c.unit)
+    for (let i = 0; i < off.length; i++) {
+      if (off[i]! > KEYED.edge * c.unit || alpha[i]! >= 240 || !hole[i] || plain[i]) continue
+      show[i] = 255
+      its[i] = Math.max(0, hue(i, made))
+      for (const [n, plane] of inner.entries()) plane[i] = made[n]![i]!
+    }
   }
   return { show, differs, ground: local, inner, hue: its, doubt }
 }

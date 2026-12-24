@@ -492,7 +492,12 @@ describe('a selection shown to a model that takes no mask', () => {
     const hat = (x: number, y: number) => x > 190 && x < 320 && y > 120 && y < 225
     const shield = (x: number, y: number) => x > 350 && x < 420 && y > 300 && y < 400
     /** A figure with a shield, and the model that draws `made` on it: the grounds it is shown, its phases and what comes of it. */
-    async function drawn(made: (x: number, y: number) => Colour | null | undefined, free = true, fails = false) {
+    async function drawn(
+      made: (x: number, y: number, second: boolean) => Colour | null | undefined,
+      free = true,
+      fails = false,
+      phase?: string,
+    ) {
       const input = ground()
       for (let i = 0; i < SIDE ** 2; i++) {
         const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
@@ -503,12 +508,13 @@ describe('a selection shown to a model that takes no mask', () => {
         grounds.push(at(picture, 5, 5))
         // Paler than it was shown, as such a model gives a ground back.
         const under = at(picture, 5, 5).map((v) => Math.round(v * 0.6 + 40))
-        progress({ fraction: 0.5 })
+        progress({ fraction: 0.5, ...(phase && { phase }) })
         if (fails && grounds.length > 1) throw new Error('引擎已停止')
         const bitmap = { ...picture, data: new Uint8Array(picture.data) }
         for (let i = 0; i < SIDE ** 2; i++) {
           const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
-          const own = made(x, y) ?? (made(x, y) === null || !input.data[i * 4 + 3] ? under : undefined)
+          const says = made(x, y, grounds.length > 1)
+          const own = says ?? (says === null || !input.data[i * 4 + 3] ? under : undefined)
           if (own) bitmap.data.set([...own, 255], i * 4)
         }
         return { bitmap }
@@ -517,7 +523,15 @@ describe('a selection shown to a model that takes no mask', () => {
       const progress = (p: Progress) => phases.add(p.phase)
       const [out] = await instruct(spec, { codec, engine, limits, shown: {}, free, plain: true, progress })
       const seen = (x: number, y: number) => [...out!.bitmap.data.subarray((y * SIDE + x) * 4, (y * SIDE + x) * 4 + 4)]
-      return { grounds, phases: [...phases], hat: seen(250, 170), shield: seen(385, 350) }
+      return {
+        grounds,
+        phases: [...phases],
+        hat: seen(250, 170),
+        shield: seen(385, 350),
+        parts: [365, 405].map((x) => seen(x, 350)[3]),
+        top: seen(405, 308)[3],
+        beside: seen(145, 360)[3],
+      }
     }
     const inHat = (colour: Colour) => (x: number, y: number) => (hat(x, y) ? colour : undefined)
 
@@ -538,17 +552,44 @@ describe('a selection shown to a model that takes no mask', () => {
       expect([grounds, seen[3]]).toEqual([[GREEN], 255])
     })
 
-    it('loses something solid only when it is left out on either ground', async () => {
-      const { grounds, shield: seen } = await drawn((x, y) => (shield(x, y) ? null : undefined))
-      expect([grounds, seen[3]]).toEqual([[GREEN, BLUE], 0])
+    const [OWN, left] = [[40, 146, 78] as Colour, (x: number) => x < 385]
+    it.each<[string, Parameters<typeof drawn>[0], (number | undefined)[]]>([
+      ['all of it is', () => null, [0, 0, 0]],
+      ['one half is, and the other is of the first ground’s colour', (x, _, second) => (second && left(x) ? OWN : null), [255, 0, 0]],
+      ['no part is on both', (x, _, second) => (left(x) !== second ? null : undefined), [255, 255, 255]],
+      ['all but an emerald strip is', (_, y) => (y < 316 ? [15, 130, 80] : null), [0, 0, 255]],
+    ])('loses something solid only where it is left out on either ground: %s', async (_, made, [a, b, top]) => {
+      const { grounds, ...seen } = await drawn((x, y, second) => (shield(x, y) ? made(x, y, second) : undefined))
+      expect(grounds).toEqual([GREEN, BLUE])
+      expect(seen.parts).toEqual([a, b])
+      expect(seen.top).toBe(top)
+    })
+
+    it('has what was left out go from the drawing that shows another thing best', async () => {
+      const { hat: seen, shield: gone } = await drawn((x, y) => (shield(x, y) ? null : inHat([70, 150, 50])(x, y)))
+      expect([seen[3], gone[3]]).toEqual([255, 0])
+      expect(Math.abs(seen[1]! - 150)).toBeLessThanOrEqual(8)
+    })
+
+    it('leaves out the shadow of a thing that is drawn on either ground', async () => {
+      const { grounds, beside } = await drawn((x, y, second) =>
+        x > 110 && x < 180 && y > 300 && y < 420 ? (second ? [25, 40, 72] : [15, 55, 29]) : inHat([200, 40, 40])(x, y),
+      )
+      expect([grounds.length, beside]).toEqual([2, 0])
+    })
+
+    it('is in the words of the engine while that says what it does', async () => {
+      const { grounds, phases } = await drawn(inHat([70, 150, 50]), true, false, '启动引擎')
+      expect([grounds.length, phases]).toEqual([2, ['启动引擎']])
     })
 
     it.each([
       ['a second drawing would cost', false, false, 1],
       ['the second drawing fails', true, true, 2],
-    ])('keeps what was solid, and the first drawing, when %s', async (_, free, fails, drawings) => {
-      const { grounds, shield: seen } = await drawn((x, y) => (shield(x, y) ? null : undefined), free, fails)
-      expect([grounds.length, seen[3]]).toEqual([drawings, 255])
+    ])('stays solid as it was first drawn, a green thing too, when %s', async (_, free, fails, drawings) => {
+      const { grounds, shield: kept, hat: seen } = await drawn((x, y) => (shield(x, y) ? null : inHat([70, 150, 50])(x, y)), free, fails)
+      expect([grounds.length, kept[3], seen[3]]).toEqual([drawings, 255, 255])
+      expect(Math.max(...[70, 150, 50].map((v, n) => Math.abs(v - seen[n]!)))).toBeLessThanOrEqual(8)
     })
   })
 

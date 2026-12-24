@@ -45,7 +45,7 @@ import {
   type Codec,
 } from './edits'
 import { type Colour, farthestFrom, groundFor, laidOn } from './keyGround'
-import { type Doubt, putBack, smaller, widened, wider } from './putBack'
+import { DOUBTFUL, type PutBack, type Sure, putBack, smaller, widened, wider } from './putBack'
 import { sumCosts } from './shared/image'
 import { sizeBlocker, type Box, type Size } from './shared/steps'
 
@@ -672,14 +672,12 @@ export interface InstructSpec extends Pick<EngineAsk, 'prompt' | 'seed'> {
 const resized = (codec: Codec, b: Bitmap, size: Size): Promise<Bitmap> =>
   b.width === size.width && b.height === size.height ? Promise.resolve(b) : codec.resize(b, size.width, size.height)
 
-/** A part of this share of the selection that may be a thing taken for the ground it was drawn on is worth a second drawing. */
-const DOUBTFUL = 0.025
-
 /**
  * `spec.input` edited as `spec.prompt` says, as many times as `spec.count` asks, with the mask `shown` to the model; see
  * `instructPlan`. Where the model seems to have left the mark in, another seed is tried once with `free`, as its calls
  * cost nothing, and the picture with less of the mark is the result; if that still has some, it says so (`Redrawn.note`).
- * So is another ground, where a thing on a cut-out seems taken for the one it was drawn on. No picture is drawn a third time.
+ * So is another ground, where a thing on a cut-out seems taken for the one it was drawn on. No picture is drawn a third
+ * time, and what is in doubt still stays solid.
  */
 export async function instruct(
   spec: InstructSpec,
@@ -729,7 +727,7 @@ export async function instruct(
       const started = performance.now()
       const progress = (p: Progress) =>
         tools.progress(
-          wholeRun({ ...p, fraction: p.fraction ?? 0, ...(phase ? { phase } : {}) }, (performance.now() - started) / 1000, i, count),
+          wholeRun({ ...(phase ? { phase } : {}), ...p, fraction: p.fraction ?? 0 }, (performance.now() - started) / 1000, i, count),
         )
       const drawn = await tools.engine(picture, size, { prompt, seed }, progress)
       const left = shown && seen?.painted ? await unfilled(await resized(codec, drawn.bitmap, size), seen.picture, seen.painted, shown) : 0
@@ -743,7 +741,7 @@ export async function instruct(
       const other = await draw(i + count).catch(() => best)
       if (other.left <= best.left) best = other
     }
-    const put = async ({ drawn }: typeof best, on: Colour | null, sure?: Doubt['like']) =>
+    const put = async ({ drawn }: typeof best, on: Colour | null, sure: Sure = {}) =>
       // Not shown the selection, the model may change what is round it too, which says nothing of the light in it.
       putBack(kept, await resized(codec, drawn.bitmap, box), hole ?? blendMask!, {
         ...(hole ? { erased: !!shown?.erased } : { within: true }),
@@ -754,18 +752,31 @@ export async function instruct(
       bitmap = await resized(codec, best.drawn.bitmap, box)
       if (blendMask) bitmap = await widened(kept, bitmap, hole!)
     } else {
-      let came = await put(best, ground)
+      let [came, on, sure]: [PutBack, Colour | null, Sure] = [await put(best, ground), ground, {}]
       const { doubt } = came
+      let told = false
       if (ground && again && doubt && doubt.share > DOUBTFUL) {
         // On another ground a thing of this one's hue is told for what it is. When that fails, the first is there all the same.
         const other = await sent(farthestFrom(doubt.colour, ground))
         const next = await draw(i, other, '换底色重画').catch(() => undefined)
-        const then = next && (await put(next, other.on))
-        const spoilt = !!next && next.left > Math.max(best.left, LEFT.share)
-        // What was left out comes back as either ground and smoke in the light of it, a thing of the one's colour does not.
-        if (doubt.like && then?.doubt?.like === doubt.like && then.doubt.share > doubt.share / 2) came = await put(best, ground, doubt.like)
-        else if (next && !spoilt && then?.doubt && then.doubt.share < doubt.share) [best, came] = [next, then]
+        let then = next && (await put(next, other.on))
+        if (next && then?.doubt) {
+          // What was left out comes back as either ground, and smoke in the light of it; a thing of the one's colour does not.
+          const { gone, lit, share } = then.doubt
+          const agreed = { gone, lit: lit && doubt.lit && share > doubt.share / 2 }
+          let and: Sure = {}
+          if (agreed.lit || gone.some((v, i) => !!v && !!doubt.gone[i])) {
+            ;[sure, and] = [agreed, { ...agreed, gone: doubt.gone }]
+            ;[came, then] = [await put(best, ground, sure), await put(next, other.on, and)]
+          }
+          // As much in doubt on either is no thing of one ground's colour but a shadow, smoke or glass.
+          const [one, two] = [came.doubt!.share, then.doubt!.share]
+          told = two > one / 2 && two < 2 * one
+          const spoilt = next.left > Math.max(best.left, LEFT.share)
+          if (!spoilt && two < one) [best, came, on, sure] = [next, then, other.on, and]
+        }
       }
+      if (!told && (came.doubt?.share ?? 0) > DOUBTFUL) came = await put(best, on, { ...sure, whole: true })
       bitmap = came.bitmap
     }
     const { drawn, seed, left } = best
