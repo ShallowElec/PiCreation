@@ -364,9 +364,10 @@ export type RunState =
    * same once more, as it costs more than was shown (`offerWords`), and `instead` what may be pressed beside it, as the
    * run waited for an engine that did not start (`EngineWait`).
    * `lane` is where it was, as for a queued run; absent too for one refused before it was queued.
-   * `interrupted` says the run ended without its answer, as one the app was closed on, rather than that it failed: pages
-   * show it apart from a failure, with `message` in the status form, and offer to make the picture again rather than to
-   * retry. `request` is the open request (`OpenRequest`) it ended on, by id, whose job may be waited for again instead.
+   * `interrupted` says the run ended without its answer, as one the app was closed on, or left out edit steps, as the
+   * card was changed under it, rather than that it failed: pages show it apart from a failure, with `message` in the
+   * status form, and offer to make the picture again rather than to retry. `request` is the open request (`OpenRequest`)
+   * it ended on, by id, whose job may be waited for again instead.
    * `partial` says what a generation made before it ended: run again, the card makes the rest (`leftOf`).
    * `detail` is what the engine itself said (plugin-api's `RunError.said`) or the system, which pages keep behind 「详情」.
    */

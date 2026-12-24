@@ -2186,6 +2186,7 @@ export class Session {
         if (!signal.aborted) this.#hold(restOf(kept), run)
         return
       }
+      this.renameModels()
       const chain = this.#chainToRun(node)
       // Sound has no edit steps, and a picture with none on has nothing more to run.
       if (typeof chain === 'string' || !chain.steps.length) return
@@ -2412,6 +2413,9 @@ export class Session {
    */
   #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
     const { at: weighed = NOTHING, how: asked = {}, ordered, collects, more } = this.#weighed.get(node) ?? {}
+    // A card that an undo brought back may name its models as they were called before. What a step makes names them as
+    // they are now, so the step would be out of date at once.
+    this.renameModels()
     const chain = this.#chainToRun(node, asked)
     if (typeof chain === 'string') return chain
     this.#toMake.set(node, new Map(chain.steps.map((s) => [s.id, undefined])))
@@ -2492,14 +2496,18 @@ export class Session {
       if (!step) throw new Error(`没有要运行的这一步：${id}`)
       return step
     }
-    // What stands on the picture as a step's turn comes is what is asked for: it would be out of date at once were it, or
-    // a step before it, changed since. What was sent before is paid, and fetched whatever stands there; a free run may
-    // follow a slider, and shows where that was a moment ago.
+    // What stands on the card as a step's turn comes is what is asked for: it would be out of date at once were it, or a
+    // step before it, changed since. That is of the picture the run began on, whichever is chosen by then, as its steps'
+    // results come back with it; an imported one was replaced. What was sent before is paid, and fetched whatever stands
+    // there; a free run may follow a slider, and shows where that was a moment ago.
     const stands = (id: string): boolean => {
       const now = readImage(this.bus.document.nodes[node])
       if (collects || !now) return collects
-      return free ? stepsOf(now).some((s) => s.id === id && s.on) : !!this.#nextAs(now, id, read, callOf(saved(id)))
+      if (free) return stepsOf(now).some((s) => s.id === id && s.on)
+      const current = now.recipe ? now.results.findIndex((r) => r.asset === currentResult(p)?.asset) : now.current
+      return !!this.#nextAs({ ...now, current }, id, read, callOf(saved(id)))
     }
+    const leftOut = new Set<string>()
     // The step a failure stops on: the first not stored or left out yet, reading what the one before it made.
     let at = 0
     let read = input.asset
@@ -2546,6 +2554,7 @@ export class Session {
           wanted: ({ id }) => {
             if (stands(id)) return true
             this.#toMake.get(node)?.delete(id)
+            leftOut.add(id)
             at++
             return false
           },
@@ -2599,6 +2608,7 @@ export class Session {
       )
       const { id, blocker, detail, retry } = checks[stop] ?? {}
       if (id !== undefined && blocker !== undefined && !free && stands(id)) throw new RunFailure(blocker, { detail, retry })
+      for (const s of steps.slice(runnable.length)) leftOut.add(s.id)
     } catch (error) {
       this.#ends(node, signal)
       const failed = steps[at]
@@ -2624,6 +2634,13 @@ export class Session {
         retry: failure?.retry,
         instead: failure?.instead,
       })
+    }
+    // Steps left out that the card still has to make are not left without a word; the first of them says it.
+    const now = free ? null : readImage(this.bus.document.nodes[node])
+    const left = now && stepsToRun(stepChain(now)).find((l) => leftOut.has(l.step.id))
+    if (left?.input) {
+      const step = { id: left.step.id, input: left.input, call: callOf(left.step) }
+      throw new RunFailure('其余步骤未运行：图片或步骤已更改', { step, interrupted: true })
     }
   }
 

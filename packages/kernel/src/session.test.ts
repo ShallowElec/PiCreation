@@ -2187,8 +2187,9 @@ describe('Session', () => {
     ['one switched off', { off: 't' }, ['1.25']],
     ['one deleted', { deleted: 't' }, ['1.25']],
     ['one deleted, begun with no budget', { deleted: 't', budget: undefined, set: 10 }, ['1.25']],
-    ['those after one deleted under way, begun with no budget', { deleted: 's', budget: undefined, set: 10 }, ['1.25']],
+    ['those after one deleted under way, begun with no budget', { deleted: 's', budget: undefined, set: 10 }, ['1.25', 't fails']],
     ['one deleted that cannot run', { chain: 'sx', deleted: 'x' }, ['0.75']],
+    ['one deleted that cannot run and one after it, which it names', { chain: 'sxu', deleted: 'x' }, ['0.75', 'u fails']],
     ['one deleted after others it was to follow', { chain: 'stu', deleted: 'u' }, ['1.75', '1.75']],
     ['one switched off before the one it fails on', { chain: 'stx', off: 't' }, ['1.25', 'x fails']],
   ])('a run of edit steps leaves out %s, which counts until its turn, as it may be put back', async (_, how, totals) => {
@@ -3179,9 +3180,48 @@ describe('Session', () => {
         if (s.id === 'a') session.execute({ command: 'image.setSteps', args: { id, steps: change(...steps) } }, undefined)
         return makeOne(s, input)
       }
-      const { session, id, run, image } = await edited([...steps], {}, { ...backends, steps: stepsOf(changed) })
+      const { session, id, run, runs, image } = await edited([...steps], {}, { ...backends, steps: stepsOf(changed) })
       await run()
       expect(Object.keys(image()!.outputs)).toEqual(made)
+      const message = '其余步骤未运行：图片或步骤已更改'
+      expect(runs()).toMatchObject([{ state: 'failed', kind: 'steps', interrupted: true, message, step: { id: 'b' } }])
+    })
+
+    it.each<[string, 'queued' | 'under way', (assets: string[]) => [string, object], string[]]>([
+      ['makes all of them, though another picture is chosen before the first', 'queued', () => ['setCurrent', { index: 1 }], ['a', 'b']],
+      ['makes all of them, though another picture is chosen meanwhile', 'under way', () => ['setCurrent', { index: 1 }], ['a', 'b']],
+      ['leaves out those after its picture was removed', 'under way', ([first]) => ['removeResults', { assets: [first] }], ['a']],
+    ])('a run of edit steps %s', async (_, when, change, made) => {
+      const act = () => {
+        const [command, args] = change(image()!.results.map((r) => r.asset))
+        expect(session.execute({ command: `image.${command}`, args: { id, ...args } }, undefined)).toMatchObject({ ok: true })
+      }
+      const make: MakeStep = async (s, input) => {
+        if (s.id === 'a' && when === 'under way') act()
+        return makeOne(s, input)
+      }
+      const using = { ...backends, steps: stepsOf(make) }
+      const { session, id, idle, runs, image } = await edited([step('a'), step('b')], { count: 2 }, using)
+      session.runSteps(id)
+      if (when === 'queued') act()
+      await idle()
+      expect(Object.keys(image()!.outputs)).toEqual(made)
+      expect(runs().map((r) => r.state)).toEqual(made.includes('b') ? [] : ['failed'])
+    })
+
+    it('leaves out the steps after an imported picture was replaced, which the card has instead', async () => {
+      const make: MakeStep = async (s, input) => {
+        const other = { asset: `${'e'.repeat(64)}.png`, width: 96, height: 64 }
+        if (s.id === 'a') session.execute({ command: 'image.replace', args: { id, ...other } }, undefined)
+        return makeOne(s, input)
+      }
+      const { session, create, idle, runs } = await open(APP_NODE_TYPES, { ...backends, steps: stepsOf(make) })
+      const results = [{ asset: await photo(session), width: 96, height: 64 }]
+      const id = create({ ...params(), recipe: null, results, steps: [step('a'), step('b')] })
+      session.runSteps(id)
+      await idle()
+      expect(edits.map((e) => e.split('<')[0])).toEqual(['a'])
+      expect(runs()).toMatchObject([{ state: 'failed', step: { id: 'b' } }])
     })
 
     it.each<[string, StepsRun, string[]]>([
@@ -4596,6 +4636,21 @@ describe('Session.renameModels', () => {
     expect(p.steps[0]?.settings['model']).toBe(renamed)
     expect(p.outputs['s']?.made.step.settings['model']).toBe(renamed)
     expect(stepChain(p).map((l) => l.fresh)).toEqual([true])
+  })
+
+  it.each(['steps', 'generate'] as const)('a run (%s) makes each step once whose model has its former id again', async (kind) => {
+    const field = { type: 'model', title: '模型', task: 'upscale' }
+    const contribution = () => ({ name: '放大', needs: [], settings: { model: field } }) as unknown as EditStepContribution
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...renaming, steps: { ...stepsOf(), contribution } })
+    const steps = ['a', 'b'].map((id) => ({ id, on: true, kind: PAID, version: 1, settings: { model: 'sdxl.safetensors' } }))
+    // As an undo brings back a card deleted before the ids were brought up to date.
+    const id = create({ ...params({ count: 1 }), results: [{ asset: await photo(session), width: 96, height: 64 }], steps })
+    if (kind === 'steps') session.runSteps(id)
+    else session.generate([id])
+    await idle()
+    session.runSteps(id)
+    await idle()
+    expect(edits.map((e) => e.split('<')[0])).toEqual(['a', 'b'])
   })
 
   it('keeps a result current whose model’s id changed while it ran', async () => {
