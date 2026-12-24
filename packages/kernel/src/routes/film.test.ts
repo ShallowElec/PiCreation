@@ -134,9 +134,9 @@ function heldFfmpeg() {
 }
 
 /** An export that waits in its encoding. */
-async function exporting() {
+async function exporting(over: object = {}) {
   const { encoding, ...held } = heldFfmpeg()
-  const request = { ...(await output()), mark: false }
+  const request = { ...(await output()), mark: false, ...over }
   const job = (await kernel.dispatch('exportFilm', [request], { principal: owner, client: 'page-a' })) as FilmJob
   await encoding
   return { job, ...held }
@@ -660,4 +660,30 @@ it('says why an export failed, with what the system said but for its folders, an
   const detail = "ENOSPC: no space left on device, copyfile 'a.mp4'"
   expect(await ended()).toMatchObject({ state: 'failed', error: '磁盘空间不足，腾出空间后重试', detail })
   expect(JSON.stringify(await kernel.dispatch('logs', [], { principal: owner }))).toContain('ENOSPC')
+})
+
+it('saves an exported film and its captions into a folder, beside what is there, and readies the film as a download', async () => {
+  cut = { ...cut, captions: [{ id: 'caption', start: 0, frames: 12, text: '潮声' }] }
+  film = replaceEpisode(film, { ...activeEpisode(film), cuts: [storedCut(cut)] })
+  await save()
+  const { finish, job } = await exporting({ captions: 'srt' })
+  finish()
+  expect(await ended()).toMatchObject({ state: 'done' })
+  const { video, subtitles } = (await saved()).exports[0]!
+  const made = await readFile(kernel.assetPath(video.asset)!)
+  const folder = join(root, '成片')
+  await mkdir(folder)
+  await writeFile(join(folder, '验片.webm'), 'kept')
+
+  const bytes = made.length + Buffer.byteLength(subtitles!)
+  expect(await kernel.dispatch('saveFilm', [job.id, folder], { principal: owner })).toEqual({ files: 2, bytes, folder })
+  expect((await readdir(folder)).toSorted()).toEqual(['验片 (2).srt', '验片 (2).webm', '验片.webm'])
+  expect(await readFile(join(folder, '验片 (2).webm'))).toEqual(made)
+  expect(await readFile(join(folder, '验片.webm'), 'utf8')).toBe('kept')
+
+  const url = (await kernel.dispatch('prepareFilm', [job.id], { principal: owner })) as string
+  const download = kernel.download(url.split('/')[2]!)!
+  const chunks: Uint8Array[] = []
+  await download.send(async (chunk) => void chunks.push(chunk))
+  expect([download.name, Buffer.concat(chunks)]).toEqual(['验片.webm', made])
 })

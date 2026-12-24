@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, rm, stat, writeFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
 import { accountOf, OWNER } from '../auth'
 import {
   contactSheet,
@@ -17,7 +18,8 @@ import {
 import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
-import { day, extensionOf, type PicturePick } from '../shared/delivery'
+import { cleanName, day, extensionOf, type PicturePick } from '../shared/delivery'
+import { readFilm } from '../shared/film'
 import type { Recipe } from '../shared/image'
 import { RECIPE_EXTENSION, recipeFile } from '../shared/recipe'
 import { modelTitle } from '../shared/models'
@@ -103,6 +105,17 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
     return found
   }
 
+  /** The file of the film export `id` made, and what goes with it. */
+  function filmOf(id: string) {
+    const { bus, project } = current()
+    const record = readFilm(bus.document.nodes)
+      .film.episodes.flatMap((episode) => episode.exports)
+      .find((one) => one.id === id)
+    const path = record && project.assetPath(record.video.asset)
+    if (!path) throw new KernelError('not-found', '导出记录已删除')
+    return { path, name: record.name, extension: extname(record.video.asset).slice(1), subtitles: record.subtitles }
+  }
+
   return {
     async exportPictures(options, given, job, ctx) {
       const folder = await jailed(ctx.principal, given)
@@ -157,6 +170,31 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
         }
       } else throw new KernelError('invalid', `the options are not those of a ${kind} download`)
       return prepared.add(download)
+    },
+    async saveFilm(id, given, ctx) {
+      const dir = await jailed(ctx.principal, given)
+      const { path, name, extension, subtitles } = filmOf(id)
+      const base = await freeName(dir, name, extension)
+      const file = join(dir, `${base}.${extension}`)
+      await copyFile(path, file, constants.COPYFILE_EXCL).catch(async (error: NodeJS.ErrnoException) => {
+        // Part of a film, as a full disk leaves it, is not to pass for all of it.
+        if (error.code !== 'EEXIST') await rm(file, { force: true })
+        throw error
+      })
+      const { size } = await stat(file)
+      if (!subtitles) return { files: 1, bytes: size, folder: dir }
+      await writeFile(join(dir, `${await freeName(dir, base, 'srt')}.srt`), subtitles, { flag: 'wx' })
+      return { files: 2, bytes: size + Buffer.byteLength(subtitles), folder: dir }
+    },
+    async prepareFilm(id) {
+      const { path, name, extension } = filmOf(id)
+      return prepared.add({
+        name: `${cleanName(name)}.${extension}`,
+        type: extension === 'webm' ? 'video/webm' : 'video/mp4',
+        async send(write) {
+          for await (const chunk of createReadStream(path)) await write(chunk as Uint8Array)
+        },
+      })
     },
     async recipeText(ids) {
       const texts = await Promise.all(settingsMetas(current().bus.document, ids, modelName, fields).map((meta) => formats.text(meta)))

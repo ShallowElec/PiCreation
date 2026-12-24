@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { exportSchema, sheetSchema, shareSchema, type ExportResult, type ShareInfo } from '../delivery'
 import { absolutePath, call, nodeIds, type CallTable } from '../rpc'
 
+const exportId = z.string().min(1).max(128)
+
 export const deliveryCalls = {
   /** Writes pictures as files into `folder`, never over a file there; `job` names the export in its `export` events. */
   exportPictures: call('own', exportSchema, absolutePath('导出位置'), z.string()).returns<ExportResult>(),
@@ -18,6 +20,10 @@ export const deliveryCalls = {
    * address on this kernel, which serves it, made as it is sent, for 10 minutes.
    */
   prepareDownload: call('view', z.enum(['zip', 'file', 'sheet']), z.union([exportSchema, sheetSchema])).returns<string>(),
+  /** Saves the film export `id` made into `folder`, with its caption file when it has one, never over a file there. */
+  saveFilm: call('own', exportId, absolutePath('保存位置')).returns<ExportResult>(),
+  /** Readies that film as a download, as `prepareDownload` does. */
+  prepareFilm: call('view', exportId).returns<string>(),
   /**
    * The settings of the pictures among the ids that have them, as 复制参数 copies them, in the text other tools read
    * (A1111's `parameters`): the first text the exporters give, a blank line between pictures; null when none gives one.

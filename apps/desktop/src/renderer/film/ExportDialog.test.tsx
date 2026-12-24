@@ -21,6 +21,19 @@ const keys = vi.hoisted(() => {
   return heard
 })
 
+/** The desktop app's own window, while a test has one. */
+const app = vi.hoisted(() => ({ shell: undefined as object | undefined }))
+vi.mock(import('../shell'), async (original) => {
+  const real = await original()
+  return {
+    ...real,
+    get shell() {
+      return app.shell as typeof real.shell
+    },
+    pickPath: () => Promise.resolve('/home/me/成片'),
+  }
+})
+
 const asset = (letter: string, extension: string) => `${letter.repeat(64)}.${extension}`
 const episode = (): Episode => ({
   ...emptyEpisode('episode', '第 1 集'),
@@ -67,7 +80,10 @@ beforeEach(() => {
   }
   store = new Store(session as unknown as Session, { state: 'idle' })
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  app.shell = undefined
+  vi.restoreAllMocks()
+})
 const job = (over: Partial<FilmJob> = {}): FilmJob => ({
   id: 'render',
   kind: 'export',
@@ -94,7 +110,10 @@ const exportRecord = (): FilmExport => ({
     name: ['首帧', '中间帧', '尾帧'][index]!,
   })),
   subtitles: '1\n00:00:00,000 --> 00:00:01,000\n潮水正在上涨\n',
-  warnings: [{ code: 'silence', message: '检测到无声片段', start: 1, end: 1.3 }],
+  warnings: [
+    { code: 'silence', message: '检测到无声片段', start: 1, end: 1.3 },
+    { code: 'black', message: '检测到黑场', start: 0, end: 0.3 },
+  ],
 })
 
 /** The tips of what the dialog greys. */
@@ -140,7 +159,7 @@ it('blocks export on kernel preflight errors and closes only to locate the real 
   expect(page.text()).not.toContain('预检通过')
   await page.click('导出')
   expect(exportFilm).not.toHaveBeenCalled()
-  await page.click('找不到镜头媒体 · 定位')
+  await page.click('找不到镜头媒体定位')
   expect(onClose).toHaveBeenCalledOnce()
   expect(onSelect).toHaveBeenCalledWith('shot')
 })
@@ -197,7 +216,7 @@ it('fills the preflight side with current cut media and output details before a 
 
   expect(page.text()).toContain('待导出预检')
   expect(page.text()).toContain('初剪')
-  expect(page.text()).toContain('0:02 · 1 个画面 · 0 段音频 · 不导出字幕')
+  expect(page.text()).toContain('时长0:02画面1音频0字幕不导出')
   expect(page.text()).toContain('预检通过')
   expect(page.tagged('video')).toEqual([])
   expect(page.tagged('img').map((image) => image.src)).toEqual([`assets/${asset('a', 'png')}`])
@@ -249,8 +268,7 @@ it('shows only a completed kernel export with its real video, inspection frames 
     `assets/${asset('1', 'png')}`,
     `assets/${asset('2', 'png')}`,
   ])
-  expect(page.text()).toContain('检测到 1 段黑场，请核对。')
-  expect(page.text()).toContain('检测到无声片段')
+  expect(page.text()).toContain('有长静音，请核对0:01.0–0:01.3有黑场，请核对0:00.0–0:00.3')
   expect(page.text()).toContain('刚导出')
   expect(page.said()).toEqual(expect.arrayContaining(['下载视频', '下载 SRT']))
 })
@@ -321,7 +339,7 @@ it('returns from a completed file to the current preflight when export options c
   await page.settle()
   expect(page.tagged('video')).toEqual([])
   expect(page.text()).toContain('待导出预检')
-  expect(page.text()).toContain('烧录 0 段')
+  expect(page.text()).toContain('字幕0')
 })
 
 it('counts the lines the caption file will have, one for the two halves of a line that was split', async () => {
@@ -331,7 +349,7 @@ it('counts the lines the caption file will have, one for the two halves of a lin
   const page = mount(<ExportDialog store={store} episode={spoken} onClose={vi.fn()} onSelect={vi.fn()} />)
   await page.type('字幕 烧录字幕', '')
   await page.settle()
-  expect(page.text()).toContain('烧录 2 段')
+  expect(page.text()).toContain('字幕2')
 })
 
 it('closes the export dialog with Escape', async () => {
@@ -378,4 +396,19 @@ it.each([
   await page.settle()
   expect(page.text()).toContain('正在导出')
   expect(page.said().includes('取消')).toBe(stops)
+})
+
+it('saves the film into a folder in the desktop app, and then says where it is and shows it there', async () => {
+  const reveal = vi.fn(() => Promise.resolve())
+  app.shell = { reveal }
+  const { page, done } = await exporting()
+  await done()
+  const save = vi.spyOn(api, 'saveFilm').mockResolvedValue({ files: 2, bytes: 2048, folder: '/home/me/成片' })
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  await page.click('保存视频')
+  await page.settle()
+  expect(save).toHaveBeenCalledWith('render', '/home/me/成片')
+  expect(page.text()).toContain('/home/me/成片')
+  await page.click('在文件夹中显示')
+  expect(reveal).toHaveBeenCalledWith('/home/me/成片')
 })
