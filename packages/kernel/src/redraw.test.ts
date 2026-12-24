@@ -491,16 +491,18 @@ describe('a selection shown to a model that takes no mask', () => {
     const [GREEN, BLUE] = [[0, 177, 64], [30, 90, 210]] // prettier-ignore
     const hat = (x: number, y: number) => x > 190 && x < 320 && y > 120 && y < 225
     const shield = (x: number, y: number) => x > 350 && x < 420 && y > 300 && y < 400
-    /** A figure with a shield, and the model that draws `made` on it: the grounds it is shown, its phases and what comes of it. */
+    /** A figure with a shield, and the model that draws `made` on it: the grounds it is shown, its phases and what comes of it. Drawn at a quarter of the side its places are told for. */
+    const W = SIDE / 4
+    const small = { ...limits, native: W ** 2, maxPixels: W ** 2 }
     async function drawn(
       made: (x: number, y: number, second: boolean) => Colour | null | undefined,
       free = true,
       fails = false,
       phase?: string,
     ) {
-      const input = ground()
-      for (let i = 0; i < SIDE ** 2; i++) {
-        const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
+      const input = ground(W, W)
+      for (let i = 0; i < W ** 2; i++) {
+        const [x, y] = [(i % W) * 4, Math.floor(i / W) * 4]
         input.data.set(shield(x, y) ? [150, 60, 60, 255] : x > 200 && x < 310 && y > 220 ? [180, 120, 80, 255] : [0, 0, 0, 0], i * 4)
       }
       const [grounds, phases]: [number[][], Set<string | undefined>] = [[], new Set()]
@@ -511,18 +513,21 @@ describe('a selection shown to a model that takes no mask', () => {
         progress({ fraction: 0.5, ...(phase && { phase }) })
         if (fails && grounds.length > 1) throw new Error('引擎已停止')
         const bitmap = { ...picture, data: new Uint8Array(picture.data) }
-        for (let i = 0; i < SIDE ** 2; i++) {
-          const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
+        for (let i = 0; i < W ** 2; i++) {
+          const [x, y] = [(i % W) * 4, Math.floor(i / W) * 4]
           const says = made(x, y, grounds.length > 1)
           const own = says ?? (says === null || !input.data[i * 4 + 3] ? under : undefined)
           if (own) bitmap.data.set([...own, 255], i * 4)
         }
         return { bitmap }
       }
-      const spec = { input, mask: mask(SIDE, SIDE, { x: 100, y: 60, width: 350, height: 380 }), prompt: '换一件', seed: 7 }
+      const spec = { input, mask: mask(W, W, { x: 25, y: 15, width: 88, height: 95 }), prompt: '换一件', seed: 7 }
       const progress = (p: Progress) => phases.add(p.phase)
-      const [out] = await instruct(spec, { codec, engine, limits, shown: {}, free, plain: true, progress })
-      const seen = (x: number, y: number) => [...out!.bitmap.data.subarray((y * SIDE + x) * 4, (y * SIDE + x) * 4 + 4)]
+      const [out] = await instruct(spec, { codec, engine, limits: small, shown: {}, free, plain: true, progress })
+      const seen = (x: number, y: number) => {
+        const i = (Math.round(y / 4) * W + Math.round(x / 4)) * 4
+        return [...out!.bitmap.data.subarray(i, i + 4)]
+      }
       return {
         grounds,
         phases: [...phases],
