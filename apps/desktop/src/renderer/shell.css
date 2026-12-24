@@ -3493,11 +3493,12 @@ input.number {
    gaps above its toolbar and cards, so two rows of cards show under them. */
 @media (max-height: 860px) {
   .place {
-    --head: 76px;
+    --head: 104px;
   }
 
   .place-head {
-    padding: 20px 0 12px;
+    /* The agents at work have the corner over it (agent/atWork.css), so that the page does not move as the first comes. */
+    padding: 48px 0 12px;
   }
 
   .place[data-place='models'] .settings-head {
@@ -7921,7 +7922,7 @@ p.offline button {
   }
 
   .place-head {
-    padding: 20px 0 16px;
+    padding: 48px 0 16px;
   }
 
   .place-head h1 {

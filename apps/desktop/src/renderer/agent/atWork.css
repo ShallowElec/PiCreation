@@ -29,19 +29,6 @@
   }
 }
 
-/* A place whose heading has no room over it for the corner makes some. */
-@media (height <= 860px), (width < 640px) {
-  .stage:has(~ .at-work-corner .at-work) .place-head {
-    padding-top: 48px;
-  }
-}
-
-@media (height <= 860px) {
-  .stage:has(~ .at-work-corner .at-work) .place {
-    --head: 104px;
-  }
-}
-
 .at-work-all {
   display: flex;
   justify-content: flex-end;
@@ -76,6 +63,11 @@
   white-space: nowrap;
 }
 
+.agent-who > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .agent-who i {
   flex: none;
   width: 9px;
@@ -103,26 +95,66 @@
 
 .at-work-list li {
   display: grid;
-  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 12px;
   border-radius: 10px;
 }
 
-/* One that did nothing for a while: a line of who, what last and when. */
-.at-work-list li.silent {
+/* One that did nothing for a while: a line of who, what last and when, as tall with 停止 as without. */
+.at-work-list li.folded {
   display: flex;
-  align-items: baseline;
-  padding-block: 8px;
-  color: var(--sr-t3);
+  align-items: center;
+  height: 40px;
+  padding-block: 0;
 }
 
-.at-work-list li.silent p {
-  overflow: hidden;
+.at-work-list li.over {
+  opacity: 0.6;
+}
+
+/* Always two lines, so that no row pushes those below it: its task and what it does, or what its stop came to. */
+.at-work-now {
+  width: 100%;
+  height: 40px;
+  line-height: 20px;
+}
+
+.at-work-now > div {
+  display: flex;
+  gap: 10px;
+}
+
+.at-work-now > div > :first-child {
   flex: 1;
-  color: inherit;
+  min-width: 0;
+}
+
+.at-work-list :is(li.folded > p, .at-work-task, .at-work-now .link) {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.at-work-list li.folded > p {
+  flex: 1;
+}
+
+.at-work-now > div > p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.at-work-now > .at-work-task + div > p {
+  -webkit-line-clamp: 1;
+}
+
+.at-work-now .ui-stat {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .at-work-list time {
@@ -138,6 +170,7 @@
   align-items: center;
   gap: 4px;
   width: 100%;
+  min-height: 28px;
 }
 
 .at-work-list header > .agent-who {

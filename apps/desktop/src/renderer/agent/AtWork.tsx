@@ -151,6 +151,7 @@ function AtWork({ store }: { store: Store }) {
         tip={false}
         description={gone ? doing : doingText(first)}
         menuClass="flyout at-work-list"
+        align="window"
         menu={(close) => <AgentList store={store} agents={agents} stoppedAt={stoppedAt} close={close} />}
       >
         <Who agent={first} />
@@ -174,7 +175,7 @@ function AtWork({ store }: { store: Store }) {
 const Who = ({ agent }: { agent: AgentAtWork }) => (
   <span className="agent-who" style={{ '--agent': agentHue(agent) } as CSSProperties}>
     <i />
-    {agentName(agent)}
+    <span>{agentName(agent)}</span>
   </span>
 )
 
@@ -263,6 +264,8 @@ function AgentList({
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   // There from the start or not at all, as it would push the rows down.
   const [several] = useState(agents.length > 1)
+  // Those long silent take one line from the start; no row changes its height while the list is open.
+  const [folded] = useState(() => new Set(agents.filter((a) => a.silent !== undefined).map((a) => a.id)))
   const going = agents.filter((a) => !a.stopped && !a.locked && a.silent === undefined)
   const allAsks = useStore(store, (s) => s.asks)
   // One for another page of the person's is answered there.
@@ -292,30 +295,29 @@ function AgentList({
       )}
       <ul>
         {rows.map((agent) => {
-          if (!agents.some((a) => a.id === agent.id))
-            return (
-              <li key={agent.id} className="silent">
-                <Who agent={agent} />
-                <p>已结束</p>
-              </li>
-            )
-          const { at, target } = agent.step ?? {}
-          const away = at && AWAY[at]
-          const card = at === 'canvas' ? target : undefined
+          const here = agents.some((a) => a.id === agent.id)
           // Nothing of its goes on, so there is nothing to follow or to stop.
-          if (agent.silent !== undefined)
+          const over = !here || agent.silent !== undefined
+          const { at, target } = agent.step ?? {}
+          const away = !over && !agent.stopped && at && AWAY[at]
+          const card = !over && !agent.stopped && at === 'canvas' ? target : undefined
+          const text = !here ? '已结束' : over ? agent.step && stepText(agent.step, 0) : doingText(agent)
+          const ago = here && agent.silent !== undefined && <time>{Math.max(1, Math.floor((now - agent.silent) / 60_000))} 分钟前</time>
+          if (folded.has(agent.id))
             return (
-              <li key={agent.id} className="silent">
+              <li key={agent.id} className={over ? 'folded over' : 'folded'}>
                 <Who agent={agent} />
-                <p>{agent.step && stepText(agent.step, 0)}</p>
-                <time>{Math.max(1, Math.floor((now - agent.silent) / 60_000))} 分钟前</time>
+                <p>{text}</p>
+                {ago}
+                {!over && <Stop store={store} agent={agent} stoppedAt={stoppedAt} />}
               </li>
             )
           return (
-            <li key={agent.id} className={agent.waiting ? 'waiting' : undefined}>
+            <li key={agent.id} className={over ? 'over' : agent.waiting ? 'waiting' : undefined}>
               <header>
                 <Who agent={agent} />
-                {agent.waiting !== undefined &&
+                {!over &&
+                  agent.waiting !== undefined &&
                   (asks.some((ask) => ask.id === agent.waiting) ? (
                     <button
                       type="button"
@@ -330,7 +332,7 @@ function AgentList({
                   ) : (
                     <Chip tone="warn">等你回答</Chip>
                   ))}
-                {!agent.stopped && (
+                {!over && !agent.stopped && (
                   <button
                     type="button"
                     className="btn small"
@@ -345,33 +347,38 @@ function AgentList({
                     跟随
                   </button>
                 )}
-                <Stop store={store} agent={agent} stoppedAt={stoppedAt} />
+                {!over && <Stop store={store} agent={agent} stoppedAt={stoppedAt} />}
               </header>
-              {agent.task && <p className="at-work-task">{agent.task}</p>}
-              {card && !agent.stopped ? (
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => {
-                    close()
-                    goTo(store, { card: card.id })
-                  }}
-                >
-                  {doingText(agent)}
-                </button>
-              ) : (
-                <p>{doingText(agent)}</p>
-              )}
-              {away && !agent.stopped && (
-                <button type="button" className="link" onClick={() => go(away)}>
-                  在{PLACE_NAMES[away.place as Away]}
-                </button>
-              )}
-              {!!agent.spent?.length && (
-                <Stat label="已花" mono>
-                  {costsText(agent.spent, false)}
-                </Stat>
-              )}
+              <div className="at-work-now">
+                {agent.task && !agent.stopped && <p className="at-work-task">{agent.task}</p>}
+                <div>
+                  {card ? (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        close()
+                        goTo(store, { card: card.id })
+                      }}
+                    >
+                      {text}
+                    </button>
+                  ) : (
+                    <p data-tip={agent.stopped && text}>{text}</p>
+                  )}
+                  {away && (
+                    <button type="button" className="link" onClick={() => go(away)}>
+                      在{PLACE_NAMES[away.place as Away]}
+                    </button>
+                  )}
+                  {ago}
+                  {!!agent.spent?.length && (
+                    <Stat label="已花" mono>
+                      {costsText(agent.spent, false)}
+                    </Stat>
+                  )}
+                </div>
+              </div>
             </li>
           )
         })}

@@ -177,6 +177,18 @@ it('keeps the order of the open list, with one that came since at its end and on
   expect(text().slice(text().indexOf('全部停止'))).toMatch(/Codex.*Gemini已结束.*Kimi.*Claude Code/)
 })
 
+it('folds a row to one line only as the list opens, and until then dims one that fell silent or left', async () => {
+  const { click, say, tagged } = page([agent('Codex', moving), agent('Gemini', { silent: 0 }), agent('Kimi', moving)])
+  const looks = () => tagged('li').map((row) => row.class)
+  await click('Agent：Codex')
+  expect(looks()).toEqual([undefined, 'folded over', undefined])
+  say(agent('Codex', { silent: 0 }), agent('Gemini', moving))
+  expect(looks()).toEqual(['over', 'folded', 'over'])
+  await click('Agent：Codex')
+  await click('Agent：Codex')
+  expect(looks()).toEqual(['folded over', undefined])
+})
+
 it('stops all agents that may be stopped at one press in the list', async () => {
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
   stop.mockClear()
