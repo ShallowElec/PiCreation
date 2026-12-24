@@ -1657,6 +1657,8 @@ describe('a gateway naming the person a request is for', () => {
       for (const listener of listeners) listener(message)
     }
     const people = new Map<string, Person>()
+    /** What the gateway waits for before it answers who someone is. */
+    let personHeld = Promise.resolve()
     /** Each person's projects in the gateway's index, beside the open one, which 阿明 shared. */
     const indexed = new Map<string, string[]>()
     const theirs = (account: string) => (indexed.get(account) ?? []).map((dir) => ({ dir, name: basename(dir) }))
@@ -1685,7 +1687,7 @@ describe('a gateway naming the person a request is for', () => {
                 : ask.op === 'list'
                   ? [{ dir: dirOf(), name: '海边', owner: '阿明' }, ...theirs(ask.account)]
                   : null
-        queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
+        void (ask.op === 'person' ? personHeld : Promise.resolve()).then(() => push({ type: 'answer', id: report.id, value }))
       },
       (listener) => listeners.push(listener),
     )
@@ -1788,6 +1790,29 @@ describe('a gateway naming the person a request is for', () => {
         await staying.next<Presence[]>('clients', (list) => !list.some((p) => p.account === 'b'))
       } finally {
         await Promise.all([gone.close(), staying.close()])
+      }
+    })
+
+    it('counts no one as present whose page left before their stream opened', async () => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      personHeld = promise
+      const leaves = new AbortController()
+      const stream = fetch(`${served.url}events?client=tab-left`, {
+        headers: { authorization: `Bearer ${TOKEN}`, 'x-picreation-principal': person('left', [...ROLES.member]) },
+        signal: leaves.signal,
+      })
+      await vi.waitFor(() => expect(asked).toContainEqual({ op: 'person', account: 'left' }))
+      leaves.abort()
+      await expect(stream).rejects.toThrow()
+      // Answered by when the kernel heard that the page's connection closed, which was before.
+      await fetch(`${served.url}hello`)
+      resolve()
+      const page = await pageOf(person('a', [...ROLES.member]), 'tab-a')
+      try {
+        const present = await page.next<Presence[]>('clients', (list) => list.some((p) => p.account === 'a'))
+        expect(present.map((p) => p.account)).not.toContain('left')
+      } finally {
+        await page.close()
       }
     })
 

@@ -2191,6 +2191,32 @@ describe('sharing a project', () => {
     expect([sent, (await change).status]).toEqual([ends, 200])
   })
 
+  it.each([
+    ['it is no longer shared with them', 'projects.unshare', []],
+    ['they may only view it', 'projects.share', ['view']],
+  ])('opens no event stream of someone with their rights from before %s', async (_, name, role) => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    const stream = get(url, `/p/${project}/events?late`, cookie).then(
+      (answer) => answer.status,
+      () => 'cut',
+    )
+    await vi.waitFor(async () => expect(await heard(project)).toContainEqual({ type: 'late' }))
+    expect((await callGateway(url, owner, name, project, memberId, ...role)).status).toBe(200)
+    expect(await stream).toBe('cut')
+  })
+
+  it('leaves an event stream that is open to its kernel, which says why it ends', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, owner)
+    await get(url, `/p/${project}/events`, cookie)
+    await callGateway(url, owner, 'projects.unshare', project, memberId)
+    const members = (await callGateway(url, owner, 'members.list')).body as { id: string; online: boolean }[]
+    expect(members.find((m) => m.id === memberId)?.online).toBe(true)
+  })
+
   it('lets a call that runs go on to its end, though the project is no longer shared with who made it', async () => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')

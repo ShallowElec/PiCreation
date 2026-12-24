@@ -641,6 +641,8 @@ export async function serve(
    * kernel while the stream is open.
    */
   function events(req: IncomingMessage, res: ServerResponse, client: string | null, principal: Principal, request: string | undefined) {
+    // Its page may have left, or a gateway ended it, while its person was read: its close, heard already, would never end it.
+    if (res.destroyed) return
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')

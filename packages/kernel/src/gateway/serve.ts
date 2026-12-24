@@ -443,14 +443,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for (const res of open.get(id) ?? []) res.destroy()
       queueMicrotask(() => revoking.delete(id))
     }
-    /** The requests passed on to the projects' kernels and not answered yet, each with its person's account (`passOn`). */
-    const passing = new Map<ServerResponse, string>()
+    /** The requests passed on to the projects' kernels and not answered yet, by whom, and which are event streams (`passOn`). */
+    const passing = new Map<ServerResponse, { account: string; events: boolean }>()
     /**
      * Ends what `account` has yet to send whole to any project's kernel, as they may do less than when it began: what they
-     * might do then went ahead of it, and with that the folders shared with them. What came whole runs on to its end.
+     * might do then went ahead of it, and with that the folders shared with them. What came whole runs on to its end, but
+     * for an event stream its kernel has not opened yet, which would go on until its page closes; an open one the kernel
+     * ends itself, saying why.
      */
-    const endUnsent = (account: string) => {
-      for (const [res, of] of passing) if (of === account && !res.req.complete) res.destroy()
+    const endPending = (account: string) => {
+      for (const [res, { account: of, events }] of passing)
+        if (of === account && (events ? !res.headersSent : !res.req.complete)) res.destroy()
     }
     // Before the handlers listen to revocations too, so a device signed out is gone before anyone is told of it.
     const stopRevoke = devices.onRevoke(close)
@@ -472,7 +475,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         people,
         worker,
         archive: new Archive(root),
-        lessened: endUnsent,
+        lessened: endPending,
         online,
         presenceChanged: (notify) => {
           presenceChanged = notify
@@ -486,7 +489,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         projects,
         kernels,
         workerAccounts: (project) => worker.nameAccounts(project),
-        lessened: endUnsent,
+        lessened: endPending,
         shared: (account, project) => streams.emit('projectShared', (c) => (c.account.id === account ? project : undefined)),
         log,
       }),
@@ -543,7 +546,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     ) => {
       if (res.destroyed) return
       track(res, 'agent' in person ? person.agent.id : person.device.id)
-      passing.set(res, person.account.id)
+      passing.set(res, { account: person.account.id, events })
       const request = workerAdmin.open(project, person, events)
       res.on('close', () => {
         passing.delete(res)
