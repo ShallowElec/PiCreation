@@ -92,6 +92,8 @@ export interface Edit {
   set?: string
   /** By the id of the step. It goes nowhere before those are whole. */
   older?: Record<string, Older>
+  /** It gives way where others changed the same, and nobody is asked: the page tidies up with it, which no one chose. */
+  yields?: true
   /** When it is to be saved, in ms as `Date.now` tells them. */
   due: number
   /** When the typing it is of began, if it is of any. */
@@ -331,7 +333,7 @@ export function lay(edits: Edit[], nodes: Nodes, rev: number, answer?: Answer): 
   return shown
 }
 
-function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () => undefined): Map<string, Held> {
+function layOnce(edits: Edit[], nodes: Nodes, rev: number, said: Answer = () => undefined): Map<string, Held> {
   /** The records with all edits so far made on them, and with what can be saved of those. */
   const [shown, saved] = [new Map<string, Held>(), new Map<string, Held>()]
   /** The records in which nobody knows yet whether the project has what an edit so far made of them. */
@@ -350,7 +352,8 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
     return !episode || writes.get(filmId('episode', episode))?.mine || isThere(nodes) || equal(base, itself) ? itself : undefined
   }
   const left = edits.filter((edit) => {
-    const { flight, writes } = edit
+    const { flight, writes, yields } = edit
+    const answer: Answer = yields ? () => 'theirs' : said
     const [clashes, met]: [Asked[], Set<string>] = [[], new Set()]
     const firsts = [...writes.keys()].flatMap((id) => (shown.has(id) ? [] : [[id, first(id, writes)] as const]))
     for (const [id, params] of firsts) for (const records of [shown, saved]) records.set(id, params)
@@ -359,8 +362,8 @@ function layOnce(edits: Edit[], nodes: Nodes, rev: number, answer: Answer = () =
     if (flight && !flight.over && !(flight.stored && isHere)) {
       for (const [id, write] of writes) {
         // It stays as it was sent, but for an answer, which is about what stood there then.
-        const said = (clash: Clash) => answer({ id, clash })
-        const { base, shown: mine, clashes: asked } = place(id, write.base, write.mine, write.was, said, write.doubt)
+        const settled = (clash: Clash) => answer({ id, clash })
+        const { base, shown: mine, clashes: asked } = place(id, write.base, write.mine, write.was, settled, write.doubt)
         Object.assign(write, { base, mine, sent: place(id, write.base, write.sent, base).shown })
         clashes.push(...asked.map((clash) => ({ id, clash })))
         // Until it is known, what stands there tells best whether that has it: only the screen goes by it.

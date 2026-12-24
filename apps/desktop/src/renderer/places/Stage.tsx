@@ -11,6 +11,7 @@ import { DEFAULT_BACKGROUND, type CanvasBackground } from '../background'
 import { Backdrop } from './Backdrop'
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { Camera } from '../canvas/camera'
+import { Part } from '../chrome/Part'
 import { Finder } from '../chrome/settings/Finder'
 import { ServersPlace } from '../chrome/servers/Servers'
 import { PluginsPlace } from '../chrome/settings/Plugins'
@@ -323,11 +324,15 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
               {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin; 服务器 has none. */}
               {place === 'plugins' ? (
                 <div className="place-main single">
-                  <PluginsPlace store={store} where={where} sections={list} />
+                  <Part id="place plugins" at={where}>
+                    <PluginsPlace store={store} where={where} sections={list} />
+                  </Part>
                 </div>
               ) : place === 'servers' ? (
                 <div className="place-main single">
-                  <ServersPlace store={store} />
+                  <Part id="place servers">
+                    <ServersPlace store={store} />
+                  </Part>
                 </div>
               ) : (
                 <div className={`place-main${list.length > 1 && !tabbed ? '' : ' single'}`}>
@@ -381,7 +386,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
 
 /** A section's page; one a place holds alone, or one under a tab, has no title of its own, as the place's heading or the tab names it already. */
 function Page({ store, section, titled, tab }: { store: Store; section: SectionDef; titled: boolean; tab: boolean }) {
-  const { name, Component } = section
+  const { id, name, Component } = section
   const intro =
     useStore(store, (s) => (holds(s, 'admin') ? undefined : section.memberIntro) ?? (s.server ? section.serverIntro : undefined)) ??
     section.intro
@@ -391,7 +396,11 @@ function Page({ store, section, titled, tab }: { store: Store; section: SectionD
         {titled && <h2>{name}</h2>}
         <p>{intro}</p>
       </header>
-      {Component && <Component store={store} />}
+      {Component && (
+        <Part id={`place ${id}`}>
+          <Component store={store} />
+        </Part>
+      )}
     </div>
   )
 }
