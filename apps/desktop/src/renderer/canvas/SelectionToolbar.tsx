@@ -5,7 +5,7 @@
  * only ⋯; several cards get the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
  * `selection.bar` or `frame.bar`.
  */
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readImage, stepChain } from '@picreation/kernel/shared/image'
 import { staleSteps } from '@picreation/kernel/shared/steps'
@@ -19,8 +19,11 @@ import { cardActions, lined, type CardAction, type PictureVerbs } from './cardAc
 import { IconMenu, MenuAction } from './controls'
 import { useStepChecks } from './EditLayer'
 import { toolbarSpot } from './geometry'
-import { useLostCheck } from './hooks/useCheck'
+import { useActionsCheck } from './hooks/useCheck'
 import type { View } from './view'
+
+/** Whether the toolbar around is in sight: what one out of sight says it costs, nobody was shown. */
+const Seen = createContext(true)
 
 /** Screen px the toolbar keeps from what is selected. */
 const GAP = 12
@@ -46,6 +49,7 @@ export function SelectionToolbar({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const [seen, setSeen] = useState(true)
   useLayoutEffect(() => {
     const place = () => {
       const b = box()
@@ -63,6 +67,7 @@ export function SelectionToolbar({
       const at = toolbarSpot(shown, size, room(), covered, GAP)
       // Hidden, not unmounted, while the selection is out of sight, so it is back as it comes back in.
       ref.current.style.visibility = at ? '' : 'hidden'
+      setSeen(at !== null)
       if (at) ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
     }
     place()
@@ -70,7 +75,9 @@ export function SelectionToolbar({
   })
   return (
     <div ref={ref} className="toolbar2d">
-      <div className="toolbar2d-pill">{children}</div>
+      <div className="toolbar2d-pill">
+        <Seen value={seen}>{children}</Seen>
+      </div>
     </div>
   )
 }
@@ -164,7 +171,7 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
   useStepChecks(store, id, p && staleSteps(stepChain(p)).length > 0 ? p : null, useEditSteps(store))
   const narrow = useNarrow()
   const key = useKeyOf(store)
-  const check = useLostCheck(store, id)
+  const check = useActionsCheck(store, id, useContext(Seen))
   if (!node) return null
   const actions = cardActions(store, [id], verbs, key, null, check)
   // On a phone, 图生视频 wins the last free spot over 做同款; if it is unavailable, 做同款 remains visible.
@@ -174,7 +181,7 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
       {actions
         .filter((a) => a.bar && !(demoteSame && a.id === 'same'))
         .map((a) => (
-          <ActionButton key={a.id} action={a} compact={narrow && a.id !== 'imageToVideo'} />
+          <ActionButton key={a.id} action={a} compact={narrow && a.id !== 'imageToVideo' && !a.paid} />
         ))}
       <MoreMenu store={store} menu="node.bar">
         {(close, anchor) =>

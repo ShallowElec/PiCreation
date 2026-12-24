@@ -29,7 +29,7 @@ import { useEditSteps } from '../../registry'
 import { lostJob, useStore, type Store } from '../../store'
 import { stateTip } from '../../ui/labels'
 import { useStepChecks } from '../EditLayer'
-import { offered, type SaidCost } from '../prices'
+import { offered, useDrawn, variantOf, type SaidCost } from '../prices'
 import { checked, mayCharge, unpricedRun, type RunCost } from '../RecipeBar'
 import {
   blockerWords,
@@ -186,10 +186,25 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
   }, [answers])
 }
 
-/** The check of picture `id` while its run button only waits for a job it lost, for the 重新生成 beside it in the menus. */
-export function useLostCheck(store: Store, id: string | undefined): ModelCheck[] | null {
-  const lost = useStore(store, (s) => id !== undefined && lostJob(s, id) !== undefined)
-  return useCheck(store, lost && id !== undefined ? id : '', NO_OTHERS)
+/** What another picture of `recipe` with none of its edit steps, as 变体 makes, costs by `check`; null while that says none. */
+export const variantCost = (recipe: Recipe, check: readonly Pick<ModelCheck, 'result'>[] | null, backend: BackendInfo) =>
+  check?.[0]?.result.ok ? pressCost(recipe, recipe.count, [], check, NO_STEPS, backend) : null
+
+/**
+ * The check of the one picture `id` for its actions (`cardActions`), whose 变体 costs what it says while they are `seen`:
+ * its key pays that and no more (`act.createVariant`). Without an answer that names one, its run is what says why.
+ */
+export function useActionsCheck(store: Store, id: string | undefined, seen = true): ModelCheck[] | null {
+  const check = useCheck(store, id ?? '', NO_OTHERS)
+  const doc = useStore(store, (s) => s.doc)
+  const recipe = id === undefined ? undefined : readImage(doc.nodes[id])?.recipe
+  const backend = useStore(store, (s) => s.backend)
+  // Whether 重新生成 is among them changes with it.
+  useStore(store, (s) => id !== undefined && lostJob(s, id))
+  const refused = check?.[0]?.result.ok === false
+  const said = refused ? { steps: {} } : recipe && variantCost(recipe, check, backend)?.said
+  useDrawn(store, seen && id !== undefined && said ? { [variantOf(id)]: said } : null)
+  return check
 }
 const NO_OTHERS: act.ModelPick[] = []
 

@@ -128,7 +128,7 @@ const commands = [
 ]
 
 const PROMPT = '灯塔亮了，船来了'
-const backend = { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] }
+const backend = { models: [], backends: [], runsOn: {}, capabilities: [], samplers: [], schedulers: [], controls: [] }
 
 /** A page on a project with picture `p`, made with `PROMPT`, which text `t` feeds; `editor` says how its edits are. */
 function open() {

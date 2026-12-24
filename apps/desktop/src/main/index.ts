@@ -20,6 +20,7 @@ import {
   MessageChannelMain,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   safeStorage,
   session,
   shell,
@@ -881,7 +882,14 @@ const beforeMove = {
 const underWay = async () => callKernel<Work>('admin/work', await adminSecret(), [], AbortSignal.timeout(ANSWER_MS))
 
 /**
- * Asks, before the kernel stops, about changes that are not saved, a film being exported, then each remote machine and
+ * How long the computer is taken to be shutting down once it says so. A person may call that off, as macOS lets them, and
+ * nothing tells of it.
+ */
+const SHUTDOWN_MS = 60_000
+let shutdownAt = -Infinity
+
+/**
+ * Asks, before the kernel stops, about changes that are not saved, a film being exported, tasks cut off, then each remote machine and
  * Colab GPU that would go on billing without it. One stopped already, as a server's window needs none, has nothing to
  * ask about.
  */
@@ -895,6 +903,7 @@ const askKernel = async () =>
       const { film } = await underWay()
       return film?.kind === 'export' ? film.cut : null
     },
+    generating: async () => (Date.now() - shutdownAt < SHUTDOWN_MS ? { runs: 0, billed: false } : (await underWay()).ended),
     machines: listMachines,
     serverLoad: async (m) => {
       const entry = m.transport.kind === 'ssh' ? servers.list.onMachine(m.id, m.transport.server?.address) : undefined
@@ -973,6 +982,7 @@ if (proxying) {
   void app
     .whenReady()
     .then(async () => {
+      powerMonitor.on('shutdown', () => (shutdownAt = Date.now()))
       // The window is all canvas; on macOS the menu stays, since the system bar holds it and Cmd+Q lives there.
       if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
       // The system's own dialogs, as the security questions that must stay out of the page's reach, are drawn dark

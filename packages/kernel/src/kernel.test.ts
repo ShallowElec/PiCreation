@@ -115,7 +115,14 @@ it.each([
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
-    expect(await kernel.admin('work', [])).toEqual({ unsaved: null, runs: [], turns: 0, film: null, downloads: [] })
+    expect(await kernel.admin('work', [])).toEqual({
+      unsaved: null,
+      runs: [],
+      ended: { runs: 0, billed: false },
+      turns: 0,
+      film: null,
+      downloads: [],
+    })
     expect((await kernel.session()).notice).toBe(`无法打开上次的项目「damaged」：${why}`)
   } finally {
     await kernel.close()
@@ -1696,6 +1703,24 @@ it.each<[string, (kernel: Kernel, before: string, dir: string) => Promise<string
   }
 })
 
+it('says once, as the project opens, that some of its tasks are lost, though it was exported before', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  const lost = async () => (await kernel.session()).lostTasks
+  try {
+    const { project } = await kernel.session()
+    await kernel.newProject()
+    await writeFile(KeptRuns.fileOf(join(dir, 'data'), project.dir), '[{"paid":')
+    await kernel.exportProject({ dir: project.dir, folder: dir })
+    expect(await lost()).toBeUndefined()
+    await kernel.openProject(project.dir)
+    expect([await lost(), await lost()]).toEqual([{ project: project.name, mayBill: true }, undefined])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('deletes what is kept of a project along with it as it has been in the trash for 30 days', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const [dataDir, projectsDir] = [join(dir, 'data'), join(dir, 'projects')]
@@ -1707,12 +1732,14 @@ it('deletes what is kept of a project along with it as it has been in the trash 
     return kept
   }
   for (const folder of [at, dirname(runs)]) await mkdir(folder, { recursive: true })
-  await writeFile(runs, '[]')
+  const damaged = `${runs}.damaged-1`
+  for (const file of [runs, damaged]) await writeFile(file, '[]')
   await (await shares()).create(at, '作品', [])
   const kernel = await createKernel({ dataDir, projectsDir, version: '1.2.3', fakeBackend: true })
   try {
     await kernel.listProjects()
-    expect([existsSync(at), existsSync(runs), (await shares()).list(at)]).toEqual([false, false, []])
+    expect([at, runs, damaged].map((path) => existsSync(path))).toEqual([false, false, false])
+    expect((await shares()).list(at)).toEqual([])
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })

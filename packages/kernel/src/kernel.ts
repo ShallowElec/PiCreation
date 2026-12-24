@@ -132,6 +132,7 @@ import {
   type Channel,
   type Events,
   type History,
+  type LostTasks,
   type Preferences,
   type Session as SessionInfo,
   type Settings,
@@ -593,6 +594,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     : null
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
+  let lostTasks: LostTasks | undefined
 
   const logs = new Logs((batch) => emit('log', batch), {
     file: join(dataDir, 'logs', 'kernel.log'),
@@ -1429,7 +1431,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     let opened: Session
     let takeBack: (() => Promise<void>) | undefined
     try {
-      const { name: called, start } = await openSession(parts, dir, name)
+      const { name: called, start } = await openSession(parts, dir, name, (lost) => void (lostTasks = lost))
       const closing = session
       if (closing !== leaving?.givenUp) await refuseUnsaved(closing)
       // Before the one open closes, as a full disk may refuse it.
@@ -1581,8 +1583,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     serverCancel,
   }
   const takeNotice = () => {
-    const once = notice
-    notice = undefined
+    const once = { ...(notice && { notice }), ...(lostTasks && { lostTasks }) }
+    notice = lostTasks = undefined
     return once
   }
 
@@ -1750,6 +1752,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       async () => ({
         unsaved: (await session?.unsaved()) ?? null,
         runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
+        ended: session?.endedByQuitting() ?? { runs: 0, billed: false },
         turns: (await agent.state(OWNER)).running.length,
         film: session?.films.job?.state === 'running' ? { kind: session.films.job.kind, cut: session.films.job.cut } : null,
         downloads: downloads().downloads.map(({ state }) => ({ state })),
