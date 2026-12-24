@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
@@ -653,7 +653,10 @@ export function Inspector({
               aria-label="配音素材"
               value={replacementSource?.asset ?? ''}
               disabled={replacementUnavailable}
-              onChange={(event) => setReplacement((current) => ({ ...current, [sound.id]: event.currentTarget.value }))}
+              onChange={(event) => {
+                const { value } = event.currentTarget
+                setReplacement((current) => ({ ...current, [sound.id]: value }))
+              }}
             >
               {!sound.source && <option value="">无素材</option>}
               {audioSources.map((source) => (
@@ -903,6 +906,10 @@ export function Inspector({
       if (!next) return fail('请在可拆分的字幕文字中放置光标')
       applyChange(next, captionTracks)
     }
+    const keepCaret = (event: SyntheticEvent<HTMLTextAreaElement>) => {
+      const { selectionStart } = event.currentTarget
+      setCaptionCaret((current) => ({ ...current, [caption.id]: selectionStart }))
+    }
     return (
       <>
         <Section title="字幕">
@@ -933,8 +940,8 @@ export function Inspector({
             value={caption.text}
             readOnly={unavailable}
             onChange={(event) => writeCaption(caption, event.currentTarget.value)}
-            onSelect={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
-            onMouseUp={(event) => setCaptionCaret((current) => ({ ...current, [caption.id]: event.currentTarget.selectionStart }))}
+            onSelect={keepCaret}
+            onMouseUp={keepCaret}
           />
           <ActionRow>
             <button type="button" disabled={unavailable} onClick={split}>
