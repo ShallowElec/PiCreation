@@ -25,6 +25,7 @@ import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../s
 import { NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { lengthText } from '../shared/shotLength'
+import { captionFont, type CaptionFont } from './captionFont'
 import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
@@ -61,7 +62,7 @@ interface BlackInterval {
   end: number
 }
 interface ExportWarning {
-  code: 'black' | 'silence' | 'duration-drift' | 'encoder' | 'incomplete-media'
+  code: 'black' | 'silence' | 'duration-drift' | 'encoder' | 'incomplete-media' | 'caption-size'
   message: string
   start?: number
   end?: number
@@ -536,12 +537,13 @@ function trackSound(sound: PlayedSound, cut: PlayedCut): string[] {
   return filters
 }
 
-function captionStyle(cut: PlayedCut): string {
+function captionStyle(cut: PlayedCut, font: CaptionFont | undefined): string {
   // FFmpeg converts SRT to ASS at PlayResY 288. Pixel values here would scale twice on HD exports.
   const height = 288
-  const size = number(((cut.captionSize ?? 4.4) * height) / 100)
+  const size = number(((cut.captionSize ?? 4.4) * height * (font?.line ?? 1)) / 100)
   const margin = Math.round(height * 0.08)
-  return `Fontsize=${size},MarginV=${margin},Alignment=2,Bold=1,Outline=1,Shadow=0.5`
+  const name = font?.name === undefined ? '' : `Fontname=${font.name},`
+  return `${name}Fontsize=${size},MarginV=${margin},Alignment=2,Bold=1,Outline=1,Shadow=0.5`
 }
 
 /**
@@ -581,7 +583,7 @@ function pictureOf(
   part: Part,
   cut: PlayedCut,
   encoder: VideoEncoder,
-  { burn, mark }: { burn: boolean; mark: boolean },
+  { burn, mark }: { burn?: string | undefined; mark: boolean },
 ): { read: ClipInput[]; graph: string } {
   // A part that opens on a dissolve starts from the last frame of the clip before it, which it reads for that alone.
   const lead = part.from > 0 && dissolveFrames(clips[part.from]!.clip) > 0
@@ -624,12 +626,8 @@ function pictureOf(
   const finish = [
     ...(lead ? ['trim=start_frame=1', 'setpts=PTS-STARTPTS'] : []),
     // The captions are timed by the film.
-    ...(burn
-      ? [
-          `setpts=PTS+${part.start}/(${cut.fps}*TB)`,
-          `subtitles=filename=captions.srt:force_style='${captionStyle(cut)}'`,
-          'setpts=PTS-STARTPTS',
-        ]
+    ...(burn !== undefined
+      ? [`setpts=PTS+${part.start}/(${cut.fps}*TB)`, `subtitles=filename=captions.srt:force_style='${burn}'`, 'setpts=PTS-STARTPTS']
       : []),
     encoder.upload?.filter ?? 'null',
   ]
@@ -810,6 +808,11 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   const captions = join(options.dir, 'captions.srt')
   const text = options.captions === 'srt' ? srt : withoutMarkup(srt, options.captions, options.format)
   if (options.captions !== 'none' && srt) await writeFile(captions, text, 'utf8')
+  const burnt = options.captions === 'burn' && srt !== ''
+  const font = burnt
+    ? await captionFont(text, options.dir, (args) => run(options.runtime, args, { cwd: options.dir, signal: options.signal }))
+    : undefined
+  const burn = burnt ? captionStyle(cut, font) : undefined
   const layers = layersOf(clips, sounds, cut)
   const audioEncoder = audioEncoderFor(options.format, options.runtime.encoders)
   if (layers.length && !audioEncoder) throw new KernelError('unavailable', '没有可用的音频编码器')
@@ -856,7 +859,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   /** Encodes the film's picture with `by`; answers what to say when that failed although every clip can be read. */
   const encode = async (by: VideoEncoder): Promise<string | undefined> => {
     for (const [n, part] of parts.entries()) {
-      const { read, graph } = pictureOf(clips, part, cut, by, { burn: options.captions === 'burn' && srt !== '', mark: !!options.mark })
+      const { read, graph } = pictureOf(clips, part, cut, by, { burn, mark: !!options.mark })
       const frames = await ffmpeg(
         [
           ...(by.upload?.device ?? []),
@@ -938,6 +941,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     inspection.warnings.push({ code: 'duration-drift', message: '导出时长与时间线不一致，请检查后再发布' })
   }
   for (const what of incomplete) inspection.warnings.push({ code: 'incomplete-media', message: `${what}的文件不完整，请检查后再发布` })
+  if (burnt && !font) inspection.warnings.push({ code: 'caption-size', message: '读不出字幕字体的尺寸，烧录的字幕可能比预览小' })
   // The check before the export may have promised H.264.
   if (options.format === 'mp4' && encoder.codec === 'AV1')
     inspection.warnings.push({ code: 'encoder', message: '视频使用 AV1 编码，旧设备可能无法播放' })

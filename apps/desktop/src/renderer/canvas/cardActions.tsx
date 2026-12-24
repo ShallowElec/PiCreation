@@ -21,7 +21,7 @@ import {
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
-import { staleSteps } from '@picreation/kernel/shared/steps'
+import { staleSteps, stepsToRun } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -235,13 +235,15 @@ export function cardActions(
   // Making the picture anew runs its steps after it, at what the page last said they cost then.
   const { entries } = store.state.contributions
   const made = links.length ? (lastStepChecks(entries, first ?? '', true) ?? lastStepChecks(entries, first ?? '')) : undefined
-  const after = countSteps(remadeLinks(doc, first ?? ''), made?.checks ?? new Map())
+  const remade = remadeLinks(doc, first ?? '')
+  const after = countSteps(remade, made?.checks ?? new Map())
   const anew = making && answer?.ok ? pressCost(making, making.count, [], [{ result: answer }], after, backend) : null
   const another = p?.recipe && variantCost(p.recipe, check, backend)
   const takes = another && p?.recipe && (another.seconds ?? usualSeconds(backend, doc, p.recipe))
   const price = another ? about(another) : ''
   const time = takes ? aboutSeconds(takes) : ''
   const settings = one && mayUseImage ? readFilm(doc.nodes).film.entities.filter(takesPictures) : []
+  const steps = stepsToRun(remade).length
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -252,7 +254,7 @@ export function cardActions(
         id: 'variant',
         label: `变体${price || (time && ` ${time}`)}`,
         group: 'make',
-        about: ['换种子重新生成', price && time].filter(Boolean).join('，'),
+        about: ['换种子重新生成', steps > 0 && `不包含 ${steps} 个编辑步骤`, price && time].filter(Boolean).join('，'),
         icon: <icon.Variant />,
         hint: key('variant'),
         paid: !!price,
