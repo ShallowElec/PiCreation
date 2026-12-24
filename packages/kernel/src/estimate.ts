@@ -5,8 +5,9 @@
 import type { Cost } from '@picreation/plugin-api'
 import type { Job } from './backend'
 import { pastShown } from './editSteps'
-import { money, type Recipe } from './shared/image'
-import { priceOf, type JobCheck, type ShownPrice } from './shared/places'
+import type { Stopped } from './runs'
+import { money, sumCosts, type Recipe } from './shared/image'
+import { dearerWords, offerOfAll, priceOf, type JobCheck, type Offer, type ShownPrice } from './shared/places'
 
 /** What an estimate asks of the backends. */
 export interface Pricing {
@@ -57,4 +58,18 @@ export async function dearer(
   const asSaid = said && then && then.amount > 0 ? { ...cost, amount: (cost.amount * said.amount) / then.amount } : cost
   const past = pastShown([asSaid], said ? [said] : [], [cost])
   return past ? { why: past.why, one } : null
+}
+
+/** What the first of the pictures that stopped together (`Stopped`), which had `made` some before, says of them all, and what its 重试 runs. */
+export function stoppedWords({ why, of }: Stopped, made: number): { message: string; retry: Offer } {
+  const costs = sumCosts(of.flatMap((o) => o.price.cost ?? []))
+  const before = sumCosts(of.flatMap((o) => o.told ?? []))
+  const because = (before.length && pastShown(costs, before, costs)?.why) || why
+  const unit = of[0]?.unit ?? ''
+  const left = `${of.reduce((sum, o) => sum + o.left, 0)} ${of.every((o) => o.unit === unit) ? unit : '项'}未生成`
+  const message =
+    of.length > 1
+      ? `${made ? `已生成 ${made} ${unit}：其余 ` : ''}${left}，${costs.length ? `共约 ${costs.map(money).join(' + ')}` : '按其价格计费'}。${because}`
+      : `${made ? `已生成 ${made} ${unit}，第 ${made + 1} ${unit}未生成：` : ''}${dearerWords({ why: because }, costs)}`
+  return { message, retry: offerOfAll(Object.fromEntries(of.map((o) => [o.node, o.price]))) }
 }

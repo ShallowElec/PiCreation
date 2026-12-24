@@ -158,6 +158,12 @@ const failedSchema = z.object({
   step: failedStepSchema.optional(),
   until: z.string().optional(),
   retry: offerSchema.optional(),
+  stopped: z
+    .object({
+      why: z.string(),
+      of: z.array(z.object({ node: z.string(), left: z.int(), unit: z.string(), price: shownPriceSchema, told: costSchema.optional() })),
+    })
+    .optional(),
   instead: offerSchema.optional(),
   lane: z.object({ id: z.string(), slots: z.int().min(1) }).optional(),
   from: z.json().optional(),

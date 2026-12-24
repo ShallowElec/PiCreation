@@ -42,7 +42,6 @@ import {
   shownAsset,
   stepChain,
   sumCosts,
-  money,
   type GridAxis,
   type ImageParams,
   type Input,
@@ -90,14 +89,14 @@ import { drawsAlike, type Backends, type Job, type Runner, type TaskCall } from 
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
 import { mediaSeconds } from './mediaLength'
-import { pastShown, stepsProblem, type ContributedStep, type EditSteps, type StepInput, type StepJob } from './editSteps'
+import { stepsProblem, type ContributedStep, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { fileSays } from './label/file'
 import { madeIn } from './label/made'
 import { appCommands } from './commands'
-import { dearer, estimate, type Pricing } from './estimate'
+import { dearer, estimate, stoppedWords, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
 import { keepWordsOnUndo } from './shotCommands'
 import { undoTarget, visitTurn } from './undo'
@@ -441,6 +440,7 @@ export class Session {
         const p = readImage(this.bus.document.nodes[node])
         return p ? stepChain(p) : []
       },
+      stopped: stoppedWords,
       cancelWaiting: (node) => {
         if (!this.#keeping) this.#callOff(node)
       },
@@ -1849,13 +1849,14 @@ export class Session {
         if (kept.results.length && !this.finishGeneration(kept, kept.results.length - unseen)) throw error
         const { job, index: made } = kept
         if (!made || signal.aborted) throw error
-        const { fixes = [], code, request, retry } = error as Partial<RunFailure>
+        const { fixes = [], code, request, retry, stopped } = error as Partial<RunFailure>
+        const partial = { made, of: job.recipe.count }
+        if (stopped) throw new RunFailure((error as Error).message, { retry, stopped, partial })
         const unit = unitOf(job)
-        // One still open at its platform did not fail, nor did one that was not sent for its price, which says how many
-        // others stopped with it.
-        const words = `已生成 ${made} ${unit}${retry?.all ? '' : `，第 ${made + 1} ${unit}${request ? '' : retry ? '未生成' : '失败'}`}`
+        // One still open at its platform did not fail, nor did one that was not sent for its price.
+        const words = `已生成 ${made} ${unit}，第 ${made + 1} ${unit}${request ? '' : retry ? '未生成' : '失败'}`
         const { message, detail } = worded(because(words, error), this.#accountNeeded)
-        throw new RunFailure(message, { fixes, code, detail, request, retry, partial: { made, of: job.recipe.count } })
+        throw new RunFailure(message, { fixes, code, detail, request, retry, partial })
       } finally {
         this.#agreed.delete(kept.job.node)
         const left = sent?.id ?? call?.id
@@ -1947,13 +1948,9 @@ export class Session {
     if (!others.length) return undefined
     for (const { job } of others) this.runs.cancel(job.node)
     const all = [{ job: first.job, left: first.job.recipe.count - first.index, price, told }, ...others]
-    const costs = sumCosts(all.flatMap((o) => o.price.cost ?? []))
-    const before = sumCosts(all.flatMap((o) => o.told?.cost ?? []))
-    const units = new Set(all.map((o) => unitOf(o.job)))
-    const count = `${all.reduce((sum, o) => sum + o.left, 0)} ${units.size > 1 ? '项' : unitOf(first.job)}`
-    const words = `${first.index ? '其余 ' : ''}${count}未生成，${costs.length ? `共约 ${costs.map(money).join(' + ')}` : '按其价格计费'}`
-    const retry = offerOfAll(Object.fromEntries(all.map((o) => [o.job.node, o.price])))
-    return new RunFailure(`${words}。${(before.length && pastShown(costs, before, costs)?.why) || why}`, { retry })
+    const of = all.map((o) => ({ node: o.job.node, left: o.left, unit: unitOf(o.job), price: o.price, told: o.told?.cost }))
+    const { message, retry } = stoppedWords({ why, of }, first.index)
+    return new RunFailure(message, { retry, stopped: { why, of } })
   }
 
   /** Keeps a run as it is now, and lets go of the paid request `done`, whose results it has. */

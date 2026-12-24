@@ -1660,12 +1660,17 @@ describe('Session', () => {
           }),
       }),
     }
-    const { ids, made, stopped, press } = await several([{ count: 3 }, {}], rising)
+    const { session, ids, made, stopped, press, idle } = await several([{ count: 3 }, {}], rising)
     await press([at(0.75), at(0.25)])
     expect({ made: made(), stopped: stopped().map((r) => [r.node, r.message, r.partial]) }).toEqual({
       made: [1, 0],
       stopped: [[ids[0], '已生成 1 张：其余 3 张未生成，共约 ¥1.20。运行前显示的是 ¥1.00', { made: 1, of: 3 }]],
     })
+    session.generate([ids[1]!], undefined, new Map(), new Map(), { prices: { [ids[1]!]: at(0.4) } })
+    expect(stopped().map((r) => [r.message, r.retry])).toEqual([
+      ['已生成 1 张，第 2 张未生成：重试约 ¥0.80。运行前显示的是 ¥0.75', { ...at(0.8), places: {} }],
+    ])
+    await idle()
   })
 
   it('one of several already sent at the price shown is made, though the price goes up for another that stops', async () => {
@@ -1698,11 +1703,25 @@ describe('Session', () => {
     })
   })
 
-  it('a picture run by itself is no longer among those the 重试 of the ones it stopped with makes', async () => {
-    const { session, ids, stopped, press, idle } = await several([{}, {}, {}])
-    await press(ids.map(() => at(0.1)))
-    session.generate([ids[1]!], undefined, new Map(), new Map(), { prices: { [ids[1]!]: at(0.25) } })
-    expect(stopped().map((r) => r.retry)).toEqual([{ cost: yuan(0.5), places: {}, all: { [ids[0]!]: at(0.25), [ids[2]!]: at(0.25) } }])
+  it.each([
+    ['', false],
+    [', also once the app was closed and opened again', true],
+  ])('a picture run by itself is no longer among those the ones it stopped with say were not made, nor their 重试%s', async (_, closed) => {
+    const first = await several([{}, {}, {}])
+    const { ids } = first
+    await first.press(ids.map(() => at(0.1)))
+    if (closed) await first.session.close(true)
+    const { session, runs, idle } = closed ? await open(APP_NODE_TYPES, platform) : first
+    if (closed) session.resume()
+    const says = [1, 2].map((i) => {
+      session.generate([ids[i]!], undefined, new Map(), new Map(), { prices: { [ids[i]!]: at(0.25) } })
+      return runs().flatMap((r) => (r.state === 'failed' ? [[r.message, r.retry]] : []))
+    })
+    const two = { cost: yuan(0.5), places: {}, all: { [ids[0]!]: at(0.25), [ids[2]!]: at(0.25) } }
+    expect(says).toEqual([
+      [['2 张未生成，共约 ¥0.50。运行前显示的是 ¥0.20', two]],
+      [['重试约 ¥0.25。运行前显示的是 ¥0.10', { ...at(0.25), places: {} }]],
+    ])
     await idle()
   })
 
