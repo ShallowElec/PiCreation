@@ -344,6 +344,8 @@ interface Running {
   ended?: Promise<void>
   /** It stands aside (`Aside`); once it has its answer, `back` gives it its lane's next free slot. */
   aside?: { back?(): void }
+  /** Called off, and what it runs on has not answered that in time (`unanswered`). */
+  unanswered?: true
   /** Called off for another run of its node, which starts once it has ended (`start`). */
   replaced?: true
 }
@@ -385,6 +387,7 @@ export class RunQueue {
         ...(phase ? { phase } : {}),
         ...(asking(running) ? { asking: true } : {}),
         ...(running.abort.signal.aborted ? { stopping: true } : {}),
+        ...(running.unanswered ? { unanswered: true } : {}),
         ...(progress.step ? { step: progress.step } : {}),
         ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(progress.overdue ? { overdue: true } : {}),
@@ -734,6 +737,15 @@ export class RunQueue {
   /** Whether the run under way for `node` was called off, which takes a moment to end. */
   stopping(node: string): boolean {
     return !!this.#runningOf(node)?.abort.signal.aborted
+  }
+
+  /**
+   * What the runs called off for `reason` run on has not answered that in time. They keep their place, as the GPU may
+   * still be taken, until it answers or the person restarts it.
+   */
+  unanswered(reason: unknown): void {
+    for (const running of this.#running) if (running.abort.signal.reason === reason) running.unanswered = true
+    this.#changed()
   }
 
   /** Waits for the runs under way to end, however each ends; the runs still queued are not waited for. */

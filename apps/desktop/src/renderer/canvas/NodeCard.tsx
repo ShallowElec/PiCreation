@@ -74,6 +74,7 @@ import {
   draftText,
   newEstimate,
   Failed,
+  isUnanswered,
   LacksMenu,
   LikeButton,
   OVER_STYLE,
@@ -349,7 +350,7 @@ function RunDot({
       : look === 'paused'
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
-          ? (run.waits?.why ?? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`)
+          ? (run.waits?.why ?? (isUnanswered(run) ? phaseOf(run) : `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`))
           : `${waitText(run)}${queue ? `：第 ${queue.position} 位` : starting ? `：${starting}` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }

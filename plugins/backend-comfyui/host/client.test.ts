@@ -314,7 +314,7 @@ describe('the ComfyUI client', () => {
     }
 
     it.each<[string, (comfy: Comfy, follow: Follow) => Promise<unknown>]>([
-      ['the proxy failed as it was sent', (comfy, follow) => comfy.run({}, follow, ({ prompt }) => (sent = prompt))],
+      ['the proxy failed as it was sent', (comfy, follow) => comfy.run({}, follow, ({ prompt }) => void (sent = prompt))],
       [
         'the proxy fails as it is picked up after a restart',
         (comfy, follow) => comfy.resume({ prompt: (sent = 'p-1'), client: 'c' }, follow),

@@ -629,6 +629,9 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     return { outputs, invalid }
   }
 
+  /** Whether one of `calls` names `job.<key>`: without it nothing finds the job again. */
+  const asksFor = (key: string, ...calls: unknown[]) => new RegExp(`\\bjob\\.${key}\\b`).test(JSON.stringify(calls))
+
   /** Whether `answer`, which holds no file, says that the platform would not make one. */
   const refused = ({ outputs }: ProviderOperation, answer: Json) =>
     outputs.refusal?.some(({ path, values }) => select(answer, path).some((v) => !values || among(values, v)))
@@ -666,7 +669,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       // One request makes the picture and answers only once it is made, so it may take longer than an answer usually
       // does: a slow model's own time, with room to spare.
       answer = await submit(Math.max(ANSWER_MS, (model?.seconds ?? 0) * 3000))
-      if (linked(op.outputs, answer)) job.submitted({ operation: name, job: {}, answer })
+      if (linked(op.outputs, answer)) await job.submitted({ operation: name, job: {}, answer })
     } else {
       if (!op.poll) throw new Error(`operation ${name} keeps a job but does not say how to poll it`)
       if (!resumed) {
@@ -679,7 +682,10 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           }),
         )
         vars['job'] = found
-        job.submitted({ operation: name, job: found })
+        const lacks = Object.entries(op.job).find(([key]) => found[key] === undefined && asksFor(key, op.poll, op.result))
+        if (lacks)
+          throw Object.assign(new CallFailed(MESSAGES.unnumbered), { code: 'missing', said: `no ${lacks[1]} in the answer to the request` })
+        await job.submitted({ operation: name, job: found })
       }
       following = { name, op, poll: op.poll, vars, job, grace }
       answer = await follow(following)

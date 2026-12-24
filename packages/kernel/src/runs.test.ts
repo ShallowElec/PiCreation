@@ -95,6 +95,24 @@ describe('RunQueue', () => {
     return vi.waitUntil(() => ctl.started.includes('a'))
   })
 
+  it('says that what a stopped run is on does not answer, and starts the next once that run has ended', async () => {
+    const { runs, ctl, states, settle } = queue()
+    const ends = Promise.withResolvers<void>()
+    let reason: unknown
+    runs.add('a', (signal) => ends.promise.then(() => Promise.reject((reason = signal.reason) as Error)), LOCAL_LANE)
+    runs.start(['b'])
+    const stop = new Error('cancelled')
+    runs.unanswered(stop)
+    expect(states()[0]).not.toHaveProperty('unanswered')
+    runs.cancel('a', stop)
+    runs.unanswered(stop)
+    await settle()
+    expect([states()[0], ctl.started]).toEqual([expect.objectContaining({ node: 'a', stopping: true, unanswered: true }), []])
+    ends.resolve()
+    await settle()
+    expect([reason, states().map((s) => s.node), ctl.started]).toEqual([stop, ['b'], ['b']])
+  })
+
   it('runs those behind a run that asks the person, which goes on in the next free place once answered', async () => {
     const { runs, ctl, states, settle } = queue()
     runs.start(['a', 'b', 'c'])

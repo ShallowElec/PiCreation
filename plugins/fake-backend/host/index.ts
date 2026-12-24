@@ -150,7 +150,7 @@ export function activate(context: PluginContext): void {
       const seed = r.seed ?? Math.floor(Math.random() * 2 ** 31)
       if (r.kind === 'video') {
         const submitted: VideoJob = { id: randomUUID(), seed, ready: Date.now() + jobMs }
-        job.submitted(submitted)
+        await job.submitted(submitted)
         return collect(r, submitted, job)
       }
       if (r.kind !== 'image') throw new Error('演示引擎只会生成图片和视频')

@@ -1014,6 +1014,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       tellPersons()
     },
     event: (event) => emit('plugin', event),
+    silent: (reason) => session?.runs.unanswered(reason),
   })
   const computers = ownFolders
   ownFolders = () => [...computers(), ...library.folders(), ...plugins.workerPlugins().map((plugin) => plugin.dir)]
