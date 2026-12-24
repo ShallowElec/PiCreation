@@ -3,10 +3,10 @@ import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
 import { fitChange, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
-import { useId, useState, type ChangeEvent } from 'react'
+import { useId, useState, type ChangeEvent, type ReactNode } from 'react'
 import { failureOf } from '../../shared/failure'
 import * as act from '../actions'
-import { api } from '../bridge'
+import { api, randomId } from '../bridge'
 import { cancelLabel, DraftGo, isStopping } from '../canvas/CardControls'
 import { useNewPicture } from '../canvas/hooks/useNewPicture'
 import { Said } from '../said'
@@ -72,6 +72,14 @@ export function SettingPicture({
   }
   return (
     <div className="setting-picture" role="group" aria-label={`${entity.name} 参考图`}>
+      {writes && isFrozen(film, store.state.doc.nodes, entity) && (
+        <NextNotes
+          key={entity.current}
+          entity={entity}
+          as="input"
+          save={(notes) => void changeFilm(store, (now) => withNotes(now, entity.id, notes, randomId()))}
+        />
+      )}
       {writes && !isFrozen(film, store.state.doc.nodes, entity) && (
         <input
           className="setting-picture-notes"
@@ -101,7 +109,7 @@ export function SettingPicture({
             onChange={(event) => void upload(event)}
           />
         </label>
-        {mayRun && <FromNotes key={entity.current} store={store} entity={entity} made={made.own} />}
+        {mayRun && <FromNotes key={entity.current} store={store} entity={entity} />}
       </div>
       {open && choices.length > 0 && (
         <div className="setting-picture-choices" id={list}>
@@ -131,8 +139,43 @@ export function SettingPicture({
   )
 }
 
+/** The 说明 of a version of `entity` that stays as it is: 保存新版本 has what was written here be the next one's. */
+export function NextNotes({
+  entity,
+  as: Field,
+  save,
+  children,
+}: {
+  entity: Entity
+  as: 'input' | 'textarea'
+  save(notes: string): void
+  children?: ReactNode
+}) {
+  const { notes = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
+  const [text, setText] = useState(notes)
+  return (
+    <>
+      <Field
+        className={Field === 'input' ? 'setting-picture-notes' : undefined}
+        aria-label={`${entity.name} 说明`}
+        placeholder="说明"
+        value={text}
+        onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText(event.target.value)}
+      />
+      {(Field === 'textarea' || text !== notes) && (
+        <div className="film-library-frozen">
+          {children}
+          <button type="button" onClick={() => save(text)}>
+            保存新版本
+          </button>
+        </div>
+      )}
+    </>
+  )
+}
+
 /** 生成 of a picture of `entity` from its 说明, as a card of the canvas. */
-function FromNotes({ store, entity, made }: { store: Store; entity: Entity; made: ReadonlySet<string> }) {
+function FromNotes({ store, entity }: { store: Store; entity: Entity }) {
   const { notes = '', avoid = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
   const [base, setBase] = useState(() => act.newRecipe(store))
   const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: avoid }
@@ -142,7 +185,7 @@ function FromNotes({ store, entity, made }: { store: Store; entity: Entity; made
     [...s.runs.values()].find(
       ({ node, state }) =>
         ['queued', 'running'].includes(state) &&
-        (made.has(node) || readImage(s.doc.nodes[node])?.recipe?.prompt === recipe.prompt),
+        (madeHere(store, entity.id).own.has(node) || readImage(s.doc.nodes[node])?.recipe?.prompt === recipe.prompt),
     ),
   )
   const ordering = useStore(store, (s) => s.starting.has(entity.id))

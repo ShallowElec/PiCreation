@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { filmId, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -141,4 +142,81 @@ it.each([
   const entity = readFilm(nodes).film.entities[0]!
   await givePicture(store, entity, { asset: `${'b'.repeat(64)}.png`, kind: 'image', name: '定妆' })
   expect(said.mock.calls.map(([text]) => text)).toEqual([says])
+})
+
+it('orders one picture however often 生成 is pressed, and says 生成中 until its run is over', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const { store, execute, of } = twoPeople()
+  const [answer, answered] = [Promise.withResolvers<never>(), { ok: true, rev: 0, result: { id: 'made' } } as never]
+  execute.mockReset().mockReturnValue(answer.promise)
+  const ran = vi.spyOn(api, 'run').mockResolvedValue({})
+  const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined as never)
+  const [board, library] = [of('林夏'), of('林夏')]
+  await board.settle(() => vi.advanceTimersByTime(400))
+  const press = board.tagged('button').find((b) => b.class === 'card2d-run')!
+  expect(press['disabled']).toBeUndefined()
+  await board.click('生成')
+  for (const page of [board, library]) expect(page.text()).toContain('生成中')
+  await board.settle(() => answer.resolve(answered))
+  await vi.waitFor(() => expect(ran).toHaveBeenCalledTimes(1))
+  // The kernel has taken the run but not told of it yet.
+  expect(board.text()).toContain('生成中')
+  await board.settle(() => store.set({ runs: new Map([['made', { node: 'made', state: 'queued', kind: 'generate' }]]) }))
+  await board.click('取消排队')
+  expect(cancel).toHaveBeenCalledWith('made')
+  await board.settle(() => store.set({ runs: new Map() }))
+  expect(board.text()).not.toContain('生成中')
+  expect(execute).toHaveBeenCalledTimes(1)
+})
+
+it('asks for the same picture again when the answer to the first press was lost', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const { execute, of } = twoPeople()
+  execute.mockReset().mockRejectedValue(new TypeError('fetch failed'))
+  const page = of('林夏')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成')
+  await vi.waitFor(() => expect(page.text()).not.toContain('生成中'))
+  await page.click('生成')
+  const asks = execute.mock.calls.map(([ask]) => ask)
+  expect(asks.length).toBeGreaterThan(2)
+  expect(new Set(asks.map((ask) => JSON.stringify(ask))).size).toBe(1)
+  expect(asks[0]).toHaveProperty('id')
+})
+
+it('keeps the 说明 of a person whose shots were made, and writing it makes the next version', async () => {
+  const { store, execute, nodes } = twoPeople()
+  const asset = `${'d'.repeat(64)}.png`
+  const recipe = defaultRecipe(store.state.settings, store.state.backend, '')
+  const made = { recipe, inputs: [], cast: [{ entityId: 'lin', revisionId: 'v1', pictures: [] }] }
+  const params = {
+    name: '镜头 1',
+    recipe: null,
+    results: [{ asset, width: 8, height: 8, made }],
+    current: 0,
+    size: 320,
+    steps: [],
+    outputs: {},
+  }
+  const all = {
+    ...nodes,
+    ...storyOf('s1', '她回头'),
+    ...linOf(undefined, 's1'),
+    shot: { id: 'shot', type: 'image', position: { x: 0, y: 0 }, params },
+  }
+  store.set({ doc: { nodes: all, edges: {} } })
+  const film = openFilm(readFilm(all).film, { cuts: {} })
+  const lin = film.entities.find(({ name }) => name === '林夏')!
+  const page = mount(<SettingPicture writes store={store} film={film} entity={lin} give={() => undefined} />)
+  await page.type('林夏 说明', '长发')
+  expect(execute).not.toHaveBeenCalled()
+  await page.click('保存新版本')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
+  expect(execute.mock.lastCall![0]).toMatchObject({
+    command: 'film.save',
+    args: { put: [{ params: { revisions: [{ id: 'v1', notes: '短发' }, { notes: '长发' }] } }, { id: 'shot/episode-1/s1' }] },
+  })
 })

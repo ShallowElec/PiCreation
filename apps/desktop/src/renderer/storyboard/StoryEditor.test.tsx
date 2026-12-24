@@ -1206,3 +1206,20 @@ it('缺参考 offers the people the script has speak who are not there yet in an
   const { put } = execute.mock.lastCall![0].args as { put: { params: { name?: string; kind?: string } }[] }
   expect(put.flatMap(({ params }) => (params.kind === 'character' ? [params.name] : []))).toEqual(['林夏', '陈伯', 'Mary'])
 })
+
+it('缺参考 offers the place of a shot that names no person, once and until there is a setting for it', async () => {
+  const execute = takeCommands()
+  const scene = '内景 码头，深夜，小雨。'
+  const shots = ['s1', 's2'].map((id) => ({ ...makeShot({ action: '海面', scene }), id }))
+  draftHarness.initial = { title: '潮声', script: '', shots }
+  const [story] = Object.values(storyOf('s1', '海面', { scene }))
+  const store = storyStore({ document: { nodes: { [story!.id]: { ...story!, params: { ...story!.params, shots } } }, edges: {} } })
+  store.set({ workspace: 'board' })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('缺参考 2')
+  await shown.click('添加场景「码头」')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+  const { put } = execute.mock.lastCall![0].args as { put: { params: { kind?: string; references?: object[] } }[] }
+  expect(put.filter(({ params }) => params.kind)).toMatchObject([{ params: { name: '码头', kind: 'place' } }])
+  expect(put.filter(({ params }) => params.references?.length)).toHaveLength(2)
+})

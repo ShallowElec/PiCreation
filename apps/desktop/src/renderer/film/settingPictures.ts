@@ -76,13 +76,19 @@ export function withCurrent<F extends Film>(film: F, entityId: string): F {
   return { ...film, episodes }
 }
 
-/** `film` with setting `entityId`, as it is now, described as `notes` say. */
-export const withNotes = <F extends Film>(film: F, entityId: string, notes: string): F => ({
-  ...film,
-  entities: film.entities.map((one) =>
-    one.id === entityId ? { ...one, revisions: one.revisions.map((r) => (r.id === one.current ? { ...r, notes } : r)) } : one,
-  ),
-})
+/**
+ * `film` with setting `entityId` described as `notes` say: in place, or as a new version `next` where the one it is at stays
+ * as it is, which the shots that wait for its picture go on to.
+ */
+export function withNotes<F extends Film>(film: F, entityId: string, notes: string, next?: string): F {
+  const entities = film.entities.map((one) => {
+    if (one.id !== entityId) return one
+    if (next === undefined) return { ...one, revisions: one.revisions.map((r) => (r.id === one.current ? { ...r, notes } : r)) }
+    const current = one.revisions.find(({ id }) => id === one.current)!
+    return { ...one, revisions: [...one.revisions, { ...current, id: next, created: Date.now(), notes }], current: next }
+  })
+  return next === undefined ? { ...film, entities } : withCurrent({ ...film, entities }, entityId)
+}
 
 /**
  * How many shots of the open episode's storyboard go by an older version of setting `entityId`, how many of the others',
