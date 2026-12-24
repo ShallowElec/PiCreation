@@ -5,6 +5,8 @@
  * nothing of it after a restart, so a run is never resumed: the app runs it again.
  */
 import { readFile, writeFile } from 'node:fs/promises'
+import * as http from 'node:http'
+import * as https from 'node:https'
 import { join } from 'node:path'
 import type {
   Backend,
@@ -97,17 +99,62 @@ function told(error: unknown, model: string, vae: boolean): unknown {
   return Object.assign(new Error(message), { code, said: error.said })
 }
 
-/** Calls the API and reads its JSON answer; a failure says what went wrong in words for the user. */
-async function call<T>(server: Server, path: string, options: { body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
-  const { body, signal } = options
+/**
+ * Posts as `fetch` does, but waits for the answer without end: `fetch` gives up on an answer that has not begun after
+ * 5 minutes, and the WebUI begins one only once the picture is made. A computer that is gone still ends the wait, as
+ * Node's agent has TCP ask after it. A connection of its own, as the WebUI may be closing one it was asked on before.
+ */
+async function post(
+  url: string,
+  { headers, ...init }: { headers: Record<string, string>; body: string; signal?: AbortSignal },
+  moved = false,
+) {
+  const { body, signal } = init
+  const response = await new Promise<Response>((resolve, reject) => {
+    const { request } = url.startsWith('https:') ? https : http
+    request(url, { method: 'POST', headers: { ...headers, connection: 'close' }, ...(signal ? { signal } : {}) }, (answer) => {
+      const chunks: Buffer[] = []
+      answer.on('error', reject)
+      answer.on('data', (chunk: Buffer) => chunks.push(chunk))
+      answer.on('end', () => {
+        const { location } = answer.headers
+        resolve(
+          new Response(chunks.length ? Buffer.concat(chunks) : null, {
+            status: answer.statusCode!,
+            headers: location ? { location } : {},
+          }),
+        )
+      })
+    })
+      .on('error', reject)
+      .end(body)
+  })
+  // The two that keep a POST one, which a proxy in front of the WebUI may answer with; the login stays with its host.
+  const location = response.status === 307 || response.status === 308 ? response.headers.get('location') : null
+  if (!location || moved) return response
+  const next = new URL(location, url)
+  const { authorization: _, ...open } = headers
+  return post(next.href, { ...init, headers: next.origin === new URL(url).origin ? headers : open }, true)
+}
+
+/**
+ * Calls the API and reads its JSON answer; a failure says what went wrong in words for the user. `long` is for a run,
+ * which is answered once the picture is made.
+ */
+async function call<T>(server: Server, path: string, options: { body?: unknown; signal?: AbortSignal; long?: boolean } = {}): Promise<T> {
+  const { body, signal, long } = options
   const late = () => (signal?.reason as Error | undefined)?.name === 'TimeoutError'
   const timeout = () => runError(`WebUI 在 ${LIST_TIMEOUT_MS / 1000} 秒内没有响应，将自动重试`, 'webui_timeout')
-  const response = await fetch(`${server.base}${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
+  const url = `${server.base}${path}`
+  const sent = {
     headers: { ...server.headers, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     ...(signal ? { signal } : {}),
-  }).catch((error: unknown) => {
+  }
+  const response = await (
+    long
+      ? post(url, { ...sent, body: JSON.stringify(body) })
+      : fetch(url, { ...sent, ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }) })
+  ).catch((error: unknown) => {
     if (late()) throw timeout()
     if (signal?.aborted) throw error
     throw runError(`无法连接到 ${serverName(server.base)} 上的 WebUI：请确认它已用 --api 参数启动`, 'webui_unreachable')
@@ -513,6 +560,7 @@ export class WebUiBackend implements Backend {
       const made = call<{ images: string[]; info: string }>(server, `/sdapi/v1/${r.init ? 'img2img' : 'txt2img'}`, {
         body,
         signal: request.signal,
+        long: true,
       }).finally(() => (settled = true))
       const [answer] = await Promise.all([made, this.#watch(server, r, job, () => settled)])
       if (!Array.isArray(answer.images) || typeof answer.images[0] !== 'string')

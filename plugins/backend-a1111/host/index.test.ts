@@ -551,6 +551,48 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     expect(received.find((r) => r.path === '/sdapi/v1/txt2img')?.json).not.toHaveProperty('scheduler')
   })
 
+  it('waits for a picture longer than `fetch` waits for an answer to begin', async () => {
+    // Where Node keeps what `fetch` sends through; its limit is 5 minutes.
+    const limits = globalThis as unknown as Record<symbol, { constructor: new (options: { headersTimeout: number }) => never }>
+    const key = Symbol.for('undici.globalDispatcher.2')
+    const { url } = await webui({
+      ...generating('txt2img'),
+      'GET /never': () => new Promise(() => {}),
+      // Asked after the run, so the run's limit is over once this one's is.
+      'POST /sdapi/v1/txt2img': async () => {
+        await expect(fetch(`${url}/never`)).rejects.toMatchObject({ cause: { code: 'UND_ERR_HEADERS_TIMEOUT' } })
+        return { images: [Buffer.from(PICTURE).toString('base64')], info: '{}' }
+      },
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 5 })
+    await backend.refresh()
+    const usual = limits[key]!
+    limits[key] = new usual.constructor({ headersTimeout: 50 })
+    try {
+      const made = await backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)
+      expect(made.outputs).toHaveLength(1)
+    } finally {
+      limits[key] = usual
+    }
+  })
+
+  it('follows a proxy that sends the run on, and keeps the login from another host', async () => {
+    const { url, received } = await webui(generating('txt2img'))
+    const proxy = createServer((req, res) => void res.writeHead(307, { location: `${url}${req.url}` }).end()).listen(0, '127.0.0.1')
+    await new Promise((resolve) => proxy.once('listening', resolve))
+    try {
+      const at = { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, auth: 'me:secret' }
+      const backend = new WebUiBackend(credentials(at), { pollMs: 0 })
+      await backend.refresh()
+      const made = await backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job(at).context)
+      expect(made.outputs).toHaveLength(1)
+      expect(received.find((r) => r.path.endsWith('txt2img'))?.headers.authorization).toBeUndefined()
+    } finally {
+      proxy.closeAllConnections()
+      proxy.close()
+    }
+  })
+
   it('interrupts the WebUI when the run is cancelled', async () => {
     let interrupted: () => void = () => {}
     const interrupt = new Promise<void>((resolve) => (interrupted = resolve))
