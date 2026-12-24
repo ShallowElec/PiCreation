@@ -52,8 +52,19 @@ export const holder = ({ device, account }: Caller): Principal => ({
   expiresAt: null,
 })
 
-/** Answers the call `name` of `caller`. */
-export async function gatewayCall(name: string, req: IncomingMessage, res: ServerResponse, caller: Caller, handlers: GatewayHandlers) {
+/**
+ * Answers the call `name` of `caller`. Its body may be held back for minutes, so once it came `signedOut` looks again: it
+ * turns the request away, and says so, when the caller was disabled or their device signed out by then. Nothing ends the
+ * call itself at that, as a device that signs itself out is answered.
+ */
+export async function gatewayCall(
+  name: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  caller: Caller,
+  handlers: GatewayHandlers,
+  signedOut: () => boolean,
+) {
   if (!Object.hasOwn(GATEWAY_CALLS, name)) return failed(res, 'not-found', `no call ${name}`)
   const call = name as GatewayCall
   const why = refusal(holder(caller), GATEWAY_CALLS[call].scope)
@@ -65,6 +76,7 @@ export async function gatewayCall(name: string, req: IncomingMessage, res: Serve
     if (error instanceof TooLarge || error instanceof SyntaxError) return failed(res, 'invalid', error.message)
     throw error
   }
+  if (signedOut()) return
   try {
     const args = parseArgs(GATEWAY_CALLS[call], sent) as unknown[]
     const handler = handlers[call] as (...args: unknown[]) => unknown

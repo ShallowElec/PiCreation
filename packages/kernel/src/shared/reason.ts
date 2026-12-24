@@ -115,7 +115,7 @@ const ENGLISH = /[A-Za-z] [a-z]{2,}/
  * text would be read again from each of them.
  */
 const PAUSE = /[\n:：,，;；。！？]/
-const UP_TO_FILE = /^[^「]*\p{Script=Han}[^\s.「」\p{Script=Han}]*\.[A-Za-z][A-Za-z0-9]{0,11}(?![A-Za-z0-9])/u
+const UP_TO_FILE = /^[^「]*\p{Script=Han}[^\s「」\p{Script=Han}]*\.[A-Za-z][A-Za-z0-9]{0,11}(?![A-Za-z0-9])/u
 
 /** Whether `text` is a sentence in Chinese by its words, and not for a file it names, quoted or after words in English. */
 function isChinese(text: string): boolean {

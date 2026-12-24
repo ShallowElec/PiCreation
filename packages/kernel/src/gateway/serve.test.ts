@@ -1,7 +1,8 @@
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { request, ServerResponse } from 'node:http'
+import { request, ServerResponse, type IncomingMessage } from 'node:http'
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1321,6 +1322,13 @@ describe("a server's members and their devices", () => {
     }
   })
 
+  it('answers a device that removes itself, and lets it in no more', async () => {
+    const { url, cookie } = await signedInOwner()
+    const [own] = (await callGateway(url, cookie, 'devices.list')).body as { id: string }[]
+    expect((await callGateway(url, cookie, 'devices.remove', own!.id)).status).toBe(200)
+    expect((await callGateway(url, cookie, 'me')).status).toBe(401)
+  })
+
   it("never lets one person list, remove or let in another's devices", async () => {
     const { url, cookie: a } = await signedInOwner()
     const b = await member(url, a, '小红')
@@ -1911,6 +1919,22 @@ describe('disabling and deleting a member', () => {
     expect((await sitesCall(url, token, 'downloadModel')).status).toBe(401)
   })
 
+  it('passes on no call of a member’s extension once they are disabled while their project’s kernel starts', async () => {
+    const { url: before, owner, cookie, id, project } = await withMember()
+    const { token } = await extension(before, cookie)
+    await stop(running[0]!)
+    const { url } = await start()
+    // The kernel waits for its folder's lock before it starts.
+    const release = await takeLock(join(root, 'kernels', project, '.lock'))
+    const answer = sitesCall(url, token, 'downloadModel')
+    await vi.waitFor(async () =>
+      expect(await (await get(url, `/p/${project}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' }),
+    )
+    expect((await callGateway(url, owner, 'members.disable', id)).status).toBe(200)
+    await release()
+    expect((await answer).status).toBe(401)
+  })
+
   it('tells the owner’s pages of a disabled member once, not once more for each device signed out', async () => {
     const { url, owner, id } = await withMember()
     const events = await gatewayEvents(url, owner)
@@ -2060,7 +2084,10 @@ describe('sharing a project', () => {
     },
   )
 
-  it('refuses an upload of someone the project stopped being shared with while the disk was looked at', async () => {
+  it.each([
+    ['the project stopped being shared with', 'projects.unshare', 404],
+    ['the owner disabled', 'members.disable', 401],
+  ] as const)('refuses an upload of someone %s while the disk was looked at', async (_, call, status) => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
     await opened(url, project, cookie)
@@ -2074,9 +2101,10 @@ describe('sharing a project', () => {
       body: 'png',
     })
     await looking
-    await callGateway(url, owner, 'projects.unshare', project, memberId)
+    const of = call === 'members.disable' ? [memberId] : [project, memberId]
+    expect((await callGateway(url, owner, call, ...of)).status).toBe(200)
     release()
-    expect((await upload).status).toBe(404)
+    expect((await upload).status).toBe(status)
   })
 
   it('shuts a disabled member out of a project shared with them, shares it again once they are back, and drops it when they are deleted', async () => {
@@ -2113,6 +2141,25 @@ describe('sharing a project', () => {
       }
     ).projects
 
+  it('runs no call of a member who was disabled before its body came', async () => {
+    const { url, owner, ownerId } = await ownerAndMember()
+    const c = await another(url, owner, '小蓝')
+    const call = request(new URL('/gateway/rpc/projects.share', url), {
+      method: 'POST',
+      headers: { cookie: c.cookie, 'x-picreation-client': 'tab-1', expect: '100-continue' },
+    })
+    const answered = once(call, 'response') as Promise<[IncomingMessage]>
+    call.flushHeaders()
+    // The gateway asks for the body as it takes the request, whose person it looks up at once.
+    await once(call, 'continue')
+    expect((await callGateway(url, owner, 'members.disable', c.id)).status).toBe(200)
+    call.end(JSON.stringify([c.project, ownerId, 'edit']))
+    const [answer] = await answered
+    answer.resume()
+    expect(answer.statusCode).toBe(401)
+    expect((await entries()).find((project) => project.id === c.project)?.members).toEqual([])
+  })
+
   it('deletes a member and tells the others even when the worker cannot be told for one project they were on', async () => {
     const { url, owner, project, memberId } = await ownerAndMember()
     const c = await another(url, owner, '小蓝')
@@ -2138,7 +2185,10 @@ describe('sharing a project', () => {
     await opened(url, project, owner)
     expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [memberId] } })
     await callGateway(url, owner, 'members.delete', memberId)
-    expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: expect.any(String) })
+    // The gateway ended their pages itself as it signed their devices out, and tells the kernel without waiting for it.
+    await vi.waitFor(async () =>
+      expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: expect.any(String) }),
+    )
     expect(await ask(url, project, owner, { op: 'people' })).toEqual({ value: { owner: ownerId, members: [] } })
   })
 
