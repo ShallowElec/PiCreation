@@ -358,7 +358,7 @@ export function cardActions(
     shown &&
       settings.length > 0 && {
         id: 'settingPicture',
-        label: '设为参考',
+        label: '设为设定图',
         group: 'make',
         icon: <icon.Book />,
         choices: settings.map((entity) => {
