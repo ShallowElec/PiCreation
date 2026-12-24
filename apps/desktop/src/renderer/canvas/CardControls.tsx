@@ -23,6 +23,7 @@ import {
   inputEdges,
   inputIssue,
   inputSlot,
+  kindOf,
   modelBlocker,
   modelInputs,
   money,
@@ -49,7 +50,7 @@ import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/sh
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { stepsOf } from '@picreation/kernel/shared/steps'
+import { stepsOf, stepsToRun } from '@picreation/kernel/shared/steps'
 import { composePrompt, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
@@ -112,6 +113,7 @@ import {
   Estimate,
   othersOf,
   ReadinessChip,
+  mayCharge,
   runLabel,
   runsFree,
   shapeOf,
@@ -128,6 +130,7 @@ import {
   type RunCost,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
+import { remadeLinks } from './stepState'
 import { joinName, portName, templateJoin } from './wires'
 
 /**
@@ -153,7 +156,8 @@ const fits = (widths: (number | false)[], w: number, gap = GAP) => {
 }
 /**
  * What a run button shows, for the room it takes: its word, or 选择位置 in its place (`blockedText`); the estimate after
- * it, which a tight row hides; and a badge beside it, such as 缺 N 项, 无法生成 or the state that keeps the run from going.
+ * it, which a tight row without room for it hides; and a badge beside it, such as 缺 N 项, 无法生成 or the state that
+ * keeps the run from going.
  */
 export interface RunText {
   word: string
@@ -183,30 +187,31 @@ const ICON = 19
 /** The run button's least width, its icon, and its padding and gaps in a row and in a tight one (canvas2d.css). */
 const GO = { least: 96, icon: 15, pad: 22, gap: 6, tightPad: 16, tightGap: 4 }
 
-/** The world px run button `t` takes: with its estimate, or `tight`, without it and closer, as a tight row sets it. */
-function runWidth(t: RunText, tight = false): number {
+/** The world px run button `t` takes: with its estimate, unless not `priced`, and closer, as a `tight` row sets it. */
+function runWidth(t: RunText, tight = false, priced = true): number {
   const gap = tight ? GO.tightGap : GO.gap
-  const estimate = !tight && t.estimate ? gap + textWidth(t.estimate, 12) : 0
+  const estimate = priced && t.estimate ? gap + textWidth(t.estimate, 12) : 0
   const badge = t.badge ? gap + 16 + textWidth(t.badge, 12) : 0
   return Math.max(GO.least, (tight ? GO.tightPad : GO.pad) + GO.icon + gap + textWidth(t.word, 13) + estimate + badge)
 }
 
 /**
- * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: the button's
- * estimate, which its tip and the inspector's foot still say, as its gaps close (tight); then ⚙, whose panel the I key
- * still opens; then 比例 or 时长, then the word 不支持 of a 质量 the model has none of, whose colour and tip still say it,
- * then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run
- * button's 缺 N 项 to the first row.
+ * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: first its gaps
+ * close (tight); then the button's estimate goes, which its tip and the inspector's foot still say; then ⚙, whose panel
+ * the I key still opens; then 比例 or 时长, then the word 不支持 of a 质量 the model has none of, whose colour and tip
+ * still say it, then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run button's 缺 N 项
+ * to the first row.
  */
 const GIVING = [
-  { tight: false, gear: true, shape: true, off: true, tier: true },
-  { tight: true, gear: true, shape: true, off: true, tier: true },
-  { tight: true, gear: false, shape: true, off: true, tier: true },
-  { tight: true, gear: false, shape: false, off: true, tier: true },
-  { tight: true, gear: false, shape: false, off: false, tier: true },
-  { tight: true, gear: false, shape: false, off: false, tier: false },
+  { tight: false, priced: true, gear: true, shape: true, off: true, tier: true },
+  { tight: true, priced: true, gear: true, shape: true, off: true, tier: true },
+  { tight: true, priced: false, gear: true, shape: true, off: true, tier: true },
+  { tight: true, priced: false, gear: false, shape: true, off: true, tier: true },
+  { tight: true, priced: false, gear: false, shape: false, off: true, tier: true },
+  { tight: true, priced: false, gear: false, shape: false, off: false, tier: true },
+  { tight: true, priced: false, gear: false, shape: false, off: false, tier: false },
 ]
-const BARE = 2
+const BARE = 3
 
 /**
  * Which of 比例 (or a video's 时长) and 质量 a row left out, for a ⚙ menu that is the only other way to them; neither when
@@ -1251,14 +1256,32 @@ export function PlaceChip({
 /** What the chip of a recipe's shape says: its aspect, or a video's length, which takes its place. */
 const shapeWord = (recipe: Recipe): string => (recipe.output === 'video' ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height))
 
-/** A recipe's 画幅 chip, by its aspect, or a video's 时长 in its place. */
-function ShapeChip({ edit, recipe, model }: { edit: RecipeEdit; recipe: Recipe; model: BackendModel | undefined }) {
+/** The shape picture `p` shows, where its edit steps gave it another than it was made in. */
+function editedShape(p: ImageParams | null): string | undefined {
+  const [made, shown] = [p?.results[p.current], p && shownResult(p)]
+  if (!made || !shown || kindOf(shown) !== 'image') return undefined
+  const [from, now] = [made, shown].map((r) => shapeOf(r.width, r.height))
+  return now === from ? undefined : now
+}
+
+/** A recipe's 画幅 chip, by its aspect, or that its picture is `shown` in once edited; or a video's 时长 in its place. */
+function ShapeChip({
+  edit,
+  recipe,
+  model,
+  shown,
+}: {
+  edit: RecipeEdit
+  recipe: Recipe
+  model: BackendModel | undefined
+  shown?: string | undefined
+}) {
   const video = recipe.output === 'video'
   const Items = video ? DurationItems : SizeItems
   return (
     <Chip
-      label={<Value>{shapeWord(recipe)}</Value>}
-      title={video ? `视频时长 ${recipe.duration} 秒` : `尺寸 ${recipe.width} × ${recipe.height}`}
+      label={<Value>{shown ?? shapeWord(recipe)}</Value>}
+      title={video ? `视频时长 ${recipe.duration} 秒` : `${shown ? `编辑后 ${shown}，生成` : ''}尺寸 ${recipe.width} × ${recipe.height}`}
     >
       {(close) => <Items model={model} recipe={recipe} set={edit.set} close={close} />}
     </Chip>
@@ -1463,12 +1486,17 @@ export function ControlRow({
   const tierWidth = tiered && chipWidth(tierWord)
   const offWidth = off ? OFF : 0
   // A video's length takes its shape's place on the card; ⚙ still changes its shape.
-  const shapeWidth = sized && chipWidth(shapeWord(recipe))
+  // A step that crops or extends the picture leaves it another shape than its recipe's.
+  const edited = useStore(store, (s) => (node === undefined ? undefined : editedShape(readImage(s.doc.nodes[node]))))
+  const shapeWidth = sized && chipWidth(edited ?? shapeWord(recipe))
   const menu = typeof settings === 'function'
   const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
   const one = fits([...first, PART.count, tierWidth && tierWidth + offWidth, shapeWidth, gearWidth, runWidth(longest)], w)
-  const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu, apart: !one && !!apart && i >= BARE }))
+  // Of two rows, the first gives where it is too narrow, so ⚙ stands there for a model that may charge, which leaves the
+  // price room beside the run button on a card as wide as a new one.
+  const aloft = !one && !apart && mayCharge(backend, recipe.model) && fits([...first, gearWidth], w)
+  const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu || aloft, apart: !one && !!apart && i >= BARE }))
   const room =
     ways.find((g) =>
       fits(
@@ -1477,8 +1505,8 @@ export function ControlRow({
           PART.count,
           g.tier && tierWidth && tierWidth + (g.off ? offWidth : 0),
           g.shape && shapeWidth,
-          g.gear && gearWidth,
-          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight),
+          g.gear && !aloft && gearWidth,
+          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight, g.priced),
         ],
         w,
         g.tight ? TIGHT : GAP,
@@ -1486,7 +1514,11 @@ export function ControlRow({
     ) ?? ways[ways.length - 1]!
   const gear = room.gear && (menu ? settings({ shape: sized && !room.shape, tier: tiered && !room.tier }) : settings)
   const row = (
-    <div className={room.tight ? 'card2d-row tight' : 'card2d-row'}>
+    <div
+      className={['card2d-row', room.tight && 'tight', room.tight && room.priced && shown.estimate && !stop && 'priced']
+        .filter(Boolean)
+        .join(' ')}
+    >
       {lock(
         <>
           {count}
@@ -1494,10 +1526,10 @@ export function ControlRow({
           {model && tiered && room.tier && (
             <TierChip model={model} recipe={recipe} title={`质量：${tierWord}`} bare={!room.off} set={set} />
           )}
-          {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} />}
+          {sized && room.shape && <ShapeChip edit={edit} recipe={recipe} model={model} shown={edited} />}
         </>,
       )}
-      {gear}
+      {!aloft && gear}
       {stop ?? lock(room.apart ? apart?.run : run)}
     </div>
   )
@@ -1511,6 +1543,7 @@ export function ControlRow({
             {room.apart && apart?.lacks}
           </>,
         )}
+        {aloft && gear}
       </div>
       {row}
     </>
@@ -1842,7 +1875,8 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
   }).length
   const started = going.filter((r) => r.state === 'running' && !waiting(r))
   const share = started.reduce((sum, r) => sum + (r.state === 'running' ? r.progress : 0), done) / Math.max(counted.length, 1)
-  const label = `全部${cancelLabel(going.find((r) => r.state !== 'queued') ?? going[0])}`
+  const ending = going.every(isStopping)
+  const label = ending ? '正在停止' : `全部${cancelLabel(going.find((r) => r.state !== 'queued' && !isStopping(r)) ?? going[0])}`
   return (
     <>
       <span className="inspector-summary">
@@ -1855,7 +1889,7 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
         )}
       </span>
       <span className="card2d-go">
-        <button className="card2d-run" onClick={() => void act.cancelRuns(going)}>
+        <button className="card2d-run" disabled={ending} onClick={() => void act.cancelRuns(store, going)}>
           <Stop />
           <span className="card2d-value">{label}</span>
         </button>
@@ -2032,7 +2066,8 @@ export function useRunGo(
   const again = useStore(store, (s) => ordersAgain(s, run)) && run?.kind === 'generate'
   const left = leftOf(run, recipe.count)
   const rest = left < recipe.count && `只生成剩余的 ${left} ${recipe.output === 'image' ? '张' : '段'}`
-  const does = [rest, again && ORDERS_AGAIN].filter(Boolean).join('，')
+  const steps = useStore(store, (s) => stepsToRun(remadeLinks(s.doc, id)).length)
+  const does = [rest, steps > 0 && `包含 ${steps} 个编辑步骤`, again && ORDERS_AGAIN].filter(Boolean).join('，')
   const about = lost ? `：${waitTip(lost)}` : `${does && `：${does}`}${estimateTip(estimated, unknownCost, rate)}`
   return { ...check, label, about, estimate, inputLabel, text }
 }
@@ -2474,7 +2509,10 @@ export function Stopped({ said }: { said: string }) {
  * after a restart, which waits for no turn, is cancelled.
  */
 export const cancelLabel = (run: RunState | undefined): string =>
-  run?.state === 'queued' ? (run.paused ? '取消' : '取消排队') : '停止生成'
+  run?.state === 'queued' ? (run.paused ? '取消' : '取消排队') : isStopping(run) ? '正在停止' : '停止生成'
+
+/** Whether `run` was called off and has yet to end, as a platform takes its time to say so: there is nothing more to stop. */
+export const isStopping = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.stopping
 
 /**
  * The controls of `run`, which waits or is under way, in its run button's place, worded, as a bare stop sign could be
@@ -2502,7 +2540,7 @@ export function BusyRun({ store, id, run, actions }: { store: Store; id: string;
     )
   return (
     <span className="card2d-go">
-      <button className="card2d-run" onClick={() => actions.cancel(id)}>
+      <button className="card2d-run" disabled={isStopping(run)} onClick={() => actions.cancel(id)}>
         <Stop />
         <span className="card2d-value">{cancelLabel(run)}</span>
       </button>

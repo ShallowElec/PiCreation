@@ -8,7 +8,7 @@ import { createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
-import { useDrawn, type SaidCost, type SaidCosts } from '../canvas/prices'
+import { useDrawn, variantOf, type SaidCost, type SaidCosts } from '../canvas/prices'
 import { noteStepChecks, offerOf, stepChecksKey } from '../canvas/stepState'
 import { mount } from '../fakeDom'
 import { noteSending, Store } from '../store'
@@ -29,6 +29,7 @@ import {
   runDraft,
   runSteps,
   runWithModels,
+  stopRun,
   type Draft,
 } from './image'
 
@@ -151,7 +152,7 @@ it.each<[string, (store: Store) => Promise<unknown>]>([
   const { store, ran } = await masked()
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'n' } })
   await make(store)
-  expect([ran(), vi.mocked(toast).mock.calls]).toEqual([[['n']], []])
+  expect([ran().at(-1), vi.mocked(toast).mock.calls]).toEqual([['n'], []])
 })
 
 const instruct: Step = { id: 'a', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
@@ -202,7 +203,10 @@ function instructed(made = false) {
 /** What a run carries of step `a` at fal for `count` pictures. */
 const carried = (count: number) => ({ a: { places: { 'instruct-edit': fal }, cost: [usd(0.04 * count)] } })
 /** What a button says that picture `p` costs, and its step `a` on as many pictures as `steps`. */
-const saying = (price: ShownPrice | undefined, steps = 0): SaidCosts => ({ p: { price, steps: steps ? carried(steps) : {} } })
+const saying = (price: ShownPrice | undefined, steps = 0): SaidCosts => ({
+  p: { price, steps: steps ? carried(steps) : {} },
+  [variantOf('p')]: { price, steps: {} },
+})
 /** A control of the page that says `said`, which draws something else, or nothing, once called with that. */
 function drawing(store: Store, said: SaidCosts | null) {
   const Button = ({ said }: { said: SaidCosts | null }) => (useDrawn(store, said), null)
@@ -217,7 +221,7 @@ const presses: [string, (store: Store) => Promise<unknown>, boolean][] = [
   ['变体', (store) => createVariant(store, 'p'), false],
 ]
 it.each(presses)(
-  '%s carries what the picture’s run button says as it is pressed, not what it says by the time a change is saved',
+  '%s carries what its button says as it is pressed, not what it says by the time a change is saved',
   async (_, press, steps) => {
     const { store, sent } = instructed()
     vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'v', ids: ['v'] }, rev: 1 })
@@ -228,7 +232,7 @@ it.each(presses)(
     redraw(saying({ cost: usd(0.9) }, 4))
     saving.resolve()
     await pressed
-    const { shown, prices } = sent.mock.calls[0]?.[1] ?? {}
+    const { shown, prices } = sent.mock.calls.find(([ids]) => ids.length)?.[1] ?? {}
     expect([Object.values(prices ?? {}), Object.values(shown ?? {})]).toEqual([[{ cost: usd(0.3) }], steps ? [carried(1)] : []])
   },
 )
@@ -245,6 +249,62 @@ it.each(presses)(
     expect([prices, shown]).toEqual([undefined, undefined])
   },
 )
+
+/** Picture `p` at a platform, and what a press of 变体 on it did. */
+function paidVariants() {
+  const { store, sent } = instructed()
+  store.set({ backend: { ...backend, backends: [{ ...backend.backends[0]!, cloud: true }] } })
+  const added = vi
+    .spyOn(api, 'execute')
+    .mockReset()
+    .mockResolvedValue({ ok: true, result: { id: 'v' }, rev: 1 })
+  vi.mocked(toast).mockClear()
+  return { store, sent, added }
+}
+
+it('a paid variant whose price is not in sight starts nothing but says it, and the next press pays that', async () => {
+  const { store, sent, added } = paidVariants()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.8) })
+  expect(await createVariant(store, 'p')).toBeNull()
+  expect([sent.mock.calls, added.mock.calls, vi.mocked(toast).mock.calls.map(([said]) => said)]).toEqual([
+    [],
+    [],
+    ['变体：US$0.80，再按一次生成'],
+  ])
+  expect(await createVariant(store, 'p')).toBe('v')
+  expect(sent.mock.lastCall).toEqual([['v'], { prices: { v: { cost: usd(0.8) } } }])
+})
+
+it('presses of 变体 while one is on its way start one card, at the one price shown', async () => {
+  const { store, added } = paidVariants()
+  drawing(store, saying({ cost: usd(0.8) }))
+  await Promise.all([1, 2, 3].map(() => createVariant(store, 'p')))
+  expect(added).toHaveBeenCalledOnce()
+})
+
+it('a variant that the budget has no room for leaves no card', async () => {
+  const { store, sent, added } = paidVariants()
+  drawing(store, saying({ cost: usd(0.8) }))
+  sent.mockRejectedValue(new Error('超出预算'))
+  expect(await createVariant(store, 'p')).toBeNull()
+  expect(sent.mock.calls).toEqual([[[], { planned: [expect.objectContaining({ on: 'p', price: { cost: usd(0.8) } })] }]])
+  expect(added).not.toHaveBeenCalled()
+})
+
+it('a run stopped says what came of it, even after the stop, and what that cost', async () => {
+  const { store } = paidVariants()
+  vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const going: RunState = { node: 'p', state: 'running', kind: 'generate', progress: 0.5 }
+  store.set({ runs: new Map([['p', going]]) })
+  stopRun(store, 'p')
+  await vi.waitFor(() => expect(api.cancel).toHaveBeenCalled())
+  const node = store.state.doc.nodes['p']!
+  const p = readImage(node)!
+  const came = { asset: `${'c'.repeat(64)}.png`, width: 4, height: 4, made: { recipe: p.recipe!, inputs: [], seed: 1, cost: usd(0.2) } }
+  store.set({ doc: { ...store.state.doc, nodes: { p: { ...node, params: { ...p, results: [...p.results, came] } } } } })
+  store.set({ runs: new Map() })
+  await vi.waitFor(() => expect(vi.mocked(toast).mock.calls).toEqual([['已停止，完成 1 张，花费 US$0.20']]))
+})
 
 it('a run of several pictures carries what the button says of each, of those it names a price of', async () => {
   const { store, sent } = instructed()
@@ -551,10 +611,10 @@ it.each<[string, (store: Store) => Promise<unknown>, (true | undefined)[]]>([
 })
 
 it.each<[string, (store: Store) => Promise<unknown>, string[][]]>([
-  ['a variant', (store) => createVariant(store, 'p'), []],
+  // Asked whether the budget has room for it before.
+  ['a variant', (store) => createVariant(store, 'p'), [[]]],
   // The picture itself ran before.
   ['a picture on another model', (store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }]), [['p']]],
-  // Asked whether the budget has room for it before.
   ['a grid’s cell', (store) => createSweep(store, 'p', [{ row: 0, col: 0, name: '灯塔', recipe: lighthouse }], '提示词', () => true), [[]]],
 ])('%s that the kernel makes only as a lost connection is back does not run', async (_, make, ran) => {
   const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})

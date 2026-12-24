@@ -289,8 +289,8 @@ function RunBadge({
     )
   if (run?.state === 'failed')
     return run.interrupted ? (
-      <span className="card2d-state" data-tip={run.message}>
-        已中断
+      <span className="card2d-state waits" data-tip={run.message}>
+        <span>{run.message.startsWith('已中断') ? run.message : `已中断：${run.message}`}</span>
       </span>
     ) : (
       <span className="card2d-state failed" data-tip={run.message}>

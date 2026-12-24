@@ -321,7 +321,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       previousResult: () => stepResult(-1),
       nextResult: () => stepResult(1),
       export: () => openDelivery(store, 'export', [...selected]),
-      variant: () => solo && t.variant(solo),
+      variant: (e) => solo && !e.repeat && t.variant(solo),
       sweep: () => solo && byId.get(solo)?.p.recipe && openSweep(store, solo),
       group: () => t.group(),
       ungroup: () => {

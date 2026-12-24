@@ -36,8 +36,8 @@ import { BLOCKED, blockedTip, ORDERS_AGAIN } from '../ui/labels'
 import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
-import { pressCost, type ModelCheck } from './hooks/useCheck'
-import { amounts, awayTip, waitLabel, waitTip } from './RecipeBar'
+import { pressCost, variantCost, type ModelCheck } from './hooks/useCheck'
+import { aboutSeconds, amounts, awayTip, usualSeconds, waitLabel, waitTip } from './RecipeBar'
 import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
 
 /** What an action's label says it costs, if anything. */
@@ -89,6 +89,8 @@ export interface CardAction {
   hint?: string
   /** On the toolbar itself; the rest are in its ⋯. */
   bar?: boolean
+  /** Whether its label says a price, which a toolbar then shows on a phone too, as a press pays it. */
+  paid?: boolean
   /** Why it cannot be done now; it still shows. */
   disabled?: string
   /** The word of the app's set (`BLOCKED`) that says at a glance why it is `disabled`, whose tip opens with it. */
@@ -192,7 +194,7 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
  * 保存参数到上次的文件夹), 在 {engine} 中打开 for one picture whose engine opens its model, while it shows no older result
  * made otherwise (`olderMade`), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层; then the
  * one picture's 重命名, 删除这张 and 只保留喜欢的, and 删除, which takes every card, texts as much as pictures, as the keys do.
- * `check` is that of the one picture (`useLostCheck`), which tells what 重新生成 costs.
+ * `check` is that of the one picture (`useActionsCheck`), which tells what 变体 and 重新生成 cost.
  */
 export function cardActions(
   store: Store,
@@ -237,6 +239,10 @@ export function cardActions(
   const made = links.length ? (lastStepChecks(entries, first ?? '', true) ?? lastStepChecks(entries, first ?? '')) : undefined
   const after = countSteps(remadeLinks(doc, first ?? ''), made?.checks ?? new Map())
   const anew = making && answer?.ok ? pressCost(making, making.count, [], [{ result: answer }], after, backend) : null
+  const another = p?.recipe && variantCost(p.recipe, check, backend)
+  const takes = another && p?.recipe && (another.seconds ?? usualSeconds(backend, doc, p.recipe))
+  const price = another ? about(another) : ''
+  const time = takes ? aboutSeconds(takes) : ''
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -245,11 +251,12 @@ export function cardActions(
       holds(store.state, 'run') &&
       !!one.p.recipe && {
         id: 'variant',
-        label: '变体',
+        label: `变体${price || (time && ` ${time}`)}`,
         group: 'make',
-        about: '换种子重新生成',
+        about: ['换种子重新生成', price && time].filter(Boolean).join('，'),
         icon: <icon.Variant />,
         hint: key('variant'),
+        paid: !!price,
         bar: true,
         run: one.verbs.variant,
       },

@@ -688,7 +688,7 @@ body,
 }
 
 /*
- * A row too tight for all its parts leaves some out (ControlRow, GIVING), the run button's estimate first, and never
+ * A row too tight for all its parts leaves some out (ControlRow, GIVING), the run button's estimate first unless it is `priced`, and never
  * cuts the button's word, which says what a click does; 模型 and 运行于 take what is left, each at least 72. Where the
  * row is still too tight, a chip gives up width with an ellipsis rather than wrap or spill out of the card.
  */
@@ -708,7 +708,7 @@ body,
   gap: 4px;
 }
 
-.card2d-row.tight .card2d-run .card2d-estimate {
+.card2d-row.tight:not(.priced) .card2d-run .card2d-estimate {
   display: none;
 }
 
