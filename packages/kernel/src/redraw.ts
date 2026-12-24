@@ -42,7 +42,8 @@ import {
   type Bitmap,
   type Codec,
 } from './edits'
-import { putBack, widened, wider } from './putBack'
+import { putBack, smaller, widened, wider } from './putBack'
+import type { PaidCall } from './paid'
 import { sumCosts } from './shared/image'
 import { sizeBlocker, type Box, type Size } from './shared/steps'
 
@@ -361,6 +362,8 @@ const MEGAPIXEL = 2 ** 20
 export interface Shown extends Partial<SelectionWay> {
   /** The mask marks the margins of a picture made wider, which stays as it was. */
   margins?: true
+  /** The mask marks what is to go, so of a cut-out less may show there than did. */
+  erased?: true
 }
 
 /**
@@ -376,6 +379,13 @@ const FADE = 24
  * than this is no such thing: hair round a face, a ring or a frame would take what it surrounds with it.
  */
 const FILLS = 2 / 3
+/**
+ * A model that leaves a mark, or a patch of it, gives it back in one even colour (`even`, in levels) up to `near` levels
+ * off its own: such patches took 3 to 86 % of the margins klein was to fill (2026-12-22). A scene in magenta light has as
+ * near a colour, but not evenly: at most 5 % of it is. So more than `share` of what was marked is a mark left, and a
+ * smaller patch is let through, as a picture asked for in such a colour is never to be refused for it.
+ */
+const LEFT = { near: 80, even: 8, share: 0.1 }
 
 /** How much larger than its native size a picture still goes to the model whole. */
 const WHOLE = 1.1
@@ -444,22 +454,69 @@ function loose(part: Bitmap, by: number): Uint8Array {
   return wider(hole, by, part)
 }
 
-/** `picture` with `part`, white over black and its size, marked as `shown` says, and what of it the model is to change, in the same way. */
-async function marked(picture: Bitmap, part: Bitmap, { as, colour = '', margins }: Shown): Promise<{ picture: Bitmap; hole: Bitmap }> {
+/** `mask`, white over black, at `size`: white wherever any of what a pixel stands for is, or a line thinner than one would be lost. */
+async function maskAt(codec: Codec, mask: Bitmap, size: Size): Promise<Bitmap> {
+  const least = { width: Math.min(size.width, mask.width), height: Math.min(size.height, mask.height) }
+  const [white] = await smaller(mask, least, [0])
+  const any = Uint8Array.from({ length: white!.length * 4 }, (_, i) => (i % 4 === 3 || white![i >> 2] ? 255 : 0))
+  return solid(await resized(codec, { ...least, data: any }, size), 128)
+}
+
+/** The red, green and blue of `colour`, #rrggbb. */
+const rgb = (colour: string) => [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16))
+
+/**
+ * `picture` with `part`, white over black and its size, marked as `shown` says, what of it the model is to change, in
+ * the same way, and 1 for each pixel that got the mark's colour.
+ */
+async function marked(
+  picture: Bitmap,
+  part: Bitmap,
+  { as, colour = '', margins }: Shown,
+): Promise<{ picture: Bitmap; hole: Bitmap; painted?: Uint8Array }> {
   if (!as) return { picture, hole: part }
   const px = Math.sqrt((picture.width * picture.height) / MEGAPIXEL)
   const own = Uint8Array.from({ length: part.data.length / 4 }, (_, i) => Number(!!part.data[i * 4]))
   const hole = margins ? own : as === 'fill' ? loose(part, LOOSE * px) : wider(own, LINE * px, part)
   const [shown, gone] = [new Uint8Array(picture.data), new Uint8Array(part.data)]
-  const paint = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16))
+  const painted = new Uint8Array(hole.length)
+  const paint = rgb(colour)
   await inBands(picture.height, picture.width, (from, to) => {
     for (let i = from * picture.width; i < to * picture.width; i++) {
       if (!hole[i]) continue
       gone.fill(255, i * 4, i * 4 + 4)
-      if (as === 'fill' || !own[i]) shown.set([...paint, 255], i * 4)
+      if (as === 'outline' && own[i]) continue
+      painted[i] = 1
+      shown.set([...paint, 255], i * 4)
     }
   })
-  return { picture: { ...picture, data: shown }, hole: { ...part, data: gone } }
+  return { picture: { ...picture, data: shown }, hole: { ...part, data: gone }, painted }
+}
+
+/** Whether the mark in `colour` is still in `made` where it was `painted` on the picture the model was given (`LEFT`). */
+async function unfilled(made: Bitmap, painted: Uint8Array, colour: string): Promise<boolean> {
+  const mark = rgb(colour)
+  const within = (i: number, of: number[], by: number) => of.every((v, n) => Math.abs((made.data[i * 4 + n] ?? 0) - v) <= by)
+  const each = (visit: (i: number) => void) =>
+    inBands(made.height, made.width, (from, to) => {
+      for (let i = from * made.width; i < to * made.width; i++) if (painted[i] && within(i, mark, LEFT.near)) visit(i)
+    })
+  // How many of those near it have each level of each colour, for the middle of them.
+  const levels = mark.map(() => new Uint32Array(256))
+  let near = 0
+  await each((i) => {
+    near++
+    for (const [n, count] of levels.entries()) count[made.data[i * 4 + n] ?? 0]!++
+  })
+  const middle = levels.map((count) => {
+    let before = 0
+    return count.findIndex((c) => (before += c) >= near / 2)
+  })
+  let even = 0
+  await each((i) => {
+    if (within(i, middle, LEFT.even)) even++
+  })
+  return even > LEFT.share * painted.reduce((sum, v) => sum + v, 0)
 }
 
 /** `made` fading into `kept` along each side of the window `box` that lies inside a picture of `input`'s size, where a thing may reach out of it. */
@@ -535,7 +592,7 @@ export type InstructEngine = (
   size: Size,
   ask: Pick<EngineAsk, 'prompt' | 'seed'>,
   progress: (p: Progress) => void,
-) => Promise<Redrawn>
+) => Promise<Redrawn & Pick<PaidCall, 'discard'>>
 
 export interface InstructSpec extends Pick<EngineAsk, 'prompt' | 'seed'> {
   input: Bitmap
@@ -549,7 +606,11 @@ export interface InstructSpec extends Pick<EngineAsk, 'prompt' | 'seed'> {
 const resized = (codec: Codec, b: Bitmap, size: Size): Promise<Bitmap> =>
   b.width === size.width && b.height === size.height ? Promise.resolve(b) : codec.resize(b, size.width, size.height)
 
-/** `spec.input` edited as `spec.prompt` says, as many times as `spec.count` asks, with the mask `shown` to the model; see `instructPlan`. */
+/**
+ * `spec.input` edited as `spec.prompt` says, as many times as `spec.count` asks, with the mask `shown` to the model; see
+ * `instructPlan`. A picture the model left the mark in is none: with `free`, as its calls cost nothing, another seed is
+ * tried once, and otherwise the edit fails.
+ */
 export async function instruct(
   spec: InstructSpec,
   tools: {
@@ -558,6 +619,7 @@ export async function instruct(
     limits: EngineLimits
     sizes?: Size[]
     shown?: Shown
+    free?: boolean
     progress(p: Progress & { fraction: number }): void
   },
 ): Promise<Redrawn[]> {
@@ -575,22 +637,43 @@ export async function instruct(
   const blendMask = mask && crop(mask, box)
   // The gray beside a margin is the old picture; of a selection all that is not black counts, as with an erase.
   const part = blendMask && shown && (await solid(blendMask, shown.margins ? 255 : 1))
-  const seen = part && (await marked(reference, await solid(await resized(codec, part, size), 128), shown))
-  const hole = seen && (shown.margins ? part : await resized(codec, seen.hole, box))
+  const seen = part && (await marked(reference, await maskAt(codec, part, size), shown))
+  const hole = seen && (shown.margins ? part : await solid(await resized(codec, seen.hole, box), 128))
   const prompt = (seen && shown.words?.replaceAll('{prompt}', () => spec.prompt.trim())) ?? spec.prompt
   const variants: Redrawn[] = []
   for (let i = 0; i < count; i++) {
-    const seed = spec.seed === null ? null : (spec.seed + i) % 2 ** 32
-    const started = performance.now()
-    const progress = (p: Progress) =>
-      tools.progress(wholeRun({ ...p, fraction: p.fraction ?? 0 }, (performance.now() - started) / 1000, i, count))
-    const drawn = await tools.engine(seen?.picture ?? reference, size, { prompt, seed }, progress)
+    const draw = (seed: number | null) => {
+      const started = performance.now()
+      const progress = (p: Progress) =>
+        tools.progress(wholeRun({ ...p, fraction: p.fraction ?? 0 }, (performance.now() - started) / 1000, i, count))
+      return tools.engine(seen?.picture ?? reference, size, { prompt, seed }, progress)
+    }
+    const left = async ({ bitmap }: Redrawn) =>
+      !!seen?.painted && unfilled(await resized(codec, bitmap, size), seen.painted, shown?.colour ?? '')
+    let seed = spec.seed === null ? null : (spec.seed + i) % 2 ** 32
+    let drawn = await draw(seed)
+    let failed = await left(drawn)
+    if (failed && tools.free) {
+      // None that another picture of the set is asked for with.
+      seed = seed === null ? null : (seed + count) % 2 ** 32
+      drawn = await draw(seed)
+      failed = await left(drawn)
+    }
+    if (failed) {
+      drawn.discard?.()
+      throw new Error(`模型没有画${shown?.margins ? '满新的部分' : '好选区'}，请重试或换一个模型`)
+    }
     const back = await resized(codec, drawn.bitmap, box)
     let bitmap = back
     if (blendMask) {
       bitmap = { ...input, data: new Uint8Array(input.data) }
       const changed = hole
-        ? await faded(kept, shown?.margins ? await widened(kept, back, hole) : (await putBack(kept, back, hole)).bitmap, box, input)
+        ? await faded(
+            kept,
+            shown?.margins ? await widened(kept, back, hole) : (await putBack(kept, back, hole, { erased: !!shown?.erased })).bitmap,
+            box,
+            input,
+          )
         : await blend(kept, await matchTone(kept, back, blendMask), blendMask)
       paste(bitmap, changed, box, { left: 0, top: 0 })
     }

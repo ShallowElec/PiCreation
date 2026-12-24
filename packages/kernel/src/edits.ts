@@ -283,8 +283,11 @@ export async function outlined(b: Bitmap, gone: Bitmap, reach: number): Promise<
   ;[clear, solid, between] = [0, 0, 0]
   const ring = await grown(gone, reach)
   await count((i) => !!ring.data[i])
-  return clear > 0 && solid > 0 && 4 * between < clear + solid
+  return isOutline(clear, solid, between)
 }
+
+/** Whether some pixels of which `clear` are see-through and `solid` are not lie on an outline, with few `between` the two. */
+export const isOutline = (clear: number, solid: number, between: number): boolean => clear > 0 && solid > 0 && 4 * between < clear + solid
 
 /** `mask`, a gray one, with `filter` run over each of its rows, then over each of its columns. */
 async function separable(mask: Bitmap, filter: (line: Float32Array) => Float32Array): Promise<Bitmap> {

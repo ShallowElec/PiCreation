@@ -22,7 +22,7 @@ export type Price = () => Promise<Cost | undefined>
 export type Paying = (to: Platform, request: GenerateRequest, price: Price) => Promise<PaidCall | Bought>
 
 /** What a request made before, its files in the request's folder by now: it is not sent again. */
-interface Bought {
+interface Bought extends Pick<PaidCall, 'discard'> {
   made: Made
 }
 
@@ -39,6 +39,8 @@ export interface PaidCall {
   priced?(price: Price): void
   /** Hears what it made, and answers that for whoever asked for it. */
   finished?(made: Made): Promise<Made>
+  /** What it made is of no use, though paid for: its edit step orders it anew as it runs again. */
+  discard?(): void
   /** It came to `error`, which its run would show as `shown`; answers what the run ends with. */
   failed(shown: unknown, error: unknown): unknown
 }

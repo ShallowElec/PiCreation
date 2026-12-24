@@ -2428,6 +2428,33 @@ describe('Session', () => {
     expect(await Promise.all(left)).toEqual([{ cost: [yuan(0.5)], unpriced: [] }, NOTHING])
   })
 
+  it('an edit step orders anew what it paid for and could not use, as it runs again', async () => {
+    let orders = 0
+    const steps: SessionBackends['steps'] = {
+      ...stepsOf(),
+      run: async (job, hooks) => {
+        const file = join(dir, 'edited.png')
+        await writeFile(file, picture())
+        const call = await hooks.pay(job.steps[0]!)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
+        if (!('made' in call)) {
+          orders++
+          await call.sending(yuan(0.5))
+          await call.finished?.({ outputs: [{ kind: 'image', file, mime: 'image/png', width: 96, height: 64 }], cost: yuan(0.5) })
+        }
+        call.discard?.()
+        throw new Error('模型没有画好选区，请重试或换一个模型')
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const results = [{ asset: await photo((await open()).session), width: 96, height: 64 }]
+    const id = create({ ...params(), results, steps: step(PAID) })
+    for (const _ of ['first', 'again']) {
+      session.runSteps(id)
+      await idle()
+    }
+    expect({ orders, spent: session.ledger.total() }).toEqual({ orders: 2, spent: [yuan(1)] })
+  })
+
   it.each([
     ['its platform tells the prices', false],
     ['nothing does, as its plugin stopped', true],

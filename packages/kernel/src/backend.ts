@@ -28,6 +28,7 @@ import {
   type Progress,
   recipeFieldProblem,
   type RequestDescription,
+  type SelectionWay,
 } from '@picreation/plugin-api'
 import { QUALITY_LEVEL_IDS, qualityLevel, unmappedTier } from '@picreation/plugin-api/quality'
 import { outsideDefinition, refusedKey, stalled, unreachable } from '@picreation/provider-kit'
@@ -420,12 +421,39 @@ function fieldClash(f: ModelField, taken: ReadonlySet<string>, recipeFields: rea
   return recipeFieldProblem(f.field)
 }
 
+/** What each way a model is shown a selection stands in for: a task it takes no mask for. */
+const STANDS_FOR = { redraw: 'inpaint', extend: 'inpaint', erase: 'erase' } as const
+type Shows = keyof typeof STANDS_FOR
+const SHOWS = Object.keys(STANDS_FOR) as Shows[]
+
+/** Why model `m` cannot be shown a selection as it says, naming the field; undefined when it can, or is shown none. */
+function selectionProblem({ selection }: ModelChoice): string | undefined {
+  for (const name of SHOWS) {
+    // A plugin's host code is not held to the types.
+    const way = selection?.[name] as Partial<Record<keyof SelectionWay, unknown>> | null | undefined
+    if (way === undefined) continue
+    if (way?.as !== 'fill' && way?.as !== 'outline') return `selection.${name}.as: write fill or outline`
+    if (typeof way.colour !== 'string' || !/^#[0-9a-f]{6}$/i.test(way.colour)) return `selection.${name}.colour: write it as #rrggbb`
+    if (typeof way.words !== 'string') return `selection.${name}.words: write a text`
+  }
+  return undefined
+}
+
+/** `m`, of a catalog whose models can do `all` unless they say, shown a selection only for what it cannot do itself. */
+function doesItself(m: ModelChoice, all: Capability[]): ModelChoice {
+  if (!m.selection) return m
+  const selection = { ...m.selection }
+  for (const name of SHOWS) if ((m.capabilities ?? all).includes(STANDS_FOR[name])) delete selection[name]
+  return { ...m, selection }
+}
+
 /**
- * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`) or a field of its own that no
- * recipe can hold (`fieldClash`), one that offers nothing and names it: the app could neither name that tier nor
- * compare it, nor show that field, so the plugin is told at once rather than its users later. A model's fields keep
- * their values beside each other and beside its plugin's `recipeFields` (by their ids, `recipeFields`), so no two may
- * share an id. The card says what a person can do about it; `fix`, for the log, tells the plugin's author what to change.
+ * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`), a field of its own that no
+ * recipe can hold (`fieldClash`) or a selection no picture can be marked with (`selectionProblem`), one that offers
+ * nothing and names it: the app could neither name that tier nor compare it, nor show that field or mark, so the plugin
+ * is told at once rather than its users later. A model's fields keep their values beside each other and beside its
+ * plugin's `recipeFields` (by their ids, `recipeFields`), so no two may share an id. The card says what a person can do
+ * about it; `fix`, for the log, tells the plugin's author what to change.
  */
 function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { kept: BackendCatalog; fix?: string } {
   const refused = (problem: string, fix: string) => ({ kept: { ...catalog, ...nothing(problem) }, fix })
@@ -447,8 +475,10 @@ function accepted(catalog: BackendCatalog, recipeFields: readonly string[]): { k
       if (problem !== undefined)
         return refused(`模型「${m.name}」的参数「${title}」无法识别：需要更新插件`, `the field "${f.id}" of model "${m.name}": ${problem}`)
     }
+    const problem = selectionProblem(m)
+    if (problem !== undefined) return refused(`模型「${m.name}」的选区设置无法识别：需要更新插件`, `model "${m.name}": ${problem}`)
   }
-  return { kept: catalog }
+  return { kept: { ...catalog, models: catalog.models.map((m) => doesItself(m, catalog.capabilities)) } }
 }
 
 /**
@@ -597,7 +627,9 @@ function shownIn(model: ModelChoice, { task, extend }: Pick<TaskCall, 'task' | '
   const margins = task === 'inpaint' && extend && model.selection?.extend
   if (margins) return { ...margins, margins: true }
   // An instruction speaks of what is there, which the model has to see, so its selection is not marked.
-  return task === 'instruct-edit' ? model.selection?.redraw && {} : shownFor(model, task)
+  if (task === 'instruct-edit') return model.selection?.redraw && {}
+  const way = shownFor(model, task)
+  return way && task === 'erase' ? { ...way, erased: true } : way
 }
 
 /** The request for a task on `model` of `catalog`, writing into `dir`. */
@@ -2083,12 +2115,24 @@ export class Backends {
     progress: (progress: RunProgress) => void,
     pay: Paying | undefined,
   ): Promise<Redrawn[]> {
-    const { model: on } = await this.#chosen(call, signal, progress, async (chosen) =>
+    const chosen = await this.#chosen(call, signal, progress, async (chosen) =>
       times(await this.#instructCheck(call, chosen, spec.input, spec.mask && maskBox(spec.mask)), spec.count),
     )
+    const on = chosen.model
     // Every call goes to the model chosen above, whose sizes the plan was made for.
-    const engine: InstructEngine = (reference, size, ask, report) =>
-      this.#pictured({ ...call, model: on.id, ...ask, ...size }, 'references', [reference], codec, signal, report, pay)
+    const engine: InstructEngine = async (reference, size, ask, report) => {
+      let discard: PaidCall['discard']
+      const paying: Paying | undefined =
+        pay &&
+        (async (...asked) => {
+          const call = await pay(...asked)
+          discard = call.discard
+          return call
+        })
+      const asked = { ...call, model: on.id, ...ask, ...size }
+      const drawn = await this.#pictured(asked, 'references', [reference], codec, signal, report, paying)
+      return { ...drawn, ...(discard ? { discard } : {}) }
+    }
     const [sizes, shown] = [on.limits?.sizes, shownIn(on, call)]
     return instruct(spec, {
       codec,
@@ -2096,6 +2140,7 @@ export class Backends {
       limits: engineLimits(on.limits),
       ...(sizes ? { sizes } : {}),
       ...(shown ? { shown } : {}),
+      free: !this.#paid(chosen),
       progress,
     })
   }

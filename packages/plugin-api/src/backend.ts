@@ -164,7 +164,7 @@ export interface ModelChoice extends Choice {
    * For a model that takes no mask but edits a picture as words say (`instruct-edit`), how it is shown what to paint anew
    * (`redraw`), what to take out (`erase`) and the margins of a picture made wider (`extend`). With `redraw` it counts as
    * able to `inpaint`, with `erase` to `erase`: the app marks the picture, asks for an `instruct-edit` of it and puts back
-   * only what was asked for, so its backend never gets either task.
+   * only what was asked for, so its backend never gets either task. A task its `capabilities` name it is asked for itself.
    */
   selection?: { redraw?: SelectionWay; erase?: SelectionWay; extend?: SelectionWay }
   /** Picture inputs that share one list or a single source, or are required by a marked workflow. */

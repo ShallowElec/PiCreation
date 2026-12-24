@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type {
@@ -12,6 +12,7 @@ import type {
   ModelChoice,
   ModelEntry,
   ModelField,
+  SelectionWay,
 } from '@picreation/plugin-api'
 import sharp from 'sharp'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -915,6 +916,32 @@ describe('Backends', () => {
     const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
     backends.catalog('local', { ready: true, models: [{ id: 'flow', name: '流程', tiers: ['standard'], fields }], ...empty })
     expect(backends.info(OWNER).backends[0]?.problem).toBe(problem)
+  })
+
+  it.each([
+    ['a mark’s colour by its name', { colour: 'magenta' }, 'model "X": selection.redraw.colour: write it as #rrggbb'],
+    ['a mark’s colour in three digits', { colour: '#f0f' }, 'model "X": selection.redraw.colour: write it as #rrggbb'],
+    ['words that are no text', { words: 5 }, 'model "X": selection.redraw.words: write a text'],
+    ['a mark of another kind', { as: 'tint' }, 'model "X": selection.redraw.as: write fill or outline'],
+  ])('refuses a catalog whose model is shown a selection with %s, and logs which field', (_, wrong, fix) => {
+    const logged: string[] = []
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+      undefined,
+      undefined,
+      OWNER,
+      (_plugin, message) => logged.push(message),
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const redraw = { as: 'fill', colour: '#FF00ff', words: '{prompt}', ...wrong } as SelectionWay
+    backends.catalog('local', { ready: true, models: [{ id: 'x', name: 'X', tiers: ['high'], selection: { redraw } }], ...empty })
+    expect([backends.info(OWNER).backends[0]?.problem, ...logged]).toEqual([
+      '模型「X」的选区设置无法识别：需要更新插件',
+      expect.stringContaining(fix),
+    ])
   })
 
   it('logs why a catalog was refused under its plugin once, however often the plugin reports it again', () => {
@@ -2847,22 +2874,22 @@ describe('Backends', () => {
       const spec = { input, mask, prompt: '灯塔', strength: 0.3, seed: 7 }
       const on = { ...recipe, model: 'm' }
 
-      /** Such a model on a platform that asks what `price` says, and what it was sent: each answer is the picture it got. */
-      function shown(price = { amount: 0.04 }) {
+      /** Such a model on a platform that asks what `price` says, and what it was sent: each answer is the picture without the mark, unless it `leaves` that. */
+      function shown(price = { amount: 0.04 }, leaves = false, more: Partial<ModelChoice> = {}, can: Capability[] = ['instruct-edit']) {
         const cost = () => ({ amount: price.amount, currency: 'USD' })
         const sent: GenerateRequest[] = []
         const asked: GenerateRequest[] = []
         const generate = async (_backend: string, r: GenerateRequest) => {
           sent.push(r)
           const file = join(r.dir, 'made.png')
-          await sharp(r.references![0]).toFile(file)
+          await (leaves ? copyFile(r.references![0]!, file) : writeFile(file, await codec.encode(input)))
           return { outputs: [{ kind: 'image' as const, file, mime: 'image/png', width: r.width, height: r.height }], cost: cost() }
         }
         const check = async (_backend: string, r: GenerateRequest) => {
           asked.push(r)
           return { ok: true, cost: cost() }
         }
-        return { backends: editing({ generate, check }, ['instruct-edit'], model), sent, asked, cost }
+        return { backends: editing({ generate, check }, can, { ...model, ...more }), sent, asked, cost }
       }
       const as = (r: GenerateRequest | undefined) => [r?.task, r?.width, r?.height, r?.references?.length, r?.init, r?.mask, r?.media]
       const WORDS = ['instruct-edit', 64, 64, 1, undefined, undefined, undefined]
@@ -2889,6 +2916,23 @@ describe('Backends', () => {
         const { shown: named } = await backends.checkTask({ task: 'erase', recipe: on, account: OWNER, model: 'm', width: 64, height: 64 })
         const made = await backends.erase(on, OWNER_ACCOUNT, 'm', named as NamedPlaces, { input, mask }, codec, signal, () => {})
         expect([sent.map(as), sent[0]?.prompt, made.cost]).toEqual([[WORDS], 'Fill the hole.', cost()])
+      })
+
+      it.each<[string, Partial<ModelChoice>, number]>([
+        ['a platform once, as each costs money', {}, 1],
+        ['an engine that costs nothing twice', { prices: [] }, 2],
+      ])('asks %s for a picture it leaves the mark in, and fails in words', async (_, more, times) => {
+        const { backends, sent } = shown(undefined, true, more)
+        const { shown: named } = await backends.checkRedraw(on, OWNER, input, mask)
+        const drawn = backends.redraw(on, OWNER_ACCOUNT, { named: named as NamedPlaces }, spec, codec, signal, () => {})
+        await expect(drawn).rejects.toThrow('模型没有画好选区，请重试或换一个模型')
+        expect(sent.map((r) => r.seed)).toEqual([7, 8].slice(0, times))
+      })
+
+      it('gets the mask itself where it can redraw a part', async () => {
+        const { backends, asked } = shown(undefined, false, {}, ['instruct-edit', 'inpaint'])
+        await backends.checkRedraw(on, OWNER, input, mask)
+        expect([asked[0]?.task, !!asked[0]?.mask, asked[0]?.prompt]).toEqual([undefined, true, on.prompt])
       })
 
       it('draws nothing for more than its check said', async () => {

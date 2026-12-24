@@ -94,6 +94,26 @@ describe('what goes back into a picture drawn anew', () => {
     expect(at(picture, 150, 80)).toEqual(at(cutOut, 150, 80))
   })
 
+  // A figure whose outline is at 60, and a small one that is all in what is marked.
+  const [figure, small] = [disc(120, 80, 60), disc(120, 80, 20)]
+  it.each([
+    ['what is drawn anew across its outline', figure, disc(60, 80, 20), false, [72, 48], [255, 0]],
+    ['what is taken out across its outline', figure, disc(60, 80, 20), true, [72, 48], [255, 0]],
+    ['a figure drawn anew whole', small, disc(120, 80, 35), false, [120, 90], [255, 0]],
+    ['a figure taken out whole', small, disc(120, 80, 35), true, [120, 90], [0, 0]],
+  ])('shows all or nothing of a cut-out for %s', async (_, holds, marked, erased, places, alphas) => {
+    const cutOut = paint((x, y) => (holds(x, y) ? room(x, y) : [0, 0, 0, 0]))
+    const made = paint((x, y) => (holds(x, y) ? room(x, y) : [255, 255, 255]))
+    const { bitmap: picture } = await putBack(cutOut, made, white(marked), { erased })
+    expect(places.map((x) => at(picture, x, 80)[3])).toEqual(alphas)
+  })
+
+  it('leaves a veil as thin as it is where something was taken out of it', async () => {
+    const veil = paint((x, y) => [...room(x, y), 100])
+    const { bitmap: picture } = await putBack(veil, paint(room), white(left), { erased: true })
+    expect(at(picture, 70, 80)[3]).toBe(100)
+  })
+
   it('compares a large photo at a megapixel and leaves every pixel beside the thing exact', async () => {
     const large = { width: 1500, height: 800 }
     const thing = disc(500, 400, 100)

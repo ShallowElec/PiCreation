@@ -9,7 +9,7 @@
  * size, which loses nothing the model drew, and only mixed at its own.
  */
 import { setImmediate as turn } from 'node:timers/promises'
-import { inBands, type Bitmap } from './edits'
+import { inBands, isOutline, type Bitmap } from './edits'
 import type { Size } from './shared/steps'
 
 const MEGAPIXEL = 2 ** 20
@@ -61,6 +61,7 @@ type Plane = Float32Array
 interface Compared extends Size {
   /** How many pixels a length of one is. */
   unit: number
+  /** As it shows on white (`smaller`). */
   kept: Plane[]
   made: Plane[]
   /** How much of the kept picture shows; undefined when all of it does. */
@@ -76,15 +77,17 @@ export interface PutBack {
 }
 
 /**
- * What of `made` goes back into `kept`, both of one size: the `hole` (white is where the picture was shown painted over)
- * and what changed beside it, or without one what changed at all, unless that is the picture as a whole, which then
- * stays as it was made. `within` holds it to the hole, as does a picture spoilt far beyond it. How much of `kept` shows
- * stays its own, but inside the hole goes by what is round it.
+ * What of `made` goes back into `kept`, both of one size: the `hole` (white over black, where the picture was shown
+ * painted over) and what changed beside it, or without one what changed at all, unless that is the picture as a whole,
+ * which then stays as it was made. `within` holds it to the hole, as does a picture spoilt far beyond it. How much of
+ * `kept` shows stays its own, but inside the hole goes by what is round it, and is less than its own only with `erased`,
+ * where something was taken out.
  */
-export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, { within = false } = {}): Promise<PutBack> {
+export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, { within = false, erased = false } = {}): Promise<PutBack> {
   const c = await compared(kept, made)
+  // Whatever holds any of the hole is of it, or one thinner than a pixel of these would be none.
   const white = hole && (await smaller(hole, c, [0]))[0]!
-  const inside = white && where(white.length, (i) => white[i]! > 127)
+  const inside = white && where(white.length, (i) => white[i]! > 0)
   const alpha = await shown(c, inside)
 
   const { ground, moved } = await differences(c, inside)
@@ -100,7 +103,7 @@ export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, {
     for (let i = 0; i < edge.length; i++) edge[i] = Math.min(edge[i]!, smooth(deep[i]! / (WITHIN * c.unit)))
   }
   await turn()
-  return { bitmap: await mixed(kept, made, c, edge, await correction(c, area), alpha), ...(astray ? { astray } : {}) }
+  return { bitmap: await mixed(kept, made, c, edge, await correction(c, area), alpha, !erased), ...(astray ? { astray } : {}) }
 }
 
 /**
@@ -144,11 +147,20 @@ async function compared(kept: Bitmap, made: Bitmap): Promise<Compared> {
   return { ...size, unit: Math.sqrt((size.width * size.height) / MEGAPIXEL), kept: [r!, g!, b!], made: drawn, alpha, seen }
 }
 
-/** The `channels` of `b` at `size`, no larger than its own, each pixel the mean of those it stands for. */
-async function smaller(b: Bitmap, size: Size, channels: number[]): Promise<Plane[]> {
+/**
+ * The `channels` of `b` at `size`, no larger than its own, each pixel the mean of those it stands for. Colours are as
+ * they show on white, where a model that knows no transparency gets the picture (`BackendCatalog.plainInputs`): by the
+ * colours in the file every half-clear pixel would seem changed.
+ */
+export async function smaller(b: Bitmap, size: Size, channels: number[]): Promise<Plane[]> {
   const planes = channels.map(() => new Float32Array(size.width * size.height))
+  const shows = (from: number, channel: number) => {
+    const v = b.data[from + channel]!
+    const alpha = b.data[from + 3]!
+    return channel === 3 || alpha === 255 ? v : 255 - ((255 - v) * alpha) / 255
+  }
   if (b.width === size.width && b.height === size.height) {
-    for (const [n, c] of channels.entries()) for (let i = 0; i < planes[n]!.length; i++) planes[n]![i] = b.data[i * 4 + c]!
+    for (const [n, c] of channels.entries()) for (let i = 0; i < planes[n]!.length; i++) planes[n]![i] = shows(i * 4, c)
     return planes
   }
   const counts = new Float32Array(size.width * size.height)
@@ -160,7 +172,7 @@ async function smaller(b: Bitmap, size: Size, channels: number[]): Promise<Plane
         const at = row + across[x]!
         const from = (y * b.width + x) * 4
         counts[at]!++
-        for (let n = 0; n < channels.length; n++) planes[n]![at]! += b.data[from + channels[n]!]!
+        for (let n = 0; n < channels.length; n++) planes[n]![at]! += shows(from, channels[n]!)
       }
     }
   })
@@ -528,26 +540,40 @@ function sampler({ width, height, cell, planes }: Grid): (plane: number, x: numb
   }
 }
 
-/** How much of the picture shows inside the hole, going by what is round it, and no number elsewhere; undefined when all of it does or there is no hole. */
-async function shown(c: Compared, hole: Mask | null): Promise<Plane | undefined> {
+/** How much of the picture shows inside the `hole`, going by what is round it; undefined when all of it does or there is no hole. */
+async function shown(c: Compared, hole: Mask | null): Promise<{ hole: Mask; alpha: Plane } | undefined> {
   if (!hole || !c.alpha) return undefined
   // Just outside it, as its tone is read, but off its edge, where what was marked may still show a little.
   const away = distance(hole, c)
+  const { alpha } = c
   const known = where(away.length, (i) => away[i]! > 2 * c.unit && away[i]! <= BAND[1] * c.unit)
-  const filled = spread(c.alpha, known, c)
+  const filled = spread(alpha, known, c)
   await turn()
-  return filled.map((v, i) => (hole[i] ? v : NaN))
+  const some = (from: number, to: number) => known.reduce((sum, k, i) => sum + (k && alpha[i]! >= from && alpha[i]! < to ? 1 : 0), 0)
+  // Cut at half where an outline goes on through the hole, as in `shaped`: a soft one would show the ground as a veil.
+  const cut = isOutline(some(0, 16), some(240, 256), some(16, 240))
+  const half = filled.map((v) => (v < 128 ? 0 : 255))
+  return { hole, alpha: cut ? blur(half, c, 1) : filled }
 }
 
 /**
- * `kept` with as much of `made`, corrected, as `edge` says, each at the size compared; all of it without an edge. Where
- * `alpha` holds a number, that is how much of the made picture shows.
+ * `kept` with as much of `made`, corrected, as `edge` says, each at the size compared; all of it without an edge. In the
+ * hole of `shows` its alpha is how much of the made picture shows, or with `least` no less than of the kept one.
  */
-async function mixed(kept: Bitmap, made: Bitmap, c: Compared, edge: Plane | null, tone: Grid | null, alpha?: Plane): Promise<Bitmap> {
+async function mixed(
+  kept: Bitmap,
+  made: Bitmap,
+  c: Compared,
+  edge: Plane | null,
+  tone: Grid | null,
+  shows?: { hole: Mask; alpha: Plane },
+  least = false,
+): Promise<Bitmap> {
   const { width, height } = kept
   const data = new Uint8Array(kept.data)
   const soft = edge && sampler({ ...c, cell: 1, planes: [edge] })
   const off = tone && sampler(tone)
+  const alpha = shows && sampler({ ...c, cell: 1, planes: [shows.alpha] })
   const [sx, sy] = [c.width / width, c.height / height]
   await inBands(height, width, (from, to) => {
     for (let y = from; y < to; y++) {
@@ -558,8 +584,8 @@ async function mixed(kept: Bitmap, made: Bitmap, c: Compared, edge: Plane | null
         if (e === 0) continue
         const i = (y * width + x) * 4
         const own = kept.data[i + 3]!
-        const filled = alpha?.[Math.floor((y + 0.5) * sy) * c.width + Math.floor((x + 0.5) * sx)] ?? NaN
-        const all = own * (1 - e) + (Number.isNaN(filled) ? own : filled) * e
+        const filled = alpha && shows.hole[Math.floor((y + 0.5) * sy) * c.width + Math.floor((x + 0.5) * sx)] ? alpha(0, cx, cy) : own
+        const all = own * (1 - e) + (least ? Math.max(own, filled) : filled) * e
         // Each colour counts by how much of it shows, or the one a see-through pixel has in the file would be a dark rim.
         const share = all > 0 ? 1 - (own * (1 - e)) / all : e
         for (let n = 0; n < 3; n++) {

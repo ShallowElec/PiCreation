@@ -2483,12 +2483,13 @@ export class Session {
       const same = before.filter((r) => r.of.key === key && r.to?.backend === to.backend)
       // Another seed asks for another picture, unless the step draws one each time it runs: its settings are the same then.
       const known = same.find((r) => r.request?.seed === request.seed) ?? same.find((r) => collects || equal(r.of.from.call, from.call))
+      const discard = (id: string) => () => this.#paid.release(id)
       if (known) before.splice(before.indexOf(known), 1)
       else if (collects) throw new Error('这一步还有未生成的部分：重新运行这一步')
       if (known?.made) {
         taken.add(known.id)
         charged.push(...(known.made.cost ? [known.made.cost] : []))
-        return { made: await this.#unpacked(known.made, request.dir) }
+        return { made: await this.#unpacked(known.made, request.dir), discard: discard(known.id) }
       }
       const about = { title, node, of: { kind: 'step' as const, step: step.id, key, from }, ...(origin ? { origin } : {}) }
       const call = this.#paid.follow(about, to, request, signal, known, price)
@@ -2505,6 +2506,7 @@ export class Session {
           await this.#buy(call, made, about, signal.aborted)
           return made
         },
+        discard: discard(call.id),
       }
     }
   }
