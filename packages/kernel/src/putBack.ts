@@ -73,7 +73,10 @@ const SCENE = { share: 0.5, along: 0.2 }
 /** How far each side of a hole's edge tells a thing, which goes on past it, from a ground that fills the hole and ends there. */
 const ENDS = [2, 8] as const
 
-/** With no hole, a changed place smaller than this share of the picture is a leaf or a glint drawn anew, unless it is the largest. */
+/**
+ * With no hole, a changed place smaller than this share of the picture is a leaf or a glint drawn anew, unless it is the
+ * largest; on a cut-out, clear ground that small past the hole is no ground to begin from.
+ */
 const LEAST = 0.001
 
 /** A mask, 1 where it holds, or a number for each pixel. */
@@ -897,7 +900,14 @@ async function standing(c: Compared, hole: Mask): Promise<{ show: Plane; gone?: 
   const apart = (i: number, from?: Plane[]) => Math.max(...off.map((plane, n) => Math.abs(plane[i]! - (from?.[n]![i] ?? 0))))
   const rim = (i: number) => !hole[i] || i < width || i >= width * (height - 1) || i % width === 0 || i % width === width - 1
   const faint = where(clear.length, (i) => !!clear[i] && rim(i) && apart(i) <= least)
-  const fades = await fadingFrom(faint, clear, off, c)
+  // A dark eye on black ground is no ground to begin from, or it would never be shut in by the head round it.
+  const wide = largest(faint, c)
+  const fades = await fadingFrom(
+    where(faint.length, (i) => !!wide[i] || (!!faint[i] && !!hole[i])),
+    clear,
+    off,
+    c,
+  )
   if (2 * sizeOf(fades) < at.length) return undefined
   const near = await Promise.all(off.map((plane) => spread(plane, fades, c)))
   const show = new Float32Array(alpha.length)

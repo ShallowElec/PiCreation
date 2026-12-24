@@ -222,6 +222,18 @@ describe('what goes back into a picture drawn anew', () => {
     expect([at(picture, 256, 360)[3], at(picture, 60, 450)[3], astray]).toEqual([255, 0, true])
   })
 
+  it('shows the white eye of a thing drawn on white ground past the mark', async () => {
+    const drawn: Painter = (x, y) => (disc(256, 200, 100)(x, y) && !disc(256, 170, 8)(x, y) ? RED : WHITE)
+    const mark = paint((x, y) => (disc(256, 260, 50)(x, y) ? WHITE : [0, 0, 0]), wide)
+    const cutOut = paint((x, y) => (y > 400 ? [40, 60, 160] : [0, 0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(
+      cutOut,
+      paint((x, y) => (y > 400 ? [40, 60, 160] : drawn(x, y)), wide),
+      mark,
+    )
+    expect([at(picture, 256, 170)[3], at(picture, 256, 130)[3], at(picture, 60, 60)[3]]).toEqual([255, 255, 0])
+  })
+
   it('keeps the colour of a thing drawn on clear ground, and the figure beside it that the model took away', async () => {
     const figure = (x: number, y: number) => x > 300 && y > 100
     const dog = disc(250, 256, 60)
