@@ -209,6 +209,8 @@ interface Painted {
   el: HTMLCanvasElement
   /** The mask it was drawn on, or stored as last, which needs no drawing when it comes back as the step's. */
   stored: string | null
+  /** The picture it was drawn over from there: another can have taken its place since. */
+  on: string
   /** Takes back the upload under way: one ending after a later one would put back an older mask, or may never end. */
   storing: AbortController | null
 }
@@ -277,7 +279,7 @@ export function MaskTool({
   /** What the mask is stored for, as `unsaved.ts` has it. */
   file: string
   /** Hears the mask once it is stored, and the one it was drawn on. */
-  onMask(mask: string, seen: string | null): void
+  onMask(mask: string, seen: string | null, on: string): void
   /** Hears each change to the mask that is still to be stored, which ends once `onMask` had it, and what stores it again. */
   onStoring(file: Promise<unknown>, again: () => Promise<unknown>): void
 }) {
@@ -313,6 +315,8 @@ export function MaskTool({
   latest.current = onMask
   /** Ends the stroke or lasso under way (`underWay`); `ending` is the `cancel` of the latest render, which knows the lasso. */
   const stroke = useRef<(() => void) | null>(null)
+  /** The picture under what is being drawn, or under the object being selected, as that began. */
+  const under = useRef(source)
   const ending = useRef<() => void>(() => undefined)
   const context = () => canvas.current?.getContext('2d', { willReadFrequently: true })
   /** Whether a press takes away: as the strip is set, turned the other way while Alt is held. */
@@ -366,7 +370,7 @@ export function MaskTool({
     // 清除 was pressed meanwhile: what is still being stored would bring the mask back.
     now?.storing?.abort()
     paintings.delete(file)
-    painted.current = { el, stored: mask, storing: null }
+    painted.current = { el, stored: mask, on: under.current, storing: null }
     endObject(object)
     setPicked(null)
     // Nor does the stroke or lasso under way go on: it would be stored without this mask, which is still to load.
@@ -405,7 +409,7 @@ export function MaskTool({
       if (signal.aborted) return
       now.stored = asset
       paintings.delete(file)
-      latest.current(asset, seen)
+      latest.current(asset, seen, now.on)
     } catch (error) {
       // A later store has all this one had, or a mask from elsewhere took its place.
       if (!signal.aborted) throw error
@@ -415,6 +419,8 @@ export function MaskTool({
   const keep = () => {
     const now = painted.current
     if (!now) return
+    // What is not stored yet goes with it, over the picture that was drawn on first.
+    if (paintings.get(file) !== now) now.on = under.current
     paintings.set(file, now)
     const again = () => save(now)
     onStoring(again(), again)
@@ -460,6 +466,7 @@ export function MaskTool({
     if (!ctx) return
     const p = at(e)
     const away = subtracting(e.altKey)
+    if (!object.current) under.current = source
     const now = object.current ?? { points: [], erase: away, before: ctx.getImageData(0, 0, width, height) }
     // `segment` finds the object at the points it includes. The object a first click taking away takes away is the one
     // under it, so in that object clicks taking away include and the others exclude.
@@ -594,6 +601,7 @@ export function MaskTool({
           update({ drawing: false })
         }
         update({ drawing: true })
+        under.current = source
         if (mode === 'brush') {
           unpainted.current = context()?.getImageData(0, 0, width, height) ?? null
           paint(e)
