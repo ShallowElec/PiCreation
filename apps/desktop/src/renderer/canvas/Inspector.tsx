@@ -16,6 +16,7 @@ import {
   freshness,
   currentInputs,
   inputEdges,
+  inputName,
   isPictureAsset,
   isStale,
   money,
@@ -55,6 +56,7 @@ import { CountBadge, Stat } from '../ui/labels'
 import {
   BusyRun,
   choosePlace,
+  FullWords,
   hasPlace,
   ModelChip,
   modelNameOf,
@@ -74,8 +76,9 @@ import {
   type CardActions,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
-import { diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
+import { castPatch, diffLine, inputsDiffer, recipeFieldOf, resultDifferences, settingsPatch, snippetDifference } from './differences'
 import { StateRow } from './StateRow'
+import { useCast } from './hooks/useCast'
 import { useFailure, useRunStep } from './hooks/useCheck'
 import { pluginFields, PluginFieldRows, type PluginFields } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
@@ -636,6 +639,8 @@ export function RecipeSections({
   const lackedLoras = recipe.refs.some((r) => r.kind === 'lora')
   const advanced = useStore(store, (s) => s.preferences.advanced)
   const { text } = promptOf(doc, id, recipe)
+  const cast = useCast(store, id)
+  const sent = runRecipe(doc, id, recipe)
   const own = (
     <>
       <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
@@ -655,13 +660,17 @@ export function RecipeSections({
                 from={source.edge.from.node}
                 mode={source.mode}
                 prompt={text}
+                settings={cast}
                 own={own}
                 stacked
                 invalid={taken.prompt ? undefined : '当前工作流不接收提示词'}
                 {...(locked ? {} : { unlink: () => void act.disconnect(store, source.edge.id) })}
               />
             ) : (
-              own
+              <>
+                {own}
+                {sent.prompt !== text && <FullWords label="完整提示词" text={sent.prompt} />}
+              </>
             ))}
           {taken.negative &&
             field(
@@ -673,6 +682,7 @@ export function RecipeSections({
                 onCommit={(negative, was) => set({ negative }, { negative: was })}
               />,
             )}
+          {taken.negative && sent.negative !== recipe.negative && <FullWords label="完整反向提示词" text={sent.negative} />}
         </Section>
       )}
       <Section store={store} name="模型设置" locked={locked}>
@@ -952,7 +962,7 @@ function MadeWith({ store, id, result, own, children }: { store: Store; id: stri
   const made = result.made
   if (!made) return null
   const { recipe } = made
-  const nodeName = (n: string) => readImage(doc.nodes[n])?.name ?? '未命名'
+  const nodeName = (n: string) => inputName(doc, n)
   // The result may have recorded the name of a VAE neither its backend nor the library knows any longer.
   const vaeOf = (r: Recipe) => vaeName(offersFor(backend, r.model), library, made.provenance?.models ?? [], r.vae)
   // Only those its model took, as its recipe's fields show them: a cloud platform's result was made with no sampler.
@@ -1001,7 +1011,9 @@ function MadeWith({ store, id, result, own, children }: { store: Store; id: stri
         {/* As set: the seed drawn is the 结果 section's. */}
         {taken.seed && row('seed', '种子', ['seed'], recipe.seed ?? '随机')}
         {used.map((f) => row(f, samplingName[f], [f], f === 'vae' ? vaeOf(recipe) : recipe[f]))}
-        {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
+        {[...new Map(made.inputs.map((i) => [`${i.node} ${i.role}`, i])).values()].map((i) =>
+          row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)),
+        )}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
       </div>
       {children}
@@ -1048,7 +1060,8 @@ export function OlderSettings({
 function UseSettings({ store, id, made, used }: { store: Store; id: string; made: NonNullable<Result['made']>; used(): void }) {
   const doc = useStore(store, (s) => s.doc)
   const patch = settingsPatch(doc, id, made)
-  const sets = Object.keys(patch).length > 0
+  const cast = castPatch(doc, id, made)
+  const sets = Object.keys(patch).length > 0 || !!cast
   return (
     <button
       className="inspector-use"
@@ -1064,7 +1077,7 @@ function UseSettings({ store, id, made, used }: { store: Store; id: string; made
       }
       onClick={() => {
         used()
-        act.setRecipe(store, id, patch)
+        void act.takeBack(store, id, patch, cast)
       }}
     >
       <Copy />

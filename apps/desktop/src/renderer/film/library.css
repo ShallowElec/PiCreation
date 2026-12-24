@@ -50,7 +50,7 @@
   background: transparent;
   cursor: pointer;
 }
-.film-library button:hover,
+.film-library button:hover:not(.card2d-run),
 .film-library button[aria-pressed='true'] {
   background: var(--sr-s3, #302925);
 }
@@ -338,4 +338,95 @@
   border-radius: 5px;
   color: var(--sr-star, #e6bd67);
   cursor: pointer;
+}
+
+.setting-picture {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.setting-picture-notes {
+  height: 28px;
+  min-width: 220px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font-size: 12.5px;
+}
+.setting-picture-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.setting-picture-ways > button,
+.setting-picture-ways > label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.setting-picture-ways > button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.setting-picture-ways input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.setting-picture-ways > label:focus-within {
+  outline: 2px solid var(--sr-star);
+}
+.setting-picture-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  gap: 5px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.setting-picture-choices button {
+  padding: 0;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.setting-picture-choices img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.setting-picture-problem {
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+.board-lacking {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.board-shell > .board-lacking {
+  margin-bottom: 14px;
+}
+.film-library-naming {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t1);
+  font-size: 12.5px;
+}
+.film-library-naming span {
+  flex: 1;
+  min-width: 0;
 }

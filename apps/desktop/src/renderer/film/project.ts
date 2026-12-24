@@ -13,6 +13,7 @@ import {
   type JoinedShot,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
+import type { FilmType } from '@picreation/kernel/shared/nodeTypes'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import { filmChange } from '@picreation/kernel/shared/reviews'
 import { KernelError } from '@picreation/kernel/shared/rpc'
@@ -478,12 +479,16 @@ class Writer {
     return `${listed(nodes, ids)}：${isAsked ? '两边都改了' : why}`
   }
 
-  /** The same of cards `ids` alone, and of those with a line into them by now, whose words a run of them takes. */
-  leftOf = (ids: readonly string[]): string | undefined => {
+  /**
+   * The same of cards `ids` alone, and of those with a line into them by now, whose words a run of them takes; `withFilm`
+   * also of the shots and the settings, which cards are made with (`goesByFilm`).
+   */
+  leftOf = (ids: readonly string[], withFilm = false): string | undefined => {
     if (!this.edits.length) return undefined
     const feeds = Object.values(this.store.state.doc.edges).flatMap(({ from, to }) => (ids.includes(to.node) ? [from.node] : []))
     const read = new Set([...ids, ...feeds])
-    return this.why(this.edits.flatMap(({ writes }) => [...writes.keys()].filter((id) => read.has(cardOf(id) ?? ''))))
+    const isRead = (id: string) => read.has(cardOf(id) ?? '') || (withFilm && MADE_WITH.has(filmPlace(id)?.type))
+    return this.why(this.edits.flatMap(({ writes }) => [...writes.keys()].filter(isRead)))
   }
 
   /** What of step `step` of card `id` waits for its plugin to bring the rest up to date (`Edit.older`). */
@@ -702,6 +707,9 @@ class Writer {
   }
 }
 
+/** The records of the film that cards are made with. */
+const MADE_WITH: ReadonlySet<string | undefined> = new Set<FilmType>(['story', 'shot', 'entity'])
+
 const writers = new WeakMap<Store, Writer>()
 function writerOf(store: Store): Writer {
   const writer = writers.get(store) ?? new Writer(store)
@@ -714,6 +722,9 @@ export const resumeEdits = (store: Store): void => writerOf(store).resume()
 
 /** Sets params of cards, which show at once and are saved as soon as they can be; whether the person may. */
 export const changeCards = (store: Store, changes: readonly CardChange[]): boolean => writerOf(store).changeCards(changes)
+
+/** Edits the film from outside its pages, as `useFilm`'s `change` does; whether it may. */
+export const changeFilm = (store: Store, next: (film: OpenFilm) => OpenFilm): Promise<boolean> => writerOf(store).change(next)
 
 /**
  * A tool in the person's hand that is no step of its picture yet, as it was taken, to work on step `after`. `over` is the
@@ -775,13 +786,16 @@ export const endVisit = (store: Store, visit: string): void => writerOf(store).e
 /** What was set of step `step` of card `id` and waits for its plugin to bring the rest of it up to date. */
 export const setSince = (store: Store, id: string, step: string): Step['settings'] => writers.get(store)?.setSince(id, step) ?? {}
 
-/** Resolves once the project has cards `ids`, and what feeds them, as the page shows them: the kernel answers by what it has. */
-export async function cardsSaved(store: Store, ids: readonly string[]): Promise<void> {
+/**
+ * Resolves once the project has cards `ids`, and what feeds them, as the page shows them, and `withFilm` the shots and the
+ * settings too: the kernel answers by what it has.
+ */
+export async function cardsSaved(store: Store, ids: readonly string[], withFilm = false): Promise<void> {
   const writer = writers.get(store)
-  if (!writer?.leftOf(ids)) return
+  if (!writer?.leftOf(ids, withFilm)) return
   await new Promise<void>((resolve) => {
     const stop = writer.subscribe(() => {
-      if (writer.leftOf(ids)) return
+      if (writer.leftOf(ids, withFilm)) return
       stop()
       resolve()
     })

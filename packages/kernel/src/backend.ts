@@ -50,6 +50,7 @@ import {
   shownFor,
   sumCosts,
   type Input,
+  type MadeCast,
   type Provenance,
   type Recipe,
 } from './shared/image'
@@ -145,7 +146,11 @@ export interface Job {
   ownPrompt?: string
   /** In place of `ownPrompt`, the words of the node's shot, which it runs with as it has none of its own (`made.followed`). */
   followed?: string
+  /** The node's own negative prompt, which `recipe`'s holds joined with what its settings are to be without (`made.ownNegative`). */
+  ownNegative?: string
   inputs: Input[]
+  /** The settings it is made with, which its results keep (`made.cast`); the pictures of theirs it takes are among `inputs`. */
+  cast?: MadeCast[]
   /** How many of its pictures an earlier run of it made, which this one leaves out (`RunState.partial`). */
   skip?: number
   /** The account it runs for: whose keys it signs in with and where they chose its model to run. */

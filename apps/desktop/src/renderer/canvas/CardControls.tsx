@@ -17,7 +17,6 @@ import {
   type RunState,
 } from '@picreation/kernel/shared/api'
 import {
-  connectedSockets,
   fitBlocker,
   fitChange,
   inputEdges,
@@ -34,11 +33,13 @@ import {
   promptSource,
   readImage,
   runnableModels,
+  runSockets,
   shownResult,
   stillOf,
   takes,
   unfitWords,
   wordsTaken,
+  type CastMember,
   type Freshness,
   type ImageParams,
   type Provenance,
@@ -50,12 +51,14 @@ import { currentValues, fieldsProblem, listedModel } from '@picreation/kernel/sh
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { withSettings, type Described } from '@picreation/kernel/shared/shotWords'
 import { stepsOf, stepsToRun } from '@picreation/kernel/shared/steps'
 import { composePrompt, readText, replacesOwn, type TextMode } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { api } from '../bridge'
+import { kindName } from '../film/shotSettings'
 import {
   Again,
   Alert,
@@ -435,7 +438,7 @@ export function stopOf(store: Store, id: string): Stop | null {
   if (lost) return awayStop(lost)
   const recipe = recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance)
   if (recipe) return recipe
-  const input = cardInputIssue(store.state.backend, p.recipe, connectedSockets(store.state.doc, id))
+  const input = cardInputIssue(store.state.backend, p.recipe, runSockets(store.state.doc, id, p.recipe, store.state.backend))
   if (input) return { input }
   return wordless(store, id) ? 'prompt' : null
 }
@@ -691,7 +694,8 @@ export function PromptField({
  * however the line joins, so their chip comes first, marked {}, with the prompt they make in its tip. With `unlink`, the
  * chip starts with the way to take the line away, which leaves the picture its own prompt alone: never at the end of the
  * line, where a busy card's stop button comes. A selected card, draft and inspector show the same joined words.
- * An incompatible input stays visible for removal but must never look like part of the outgoing prompt.
+ * An incompatible input stays visible for removal but must never look like part of the outgoing prompt. What its `settings`
+ * look like, which goes out with it, is in the joined words.
  */
 export function PromptWith({
   store,
@@ -700,6 +704,7 @@ export function PromptWith({
   from,
   mode,
   prompt,
+  settings,
   own,
   unlink,
   stacked,
@@ -711,6 +716,7 @@ export function PromptWith({
   from: string
   mode: TextMode | undefined
   prompt: string
+  settings: readonly Described[]
   own: ReactNode
   unlink?: () => void
   stacked?: boolean
@@ -722,7 +728,7 @@ export function PromptWith({
   useEffect(() => setFullOpen(true), [target, from, mode])
   const typed = useStore(store, (s) => (target && s.promptDraft?.id === target ? s.promptDraft.text : undefined))
   const words = text?.text ?? ''
-  const composed = composePrompt(typed ?? prompt, words, mode)
+  const composed = withSettings(composePrompt(typed ?? prompt, words, mode), settings)
   const wraps = templateJoin(mode, words)
   const replaced = replacesOwn(words, mode)
   const tip = wraps ? composed : words
@@ -816,6 +822,46 @@ export function PromptWith({
   )
 }
 
+/** Words that go out as the person did not write them, as what the settings add is in them; read-only. */
+export const FullWords = ({ label, text }: { label: string; text: string }) => (
+  <div className="prompt-with-box stacked">
+    <div className="prompt-summary">
+      <span className="prompt-mode">{label}</span>
+    </div>
+    <div className="prompt-full-preview" role="region" aria-label={label} tabIndex={0}>
+      {text}
+    </div>
+  </div>
+)
+
+/** Why not all of setting `one` goes along with its card: a badge, and its tip; null where it does. In part is no warning. */
+export function castLack(one: CastMember): { badge: string; tip: string; tone?: 'warn' } | null {
+  if (one.lacks === 'unsupported') return { badge: '不支持', tip: '不支持：这个模型不支持参考图', tone: 'warn' }
+  if (one.lacks === 'full')
+    return one.sent.length
+      ? { badge: `${one.sent.length}/${one.pictures.length}`, tip: `参考图已满，「${one.name}」带上主图起 ${one.sent.length} 张` }
+      : { badge: '超上限', tip: `超上限：参考图已满，「${one.name}」没有带上`, tone: 'warn' }
+  return one.pictures.length || one.kind === 'world' ? null : { badge: '缺图', tip: `「${one.name}」还没有参考图` }
+}
+
+/** That a card goes by an older version of setting `name`, and the way on to the one it is at. */
+export const OlderVersion = ({ name, update }: { name: string; update: (() => void) | undefined }) => (
+  <button
+    type="button"
+    className="cast-older"
+    disabled={!update}
+    aria-label={`更新「${name}」`}
+    data-tip={update ? `旧版：更新「${name}」` : undefined}
+    onClick={update}
+  >
+    旧版
+  </button>
+)
+
+/** Who setting `one` of a card is, and that what it is to be without goes nowhere where the model takes no such words. */
+export const castTip = (one: CastMember, takesNegative: boolean): string =>
+  one.avoid.trim() && !takesNegative ? `不支持反向提示词：不带「${one.name}」的避免项` : `${kindName[one.kind]}：${one.name}`
+
 /** One picture connected into a card (formal or draft), in document order. */
 export interface LinkedInput {
   key: string
@@ -832,13 +878,18 @@ export interface LinkedInput {
  * (preserving order, flagging incompatible/over-limit/empty sources), always-visible placeholders for missing required
  * inputs (e.g. ＋ 首帧 / ＋ 原图), and in `expanded` (selected or draft) clickable optional input entries—one direct
  * button when a single use is available, or an in-card expandable menu (kept inside `[data-node]` so `[data-port-in]`
- * clicks bubble to the canvas port popover) when several uses apply.
+ * clicks bubble to the canvas port popover) when several uses apply. The settings of its shot (`cast`) follow the connected
+ * pictures, by name and kind; `takeOff` takes one off this card.
  */
 export function CardInputs({
   store,
   model,
   output,
   linked,
+  cast,
+  takeOff,
+  update,
+  takesNegative,
   hasPromptLink,
   expanded,
   mayEdit,
@@ -848,6 +899,11 @@ export function CardInputs({
   model: string
   output: MediaKind
   linked: readonly LinkedInput[]
+  cast: readonly CastMember[]
+  takeOff(entityId: string): void
+  /** Has the card go by the version a setting is at. */
+  update?: (entityId: string) => void
+  takesNegative: boolean
   hasPromptLink: boolean
   expanded: boolean
   mayEdit: boolean
@@ -880,7 +936,8 @@ export function CardInputs({
 
   const knownModel = backend.models.some((m) => m.id === model)
   const spec = modelInputs(backend, model, output)
-  const roles: Socket[] = [...linked.map((i) => i.role), ...(hasPromptLink ? ([PROMPT] as const) : [])]
+  const sent = cast.flatMap((one) => one.adds.map(() => 'reference' as const))
+  const roles: Socket[] = [...linked.map((i) => i.role), ...sent, ...(hasPromptLink ? ([PROMPT] as const) : [])]
   const issue = knownModel ? inputIssue(backend, model, output, roles) : null
 
   // Count per declared slot (including legacy aliases) and annotate each linked item in original order.
@@ -915,7 +972,8 @@ export function CardInputs({
   const required = knownModel
     ? spec.images
         .map((img) => {
-          const count = slotTotals.get(img.role) ?? 0
+          const along = inputSlot(backend, model, spec, 'reference') === img ? sent.length : 0
+          const count = (slotTotals.get(img.role) ?? 0) + along
           const min = img.role === 'first' && hasLast ? Math.max(img.min, 1) : img.min
           return { img, count, missing: Math.max(0, min - count) }
         })
@@ -935,13 +993,14 @@ export function CardInputs({
   // Show the issue banner for real conflicts (unsupported, over-limit, or unsupported prompt); missing required slots
   // already display their dedicated required placeholder buttons.
   const hasConflict = items.some((x) => x.bad === '不支持' || x.bad === '超上限') || (knownModel && !spec.prompt && hasPromptLink)
-  const conflictText = hasConflict ? issue : null
+  const unsupported = expanded && cast.some((one) => one.lacks === 'unsupported')
+  const conflictText = (hasConflict && issue) || (unsupported ? '这个模型不支持参考图' : null)
 
-  if (!items.length && !required.length && !optional.length && !conflictText) return null
+  if (!items.length && !cast.length && !required.length && !optional.length && !conflictText) return null
 
   return (
     <div className="card2d-inputs">
-      {(items.length > 0 || required.length > 0 || optional.length > 0) && (
+      {(items.length > 0 || cast.length > 0 || required.length > 0 || optional.length > 0) && (
         <div className="card2d-inputs-row">
           {items.map(({ item, label, bad, reason }) => (
             <span
@@ -973,6 +1032,41 @@ export function CardInputs({
               )}
             </span>
           ))}
+          {cast.map((one) => {
+            const lack = castLack(one)
+            const [still] = one.pictures
+            return (
+              <span
+                key={one.entityId}
+                className={`card2d-input-chip cast${lack?.tone ? ' warn' : ''}`}
+                data-tip={lack?.tip ?? castTip(one, takesNegative)}
+              >
+                {still ? (
+                  <img className="card2d-input-thumb" src={thumbUrl(still)} alt={one.name} draggable={false} />
+                ) : (
+                  <span className="card2d-input-thumb empty" aria-hidden="true">
+                    <TextGlyph />
+                  </span>
+                )}
+                <span className="card2d-input-name">{one.name}</span>
+                <small>{kindName[one.kind]}</small>
+                {!lack && one.pictures.length > 1 && <small>{one.pictures.length} 张</small>}
+                {lack && <span className="card2d-input-bad">{lack.badge}</span>}
+                {one.older && <OlderVersion name={one.name} update={mayEdit && update ? () => update(one.entityId) : undefined} />}
+                {mayEdit && (
+                  <button
+                    type="button"
+                    className="card2d-input-remove"
+                    aria-label={`去掉「${one.name}」`}
+                    data-tip={`去掉「${one.name}」`}
+                    onClick={() => takeOff(one.entityId)}
+                  >
+                    <Close />
+                  </button>
+                )}
+              </span>
+            )
+          })}
           {required.map(({ img, missing }) => (
             <button
               key={`req-${img.role}`}
@@ -1638,7 +1732,7 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const quiet = useStore(store, quietSample)
   const needs = placed ? null : lacks
   const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
-  const input = quiet ? null : cardInputIssue(backend, recipe, connectedSockets(doc, id))
+  const input = quiet ? null : cardInputIssue(backend, recipe, runSockets(doc, id, recipe, backend))
   const answers = input || quiet ? null : check
   const refused = answers?.find((c) => !c.unavailable && !c.result.ok)
   const unasked = answers?.find((c) => c.unavailable)
@@ -2299,7 +2393,8 @@ export function DraftGo({
   blocked: PlaceBlocker | null
   issue?: string | null | undefined
   apart?: boolean
-  wordless?: boolean
+  /** That it has no words to be made from, or what to do about that. */
+  wordless?: boolean | string
   go(): void
   menu: readonly [boolean, (open: boolean) => void]
   put(model: string): void
@@ -2313,7 +2408,11 @@ export function DraftGo({
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
   const { estimated, unknownCost } = newEstimate(store, recipe, blocked || inputLabel ? null : cost)
   const estimate = estimateText(estimated, unknownCost)
-  const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost, rate)} ${key('run')}`
+  const tip =
+    blocked?.reason ??
+    (inputLabel ? issue : null) ??
+    (typeof wordless === 'string' ? wordless : null) ??
+    `生成${estimateTip(estimated, unknownCost, rate)} ${key('run')}`
   const took = estimate && <span className="card2d-estimate">{estimate}</span>
   return (
     <>
@@ -2324,7 +2423,7 @@ export function DraftGo({
           aria-label={blocked?.reason ?? (inputLabel ? issue : null) ?? '生成'}
           aria-description={tip}
           data-tip={tip}
-          disabled={wordless}
+          disabled={!!wordless}
           onClick={go}
         >
           <Generate />

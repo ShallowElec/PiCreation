@@ -78,17 +78,17 @@
   contain: layout style;
 }
 
-.story-shot:has(> .agent-mark) {
+:is(.story-shot, .film-library-entity):has(> .agent-mark) {
   position: relative;
 }
 
-.story-shot > .agent-mark {
+:is(.story-shot, .film-library-entity) > .agent-mark {
   inset: 0;
   border-radius: inherit;
 }
 
-/* A clip's row cuts off what stands past it, so its plate lies within. */
-:is(.story-shot, .film-item) > .agent-mark > .agent-plate {
+/* A clip's row and the panel cut off what stands past them, so the plate lies within. */
+:is(.story-shot, .film-library-entity, .film-item) > .agent-mark > .agent-plate {
   bottom: auto;
   top: 0;
   left: 0;

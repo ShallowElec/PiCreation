@@ -2,8 +2,9 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { Store, type State } from '../store'
-import { canvasMedia, Library } from './Library'
-import type { OpenFilm } from '@picreation/kernel/shared/film'
+import { Library } from './Library'
+import { canvasMedia } from './settingPictures'
+import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
 
 const bridge = vi.hoisted(() => ({
   api: {
@@ -58,9 +59,16 @@ const film: OpenFilm = {
   ],
   entities: [],
 }
+const shotOf = (id: string, action: string) => {
+  const empty = { number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '' }
+  return { id, action, ...empty, imageIds: [] }
+}
 /** A page's store that holds `state` besides what every one does. */
 const storeOf = ({ state }: { state: Partial<State> }) => {
-  const store = new Store({ document: { nodes: {}, edges: {} }, runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const store = new Store(
+    { document: { nodes: {}, edges: {} }, runs: [], preferences: {}, principal: { scopes: ['view', 'edit'] } } as unknown as Session,
+    { state: 'idle' },
+  )
   store.set(state)
   return store
 }
@@ -428,7 +436,7 @@ it('binds the first setting from a storyboard shot without replacing any story d
   expect(page.text()).toContain('未用于此镜')
   await page.click('用于此镜')
   const saved = edited()
-  expect(saved.episodes[0]?.shots).toEqual([{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }] }])
+  expect(saved.episodes[0]?.shots).toEqual([{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }], chosen: true }])
 })
 
 it('adds a picture only to the chosen visual setting while leaving a voice without a picture warning', async () => {
@@ -493,6 +501,50 @@ it('keeps a selected old setting version until the user explicitly updates this 
   expect(saved.episodes[0]?.shots[0]?.references).toEqual([{ entityId: 'lin', revisionId: 'new' }])
 })
 
+it('a person tells which picture is their main one and how many shots are on an older version, those of other episodes apart', async () => {
+  const [front, side] = ['正面', '侧面'].map((name, i) => ({ asset: `${'de'[i]!.repeat(64)}.png`, kind: 'image' as const, name }))
+  const version = (id: string, references: Entity['revisions'][number]['references']) => ({
+    id,
+    created: 1,
+    notes: '',
+    avoid: '',
+    references,
+    variant: '',
+  })
+  const old = { references: [{ entityId: 'lin', revisionId: 'old' }] }
+  const versioned: OpenFilm = {
+    ...film,
+    entities: [
+      { id: 'lin', name: '林遥', kind: 'character', current: 'new', revisions: [version('old', [side!]), version('new', [front!, side!])] },
+    ],
+    episodes: [
+      {
+        ...film.episodes[0]!,
+        story: { title: '', script: '', shots: [shotOf('s', ''), shotOf('t', '')] },
+        shots: [
+          { id: 's', ...old },
+          { id: 't', ...old },
+        ],
+      },
+      {
+        ...film.episodes[0]!,
+        id: 'e2',
+        story: { title: '', script: '', shots: [shotOf('u', '')] },
+        shots: [{ id: 'u', ...old }],
+      },
+    ],
+  }
+  const { edited, page } = render({ film: versioned })
+  await page.click('设定')
+  expect(page.text()).toContain('正面主图移除侧面设为主图')
+  expect(page.text()).toContain('2 个镜头还在用旧版全部更新其他集还有 1 个')
+  const versions = () => edited().episodes.map(({ shots }) => shots.map(({ references }) => references[0]!.revisionId))
+  await page.click('全部更新')
+  expect(versions()).toEqual([['new', 'new'], ['old']])
+  await page.click('其他集还有 1 个')
+  expect(versions()).toEqual([['old', 'old'], ['new']])
+})
+
 it('imports several selected files together and reports unsupported files without discarding valid ones', async () => {
   const first = `${'b'.repeat(64)}.png`
   const second = `${'c'.repeat(64)}.png`
@@ -532,6 +584,54 @@ it('shows the selected reference and removes it without deleting its material', 
   const next = edited()
   expect(next.entities[0]!.revisions[0]!.references).toEqual([])
   expect(next.materials).toEqual(film.materials)
+})
+
+it('a file uploaded where a person lacks a picture is theirs, though a shot has them already', async () => {
+  const uploaded = `${'f'.repeat(64)}.png`
+  bridge.api.importImage.mockResolvedValue(uploaded)
+  const revision = { id: 'rev-1', created: 1, notes: '', avoid: '', references: [], variant: '' }
+  const bound: OpenFilm = {
+    ...film,
+    entities: [{ id: 'lin', name: '林遥', kind: 'character', current: 'rev-1', revisions: [revision] }],
+    episodes: [{ ...film.episodes[0]!, shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }] }] }],
+  }
+  const { onChange, edited, page } = render({ film: bound })
+  await page.click('设定')
+  await page.fire('change', '上传「林遥」的参考图', {}, { files: [new File(['x'], '定妆.png', { type: 'image/png' })], value: '' })
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalled())
+  expect(edited().entities[0]!.revisions).toEqual([{ ...revision, references: [{ asset: uploaded, kind: 'image', name: '定妆' }] }])
+})
+
+it('a person taken off a shot stays off it', async () => {
+  const revision = { id: 'rev-1', created: 1, notes: '', avoid: '', references: [], variant: '' }
+  const bound: OpenFilm = {
+    ...film,
+    entities: [{ id: 'lin', name: '林遥', kind: 'character', current: 'rev-1', revisions: [revision] }],
+    episodes: [{ ...film.episodes[0]!, shots: [{ id: 's', references: [{ entityId: 'lin', revisionId: 'rev-1' }], chosen: false }] }],
+  }
+  const { edited, page } = render({ film: bound })
+  await page.click('设定')
+  await page.click('从此镜移除「林遥」')
+  expect(edited().episodes[0]!.shots).toEqual([{ id: 's', references: [], chosen: true }])
+})
+
+it('a person just added tells how many shots name them, and 全部加上 puts them in those', async () => {
+  const shots = ['s', 't', 'u'].map((id) => shotOf(id, id === 'u' ? '海面起雾' : '林遥回头'))
+  const told: OpenFilm = { ...film, episodes: [{ ...film.episodes[0]!, story: { title: '', script: '', shots } }] }
+  const { props, edited, page } = render({ film: told })
+  await page.click('设定')
+  await page.type('新设定名称', '林遥')
+  await page.click('添加')
+  const withLin = edited()
+  page.show(<Library {...props} film={withLin} />)
+  expect(page.text()).toContain('有 2 个镜头提到林遥')
+  await page.click('全部加上')
+  const change = vi.mocked(props.onChange).mock.lastCall![0] as (now: OpenFilm) => OpenFilm
+  const after = change(withLin)
+  expect(after.episodes[0]!.shots.filter(({ references }) => references.length).map(({ id }) => id)).toEqual(['s', 't'])
+  // One taken off right after is not offered again.
+  page.show(<Library {...props} film={{ ...after, episodes: withLin.episodes }} />)
+  expect(page.text()).not.toContain('个镜头提到')
 })
 
 it('freezes a referenced setting revision and copies it before later edits', async () => {

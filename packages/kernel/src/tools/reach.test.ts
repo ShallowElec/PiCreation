@@ -41,6 +41,7 @@ const NO_ROUTE: Partial<Record<Place, string[]>> = {
     'image.setCurrent',
     'image.replace',
     'image.removeResults',
+    'image.updateSetting',
     'canvas.arrange',
     'page.fitAll',
     'page.zoomReset',

@@ -46,6 +46,8 @@ export const filmRecords = {
     .refine((request) => request.anchor.end - request.anchor.start === request.source.length, '选区长度不符'),
   shot: z.strictObject({
     references: z.array(reference),
+    /** Whether a person said what it has; false while that is what its words name (`shotNames.ts`). */
+    chosen: z.boolean().optional(),
     /** The card chosen to show the shot (`shots.ts` `shotShows`). */
     card: id.optional(),
     /**
@@ -93,7 +95,7 @@ export const filmRecords = {
     warnings: z
       .array(
         z.strictObject({
-          code: z.enum(['black', 'silence', 'duration-drift', 'encoder', 'incomplete-media']),
+          code: z.enum(['black', 'silence', 'duration-drift', 'encoder', 'incomplete-media', 'caption-size']),
           message: z.string(),
           start: z.number().optional(),
           end: z.number().optional(),

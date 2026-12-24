@@ -44,6 +44,7 @@ import {
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/modelFields'
 import { KernelError } from '../shared/rpc'
+import { cardSettings, withoutSetting } from '../shared/shotPlaces'
 import { shotRecipe } from '../shared/shotRecipe'
 import { takesOver } from '../shared/shots'
 import { stepsOf, type Step } from '../shared/steps'
@@ -272,7 +273,15 @@ const editInput = z.object({
     .record(z.string(), z.json())
     .optional()
     .describe("Values for the fields of the picture's model's own, by id, as inspect_item lists them; a field left out keeps its value."),
+  settings: z
+    .union([z.literal('shot'), z.strictObject({ takeOff: z.array(z.string().min(1)).min(1) })])
+    .optional()
+    .describe(
+      'The people, places and the like that go along by the storyboard, as inspect_item lists them: takeOff leaves those of these names out of this picture alone, and "shot" follows its shot again.',
+    ),
 })
+
+type CastArgs = Pick<ImageParams, 'cast' | 'castOut'>
 
 const connectInput = z.object({
   links: z
@@ -667,10 +676,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     effect: 'edit',
     input: editInput,
     source: 'builtin',
-    does: ['image.setRecipe', 'image.setRecipes', 'runOn'],
+    does: ['image.setRecipe', 'image.setRecipes', 'image.setCast', 'image.takeSettingOff', 'runOn'],
     targets: ({ items }) => items,
     confirm: ({ runsOn }) => billedPlaces([runsOn]),
-    async run({ items, prompt, runsOn, fields: own, ...fields }, ctx) {
+    async run({ items, prompt, runsOn, fields: own, settings, ...fields }, ctx) {
       const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
       const kept = fields.model === undefined ? undefined : await options.keptSource(fields.model, personOf(ctx))
@@ -685,13 +694,29 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           placed.set(next.model, runsOn)
         }
         const changed = Object.fromEntries(Object.entries(next).filter(([key, v]) => !equal(p.recipe![key as keyof Recipe], v)))
-        if (!Object.keys(changed).length) return `${handleOf(ctx, id)}: already so.`
-        write(ctx, 'image.setRecipe', { id, recipe: changed }, [id])
-        const said = `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).`
+        const cast = settings && castFor(ctx, id, p, settings)
+        if (!Object.keys(changed).length && !cast) return `${handleOf(ctx, id)}: already so.`
+        write(ctx, 'image.setRecipe', { id, recipe: changed, ...(cast && { cast }) }, [id])
+        const said = `${handleOf(ctx, id)}: set ${[...Object.keys(changed), ...(cast ? ['settings'] : [])].join(', ')} (${describe(next)}).`
         return said + followsNow(ctx, id, changed) + leftInText(ctx, id, prompt)
       })
       return { ...result, text: result.text + (await runOn(placed, personOf(ctx))) }
     },
+  }
+
+  /** What is picture `id`'s own of its settings once `asked` is done to them. */
+  function castFor(ctx: ToolContext, id: string, p: ImageParams, asked: 'shot' | { takeOff: string[] }): CastArgs {
+    if (asked === 'shot') return {}
+    const cast = cardSettings(ctx.session.bus.document.nodes, { ...p })
+    return asked.takeOff.reduce((own: CastArgs, name) => {
+      const found = cast.filter((one) => one.name === name)
+      if (!found.length)
+        throw new KernelError(
+          'invalid',
+          `No 「${name}」 goes along with ${handleOf(ctx, id)}: ${cast.map((one) => one.name).join(', ') || 'nobody'}.`,
+        )
+      return found.reduce((left, { entityId }) => withoutSetting(left, entityId), own)
+    }, p)
   }
 
   /** What an answer says of picture `id` for a shot once its `prompt` was set: whether it follows the shot's words from now on. */

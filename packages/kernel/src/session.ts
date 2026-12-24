@@ -28,9 +28,12 @@ import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, Sa
 import type { Principal } from './shared/auth'
 import type { Dearer, ObjectPoint } from './shared/calls/document'
 import {
+  castAmong,
+  castOf,
   currentInputs,
   currentResult,
   inputEdges,
+  isSettingNode,
   isPictureAsset,
   kindOf,
   madeFrom,
@@ -44,6 +47,7 @@ import {
   runBlocker,
   blockerButWords,
   runRecipe,
+  settingNode,
   sendable,
   shownAsset,
   shownResult,
@@ -52,6 +56,7 @@ import {
   sumCosts,
   type GridAxis,
   type ImageParams,
+  type CastMember,
   type Input,
   type Offering,
   type Provenance,
@@ -138,6 +143,7 @@ import {
 import { accountOf, actorOf, isPerson, OWNER } from './auth'
 import { readiness } from './shared/readiness'
 import { resolveRefs } from './shared/refs'
+import { cardSettings } from './shared/shotPlaces'
 import { because, inWords, UNKNOWN, worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
@@ -173,13 +179,33 @@ const usedInputs = (doc: ProjectDocument, node: string): Input[] => currentInput
  * it, which a text that feeds the picture, now or once it is connected later, joins again (`ownRecipe`), and the inputs
  * it uses. While a text's words take the place of the picture's own (`replacesOwn`), its own prompt has no part in the
  * run and none is kept, so taking the result's settings back later leaves the picture's own prompt as it is then. One
- * that follows its shot has the shot's words kept instead (`promptOf`).
+ * that follows its shot has the shot's words kept instead (`promptOf`). A card of a shot, or with settings of its own, is
+ * made with those as `offering` has room for their pictures (`castOf`).
  */
-function jobOf(doc: ProjectDocument, node: string, recipe: Recipe): Job {
+function jobOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Offering): Job {
   const source = promptSource(doc, node)
   const { text, follows } = promptOf(doc, node, recipe)
   const own = source && replacesOwn(source.text.text, source.mode) ? {} : follows ? { followed: text } : { ownPrompt: recipe.prompt }
-  return { node, recipe: runRecipe(doc, node, recipe), ...own, inputs: usedInputs(doc, node) }
+  const run = runRecipe(doc, node, recipe)
+  const negative = run.negative === recipe.negative ? {} : { ownNegative: recipe.negative }
+  return { node, recipe: run, ...own, ...negative, ...inputsOf(doc, node, recipe, offering) }
+}
+
+/** The pictures that `cast` adds, as inputs. */
+const castInputs = (cast: readonly CastMember[]): Input[] =>
+  cast.flatMap(({ entityId, adds }) => adds.map((asset): Input => ({ role: 'reference', node: settingNode(entityId), asset })))
+
+/** The pictures `node` is made from with `recipe`, which its model decides with: those of its lines, then its settings'. */
+function inputsOf(doc: ProjectDocument, node: string, recipe: Recipe, offering: Offering): Pick<Job, 'inputs' | 'cast'> {
+  const { shotId, cast: own } = readImage(doc.nodes[node]) ?? {}
+  const cast = castOf(doc, node, recipe, offering)
+  return {
+    inputs: [...usedInputs(doc, node), ...castInputs(cast)],
+    ...((shotId !== undefined || own) &&
+      recipe.output !== 'audio' && {
+        cast: cast.map(({ entityId, revisionId, pictures }) => ({ entityId, revisionId, pictures: [...pictures] })),
+      }),
+  }
 }
 
 /**
@@ -261,8 +287,8 @@ export interface SessionBackends {
   blocked(recipe: Recipe, account: string | undefined): string | null
   /** The models the backends list as `account` sees them, with what each takes, and what each backend offers (`Backends.info`). */
   offering(account: string | undefined): Offering
-  /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`). */
-  laneOf(model: string, account: string | undefined): Lane
+  /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`), which is `backend` when that is given. */
+  laneOf(model: string, account: string | undefined, backend?: string): Lane
   /** The platforms requests are sent to: which a model runs at, whether what one was sent can be fetched, and how a job there stands. */
   platforms: Pick<Backends, 'platformOf' | 'holds' | 'query'>
   /** Whether the plugin of edit steps of `kind` runs. */
@@ -532,12 +558,12 @@ export class Session {
         const p = readImage(this.bus.document.nodes[node])
         if (kind === 'steps') {
           const steps = p ? stepsToRun(stepChain(p), this.#weighed.get(node)?.how).map((l) => l.step) : []
-          return this.#stepsLane(steps, origin?.account)
+          return this.#stepsLane(steps, origin?.account, this.#weighed.get(node)?.shown)
         }
         // A generation sends the job the budget gate weighed (`generate`), whose model may no longer be its picture's.
         const weighed = this.#weighed.get(node)?.job
         const model = typeof weighed === 'object' ? weighed.recipe.model : p?.recipe?.model
-        return model === undefined ? LOCAL_LANE : this.#generationLane(node, model, origin)
+        return model === undefined ? LOCAL_LANE : this.#generationLane(node, model, origin, this.#weighed.get(node)?.shown)
       },
       agreed: (node) => {
         const weighed = this.#weighed.get(node)
@@ -961,7 +987,9 @@ export class Session {
   async check(node: string, account: string | undefined, recipe?: Recipe): Promise<JobCheck> {
     const own = this.job(node, account, blockerButWords)
     if (typeof own === 'string') return { ok: false, reason: own }
-    return this.#checkJob(forAccount(recipe ? { ...own, recipe } : own, account))
+    // Another model takes other pictures of its settings.
+    const other = recipe && { ...own, recipe, ...inputsOf(this.bus.document, node, recipe, this.#backends.offering(account)) }
+    return this.#checkJob(forAccount(other ?? own, account))
   }
 
   async #checkJob(job: Job): Promise<JobCheck> {
@@ -974,10 +1002,21 @@ export class Session {
     return depth.ok ? checked : depth
   }
 
-  /** As `check`, of a picture not added yet: `recipe` with the pictures its `inputs` show, those that have one. */
-  checkNew(recipe: Recipe, inputs: readonly Omit<Input, 'asset'>[], account: string | undefined): Promise<JobCheck> {
-    const shown = inputs.map((input) => ({ ...input, asset: shownAsset(this.bus.document, input.node) }))
-    const job = { node: '', recipe, inputs: shown.filter((i): i is Input => i.asset !== null) }
+  /**
+   * As `check`, of a picture not added yet: `recipe` with the pictures its `inputs` show, those that have one, and those of
+   * the settings it is to go by as one `of` a shot (`cardSettings`).
+   */
+  checkNew(
+    recipe: Recipe,
+    inputs: readonly Omit<Input, 'asset'>[],
+    account: string | undefined,
+    of: Pick<ImageParams, 'shotId' | 'cast' | 'castOut'> = {},
+  ): Promise<JobCheck> {
+    const doc = this.bus.document
+    const shown = inputs.map((input) => ({ ...input, asset: shownAsset(doc, input.node) }))
+    const settings = recipe.output === 'audio' ? [] : cardSettings(doc.nodes, of)
+    const cast = castInputs(castAmong(settings, shown, recipe, this.#backends.offering(account)))
+    const job = { node: '', recipe, inputs: [...shown.filter((i): i is Input => i.asset !== null), ...cast] }
     return this.#checkJob(forAccount(job, account))
   }
 
@@ -1237,7 +1276,7 @@ export class Session {
     const doc = this.bus.document
     const p = readImage(doc.nodes[node])
     if (!p?.recipe) throw new Error(p ? '导入的图片没有生成流程' : '这不是图片')
-    return forAccount(jobOf(doc, node, p.recipe), account)
+    return forAccount(jobOf(doc, node, p.recipe, this.#backends.offering(account)), account)
   }
 
   /**
@@ -1548,7 +1587,7 @@ export class Session {
   /** Whether the picture `request` was sent for is made from something else by now, its words, settings or inputs. */
   #outdated({ of, node = '' }: PaidRequest): boolean {
     if (of?.kind !== 'generate' || !readImage(this.bus.document.nodes[node])?.recipe) return false
-    return !equal(madeFrom(of.job.recipe, of.job.inputs), madeNow(this.bus.document, node))
+    return !equal(madeFrom(of.job.recipe, of.job.inputs, of.job.cast), madeNow(this.bus.document, node))
   }
 
   /**
@@ -1727,9 +1766,9 @@ export class Session {
     const ended = this.runs.failures().some((run) => run.node === node && run.request === id)
     this.#paid.keep({ ...rest, status: 'sent', at: Date.now() })
     if (of.kind === 'generate') {
-      const { recipe, inputs } = of.job
+      const { recipe, inputs, cast } = of.job
       const lane = laneAt({ plugin: to.plugin, cloud: true })
-      this.runs.add(node, (...run) => this.#collect(rest, of, ended, ...run), lane, origin, madeFrom(recipe, inputs))
+      this.runs.add(node, (...run) => this.#collect(rest, of, ended, ...run), lane, origin, madeFrom(recipe, inputs, cast))
       return undefined
     }
     const { recipe } = this.#stepJob(node, p, null, [])
@@ -1993,9 +2032,15 @@ export class Session {
         kept.results.flatMap((r) => r.made?.cost ?? []),
       )
       const run = this.#generate(kept)
-      const { node, recipe, inputs } = kept.job
+      const { node, recipe, inputs, cast } = kept.job
       // It runs the recipe it was queued with, whose model may not be its picture's now.
-      this.runs.add(node, run, this.#generationLane(node, recipe.model, kept.origin), kept.origin, madeFrom(recipe, inputs))
+      this.runs.add(
+        node,
+        run,
+        this.#generationLane(node, recipe.model, kept.origin, kept.named?.shown),
+        kept.origin,
+        madeFrom(recipe, inputs, cast),
+      )
       this.#price(kept, run)
     }
   }
@@ -2006,7 +2051,7 @@ export class Session {
    */
   #hold(kept: KeptRun, after?: Run): void {
     const { job, index, origin } = kept
-    const { node, recipe, inputs } = job
+    const { node, recipe, inputs, cast } = job
     const making = index < recipe.count
     const chain = this.#chainToRun(node)
     if (!making && (typeof chain === 'string' || !chain.steps.length)) {
@@ -2021,7 +2066,7 @@ export class Session {
     const run = this.#generate(kept)
     const held: Held = { kind: making ? 'generate' : 'steps', ...(making && index ? { partial: { made: index, of: recipe.count } } : {}) }
     if (after) this.runs.leave(after, run, held)
-    else this.runs.add(node, run, this.#backends.laneOf(recipe.model, origin?.account), origin, madeFrom(recipe, inputs), held)
+    else this.runs.add(node, run, this.#backends.laneOf(recipe.model, origin?.account), origin, madeFrom(recipe, inputs, cast), held)
     this.#held.set(node, { run })
     const spent = spentOn(kept.results)
     if (spent) this.runs.spent(run, spent)
@@ -2068,7 +2113,7 @@ export class Session {
     const price = kept.told === undefined && asks?.price && isSaid(asks.price.cost) ? asks.price : undefined
     const steps = kept.named?.shown ? [] : Object.entries(asks?.steps ?? {}).filter(([, step]) => step.cost.every(isSaid))
     const carried = price || steps.length ? { ...(price && { price }), steps: Object.fromEntries(steps) } : undefined
-    this.runs.estimated(run, cost, { unpriced, asks: carried })
+    this.runs.estimated(run, cost, { unpriced: unpriced || costs.cost.length > 1, asks: carried })
   }
 
   /**
@@ -2096,7 +2141,7 @@ export class Session {
     }
     this.runs.unpause(own, (node) => {
       const kept = this.#kept.list().find((k) => k.job.node === node)
-      return kept && this.#generationLane(node, kept.job.recipe.model, kept.origin)
+      return kept && this.#generationLane(node, kept.job.recipe.model, kept.origin, kept.named?.shown)
     })
   }
 
@@ -2191,24 +2236,29 @@ export class Session {
    * generation goes on to (`#generate`), run there too (`#stepsLane`); a run that would use two places waits for the
    * kernel's machine's GPU.
    */
-  #generationLane(node: string, model: string, origin: RunOrigin | undefined): Lane {
+  #generationLane(node: string, model: string, origin: RunOrigin | undefined, shown?: ShownPlaces): Lane {
     const lane = this.#backends.laneOf(model, origin?.account)
     const steps = readImage(this.bus.document.nodes[node])?.steps.filter((s) => s.on) ?? []
-    return steps.length === 0 || this.#stepsLane(steps, origin?.account).id === lane.id ? lane : LOCAL_LANE
+    return steps.length === 0 || this.#stepsLane(steps, origin?.account, shown).id === lane.id ? lane : LOCAL_LANE
   }
 
   /**
    * The lane a run of edit steps `steps` waits in, with `account`'s keys: where the models their settings name run,
-   * when each step names its models and all of them run in one place. Else the kernel's machine's GPU: a step that
-   * names none, or leaves one to the app, has its engine picked only as its plugin plans the run, after it is queued.
+   * when each step names its models, or the page that started the run `shown` where it goes, and all of them run in one
+   * place. Else the kernel's machine's GPU: where a step goes that says neither is picked only as its plugin plans the
+   * run, after it is queued.
    */
-  #stepsLane(steps: Step[], account: string | undefined): Lane {
+  #stepsLane(steps: Step[], account: string | undefined, shown: ShownPlaces = {}): Lane {
     const lanes = steps.map((step) => {
       const fields = Object.entries(this.#backends.steps.contribution(step.kind)?.settings ?? {})
       const models = fields.flatMap(([key, field]) => (field.type === 'model' ? [step.settings[key]] : []))
       const named = models.filter((m): m is string => typeof m === 'string' && m !== '')
-      if (!models.length || named.length < models.length) return [LOCAL_LANE]
-      return named.map((m) => this.#backends.laneOf(m, account))
+      if (models.length && named.length === models.length) return named.map((m) => this.#backends.laneOf(m, account))
+      // By the backend named, not its model: that may run elsewhere too, where this step does not go.
+      const told = Object.values(shown[step.id]?.places ?? {})
+      return told.length
+        ? told.map((place) => (place ? this.#backends.laneOf(place.model, account, place.backend) : LOCAL_LANE))
+        : [LOCAL_LANE]
     })
     const [first, ...rest] = lanes.flat()
     return first && rest.every((l) => l.id === first.id) ? first : LOCAL_LANE
@@ -2220,11 +2270,12 @@ export class Session {
    */
   job(node: string, account: string | undefined, blockerOf = runBlocker): Job | string {
     const doc = this.bus.document
-    const blocker = blockerOf(doc, node, this.#backends.offering(account))
+    const offering = this.#backends.offering(account)
+    const blocker = blockerOf(doc, node, offering)
     const p = readImage(doc.nodes[node])
     if (blocker || !p?.recipe) return blocker ?? '这不是图片'
     const partial = this.runs.partial(node)
-    return { ...jobOf(doc, node, p.recipe), ...(partial?.of === p.recipe.count ? { skip: partial.made } : {}) }
+    return { ...jobOf(doc, node, p.recipe, offering), ...(partial?.of === p.recipe.count ? { skip: partial.made } : {}) }
   }
 
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
@@ -2251,17 +2302,27 @@ export class Session {
 
   /**
    * Puts a cost beside a queued `run`: what it has spent, for one kept from before a restart that already made some
-   * results, else an estimate once it comes. Spend is reported at once, so `run` must be in the queue by then.
+   * results, and about what it comes to (`#estimated`). Spend is reported at once, so `run` must be in the queue by then.
    */
   #price(kept: KeptRun, run: Run): void {
     const spent = spentOn(kept.results)
-    if (spent) {
-      this.runs.spent(run, spent)
-      return
-    }
-    void estimate({ ...forRun(kept), skip: kept.index }, this.#pricing).then((price) => {
-      if (price?.cost) this.runs.estimated(run, price.cost)
-    })
+    if (spent) this.runs.spent(run, spent)
+    this.#estimated(kept.job.node, 'generate', run, kept.origin?.account, kept.named?.shown)
+  }
+
+  /**
+   * Puts beside `run` of `node`, once it can be told, about what all of it costs, its edit steps' with its picture's, as
+   * its button said and the budget gate weighs it (`#told`).
+   */
+  #estimated(node: string, kind: RunKind, run: Run, account: string | undefined, shown: ShownPlaces | undefined): void {
+    this.#told(node, kind, account, undefined, undefined, shown).then((told) => {
+      const { steps = {} } = told.asks ?? {}
+      const nameless = Object.values(steps).some((s) => !s.cost.length && Object.values(s.places).some((place) => place?.paid))
+      const hasSteps = kind === 'steps' || !!readImage(this.bus.document.nodes[node])?.steps.some((s) => s.on)
+      // It shows one currency.
+      const unpriced = told.cost.length > 1 || told.unpriced.length > 0 || nameless || (hasSteps && !!told.missed)
+      if (told.cost.length || unpriced) this.runs.estimated(run, told.cost[0], { unpriced, after: told.generation?.steps.cost[0] })
+    }, this.#keepError)
   }
 
   /**
@@ -2294,12 +2355,13 @@ export class Session {
       // a line or an edit changed while it waited leaves its result out of date (runs.ts).
       if (fresh) {
         const doc = this.bus.document
-        const { recipe, inputs: queued } = kept.job
+        const { recipe, inputs: queued, cast } = kept.job
         // A source deleted while it waited has nothing to read, so its input keeps the picture queued, which the gate
-        // weighed and the kept run holds; the result then arrives out of date, as for a line taken away.
-        const inputs = queued.map((i) => (doc.nodes[i.node] ? { ...i, asset: shownAsset(doc, i.node) } : i))
+        // weighed and the kept run holds; the result then arrives out of date, as for a line taken away. So does a
+        // setting's, which no run ahead of it makes.
+        const inputs = queued.map((i) => (doc.nodes[i.node] && !isSettingNode(i.node) ? { ...i, asset: shownAsset(doc, i.node) } : i))
         // As `madeNow` puts it, so a failure holds while the node is made from the recipe sent and the inputs read.
-        this.runs.madeFrom(run, madeFrom(recipe, inputs))
+        this.runs.madeFrom(run, madeFrom(recipe, inputs, cast))
         const sent = sendable(doc, inputs)
         if (typeof sent === 'string') throw new Error(sent)
         kept = { ...kept, job: { ...kept.job, inputs: [...sent] } }
@@ -2675,7 +2737,9 @@ export class Session {
           recipe: job.recipe,
           ...(job.ownPrompt === undefined ? {} : { ownPrompt: job.ownPrompt }),
           ...(job.followed === undefined ? {} : { followed: job.followed }),
+          ...(job.ownNegative === undefined ? {} : { ownNegative: job.ownNegative }),
           inputs: job.inputs,
+          ...(job.cast ? { cast: job.cast } : {}),
           // A document holds JSON, which has no undefined: a platform that told no seed leaves the key out.
           ...(made.seed === undefined ? {} : { seed: made.seed }),
           ...(share ? { cost: share } : {}),
@@ -2746,7 +2810,7 @@ export class Session {
     const quoted = this.#namedFor(node, origin)?.quoted
     this.#weighedAt.set(node, weighed)
     const how = { weighed, ordered, more, ...(asked.free ? { free: true } : {}), ...(collects ? { collects } : {}) }
-    return async (signal, progress, _preview, aside) => {
+    const run: Run = async (signal, progress, _preview, aside) => {
       try {
         await this.#runChain(node, origin, chain, { ...how, named: (await quoted) ?? NOWHERE }, signal, progress, aside)
         if (collects && !signal.aborted) await this.#runFree(node, origin, signal, progress, aside)
@@ -2754,6 +2818,8 @@ export class Session {
         for (const r of this.#paid.all()) if (r.node === node && r.of?.kind === 'step') this.#paid.unfollowed(r.id)
       }
     }
+    this.#estimated(node, 'steps', run, origin?.account, this.#weighed.get(node)?.shown)
+    return run
   }
 
   /**

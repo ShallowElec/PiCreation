@@ -276,8 +276,8 @@ interface Job {
   from?: unknown
   /** What the person said yes to for it (`RunHooks.agreed`). */
   agreed?: Cost[] | null | undefined
-  /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
-  cost?: { cost?: Cost | undefined; spent: boolean } & HeldCost
+  /** What it costs, as `estimated` last said, and what it has `spent`, which then stands for all but what comes `after`. */
+  cost?: { cost?: Cost | undefined; spent?: Cost } & MoreCost
   /**
    * Held: it was queued when the app or kernel stopped, and starts only once the person lets it go (`unpause`), as it
    * would spend their time and money on a run they may have closed the app to stop.
@@ -289,8 +289,11 @@ interface Job {
   rest?: Job
 }
 
-/** What the person reads of what a held run costs besides that (`RunState.unpriced`), and its press carries (`RunState.asks`). */
-type HeldCost = { unpriced?: boolean | undefined; asks?: ShownRun | undefined }
+/**
+ * What there is to a run's cost besides that: whether it leaves out something (`RunState.unpriced`), what a held one's
+ * press carries (`RunState.asks`), and how much of it is a generation's edit steps', which come `after` its pictures.
+ */
+type MoreCost = { unpriced?: boolean | undefined; asks?: ShownRun | undefined; after?: Cost | undefined }
 
 /** A run that is held (`Job.paused`): what it does once it is let go, and for the rest of a run, what that had made. */
 export interface Held {
@@ -396,6 +399,7 @@ export class RunQueue {
         ...(preview ? { preview: preview.count } : {}),
         // What it was to cost is not what it comes to once it was stopped.
         ...(job.cost?.cost && !running.abort.signal.aborted ? { cost: job.cost.cost } : {}),
+        ...(job.cost?.unpriced && !running.abort.signal.aborted ? { unpriced: true as const } : {}),
         ...(progress.vram ? { vram: progress.vram } : {}),
         ...(progress.machine ? { machine: progress.machine } : {}),
         ...(progress.waits ? { waits: progress.waits } : {}),
@@ -431,6 +435,7 @@ export class RunQueue {
         state: 'queued',
         kind: job.kind,
         ...(job.cost?.cost ? { cost: job.cost.cost } : {}),
+        ...(job.cost?.unpriced ? { unpriced: true as const } : {}),
         ...shownLane(job),
         ...(held ? { held } : {}),
       })
@@ -650,20 +655,25 @@ export class RunQueue {
 
   /**
    * Shows about what `run` will cost beside it while it is queued or running. It is found by the run itself, not its
-   * node, so an estimate for a run cancelled meanwhile never lands on the node's next one. One that is `held` says more.
+   * node, so an estimate for a run cancelled meanwhile never lands on the node's next one. `more` is what else there is to it.
    */
-  estimated(run: Run, cost: Cost | undefined, held?: HeldCost): void {
+  estimated(run: Run, cost: Cost | undefined, more?: MoreCost): void {
     const job = this.#jobOf(run)
-    if (!job || job.cost?.spent) return
-    job.cost = { cost, spent: false, ...held }
-    this.#changed()
+    if (!job) return
+    const spent = job.cost?.spent
+    job.cost = { cost, ...more }
+    if (spent) this.spent(run, spent)
+    else this.#changed()
   }
 
-  /** Shows what `run` has spent so far, in place of its estimate. */
+  /** Shows what `run` has spent so far, with what its edit steps after that are to cost, in place of its estimate. */
   spent(run: Run, cost: Cost): void {
     const job = this.#jobOf(run)
     if (!job) return
-    job.cost = { cost, spent: true }
+    const { after, unpriced } = job.cost ?? {}
+    const both = after?.currency === cost.currency
+    const amount = both ? cost.amount + after.amount : cost.amount
+    job.cost = { ...job.cost, cost: { ...cost, amount }, spent: cost, unpriced: unpriced || (!!after && !both) }
     this.#changed()
   }
 

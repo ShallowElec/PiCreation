@@ -13,7 +13,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { commandsOf, mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { Store } from '../store'
-import { storyOf } from '../storyboard/fakeStory'
+import { linOf, storyOf } from '../storyboard/fakeStory'
 import { endsInEdit } from '../unsaved'
 import { DraftCard, OtherCard, PictureCard, TextCard } from './NodeCard'
 import { drawnCost } from './prices'
@@ -2631,6 +2631,22 @@ it('connected inputs keep order, count legacy aliases toward the declared slot, 
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ command: 'edge.disconnect', args: { id: 'e2' } })
 })
 
+it('a card says 超上限 of the fifth reference on a model that takes four, not of the picture it starts from', async () => {
+  const able = { capabilities: ['text-to-image', 'image-to-image', 'references'], imageInputs: { maxReferences: 4 } }
+  const store = storeWith(picture(), [], undefined, { ...backend, models: [{ ...backend.models[0], ...able }] })
+  const roles = ['reference', 'reference', 'reference', 'reference', 'init', 'reference']
+  const nodes = Object.fromEntries(roles.map((_, i) => [`s${i}`, picture({ name: `图${i}`, recipe: null })]))
+  const edges = Object.fromEntries(
+    roles.map((port, i) => [`e${i}`, { id: `e${i}`, from: { node: `s${i}`, port: 'out' }, to: { node: 'n1', port } }]),
+  )
+  store.set({ doc: { nodes: { n1: picture(), ...nodes }, edges } })
+  const page = mount(soloCard(store, { wired: 'reference:e0 reference:e1 reference:e2 reference:e3 init:e4 reference:e5' }))
+  await page.settle()
+  expect(page.tagged('span').filter((s) => s.class?.startsWith('card2d-input-chip') && s.class.includes('warn'))).toHaveLength(1)
+  expect(page.text().match(/超上限/g)).toHaveLength(1)
+  expect(page.text()).toContain('最多添加 4 张参考图')
+})
+
 it.each<[TextMode | undefined, string, string, string]>([
   ['after', '有雾', '加在后面', '海边的灯塔，有雾'],
   ['before', '有雾', '加在前面', '有雾，海边的灯塔'],
@@ -3057,4 +3073,115 @@ it('a draft card folds its submission preview inside 更多设置 without repeat
     updatedPrompt: linked.text().includes('换成晨雾灯光'),
     scrollCount: linked.scrolled().find((s) => s.attrs.class === 'draft-submit-body')?.times,
   }).toEqual({ stillOpen: true, updatedPrompt: true, scrollCount: 1 })
+})
+
+/** Card `n2` of a shot with 林夏, on a model that takes references where `able` says so. */
+const withLin = (able: string[], p: Partial<ImageParams> = {}) => {
+  const store = storeWith(picture(), [], undefined, { ...backend, models: [{ ...backend.models[0], capabilities: able }] })
+  const n2 = { ...picture({ shotId: 's1', results: [], ...p }), id: 'n2' }
+  store.set({ doc: { nodes: { n2, ...storyOf('s1', '船靠岸'), ...linOf(ASSET, 's1') }, edges: {} } })
+  return store
+}
+
+it('a card of a shot shows who comes along from it, and 去掉 leaves her out of this card alone', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  const page = mount(soloCard(withLin(['text-to-image', 'references']), { id: 'n2' }))
+  expect(page.text()).toContain('林夏角色')
+  await page.click('去掉「林夏」')
+  expect(commandsOf(execute)).toEqual([{ command: 'image.takeSettingOff', args: { id: 'n2', entityId: 'lin' } }])
+})
+
+it('a card with room for one of her two pictures says 1/2, and no 超上限', () => {
+  const store = withLin(['text-to-image', 'references'])
+  const models = store.state.backend.models.map((m) => ({ ...m, imageInputs: { mode: 'references', maxImages: 1 } }))
+  const { nodes } = store.state.doc
+  const more = [ASSET, `${'e'.repeat(64)}.png`].map((asset) => ({ asset, kind: 'image', name: '林夏' }))
+  const lin = Object.values(nodes).find(({ type }) => type === 'entity')!
+  const revisions = (lin.params['revisions'] as object[]).map((r) => ({ ...r, references: more }))
+  store.set({
+    backend: { ...store.state.backend, models } as never,
+    doc: { nodes: { ...nodes, [lin.id]: { ...lin, params: { ...lin.params, revisions } } }, edges: {} },
+  })
+  const page = mount(soloCard(store, { id: 'n2' }))
+  expect(page.text()).toContain('林夏角色1/2')
+  expect(page.text()).not.toContain('超上限')
+})
+
+it.each<[string, Partial<ImageParams>, object]>([
+  ['its shot', {}, { command: 'film.save', args: { put: [{ params: { references: [{ entityId: 'lin', revisionId: 'v2' }] } }] } }],
+  [
+    'itself alone, when it has its own',
+    { cast: [{ entityId: 'lin', revisionId: 'v1' }] },
+    { command: 'image.updateSetting', args: { id: 'n2', entityId: 'lin' } },
+  ],
+])('a card on an older version of her says 旧版, which updates %s', async (_, p, want) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null } as never)
+  const store = withLin(['text-to-image', 'references'], p)
+  const { nodes } = store.state.doc
+  const lin = Object.values(nodes).find(({ type }) => type === 'entity')!
+  const revisions = lin.params['revisions'] as object[]
+  const params = { ...lin.params, current: 'v2', revisions: [...revisions, { ...revisions[0], id: 'v2' }] }
+  store.set({ doc: { nodes: { ...nodes, [lin.id]: { ...lin, params } }, edges: {} } })
+  const page = mount(soloCard(store, { id: 'n2' }))
+  expect(page.text()).toContain('旧版')
+  await page.click('更新「林夏」')
+  await vi.waitFor(() => expect(execute.mock.lastCall?.[0]).toMatchObject(want))
+})
+
+it('a card whose model takes no reference says that of her, with the way to another model', async () => {
+  const store = withLin(['text-to-image'])
+  const page = mount(soloCard(store, { id: 'n2' }))
+  expect(page.text()).toMatch(/林夏角色不支持.*这个模型不支持参考图/)
+  await page.click('换模型')
+  expect(store.state.choosingModel).toBe('n2')
+})
+
+it.each([
+  ['who she is', {}, '角色：林夏'],
+  ['that its model leaves out what she is to be without', { takes: ['prompt'] }, '不支持反向提示词：不带「林夏」的避免项'],
+])('a card says of her %s', (_, more, tip) => {
+  const store = withLin(['text-to-image', 'references'])
+  store.set({ backend: { ...store.state.backend, models: store.state.backend.models.map((m) => ({ ...m, ...more })) } as never })
+  const page = mount(soloCard(store, { id: 'n2' }))
+  expect(page.tagged('span').flatMap((span) => (span.class?.includes('cast') ? [span['data-tip']] : []))).toEqual([tip])
+})
+
+it('a new picture that has her asks for its price with her, and 去掉 leaves her out of it', async () => {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const asked = vi.spyOn(api, 'checkNew').mockResolvedValue({ ok: true })
+  const store = withLin(['text-to-image', 'references'])
+  store.set({ backend: { ...store.state.backend, backends: store.state.backend.backends.map((b) => ({ ...b, cloud: true })) } as never })
+  const cast = [{ entityId: 'lin', revisionId: 'v1' }]
+  const draft = { at: { x: 0, y: 0 }, recipe, inputs: [], cast }
+  const change = vi.fn((update: (d: typeof draft) => unknown) => update(draft))
+  const none = () => undefined
+  const page = mount(
+    <DraftCard
+      store={store}
+      draft={draft}
+      rect={{ x: 0, y: 0, w: 320, h: 240 }}
+      change={change as never}
+      create={none}
+      cancel={none}
+      leave={none}
+    />,
+  )
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(asked.mock.lastCall?.[2]).toEqual({ cast })
+  await page.click('去掉「林夏」')
+  expect(change.mock.results.at(-1)?.value).toEqual({ ...draft, cast: [] })
+})
+
+it('her picture fills the reference that a model cannot do without', () => {
+  const missing = [undefined, ['lin']].map((castOut) => {
+    const store = withLin(['references'], castOut && { castOut })
+    const models = store.state.backend.models.map((m) => ({ ...m, imageInputs: { mode: 'references' } }))
+    store.set({ backend: { ...store.state.backend, models } as never })
+    return mount(soloCard(store, { id: 'n2' }))
+      .tagged('button')
+      .some((b) => b['data-tip'] === '必选：请添加参考图')
+  })
+  expect(missing).toEqual([false, true])
 })

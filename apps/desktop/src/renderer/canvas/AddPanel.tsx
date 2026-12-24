@@ -492,6 +492,8 @@ export interface MenuEntry {
   /** The state word that says why it is `disabled` (MenuAction's `badge`). */
   badge?: string
   run(): void
+  /** What it asks first (`CardAction.choices`): picking it opens them under it. */
+  choices?: readonly MenuEntry[]
   /** Dragging the entry starts this in place of the page's own drag (MenuAction's `onDrag`). */
   drag?: () => void
 }
@@ -523,20 +525,26 @@ export function ContextMenu({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [close])
-  const box = inside(at, { w: 200, h: entries.length * 30 }, room)
+  const [asking, setAsking] = useState<string | null>(null)
+  const rows = entries.flatMap((e) => (e !== 'line' && e.choices && e.label === asking ? [e, ...e.choices] : [e]))
+  const inner = new Set(entries.flatMap((e) => (e === 'line' ? [] : (e.choices ?? []))))
+  const box = inside(at, { w: 200, h: rows.length * 30 }, room)
   return (
     <div ref={ref} className="context-menu" role="menu" aria-label={label} style={{ left: box.x, top: box.y }}>
-      {entries.map((e, i) =>
+      {rows.map((e, i) =>
         e === 'line' ? (
           <hr key={i} />
         ) : (
           <button
-            key={e.label}
+            key={`${inner.has(e)}${e.label}`}
+            className={inner.has(e) ? 'menu-choice-row' : undefined}
+            aria-expanded={e.choices && e.label === asking}
             role={e.picked === undefined ? 'menuitem' : 'menuitemradio'}
             aria-checked={e.picked}
             disabled={!!e.disabled}
             data-tip={e.disabled}
             onClick={() => {
+              if (e.choices) return setAsking(e.label === asking ? null : e.label)
               close()
               e.run()
             }}
@@ -553,6 +561,7 @@ export function ContextMenu({
               {e.badge && <MenuBadge word={e.badge} />}
             </span>
             {e.hint && <kbd>{e.hint}</kbd>}
+            {e.choices && <icon.ChevronDown />}
           </button>
         ),
       )}
