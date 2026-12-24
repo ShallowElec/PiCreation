@@ -311,7 +311,7 @@ describe('a selection shown to a model that takes no mask', () => {
    * `input` changed in `m` by a model it is `shown` to, that makes the whole picture anew, a little greyer: the sky, no
    * magenta left, and `thing` in red. What it was sent, and what came of it.
    */
-  async function changed(shown: Shown, m: Bitmap, thing?: (x: number, y: number) => boolean, input = ground(), words = '一只猫') {
+  async function changed(shown: Shown, m: Bitmap, thing?: (x: number, y: number) => boolean, input = ground(), native = limits.native) {
     const sent: { picture: Bitmap; prompt: string }[] = []
     const engine: InstructEngine = async (picture, _size, { prompt }) => {
       sent.push({ picture, prompt })
@@ -323,8 +323,14 @@ describe('a selection shown to a model that takes no mask', () => {
       }
       return { bitmap: made }
     }
-    const spec = { input, mask: m, prompt: words, seed: 7 }
-    const [made] = await instruct(spec, { codec, engine, limits, shown, progress: () => undefined })
+    const spec = { input, mask: m, prompt: '一只猫', seed: 7 }
+    const [made] = await instruct(spec, {
+      codec,
+      engine,
+      limits: { ...limits, native, maxPixels: native },
+      shown,
+      progress: () => undefined,
+    })
     return { input, picture: sent[0]?.picture, prompt: sent[0]?.prompt, made: made?.bitmap }
   }
   const box = { x: 200, y: 220, width: 100, height: 60 }
@@ -413,10 +419,10 @@ describe('a selection shown to a model that takes no mask', () => {
     ['painted over', FILL],
     ['with an instruction alone', {}],
   ])('takes back what was made of a line thinner than a pixel of the model’s, %s', async (_, shown) => {
-    // Drawn at 512, a third of its size.
-    const line = mask(1500, 1500, RECT(150, 751, 1200, 1))
-    const { made } = await changed(shown, line, (_, y) => Math.abs(y - 256) < 12, ground(1500, 1500))
-    expect(at(made, 750, 751)).toEqual(RED)
+    // Drawn at 128, a third of its size.
+    const line = mask(375, 375, RECT(40, 188, 300, 1))
+    const { made } = await changed(shown, line, (_, y) => Math.abs(y - 64) < 8, ground(375, 375), 128 ** 2)
+    expect(at(made, 188, 188)).toEqual(RED)
   })
 
   describe('that seems left in the picture', () => {

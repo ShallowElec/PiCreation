@@ -22,10 +22,12 @@
  *
  * The plan of engine calls is computed apart from running them, so an estimate counts exactly the calls a run makes.
  */
+import { setImmediate as turn } from 'node:timers/promises'
 import type { Cost, Limits, Progress, SelectionWay } from '@picreation/plugin-api'
 import {
   blend,
   blurred,
+  copied,
   crop,
   cut,
   grown,
@@ -169,15 +171,19 @@ function tiles(area: Box, limits: EngineLimits): Pass[] {
 
 /** The box of what `mask` redraws: its pixels that are not black. Null when it redraws nothing. */
 export function maskBox(mask: Bitmap): Box | null {
-  let [left, top, right, bottom] = [mask.width, mask.height, -1, -1]
-  for (let y = 0; y < mask.height; y++) {
-    for (let x = 0; x < mask.width; x++) {
-      if (!mask.data[(y * mask.width + x) * 4]) continue
-      left = Math.min(left, x)
-      right = Math.max(right, x)
-      top = Math.min(top, y)
-      bottom = Math.max(bottom, y)
-    }
+  const { width, height, data } = mask
+  let [left, top, right, bottom] = [width, height, -1, -1]
+  for (let y = 0; y < height; y++) {
+    const row = y * width * 4
+    let first = 0
+    while (first < width && !data[row + first * 4]) first++
+    if (first === width) continue
+    let last = width - 1
+    while (!data[row + last * 4]) last--
+    left = Math.min(left, first)
+    right = Math.max(right, last)
+    top = Math.min(top, y)
+    bottom = y
   }
   return right < 0 ? null : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }
 }
@@ -423,11 +429,13 @@ function undented(starts: number[]): number[] {
 }
 
 /** What is painted over for what is white in `part`: a loose shape, so that neither an edge nor the outline of a thing is left. */
-function loose(part: Bitmap, by: number): Uint8Array {
+async function loose(part: Bitmap, by: number): Promise<Uint8Array> {
   const { width, height } = part
   const hole = new Uint8Array(width * height)
+  const things = partsOf(part, Math.ceil(by))
+  await turn()
   // Each thing by itself: a shape round two would take in all between them.
-  for (const box of partsOf(part, Math.ceil(by))) {
+  for (const box of things) {
     const starts: number[] = []
     const ends: number[] = []
     let marked = 0
@@ -452,6 +460,7 @@ function loose(part: Bitmap, by: number): Uint8Array {
       if (from !== Infinity) hole.fill(1, row + from, row + to + 1)
     }
   }
+  await turn()
   return wider(hole, by, part)
 }
 
@@ -459,7 +468,11 @@ function loose(part: Bitmap, by: number): Uint8Array {
 async function maskAt(codec: Codec, mask: Bitmap, size: Size): Promise<Bitmap> {
   const least = { width: Math.min(size.width, mask.width), height: Math.min(size.height, mask.height) }
   const [white] = await smaller(mask, least, [0])
-  const any = Uint8Array.from({ length: white!.length * 4 }, (_, i) => (i % 4 === 3 || white![i >> 2] ? 255 : 0))
+  const any = new Uint8Array(white!.length * 4)
+  for (let i = 0; i < white!.length; i++) {
+    any[i * 4] = any[i * 4 + 1] = any[i * 4 + 2] = white![i] ? 255 : 0
+    any[i * 4 + 3] = 255
+  }
   return solid(await resized(codec, { ...least, data: any }, size), 128)
 }
 
@@ -477,18 +490,19 @@ async function marked(
 ): Promise<{ picture: Bitmap; hole: Bitmap; painted?: Uint8Array }> {
   if (!as) return { picture, hole: part }
   const px = Math.sqrt((picture.width * picture.height) / MEGAPIXEL)
-  const own = Uint8Array.from({ length: part.data.length / 4 }, (_, i) => Number(!!part.data[i * 4]))
-  const hole = margins ? own : as === 'fill' ? loose(part, LOOSE * px) : wider(own, LINE * px, part)
+  const own = new Uint8Array(part.data.length / 4)
+  for (let i = 0; i < own.length; i++) if (part.data[i * 4]) own[i] = 1
+  const hole = margins ? own : await (as === 'fill' ? loose(part, LOOSE * px) : wider(own, LINE * px, part))
   const [shown, gone] = [new Uint8Array(picture.data), new Uint8Array(part.data)]
   const painted = new Uint8Array(hole.length)
-  const paint = rgb(colour)
+  const paint = Uint8Array.of(...rgb(colour), 255)
   await inBands(picture.height, picture.width, (from, to) => {
     for (let i = from * picture.width; i < to * picture.width; i++) {
       if (!hole[i]) continue
       gone.fill(255, i * 4, i * 4 + 4)
       if (as === 'outline' && own[i]) continue
       painted[i] = 1
-      shown.set([...paint, 255], i * 4)
+      shown.set(paint, i * 4)
     }
   })
   return { picture: { ...picture, data: shown }, hole: { ...part, data: gone }, painted }
@@ -497,7 +511,8 @@ async function marked(
 /** How much of the mark in `colour` still seems to be in `made`, as a share of where it was `painted` on the picture the model was given (`LEFT`). */
 async function unfilled(made: Bitmap, painted: Uint8Array, colour: string): Promise<number> {
   const mark = rgb(colour)
-  const within = (i: number, of: number[], by: number) => of.every((v, n) => Math.abs((made.data[i * 4 + n] ?? 0) - v) <= by)
+  const within = (i: number, [r = 0, g = 0, b = 0]: number[], by: number) =>
+    Math.abs(made.data[i * 4]! - r) <= by && Math.abs(made.data[i * 4 + 1]! - g) <= by && Math.abs(made.data[i * 4 + 2]! - b) <= by
   const each = (visit: (i: number) => void) =>
     inBands(made.height, made.width, (from, to) => {
       for (let i = from * made.width; i < to * made.width; i++) if (painted[i] && within(i, mark, LEFT.near)) visit(i)
@@ -507,7 +522,7 @@ async function unfilled(made: Bitmap, painted: Uint8Array, colour: string): Prom
   let near = 0
   await each((i) => {
     near++
-    for (const [n, count] of levels.entries()) count[made.data[i * 4 + n] ?? 0]!++
+    for (let n = 0; n < 3; n++) levels[n]![made.data[i * 4 + n]!]!++
   })
   const middle = levels.map((count) => {
     let before = 0
@@ -633,9 +648,11 @@ export async function instruct(
   const plan = instructPlan(input, painted, tools.limits, tools.sizes, shown)
   if (typeof plan === 'string') throw new Error(plan)
   const { box, size } = plan.pass
-  const kept = crop(input, box)
+  // Nothing here writes on these, and a copy of all of a large photo would hold up everything else for a while.
+  const within = (b: Bitmap) => (box.width === b.width && box.height === b.height ? b : crop(b, box))
+  const kept = within(input)
   const reference = await resized(codec, kept, size)
-  const blendMask = mask && crop(mask, box)
+  const blendMask = mask && within(mask)
   // The gray beside a margin is the old picture; of a selection all that is not black counts, as with an erase.
   const part = blendMask && shown && (await solid(blendMask, shown.margins ? 255 : 1))
   const seen = part && (await marked(reference, await maskAt(codec, part, size), shown))
@@ -662,7 +679,6 @@ export async function instruct(
     const back = await resized(codec, drawn.bitmap, box)
     let bitmap = back
     if (blendMask) {
-      bitmap = { ...input, data: new Uint8Array(input.data) }
       const changed = hole
         ? await faded(
             kept,
@@ -671,7 +687,11 @@ export async function instruct(
             input,
           )
         : await blend(kept, await matchTone(kept, back, blendMask), blendMask)
-      paste(bitmap, changed, box, { left: 0, top: 0 })
+      if (kept === input) bitmap = changed
+      else {
+        bitmap = await copied(input)
+        paste(bitmap, changed, box, { left: 0, top: 0 })
+      }
     }
     const used = drawn.seed ?? seed
     variants.push({
