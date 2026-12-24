@@ -581,7 +581,7 @@ it('starts a click queued before a restart beside the GPU’s job once its backe
   ])
 })
 
-it('refuses an account a job past twenty queued, saying why, and takes another account’s', async () => {
+it('refuses an account a job past twenty queued in its line, saying why, and takes its click and another account’s', async () => {
   const jobs = await start()
   await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
@@ -590,6 +590,7 @@ it('refuses an account a job past twenty queued, saying why, and takes another a
     code: 'refused',
     message: '你的排队任务已达上限',
   })
+  await jobs.submit('b', { ...REQUEST, model: 'sam' }, randomUUID(), C, ALICE)
   await jobs.submit('b', REQUEST, randomUUID(), C, BOB)
 })
 
