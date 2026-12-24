@@ -1,7 +1,8 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
 // IPC and answers every request with the launch token by echoing it as JSON, with its arguments, the worker's address, the token in
 // its `--worker-token-file`, its `--plugin-catalog` and its `--sample-board`, except `<base>events` and `GET <base>mcp`, event streams
-// that send one event at once, with the id the gateway gave the request, and never end, `POST <base>busy`, whose JSON `{ runs, turns, films, exports, unsaved }` it reports as its
+// that send one event at once, with the id the gateway gave the request, and never end (`<base>events?late` opens only once the
+// gateway says that someone's rights changed, as one that message overtook, and is a line in `heard` meanwhile), `POST <base>busy`, whose JSON `{ runs, turns, films, exports, unsaved }` it reports as its
 // runs, agent turns, film jobs and exports under way and whether its changes could not be saved, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
 // asks it sends at once, as a kernel serving two pages may, and answers an array. An ask whose `request` is `'this'`
@@ -148,6 +149,12 @@ function fakeKernel() {
   const stuck = Boolean(process.env['FAKE_KERNEL_STUCK'])
   const waiting = new Map()
   let next = 0
+  /** What opens each `events?late` that came. */
+  const late = []
+  const hear = (message) => {
+    mkdirSync(values.data, { recursive: true })
+    appendFileSync(join(values.data, 'heard'), `${JSON.stringify(message)}\n`)
+  }
   /** The offers this kernel made, by id. */
   const offers = new Map()
   /** Asks the gateway `ask`, resolving with `{ value }` or `{ error }`. */
@@ -161,10 +168,15 @@ function fakeKernel() {
 
   const server = createServer((req, res) => {
     if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
-    if (req.url === `${values.base}events` || (req.method === 'GET' && req.url === `${values.base}mcp`)) {
-      res.writeHead(200, { 'content-type': 'text/event-stream' })
-      res.write(`event: hello\ndata: ${JSON.stringify({ request: req.headers['x-picreation-request'] ?? null })}\n\n`)
-      return
+    const isLate = req.url === `${values.base}events?late`
+    if (isLate || req.url === `${values.base}events` || (req.method === 'GET' && req.url === `${values.base}mcp`)) {
+      const open = () => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        res.write(`event: hello\ndata: ${JSON.stringify({ request: req.headers['x-picreation-request'] ?? null })}\n\n`)
+      }
+      if (!isLate) return open()
+      late.push(open)
+      return hear({ type: 'late' })
     }
     const chunks = []
     req.on('data', (chunk) => chunks.push(chunk))
@@ -238,10 +250,14 @@ function fakeKernel() {
       waiting.get(message.id)?.({ value: message.value, error: message.error })
       return waiting.delete(message.id)
     }
-    mkdirSync(values.data, { recursive: true })
     if (message.type === 'rename') process.send({ type: 'answer', id: message.id })
-    if (message.type !== 'shutdown') return appendFileSync(join(values.data, 'heard'), `${JSON.stringify(message)}\n`)
+    if (message.type !== 'shutdown') {
+      hear(message)
+      if (message.type === 'revokeAccount') for (const open of late.splice(0)) open()
+      return
+    }
     if (stuck) return
+    mkdirSync(values.data, { recursive: true })
     writeFileSync(join(values.data, 'shut-down'), message.closed ?? '')
     process.exit(0)
   })

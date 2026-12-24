@@ -6,6 +6,7 @@ import background from '../../../../../plugins/step-background/manifest.json'
 import instruct from '../../../../../plugins/step-instruct/manifest.json'
 import basic from '../../../../../plugins/steps-basic/manifest.json'
 import {
+  broughtBack,
   draftOf,
   fitRail,
   handOf,
@@ -225,6 +226,15 @@ it.each<[string, Step[][], boolean]>([
     return now
   }, null)
   expect(seen?.lost && seen.draft.settings).toEqual(kept && { area: null, text: '金色' })
+})
+
+it.each<[string, Step, { over?: string }, boolean]>([
+  ['of a tool this page held', mine('was', '金色'), {}, true],
+  ['the tool in hand was taken in place of', mine('was', '金色'), { over: 'was' }, false],
+  ['another window set', mine('theirs', '金色'), {}, false],
+])('a draft %s, there with nothing set of the tool in hand: %#', (_, draft, over, isBack) => {
+  const back = broughtBack(image([made, draft]), 'me', { ...held('redraw'), ...over }, new Set(['one', 'new', 'was']))
+  expect(back).toEqual(isBack ? { step: draft, after: 'one' } : undefined)
 })
 
 it('takes a draft an older version of its plugin saved as that, and starts another tool of the kind afresh', () => {

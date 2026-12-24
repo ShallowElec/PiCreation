@@ -26,29 +26,37 @@ import { BLOCKED, stateTip } from '../ui/labels'
 export const stepName = (kinds: ReadonlyMap<string, Contribution<'editSteps'>>, kind: string): string =>
   kinds.get(kind)?.data.name ?? '缺少插件'
 
+/** How a run of a step ended (`failedStep`), its word first: an interruption says 已中断 itself where the app was closed on it. */
+export const endedTip = ({ message, interrupted }: { message: string; interrupted?: true }): string =>
+  interrupted && message.startsWith('已中断') ? message : stateTip(interrupted ? '已中断' : '失败', message)
+
 /**
  * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, why
- * it cannot run (`check`), that the run failed on it (`failed`), that the run under way comes to it later (`queued`),
- * or else its state; null for a current one. What it lacks reads neutral until a run was tried and stopped on it, as a
- * new step lacks it before anyone did anything wrong; a refusal or a fault reads as an error at once.
+ * it cannot run (`check`), that the run `failed` on it or, in the quiet tone, was interrupted there, that the run under
+ * way comes to it later (`queued`), or else its state; null for a current one. What it lacks reads neutral until a run
+ * was tried and failed on it, as a new step lacks it before anyone did anything wrong; a refusal or a fault reads as an
+ * error at once.
  */
 export function stepBadge(
   link: Link,
   check: Pick<StepCheck, 'blocker' | 'cause' | 'waits'> | undefined,
   running?: RunState,
-  failed?: string,
+  failed?: { message: string; interrupted?: true },
   queued?: boolean,
 ): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string } | null {
   if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
-  const failure = failed === undefined ? null : { text: '失败', tone: 'danger' as const, tip: stateTip('失败', failed) }
+  const failure = failed && {
+    ...(failed.interrupted ? { text: '已中断', tone: 'neutral' as const } : { text: '失败', tone: 'danger' as const }),
+    tip: endedTip(failed),
+  }
   // A step current now that the run comes to is out of date by then, as the run makes the picture it reads anew; one run
   // again for another result fails with the one it has still current.
-  if (link.fresh && !queued) return failure
+  if (link.fresh && !queued) return failure ?? null
   const blocked = blockerWords(check)
   // An engine that stopped under a run is starting again meanwhile; that the run failed is what there is to know.
   if (blocked && !(check?.cause === 'starting' && failure))
-    return { text: blocked.word, tone: failingCause(check) || failure ? 'danger' : 'neutral', tip: blocked.tip }
+    return { text: blocked.word, tone: failingCause(check) ? 'danger' : (failure?.tone ?? 'neutral'), tip: blocked.tip }
   if (failure) return failure
   if (queued) return { text: '排队中', tone: 'neutral' }
   if (check?.waits) return { text: '等待引擎', tone: 'neutral', tip: check.waits.why }

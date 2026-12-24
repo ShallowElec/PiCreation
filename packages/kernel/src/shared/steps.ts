@@ -412,13 +412,18 @@ export function failedAt(links: Link[], failed: FailedStep | undefined): Link | 
 }
 
 /**
- * The step picture's failed run `run` stopped at, and why (`failedAt`). Undefined while the picture's last run did not
- * fail on its steps, as when a generation failed.
+ * The step picture's failed run `run` stopped at, and why (`failedAt`): it failed there, or was `interrupted`
+ * (`RunState`). Undefined while the picture's last run did not fail on its steps, as when a generation failed.
  */
-export function failedStep(links: Link[], run: RunState | undefined): { step: string; message: string; detail?: string } | undefined {
+export function failedStep(
+  links: Link[],
+  run: RunState | undefined,
+): { step: string; message: string; detail?: string; interrupted?: true } | undefined {
   if (run?.state !== 'failed' || run.kind !== 'steps') return undefined
   const link = failedAt(links, run.step)
-  return link && { step: link.step.id, message: run.message, ...(run.detail === undefined ? {} : { detail: run.detail }) }
+  if (!link) return undefined
+  const { message, detail, interrupted } = run
+  return { step: link.step.id, message, ...(detail === undefined ? {} : { detail }), ...(interrupted && { interrupted }) }
 }
 
 /** Which of a picture's steps a run is asked for, and how it runs them. */

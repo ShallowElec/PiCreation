@@ -24,12 +24,13 @@ sys.stdout = sys.stderr
 # The server runs isolated (-I), so its own folder is not on the module path.
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
-# Out of memory, Linux ends the process that holds the most, often the engine making someone's picture on the GPU. This
-# one is quick to start again, so it goes first. Where the system does not let it say so, the tasks run all the same.
+# Out of memory, Linux ends the process that holds the most, each point of its score counting as a thousandth of all
+# memory. That is often the engine making someone's picture on the GPU, which systemd may have started at 200. This one is
+# quick to start again, so it takes the highest score. Where the system does not allow that, the tasks run all the same.
 if sys.platform == "linux":
     try:
         with open("/proc/self/oom_score_adj", "w", encoding="ascii") as score:
-            score.write("500")
+            score.write("1000")
     except OSError:
         pass
 
