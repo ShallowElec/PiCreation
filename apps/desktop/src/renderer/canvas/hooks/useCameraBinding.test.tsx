@@ -151,3 +151,9 @@ it('lets what has one size on screen drift at most 1.4 times from it through a z
   })
   expect(inv()).toBe(String(1 / view.camera.z))
 })
+
+it('sizes what has one size on screen anew at once as the camera makes up for a world that changed its size', () => {
+  const { view, inv } = canvas()
+  act(() => view.setCamera({ ...view.camera, z: view.camera.z * 0.9 }, { resized: true }))
+  expect(inv()).toBe(String(1 / view.camera.z))
+})

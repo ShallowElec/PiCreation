@@ -101,6 +101,13 @@ export function stateBox(rect: Rect, aspect: number): Rect {
   return { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h }
 }
 
+/** The camera that shows `to` just where `cam` shows `from`, a box of the same shape elsewhere on the canvas. */
+export function sameSight(cam: Camera, from: Rect, to: Rect): Camera {
+  const z = (cam.z * from.w) / to.w
+  const at = toScreen(cam, from)
+  return { x: at.x - to.x * z, y: at.y - to.y * z, z }
+}
+
 /** How a project first shows when its page loads: all its pictures, or, with none, its middle at 100%. */
 export const framing = (content: Rect | null, view: Viewport): Camera =>
   content ? fit(content, view) : { x: view.w / 2, y: view.h / 2, z: 1 }
