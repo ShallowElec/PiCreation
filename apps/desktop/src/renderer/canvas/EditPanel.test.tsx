@@ -1298,6 +1298,87 @@ it('with 选好后立即擦除 on, each mark is erased as it is made and the too
   expect([instant, at()!.hand, button()?.['data-tip']]).toEqual([true, null, expect.stringContaining('设置没变')])
 })
 
+/** A mark, 清除 and then, with 选好后立即擦除 on, a mark that is being erased; `steps` are the tool as each undo brings it back. */
+async function erased() {
+  const opened = await erasing({})
+  const { page, at, kernel, marked } = opened
+  const set = async (mask: string | null) => {
+    await page.settle(() => at()!.set.now({ mask }))
+    return kernel.step()
+  }
+  await page.click('选好后立即擦除')
+  const steps = [await set(asset('c')), await set(null)]
+  await page.click('选好后立即擦除')
+  await marked()
+  const step = kernel.step()
+  steps.push({ ...step, on: false, draft: 'owner' })
+  const now = () => ({
+    held: at()!.hand?.id,
+    mask: at()!.link?.step.settings['mask'],
+    done: page.said().includes('完成'),
+  })
+  const to = async (step: Step) => {
+    await page.settle(() => kernel.change(step))
+    await opened.later()
+    return now()
+  }
+  return { ...opened, step, steps, now, to }
+}
+const waiting = (held: string, mask: string) => ({ held, mask: asset(mask), done: false })
+const ready = (held: string) => ({ held, mask: null, done: true })
+
+it('an undo past an erased mark holds the step it brings back, whose next change nobody is asked about', async () => {
+  const { page, store, at, kernel, step, steps, to } = await erased()
+  await page.settle(() => kernel.made(step))
+  const { id } = step
+  expect([await to(steps[2]!), await to(steps[1]!), await to(steps[0]!)]).toEqual([waiting(id, 'd'), ready(id), waiting(id, 'c')])
+  await page.settle(() => at()!.set.now({ model: 'm' }))
+  const { settings } = kernel.step()
+  expect([mount(<SaveProblem store={store} />).said(), settings]).toEqual([[], { mask: asset('c'), model: 'm' }])
+  expect(kernel.run).toHaveBeenCalledOnce()
+})
+
+it('a redo back over them has 擦除 ready on the result again, and with the switch off looks at that', async () => {
+  const { page, at, kernel, step, steps, now, to } = await erased()
+  await page.settle(() => kernel.made(step))
+  for (const back of steps.toReversed()) await to(back)
+  expect([await to(steps[1]!), await to(steps[2]!)]).toEqual([ready(step.id), waiting(step.id, 'd')])
+  const again = await to(step)
+  expect([again, at()!.step, again.held === step.id]).toEqual([ready(again.held!), step.id, false])
+  await to(steps[2]!)
+  await page.click('选好后立即擦除')
+  await to(step)
+  expect([now().held, at()!.at.card, kernel.run.mock.calls.length]).toEqual([undefined, step.id, 1])
+})
+
+it('an undo while a mark is erased keeps that mark, whose press brings back what was made for nothing, 擦除 ready again', async () => {
+  const { page, at, kernel, step, steps, now, to } = await erased()
+  await to(steps[2]!)
+  await page.settle(() => kernel.made(steps[2]!))
+  await to(steps[2]!)
+  expect([now(), kernel.run.mock.calls.length]).toEqual([waiting(step.id, 'd'), 1])
+  await page.click('擦除')
+  expect([now(), at()!.step, kernel.run.mock.calls.length]).toEqual([ready(at()!.hand!.id), step.id, 1])
+})
+
+it('an undo that takes back a step made before this visit holds it in place of another tool, with nothing asked', async () => {
+  const step = paint({ text: '金色' })
+  const { page, store, at } = await open({ steps: [step], data: SEEDED, other: SEEDED })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.do.take(OTHER))
+  await page.settle(() => kernel.change({ ...step, on: false, draft: 'owner' }))
+  expect(at()!.hand).toMatchObject({ kind: KIND, id: 's' })
+  await page.settle(() => at()!.set.now({ text: '银色' }))
+  expect([mount(<SaveProblem store={store} />).said(), kernel.step()]).toMatchObject([[], { kind: KIND, settings: { text: '银色' } }])
+})
+
+it('has where 擦除 runs in sight as it is taken again on what it made', async () => {
+  const { page, step, kernel, now } = await erased()
+  vi.mocked(api.checkSteps).mockReturnValue(new Promise(() => undefined))
+  await page.settle(() => kernel.made(step))
+  expect([now().done, page.text().includes('运行于本机')]).toEqual([true, true])
+})
+
 it('with 选好后立即擦除 on, a run that failed is looked at, with its mark and 擦除', async () => {
   const { page, store, at, kernel, marked } = await erasing({})
   await marked()

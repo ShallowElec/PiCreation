@@ -43,7 +43,7 @@ import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { Again, Clock, Download, Engine, IconButton, Key, Link, Lock, Models, Off, Spark } from '../icons'
-import { capabilityTags, familyName, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
+import { capabilityTags, FAMILIES, modelTitle, OWN_MACHINE, priceText, runSeconds } from '../labels'
 import { holds, useStore, type State, type Store } from '../store'
 import { jump, placeAt, type Where } from '../places/places'
 import { useCheck } from './hooks/useCheck'
@@ -289,11 +289,12 @@ export function taskRows(info: BackendInfo, task: string): Row[] {
 
 /**
  * The group a model is listed under: 视频 for one that makes videos, else its base-model family, else 云端 for a
- * platform's, as a platform names none.
+ * platform's, as a platform names none. What a plugin's own model goes by, as LaMa does, is a name of no family.
  */
 function groupOf(info: BackendInfo, m: BackendModel): string {
   if (m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video')) return '视频'
-  if (m.family) return familyName(m.family)
+  const family = FAMILIES[m.family ?? '']
+  if (family) return family
   return placeName(info, m.backend).cloud ? '云端' : '其他'
 }
 

@@ -135,8 +135,14 @@ export function sameResult({ data }: StepDef, settings: Settings): string | unde
   return typeof settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
 }
 
-/** What person `who` set a tool of picture `p` to before running it (`Step.draft`), and the step it comes after. */
-export function draftOf(p: ImageParams, who: string): { step: Step; after: string | null } | null {
+/** What a person set a tool to before running it (`Step.draft`), and the step it comes after. */
+export interface Draft {
+  step: Step
+  after: string | null
+}
+
+/** The draft of person `who` in picture `p`. */
+export function draftOf(p: ImageParams, who: string): Draft | null {
   const at = p.steps.findIndex((s) => s.draft === who)
   const step = p.steps[at]
   return step ? { step, after: p.steps.slice(0, at).findLast((s) => s.draft === undefined)?.id ?? null } : null
@@ -166,8 +172,9 @@ export interface Seen {
 /**
  * What was `seen` of tool `hand` of person `who`, brought up to picture `p`. A person has one draft, so what they set of
  * a tool in another window takes the place of this one's. A draft was undone when nothing took its place, neither another
- * nor a step that one became, or one this page has seen before (`known`), which only an undo brings back. The tool is as
- * it was taken then: what was undone, sent again as its field closes, would take the place of the other window's draft.
+ * nor a step that one became, or one this page has seen before (`known`), as a draft or a step, which only an undo brings
+ * back. The tool is as it was taken then: what was undone, sent again as its field closes, would take the place of the
+ * other window's draft.
  */
 export function seenOf(seen: Seen | null, p: ImageParams, who: string, hand: Hand | null, known: ReadonlySet<string>): Seen | null {
   if (!hand || hasStep(p, hand.id)) return seen
@@ -177,6 +184,19 @@ export function seenOf(seen: Seen | null, p: ImageParams, who: string, hand: Han
   if (seen?.draft.id !== hand.id || seen.lost) return seen
   if (draft ? !known.has(draft.id) : steps > seen.steps) return { ...seen, lost: true }
   return seen.draft.settings === hand.start ? seen : { ...seen, draft: { ...seen.draft, settings: hand.start } }
+}
+
+/**
+ * The draft of person `who` that an undo or a redo brought back to picture `p` while another tool, `hand`, is in hand
+ * with nothing set: one of a tool this page held, or of a step it has seen (`ours`), so none of another window's. It is
+ * the one to hold then: what is set of `hand` would go over it unseen. The draft `hand` was taken in place of is not, as
+ * that stands until `hand` is set, and again once that is undone.
+ */
+export function broughtBack(p: ImageParams, who: string, hand: Hand | null, ours: ReadonlySet<string>): Draft | undefined {
+  const draft = draftOf(p, who)
+  if (!draft || !hand || hand.fix || hasStep(p, hand.id)) return undefined
+  const { id } = draft.step
+  return id !== hand.id && id !== hand.over && ours.has(id) ? draft : undefined
 }
 
 /** The fields that say what is done to one picture, and where in it; the others are how the tool is set. */
