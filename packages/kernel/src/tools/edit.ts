@@ -1,10 +1,10 @@
 /**
  * The tools agents change the canvas with: add pictures, change their recipes, lines and edit steps, arrange, like and
  * delete them, and show them on a page. Each writes through the session's bus as the caller, in its turn, so the bus
- * checks it as it checks the person's writes and a turn undoes as one step; and each write is checked against the
- * revisions at which the caller last read what it relies on, so it never writes over an edit it has not seen.
+ * checks it as it checks the person's writes and a turn undoes as one step; and each write is checked against what the
+ * caller last read of what it relies on, so it never writes over an edit it has not seen.
  */
-import { equal, type EdgeRecord, type Outcome, type ProjectDocument } from '@picreation/core'
+import { equal, type Change, type EdgeRecord, type Outcome, type ProjectDocument } from '@picreation/core'
 import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
@@ -65,6 +65,7 @@ import { frameAroundCards, tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
 import { JOINED, nodeHandle, shotNames } from './read'
+import { overwrites } from './fresh'
 import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
 
 export interface EditToolsOptions {
@@ -416,9 +417,10 @@ export function changedStep(
 /**
  * Runs `command` as the caller in its turn. `read` names the pictures the write relies on: every picture it changes or
  * changes a line of, and those it takes from, since a line counts as read with the pictures at its ends. It is refused
- * when one of them, or a record it changes, was written after the caller last read those pictures; `lines` narrows the
- * latter to the pictures the lines it changes arrive at, where a picture's inputs are read, for a write that changes
- * only lines. They are then read as of this write, so the caller's next change to them or their lines goes through.
+ * when it changes a field of one of them that someone wrote after the caller last read it (`overwrites`), or when one it
+ * relies on but leaves alone, or takes away, is not as the caller read it. Another record it changes, as a line or what a
+ * frame carries along, is refused when it was written after that; `lines` narrows this to the pictures the lines it
+ * changes arrive at, where a picture's inputs are read, for a write that changes only lines.
  */
 export function write(
   ctx: ToolContext,
@@ -428,21 +430,35 @@ export function write(
   { grant, lines = read }: { grant?: string; lines?: string[] } = {},
 ): unknown {
   const { bus } = ctx.session
-  // The bus checks only the records a command changes; a picture the write relies on but leaves alone, such as an
-  // end of a new line, is checked here, so the caller is never taken to have read an edit it has not seen.
-  if (read.some((id) => bus.writtenAt('nodes', id) > ctx.handles.readAt([id]))) throw new KernelError('conflict', STALE)
+  const { handles } = ctx
+  let own: readonly Change[] = []
+  let over: KernelError | undefined
+  const unseen = (changes: readonly Change[]): string | null => {
+    own = changes
+    const changed = new Map(changes.flatMap((c) => (c.table === 'nodes' && c.before && c.after ? [[c.id, c]] : [])))
+    const whole = read.filter((id) => !changed.has(id) || !handles.seen(id))
+    if (whole.some((id) => !handles.knows(id, bus.document.nodes[id], bus.writtenAt('nodes', id)))) return STALE
+    const others = lines.length ? changes.filter(({ table, id }) => table === 'edges' || !read.includes(id)) : []
+    const at = handles.readAt(lines)
+    // A line the caller drew or changed itself since is as it left it.
+    if (others.some(({ table, id }) => bus.writtenAt(table, id) > Math.max(at, handles.readAt([id])))) return STALE
+    // Last, as whoever hears of it has then read what it says.
+    for (const id of new Set(read))
+      over ??= changed.has(id) ? overwrites(bus, ctx.actor, handles, changed.get(id)!, handleOf(ctx, id)) : undefined
+    return over?.message ?? null
+  }
   const outcome = bus.execute({
     command,
     args,
     actor: ctx.actor,
     ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
     ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
-    ...(lines.length ? { baseRev: ctx.handles.readAt(lines) } : {}),
+    unseen,
     ...ctx.session.stepAccount(ctx.account),
     ...(grant === undefined ? {} : { grant }),
   })
-  if (!outcome.ok) throw refusal(outcome)
-  ctx.handles.saw(read, outcome.rev)
+  if (!outcome.ok) throw outcome.code === 'stale' && over ? over : refusal(outcome)
+  handles.wrote(own, outcome.rev)
   return outcome.result
 }
 
@@ -612,7 +628,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const sources = [...new Set([...edges.map((e) => e.from), ...wanted.flatMap((p) => p.variantOf ?? [])])]
       // A shot taken over is changed as the storyboard has it now, whoever wrote there since: only its card.
       const { ids } = write(ctx, 'canvas.paste', { nodes, edges, use }, sources, { lines: [] }) as { ids: string[] }
-      ctx.handles.saw(ids, ctx.session.bus.rev)
+      ctx.handles.saw(ids, ctx.session.bus)
       const shots = shotNames(doc)
       const added = ids.map((id, i) => {
         const { inUse, params } = made[i]!
@@ -908,7 +924,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         })
         const nodes = [{ key: 'new', type: TEXT, position, params }]
         const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, feeds) as { ids: string[] }
-        ctx.handles.saw(ids, ctx.session.bus.rev)
+        ctx.handles.saw(ids, ctx.session.bus)
         const made = handleOf(ctx, ids[0]!)
         const described = feeds.length ? `, after the prompt of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}` : ''
         return `Added ${made} "${params.name}"${described}${replaced.join('')}.`
@@ -961,7 +977,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         moveTo(moves, moves.length ? 'tidied' : 'already tidy')
         ctx.handles.saw(
           moves.map((m) => m.id),
-          ctx.session.bus.rev,
+          ctx.session.bus,
         )
       }
       if (move) {
@@ -979,7 +995,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           frame,
         )!
         const { id } = write(ctx, 'node.create', { type: FRAME, ...around }, items) as { id: string }
-        ctx.handles.saw([id], ctx.session.bus.rev)
+        ctx.handles.saw([id], ctx.session.bus)
         done.push(`grouped into ${handleOf(ctx, id)} "${frame}"`)
       }
       if (rename !== undefined) {

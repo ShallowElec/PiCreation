@@ -1,3 +1,4 @@
+import { emptyDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { handle, Handles, resolveHandles } from './handles'
@@ -17,8 +18,8 @@ describe('Handles', () => {
 
   it('tells the oldest revision at which any of the records was last read, and 0 for one never read', () => {
     const handles = new Handles()
-    handles.saw(['a', 'b'], 3)
-    handles.saw(['b'], 7)
+    handles.saw(['a', 'b'], { rev: 3, document: emptyDocument() })
+    handles.saw(['b'], { rev: 7, document: emptyDocument() })
     expect([handles.readAt(['b']), handles.readAt(['a', 'b']), handles.readAt(['b', 'c'])]).toEqual([7, 3, 0])
   })
 

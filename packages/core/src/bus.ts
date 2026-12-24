@@ -474,6 +474,11 @@ export class CommandBus {
     return this.#travel(travel, this.#undo, this.#redo, 'undo', undefined, { next: this.#parts(parts), edited })
   }
 
+  /** Who last wrote record `id` but for `sender` and the app itself (`system`). */
+  writerBut(sender: Actor, table: Table, id: string): Actor | undefined {
+    return this.#writers.get(`${table}:${id}`)?.find(({ actor }) => actor !== sender)?.actor
+  }
+
   /** What `undo`, or a selective undo of `target`, would take back and which later writes it meets; null if nothing. */
   undoPreview(target?: UndoTarget | UndoParts): UndoPreview | null {
     const next = target && 'steps' in target ? this.#parts(target) : this.#next(this.#undo, target)

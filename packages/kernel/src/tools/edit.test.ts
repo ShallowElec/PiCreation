@@ -332,20 +332,41 @@ describe('edit tools', () => {
     expect(at.x + 320 <= text.x || at.x >= text.x + text.w || at.y + 240 <= text.y || at.y >= text.y + text.h).toBe(true)
   })
 
-  it.each([
-    ['the picture someone changed since', 'p1', true],
-    ['another picture', 'p2', false],
-  ])('refuses a change to %s the agent last looked at, telling it to look again: %s', async (_, item, refused) => {
+  const storm = { prompt: { set: '暴风雨' } }
+
+  it('refuses to write over a prompt the person changed since the agent read it, and lets it go on by the words it gives', async () => {
     const { call, user } = await setup()
-    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
-    const ids = pictureIds()
-    user('image.setRecipe', { id: ids[0], recipe: { prompt: '人改的灯塔' } })
-    const result = await call('edit_recipes', { items: [item], prompt: { set: '暴风雨' } })
-    expect({ isError: result.isError === true, lookAgain: result.text.includes('Look at it again') }).toEqual({
-      isError: refused,
-      lookAgain: refused,
-    })
-    expect(ids.map((id) => picture(id)?.recipe?.prompt)).toEqual(['人改的灯塔', refused ? '海浪' : '暴风雨'])
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [id] = pictureIds()
+    user('image.setRecipe', { id, recipe: { prompt: '人改的灯塔' } })
+    const refused = await call('edit_recipes', { items: ['p1'], ...storm })
+    expect(refused).toMatchObject({ isError: true })
+    expect(refused.text).toContain('用户刚改了这里：提示词')
+    expect(refused.text).toContain('the person changed prompt of p1')
+    expect(refused.text).toContain('prompt is now "人改的灯塔"')
+    expect(picture(id!)?.recipe?.prompt).toBe('人改的灯塔')
+    expect(await call('edit_recipes', { items: ['p1'], ...storm })).not.toHaveProperty('isError')
+    expect(picture(id!)?.recipe?.prompt).toBe('暴风雨')
+  })
+
+  it('writes a field nobody touched of a picture the person changed, without taking their change as read', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [id] = pictureIds()
+    user('image.setRecipe', { id, recipe: { prompt: '人改的灯塔' } })
+    expect(await call('edit_recipes', { items: ['p1'], seed: 7 })).not.toHaveProperty('isError')
+    expect(picture(id!)?.recipe).toMatchObject({ prompt: '人改的灯塔', seed: 7 })
+    expect((await call('edit_recipes', { items: ['p1'], ...storm })).text).toContain('用户刚改了这里：提示词')
+  })
+
+  it('does not say what a prompt too long to give holds, which the agent then has to read', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    user('image.setRecipe', { id: pictureIds()[0], recipe: { prompt: '雾'.repeat(3000) } })
+    for (let i = 0; i < 2; i++)
+      expect((await call('edit_recipes', { items: ['p1'], ...storm })).text).toContain('read it with inspect_item')
+    await call('inspect_item', { item: 'p1' })
+    expect(await call('edit_recipes', { items: ['p1'], ...storm })).not.toHaveProperty('isError')
   })
 
   it('keeps the LoRAs of a recipe whose description alone changes, though the backend no longer offers them', async () => {
@@ -477,7 +498,7 @@ describe('edit tools', () => {
     const editTexts = tools.find((tool) => tool.name === 'edit_texts')!
     const handles = new Handles()
     handles.of('x', 'broken')
-    handles.saw(['broken'], session.bus.rev)
+    handles.saw(['broken'], session.bus)
     const context: ToolContext = {
       actor: 'agent:a',
       signal: new AbortController().signal,
@@ -487,6 +508,7 @@ describe('edit tools', () => {
       grant: unused,
       spend: unused,
       startTask: unused,
+      finishTask: unused,
     }
     await expect(editTexts.run({ texts: [{ item: 'broken', text: '雾中灯塔' }] }, context)).rejects.toMatchObject({
       message: 'x1 is a text card whose fields cannot be read.',
@@ -586,7 +608,7 @@ describe('edit tools', () => {
     await call(read, args)
     expect(await call(edit, change)).not.toHaveProperty('isError')
     someoneChanges()
-    expect(await call(edit, change)).toEqual({ isError: true, text: expect.stringContaining('Look at it again') })
+    expect(await call(edit, change)).toEqual({ isError: true, text: expect.stringContaining('用户刚改了这里') })
   })
 
   it.each([
@@ -1028,17 +1050,21 @@ describe('edit tools', () => {
     expect(doc().nodes).toEqual({})
   })
 
-  it('refuses to connect to a picture someone changed since, to change it after and to make another version of it', async () => {
+  it('refuses to connect to a picture someone changed since, to make another version of it and to change its words', async () => {
     const { call, user } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
     const ids = pictureIds()
     user('image.setRecipe', { id: ids[1], recipe: { prompt: '人改的海浪' } })
     const results = [
       await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'reference' }] }),
-      await call('edit_recipes', { items: ['p2'], prompt: { set: '暴风雨' } }),
       await call('create_pictures', { pictures: [{ prompt: '暴风雨', variantOf: 'p2' }] }),
+      await call('edit_recipes', { items: ['p2'], prompt: { set: '暴风雨' } }),
     ]
-    expect(results.map((r) => r.text.includes('Look at it again'))).toEqual([true, true, true])
+    expect(results.map((r) => [r.isError, r.text.includes('Look at it again')])).toEqual([
+      [true, true],
+      [true, true],
+      [true, false],
+    ])
     expect([doc().edges, picture(ids[1]!)?.recipe?.prompt]).toEqual([{}, '人改的海浪'])
   })
 

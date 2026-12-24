@@ -4,8 +4,10 @@
  * reliably where it garbles a UUID, and each one says what it stands for. Handles are made on first mention and keep
  * their meaning for the actor's whole conversation with the project.
  */
+import { equal, type Change, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
 import { KernelError } from '../shared/rpc'
+import { withOwn } from './fresh'
 
 const KINDS = { p: 'picture', f: 'frame', x: 'text', n: 'note', r: 'run', s: 'edit step', t: 'task', d: 'provider draft' } as const
 export type HandleKind = keyof typeof KINDS
@@ -20,14 +22,16 @@ export const handle = (kind: HandleKind) =>
 const SHAPE = /^([a-z])(\d+)$/
 
 /**
- * One actor's handles in one project, both ways, and the revision at which the actor last read each record. A write to
- * records is refused when one changed after that, so the actor looks again instead of writing over what it has not seen.
+ * One actor's handles in one project, both ways, and what the actor last read of each record: the revision, and of a
+ * card what it held. A write is refused where it goes over what changed after that, so the actor never writes over what
+ * it has not seen.
  */
 export class Handles {
   readonly #byId = new Map<string, string>()
   readonly #byHandle = new Map<string, string>()
   readonly #next: Record<HandleKind, number> = { p: 1, f: 1, x: 1, n: 1, r: 1, s: 1, t: 1, d: 1 }
   readonly #read = new Map<string, number>()
+  readonly #seen = new Map<string, NodeRecord>()
 
   /** The handle of the `kind` with id `id`, the same one each time. */
   of(kind: HandleKind, id: string): string {
@@ -63,14 +67,48 @@ export class Handles {
   }
 
   /**
-   * Notes that the actor has read the records `ids` as they were at revision `rev`: a tool showed what they hold, or
-   * the actor just wrote them. Handing out a handle is not reading, since a message may name a record it does not show.
+   * Notes that the actor has read the records `ids` of `document` as they were at revision `rev`: a tool showed what they
+   * hold, or the actor just made them. Handing out a handle is not reading, since a message may name a record it does not show.
    */
-  saw(ids: Iterable<string>, rev: number): void {
-    for (const id of ids) this.#read.set(id, rev)
+  saw(ids: Iterable<string>, { rev, document }: { rev: number; document: ProjectDocument }): void {
+    for (const id of ids) {
+      this.#read.set(id, rev)
+      const node = document.nodes[id]
+      if (node) this.#seen.set(id, node)
+    }
   }
 
-  /** The oldest revision at which the actor last read any of `ids`, for a write to them to send as its `baseRev`. */
+  /** What the actor knows of card `id`: as it last read it, with what it wrote there since. */
+  seen(id: string): NodeRecord | undefined {
+    return this.#seen.get(id)
+  }
+
+  /** Whether card `id`, which is `now`, is as the actor knows it; one it never read is none but one nobody `wrote`. */
+  knows(id: string, now: NodeRecord | undefined, wrote: number): boolean {
+    const seen = this.#seen.get(id)
+    return seen ? equal(seen, now) : wrote === 0
+  }
+
+  /** The actor was told what card `id` holds, as far as `node` differs from what it knew of it. */
+  told(id: string, node: NodeRecord): void {
+    this.#seen.set(id, node)
+  }
+
+  /**
+   * The actor itself made `changes` at revision `rev`. Of a card it knows it has seen those alone: what anyone else
+   * changed of it since it was read stays unseen.
+   */
+  wrote(changes: readonly Change[], rev: number): void {
+    for (const { table, id, before, after } of changes) {
+      if (table === 'edges') this.#read.set(id, rev)
+      else {
+        const seen = this.#seen.get(id)
+        if (seen && before && after) this.#seen.set(id, withOwn(seen, before as NodeRecord, after as NodeRecord))
+      }
+    }
+  }
+
+  /** The oldest revision at which the actor last read any of `ids`, or wrote it where it is a line. */
   readAt(ids: readonly string[]): number {
     // A record the actor never read counts as read before anything was written, so any change to it refuses the write.
     return Math.min(...ids.map((id) => this.#read.get(id) ?? 0))

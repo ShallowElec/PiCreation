@@ -9,11 +9,13 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import type { Effect, Outcome } from '@picreation/core'
+import type { Change, Effect, Outcome } from '@picreation/core'
 import { z } from 'zod'
 import { INVOKE_TIMEOUT_MS, NoTarget, type InvokeOptions } from '../pluginHost'
 import type { Contribution } from '../shared/api'
 import { KernelError } from '../shared/rpc'
+import { handleOf } from './edit'
+import { overwrites } from './fresh'
 import { markedIds } from './handles'
 import type { JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
@@ -143,9 +145,20 @@ export class PluginTools {
         return denied(`${command} may delete only pictures the tool's arguments name`)
       grant = { grant: ctx.grant(command) }
     }
+    let own: readonly Change[] = []
     const invocation = {
       command,
       args,
+      // The caller's word on a card it has read stands for what it read, whatever the plugin has seen since.
+      unseen: (changes: readonly Change[]) => {
+        own = changes
+        for (const change of changes) {
+          const over =
+            change.table === 'nodes' ? overwrites(session.bus, ctx.actor, ctx.handles, change, handleOf(ctx, change.id)) : undefined
+          if (over) return `${over.message}: ${over.detail}`
+        }
+        return null
+      },
       actor: ctx.actor,
       ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
       // The turn's step keeps the first write's label, which may be the plugin's.
@@ -153,7 +166,9 @@ export class PluginTools {
       ...session.stepAccount(ctx.account),
       ...grant,
     }
-    return within(() => session.bus.execute(invocation))
+    const outcome = within(() => session.bus.execute(invocation))
+    if (outcome.ok) ctx.handles.wrote(own, outcome.rev)
+    return outcome
   }
 
   /** Whether `entry` is in the registry as it is declared now. */

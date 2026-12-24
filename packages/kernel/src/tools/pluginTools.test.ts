@@ -313,6 +313,37 @@ describe('PluginTools', () => {
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
   })
 
+  it('has a plugin tool write nothing over what the person changed since the agent read it, and other fields as asked', async () => {
+    const said: unknown[] = []
+    const { pictures, registry, call } = await setup({
+      tools: [declared('rename', 'edit')],
+      invoke: answering(async ({ items: [id] }, by) => {
+        for (const params of [{ name: '夜景' }, { text: '新' }])
+          said.push(tools.execute('test.paint', by, 'node.setParams', { id, params }))
+        return { text: 'done' }
+      }),
+    })
+    registry.register({
+      name: 'read',
+      title: '查看',
+      description: 'Reads the pictures.',
+      effect: 'read',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      run: async (_, ctx) => (ctx.handles.saw(pictures, ctx.session.bus), { text: '' }),
+    })
+    await call('read', {})
+    const [a] = pictures as [string]
+    session.execute({ command: 'node.setParams', args: { id: a, params: { name: '人改的' } } }, undefined)
+    await call('paint_rename', { items: ['p1'] })
+    expect(said).toEqual([
+      expect.objectContaining({ ok: false, code: 'stale', message: expect.stringContaining('name is now "人改的"') }),
+      expect.objectContaining({ ok: true }),
+    ])
+    expect(session.bus.document.nodes[a]?.params).toMatchObject({ name: '人改的', text: '新' })
+  })
+
   it('has the activity tell what the plugin’s process wrote and asked for with the call it did it in', async () => {
     let during: string | undefined
     const { call } = await setup({
