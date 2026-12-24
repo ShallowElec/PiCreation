@@ -323,7 +323,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       nextResult: () => stepResult(1),
       // On a picture's page, the state it looks at, as its button does.
       export: () => openDelivery(store, 'export', t.page ? { picks: pickOf(t.page.node, t.page.doc, t.page.at.card) } : [...selected]),
-      variant: () => solo && t.variant(solo),
+      variant: (e) => solo && !e.repeat && t.variant(solo),
       sweep: () => solo && byId.get(solo)?.p.recipe && openSweep(store, solo),
       group: () => t.group(),
       ungroup: () => {

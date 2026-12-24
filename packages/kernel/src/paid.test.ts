@@ -18,6 +18,7 @@ import { PaidRequests } from './paid'
 import { PluginError } from './pluginHost'
 import { PluginGone } from './runs'
 import type { Principal } from './shared/auth'
+import type { Work } from './shared/admin'
 import { leftOf, type OpenRequest, type Session } from './shared/api'
 import { IMAGE, readImage, type ImageParams, type Recipe } from './shared/image'
 import { priceOf, type ShownPlaces, type ShownPrice } from './shared/places'
@@ -958,7 +959,7 @@ describe('opening another project while a platform is still making a picture', (
     expect(await opened).toBe('')
     expect(performance.now() - since).toBeLessThan(10_000)
     await kernel.openProject(from)
-    expect(await failure()).toMatchObject({ node: id, message: '不确定「云平台」是否收到了这次请求，可能会计费' })
+    expect(await failure()).toMatchObject({ node: id, message: '已中断：平台可能已经计费' })
     answer()
   }, 60_000)
 
@@ -1064,6 +1065,18 @@ it('a picture changed since its job was lost says that what the job makes is of 
   expect({ before, after: await outdated() }).toEqual({ before: [undefined], after: [true] })
 }, 60_000)
 
+it('quitting ends a request the platform answers with the picture itself, and not one it keeps a job for', async () => {
+  const ended = async () => ((await kernel.admin('work', [])) as Work).ended
+  await ordered('video')
+  const kept = await ended()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  platform.held = promise
+  await make(await add('picture', 1, 'Q'))
+  await soon(async () => expect(platform.orders).toBe(2))
+  expect({ kept, answered: await ended() }).toEqual({ kept: { runs: 0, billed: false }, answered: { runs: 1, billed: true } })
+  resolve()
+}, 60_000)
+
 it('an edit step the app was killed on as its request left says so on its card once the app starts again', async () => {
   const id = await add('step')
   const answer = Promise.withResolvers<void>()
@@ -1079,6 +1092,7 @@ it('an edit step the app was killed on as its request left says so on its card o
   const [request] = await open()
   expect(request).toMatchObject({ status: 'unknown', node: id })
   expect(await failure()).toMatchObject({ node: id, kind: 'steps', step: { id: 's' }, interrupted: true, request: request!.id })
+  expect(await failure()).toMatchObject({ message: '已中断：平台可能已经计费' })
   answer.resolve()
 }, 60_000)
 

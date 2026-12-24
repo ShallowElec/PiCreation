@@ -1,13 +1,14 @@
 /**
  * Quitting while the kernel cannot write the project's file, whose last changes are then lost, while a film is being
- * exported, which ends with the kernel, or while a remote machine would go on billing without the app: one paid for by
- * the time, in a session, with idle shutdown off, which nothing turns off once the app is gone. The shell asks once about
- * each, natively, before the kernel stops; a machine with idle shutdown on is left to its worker, which turns it off by
+ * exported or a task runs that a new start could not take up again, or while a remote machine would go on billing without
+ * the app: one paid for by the time, in a session, with idle shutdown off, which nothing turns off once the app is gone.
+ * The shell asks once about each, natively, before the kernel stops; a machine with idle shutdown on is left to its worker, which turns it off by
  * itself. Shutting down a machine opened to several people asks again first, naming who is online there and how many jobs
  * run and wait, as they lose their work with it. A GPU of Google Colab that a task holds, or that was not seen to be given
  * back, is asked about too, and so is a kernel that cannot tell of any, also before the window goes to a server, whose
  * pages show none of it, or the app starts on one.
  */
+import type { Work } from '@picreation/kernel/shared/admin'
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { because, messageOf, saying, type Worded } from '@picreation/kernel/shared/reason'
@@ -102,6 +103,21 @@ export const busyDialog = (message: string): Electron.MessageBoxOptions => ({
   noLink: true,
 })
 
+/** What the kernel's end cuts off for good (`Work.ended`): how many tasks, and whether a platform may charge for one. */
+export type Ended = Work['ended']
+
+/** The question before tasks under way are cut off: going on with them first, which Enter and Escape pick. */
+export const generatingDialog = ({ runs, billed }: Ended): Electron.MessageBoxOptions => ({
+  type: 'warning',
+  title: '正在生成',
+  message: `还有 ${runs} 个任务正在生成`,
+  detail: billed ? '关闭后会中断，平台可能仍会计费' : '关闭后会中断',
+  buttons: ['继续生成', '关闭'],
+  defaultId: 0,
+  cancelId: 0,
+  noLink: true,
+})
+
 /** The question before the export of `cut` is cut short: going on with it first, which Enter and Escape pick. */
 export const exportDialog = (cut: string): Electron.MessageBoxOptions => ({
   type: 'warning',
@@ -130,6 +146,8 @@ export interface QuitDeps {
   answered(): boolean
   /** The name of the cut being exported; null while none is. */
   exporting(): Promise<string | null>
+  /** The tasks that quitting cuts off for good; none as the computer itself shuts down, which no question holds up. */
+  generating(): Promise<Ended>
   /** The machines, none while remote machines are off. */
   machines(): Promise<MachineInfo[]>
   colab(): Promise<ColabLeft>
@@ -155,8 +173,8 @@ export interface QuitDeps {
 type ColabDeps = Pick<QuitDeps, 'colab' | 'ask' | 'confirm' | 'release' | 'failed' | 'log'>
 
 /**
- * Whether the app may quit now, having asked about changes that are not saved, an export under way and what would go on
- * billing, and done what was chosen. A kernel that cannot say, as one being started again, is asked about nothing, but
+ * Whether the app may quit now, having asked about changes that are not saved, an export under way, tasks
+ * it cuts off and what would go on billing, and done what was chosen. A kernel that cannot say, as one being started again, is asked about nothing, but
  * one that answered before and does not in time now, as while its disk hangs, may have changes that are not saved.
  */
 export async function mayQuit(deps: QuitDeps): Promise<boolean> {
@@ -169,6 +187,8 @@ export async function mayQuit(deps: QuitDeps): Promise<boolean> {
   if (unsaved !== null && !(await d.confirm(unsavedDialog(unsaved, '退出')))) return false
   const cut = await d.exporting().catch(cannotSay<string | null>(d, 'the export', null))
   if (cut !== null && !(await d.confirm(exportDialog(cut)))) return false
+  const ended = await d.generating().catch(cannotSay<Ended>(d, 'the tasks', { runs: 0, billed: false }))
+  if (ended.runs > 0 && !(await d.confirm(generatingDialog(ended)))) return false
   const staying = (await d.machines().catch(cannotSay<MachineInfo[]>(d, 'the machines', []))).filter(staysBilling)
   // Nothing is done before both are answered, as 取消 to the second is to leave everything as it was.
   const machines = staying.length ? await askMachines(d, staying) : 'quit'

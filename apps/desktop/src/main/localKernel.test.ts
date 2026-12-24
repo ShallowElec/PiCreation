@@ -32,6 +32,7 @@ const NOTHING: Reliance = {
   machines: [],
   colab: { held: [], pending: [] },
   unsaved: null,
+  ended: { runs: 0, billed: false },
   runs: [],
   turns: 0,
   film: null,
