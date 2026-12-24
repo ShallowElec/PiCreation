@@ -128,7 +128,7 @@ class Writer {
   /** The page's copy of the project as far as it is taken in: not while text is being composed, which it would tear apart. */
   private seen: State
   /** The nodes it held before those, which still name a card just deleted. */
-  private before: Nodes = {}
+  before: Nodes = {}
   private value?: Work
   private composition?: { field: Node; ended?: true }
   /** Has the answer to a save taken in, which waits for text that is being composed. */
@@ -745,7 +745,7 @@ export function changeStep(
   const was = now ?? (taken && ({ id: step, on: false, draft: who, ...tool } as Step))
   if (!steps || !was) {
     const [none, all] = [{}, settings].map((set) => ({ steps: [{ id: step, settings: set }] }))
-    return letGoOf(steps ? '步骤' : '卡片', writtenIn(nodes, `${id}#steps`, none, all))
+    return letGoOf(steps ? '步骤' : '卡片', writtenIn(steps ? nodes : writerOf(store).before, `${id}#steps`, none, all))
   }
   const { draft, ...own } = was
   const isRun = draft !== undefined && on

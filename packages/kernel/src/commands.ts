@@ -6,7 +6,18 @@ import { OWNER } from './shared/calls/worker'
 import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
-import { keptRecipe, OUT, PROMPT, readImage, stepChain, storedTextMode, type Recipe, type Role } from './shared/image'
+import {
+  keptRecipe,
+  OUT,
+  PROMPT,
+  readImage,
+  replacedLine,
+  stepChain,
+  storedTextMode,
+  type Recipe,
+  type Role,
+  type Socket,
+} from './shared/image'
 import { latestSince } from './shared/shots'
 import { choicesOf, placeAfter, stepsOf, toolSchema, withDrafts, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
@@ -347,8 +358,9 @@ const connectLayout = defineCommand({
  * and a text made for a picture can feed its prompt, joining it by the connection's `mode`. A pasted picture's recipe
  * says what its layout is; one that becomes the layout of a picture already there is taken for what a line drawn there
  * is (`edge.connectLayout`). With `replace`, the line already arriving where a connection goes leaves in the same step,
- * as `edge.connect` replaces one. A picture of a shot comes to it now, whatever it was copied from, and a video in `use`
- * is what its shot shows from now on (`takeOver`).
+ * as `edge.connect` replaces one; without, one is refused at a port of a picture already there that takes one line and
+ * has it, as what is asked for did not know of that. A picture of a shot comes to it now, whatever it was copied from,
+ * and a video in `use` is what its shot shows from now on (`takeOver`).
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -386,6 +398,8 @@ const paste = defineCommand({
       const from = ids.get(edge.from) ?? tx.node(edge.from).id
       const to = ids.get(edge.to) ?? tx.node(edge.to).id
       if (edge.replace !== undefined) removeAt(tx, edge.replace, { node: to, port: edge.port })
+      else if (!ids.has(edge.to) && replacedLine(tx.document, to, edge.port as Socket))
+        throw new CommandError('this input has a line already')
       if (edge.mode !== undefined && edge.port !== PROMPT) throw new CommandError('only a line into a prompt port joins a prompt')
       if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
       if (edge.port === LAYOUT && edge.replace === undefined && !ids.has(edge.to)) layoutIs(tx, to, 'picture')

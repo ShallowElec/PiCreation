@@ -259,7 +259,7 @@ it.each([
     '「灯塔」的编辑步骤',
     ['image.setSteps', { id: 'p', steps: [] }],
   ],
-  ['a step of a card someone else deleted', '卡片已删除，未保存的文字可在详情中复制', '「卡片」的编辑步骤', ['node.delete', 'p']],
+  ['a step of a card someone else deleted', '卡片已删除，未保存的文字可在详情中复制', '「灯塔」的编辑步骤', ['node.delete', 'p']],
 ] as const)('hands over the words written in %s', (_, says, place, [command, args]) => {
   const page = open(step('s', { text: '日' }))
   page.others(command, args)

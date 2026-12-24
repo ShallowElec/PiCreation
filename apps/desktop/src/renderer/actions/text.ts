@@ -2,7 +2,7 @@
  * Texts on the canvas, which people know as 提示词片段: words written once, which pictures add to their prompt at their
  * 文本 port. And notes, words people leave for each other, which feed nothing.
  */
-import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import { equal, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import { nodeRect, PROMPT, readImage, replacedLine } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import {
@@ -160,8 +160,8 @@ export function hearAdded(store: Store): void {
   store.subscribe(hear)
 }
 
-/** The last ask at a picture under way, which the next waits for: it takes the place of the line that one brings. */
-const turns = new WeakMap<Store, Promise<unknown>>()
+/** The last ask under way at each picture, which the next there waits for: it takes the place of the line that one brings. */
+const turns = new WeakMap<Store, Map<string, Promise<unknown>>>()
 
 /** Asks the kernel for what was added as `key`; or once it is made, has the words written on it saved. */
 async function ask(store: Store, key: string): Promise<void> {
@@ -170,11 +170,13 @@ async function ask(store: Store, key: string): Promise<void> {
   if (id !== undefined) return settle(store, key, id)
   change(store, key, { notMade: undefined })
   if (feeds === undefined) return askNow(store, key)
-  const ahead = turns.get(store)
+  const here = turns.get(store) ?? new Map<string, Promise<unknown>>()
+  turns.set(store, here)
+  const ahead = here.get(feeds)
   const turn = ahead ? Promise.allSettled([ahead]).then(() => askNow(store, key)) : askNow(store, key)
-  turns.set(store, turn)
+  here.set(feeds, turn)
   await turn
-  if (turns.get(store) === turn) turns.delete(store)
+  if (here.get(feeds) === turn) here.delete(feeds)
 }
 
 /**
@@ -191,9 +193,9 @@ function asking(doc: ProjectDocument, { type, position, params }: NodeRecord, fe
 
 /**
  * Asks in the same words and under the same id each time, so that it is made once though an answer was lost, until the
- * kernel refuses those: what they name can be gone.
+ * kernel refuses those: what they name can be gone. Where it is, it asks once more by what is there now.
  */
-async function askNow(store: Store, key: string): Promise<void> {
+async function askNow(store: Store, key: string, isAgain = false): Promise<void> {
   const card = () => store.state.added.find((a) => a.key === key)
   const { asks: asked, node, feeds } = card() ?? {}
   const asks = asked ?? (node && asking(store.state.doc, node, feeds))
@@ -202,10 +204,23 @@ async function askNow(store: Store, key: string): Promise<void> {
   const refused = (why: Worded) => {
     if (card()?.node) change(store, key, { notMade: { ...why, retry: () => void ask(store, key) } })
   }
-  const outcome = await send(asks.command, asks.args, undefined, undefined, undefined, asks.id, refused)
+  let why: Worded | undefined
+  const outcome = await send(asks.command, asks.args, undefined, undefined, undefined, asks.id, (said) => (why = said))
   if (!outcome.ok) {
-    if (outcome.rev >= 0 && outcome.code !== 'unsaved') change(store, key, { asks: undefined })
-    return card()?.closing ? drop(store, key) : undefined
+    const isRefused = outcome.rev >= 0 && outcome.code !== 'unsaved'
+    if (isRefused) {
+      change(store, key, { asks: undefined })
+      await store.caughtUp()
+    }
+    const { node: left, closing } = card() ?? {}
+    if (closing) return drop(store, key)
+    if (left && isRefused && !isAgain) {
+      // A kernel started again since it made this one no longer knows the id, and the line is gone as this one took its place.
+      const made = madeOf(store.state.doc, left)
+      if (made) return settle(store, key, made.id)
+      if (!equal(asking(store.state.doc, left, feeds).args, asks.args)) return askNow(store, key, true)
+    }
+    return why && refused(why)
   }
   const { id: one, ids } = outcome.result as { id?: string; ids?: string[] }
   const made = one ?? ids?.[0] ?? ''
