@@ -109,13 +109,13 @@ export function logPage(where: string, message: string, level: 'warn' | 'error' 
 const QUIET_MS = 60_000
 
 /** When each fault was written last, by where it came from and was thrown. */
-const told = new Map<string, number>()
+const told = new Map<unknown, number>()
 
 /** Puts `error`, a fault of the page's own code at `where`, in 日志 (`logPage`), once a minute at most. */
 export function logFault(where: string, error: unknown): void {
   const stack = error instanceof Error ? error.stack : undefined
   // The stack may begin with the message, whose numbers may change each time; where it was thrown does not.
-  const at = `${where}\n${stack?.slice(Math.max(0, stack.indexOf('\n    at '))) ?? messageOf(error)}`
+  const at = stack ? `${where}\n${stack.slice(Math.max(0, stack.indexOf('\n    at ')))}` : error
   const now = Date.now()
   for (const [fault, when] of told) if (now - when >= QUIET_MS) told.delete(fault)
   if (told.has(at)) return
