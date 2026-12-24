@@ -211,7 +211,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     target?.scrollIntoView({ block: 'nearest' })
   }, [focusMaterial, visible])
   /** The 说明 written of versions that stay as they are, by setting, until each is saved as a new one. */
-  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
+  const [typed, setTyped] = useState<Readonly<Record<string, string | undefined>>>({})
   const commit = async (next: Parameters<LibraryProps['onChange']>[0]) => {
     setSending(true)
     try {
