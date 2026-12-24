@@ -420,6 +420,57 @@ describe('Session', () => {
       expect([readImage(session.bus.document.nodes[made])?.results.length, promptOn(session, old)]).toEqual([2, '白天'])
     })
 
+    it.each<[string, boolean]>([
+      ['is being made', false],
+      ['was called off, which its platform never confirmed', true],
+    ])('keeps a card the agent made while a picture for it %s', async (_, calledOff) => {
+      const end = Promise.withResolvers<void>()
+      const sent = Promise.withResolvers<void>()
+      const { session, idle } = await open(APP_NODE_TYPES, {
+        ...backends,
+        laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }),
+        runner: () => ({
+          generate: async (_, hooks) => {
+            const call = hooks.paid!(0, { backend: 'cloud', plugin: 'acme.cloud', platform: '云平台' })
+            await call.sending(yuan(0.6))
+            await call.submitted({ id: 'job' })
+            sent.resolve()
+            await end.promise
+            throw call.failed(hooks.signal.reason, hooks.signal.reason)
+          },
+        }),
+      })
+      const outcome = session.bus.execute({
+        command: 'node.create',
+        args: { type: IMAGE, position: { x: 9, y: 9 }, params: params({ model: 'cloud', count: 1 }) },
+        ...agent,
+      })
+      const { id } = (outcome as { result: { id: string } }).result
+      session.runs.start([id], 'generate', { actor: 'external:codex', account: OWNER, turn: 't', call: 'c1' })
+      await sent.promise
+      if (calledOff) {
+        session.runs.cancel(id)
+        end.resolve()
+        await idle()
+      }
+      const undone = session.bus.undo(me)
+      const kept = !!session.bus.document.nodes[id]
+      session.runs.cancel(id)
+      end.resolve()
+      await idle()
+      expect([undone, kept]).toEqual([expect.objectContaining({ ok: false, code: 'conflict', held: [id] }), true])
+    })
+
+    it('takes away a card the agent made whose run still waits in the queue, and the run', async () => {
+      const { session, old, made, idle } = await task()
+      session.runs.start([old, made], 'generate', { actor: 'external:codex', account: OWNER, turn: 't', call: 'c1' })
+      expect(session.runs.states().find((r) => r.node === made)?.state).toBe('queued')
+      session.bus.undo(me)
+      const gone = !session.bus.document.nodes[made] && !session.runs.has(made)
+      await idle()
+      expect(gone).toBe(true)
+    })
+
     it('still takes away a picture the person made themselves, with what was generated on it', async () => {
       const { session, create, idle } = await open()
       const id = create(params())
