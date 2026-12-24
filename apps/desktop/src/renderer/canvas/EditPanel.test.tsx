@@ -162,12 +162,16 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   const view = new View()
   let state: ReturnType<typeof useEditing> | null = null
   const [gesture, world] = [{ current: null }, { current: null }]
+  /** The pictures as the canvas laid them out, one map for each time it did. */
+  const layouts = new Set<unknown>()
   function Page() {
     state = useEditing(store, kinds)
     const { page } = state
     const doc = useStore(store, (s) => s.doc)
-    // As the canvas does, which draws again for whatever glides: a scene that is new each time would never come to rest.
-    usePositionGlide(view, gesture, useScene(doc, page, NOTHING, view, kinds), world)
+    // As the canvas does, which renders again for whatever starts to glide.
+    const scene = useScene(doc, page, NOTHING, view, kinds)
+    usePositionGlide(view, gesture, scene, world)
+    layouts.add(scene.byId)
     return (
       page && (
         <div>
@@ -201,7 +205,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   await later()
   /** The bright button. */
   const button = () => page.tagged('button').find((b) => b['data-edit-action'] !== undefined)
-  return { page, store, later, button, at: () => state?.page }
+  return { page, store, later, button, at: () => state?.page, laidOut: () => layouts.size }
 }
 
 const executed = () => vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
@@ -2001,21 +2005,24 @@ it('turns a picture with 裁剪, which stays in hand while its step has not been
 })
 
 it.each(TOOLS.map((tool) => [tool.name, tool] as const))(
-  'comes to rest while another picture glides, with %s in hand, just made a step, and a result of it looked at or compared',
+  'lays the canvas out once for a move of another picture, with %s in hand, just made a step, and a result of it looked at or compared',
   async (_, data) => {
-    const { page, store, at, later } = await open({ steps: [], state: null, data })
+    const { page, store, at, laidOut } = await open({ steps: [], state: null, data })
     const kernel = kernelOf(store)
     vi.mocked(api.checkSteps).mockImplementation((_, about) =>
       about?.tool ? Promise.resolve([{ ...FREE, id: about.tool.step.id }]) : new Promise(() => undefined),
     )
     let x = 0
-    /** Does `next` on the page, then moves another picture, which glides there from where it was. */
+    const times: number[] = []
+    /** Does `next` on the page, then moves another picture, which has arrived where it went before and glides again. */
     const then = async (next: () => void) => {
       await page.settle(next)
-      await later()
+      await page.settle(() => void vi.advanceTimersByTime(3000))
       const { doc } = store.state
       const other = { ...doc.nodes['p']!, id: 'q', position: { x: (x += 900), y: 0 } }
+      const before = laidOut()
       await page.settle(() => store.set({ doc: { ...doc, nodes: { ...doc.nodes, q: other } } }))
+      times.push(laidOut() - before)
     }
     await then(() => undefined)
     await then(() => at()!.do.take(KIND))
@@ -2030,6 +2037,7 @@ it.each(TOOLS.map((tool) => [tool.name, tool] as const))(
     const peeked = at()!.look.peek?.asset
     await then(() => void at()!.do.compare(0))
     expect([peeked, at()!.at.card, at()!.look.held]).toEqual([asset('c'), step.id, true])
+    expect(times).toEqual(times.map(() => 1))
   },
 )
 
