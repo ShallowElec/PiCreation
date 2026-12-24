@@ -170,8 +170,9 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
     state = useEditing(store, kinds)
     const { page } = state
     const doc = useStore(store, (s) => s.doc)
+    const added = useStore(store, (s) => s.added)
     // As the canvas does, which renders again for whatever starts to glide.
-    const scene = useScene(doc, page, NOTHING, view, kinds)
+    const scene = useScene(doc, page, NOTHING, view, kinds, added)
     usePositionGlide(view, gesture, scene, world)
     layouts.add(scene.byId)
     return (

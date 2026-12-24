@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { IMAGE } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
@@ -114,8 +115,8 @@ function selecting() {
   let setSelected: (ids: ReadonlySet<string>) => void = () => undefined
   function Canvas() {
     const [selection, setSelection] = useSelection(store)
-    const doc = useStore(store, (s) => s.doc)
-    const { selected, byId, cardById } = useScene(doc, null, selection, view, NONE)
+    const { doc, added } = useStore(store, (s) => s)
+    const { selected, byId, cardById } = useScene(doc, null, selection, view, NONE, added)
     useKeepSelection(store, selected, byId)
     useShowNode({ store, navigation, byId, cardById, setSelection, uncover: () => undefined, inspectorShown: true })
     setSelected = setSelection
@@ -142,6 +143,19 @@ it.each<[string, string[], Partial<State>, string[], string[]]>([
   const first = [...store.state.selected]
   await shown.settle()
   expect([first, [...store.state.selected]]).toEqual([opens, then])
+})
+
+it('a text selected as it is added is there for commands only once the kernel has made it', () => {
+  const { store, Canvas, select } = selecting()
+  mount(<Canvas />)
+  const text = { id: 'k', type: TEXT, position: { x: 0, y: 900 }, params: { name: '提示词片段 1', text: '' } }
+  const asks = { command: 'node.create', args: text, id: 'r' }
+  act(() => store.set({ added: [{ key: 'k', asks, node: text }] }))
+  select('k')
+  const before = [...store.state.selected]
+  const nodes = { ...store.state.doc.nodes, t: { ...text, id: 't' } }
+  act(() => store.set({ doc: { nodes, edges: {} }, added: [{ key: 'k', asks, id: 't' }] }))
+  expect([before, [...store.state.selected]]).toEqual([[], ['t']])
 })
 
 it.each<[string, string[][], string | null]>([

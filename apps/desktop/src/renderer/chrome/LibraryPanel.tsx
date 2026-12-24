@@ -3,10 +3,10 @@
  * beside its monitor, where 使用 puts it in the cut (film/FilmWorkspace.tsx).
  */
 import { activeEpisode } from '@picreation/kernel/shared/film'
-import { cardRects, IMAGE } from '@picreation/kernel/shared/image'
+import { IMAGE } from '@picreation/kernel/shared/image'
 import { NODE_SIZE, placeAround } from '@picreation/kernel/shared/layout'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
-import { failed } from '../actions'
+import { allRects, failed } from '../actions'
 import { send } from '../actions/commands'
 import { Library } from '../film/Library'
 import type { FilmEditor } from '../film/project'
@@ -18,7 +18,7 @@ import { holds, shotAmong, useStore, type Store } from '../store'
 async function addCard(store: Store, source: FilmSource): Promise<void> {
   const width = source.width ?? (source.kind === 'audio' ? 640 : 512)
   const height = source.height ?? (source.kind === 'audio' ? 120 : 512)
-  const [position] = placeAround([{ w: NODE_SIZE, h: (NODE_SIZE * height) / width }], { x: 0, y: 0 }, cardRects(store.state.doc))
+  const [position] = placeAround([{ w: NODE_SIZE, h: (NODE_SIZE * height) / width }], { x: 0, y: 0 }, allRects(store))
   const { asset, kind, name, poster, duration } = source
   const result = await send(
     'node.create',

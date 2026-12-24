@@ -3,6 +3,7 @@ import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { readImage } from '@picreation/kernel/shared/image'
 import type { EditPage } from './useEditPage'
 import { useCallback, useMemo } from 'react'
+import { withAdded, type Added } from '../../actions'
 import type { Rect } from '../camera'
 import { editShown, type StepKinds } from '../EditLayer'
 import { maskIn } from '../editPage'
@@ -34,6 +35,8 @@ interface Card {
 
 /** What the canvas draws, as the document and the selection have it. */
 export interface Scene {
+  /** The document with the texts and notes being added to it. */
+  doc: ProjectDocument
   items: Picture[]
   byId: ReadonlyMap<string, Picture>
   cards: Card[]
@@ -46,6 +49,8 @@ export interface Scene {
   index: SpatialIndex
   /** The selection, without what is no longer in the document. */
   selected: ReadonlySet<string>
+  /** The text or note being added, if it is what is selected: nothing can be done with it yet but write on it. */
+  adding: string | null
   /** The one selected picture, if what is selected is one picture. */
   solo: string | null
   /** The one selected frame, if what is selected is one frame. */
@@ -59,7 +64,8 @@ export interface Scene {
 }
 
 /**
- * The document as the canvas draws it: pieces with their places, folded frames, the selection and the minimap.
+ * The document as the canvas draws it, with what is being `added`: pieces with their places, folded frames, the selection
+ * and the minimap.
  * `editing` is the picture being edited and how it is looked at, its steps of kinds among `steps`.
  */
 export function useScene(
@@ -68,7 +74,9 @@ export function useScene(
   selection: ReadonlySet<string>,
   view: View,
   steps: StepKinds,
+  added: readonly Added[],
 ): Scene {
+  const drawn = useMemo(() => withAdded(doc, added), [doc, added])
   const edited = editing?.p
   const at = editing?.node
   const checks = editing?.checks.checks
@@ -95,10 +103,10 @@ export function useScene(
   const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
   const cards = useMemo(
     () =>
-      Object.values(doc.nodes).flatMap((node) =>
+      Object.values(drawn.nodes).flatMap((node) =>
         byId.has(node.id) || readFrame(node) || !onCanvas(node.type) ? [] : [{ node, rect: cardRect(node) }],
       ),
-    [doc, byId],
+    [drawn, byId],
   )
   const cardById = useMemo(() => new Map(cards.map((c) => [c.node.id, c])), [cards])
   const index = useMemo(() => createIndex([...items, ...cards].map((i) => ({ id: i.node.id, rect: i.rect }))), [items, cards])
@@ -121,8 +129,8 @@ export function useScene(
     return inside
   }, [frames, membersOfFrame])
   const selected = useMemo(
-    () => new Set([...selection].filter((id) => byId.has(id) || frameById.has(id) || cardById.has(id))),
-    [selection, byId, frameById, cardById],
+    () => new Set([...selection].filter((id) => doc.nodes[id] && (byId.has(id) || frameById.has(id) || cardById.has(id)))),
+    [doc, selection, byId, frameById, cardById],
   )
 
   // The part of the world in view, coarsely: the key changes only when the view moves by half of itself or the zoom
@@ -148,10 +156,13 @@ export function useScene(
     [items, cards, hidden],
   )
   const mapFrames = useMemo(() => frames.map((f) => ({ id: f.node.id, box: f.box, name: f.f.name })), [frames])
+  const [first = ''] = selection
+  const adding = selection.size === 1 && cardById.has(first) && !doc.nodes[first] ? first : null
   const only = selected.size === 1 ? [...selected][0] : undefined
   const comparable = useMemo(() => comparableOf(selected, byId), [selected, byId])
 
   return {
+    doc: drawn,
     items,
     byId,
     cards,
@@ -162,6 +173,7 @@ export function useScene(
     hidden,
     index,
     selected,
+    adding,
     solo: only && byId.has(only) ? only : null,
     soloFrame: only && frameById.has(only) ? only : null,
     comparable,

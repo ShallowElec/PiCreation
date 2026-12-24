@@ -10,6 +10,7 @@ import { createRoot } from 'react-dom/client'
 import { wordsOf } from '../shared/failure'
 import { logFrom } from './actions/commands'
 import { hearDrafts } from './actions/image'
+import { hearAdded } from './actions/text'
 import { hearExports, importedReport } from './actions/projects'
 import { Canvas } from './canvas/Canvas'
 import { AwaitedPicture } from './canvas/hooks/useAwaitedStart'
@@ -114,6 +115,7 @@ keepDrafts(store)
 followExports(store, localStorage)
 hearExports()
 hearDrafts(store)
+hearAdded(store)
 let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
 // shell hears the update preferences only when they change, since telling it starts a check.

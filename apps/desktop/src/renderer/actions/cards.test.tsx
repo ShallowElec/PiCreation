@@ -1,12 +1,15 @@
-import { defineCommand, type NodeRecord } from '@picreation/core'
-import { defaultRecipe, IMAGE, nameFromPrompt, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { CommandError, defineCommand, type NodeRecord } from '@picreation/core'
+import type { Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, nameFromPrompt, readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import { TEXT } from '@picreation/kernel/shared/text'
+import { intersects } from '@picreation/kernel/shared/layout'
+import { TEXT, textBox } from '@picreation/kernel/shared/text'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { anyArgs, openProject } from '../fakeProject'
 import { PromptField } from '../canvas/CardControls'
+import { TextCard } from '../canvas/NodeCard'
 import { mount } from '../fakeDom'
 import { LeaveQuestion } from '../chrome/LeaveQuestion'
 import { resumeEdits, useFilm, type FilmEditor } from '../film/project'
@@ -15,19 +18,40 @@ import { Store } from '../store'
 import { toast } from '../toast'
 import { endsInEdit, reopen } from '../unsaved'
 import { setRecipe, undo } from './commands'
-import { applyFix, continueRuns, createSweep, createVariant, run, runAnew, runSteps, runWithModels } from './image'
-import { setText } from './text'
+import {
+  applyFix,
+  continueRuns,
+  createSweep,
+  createVariant,
+  run,
+  runAnew,
+  runDraft,
+  runSteps,
+  runsWith,
+  runWithModels,
+  watchChanges,
+} from './image'
+import { setText, textFor, writeAdded } from './text'
 
-vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+/** What the page listens for on the window. */
+const heard = vi.hoisted(() => {
+  const heard = new Map<string, (event: object) => void>()
+  const addEventListener = (type: string, listener: (event: object) => void) => void heard.set(type, listener)
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return heard
 })
 vi.mock('../toast', () => ({ toast: vi.fn() }))
 vi.mock('../reload', () => ({ isReloading: () => false, loadPage: vi.fn() }))
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
-beforeEach(() => {
+beforeEach(async () => {
   vi.useFakeTimers()
+  // The newest revision a test's commands brought lasts as long as a real page; the session taken anew forgets it.
+  const principal = { id: 'me', scopes: [] }
+  const session = { principal, project: {}, document: { nodes: {}, edges: {} }, rev: 0, runs: [], history: {} } as unknown as Session
+  vi.spyOn(api, 'session').mockResolvedValueOnce(session)
+  await new Store(session, { state: 'idle' }).reload()
   vi.mocked(toast).mockClear()
 })
 afterEach(() => {
@@ -57,7 +81,41 @@ const commands = [
       tx.put('nodes', { ...node, params: { ...node.params, ...params } })
     },
   }),
-  defineCommand({ id: 'node.delete', title: '删除', effect: 'edit', args: anyArgs<string>(), run: (tx, id) => tx.remove('nodes', id) }),
+  defineCommand({
+    id: 'node.delete',
+    title: '删除',
+    effect: 'edit',
+    args: anyArgs<string>(),
+    run(tx, id) {
+      for (const line of Object.values(tx.document.edges)) if ([line.from.node, line.to.node].includes(id)) tx.remove('edges', line.id)
+      tx.remove('nodes', id)
+    },
+  }),
+  defineCommand({ id: 'edge.delete', title: '断开', effect: 'edit', args: anyArgs<string>(), run: (tx, id) => tx.remove('edges', id) }),
+  defineCommand({
+    id: 'node.create',
+    title: '添加',
+    effect: 'edit',
+    args: anyArgs<Omit<NodeRecord, 'id'>>(),
+    run(tx, node) {
+      tx.add('nodes', { ...node, id: 't2' })
+      return { id: 't2' }
+    },
+  }),
+  defineCommand({
+    id: 'canvas.paste',
+    title: '粘贴',
+    effect: 'edit',
+    args: anyArgs<{ nodes: [Omit<NodeRecord, 'id'>]; edges: [Record<'to' | 'port' | 'fromPort', string> & { replace?: string }] }>(),
+    run(tx, { nodes: [{ type, position, params }], edges: [line] }) {
+      if (!tx.document.nodes[line.to] || (line.replace && !tx.document.edges[line.replace])) throw new CommandError('gone')
+      const id = `t${Object.keys(tx.document.nodes).length}`
+      if (line.replace) tx.remove('edges', line.replace)
+      tx.add('nodes', { id, type, position, params })
+      tx.add('edges', { id: `e${id}`, from: { node: id, port: line.fromPort }, to: { node: line.to, port: line.port } })
+      return { ids: [id] }
+    },
+  }),
 ]
 
 const PROMPT = '灯塔亮了，船来了'
@@ -71,10 +129,11 @@ function open() {
   const t: NodeRecord = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '片段', text: '水彩' } }
   const e = { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'p', port: 'prompt' } }
   const session = {
-    principal: { id: 'me', scopes: ['view', 'edit', 'run'] },
+    principal: { id: 'me', kind: 'owner', scopes: ['view', 'edit', 'run'] },
     project: { dir: '/projects/tide', name: '潮汐' },
     backend,
     contributions: { entries: [] },
+    history: {},
   }
   const page = openProject(commands, { nodes: { p, t }, edges: { e } }, session)
   let editor!: FilmEditor
@@ -127,6 +186,20 @@ it.each<[string, (page: ReturnType<typeof open>) => unknown, (page: ReturnType<t
   void run(page.store, ['p'])
   await page.pass()
   expect([ran, page.saves.mock.calls.length]).toEqual([[words], 1])
+})
+
+it('starts a new picture only once the project has the text it was made with, though the page has not heard of its line', async () => {
+  const page = open()
+  const ran: unknown[] = []
+  vi.spyOn(api, 'run').mockImplementation(async () => (ran.push(page.nodes()['t']!.params['text']), {}))
+  const release = page.hold()
+  setText(page.store, 't', '油画', '水彩')
+  const recipe = readImage(page.nodes()['p'])!.recipe!
+  void runDraft(page.store, 'new', { at: { x: 0, y: 0 }, recipe, inputs: [{ from: 't', role: 'prompt' }] }, {})
+  await page.pass()
+  const before = [...ran]
+  await release()
+  expect([before, ran]).toEqual([[], ['油画']])
 })
 
 it('makes a change on what others changed of the same card since, and asks nothing', async () => {
@@ -237,6 +310,143 @@ it.each<[string, (page: ReturnType<typeof open>) => unknown, number, string[]]>(
   expect([page.kept().prompt, ran.mock.calls.length, told()]).toEqual(['灯塔灭了', runs, says])
 })
 
+it('starts nothing where someone else writes in the text the person is writing in, though one’s own words still show', async () => {
+  const page = open()
+  const ran = vi.spyOn(api, 'run').mockResolvedValue({})
+  const release = page.hold()
+  setText(page.store, 't', '水彩雾中', '水彩')
+  const running = run(page.store, ['p'])
+  await page.pass()
+  page.others('node.setParams', { id: 't', params: { text: '水彩雪地' } })
+  expect(page.store.state.doc.nodes['t']!.params['text']).toBe('水彩雾中')
+  await release()
+  await running
+  expect([ran.mock.calls, told()]).toEqual([[], ['参数刚有变化，未生成']])
+})
+
+it('takes one’s own words, saved though a cut lost the answer, for no change of someone else’s', async () => {
+  const page = open()
+  const { isChanged } = watchChanges(page.store, (doc) => runsWith(doc, 'p'))
+  page.troubles.push('no answer')
+  setText(page.store, 't', '油画', '水彩')
+  await page.pass()
+  page.connect()
+  await page.pass()
+  expect([page.nodes()['t']!.params['text'], isChanged()]).toEqual(['油画', false])
+})
+
+it.each([
+  ['another field', ['雾中', 'leave', 'compose', 'answer', 'composed'], '雾中'],
+  ['its own field again', ['雾中', 'leave', 'compose', '雾中de', 'answer', '雾中的灯塔', 'composed', 'leave'], '雾中的灯塔'],
+  ['its own field for the first time, which is left at once', ['compose', 'wuzhong', 'answer', '雾中', 'composed', 'leave'], '雾中'],
+  ['another field as a cut that lost the answer ends', ['cut', '雾中', 'leave', 'answer', 'compose', 'connect', 'composed'], '雾中'],
+])('a text made while an input method composes in %s keeps its words, and the next 生成 has them', async (_, steps, words) => {
+  const page = open()
+  const ran: unknown[] = []
+  vi.spyOn(api, 'run').mockImplementation(async () => (ran.push(page.nodes()['t2']!.params['text']), {}))
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+  const answer = page.hold()
+  const key = textFor(page.store, 'p')!
+  const card = () => {
+    const id = page.store.state.added[0]!.id ?? key
+    return <TextCard store={page.store} id={id} rect={{ x: 0, y: 0, ...textBox('') }} tier="full" selected feeds dimmed={false} />
+  }
+  const field = mount(card())
+  /** What a step does, but for typing it. */
+  const does: Record<string, () => unknown> = {
+    leave: () => field.fire('focusout', 'card2d-field'),
+    compose: () => heard.get('compositionstart')!({ target: { isConnected: true } }),
+    composed: () => heard.get('compositionend')!({}),
+    answer,
+    cut: () => page.troubles.push('no answer'),
+    connect: () => page.connect(),
+  }
+  for (const step of steps) {
+    if (step in does) await does[step]!()
+    else await field.type('写下可复用的提示词', step)
+    field.show(card())
+  }
+  void run(page.store, ['p'])
+  await page.pass(1000)
+  expect([ran, page.nodes()['t2']!.params['text'], told()]).toEqual([[words], words, []])
+})
+
+/** The words of the texts that feed picture `p` in the project. */
+const feeding = ({ store, nodes }: ReturnType<typeof open>) =>
+  Object.values(store.state.doc.edges).flatMap(({ from, to }) => (to.node === 'p' ? [nodes()[from.node]!.params['text']] : []))
+
+it.each<[string, (page: ReturnType<typeof open>) => Promise<unknown>]>([
+  ['run', ({ store }) => run(store, ['p'])],
+  [
+    'run of a picture just made',
+    ({ store, nodes }) => {
+      const recipe = readImage(nodes()['p'])!.recipe!
+      return runDraft(store, 'p', { at: { x: 0, y: 0 }, recipe, inputs: [{ from: 't', role: 'prompt' }] }, {})
+    },
+  ],
+])('a %s that waits for words to be saved waits for those of a text added meanwhile too', async (_, press) => {
+  const page = open()
+  const ran: unknown[] = []
+  vi.spyOn(api, 'run').mockImplementation(async () => (ran.push(feeding(page)), {}))
+  const save = page.hold()
+  setText(page.store, 't', '油画', '水彩')
+  void press(page)
+  await page.pass()
+  const make = page.hold()
+  writeAdded(page.store, textFor(page.store, 'p')!, '雪地', '')
+  await save()
+  const why = page.store.state.starting.get('p')
+  const saveWords = page.hold()
+  await make()
+  const early = ran.length
+  await saveWords()
+  await page.pass()
+  expect([why, early, ran, page.store.state.starting.size, told()]).toEqual(['提示词片段 2 正在保存', 0, [['雪地']], 0, []])
+})
+
+it('a run does not follow whoever goes on adding texts for ever, and says which it was not to go without', async () => {
+  const page = open()
+  const ran = vi.spyOn(api, 'run').mockResolvedValue({})
+  const take = page.saves.getMockImplementation()!
+  page.saves.mockImplementation(async (request) => {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    return take(request)
+  })
+  setText(page.store, 't', '油画', '水彩')
+  void run(page.store, ['p'])
+  for (let i = 0; i < 8; i++) {
+    writeAdded(page.store, textFor(page.store, 'p')!, `雪 ${i}`, '')
+    await page.pass(900)
+  }
+  await page.pass(2000)
+  expect([ran.mock.calls, told()]).toEqual([[], [expect.stringMatching(/^提示词片段 \d+ 正在保存，未生成$/)]])
+})
+
+it.each([
+  ['the line it was to replace', 'edge.delete', 'e', ['雪地']],
+  ['the picture', 'node.delete', 'p', []],
+])('a text the kernel refused can be asked for again once %s is gone', async (_, command, id, feeds) => {
+  const page = open()
+  page.troubles.push('refused')
+  writeAdded(page.store, textFor(page.store, 'p')!, '雪地', '')
+  await page.pass()
+  page.others(command, id)
+  page.store.state.added[0]!.notMade!.retry()
+  await page.pass()
+  expect([page.nodes()['t2']?.params['text'], feeding(page), page.store.state.added[0]!.notMade]).toEqual(['雪地', feeds, undefined])
+})
+
+it('of two texts added at a picture before the first is made, both stand clear of each other, and the later one feeds it', async () => {
+  const page = open()
+  const release = page.hold()
+  for (const words of ['雪地', '雾中']) writeAdded(page.store, textFor(page.store, 'p')!, words, '')
+  await release()
+  await page.pass()
+  const [one, two] = ['t2', 't3'].map((id) => page.nodes()[id]!)
+  const places = [one!, two!].map(({ position, params }) => ({ ...position, ...textBox(params['text'] as string) }))
+  expect([one!.params['text'], feeding(page), intersects(places[0]!, places[1]!)]).toEqual(['雪地', ['雾中'], false])
+})
+
 it.each<[string, (store: Store) => Promise<unknown>, string]>([
   ['生成', (store) => run(store, ['p']), '未连接，未生成'],
   ['重新生成', (store) => runAnew(store, 'p', undefined), '未连接，未生成'],
@@ -268,6 +478,22 @@ it('hands over the words not saved yet of a card someone else deletes', async ()
   await page.pass()
   expect(page.editor().status).toBe('saved')
   expect(vi.mocked(toast).mock.lastCall?.[3]).toContain('灯塔灭了')
+})
+
+it.each([
+  ['waits to be saved', true],
+  ['comes from its field as that goes', false],
+])('names the text someone else deletes with the words on it, where what was written %s', async (_, waits) => {
+  const page = open()
+  const write = () => setText(page.store, 't', '油画', '水彩')
+  if (waits) {
+    page.hold()
+    write()
+  }
+  page.others('node.delete', 't')
+  if (!waits) write()
+  await page.pass()
+  expect(vi.mocked(toast).mock.lastCall?.[3]).toBe('「片段」的文字\n油画')
 })
 
 it('says that a number not saved yet of a card someone else deletes is dropped', async () => {

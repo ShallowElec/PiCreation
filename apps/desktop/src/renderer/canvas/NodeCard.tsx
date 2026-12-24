@@ -56,6 +56,7 @@ import { hueOf } from '../chrome/Header'
 import { RenameField } from '../chrome/ViewMenu'
 import { StartProgress } from '../firstRun/start'
 import { useHover } from '../hover'
+import { isTyping } from '../keys'
 import { modelTitle, tierName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
@@ -256,12 +257,15 @@ function RunBadge({
   step,
   queue,
   count,
+  starting,
 }: {
   run: RunState | undefined
   /** The edit step the run is on (`useRunStep`), which it names in place of the engine's phase. */
   step: RunStep | undefined
   queue: QueuePlace | null
   count: number
+  /** What it waits for on this page before it is asked for (`State.starting`). */
+  starting: string | undefined
 }) {
   // Held after a restart, it waits for the person, not for its turn: it has no place in the queue.
   if (run?.state === 'queued' && run.paused)
@@ -273,7 +277,7 @@ function RunBadge({
   // One a platform queues is under way in the app's queue, so it has no place in it.
   if (waiting(run))
     return (
-      <span className="card2d-state">
+      <span className="card2d-state" data-tip={starting && `排队中：${starting}`}>
         {waitText(run)}
         {queue && (
           <span className="card2d-eta" data-tip={`排队位置：${queue.position}`}>
@@ -323,7 +327,17 @@ function RunBadge({
  * The badge of a run at `compact`, where its words, drawn at the world's scale, would be a few px tall: a dot in the
  * state's colour, which says the words in its tip, as a warning in the title row does there.
  */
-function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep | undefined; queue: QueuePlace | null }) {
+function RunDot({
+  run,
+  step,
+  queue,
+  starting,
+}: {
+  run: RunState | undefined
+  step: RunStep | undefined
+  queue: QueuePlace | null
+  starting: string | undefined
+}) {
   if (!run || (run.state !== 'queued' && run.state !== 'running' && run.state !== 'failed')) return null
   const look = runLook(run)
   const state = look === 'running' && waiting(run) ? 'queued' : look
@@ -336,7 +350,7 @@ function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
           ? (run.waits?.why ?? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`)
-          : `${waitText(run)}${queue ? `：第 ${queue.position} 位` : ''}`
+          : `${waitText(run)}${queue ? `：第 ${queue.position} 位` : starting ? `：${starting}` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }
 
@@ -349,7 +363,7 @@ function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep
 export function RunOverlay({
   store,
   id,
-  run,
+  run: last,
   badge = 'words',
 }: {
   store: Store
@@ -357,6 +371,8 @@ export function RunOverlay({
   run: RunState | undefined
   badge?: 'words' | 'dot' | null
 }) {
+  const starting = useStore(store, (s) => s.starting.get(id))
+  const run: RunState | undefined = starting === undefined ? last : { node: id, state: 'queued', kind: 'generate' }
   const queue = useQueuePlace(store, id)
   const count = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.count ?? 1)
   const step = useRunStep(store, id, run)
@@ -365,8 +381,8 @@ export function RunOverlay({
       {run?.state === 'running' && run.preview && (
         <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
       )}
-      {badge === 'words' && <RunBadge run={run} step={step} queue={queue} count={count} />}
-      {badge === 'dot' && <RunDot run={run} step={step} queue={queue} />}
+      {badge === 'words' && <RunBadge run={run} step={step} queue={queue} count={count} starting={starting} />}
+      {badge === 'dot' && <RunDot run={run} step={step} queue={queue} starting={starting} />}
       {badge === 'words' && run?.state === 'running' && run.waits && (
         // On the picture's card, whose click chooses it.
         <span className="card2d-instead" onClick={(e) => e.stopPropagation()}>
@@ -530,7 +546,12 @@ function PictureCardView(props: CardProps) {
   const still = clip ? clip.poster : result?.asset
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
   // A dot shows no picture, so it loads none.
-  const shown = useDecodedSrc(still, still && tier !== 'dot' ? src(still) : undefined)
+  const served = still && tier !== 'dot' ? src(still) : undefined
+  // One just brought in shows as the page has it until then.
+  const shown = useDecodedSrc(still, served, served && (act.inMemory(still) ?? served))
+  useEffect(() => {
+    if (still && shown === served) act.seenFromKernel(still)
+  }, [still, shown, served])
   const [hovered, setHovered] = useState(false)
   const hover = useHover(setHovered)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
@@ -1094,6 +1115,9 @@ export function DraftCard({
   })
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
+  // It has the keys as it opens; not made, it takes them back unless another field has them by then.
+  const [takesKeys, setTakesKeys] = useState(!making)
+  useEffect(() => setTakesKeys(!making && !isTyping(document.activeElement)), [making])
   const setPrompt = (prompt: string) => edit.set({ prompt })
   const words = act.draftPrompt(doc, draft)
   const field = (
@@ -1101,7 +1125,7 @@ export function DraftCard({
       className="card2d-field"
       value={words}
       placeholder="描述你想要的画面，回车生成"
-      focus={!making}
+      focus={takesKeys}
       onCommit={setPrompt}
       onDraft={fromText ? setPrompt : undefined}
       onSubmit={go}
@@ -1276,25 +1300,7 @@ export function DraftCard({
         <div className="card2d-box" inert={making}>
           <div className="card2d-media" style={{ height: rect.h }}>
             {awaited && starts ? <StartProgress store={store} /> : <span className="card2d-empty">{video ? <Film /> : <Picture />}</span>}
-            {notMade && (
-              <div className="card2d-over" style={OVER_STYLE}>
-                <div className="card2d-error" role="alert">
-                  <Alert />
-                  <span className="card2d-reason" data-tip={notMade.message}>
-                    {notMade.message}
-                  </span>
-                  {/* Pressed while the words are typed on, it leaves them their field until it sends them with the rest. */}
-                  <button
-                    className="chip card2d-retry"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={notMade.disconnect ?? notMade.retry}
-                  >
-                    {notMade.disconnect ? '断开' : '重试'}
-                  </button>
-                  <Said text={notMade.detail} />
-                </div>
-              </div>
-            )}
+            {notMade && <NotMadeBand notMade={notMade} />}
           </div>
           <div className="card2d-body">
             <CardInputs
@@ -1385,17 +1391,117 @@ export function DraftCard({
   )
 }
 
-/** How long, in ms, the kernel may take to make a new picture before its card says that it does. */
+/**
+ * Why the kernel did not make a card, or bring it in, and the one thing that may help: over the foot of its media, or
+ * `under` the box of a card of words, which it would cover.
+ */
+function NotMadeBand({ notMade, under = false }: { notMade: NotMade; under?: boolean }) {
+  const go = notMade.disconnect ?? notMade.retry
+  return (
+    <div className={under ? 'card2d-under' : 'card2d-over'} style={OVER_STYLE}>
+      <div className="card2d-error" role="alert">
+        <Alert />
+        <span className="card2d-reason" data-tip={notMade.message}>
+          {notMade.message}
+        </span>
+        {/* Pressed while the words are typed on, it leaves them their field until it sends them with the rest. */}
+        {go && (
+          <button className="chip card2d-retry" onMouseDown={(e) => e.preventDefault()} onClick={go}>
+            {notMade.disconnect ? '断开' : '重试'}
+          </button>
+        )}
+        <Said text={notMade.detail} />
+      </div>
+    </div>
+  )
+}
+
+/** `NotMadeBand` where the card is too small on screen for its words. */
+const NotMadeDot = ({ notMade: { message } }: { notMade: NotMade }) => (
+  <span className="card2d-state dot failed" role="img" aria-label={message} data-tip={message} />
+)
+
+/**
+ * The card of a file being brought in, from the drop until its picture stands there (`Arriving`): the picture as the page
+ * itself can show it, in its own shape once that is known. It says so once that takes a while; not brought in, it says why
+ * and can be asked for again or closed.
+ */
+export function ArrivingCard({
+  store,
+  arriving: { key, name, rect, src, shape, notMade },
+  tier,
+  titled,
+}: {
+  store: Store
+  arriving: act.Arriving
+  tier: Tier
+  titled: boolean
+}) {
+  const full = tier === 'full'
+  return (
+    <div className="card2d making-card" data-arriving={key} data-tier={tier} style={placed(rect, tier)}>
+      <TitleRow icon={<Picture />} name={name} titled={titled}>
+        {notMade && (
+          <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={() => act.giveUp(store, key)}>
+            <Close />
+          </button>
+        )}
+      </TitleRow>
+      <div className="card2d-stack">
+        <div className="card2d-box">
+          <div className="card2d-media" style={{ height: rect.h }}>
+            {src ? (
+              <img src={src} alt="" draggable={false} />
+            ) : (
+              <span className="card2d-empty">
+                <Picture />
+              </span>
+            )}
+            {notMade && full && <NotMadeBand notMade={notMade} />}
+          </div>
+          {full && (
+            <div className="card2d-body">
+              <div className="card2d-line">{shape && <span className="card2d-tag">{`${shape.width} × ${shape.height}`}</span>}</div>
+            </div>
+          )}
+        </div>
+        {!notMade && <MakingBadge words="正在导入" dot={!full} />}
+        {notMade && !full && <NotMadeDot notMade={notMade} />}
+      </div>
+    </div>
+  )
+}
+
+/** How long, in ms, the kernel may take to make a new card before the one that stands there says that it does. */
 const AT_ONCE_MS = 300
 
-/** What a new picture's card says on its media while the kernel is asked for it, unless the answer comes at once. */
-function MakingBadge() {
+/** Whether the kernel has taken longer than that for a new card that `waits` for it. */
+function useLate(waits: boolean): boolean {
   const [late, setLate] = useState(false)
   useEffect(() => {
+    if (!waits) return
     const timer = setTimeout(() => setLate(true), AT_ONCE_MS)
-    return () => clearTimeout(timer)
-  }, [])
-  return <div role="status">{late && <span className="card2d-state running making">正在新建</span>}</div>
+    return () => {
+      clearTimeout(timer)
+      setLate(false)
+    }
+  }, [waits])
+  return late
+}
+
+/**
+ * What a card says on its media while the kernel is asked for it, unless the answer comes at once: `words`, or at
+ * `compact` a `dot` with them in its tip.
+ */
+function MakingBadge({ words = '正在新建', dot = false }: { words?: string; dot?: boolean }) {
+  const late = useLate(true)
+  const look = 'card2d-state running making'
+  return (
+    <div role="status">
+      {late &&
+        (dot ? <span className={`${look} dot`} role="img" aria-label={words} data-tip={words} /> : <span className={look}>{words}</span>)}
+    </div>
+  )
 }
 
 /** A titled group of a menu's items. */
@@ -1507,7 +1613,8 @@ const COMPACT_WORDS = 2
 /**
  * The card of a text: its words, to write in while it is selected, and the port its line leaves by for the 文本 port of
  * each picture that adds them to its prompt. `feeds` says some picture does. A note's card is the same but for the port:
- * its words feed nothing.
+ * its words feed nothing. One just added is written in before the kernel has made it (`Added`), and says under its box
+ * when that takes a while or came to nothing.
  */
 export const TextCard = memo(function TextCard({
   store,
@@ -1539,7 +1646,11 @@ export const TextCard = memo(function TextCard({
   /** Someone else with the project open who has it selected. */
   seenBy?: Presence | undefined
 }) {
-  const node = useStore(store, (s) => s.doc.nodes[id])
+  const added = useStore(store, (s) => s.added.find((a) => (a.id ?? a.key) === id))
+  const kept = useStore(store, (s) => s.doc.nodes[id])
+  const node = added?.node ?? kept
+  const waiting = !!added && added.id === undefined
+  const late = useLate(waiting)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const renaming = useStore(store, (s) => s.renameNode === id)
   const text = useMemo(() => readWords(node), [node])
@@ -1547,7 +1658,17 @@ export const TextCard = memo(function TextCard({
   const Glyph = note ? NoteGlyph : TextGlyph
   // Near enough to read its words, it is near enough to write them: a text added zoomed out takes what is typed next.
   const near = tier === 'full' || tier === 'compact'
-  const writable = near && selected && mayEdit
+  const chosen = selected || waiting
+  // What is typed on it as someone else signs in is kept with it for the one who typed it (`keepStart`).
+  const typed = useRef<string>(undefined)
+  const words = text?.text
+  useEffect(() => {
+    if (!waiting) return
+    return store.beforeHandover(() => {
+      if (typed.current !== undefined) act.writeAdded(store, id, typed.current, words ?? '')
+    })
+  }, [waiting, store, id, words])
+  const writable = near && chosen && mayEdit
   const writing = useStore(store, (s) => s.writeText === id)
   // Its field took the keys as it showed; selected again later, the text is only selected.
   useEffect(() => {
@@ -1557,7 +1678,6 @@ export const TextCard = memo(function TextCard({
   // is gone, it is as tall as the document's words again. A send refused, as when the person may no longer edit, leaves
   // the words as they were, so the field's commit lets go of the height too once the page has caught up, whatever came of
   // it: a draft's height around the old words would stay until they next changed.
-  const words = text?.text
   useEffect(
     () => () => {
       if (store.state.growing?.id === id) store.set({ growing: null })
@@ -1566,6 +1686,7 @@ export const TextCard = memo(function TextCard({
   )
   if (!text) return null
   const grow = (draft: string) => {
+    typed.current = draft
     const { h } = textBox(draft)
     const now = store.state.growing
     if (now?.id !== id || now.h !== h) store.set({ growing: { id, h } })
@@ -1577,14 +1698,19 @@ export const TextCard = memo(function TextCard({
   const hint = note ? '写下备注' : '写下可复用的提示词'
   return (
     <div
-      className={`node card2d text${note ? ' note' : ''}${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
+      className={`${waiting ? 'making-card' : 'node'} card2d text${note ? ' note' : ''}${chosen ? ' selected' : ''}${seenBy ? ' seen' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
       data-node={id}
       data-tier={tier}
       style={placed(rect, tier, seenBy)}
     >
       {near && (
-        <TitleRow icon={<Glyph />} name={text.name} rename={{ store, id }} renaming={renaming} titled={titled}>
+        <TitleRow icon={<Glyph />} name={text.name} {...(!waiting && { rename: { store, id } })} renaming={renaming} titled={titled}>
           <SeenTag by={seenBy} />
+          {added && (late || added.notMade) && (
+            <button className="card2d-icon card2d-drop" aria-label="关闭" data-tip="关闭" onClick={() => act.dropAdded(store, added.key)}>
+              <Close />
+            </button>
+          )}
         </TitleRow>
       )}
       <div className="card2d-box" style={{ height: rect.h }}>
@@ -1604,6 +1730,7 @@ export const TextCard = memo(function TextCard({
                 placeholder={hint}
                 autoFocus={writing}
                 onCommit={(next, was) => {
+                  if (added?.node) return act.writeAdded(store, added.key, next, was)
                   act.setText(store, id, next, was)
                   store.set({ growing: null })
                 }}
@@ -1623,7 +1750,7 @@ export const TextCard = memo(function TextCard({
           </div>
         )}
         {/* Too far to draw a line from, as a picture's card at that tier has no port either. */}
-        {near && !note && (
+        {near && !note && !waiting && (
           <span
             className={`card2d-out text${feeds ? ' fed' : ''}`}
             style={{ top: rect.h / 2 }}
@@ -1635,6 +1762,19 @@ export const TextCard = memo(function TextCard({
         )}
         {pulse && <PulseRing key={pulse.n} pulse={pulse} />}
       </div>
+      {waiting && !added.notMade && (
+        <div className="card2d-under">
+          <MakingBadge dot={tier !== 'full'} />
+        </div>
+      )}
+      {added?.notMade &&
+        (tier === 'full' ? (
+          <NotMadeBand notMade={added.notMade} under />
+        ) : (
+          <div className="card2d-under">
+            <NotMadeDot notMade={added.notMade} />
+          </div>
+        ))}
     </div>
   )
 }, sameProps)
