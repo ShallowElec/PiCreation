@@ -38,6 +38,18 @@
   font-weight: 600;
 }
 
+/* How many it is of: dark on the plate's own colour, as the badges of the bar would be light on light. */
+.agent-plate small {
+  min-width: calc(16px * var(--t));
+  padding: 0 calc(4px * var(--t));
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: oklch(0 0 0 / 0.2);
+  font-size: calc(11px * var(--t));
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 /* Above the card's title, not over it; far away it is sized by the card's width, so that it reads at that zoom. */
 .card2d[data-tier='full'] .agent-plate {
   bottom: calc(100% + 28px);

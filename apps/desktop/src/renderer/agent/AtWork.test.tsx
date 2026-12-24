@@ -1,7 +1,9 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { act, type ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { AskCard } from '../ask/AskCard'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
@@ -32,6 +34,7 @@ function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'ad
     contributions: { entries: [] },
     preferences: { keys: {} },
     principal: { scopes },
+    asks: [],
     agents,
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
@@ -52,11 +55,19 @@ it('says who is at work, what it does and what it has spent, and stops it at one
 
 it('lets an external agent that was stopped go on, and says what came of the stop', async () => {
   const resume = vi.spyOn(api, 'resumeAgent').mockResolvedValue(undefined as never)
-  const { text, said, click } = page([agent('Codex', { stopped: { cancelled: 2, submitted: 1, unsure: 0, kept: 5 } })])
-  expect(text()).toContain('已停止：取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张')
+  const { text, said, click } = page([agent('Codex', { stopped: { cancelled: 2, submitted: 1, unsure: 0, downloads: 0, kept: 5 } })])
+  expect(text()).toContain('已停止取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张')
   expect(said()).not.toContain('停止')
   await click('继续')
   expect(resume).toHaveBeenCalledWith('external:Codex')
+})
+
+it.each([
+  ['stopped', 'ui-chip', { stopped: { cancelled: 2, submitted: 0, unsure: 0, downloads: 0, kept: 5 } }],
+  ['silent', 'at-work-doing', { silent: true }],
+])('says an agent is %s in words the bar keeps when short of room', (_, look, more) => {
+  const words = page([agent('Codex', more)]).tagged('span')
+  expect(words.filter(({ class: c }) => c?.split(' ').includes(look) && !c.includes('wide-word'))).toHaveLength(1)
 })
 
 it.each([
@@ -67,17 +78,36 @@ it.each([
 })
 
 it('follows an agent from the list, and leads to where it works when that is not the canvas', async () => {
-  const { store, click, said } = page([
-    agent('Claude Code', { waiting: true }),
+  const { store, click, said, text } = page([
+    agent('Claude Code', { waiting: 'q' }),
     agent('Codex', { step: { id: '1', title: '下载模型', at: 'models' } }),
   ])
   await click('Agent：Claude Code')
   expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(4)
   await click('跟随')
   expect(store.state.following).toBe('external:Claude Code')
+  expect(text()).toContain('Claude Code跟随中')
   await click('Agent：Claude Code')
   await click('在模型库')
   expect(store.state.place).toMatchObject({ place: 'models' })
+})
+
+it('leads from 等你回答 to the question of that agent, before older ones', async () => {
+  const { store, click } = page([agent('Codex', { waiting: 'q2' })])
+  const ask = (id: string, at: number) => ({
+    id,
+    at,
+    title: id,
+    accept: '好',
+    origin: { kind: 'external', label: 'Codex' },
+    expiresAt: 9e15,
+  })
+  act(() => store.set({ asks: [ask('q1', 1), ask('q2', 2)] as PendingAsk[] }))
+  const card = mount(<AskCard store={store} only={() => true} />)
+  expect(card.headings()).toEqual(['q1'])
+  await click('Agent：Codex')
+  await click('等你回答')
+  expect(card.headings()).toEqual(['q2'])
 })
 
 it('tells a screen reader that an agent begins, needs an answer and is stopped, and none of its steps', () => {
@@ -86,15 +116,15 @@ it('tells a screen reader that an agent begins, needs an answer and is stopped, 
   expect(text()).toMatch(/^Codex 开始工作/)
   say(agent('Codex', { step: { ...moving.step, id: '2', title: '删除' } }))
   expect(text()).toMatch(/^Codex 开始工作/)
-  say(agent('Codex', { waiting: true }))
+  say(agent('Codex', { waiting: 'q' }))
   expect(text()).toMatch(/^Codex 需要你决定/)
-  say(agent('Codex', { stopped: { cancelled: 0, submitted: 0, unsure: 0, kept: 0 } }))
+  say(agent('Codex', { stopped: { cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 0 } }))
   expect(text()).toMatch(/^Codex 已停止/)
 })
 
 it.each([
-  [{ cancelled: 0, submitted: 0, unsure: 0, kept: 0 }, '已停止'],
-  [{ cancelled: 0, submitted: 0, unsure: 2, kept: 0 }, '已停止：2 个待确认'],
+  [{ cancelled: 0, submitted: 0, unsure: 0, downloads: 0, kept: 0 }, '已停止'],
+  [{ cancelled: 0, submitted: 0, unsure: 2, downloads: 0, kept: 0 }, '已停止：2 个待确认'],
 ])('says no number of a stop that is none: %j', (stopped, words) => {
   expect(stoppedText(stopped)).toBe(words)
 })
@@ -103,6 +133,7 @@ it.each([
   ['nothing for two minutes', { silent: true, ...moving }, '2 分钟没有动静'],
   ['several pictures being made', { runs: 3, step: { ...moving.step, id: 'run:a', title: '生成' } }, '正在生成「灯塔」 等 3 项'],
   ['no call yet', {}, '正在思考'],
+  ['its last call over', { step: { ...moving.step, over: true } }, '上一步：移动「灯塔」'],
 ])('says of an agent with %s what it does', (_, more, words) => {
   expect(doingText(agent('Codex', more))).toBe(words)
 })

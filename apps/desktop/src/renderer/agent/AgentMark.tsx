@@ -1,6 +1,5 @@
 import { useCallback, useSyncExternalStore, type CSSProperties } from 'react'
 import type { Store } from '../store'
-import { CountBadge } from '../ui/labels'
 import { marksOf } from './marks'
 import './agentMark.css'
 
@@ -16,7 +15,7 @@ export function AgentMark({ store, place }: { store: Store; place: string }) {
     <span className={`agent-mark${mark.fading ? ' fading' : ''}`} style={{ '--agent': mark.hue } as CSSProperties}>
       <span className="agent-plate">
         <b>{mark.name}</b> {mark.word}
-        {mark.more !== undefined && <CountBadge count={mark.more + 1} />}
+        {mark.more !== undefined && <small>{mark.more + 1}</small>}
       </span>
     </span>
   )

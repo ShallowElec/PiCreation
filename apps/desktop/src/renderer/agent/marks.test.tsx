@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
 import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -42,7 +43,7 @@ function page(agents: AgentAtWork[] = []) {
     )
   }
   const shown = mount(['a', 'b', filmPiece('s1')].map((id) => <Card key={id} id={id} />))
-  return { ...shown, drawn, say: (...list: AgentAtWork[]) => act(() => store.set({ agents: list })) }
+  return { ...shown, store, drawn, say: (...list: AgentAtWork[]) => act(() => store.set({ agents: list })) }
 }
 
 it('marks the one card an agent is at with its name and what it does, and moves with it without drawing a card again', () => {
@@ -76,8 +77,16 @@ it('marks a shot by its own id, whichever episode its record is of', () => {
   expect(text()).toBe('abfilm:s1Codex 移动')
 })
 
+it('marks the shot too that a card is for, where the storyboard shows it', () => {
+  const { text, say, store } = page()
+  const params = { name: 'a', recipe: null, results: [], current: 0, size: 320, shotId: 's1' }
+  act(() => store.set({ doc: { nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} } }))
+  say(codex(at('a')))
+  expect(text()).toBe('aCodex 移动bfilm:s1Codex 移动')
+})
+
 it.each([
-  ['waits for an answer', {}, { waiting: true }, 'Codex 等你回答'],
+  ['waits for an answer', {}, { waiting: 'q' }, 'Codex 等你回答'],
   ['makes a picture', { id: 'run:a' }, {}, 'Codex 正在生成'],
   ["is another person's", {}, { person: '小林' }, '小林的 Codex 移动'],
 ])('says on the mark that the agent %s', (_, step, more, words) => {

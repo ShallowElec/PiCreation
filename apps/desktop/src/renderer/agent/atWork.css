@@ -85,9 +85,8 @@
   color: var(--sr-t1);
 }
 
-.at-work-list [aria-pressed='true'] {
-  background: var(--sr-s5);
-  color: var(--sr-t1);
+.at-work-list .at-work-ask {
+  color: var(--sr-warn);
 }
 
 .at-work-list footer {

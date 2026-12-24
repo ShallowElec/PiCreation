@@ -92,7 +92,8 @@ export function AskCard({
   useSyncExternalStore(hear, () => claimed)
   const mine = only ?? ((a: PendingAsk) => ![...claims].some((claim) => claim(a)))
   const shown = visibleAsks(pageAsks(asks, joins), client, answered).filter(mine)
-  const ask = shown[0]
+  const first = useStore(store, (s) => s.askFirst)
+  const ask = shown.find((a) => a.id === first?.id) ?? shown[0]
   // The question last shown stays while the card folds away, after it left the list.
   const [held, setHeld] = useState<PendingAsk | null>(null)
   if (ask && ask.id !== held?.id) setHeld(ask)
@@ -105,7 +106,7 @@ export function AskCard({
     const node = subject ? store.state.doc.nodes[subject] : undefined
     const p = readImage(node)
     if (subject && node && p) navigation?.goTo(nodeRect(node, p), { pulse: subject })
-  }, [subject, store, navigation])
+  }, [subject, store, navigation, first])
   useEffect(() => {
     if (!showing || !onShown) return
     onShown(true)
@@ -119,17 +120,24 @@ export function AskCard({
       waiting={shown.length}
       inline={only !== undefined}
       closing={!ask}
+      sought={first?.id === current.id ? first : null}
       onAnswered={(id) => setAnswered((a) => new Set(a).add(id))}
       onGone={gone}
     />
   )
 }
 
+const focusSafe = (card: HTMLElement | null, danger = false) =>
+  card
+    ?.querySelector<HTMLElement>(danger ? '[data-choice="decline"]' : 'input, [role="radio"], [data-choice="accept"]')
+    ?.focus({ preventScroll: true })
+
 function Card({
   ask,
   waiting,
   inline,
   closing,
+  sought,
   onAnswered,
   onGone,
 }: {
@@ -139,6 +147,8 @@ function Card({
   /** Asked in a page, which it neither unfolds from the star into nor folds back. */
   inline: boolean
   closing: boolean
+  /** The person asked to see it just now, so the keys come to it. */
+  sought: object | null
   onAnswered(id: string): void
   onGone(): void
 }) {
@@ -171,12 +181,15 @@ function Card({
     // field. Someone typing elsewhere keeps their field, or the rest of what they type, and its Enter, would answer.
     const before = document.activeElement
     if (isTyping(before)) return
-    const first = ask.danger ? '[data-choice="decline"]' : 'input, [role="radio"], [data-choice="accept"]'
-    el.querySelector<HTMLElement>(first)?.focus({ preventScroll: true })
+    focusSafe(el, ask.danger)
     return () => {
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
     }
   }, [ask.danger, inline])
+
+  useEffect(() => {
+    if (sought) focusSafe(card.current, ask.danger)
+  }, [sought, ask.danger])
 
   useLayoutEffect(() => {
     if (!closing) return

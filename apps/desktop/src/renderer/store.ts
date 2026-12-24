@@ -240,6 +240,8 @@ export interface State {
   agents: AgentAtWork[]
   /** The agent at work the camera goes along with (`useFollow`), by its id. */
   following: string | null
+  /** The question the person asked to see, by its id, which the card shows before older ones; new each time they ask. */
+  askFirst: { id: string } | null
   /** What this page asked the agent, newest first, with the turn each went to; ↑ and ↓ walk it in the prompt line. */
   agentPrompts: readonly SentPrompt[]
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
@@ -558,6 +560,7 @@ export class Store {
       selected: NONE,
       agent: null,
       following: null,
+      askFirst: null,
       agentPrompts: [],
       openAgent: false,
       agentLine: false,

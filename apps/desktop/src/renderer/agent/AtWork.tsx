@@ -7,7 +7,8 @@ import type { Place } from '@picreation/core'
 import type { AgentAtWork, AgentStopped } from '@picreation/kernel/shared/live'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import * as act from '../actions'
-import { api } from '../bridge'
+import { visibleAsks } from '../ask/asks'
+import { api, client } from '../bridge'
 import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { goTo } from '../pages'
@@ -18,15 +19,22 @@ import { agentHue, agentName } from './marks'
 import { costsText } from './receiptText'
 import './atWork.css'
 
-/** What came of a stop, 「已停止：取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张」. */
-export function stoppedText({ cancelled, submitted, unsure, kept }: AgentStopped): string {
-  const parts = [
+/** What came of a stop: 「取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张」. */
+function stopCounts({ cancelled, submitted, unsure, downloads, kept }: AgentStopped): string {
+  return [
     cancelled && `取消 ${cancelled} 个`,
     submitted && `${submitted} 个已提交给平台、可能仍会计费`,
     unsure && `${unsure} 个待确认`,
+    downloads && `停止 ${downloads} 个下载`,
     kept && `保留 ${kept} 张`,
-  ].filter(Boolean)
-  return parts.length ? `已停止：${parts.join('，')}` : '已停止'
+  ]
+    .filter(Boolean)
+    .join('，')
+}
+
+export function stoppedText(stopped: AgentStopped): string {
+  const counts = stopCounts(stopped)
+  return counts ? `已停止：${counts}` : '已停止'
 }
 
 /** What it does now, in a line: 「移动「灯塔」」. */
@@ -37,7 +45,8 @@ export function doingText({ step, stopped, silent, runs }: AgentAtWork): string 
   const name = step.target?.name
   const what = step.id.startsWith('run:') ? '正在生成' : step.title
   const count = step.id.startsWith('run:') ? runs : (step.more ?? 0) + 1
-  return `${what}${name ? (name.includes('「') ? name : `「${name}」`) : ''}${count > 1 ? ` 等 ${count} 项` : ''}`
+  // Between two calls it is what it did last, which a call refused or cut short may not have done.
+  return `${step.over ? '上一步：' : ''}${what}${name ? (name.includes('「') ? name : `「${name}」`) : ''}${count > 1 ? ` 等 ${count} 项` : ''}`
 }
 
 /** The page that shows where an agent works when it is not the canvas or the film's pages. */
@@ -53,7 +62,10 @@ const AWAY: Partial<Record<Place, Where>> = {
 
 export function AtWork({ store }: { store: Store }) {
   const agents = useStore(store, (s) => s.agents)
-  const [first] = agents
+  const following = useStore(store, (s) => s.following)
+  // The one followed is the one the page shows.
+  const first = agents.find((a) => a.id === following) ?? agents[0]
+  const doing = first && (first.stopped ? stopCounts(first.stopped) : doingText(first))
   return (
     <>
       <Told agents={agents} />
@@ -68,7 +80,13 @@ export function AtWork({ store }: { store: Store }) {
             menu={(close) => <AgentList store={store} agents={agents} close={close} />}
           >
             <Who agent={first} />
-            {first.waiting ? <Chip tone="warn">等你回答</Chip> : <span className="at-work-doing wide-word">{doingText(first)}</span>}
+            {following === first.id && <Chip tone="info">跟随中</Chip>}
+            {first.waiting !== undefined && <Chip tone="warn">等你回答</Chip>}
+            {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
+            {first.stopped && <Chip>已停止</Chip>}
+            {first.waiting === undefined && doing && (
+              <span className={first.silent ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
+            )}
             {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
             {agents.length > 1 && <CountBadge count={agents.length} />}
             <icon.ChevronDown />
@@ -107,7 +125,9 @@ function Stop({ store, agent: { id, stopped, locked, actor } }: { store: Store; 
 }
 
 function AgentList({ store, agents, close }: { store: Store; agents: readonly AgentAtWork[]; close(): void }) {
-  const following = useStore(store, (s) => s.following)
+  const allAsks = useStore(store, (s) => s.asks)
+  // One for another page of the person's is answered there.
+  const asks = visibleAsks(allAsks, client)
   const manages = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
   const go = (to: Where) => {
     close()
@@ -124,17 +144,30 @@ function AgentList({ store, agents, close }: { store: Store; agents: readonly Ag
             <li key={agent.id} className={agent.waiting ? 'waiting' : undefined}>
               <header>
                 <Who agent={agent} />
-                {agent.waiting && <Chip tone="warn">等你回答</Chip>}
+                {agent.waiting !== undefined &&
+                  (asks.some((ask) => ask.id === agent.waiting) ? (
+                    <button
+                      type="button"
+                      className="btn small at-work-ask"
+                      onClick={() => {
+                        close()
+                        store.set({ askFirst: { id: agent.waiting! } })
+                      }}
+                    >
+                      等你回答
+                    </button>
+                  ) : (
+                    <Chip tone="warn">等你回答</Chip>
+                  ))}
                 {!agent.stopped && (
                   <button
                     type="button"
                     className="btn small"
-                    aria-pressed={following === agent.id}
                     onClick={() => {
                       // Closed first: the press that closes it later would let go again.
                       close()
                       goTo(store, {})
-                      store.set({ following: following === agent.id ? null : agent.id, place: CANVAS })
+                      store.set({ following: agent.id, place: CANVAS })
                     }}
                   >
                     <icon.Eye />
@@ -163,9 +196,9 @@ function AgentList({ store, agents, close }: { store: Store; agents: readonly Ag
                   在{PLACE_NAMES[away.place as Away]}
                 </button>
               )}
-              {agent.spent && (
+              {!!agent.spent?.length && (
                 <Stat label="已花" mono>
-                  {costsText(agent.spent, false) || '0'}
+                  {costsText(agent.spent, false)}
                 </Stat>
               )}
             </li>
