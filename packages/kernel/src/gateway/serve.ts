@@ -68,7 +68,7 @@ import { CALLS, PROTOCOL } from '../shared/api'
 import { RESERVE } from '../shared/calls/machines'
 import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
-import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type SignedOutWhy } from '../shared/gateway'
+import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type ProjectRole, type SignedOutWhy } from '../shared/gateway'
 import { isWorkerAsk } from '../gatewayLink'
 import { DISK_FULL } from '../shared/reason'
 import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
@@ -443,6 +443,22 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for (const res of open.get(id) ?? []) res.destroy()
       queueMicrotask(() => revoking.delete(id))
     }
+    /** The requests passed on to the projects' kernels and not answered yet, by whom, where to and what they are (`passOn`). */
+    const passing = new Map<ServerResponse, { account: string; project: string; events: boolean; upload: boolean }>()
+    /**
+     * Ends what `account` has under way with their rights from before, which went ahead of it, as they are `role` in
+     * `project` now, or with null nothing any more; without `project`, as they are disabled. That is what has not come
+     * whole, unless they may do more now; what came whole runs on to its end, but for an event stream its kernel has not
+     * opened yet, which would go on until its page closes. An open one the kernel ends itself, saying why.
+     */
+    const endPending = (account: string, project?: string, role: ProjectRole | null = null) => {
+      for (const [res, to] of passing) {
+        if (to.account !== account) continue
+        // The folder of a project no longer shared with them went ahead of a call to another too. An upload names no path.
+        if (project !== undefined && to.project !== project && (role !== null || to.upload)) continue
+        if (to.events ? !res.headersSent : role !== 'edit' && !res.req.complete) res.destroy()
+      }
+    }
     // Before the handlers listen to revocations too, so a device signed out is gone before anyone is told of it.
     const stopRevoke = devices.onRevoke(close)
     const stopAgentRevoke = agentTokens.onRevoke(close)
@@ -463,6 +479,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         people,
         worker,
         archive: new Archive(root),
+        lessened: endPending,
         online,
         presenceChanged: (notify) => {
           presenceChanged = notify
@@ -476,6 +493,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         projects,
         kernels,
         workerAccounts: (project) => worker.nameAccounts(project),
+        roleChanged: endPending,
         shared: (account, project) => streams.emit('projectShared', (c) => (c.account.id === account ? project : undefined)),
         log,
       }),
@@ -517,11 +535,32 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         }
       })
     }
-    /** The id of the request to `project`'s kernel that `res` answers, as `person`'s, until the answer ends (`WorkerAdmin`). */
-    const requestOf = (res: ServerResponse, project: string, person: Person | AgentPerson, events = false) => {
+    /**
+     * Passes `req` on as `path` to `kernel`, the one of `project`, as `person`'s, whose device or agent token has it open
+     * until it is answered. One given up while it waited goes no further: its close, heard already, would never let go.
+     */
+    const passOn = (
+      req: IncomingMessage,
+      res: ServerResponse,
+      path: string,
+      project: string,
+      kernel: { port: number; token: string },
+      person: Person | AgentPerson,
+      {
+        events = false,
+        upload = false,
+        body,
+      }: { events?: boolean; upload?: boolean; body?: { stream: Readable; length: number } | undefined } = {},
+    ) => {
+      if (res.destroyed) return
+      track(res, 'agent' in person ? person.agent.id : person.device.id)
+      passing.set(res, { account: person.account.id, project, events, upload })
       const request = workerAdmin.open(project, person, events)
-      res.on('close', request.close)
-      return request.id
+      res.on('close', () => {
+        passing.delete(res)
+        request.close()
+      })
+      forward(req, res, path, kernel.port, { token: kernel.token, person, request: request.id }, body)
     }
 
     /** The device token a program's request carries, a desktop window's too. */
@@ -726,10 +765,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       if (state.phase !== 'ready')
         return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目没有运行：重新打开页面')
-      // The device may have been signed out while the kernel started, as when its person was disabled (`agentMcp`).
-      if (!devices.get(device.id)) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
+      // The device may have been signed out, or its person disabled, while the kernel started, as for an agent (`agentMcp`).
+      if (!devices.get(device.id) || accounts.get(account.id)?.disabled !== false) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       kernels.called(project.id)
-      track(res, device.id)
       const person: Person = {
         device: { id: device.id, name: device.name, kind: device.kind },
         account: { id: account.id, name: account.name },
@@ -737,11 +775,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         root: join(root, 'people', account.id),
         ...(account.role === 'owner' ? { serverOwner: true } : {}),
       }
-      forward(req, res, `/p/${project.id}/rpc/${call}`, state.port, {
-        token: state.token,
-        person,
-        request: requestOf(res, project.id, person),
-      })
+      passOn(req, res, `/p/${project.id}/rpc/${call}`, project.id, state, person)
     }
 
     /**
@@ -789,7 +823,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         kernels.called(id)
         rule?.activity()
       }
-      track(res, agent.id)
       const { scopes, limits, expiresAt } = agent
       const person: AgentPerson = {
         agent: { id: agent.id, name: agent.name },
@@ -799,7 +832,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         ...(limits ? { limits } : {}),
         expiresAt,
       }
-      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request: requestOf(res, id, person) })
+      passOn(req, res, `${url.pathname}${url.search}`, id, state, person)
     }
 
     /**
@@ -897,7 +930,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         )
       // Below the floor the server takes no more pictures, projects and plugins in: they would fill what everyone saves
       // to. An upload in parts is checked whole too: the kernel writes all of it again.
-      if ((body || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)) {
+      const upload = (body !== undefined || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)
+      if (upload) {
         const length = body ? body.length : Number(req.headers['content-length']) || 0
         if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
         // They may have been disabled, or this device signed out, meanwhile, as for an agent (`agentMcp`).
@@ -911,9 +945,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The project may have been unshared from them while the disk was checked.
       const person = personIn(project, who)
       if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
-      track(res, who.device.id)
-      const request = requestOf(res, id, person, rest === '/events')
-      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person, request }, body)
+      passOn(req, res, `${url.pathname}${url.search}`, id, state, person, { events: rest === '/events', upload, body })
     }
 
     /**

@@ -31,6 +31,7 @@ it.each<[string, RunState[]]>([
   ['ends', []],
   ['fails', [{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足' }]],
   ['is joined by a queued run', [...running(0.5), { node: 'b', state: 'queued', kind: 'generate' }]],
+  ['comes to an edit step', [{ node: 'a', state: 'running', kind: 'steps', progress: 0, step: { id: 's', index: 0, count: 1 } }]],
   ['gets a cost', [{ node: 'a', state: 'running', kind: 'generate', progress: 0.5, cost: { amount: 0.5, currency: 'CNY' } }]],
 ])('passes on at once, without waiting for held progress, a list in which a run %s', (_, next) => {
   report(running(0))

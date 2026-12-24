@@ -177,7 +177,7 @@ export function runSeconds(model: BackendModel, results: readonly Result[]): num
 }
 
 /** Model families by the library's names for them. */
-const FAMILIES: Record<string, string> = {
+export const FAMILIES: Readonly<Record<string, string>> = {
   sd1: 'SD 1.5',
   sd2: 'SD 2',
   sdxl: 'SDXL',

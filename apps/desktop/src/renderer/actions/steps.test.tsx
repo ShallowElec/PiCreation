@@ -1,11 +1,11 @@
-import { CommandError, defineCommand, type NodeRecord, type Transaction } from '@picreation/core'
+import { defineCommand, type NodeRecord } from '@picreation/core'
 import { IMAGE, readImage } from '@picreation/kernel/shared/image'
-import { placeAfter, withDrafts, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import type { Step, StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
-import { anyArgs, openProject } from '../fakeProject'
+import { anyArgs, openProject, stepCommands } from '../fakeProject'
 import { changeStep, endVisit, setSince, useFilm, type FilmEditor } from '../film/project'
 import { toast } from '../toast'
 import { runSteps } from './image'
@@ -26,32 +26,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const write = (tx: Transaction, id: string, change: (steps: Step[]) => Step[]) => {
-  const node = tx.document.nodes[id]!
-  tx.put('nodes', { ...node, params: { ...node.params, steps: change(readImage(node)!.steps) } })
-}
 const commands = [
-  defineCommand({
-    id: 'image.putStep',
-    title: '添加步骤',
-    effect: 'edit',
-    args: anyArgs<{ id: string; after: string | null; step: Step }>(),
-    run: (tx, { id, after, step }) =>
-      write(tx, id, (had) => {
-        const steps = had.filter((s) => s.draft === undefined)
-        const at = placeAfter(steps, after)
-        if (at < 0) throw new CommandError(`this picture has no step ${after}`)
-        return steps.toSpliced(at, 0, step.on ? step : { ...step, draft: 'owner' })
-      }),
-  }),
-  defineCommand({
-    id: 'image.setSteps',
-    title: '修改编辑步骤',
-    effect: 'edit',
-    args: anyArgs<{ id: string; steps: Step[] }>(),
-    run: (tx, { id, steps }) =>
-      write(tx, id, (had) => withDrafts(steps, steps.some((s) => s.draft) ? had.filter((s) => s.draft === undefined) : had)),
-  }),
+  ...stepCommands,
   defineCommand({ id: 'node.delete', title: '删除', effect: 'edit', args: anyArgs<string>(), run: (tx, id) => tx.remove('nodes', id) }),
 ]
 

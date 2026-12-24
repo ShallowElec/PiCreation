@@ -125,24 +125,29 @@ it('tells a full disk once for all that could not be saved, and saves the projec
   const toast = vi.fn()
   kernel.on('error', toast)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  // The clock goes on only once the save under way has ended and its next try is set: else a slow disk lets a minute go by
+  // without a failure, after which the next one is told again.
+  const triedAgain = async () => {
+    const ended = Promise.withResolvers<unknown>()
+    const stop = kernel.on('save', ended.resolve)
+    await vi.advanceTimersByTimeAsync(10_000)
+    await ended.promise
+    stop()
+  }
   disk.refuses = 'ENOSPC'
   for (let n = 0; n < 5; n++) await addPicture(kernel)
   await vi.waitFor(async () => expect(await saved()).toEqual({ state: 'failed', reason: NO_ROOM }))
-  await vi.advanceTimersByTimeAsync(10_000)
+  await triedAgain()
   expect(await full(kernel)).toHaveLength(1)
   expect(toast.mock.calls).toEqual([[`项目保存失败：${NO_ROOM}`]])
   // What else keeps it from being saved is told as well.
   disk.refuses = 'EIO'
-  await vi.waitFor(async () => {
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(toast.mock.calls.slice(1)).toEqual([['项目保存失败：磁盘读写出错，请检查这块磁盘']])
-  })
-  await vi.advanceTimersByTimeAsync(30_000)
+  await triedAgain()
+  expect(toast.mock.calls.slice(1)).toEqual([['项目保存失败：磁盘读写出错，请检查这块磁盘']])
+  for (let n = 0; n < 3; n++) await triedAgain()
   disk.refuses = ''
-  await vi.waitFor(async () => {
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(await saved()).toEqual({ state: 'saved' })
-  })
+  await triedAgain()
+  expect(await saved()).toEqual({ state: 'saved' })
   expect(toast).toHaveBeenCalledTimes(2)
   const { document } = JSON.parse(await readFile(join(project, 'project.json'), 'utf8')) as { document: { nodes: object } }
   expect(Object.keys(document.nodes)).toHaveLength(5)

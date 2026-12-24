@@ -165,14 +165,19 @@ export function usePositionGlide(
       ...[...frameById].map(([id, f]): [string, Rect] => [id, f.box]),
       ...[...cardById].map(([id, c]): [string, Rect] => [id, c.rect]),
     ]
+    let started = false
     for (const [id, rect] of all) {
       now.set(id, { x: rect.x, y: rect.y })
       const was = before.get(id)
-      if (was && (was.x !== rect.x || was.y !== rect.y) && !pending.current.has(id) && !shown.current.has(id)) shown.current.set(id, was)
+      if (!was || (was.x === rect.x && was.y === rect.y) || pending.current.has(id) || shown.current.has(id)) continue
+      shown.current.set(id, was)
+      started = true
     }
     pending.current.clear()
     drawnBefore.current = now
-    if (!shown.current.size) return
+    // What glides already was drawn as `away` by this render, and its frames go on to where it is due now. Another render
+    // for it would never end where each lays the pictures out anew.
+    if (!started) return
     // Rendered again before the browser paints, so what glides out of view is still drawn (`away`) on its way.
     redraw()
     glide()

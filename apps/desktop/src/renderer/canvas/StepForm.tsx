@@ -4,7 +4,7 @@
  * show, such as the ratio of a crop, or the part it has (`area`). The tool itself works on the picture (`EditTool`). A
  * step whose plugin draws a panel of its own (`panel`) shows that one instead, and this one again if the plugin's fails.
  */
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
@@ -12,7 +12,8 @@ import { SMALL_TOOLS } from '@picreation/kernel/shared/standing'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { ChevronDown, FlipAcross, FlipDown, QuarterLeft, QuarterRight } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
-import type { Store } from '../store'
+import { OWN_MACHINE } from '../labels'
+import { useStore, type Store } from '../store'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import {
@@ -29,8 +30,9 @@ import {
   type Crop,
   type Turned,
 } from './CropTool'
+import { useTaskNeed } from './FirstUse'
 import { placeName, taskRows } from './ModelPicker'
-import { isPaid, runTaskOn } from './objectPlace'
+import { isPaid, runTaskOn, SmallToolPlace, useTaskPlatform } from './objectPlace'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -289,12 +291,20 @@ function ModelFields({
   pick,
 }: Pick<FormProps, 'store' | 'check' | 'models'> & { title: string; task: string; id: string; pick(id: string): void }) {
   const able = taskRows(models, task)
+  const tasks = useMemo(() => [task] as const, [task])
+  const need = useTaskNeed(store, tasks)
+  const here = useStore(store, (s) => OWN_MACHINE[s.server ? 'server' : 'here'].name)
+  const platform = useTaskPlatform(store, SMALL_TOOLS.has(task) ? task : '')
+  const away = platform?.place.model === id
   const { takes, runs } = ranBy(check)
-  const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : takes || '自动'
+  // What is still to fetch is what it will run on, and where.
+  const coming = need?.setup?.models.find(({ item }) => item.capabilities?.some((c) => c === task))?.item.name
+  const auto = takes || coming || ''
+  const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : auto || '自动'
   const at = id ? placeOf(models, id) : undefined
   const places = placesOf(models, id)
   // Its one place is still asked for where it is paid by the time.
-  const where = at !== undefined && places.length < 2 ? placeName(models, at).name : places.length ? undefined : runs
+  const where = at !== undefined && places.length < 2 ? placeName(models, at).name : places.length ? undefined : need?.setup ? here : runs
   const only = able[0]?.model
   // A small tool runs on a model that costs, such as a platform's, only where that is chosen here.
   const asked = !!only && isPaid(models, only.id) && SMALL_TOOLS.has(task)
@@ -314,14 +324,18 @@ function ModelFields({
         <Field label={title}>
           <Chip
             label={<span className="card2d-value">{name}</span>}
-            title={id ? `${title}：${name}` : `${title}：自动${takes && `（${takes}）`}`}
+            title={id ? `${title}：${name}` : `${title}：自动${auto && `（${auto}）`}`}
             wide
           >
             {(close) => <TaskModelChoice store={store} task={task} model={id} pick={choose} close={close} />}
           </Chip>
         </Field>
       )}
-      {where === undefined ? (
+      {need && platform && (id === '' || away) ? (
+        <Field label="运行于">
+          <SmallToolPlace store={store} tasks={tasks} platform={platform} away={away} wide onPick={pick} />
+        </Field>
+      ) : where === undefined ? (
         <Field label="运行于">
           <Chip
             label={<span className="card2d-value">{at === undefined ? '选择位置' : placeName(models, at).name}</span>}

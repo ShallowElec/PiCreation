@@ -145,6 +145,7 @@ export async function send(
   documentId?: string,
   id?: string,
   refused?: (why: Worded) => void,
+  visit?: string,
 ): Promise<Outcome | Declined | Unsaved> {
   const request = {
     command,
@@ -152,6 +153,7 @@ export async function send(
     ...(baseRev !== undefined && { baseRev }),
     ...(documentId !== undefined && { documentId }),
     ...(id !== undefined && { id }),
+    ...(visit !== undefined && { visit }),
   }
   const execute = () => (plugin ? api.pluginExecute(plugin, request) : api.execute(request))
   const outcome = await noteSending(
@@ -395,15 +397,17 @@ export function setSteps(store: Store, id: string, steps: Step[]): void {
 
 /**
  * Makes what the tool in the person's hand is set to the step it becomes in picture `id`, as it is about to run, if that
- * is as the page saw it at `rev`: else what someone set or took back since would be written over. `why` it is no step.
+ * is as the page saw it at `rev`: else what someone set or took back since would be written over. `why` it is no step. It
+ * is one undo step with what was set of it in `visit`.
  */
 export async function putStep(
   id: string,
   tool: Tool,
   { rev, documentId }: Pick<State, 'rev' | 'documentId'>,
+  visit?: string,
 ): Promise<{ rev: number; why?: Worded }> {
   let why: Worded | undefined
-  const outcome = await send('image.putStep', { id, ...tool }, undefined, rev, documentId, undefined, (said) => (why = said))
+  const outcome = await send('image.putStep', { id, ...tool }, undefined, rev, documentId, undefined, (said) => (why = said), visit)
   if (outcome.ok) return { rev: outcome.rev }
   return { rev: outcome.rev, why: why && !isOutdated(outcome, rev) ? why : { message: '参数刚有变化，未运行' } }
 }
