@@ -28,6 +28,7 @@ function setup(answer: (caller: CallerContext) => ToolResult = () => ({ text: 'd
       effect,
       input: z.object({ note: z.string().optional() }),
       source: 'builtin',
+      does: [],
       ...(audience ? { audience } : {}),
       run: () => Promise.reject(new Error('the fake dispatcher runs no tool')),
     })

@@ -133,6 +133,7 @@ async function setup(o: {
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
+    does: [],
     run: async (_, ctx) => ({ text: pictures.map((id) => ctx.handles.of('p', id)).join(' ') }),
   })
   running.clear()

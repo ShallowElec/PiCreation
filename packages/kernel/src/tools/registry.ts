@@ -83,7 +83,7 @@ export interface ToolResult {
 /** What a tool asks the person before its call runs; the dispatcher adds who asks and which page answers. */
 export type Confirm = Pick<AskRequest, 'title' | 'details' | 'accept' | 'decline' | 'danger'>
 
-export interface ToolDef<A = unknown> {
+interface ToolBase<A> {
   /** snake_case and stable: models and prompt caches know a tool by it. */
   name: string
   /** What the person reads in questions and receipts, in Chinese. */
@@ -92,7 +92,6 @@ export interface ToolDef<A = unknown> {
   description: string
   effect: Effect
   input: z.ZodType<A>
-  source: 'builtin' | `plugin:${string}`
   /** Who is offered the tool; both when left out. */
   audience?: Audience[]
   /**
@@ -112,6 +111,21 @@ export interface ToolDef<A = unknown> {
   confirm?(args: A, ctx: ToolContext): Confirm | undefined
   run(args: A, ctx: ToolContext): Promise<ToolResult>
 }
+
+/** A tool by who brings it. */
+export type ToolDef<A = unknown> = ToolBase<A> &
+  (
+    | {
+        source: 'builtin'
+        /**
+         * The actions a person has (`shared/catalogue.ts`) that this tool carries out, by their ids; none for one that
+         * does what no action is, such as starting a task. `reach.test.ts` lists those no tool does, and what is missing
+         * where one does only a part.
+         */
+        does: readonly string[]
+      }
+    | { source: `plugin:${string}`; does?: undefined }
+  )
 
 const NAME = /^[a-z][a-z0-9_]{0,63}$/
 

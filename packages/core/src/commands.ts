@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { Action } from './action'
 import type { ProjectDocument } from './document'
 import type { Transaction } from './transaction'
 
@@ -34,6 +35,11 @@ export interface CommandDef<A = unknown, R = unknown> {
    */
   label?(args: A, document: ProjectDocument): string
   effect: Effect
+  /**
+   * Where a person finds it and what it risks (`Action`): its name is `title`, and it is taken back as one step. Or why a
+   * person never does it.
+   */
+  about: Pick<Action, 'at' | 'shows' | 'risks' | 'note'> | { plumbing: string }
   args: z.ZodType<A>
   run(tx: Transaction, args: A, sender: Sender): R
 }

@@ -10,6 +10,7 @@ import type {
   RequestDescription,
 } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { risksBy } from '../actions'
 import type { BackendModel, RunFailureCode, Session } from '../api'
 import { mediaKinds } from '../image'
 import type { DownloadStage } from '../models'
@@ -416,25 +417,25 @@ export const DECLINED_MS = 7 * 24 * 60 * 60 * 1000
  * so a call needing `admin` is the admin's alone. The client is the token's, never what a call says.
  */
 export const workerCalls = {
-  workerHello: call('view').returns<WorkerHello>(),
-  workerState: call('admin').returns<WorkerState>(),
+  workerHello: call('view').returns<WorkerHello>({ plumbing: 'The version the owner’s page compares' }),
+  workerState: call('admin').returns<WorkerState>({ plumbing: 'What a kernel follows the worker by' }),
   /** What a kernel client starts from, and what the people using the worker may see of it, their accounts' places in line among it. */
-  serverState: call('view').returns<ServerState>(),
+  serverState: call('view').returns<ServerState>({ plumbing: 'What a kernel follows the worker by' }),
   /**
    * The plugins a kernel on the worker's server runs itself: those turned on whose backends all run at a cloud provider,
    * and those with no backends that declare nothing of the machine's (runtimes, Python environments, starter plans,
    * mirrors, tool folders). Local engines run only on the worker.
    */
-  personPlugins: call('view').returns<PersonPlugin[]>(),
+  personPlugins: call('view').returns<PersonPlugin[]>({ plumbing: 'What a kernel loads for a person' }),
   /**
    * The worker's FFmpeg, downloaded first when it has none, which a kernel on its server works its project's film with
    * itself: both run on one machine, where the clips are. Null while it still downloads after a minute, as a request
    * waits no longer than its client does: it is asked for again. With false nothing is downloaded, and null is that it has
    * none. The path is the kernel's alone, and no page's.
    */
-  filmTools: call('run', z.boolean().optional()).returns<FilmTools | null>(),
+  filmTools: call('run', z.boolean().optional()).returns<FilmTools | null>({ plumbing: 'A kernel fetches FFmpeg by it', of: 'exportFilm' }),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
-  storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>(),
+  storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>({ plumbing: 'A kernel sends a job’s files by it', of: 'run' }),
   /**
    * Queues `request` on backend `backend` for `account` under `key`, which the client makes once per job: the same key
    * again, as when the answer to the first submit was lost, answers the job the first made. Refused when an input is not
@@ -445,36 +446,56 @@ export const workerCalls = {
    */
   jobsSubmit: call('run', z.string().min(1), jobRequestSchema, z.string().min(1).max(100), accountSchema.optional()).returns<{
     job: string
-  }>(),
+  }>({ plumbing: 'A kernel hands a job over by it', of: 'run' }),
   /** Removes a queued job, stops a running one, and leaves one that ended. Another client's job is no job (`not-found`), but to the admin. */
-  jobsCancel: call('run', jobId).returns(),
+  jobsCancel: call('run', jobId).returns({
+    title: '取消任务',
+    at: 'members',
+    risks: ['interrupt'],
+    undo: 'none',
+    note: '取消的是服务器上某个人的任务',
+  }),
   /** The client has what an ended job made: it is kept 24 hours more, then removed with its files. */
-  jobsAck: call('run', jobId).returns(),
+  jobsAck: call('run', jobId).returns({ plumbing: 'A kernel says it has a job’s results' }),
   /**
    * The caller's jobs it has not acknowledged, in the order they were submitted; for the admin also every account's
    * jobs queued or running, as a client that replaces the worker needs to know that none runs or waits.
    */
-  jobsList: call('run').returns<JobList>(),
+  jobsList: call('run').returns<JobList>({ title: '服务器队列', at: 'members', risks: [], undo: 'look' }),
   /** Starts no new job until `queueResume`; those running go on. */
-  queuePause: call('admin').returns(),
+  queuePause: call('admin').returns({
+    title: '暂停队列',
+    at: 'members',
+    risks: ['interrupt'],
+    undo: { by: 'queueResume' },
+    note: '运行中的任务继续，新任务不再开始',
+  }),
   /**
    * Starts no new job and refuses new ones until `queueResume`, as before the machine shuts down at its owner's cost
    * cap; those running go on, and those waiting keep the machine on no longer.
    */
-  queueClose: call('admin').returns(),
-  queueResume: call('admin').returns(),
+  queueClose: call('admin').returns({ plumbing: 'A machine refuses jobs before it shuts down', of: 'machineShutdown' }),
+  queueResume: call('admin').returns({
+    title: '继续队列',
+    at: 'members',
+    risks: ['interrupt'],
+    undo: { by: 'queuePause' },
+    note: '可能是所有者有意暂停的',
+  }),
   /**
    * Cancels every queued and running job of `account` and drops its requested downloads, as for a person disabled while
    * their kernel is not running.
    */
-  cancelAccount: call('admin', z.string().min(1).max(100)).returns(),
+  cancelAccount: call('admin', z.string().min(1).max(100)).returns({ plumbing: 'Part of disabling a member', of: 'members.disable' }),
   /**
    * Makes a client of the worker, as `worker-client add` does at its machine, for a server's gateway, which runs the
    * worker and makes one per project kernel; answers its id and token, which is not kept and not shown again.
    */
-  clientAdd: call('admin', z.enum(['admin', 'kernel']), z.string().min(1).max(200)).returns<{ id: string; token: string }>(),
+  clientAdd: call('admin', z.enum(['admin', 'kernel']), z.string().min(1).max(200)).returns<{ id: string; token: string }>({
+    plumbing: 'The gateway makes one for each project kernel',
+  }),
   /** Revokes client `id`: its token works no more. */
-  clientRevoke: call('admin', z.string().min(1)).returns(),
+  clientRevoke: call('admin', z.string().min(1)).returns({ plumbing: 'The gateway takes a project kernel’s away' }),
   /**
    * Sets the accounts kernel client `id` may name, and which of them is the server's owner's, if one is, whose bringing a
    * model approves it as the admin's does (`importerRead`).
@@ -484,27 +505,44 @@ export const workerCalls = {
     z.string().min(1),
     z.array(z.string().min(1).max(100)).max(10_000),
     z.string().min(1).max(100).optional(),
-  ).returns(),
+  ).returns({ plumbing: 'The gateway says whom a kernel may name' }),
   /** Each account's GPU time and jobs since `since` (ms since the epoch): the caller's accounts', or for the admin every one's. */
-  usage: call('view', z.strictObject({ since: z.number().optional() })).returns<UsageTotal[]>(),
+  usage: call('view', z.strictObject({ since: z.number().optional() })).returns<UsageTotal[]>({
+    title: '显卡时长',
+    at: 'members',
+    risks: [],
+    undo: 'look',
+  }),
   /**
    * Sets what the owner charges the people using the worker for an hour of its GPU, which their kernels weigh each
    * run on it by and charge it at; null makes it free. Kept on the worker's disk; its kernel clients hear of it.
    */
-  setGpuRate: call('admin', rateSchema.nullable()).returns(),
+  setGpuRate: call('admin', rateSchema.nullable()).returns({
+    title: '更改显卡费率',
+    at: 'members',
+    risks: ['rights'],
+    undo: 'again',
+    note: '按这个价计入成员的预算',
+  }),
   /** About how many GPU seconds a job of `model` takes here: the median of its last 20 jobs that made something, else 30. */
-  estimateGpuSeconds: call('view', z.string().min(1)).returns<number>(),
+  estimateGpuSeconds: call('view', z.string().min(1)).returns<number>({ plumbing: 'A price a kernel shows before a run', of: 'run' }),
   /**
    * Whether backend `backend` would run `request`, as its `check` says; for a kernel client, not on a model people
    * brought that the admin has not approved.
    */
   /** `starting`: the backend may run it in a moment, as `reason` says. */
-  backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult & { starting?: true }>(),
+  backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult & { starting?: true }>({
+    plumbing: 'A kernel’s check before a run',
+    of: 'run',
+  }),
   /**
    * Backend `backend`'s own form of `request`; null when it has none. A kernel client's on a model people brought that
    * the admin has not approved is refused, as it would show the graph of the file they brought.
    */
-  backendDescribe: call('run', z.string().min(1), askedRequestSchema).returns<RequestDescription | null>(),
+  backendDescribe: call('run', z.string().min(1), askedRequestSchema).returns<RequestDescription | null>({
+    plumbing: 'What 提交内容 shows of a job on the worker',
+    of: 'pipeline',
+  }),
   /**
    * Reads the store's file `source` with importer `importer` of plugin `plugin`, one of `ServerState.importers` that
    * takes `mime`, from a copy named `name`, for `account` as `jobsSubmit` names it. The model its answer names, when a
@@ -524,7 +562,7 @@ export const workerCalls = {
     z.string().min(1).max(500),
     accountSchema.optional(),
     z.strictObject({ model: z.string().min(1) }).optional(),
-  ).returns<ImporterRead>(),
+  ).returns<ImporterRead>({ plumbing: 'A kernel has the worker read a dropped file', of: 'page.importRecipes' }),
   /**
    * Queues a download into the worker's own model library, a `DownloadRequest` its client made from a model of its
    * library (checked by the worker as a plugin's is, `into` the models only), for `account` as `jobsSubmit` names it;
@@ -532,42 +570,69 @@ export const workerCalls = {
    * its own mirror rules and network apply. A kernel client's only asks for it (`downloadsRequested`) unless the admin
    * lets anyone download (`downloadsAnyone`), and is refused while the worker's disk is below its floor.
    */
-  downloadsStart: call('run', json, accountSchema.optional()).returns<string | null>(),
+  downloadsStart: call('run', json, accountSchema.optional()).returns<string | null>({
+    plumbing: 'A kernel asks the worker for a model',
+    of: 'machineDownload',
+  }),
   /**
    * Downloads item `item` of backend `backend`'s library, a model file it offers, for `account` as `downloadsStart`
    * names it, and as that call does, only asks for it unless the admin lets anyone download: answers the request's id,
    * or null once the backend's plugin was told to download it. A kernel client's may not name an engine build or a node
    * pack, which are code the admin installs, and is refused while the worker's disk is below its floor.
    */
-  libraryRequest: call('run', z.string().min(1), z.string().min(1), accountSchema.optional()).returns<string | null>(),
+  libraryRequest: call('run', z.string().min(1), z.string().min(1), accountSchema.optional()).returns<string | null>({
+    plumbing: 'A kernel asks the worker for a model',
+    of: 'libraryCall',
+  }),
   /** The downloads asked for and waiting for the admin: the caller's accounts', or for the admin every one's. */
-  downloadsRequested: call('view').returns<RequestedDownload[]>(),
+  downloadsRequested: call('view').returns<RequestedDownload[]>({ title: '等待批准的请求', at: 'members', risks: [], undo: 'look' }),
   /**
    * Starts a requested download, under the id it was asked for with; one of a `pickle` file only when `pickle` says the
    * admin knows it is one. A request of a model someone brought (`workflow`) lets that model run for everyone it is
    * listed to.
    */
-  downloadsApprove: call('admin', z.string().min(1), z.strictObject({ pickle: z.literal(true) }).optional()).returns(),
+  downloadsApprove: call('admin', z.string().min(1), z.strictObject({ pickle: z.literal(true) }).optional()).returns({
+    title: '批准',
+    at: 'members',
+    risks: ['code', 'rights'],
+    undo: 'none',
+    note: '开始下载，或让成员拖入的工作流能运行；有的模型格式可能含可执行代码',
+  }),
   /**
    * Declines a requested download, which its person then sees as declined; a model someone brought (`workflow`) then
    * runs for no kernel client.
    */
-  downloadsDecline: call('admin', z.string().min(1)).returns(),
+  downloadsDecline: call('admin', z.string().min(1)).returns({ title: '拒绝', at: 'members', risks: ['rights'], undo: 'none' }),
   /**
    * Whether a kernel client's download starts at once rather than waiting for the admin, set first when given; kept on
    * the worker's disk.
    */
-  downloadsAnyone: call('admin', z.boolean().optional()).returns<boolean>(),
+  downloadsAnyone: call(
+    'admin',
+    z
+      .boolean()
+      .meta(risksBy({ true: ['rights'], false: [] }))
+      .optional(),
+  ).returns<boolean>({ title: '免批准下载', at: 'members', risks: 'fields', undo: 'again' }),
   /**
    * Whether a model a kernel client brings (`importerRead`) runs at once rather than waiting for the admin, set first
    * when given; kept on the worker's disk.
    */
-  carriedAnyone: call('admin', z.boolean().optional()).returns<boolean>(),
+  carriedAnyone: call(
+    'admin',
+    z
+      .boolean()
+      .meta(risksBy({ true: ['rights'], false: [] }))
+      .optional(),
+  ).returns<boolean>({ title: '免批准工作流', at: 'members', risks: 'fields', undo: 'again' }),
   /**
    * Lists the store's file `sha256`, which the client sent as a model of its library that has no source to download
    * from, in the worker's library as `file` of its models folder, with what the client's library says of it.
    */
-  libraryFromStore: call('admin', z.string().regex(/^[0-9a-f]{64}$/), z.string().min(1).max(500), json).returns(),
+  libraryFromStore: call('admin', z.string().regex(/^[0-9a-f]{64}$/), z.string().min(1).max(500), json).returns({
+    plumbing: 'Part of sending a model to a machine',
+    of: 'machineUpload',
+  }),
   /**
    * Turns shutting the machine down when idle on or off, and after how many minutes; kept on the worker's disk. Turning
    * it on is refused by a worker started with `--no-halt`.
@@ -581,7 +646,7 @@ export const workerCalls = {
         .min(1)
         .max(24 * 60),
     }),
-  ).returns(),
+  ).returns({ plumbing: 'A kernel sets what 计费与关机 says', of: 'machineSettings' }),
   /** Keeps the machine on `minutes` longer than idle shutdown would. */
   idleKeep: call(
     'admin',
@@ -589,10 +654,10 @@ export const workerCalls = {
       .int()
       .min(1)
       .max(24 * 60),
-  ).returns(),
+  ).returns({ plumbing: 'A kernel keeps the machine on by it', of: 'machineKeep' }),
   /**
    * Shuts the machine down as soon as no job runs or waits, as when it reached its cost cap or the person quit the app
    * asking for it, whether or not idle shutdown is on; turning idle shutdown off calls it off. Refused with `--no-halt`.
    */
-  idleShutdown: call('admin').returns(),
+  idleShutdown: call('admin').returns({ plumbing: 'A kernel shuts the machine down by it', of: 'machineShutdown' }),
 } satisfies CallTable

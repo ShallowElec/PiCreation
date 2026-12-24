@@ -62,11 +62,36 @@ export interface ColabPreview {
 }
 
 export const colabCalls = {
-  colabStatus: call('admin', z.boolean()).returns<ColabStatus>(),
-  colabConfigure: call('admin', z.string().trim().min(1).max(80).nullable()).returns<ColabStatus>(),
-  colabPreview: call('admin', nodeId, z.string().regex(ASSET_ID)).returns<ColabPreview>(),
-  colabGenerate: call('admin', z.uuid()).returns(),
-  colabRelease: call('admin', z.string().min(1).max(128)).returns<ColabStatus>(),
+  colabStatus: call('admin', z.boolean()).returns<ColabStatus>({ title: '检查 Google Colab', at: 'engines', risks: [], undo: 'look' }),
+  colabConfigure: call('admin', z.string().trim().min(1).max(80).nullable()).returns<ColabStatus>({
+    title: '添加或移除 Colab',
+    at: 'engines',
+    risks: [],
+    undo: 'again',
+  }),
+  colabPreview: call('admin', nodeId, z.string().regex(ASSET_ID)).returns<ColabPreview>({
+    plumbing: 'Shows what would be sent before the person agrees to it',
+    of: 'colabGenerate',
+  }),
+  colabGenerate: call('admin', z.uuid()).returns({
+    title: '用 Google Colab 生成',
+    at: 'canvas',
+    risks: ['money', 'send'],
+    undo: 'none',
+    note: '提示词和底图会发到个人的 Google Colab，占用它的 GPU 额度',
+  }),
+  colabRelease: call('admin', z.string().min(1).max(128)).returns<ColabStatus>({
+    title: '释放',
+    at: 'engines',
+    risks: ['interrupt'],
+    undo: 'none',
+  }),
   /** Takes the person's word that they ended the GPU of a `pending` task in Colab, and tells of it no more. */
-  colabEnded: call('admin', z.string().min(1).max(128)).returns<ColabStatus>(),
+  colabEnded: call('admin', z.string().min(1).max(128)).returns<ColabStatus>({
+    title: '已终止',
+    at: 'engines',
+    risks: ['purge', 'money'],
+    undo: 'none',
+    note: '只应在确认 Colab 里的 GPU 已经停止之后使用：记录会删除，仍在运行的 GPU 会继续消耗额度，也不能再从这里释放',
+  }),
 } satisfies CallTable

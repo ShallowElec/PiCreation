@@ -172,6 +172,7 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false, doc
     effect: 'edit',
     input: z.object({}),
     source: 'builtin',
+    does: [],
     async run(_args, ctx) {
       const outcome = ctx.session.bus.execute({
         command: 'node.create',

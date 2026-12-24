@@ -18,19 +18,33 @@ const output = saved.extend({
 const marked = output.extend({ mark: z.boolean() })
 
 export const filmCalls = {
-  checkFilm: call('own', output).returns<FilmPreflight>(),
+  checkFilm: call('own', output).returns<FilmPreflight>({ plumbing: 'Shows what an export would lack before it starts', of: 'exportFilm' }),
   /** Answers as the export starts; how it goes on is on `filmJob`, and its record is in the film once it is done. */
-  exportFilm: call('own', marked).returns<FilmJob>(),
+  exportFilm: call('own', marked).returns<FilmJob>({
+    title: '导出成片',
+    at: 'film',
+    risks: ['code'],
+    undo: 'none',
+    note: '还没有 FFmpeg 时会先下载安装',
+  }),
   /** Stops the film job of this id, for the person who started it, and answers once it has ended. */
-  cancelFilm: call('edit', job).returns(),
+  cancelFilm: call('edit', job).returns({ title: '取消导出或转写', at: 'film', risks: ['interrupt'], undo: 'none' }),
   transcribeFilmSound: call(
     'own',
     saved.extend({ soundId: z.string().min(1), language: z.enum(['auto', 'zh', 'en']) }),
     job,
-  ).returns<string>(),
+  ).returns<string>({
+    title: '本机转写',
+    at: 'film',
+    risks: ['code'],
+    undo: 'look',
+    note: '得到的文字要另外存进剪辑；还没有 FFmpeg 时会先下载安装',
+  }),
   /**
    * Whether a video of the project has a sound to detach, which takes an FFmpeg to see. Only with `fetch`, as when a person
    * detaches it, is one downloaded first; without, the answer is null, not known, while there is none.
    */
-  filmHasSound: call('edit', z.string().min(1), z.boolean().optional()).returns<boolean | null>(),
+  filmHasSound: call('edit', z.string().min(1), z.boolean().optional()).returns<boolean | null>({
+    plumbing: 'Looks whether a video has a sound to detach',
+  }),
 } satisfies CallTable

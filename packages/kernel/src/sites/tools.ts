@@ -55,6 +55,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
       admin: true,
       input: findInput,
       source: 'builtin',
+      does: ['siteOffer', 'lookupModel'],
       async run({ url, sha256 }) {
         const page = url ?? (sha256 === undefined ? null : await parts.pageOf(sha256.toLowerCase()))
         if (page === null) return { text: 'No model site PiCreation has turned on knows a model file with this hash.' }
@@ -89,6 +90,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
       admin: true,
       input: downloadInput,
       source: 'builtin',
+      does: ['downloadModel'],
       // A download fills the disk and may take hours, so the person agrees to each one an agent starts.
       confirm({ offer: offerId, files: fileIds, group: groupId }) {
         const offer = parts.offer(offerId)

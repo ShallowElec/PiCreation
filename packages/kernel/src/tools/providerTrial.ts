@@ -314,6 +314,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     // The key the person enters ends up in a plugin of the owner's app, so only a page that holds admin is asked for it.
     admin: true,
     source: 'builtin',
+    does: [],
     audience: ['builtin'],
     input: z.object({
       draft: handle('d'),
@@ -444,6 +445,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     // It installs a plugin into the owner's app and saves a key for it, as installPlugin needs admin.
     admin: true,
     source: 'builtin',
+    does: ['installPlugin', 'saveCredential'],
     audience: ['builtin'],
     input: z.object({
       draft: handle('d'),

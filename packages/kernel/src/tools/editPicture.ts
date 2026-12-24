@@ -85,6 +85,7 @@ function toolOf(kinds: Contribution<'editSteps'>[], newId: () => string): ToolDe
     effect: 'run',
     input: inputOf(offered),
     source: 'builtin',
+    does: ['image.setSteps', 'image.putStep', 'runSteps'],
     targets: ({ picture }) => [picture],
     async run({ picture: item, add = [], remove = [], run }, ctx) {
       const steps = stepsOf(pictureOf(ctx, item))

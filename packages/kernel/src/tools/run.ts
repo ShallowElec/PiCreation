@@ -255,6 +255,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       what: z.enum(['generate', 'steps']).default('generate'),
     }),
     source: 'builtin',
+    does: ['run', 'runSteps'],
     targets: ({ items }) => items,
     async run({ items, what }, ctx) {
       const { session, handles } = ctx
@@ -278,6 +279,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     effect: 'run',
     input: z.object({ picture: handle('p') }),
     source: 'builtin',
+    does: ['reconnect', 'checkRequest'],
     targets: ({ picture }) => [picture],
     async run({ picture: node }, ctx) {
       const { session, account = OWNER } = ctx
@@ -319,6 +321,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       timeout_s: z.int().min(1).max(MAX_WAIT_S).default(MAX_WAIT_S).describe('How long to wait at most, in seconds'),
     }),
     source: 'builtin',
+    does: [],
     async run({ runs, timeout_s }, ctx) {
       const { session, handles } = ctx
       const known = startedIn(session)
@@ -389,6 +392,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
         .describe('What you expect runs of pictures not made yet to cost, which cannot be priced before they exist'),
     }),
     source: 'builtin',
+    does: [],
     async run({ summary, steps, estimate }, ctx) {
       const { session, turn, actor } = ctx
       if (turn === undefined)

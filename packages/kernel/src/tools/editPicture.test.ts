@@ -170,6 +170,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
     effect: 'read',
     input: z.object({}),
     source: 'builtin',
+    does: [],
     async run(_args, ctx) {
       ctx.handles.saw(nodes, ctx.session.bus.rev)
       return { text: nodes.map((id) => ctx.handles.of('p', id)).join(', ') }

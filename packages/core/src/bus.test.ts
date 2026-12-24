@@ -1090,7 +1090,14 @@ describe('CommandBus', () => {
   })
 
   it('throws when a read command changes the document', () => {
-    const write = defineCommand({ id: 'doc.peek', title: 'Peek', effect: 'read', args: z.object({}), run: (tx) => tx.remove('nodes', 'x') })
+    const write = defineCommand({
+      id: 'doc.peek',
+      title: 'Peek',
+      effect: 'read',
+      about: { plumbing: 'a test' },
+      args: z.object({}),
+      run: (tx) => tx.remove('nodes', 'x'),
+    })
     const bus = new CommandBus([...builtinCommands, write], { newId: () => 'x', onListenerError: rethrow })
     bus.execute({ command: 'node.create', args: { type: 'a', position: { x: 0, y: 0 } }, actor: 'user' })
     expect(() => bus.execute({ command: 'doc.peek', args: {}, actor: 'user' })).toThrow('read command')
@@ -1146,6 +1153,7 @@ describe('CommandBus', () => {
       id: 'node.store',
       title: 'Store',
       effect: 'edit',
+      about: { plumbing: 'a test' },
       args: z.object({ params: z.record(z.string(), z.unknown()) }),
       run: (tx, { params }) => tx.add('nodes', { id: 'n', type: 'a', position: { x: 0, y: 0 }, params }),
     })
