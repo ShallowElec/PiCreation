@@ -1,5 +1,6 @@
 import { defineCommand, type NodeRecord } from '@picreation/core'
 import { defaultRecipe, IMAGE, nameFromPrompt, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { KernelError } from '@picreation/kernel/shared/rpc'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -176,6 +177,14 @@ it('asks nothing of a prompt written after another changed it, though words were
   await field.fire('focusout', 'card2d-field')
   await page.pass()
   expect([page.kept().prompt, page.editor().status]).toEqual(['海风', 'saved'])
+})
+
+it('says why the kernel would not take a change, with its words and what the system said behind 详情', async () => {
+  const page = open()
+  page.saves.mockRejectedValueOnce(new KernelError('invalid', '无法使用这个文件', { detail: 'moov atom not found' }))
+  page.write('灯塔灭了')
+  await Promise.all([page.editor().flush(), page.pass()])
+  expect(toast).toHaveBeenLastCalledWith('无法使用这个文件', 10_000, undefined, '「灯塔灭了」的提示词\n灯塔灭了\n\nmoov atom not found')
 })
 
 it('shows what the project has again once that refuses a change, whose words stay to be copied', async () => {

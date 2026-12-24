@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { nextTimelineId, type EditAction } from '@picreation/kernel/shared/editCut'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import type { Version } from '@picreation/kernel/shared/shots'
 import {
@@ -27,7 +28,9 @@ import {
   prepareSoundCaptionTranscription,
   type PreparedSoundCaptionImport,
 } from './soundSubtitleImport'
+import { wordsOf } from '../../shared/failure'
 import { SidePanel } from '../chrome/SidePanel'
+import { Said } from '../said'
 import './inspector.css'
 
 export interface InspectorProps {
@@ -181,7 +184,8 @@ export function Inspector({
   silent,
   onTranscribe,
 }: InspectorProps) {
-  const [error, setError] = useState('')
+  const [error, setProblem] = useState<Worded | null>(null)
+  const setError = (message: string) => setProblem(message ? { message } : null)
   const [captionCaret, setCaptionCaret] = useState<Record<string, number>>({})
   const [detaching, setDetaching] = useState(false)
   const [replacement, setReplacement] = useState<Record<string, string>>({})
@@ -226,7 +230,7 @@ export function Inspector({
       onEdit(action)
       setError('')
     } catch (reason) {
-      fail(reason instanceof Error ? reason.message : '无法应用编辑')
+      setProblem(wordsOf(reason, '无法编辑片段，请重试'))
     }
   }
   const applyChange = (next: Cut, tracks: readonly Track[]) => {
@@ -235,7 +239,7 @@ export function Inspector({
       onChange(next)
       setError('')
     } catch (reason) {
-      fail(reason instanceof Error ? reason.message : '无法保存编辑')
+      setProblem(wordsOf(reason, '无法编辑片段，请重试'))
     }
   }
   const updateClip = (clip: FilmClip, patch: Partial<FilmClip>) =>
@@ -260,7 +264,7 @@ export function Inspector({
       setError('')
     } catch (reason) {
       setSoundCaptionImport(null)
-      fail(reason instanceof Error ? reason.message : '字幕文件无法导入')
+      setProblem(wordsOf(reason, '无法读取字幕文件，请重新选择'))
     }
   }
   const applySoundCaptions = (sound: DrawnSound) => {
@@ -271,7 +275,7 @@ export function Inspector({
       setSoundCaptionImport(null)
     } catch (reason) {
       setSoundCaptionImport(null)
-      fail(reason instanceof Error ? reason.message : '字幕无法导入')
+      setProblem(wordsOf(reason, '无法导入字幕，请重试'))
     }
   }
   const transcribeSound = async (sound: DrawnSound) => {
@@ -290,7 +294,7 @@ export function Inspector({
     } catch (reason) {
       if (!controller.signal.aborted && transcription.current === active) {
         setSoundCaptionImport(null)
-        fail(reason instanceof Error ? reason.message : '本机转写失败')
+        setProblem(wordsOf(reason, '转写失败，请重试'))
       }
     } finally {
       if (transcription.current === active) {
@@ -485,7 +489,7 @@ export function Inspector({
                     () => setDetaching(false),
                     (error: unknown) => {
                       setDetaching(false)
-                      fail(error instanceof Error && /\p{Script=Han}/u.test(error.message) ? error.message : '分离音频失败')
+                      setProblem(wordsOf(error, '分离音频失败，请重试'))
                     },
                   )
                 }}
@@ -969,9 +973,10 @@ export function Inspector({
         {selectedItem?.kind === 'caption' && renderCaption(selectedItem.item)}
         {!selectedItem && <p className="film-inspector-note">未找到片段</p>}
         {error && (
-          <p className="film-inspector-error" role="alert">
-            {error}
-          </p>
+          <div className="film-inspector-error" role="alert">
+            {error.message}
+            <Said text={error.detail} />
+          </div>
         )}
       </div>
     </SidePanel>

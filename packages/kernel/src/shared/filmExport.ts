@@ -53,8 +53,9 @@ export interface FilmJob {
   state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'
   /** In whole percent. */
   progress: number
-  /** Why it failed. */
+  /** Why it failed, and what the system said of it, behind 「详情」. */
   error?: string
+  detail?: string
   /** Of which cut an export is, and as what. */
   output?: { episodeId: string; cutId: string; format: ExportFormat; captions: CaptionExport; mark: boolean }
 }

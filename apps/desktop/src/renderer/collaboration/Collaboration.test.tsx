@@ -9,6 +9,7 @@ import { mount } from '../fakeDom'
 import { covered } from '../modal'
 import { Store } from '../store'
 import { CollaborationButton, CollaborationProvider } from './Collaboration'
+import type { openPeerLink } from './link'
 
 const clipboard = vi.hoisted(() => ({ writeText: vi.fn(() => Promise.resolve()) }))
 vi.hoisted(() => {
@@ -177,6 +178,9 @@ it('keeps separate owner links for each invitation and ends only the selected me
   expect(api.peerHost).toHaveBeenNthCalledWith(2, 'view')
   expect(link).toHaveBeenCalledTimes(2)
   expect(shown.text()).toContain('成员 2')
+  const [, , , lost] = link.mock.calls[1] as unknown as Parameters<typeof openPeerLink>
+  await shown.settle(() => lost(new KernelError('unavailable', '连接协作服务超时')))
+  expect(shown.text()).toContain('连接协作服务超时')
   await shown.click('结束')
   expect(api.peerLeave).toHaveBeenCalledWith(room.room)
 })

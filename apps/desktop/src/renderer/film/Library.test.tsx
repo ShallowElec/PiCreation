@@ -293,6 +293,34 @@ it('keeps a failed material edit for retry and removes only the library entry af
   expect(saved.episodes).toEqual(film.episodes)
 })
 
+it.each<[string, (page: ReturnType<typeof render>['page']) => unknown, string]>([
+  [
+    'a picture by its address',
+    async (page) => {
+      bridge.api.importUrl.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      await page.type('图片网址', 'https://example.test/cover.png')
+      await page.click('导入')
+    },
+    '导入失败，请重试',
+  ],
+  [
+    'files',
+    (page) => {
+      bridge.api.importImage.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      const picture = { name: '封面.png', type: 'image/png', arrayBuffer: async () => new ArrayBuffer(1) }
+      return page.fire('change', '导入媒体', {}, { files: [picture], value: '' })
+    },
+    '1 个失败；封面.png：无法导入，请重试',
+  ],
+])('says that %s could not be imported, with the browser’s own words behind 详情', async (_, bring, said) => {
+  const { page } = render()
+  await bring(page)
+  await vi.waitFor(() => expect(page.text()).toContain(said))
+  expect(page.text()).not.toContain('Failed to fetch')
+  await page.click('详情')
+  expect(page.text()).toContain('Failed to fetch')
+})
+
 it('keeps a failed URL import for retry without storing its address', async () => {
   const address = 'https://example.test/private/cover.png?token=not-saved'
   const imported = `${'f'.repeat(64)}.png`

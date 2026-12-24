@@ -3,8 +3,8 @@
  * sentences in Chinese put together by a template or by `+`, a `KernelError`'s message, and the `reason`, `problem` and
  * `error` of an answer. Its `detail` is `worded`'s, which leaves out what the sentence says already. This does not see a
  * `message` taken out by destructuring, words that pass through a helper with a body or through another error
- * (`new Error(messageOf(error))`, which the table words where it is told), nor the pages, the plugins and
- * `packages/agent`, which it does not read.
+ * (`new Error(messageOf(error))`, which the table words where it is told), nor the plugins and `packages/agent`, which it
+ * does not read.
  */
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -15,6 +15,7 @@ import { expect, it } from 'vitest'
 const SOURCES = fileURLToPath(new URL('.', import.meta.url))
 /** The desktop app's main process, which tells failures in native dialogs and to the page. */
 const SHELL = fileURLToPath(new URL('../../../apps/desktop/src/main/', import.meta.url))
+const PAGE = fileURLToPath(new URL('../../../apps/desktop/src/renderer/', import.meta.url))
 
 const isChinese = (text: string) => /[\p{Script=Han}：]/u.test(text)
 const some = (node: ts.Node, test: (inner: ts.Node) => boolean): boolean =>
@@ -72,6 +73,23 @@ function readsRaw(node: ts.Node): boolean {
   const { expression } = node
   if (ts.isPropertyAccessExpression(expression)) return expression.name.text === 'toString' && isCaughtError(expression.expression)
   return expression.getText() === 'String' && isCaughtError(node.arguments[0])
+}
+
+/** Whether `node` takes a caught error's own words for being an `Error`, whoever threw it, and not to compare them. */
+function takesAny(node: ts.Node): boolean {
+  if (!readsRaw(node) || (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken))
+    return false
+  // Put into another error, they are worded where that is told.
+  if (ts.isCallExpression(node)) return !ts.isNewExpression(node.parent)
+  if (some(node, (inner) => ts.isAsExpression(inner))) return true
+  for (let up = node.parent; !ts.isStatement(up); up = up.parent)
+    if (
+      /\binstanceof Error\b/.test(
+        (ts.isConditionalExpression(up) ? up.condition : ts.isBinaryExpression(up) ? up.left : undefined)?.getText() ?? '',
+      )
+    )
+      return true
+  return false
 }
 
 /** Whether `node` holds the words of a caught error as they came: read from it, or by `messageOf`. */
@@ -148,7 +166,7 @@ const rawSentences = (path: string, source: string): string[] =>
 /** Every source under `folder`, by its path there, but for tests. */
 async function* sourcesOf(folder: string): AsyncGenerator<[path: string, source: string]> {
   for (const name of await readdir(folder, { recursive: true }))
-    if (/(?<!\.test)\.ts$/.test(name)) yield [name.replaceAll('\\', '/'), await readFile(join(folder, name), 'utf8')]
+    if (/(?<!\.test)\.tsx?$/.test(name)) yield [name.replaceAll('\\', '/'), await readFile(join(folder, name), 'utf8')]
 }
 
 it.each([
@@ -176,6 +194,18 @@ it.each([
   expect(rawSentences('one.ts', source)).toHaveLength(times)
 })
 
+it.each([
+  ['its message where it is an Error', "try {} catch (e) { say(e instanceof Error ? e.message : '打不开') }", 1],
+  ['its message where it is an Error, else ours', "try {} catch (e) { say((e instanceof Error && e.message) || '打不开') }", 1],
+  ['its message as that of an Error', 'run().catch((e: unknown) => say((e as Error).message))', 1],
+  ['its text', 'run().catch((e: unknown) => say(String(e)))', 1],
+  ['the kernel’s message', "try {} catch (e) { if (e instanceof KernelError && e.code === 'invalid') say(e.message) }", 0],
+  ['a message it compares', "try {} catch (e) { if (e instanceof Error && e.message === 'busy') wait() }", 0],
+  ['its text as another error', 'run().catch((e: unknown) => keep(new Error(String(e))))', 0],
+])('finds on a page %s', (_, source, times) => {
+  expect(placesOf('one.tsx', source, takesAny)).toHaveLength(times)
+})
+
 it('puts no system’s own words, English and with paths in them, into a sentence for a person', async () => {
   const found: string[] = []
   for await (const [path, source] of sourcesOf(SOURCES)) found.push(...rawSentences(path, source))
@@ -188,4 +218,11 @@ it('has the shell read an error’s words only through the table', async () => {
   const found: string[] = []
   for await (const [path, source] of sourcesOf(SHELL)) found.push(...placesOf(path, source, readsRaw))
   expect(found, 'tell these with `inFull` or `worded`, and log them with `messageOf`').toEqual([])
+})
+
+// The page hears of the kernel by a `KernelError`, in words already, so only those of any error are not to be read.
+it('has the page read any error’s words only through the table', async () => {
+  const found: string[] = []
+  for await (const [path, source] of sourcesOf(PAGE)) found.push(...placesOf(path, source, takesAny))
+  expect(found, 'tell these with `wordsOf`, what they leave out behind 「详情」 (`Said`)').toEqual([])
 })

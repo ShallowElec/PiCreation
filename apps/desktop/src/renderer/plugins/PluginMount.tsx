@@ -4,9 +4,11 @@
  * while drawing takes only its own place, which says so, writes why to the plugin's log, and can load it once more.
  */
 import { Component, createElement, Suspense, use, useMemo, type ComponentType, type ErrorInfo, type ReactNode } from 'react'
+import { messageOf } from '@picreation/kernel/shared/reason'
 import type { Json, PluginUiApi } from '@picreation/plugin-api'
 import { send } from '../actions/commands'
 import { api as kernel } from '../bridge'
+import { Said } from '../said'
 import { onPluginEvent, useStore, type Store } from '../store'
 import { loadPluginModule, reloadPluginModule } from './load'
 
@@ -73,15 +75,14 @@ class Boundary extends Component<BoundaryProps, { error: string | null }> {
   override state = { error: null as string | null }
 
   static getDerivedStateFromError(error: unknown) {
-    return { error: error instanceof Error ? error.message : String(error) }
+    return { error: messageOf(error) }
   }
 
   override componentDidCatch(error: unknown, info: ErrorInfo) {
     const { plugin, component } = this.props
     console.error(`[plugin ${plugin}] ${component}:`, error, info.componentStack)
-    const message = error instanceof Error ? error.message : String(error)
     // Only the owner can write the log; for anyone else the console line above is all there is.
-    void kernel.pluginLog(plugin, `${component}: ${message}`).catch((e: unknown) => console.error('[plugin] could not log:', e))
+    void kernel.pluginLog(plugin, `${component}: ${messageOf(error)}`).catch((e: unknown) => console.error('[plugin] could not log:', e))
   }
 
   override render() {
@@ -95,10 +96,10 @@ class Boundary extends Component<BoundaryProps, { error: string | null }> {
     return (
       <div className="plugin-failed" role="alert">
         <span>插件「{this.props.name}」的界面出错了</span>
-        <small className="bad">{error}</small>
         <button className="link" onClick={reload}>
           重新加载
         </button>
+        <Said text={error} />
       </div>
     )
   }
