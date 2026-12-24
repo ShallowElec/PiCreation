@@ -321,6 +321,22 @@ it.each<[string, (page: ReturnType<typeof render>['page']) => unknown, string]>(
   expect(page.text()).toContain('Failed to fetch')
 })
 
+it('says which file of another project could not be had, and adds none', async () => {
+  bridge.api.listProjects.mockResolvedValueOnce([{ key: 'other', name: '灯塔', dir: '/projects/other' }])
+  const source = { asset: `${'b'.repeat(64)}.png`, kind: 'image', name: '退潮' }
+  bridge.api.projectMedia.mockResolvedValueOnce([source])
+  bridge.api.adoptAssets.mockResolvedValueOnce([source.asset])
+  const { onChange, page } = render()
+  await page.click('展开管理器')
+  await page.fire('change', '选择其他项目', {}, { value: 'other' })
+  await page.click('加入素材')
+  expect(page.text()).toContain('无法从原来的项目取得「退潮」，请用「导入媒体」加入')
+  expect(onChange).not.toHaveBeenCalled()
+  // Once it can be had, what was said of it goes.
+  await page.click('加入素材')
+  expect([onChange.mock.calls.length, page.text().includes('无法从原来的项目')]).toEqual([1, false])
+})
+
 it('keeps a failed URL import for retry without storing its address', async () => {
   const address = 'https://example.test/private/cover.png?token=not-saved'
   const imported = `${'f'.repeat(64)}.png`

@@ -364,8 +364,9 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   }
   const adopt = async (source: FilmSource) => {
     if (readOnly || !fromProject) return
+    setImportReport(null)
     const missing = await api.adoptAssets([source.asset, ...(source.poster ? [source.poster] : [])])
-    if (missing.length) return
+    if (missing.length) return setImportReport({ message: `无法从原来的项目取得「${source.name}」，请用「导入媒体」加入` })
     await addMaterials([{ ...materialOf(source), origin: '其他项目' }])
   }
   const saveMaterial = async (id: string) => {
