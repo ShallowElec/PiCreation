@@ -1027,7 +1027,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         // desktop app keeps its pages from sending.
         const shell = bearerOf(req) !== undefined && who.device.kind === 'desktop' && req.headers[SHELL_HEADER] !== undefined
         const page = origin === own
-        if (call !== undefined) return gatewayCall(call, req, res, { ...who, ...(shell && { shell }), ...(page && { page }) }, handlers)
+        const signedOut = () => {
+          if (signedIn(req)) return false
+          notSignedIn(req, res)
+          return true
+        }
+        if (call !== undefined)
+          return gatewayCall(call, req, res, { ...who, ...(shell && { shell }), ...(page && { page }) }, handlers, signedOut)
         streams.open(res, who)
         track(res, who.device.id, true)
         return

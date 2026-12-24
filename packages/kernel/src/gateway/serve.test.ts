@@ -1,7 +1,8 @@
+import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { request, ServerResponse } from 'node:http'
+import { request, ServerResponse, type IncomingMessage } from 'node:http'
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1321,6 +1322,13 @@ describe("a server's members and their devices", () => {
     }
   })
 
+  it('answers a device that removes itself, and lets it in no more', async () => {
+    const { url, cookie } = await signedInOwner()
+    const [own] = (await callGateway(url, cookie, 'devices.list')).body as { id: string }[]
+    expect((await callGateway(url, cookie, 'devices.remove', own!.id)).status).toBe(200)
+    expect((await callGateway(url, cookie, 'me')).status).toBe(401)
+  })
+
   it("never lets one person list, remove or let in another's devices", async () => {
     const { url, cookie: a } = await signedInOwner()
     const b = await member(url, a, '小红')
@@ -2132,6 +2140,25 @@ describe('sharing a project', () => {
         projects: { id: string; workerClient?: string; members: { account: string }[] }[]
       }
     ).projects
+
+  it('runs no call of a member who was disabled before its body came', async () => {
+    const { url, owner, ownerId } = await ownerAndMember()
+    const c = await another(url, owner, '小蓝')
+    const call = request(new URL('/gateway/rpc/projects.share', url), {
+      method: 'POST',
+      headers: { cookie: c.cookie, 'x-picreation-client': 'tab-1', expect: '100-continue' },
+    })
+    const answered = once(call, 'response') as Promise<[IncomingMessage]>
+    call.flushHeaders()
+    // The gateway asks for the body as it takes the request, whose person it looks up at once.
+    await once(call, 'continue')
+    expect((await callGateway(url, owner, 'members.disable', c.id)).status).toBe(200)
+    call.end(JSON.stringify([c.project, ownerId, 'edit']))
+    const [answer] = await answered
+    answer.resume()
+    expect(answer.statusCode).toBe(401)
+    expect((await entries()).find((project) => project.id === c.project)?.members).toEqual([])
+  })
 
   it('deletes a member and tells the others even when the worker cannot be told for one project they were on', async () => {
     const { url, owner, project, memberId } = await ownerAndMember()
