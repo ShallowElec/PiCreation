@@ -3,7 +3,7 @@
  * the document changes; pages send requests and get every change back as an update. Runs that make something are kept
  * on disk while they last (see KeptRuns), so a session opened after a restart picks them up with `resume`.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -473,6 +473,7 @@ export class Session {
     const { nodes, edges } = project.document
     this.bus = new CommandBus([...builtinCommands, ...appCommands((kind) => backends.steps.contribution(kind))], {
       newId,
+      idFor: (request) => createHash('sha256').update(request).digest('hex').slice(0, 32),
       document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },
       onListenerError: events.error,
       authorize: authorizer(grants),

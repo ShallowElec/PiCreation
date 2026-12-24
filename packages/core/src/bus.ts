@@ -141,6 +141,8 @@ export interface Broadcast {
 export interface BusOptions {
   /** Makes record ids; the host passes crypto.randomUUID, tests pass something predictable. */
   newId: () => string
+  /** The id of what `request`, all that was asked for and by whom, makes, the same each time (`Sender.named`). */
+  idFor?: (request: string) => string
   document?: ProjectDocument
   /**
    * Receives an error a subscriber threw. The change it was told about has already been made, so the error goes here
@@ -324,6 +326,10 @@ export class CommandBus {
     return outcome
   }
 
+  #named({ actor, id, command, args }: Invocation): string | undefined {
+    return id === undefined ? undefined : this.#options.idFor?.(JSON.stringify([actor, id, command, args]))
+  }
+
   #run(invocation: Invocation): Outcome {
     const command = this.#commands.get(invocation.command)
     if (!command) return this.#fail('unknown_command', `no command ${invocation.command}`)
@@ -339,7 +345,7 @@ export class CommandBus {
     let result: unknown
     try {
       // A copy, so the caller keeps no handle on what ends up in the document.
-      result = command.run(tx, jsonCopy(parsed.data), invocation)
+      result = command.run(tx, jsonCopy(parsed.data), { ...invocation, named: () => this.#named(invocation) })
     } catch (error) {
       if (error instanceof CommandError) return this.#fail('failed', error.message)
       throw error

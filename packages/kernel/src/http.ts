@@ -1077,7 +1077,9 @@ export async function serve(
     }
     let tried = port
     const taken = (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EADDRINUSE' || !nextFree || tried >= Math.min(port + NEXT_FREE_TRIES, 65535)) return failed(error)
+      // Windows refuses a port it keeps for another program with the latter.
+      const isTaken = error.code === 'EADDRINUSE' || error.code === 'EACCES'
+      if (!isTaken || !nextFree || tried >= Math.min(port + NEXT_FREE_TRIES, 65535)) return failed(error)
       server.once('error', taken)
       server.listen(++tried, host)
     }

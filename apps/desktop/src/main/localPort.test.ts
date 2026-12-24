@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { once } from 'node:events'
-import { createServer, type AddressInfo } from 'node:net'
+import { createServer, Server, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as after } from 'node:timers/promises'
@@ -46,4 +46,15 @@ it.each([
   await portFree(port, () => quitting)
   other.close()
   expect(waits.mock.calls.map(([ms]) => ms)).toEqual(new Array(looks).fill(250))
+})
+
+it('a port Windows keeps for another program is waited for as a taken one', async () => {
+  const waits = vi.mocked(after).mockReset()
+  // Has the next port asked for refused as Windows refuses one it keeps.
+  vi.spyOn(Server.prototype, 'listen').mockImplementationOnce(function (this: Server) {
+    process.nextTick(() => this.emit('error', Object.assign(new Error('listen EACCES'), { code: 'EACCES' })))
+    return this
+  })
+  await portFree(0, () => false)
+  expect(waits).toHaveBeenCalledOnce()
 })

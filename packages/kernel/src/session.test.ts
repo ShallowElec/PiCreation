@@ -350,6 +350,8 @@ async function open(
   return { session, create, idle, runs: () => runs, reported, grants, llm, spent, saves }
 }
 
+const noteAt = (x: number) => ({ type: TEXT, position: { x, y: 0 }, params: { name: '文本 1', text: '水彩' } })
+
 describe('Session', () => {
   it('rejects edits left in flight by a different project even when both are at revision zero', async () => {
     const { session } = await open()
@@ -373,6 +375,28 @@ describe('Session', () => {
     expect(session.bus.rev).toBe(1)
     const saved = JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))
     expect(saved.document.nodes['story/episode-1'].params.script).toBe('潮声')
+  })
+
+  it.each<[string, (x: number) => object]>([
+    ['canvas.paste', (x) => ({ nodes: ['a', 'b'].map((key) => ({ key, ...noteAt(x) })), edges: [] })],
+    ['node.create', noteAt],
+  ])('%s sent again after a restart adds nothing, and answers with the cards the first made', async (command, args) => {
+    const send = (session: Session, id: string, x = 0) => {
+      const outcome = session.execute({ command, args: args(x), id }, undefined)
+      return outcome.ok ? outcome.result : outcome.message
+    }
+    const { session } = await open()
+    const first = send(session, 'r1') as { id?: string; ids?: string[] }
+    await session.close(true)
+    const { session: again } = await open()
+    expect(send(again, 'r1')).toEqual(first)
+    const there = Object.keys(again.bus.document.nodes)
+    expect(there).toEqual(first.ids ?? [first.id])
+    // A sender may count its ids anew at each start.
+    const { session: other } = await open()
+    send(other, 'r1', 900)
+    send(other, 'r2')
+    expect(Object.keys(other.bus.document.nodes)).toHaveLength(3 * there.length)
   })
 
   it('has a card of a shot keep its words when undoing what added the shot takes that away', async () => {

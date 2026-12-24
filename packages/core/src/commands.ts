@@ -12,11 +12,15 @@ export type Effect = 'read' | 'edit' | 'run' | 'destructive'
  */
 export type Actor = 'user' | `user:${string}` | `agent:${string}` | `external:${string}` | `plugin:${string}` | 'system'
 
-/** Who sends a command, the person it is for when the host keeps writes by person, and the sender's `id` for it, if any. */
+/** Who sends a command, and the person it is for when the host keeps writes by person. */
 export interface Sender {
   actor: Actor
   account?: string
-  id?: string
+  /**
+   * The id of what this one invocation makes, the same each time it is sent (`Invocation.id`, `BusOptions.idFor`): sent
+   * again to a bus made since, which remembers no answer, the command finds its record there and adds none.
+   */
+  named?(): string | undefined
 }
 
 export interface CommandDef<A = unknown, R = unknown> {

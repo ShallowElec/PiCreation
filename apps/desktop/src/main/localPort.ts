@@ -44,7 +44,8 @@ export async function portFree(port: number, quitting: () => boolean): Promise<v
     const free = await once(server, 'listening').then(
       () => true,
       (error: NodeJS.ErrnoException) => {
-        if (error.code === 'EADDRINUSE') return false
+        // Windows refuses a port it keeps for another program so.
+        if (error.code === 'EADDRINUSE' || error.code === 'EACCES') return false
         throw error
       },
     )
