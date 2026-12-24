@@ -8,7 +8,7 @@ import { useMemo, type ReactNode } from 'react'
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
-import { SMALL_TOOLS } from '@picreation/kernel/shared/standing'
+import { goesByItself, SMALL_TOOLS } from '@picreation/kernel/shared/standing'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { ChevronDown, FlipAcross, FlipDown, QuarterLeft, QuarterRight } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
@@ -314,8 +314,8 @@ function ModelFields({
   // Its one place is still asked for where it is paid by the time.
   const where = at !== undefined && places.length < 2 ? placeName(models, at).name : places.length ? undefined : need?.setup ? here : runs
   const only = able[0]?.model
-  // A small tool runs on a model that costs, such as a platform's, only where that is chosen here.
-  const asked = !!only && isPaid(models, only.id) && SMALL_TOOLS.has(task)
+  // A small tool runs on a model that costs, such as a platform's, or was not made for it, only where that is chosen here.
+  const asked = !!only && SMALL_TOOLS.has(task) && (isPaid(models, only.id) || !goesByItself(only, task))
   // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that is
   // no longer offered keeps the menu, to go to the one that can run it or back to 自动.
   const fixed = able.length <= 1 && (id === '' || id === only?.id) && !asked

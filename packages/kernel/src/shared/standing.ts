@@ -5,7 +5,7 @@
  * model a new picture starts from. A blocked state is one of the app's set (the renderer's `BLOCKED` words), with a
  * clause of why.
  */
-import type { LibraryItem, LibraryState, ModelKind } from '@picreation/plugin-api'
+import type { Capability, LibraryItem, LibraryState, ModelKind } from '@picreation/plugin-api'
 import {
   FAILED_REASON,
   STRUCK_REASON,
@@ -16,7 +16,7 @@ import {
   type EnvInfo,
 } from './api'
 import { SERVER_MACHINE } from './calls/machines'
-import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
+import { canMake, defaultRecipe, fitRecipe, placeOf, placesOf, runnableModels, shownFor, type Recipe } from './image'
 import type { LibraryModel, ModelState } from './models'
 import type { Lack } from './steps'
 
@@ -333,6 +333,12 @@ export function localStart(backends: readonly BackendSummary[], envs: Envs, mach
 export const SMALL_TOOLS: ReadonlySet<string> = new Set(['segment', 'remove-background', 'erase', 'depth'])
 
 /**
+ * Whether engine task `task` may go to model `m` that nobody chose for it: a small tool only to one made for it, as one
+ * that draws the picture anew with the selection marked on it is slower and at times puts something else there.
+ */
+export const goesByItself = (m: Pick<BackendModel, 'selection'>, task: Capability): boolean => !SMALL_TOOLS.has(task) || !shownFor(m, task)
+
+/**
  * Whether what model `m` does on backend `b` costs nothing: not on a platform, which gets the picture too, nor on a
  * machine paid for by the time, nor on a server whose owner has set a price for its GPU.
  */
@@ -410,10 +416,13 @@ const freeFor = (info: Pick<BackendInfo, 'models'>, b: BackendSummary, task: str
 
 /**
  * The backends that can do engine task `task` now where the person chose no model for it: on no machine paid for by the
- * time, which runs only what is sent there, and for a small tool only where it costs nothing (`SMALL_TOOLS`).
+ * time, which runs only what is sent there, and for a small tool only on a model made for it (`goesByItself`), where it
+ * costs nothing (`SMALL_TOOLS`).
  */
-export const backendsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] =>
-  readyFor(info, task).filter((b) => !b.billed && (!SMALL_TOOLS.has(task) || freeFor(info, b, task)))
+export const backendsFor = (info: Pick<BackendInfo, 'models' | 'backends'>, task: string): BackendSummary[] => {
+  const models = info.models.filter((m) => goesByItself(m, task))
+  return readyFor({ ...info, models }, task).filter((b) => !b.billed && (!SMALL_TOOLS.has(task) || freeFor({ models }, b, task)))
+}
 
 /**
  * The platforms that can do engine task `task` now, once the person names one of their models for it. A server's engine

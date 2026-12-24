@@ -1837,12 +1837,14 @@ describe('Backends', () => {
     })
 
     it.each([
-      ['a model made for it, though one that draws the picture anew is listed first', r, 'E'],
-      ['the picture’s own model that is shown what is to go', { ...cut('r'), ...ERASES }, 'R'],
-    ])('erasing goes to %s', async (_, own, expected) => {
-      const models = { active: [own, { ...cut('k'), ...ERASES }], local: [at('erase', 'e')], cloud: [] }
+      ['a model made for it', {}, { runs: { model: 'E' } }],
+      ['the picture’s own, that is shown what is to go, once chosen for it', { chosen: 'r' }, { runs: { model: 'R' } }],
+      ['none shown what is to go by itself', { without: true }, { ok: false, reason: '「R」也能擦除：在「模型」中选择' }],
+    ])('erasing goes to %s', async (_, { chosen, without }: { chosen?: string; without?: boolean }, expected) => {
+      const models = { active: [{ ...cut('r'), ...ERASES }], local: without ? [] : [at('erase', 'e')], cloud: [] }
       const check = async () => ({ ok: true })
-      expect(await tasks(models, { check }).checkTask(call({ task: 'erase' }))).toMatchObject({ runs: { model: expected } })
+      const asked = call({ task: 'erase', ...(chosen ? { model: chosen } : {}) })
+      expect(await tasks(models, { check }).checkTask(asked)).toMatchObject(expected)
     })
 
     /** How this computer's engine stands: what its catalog lists, why it does not run and what its library offers. */

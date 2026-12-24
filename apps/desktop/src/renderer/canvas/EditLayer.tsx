@@ -8,7 +8,7 @@ import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, type BackendInfo, type BackendSummary, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
-import { backendsFor, engineForTask, engineProblem, keyReason, platformsFor } from '@picreation/kernel/shared/standing'
+import { backendsFor, engineForTask, engineProblem, goesByItself, keyReason, platformsFor } from '@picreation/kernel/shared/standing'
 import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool as HeldTool } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -42,6 +42,8 @@ export function taskBlocker(task: string, backend: Backends, mayInstall: boolean
   const engine = engineForTask(backend, task)
   if (backendsFor(backend, task).length || platformsFor(backend, task).length || (engine && mayInstall)) return undefined
   const offering = backend.backends.filter((b) => backend.models.some((m) => m.backend === b.id && m.capabilities.includes(task)))
+  // One that does it only when chosen can be chosen in the step.
+  if (offering.some((b) => b.ready && backend.models.some((m) => m.backend === b.id && !goesByItself(m, task)))) return undefined
   if (offering.some((b) => b.busy !== undefined && !b.missing)) return undefined
   const verb = capabilityVerb(task)
   const here = engineProblem(backend, task, mayInstall)
@@ -58,7 +60,8 @@ const NO_TASKS: readonly string[] = []
 
 /**
  * The engine tasks of a step of kind `kind`, set to `settings`, that an engine of this machine does for nothing: none
- * once a model that costs, such as a platform's, was chosen for the step, which stays the one it runs on.
+ * once a model that no such task goes to by itself was chosen for the step, as one that costs, which stays the one it
+ * runs on.
  */
 function needsHere(
   kind: Contribution<'editSteps'> | undefined,
@@ -67,7 +70,9 @@ function needsHere(
 ): readonly string[] {
   if (!kind?.enabled) return NO_TASKS
   const fields = Object.entries(kind.data.settings).flatMap(([key, f]) => (f.type === 'model' ? [settings[key]] : []))
-  return fields.some((id) => typeof id === 'string' && isPaid(backend, id)) ? NO_TASKS : kind.data.needs
+  const { needs } = kind.data
+  const other = (id: string) => backend.models.some((m) => m.id === id && needs.some((task) => !goesByItself(m, task)))
+  return fields.some((id) => typeof id === 'string' && (isPaid(backend, id) || other(id))) ? NO_TASKS : needs
 }
 
 /**
