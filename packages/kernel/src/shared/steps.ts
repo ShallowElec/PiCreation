@@ -41,6 +41,31 @@ export type Step = z.infer<typeof stepSchema>
 /** The edit steps of a picture, in order, without the drafts of its people (`Step.draft`). */
 export const stepsOf = ({ steps }: { steps: Step[] }): Step[] => steps.filter((s) => s.draft === undefined)
 
+/** A step as `placeAfter` reads it, one a page sent, of which nothing is checked yet, too. */
+type Placed = { id?: unknown; draft?: unknown }
+
+/** Where in `steps` one goes that comes after step `after`, or first: past the drafts that stand there; -1 when `after` is none of them. */
+export function placeAfter(steps: readonly Placed[], after: string | null): number {
+  let at = after === null ? 0 : steps.findIndex((s) => s.id === after) + 1
+  if (at === 0 && after !== null) return -1
+  while (steps[at]?.draft !== undefined) at++
+  return at
+}
+
+/**
+ * The steps `next` of a picture whose steps were `had`, with the drafts of those (`Step.draft`) but for one that is a step
+ * by now: each after the step it stood after, or the nearest before that one still there.
+ */
+export function withDrafts<T extends Placed>(next: readonly T[], had: readonly (T & { id: string })[]): T[] {
+  const [all, kept] = [[...next], new Set(next.map((s) => s.id))]
+  let after: string | null = null
+  for (const s of had) {
+    if (s.draft === undefined) after = kept.has(s.id) ? s.id : after
+    else if (!kept.has(s.id)) all.splice(placeAfter(all, after), 0, s)
+  }
+  return all
+}
+
 /** A step a tool would add to a picture after its step `after`, or before the first, for `checkSteps` to answer for. */
 export const toolSchema = z.strictObject({ after: z.string().nullable(), step: stepSchema })
 export type Tool = z.infer<typeof toolSchema>

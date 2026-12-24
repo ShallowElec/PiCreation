@@ -2,7 +2,7 @@
  * The page's copy of the session. The kernel owns the document; this mirror only applies the changes the kernel
  * broadcasts, so the page never shows an edit the kernel did not make.
  */
-import type { Broadcast, ProjectDocument } from '@picreation/core'
+import type { Broadcast, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Cost, Json } from '@picreation/plugin-api'
 import { useSyncExternalStore } from 'react'
 import type {
@@ -29,18 +29,18 @@ import type {
 import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
-import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
+import { actorOf, type Presence, type PrincipalInfo, type Scope } from '@picreation/kernel/shared/auth'
 import { OWNER } from '@picreation/kernel/shared/calls/worker'
 import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
-import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
+import { pathsOf, renamedRecipe, type DownloadsState, type ModelsState } from '@picreation/kernel/shared/models'
 import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import type { UpdateState } from '../shared/shell'
-import type { Draft } from './actions/image'
+import type { Draft, RunsWith } from './actions/image'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
-import { api, client, onConnection, start, type SignedOutFor } from './bridge'
+import { api, client, onConnection, standStill, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
 import { shouldStartOnHome } from './home/home'
 import { CANVAS, type Away, type Where } from './places/places'
@@ -67,6 +67,8 @@ export interface AwaitedStart {
    * picture, the id of the picture it became, or '' while that is being made, when no card shows the start.
    */
   picture?: string
+  /** What that picture is run with as the person last knew it, which someone else may change while another project is open. */
+  runsWith?: RunsWith
 }
 
 /** What a person wrote and chose on the empty canvas (canvas/Starters.tsx). */
@@ -143,7 +145,7 @@ export interface State {
   clients: Presence[]
   /** False while the connection to the kernel is lost and the page tries again, and once it is paused. */
   online: boolean
-  /** True once a server said the project's kernel has stopped: the page must be opened again. */
+  /** True once a server said the project's kernel has stopped, or the page stands still (`standStill`): it must be opened again. */
   paused: boolean
   /** Why, once the kernel or server no longer signs the page's device in: only signing in again lets it back. */
   signedOut: SignedOutFor | null
@@ -497,6 +499,13 @@ export class Store {
   readonly #listeners = new Set<() => void>()
   /** Updates that arrive while the session is asked for again, applied once it is in. */
   #held: Update[] | null = null
+  /** How often the page lost its connection: others may have changed anything since, which it hears of only once back. */
+  cuts = 0
+  /**
+   * The revision of the newest change this copy was told of that is no one else's: the person's, or the app's own, as it
+   * names a model anew or stores what a run made that no one else started.
+   */
+  ownRev: number | null = null
 
   constructor(session: Session, updates: UpdateState) {
     this.#state = {
@@ -577,6 +586,7 @@ export class Store {
   }
 
   set(patch: Partial<State>): void {
+    if (this.#state.online && patch.online === false) this.cuts += 1
     this.#state = { ...this.#state, ...patch }
     // A turn's contour lasts as long as some turn runs: the broadcasts do not say which turn wrote.
     if (patch.agent && patch.agent.running.length === 0) this.#state.agentTouched = NONE
@@ -592,8 +602,12 @@ export class Store {
     const { broadcast, history } = update
     // Paused, the page hears of another project if of any.
     if (this.#state.paused || broadcast.rev <= this.#state.rev) return
+    const doc = applyBroadcast(this.#state.doc, broadcast)
+    const isApps =
+      broadcast.actor === 'system' && broadcast.changes.every(({ id }) => otherStarter(this.#state, doc.nodes[id]) === undefined)
+    if (isApps || broadcast.actor === actorOf(this.#state.principal)) this.ownRev = broadcast.rev
     this.set({
-      doc: applyBroadcast(this.#state.doc, broadcast),
+      doc,
       rev: broadcast.rev,
       history,
       ...(this.#state.agent?.running.length && broadcast.actor === builtinAgent(this.#state.principal.account)
@@ -673,6 +687,7 @@ export class Store {
       const session = await api.session()
       if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home, this)
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
+      this.ownRev = null
       this.set({
         ...fromSession(session),
         ...(changedPerson
@@ -828,8 +843,14 @@ export function keepStart(store: Store, storage: VisitStorage): void {
     store.set({ start: { ...(read.success && { recipe: read.data, picked }), offer }, drafts })
     // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
     // picture, or the next one written would wait on it instead.
-    if (awaited && (awaited.picture || drafts.length))
-      store.set({ awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' } })
+    if (awaited && (awaited.picture || drafts.length)) {
+      const { call, runsWith } = awaited
+      // The app names a model by its file's hash once it has read the file, which may have been meanwhile.
+      const named = (id: string) => store.state.models.models.find((m) => pathsOf(m).some((path) => id === `path:${path}`))?.id
+      const recipe = runsWith?.recipe && { ...runsWith.recipe, ...renamedRecipe(runsWith.recipe, (_, id) => named(id)) }
+      const renamed = recipe && { runsWith: { ...runsWith, recipe } }
+      store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
+    }
   }
   let { start, awaitingStart, drafts } = store.state
   store.subscribe(() => {
@@ -971,12 +992,15 @@ export const ordersAgain = (state: Pick<State, 'openRequests'>, run: RunState | 
   run?.state === 'failed' &&
   (run.code === 'expired' || (run.request !== undefined && !state.openRequests.some((r) => r.id === run.request && r.status === 'failed')))
 
-/** Who sent the job at a platform that `run` ended on, when that is someone else: only they can fetch what it made. */
-export function orderedBy(state: Pick<State, 'doc' | 'principal' | 'server'>, run: RunState | undefined): string | undefined {
-  if (state.server === undefined || run?.state !== 'failed' || run.request === undefined) return undefined
-  const by = readImage(state.doc.nodes[run.node])?.startedBy
-  return by?.account === state.principal.account ? undefined : by?.name
+/** Who started the last run of picture `node`, when that is someone else, whom only a server has. */
+function otherStarter({ principal, server }: Pick<State, 'principal' | 'server'>, node: NodeRecord | undefined): string | undefined {
+  const by = server && readImage(node)?.startedBy
+  return by?.account === principal.account ? undefined : by?.name
 }
+
+/** Who sent the job at a platform that `run` ended on, when that is someone else: only they can fetch what it made. */
+export const orderedBy = (state: Pick<State, 'doc' | 'principal' | 'server'>, run: RunState | undefined): string | undefined =>
+  run?.state === 'failed' && run.request !== undefined ? otherStarter(state, state.doc.nodes[run.node]) : undefined
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'
@@ -1010,7 +1034,7 @@ async function loadNext(by: string, home: boolean, store?: Store | null): Promis
   sessionStorage.setItem(ON_HOME, String(home))
   if (store) {
     leaveField()
-    if (left().length) store.set({ online: false, paused: true })
+    if (left().length) standStill()
     if (!(await giveUp(left(), '打开'))) return
   }
   loadPage()
@@ -1019,7 +1043,7 @@ async function loadNext(by: string, home: boolean, store?: Store | null): Promis
 /**
  * Connects to the kernel: listens first and asks for the session second, so no change made in between is lost; changes
  * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
- * taken again; when another project opens, or was opened meanwhile, the page loads anew.
+ * taken again before the page is online; when another project opens, or was opened meanwhile, the page loads anew.
  */
 export async function connect(options: { imported?: boolean } = {}): Promise<Store> {
   const early: Update[] = []
@@ -1045,10 +1069,14 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
-  onConnection((connection, why) => {
+  let changes = 0
+  onConnection(async (connection, why) => {
+    const nth = ++changes
     const online = connection === 'online'
-    store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
-    if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
+    // Back only once the page has the project as it is by now: what waited to be saved would else go by the one before,
+    // which a kernel started again refuses.
+    if (online) await store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
+    if (nth === changes) store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
   })
   await start()
   const [session, updates] = await Promise.all([api.session(), shell ? shell.updates() : ({ state: 'unsupported' } as const)])

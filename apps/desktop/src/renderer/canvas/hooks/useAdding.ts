@@ -249,7 +249,7 @@ export function useAdding(a: Adding) {
     return [
       ...own.flatMap((x): (MenuEntry | 'line')[] => (x === 'line' ? ['line'] : x)),
       ...(plugins.length ? ['line' as const] : []),
-      ...plugins.map((c) => ({ label: c.data.title, run: () => act.runPluginCommand(contributionId(c)) })),
+      ...plugins.map((c) => ({ label: c.data.title, run: () => void act.runPluginCommand(contributionId(c)) })),
     ]
   }
 
@@ -270,7 +270,7 @@ export function useAdding(a: Adding) {
       const mode = storedTextMode(store.state.doc.nodes[e.to.node])
       if (templateJoin(mode, readText(store.state.doc.nodes[e.from.node])?.text)) return [cut]
       return [
-        ...TEXT_MODES.map((m) => ({ label: joinName[m], picked: m === (mode ?? 'replace'), run: () => void act.joinText(e.to.node, m) })),
+        ...TEXT_MODES.map((m) => ({ label: joinName[m], picked: m === (mode ?? 'replace'), run: () => act.joinText(store, e.to.node, m) })),
         'line',
         cut,
       ]

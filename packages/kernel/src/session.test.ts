@@ -2747,22 +2747,22 @@ describe('Session', () => {
       ])
     })
 
-    it("keeps a tool's settings under the person whose page or agent sent them, and refuses another's change to them", async () => {
+    it("keeps a tool's settings under the person whose page or agent sent them, and takes no other's change to them", async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const id = create({ ...params(), results: [{ asset: `${'0'.repeat(64)}.png`, width: 40, height: 30 }] })
       const draft = (of: string, brightness: number) => ({ id: of, on: false, kind: FREE, version: 1, settings: { brightness } })
       const put = (of: string, brightness: number) => ({ command: 'image.putStep', args: { id, after: null, step: draft(of, brightness) } })
-      const change = (step: string) => ({ command: 'image.setStep', args: { id, step, version: 1, settings: { brightness: 9 } } })
+      const change = (of: string, by: string) => ({
+        command: 'image.setSteps',
+        args: { id, steps: [{ ...draft(of, 9), draft: by }] },
+      })
       const drafts = () => readImage(session.bus.document.nodes[id])!.steps.map((s) => [s.id, s.draft, s.settings['brightness']])
       session.execute(put('d', 1), pageOf('ann', 'ann'))
       session.execute(put('e', 2), pageOf('bob', 'bob'))
-      expect(session.execute(change('d'), pageOf('bob', 'bob'))).toMatchObject({
-        ok: false,
-        message: expect.stringContaining('has no step d'),
-      })
+      session.execute(change('d', 'ann'), pageOf('bob', 'bob'))
       const before = drafts()
       session.bus.execute({ ...put('f', 3), actor: 'agent:ann', ...session.stepAccount('ann') })
-      session.execute(change('e'), pageOf('bob', 'bob'))
+      session.execute(change('e', 'bob'), pageOf('bob', 'bob'))
       expect([before, drafts()]).toEqual([
         [
           ['d', 'ann', 1],
@@ -3191,7 +3191,8 @@ describe('Session', () => {
         const opened = await edited(steps)
         const { session, id, idle, image } = opened
         const tone = (brightness: number) => {
-          session.execute({ command: 'image.setStep', args: { id, step: 'a', version: 1, settings: { brightness } } }, undefined)
+          const next = image()!.steps.map((s) => (s.id === 'a' ? { ...s, settings: { brightness } } : s))
+          session.execute({ command: 'image.setSteps', args: { id, steps: next } }, undefined)
           session.runSteps(id)
         }
         await opened.run()

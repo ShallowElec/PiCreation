@@ -150,7 +150,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
           ? recipe.control.strength
           : undefined
   const set = (value: number) =>
-    recipe && void act.setRecipe(store, to, role === 'init' ? { strength: value } : { control: { ...recipe.control, strength: value } })
+    recipe && act.setRecipe(store, to, role === 'init' ? { strength: value } : { control: { ...recipe.control, strength: value } })
   const label = (
     <>
       {slot?.name ?? portName[role]}
@@ -181,7 +181,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
             {template ? (
               <div className="menu-field">{template}</div>
             ) : role === PROMPT ? (
-              <JoinItems mode={mode} pick={(m) => void act.joinText(to, m)} close={close} />
+              <JoinItems mode={mode} pick={(m) => act.joinText(store, to, m)} close={close} />
             ) : (
               <RoleItems
                 store={store}

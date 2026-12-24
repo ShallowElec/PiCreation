@@ -11,7 +11,7 @@ import { api } from '../bridge'
 import { holds, type State, type Store } from '../store'
 import { toast } from '../toast'
 import { wordsOf } from '../../shared/failure'
-import { failed } from './commands'
+import { allSaved, failed } from './commands'
 
 /** How long the notice of a plugin turned on or off offers 撤销. */
 const UNDO_MS = 8000
@@ -109,6 +109,7 @@ function listed(store: Store, id: string, version?: string): Promise<PluginInfo>
 export async function repairPlugin(store: Store, plugin: Failing): Promise<void> {
   const text = repairPrompt(plugin)
   try {
+    if (!(await allSaved('发送'))) return
     const { turn } = await api.agentPrompt(text)
     store.set({ agentPrompts: [{ turn, text }, ...store.state.agentPrompts], openAgent: true })
   } catch (error) {

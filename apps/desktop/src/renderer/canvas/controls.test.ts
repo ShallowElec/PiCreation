@@ -7,7 +7,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { Chip as Tag } from '../ui/labels'
-import { besideBar, Chip, Choice, MenuAction, MenuItem, NumberField, offRun, Slider } from './controls'
+import { besideBar, Chip, Choice, MenuAction, MenuItem, NumberField, offRun, Slider, Text } from './controls'
 import { ModelMenu, recipeRows } from './ModelPicker'
 import { CompareMenu } from './RecipeBar'
 
@@ -527,4 +527,15 @@ it.each([
   await page.type('强度数值', typed)
   await page.press('强度数值', 'Enter')
   expect(commit.mock.calls).toEqual([[0.1]])
+})
+
+it('keeps what is being written as others change the text, and sends it with what it was begun on', async () => {
+  const onCommit = vi.fn()
+  const text = (value: string) => createElement(Text, { value, className: 'words', placeholder: '写', onCommit })
+  const page = mount(text('灯塔'))
+  await page.type('写', '灯塔亮了')
+  page.show(text('夜里的灯塔'))
+  expect(page.valueOf('写')).toBe('灯塔亮了')
+  await page.fire('focusout', 'words')
+  expect([onCommit.mock.calls, page.valueOf('写')]).toEqual([[['灯塔亮了', '灯塔']], '夜里的灯塔'])
 })

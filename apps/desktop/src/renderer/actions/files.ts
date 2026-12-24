@@ -9,7 +9,7 @@ import { stepFieldsOf } from '../registry'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
-import { failed, savePreferences, send, UNDO_MS } from './commands'
+import { failed, savePreferences, send, UNDO_MS, written } from './commands'
 import { pngOf } from './incoming'
 import { ACTION_MS, projects } from './projects'
 
@@ -92,6 +92,7 @@ export async function exportRecipeFile(store: Store, ids: string[], folder?: str
   if (shell) {
     const into = folder ?? (await pickPath('folder', '保存参数到文件夹'))
     if (!into) return
+    if (!(await written(store, ids, '导出'))) return
     const saved = await api.saveRecipes(ids, into)
     if (store.state.preferences.exportFolder !== into) savePreferences(store, { exportFolder: into })
     toast('已保存参数', ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(saved.folder).catch(failed) })
@@ -114,7 +115,9 @@ export function copyRecipes(store: Store, ids: string[]): void {
   const file = recipesOf(store, ids)
   if (!file) return
   const json = JSON.stringify(file)
-  const copied = api.recipeText(ids).then(
+  // While something set on them cannot be saved, the kernel would write the old settings.
+  const said = written(store, ids).then((has) => (has ? api.recipeText(ids) : null))
+  const copied = said.then(
     (text) => recipesTransfer(json, text ?? json),
     (error: unknown) => {
       console.warn('[clipboard] copied the recipe file as the text, as the kernel gave none:', error)

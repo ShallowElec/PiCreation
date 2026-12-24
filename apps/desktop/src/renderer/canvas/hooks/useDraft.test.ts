@@ -11,7 +11,7 @@ import { mount } from '../../fakeDom'
 import { holdModal } from '../../modal'
 import { keepStart, Store, useStore, type AwaitedStart, type State } from '../../store'
 import { toast } from '../../toast'
-import { saveAll } from '../../unsaved'
+import { endsInEdit, saveAll } from '../../unsaved'
 import { Text } from '../controls'
 import { cardRect, draftRect, intersects } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
@@ -34,6 +34,7 @@ const onWindow = vi.hoisted(() => {
   vi.stubGlobal('HTMLElement', class {})
   return heard
 })
+vi.mock(import('../../unsaved'), async (original) => (await import('../../fakeUnsaved')).forgetful(await original()))
 
 vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -63,7 +64,8 @@ const storeOf = (nodes: Record<string, NodeRecord>, edges: ProjectDocument['edge
     runs: [],
     backend: { models: [], samplers: [], schedulers: [], controls: [] },
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
-    principal: { id: 'me' },
+    project: { dir: '/projects/sea' },
+    principal: { id: 'me', scopes: ['view', 'edit', 'run'] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
@@ -305,6 +307,21 @@ it.each<[string, act.Draft['inputs'], boolean]>([
   },
 )
 
+it('a new picture runs at once though a mask of another picture is still on its way to the project', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  const upload = Promise.withResolvers<void>()
+  onTestFinished(() => upload.resolve())
+  void endsInEdit({ name: '抠图', card: 'p', place: 'x', store: () => upload.promise })
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [], act.newRecipe(store, '灯塔')))
+  await react(() => seen.drafting.finishDraft(true))
+  expect(run.mock.calls.map(([ids]) => ids)).toEqual([['a']])
+})
+
 it.each([
   ['a new picture', true],
   ['a picture on the canvas', false],
@@ -385,18 +402,13 @@ it('a draft waiting on a start, left by a click elsewhere, leaves it to the pict
     plugins: { plugins: [] } as never,
   })
   // The kernel makes the picture and changes its recipe, which the page's copy then shows.
-  vi.spyOn(api, 'execute').mockImplementation(async ({ command, args }) => {
-    const { doc } = store.state
-    if (command === 'node.create') {
-      const { position, params } = args as Pick<NodeRecord, 'position' | 'params'>
-      store.set({ doc: { ...doc, nodes: { a: { id: 'a', type: IMAGE, position, params } } } })
-      return { ok: true, rev: 1, result: { id: 'a' } }
-    }
-    const [{ recipe }] = (args as { items: [{ recipe: Partial<Recipe> }] }).items
-    const node = doc.nodes.a!
-    const params = node.params as ImageParams
-    store.set({ doc: { ...doc, nodes: { a: { ...node, params: { ...params, recipe: { ...params.recipe!, ...recipe } } } } } })
-    return { ok: true, rev: 1, result: null }
+  vi.spyOn(api, 'execute').mockImplementation(async ({ args }) => {
+    const { doc, rev } = store.state
+    const made = args as Pick<NodeRecord, 'position' | 'params'>
+    const { params } = doc.nodes.a ?? made
+    const recipe = { ...(params as ImageParams).recipe, ...(args as { recipe?: Partial<Recipe> }).recipe }
+    store.set({ doc: { ...doc, nodes: { a: { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, recipe } } } } })
+    return { ok: true, rev, result: { id: 'a' } }
   })
   const run = vi.spyOn(api, 'run').mockResolvedValue({})
   let seen = {} as Seen
@@ -548,7 +560,7 @@ it.each([
   mountDrafting(next, see)
   expect([seen.drafting.draft, next.state.awaitingStart]).toEqual([
     makes ? null : written,
-    { ...asked, ask: 0, ...(makes && { picture: 'a' }) },
+    { ...asked, ask: 0, ...(makes && { picture: 'a', runsWith: act.runsWith(next.state.doc, 'a') }) },
   ])
 })
 
@@ -840,6 +852,32 @@ it.each<[string, boolean]>([
   await page.settle(() => store.set({ doc: withMade(made()) }))
   expect([back, seen.drafting.draft, [...seen.selection]]).toEqual([written, null, ['a']])
   expect(run.mock.calls.map(([ids]) => ids)).toEqual(start ? [['a']] : [])
+})
+
+it('生成 pressed without a connection leaves a new picture as it is written, to be asked for once that is back', async () => {
+  const { store, seen, page } = writing()
+  vi.mocked(toast).mockClear()
+  await page.settle(() => store.set({ online: false }))
+  await page.settle(() => void seen.drafting.finishDraft(true))
+  await page.settle(() => store.set({ online: true }))
+  expect([seen.drafting.draft, vi.mocked(api.execute).mock.calls, vi.mocked(toast).mock.calls]).toEqual([written, [], [['未连接，未生成']]])
+})
+
+it.each<[string, act.ModelPick[]]>([
+  ['alone', []],
+  ['with another model too', [{ model: 'm2', tier: '' }]],
+])('a new picture asked for %s before the connection was lost does not run once its picture shows', async (_, others) => {
+  const { store, seen, page, made, refuse } = writing()
+  const run = vi.spyOn(api, 'run').mockResolvedValue({})
+  run.mockClear()
+  store.set({ backend: inputBackend([{ id: 'm' }, { id: 'm2' }]) })
+  await page.settle(() => void seen.drafting.finishDraft(true, others))
+  await page.settle(() => store.set({ online: false }))
+  await refuse(LOST)
+  vi.mocked(toast).mockClear()
+  await page.settle(() => store.set({ online: true, doc: withMade(made()) }))
+  expect([run.mock.calls, [...seen.selection], vi.mocked(toast).mock.calls]).toEqual([[], ['a'], [['连接中断，未生成']]])
+  expect(seen.drafting.picks['a'] ?? []).toEqual(others)
 })
 
 it('a new picture whose answer was lost is asked for again under the same name, so that the kernel makes one', async () => {

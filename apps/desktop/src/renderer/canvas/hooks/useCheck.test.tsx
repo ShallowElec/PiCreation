@@ -22,12 +22,19 @@ afterEach(() => {
 })
 
 const offered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
-const sketch = (backend: string) => ({ id: 'sketch', name: 'sketch', backend, tiers: ['high'], capabilities: ['text-to-image'] })
+const sketch = (backend: string, amount = 1) => ({
+  id: 'sketch',
+  name: 'sketch',
+  backend,
+  tiers: ['high'],
+  capabilities: ['text-to-image'],
+  prices: [{ amount, currency: 'CNY', per: 'hour' }],
+})
 
-/** `sketch`, offered by the backend `local` and the platform `cloud`, run where `runsOn` says. */
-const offering = (runsOn: Record<string, string>) =>
+/** `sketch`, offered by the backend `local` and the platform `cloud`, which asks `price` an hour, run where `runsOn` says. */
+const offering = (runsOn: Record<string, string>, price?: number) =>
   ({
-    models: [sketch('local'), sketch('cloud')],
+    models: [sketch('local'), sketch('cloud', price)],
     backends: [
       { id: 'local', name: '本地', plugin: 'p', ready: true, offers: offered },
       { id: 'cloud', name: '云端', plugin: 'q', ready: true, cloud: true, offers: offered },
@@ -82,6 +89,18 @@ it('checks a picture again on the backend its model is moved to, so the estimate
   await shown.settle(() => vi.advanceTimersByTime(400))
   expect(check).toHaveBeenCalledTimes(2)
   expect(shown.text()).toContain('20 秒 0.3')
+})
+
+it('checks a picture again once the place it runs at asks another price, so its button names what a press costs', async () => {
+  vi.useFakeTimers()
+  const store = page(offering({ sketch: 'cloud' }, 1))
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const Checked = () => <p>{useCheck(store, 'p', [])?.length}</p>
+  const shown = mount(<Checked />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  await shown.settle(() => store.set({ backend: offering({ sketch: 'cloud' }, 10) }))
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect(check).toHaveBeenCalledTimes(2)
 })
 
 it('checks a picture whose layout is a photo again once an engine that reads its depth is installed', async () => {

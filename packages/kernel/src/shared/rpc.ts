@@ -25,6 +25,8 @@ export const STATUS: Record<ErrorCode, number> = {
  * page again starts it, so a page that hears it stops trying. Not an ErrorCode, since no kernel says it.
  */
 export const PAUSED_CODE = 'paused'
+/** What it says with that. */
+export const PAUSED = '这个项目已暂停：重新打开页面'
 
 /**
  * A failure the kernel can name. Anything else a call throws is a bug, and answers `internal`. `detail` is what the

@@ -3,6 +3,7 @@
  * building commands themselves, so every way to do a thing (button, shortcut, drag) does it the same way.
  */
 export {
+  allSaved,
   bringIntoSight,
   chooseVariant,
   connect,
@@ -12,9 +13,9 @@ export {
   joinText,
   keepLiked,
   keepLikedBlocker,
-  latestPrompt,
   like,
   likeResult,
+  logPage,
   move,
   paste,
   putStep,
@@ -33,12 +34,12 @@ export {
   setCurrent,
   setRecipe,
   setRecipes,
-  setStep,
   setSteps,
   tell,
   tidy,
   undo,
   undoTurn,
+  written,
 } from './commands'
 export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
@@ -46,6 +47,7 @@ export {
   allRects,
   applyFix,
   cancelRuns,
+  continueRuns,
   createPicture,
   createSweep,
   createVariant,
@@ -65,15 +67,21 @@ export {
   retrySteps,
   run,
   runAnew,
+  runDraft,
   runSteps,
+  runsWith,
   runWithModels,
-  started,
   startedAgain,
   stopRun,
   swapModel,
+  watchChanges,
+  watchConnection,
+  watchPress,
   type Draft,
   type ModelPick,
+  type Press,
   type RecipeEdit,
+  type RunsWith,
 } from './image'
 export { importPictures, placeIncoming, replacePicture } from './incoming'
 export {
@@ -89,7 +97,7 @@ export {
   pasteRecipes,
 } from './files'
 export { frameOver, group, setFrame } from './frame'
-export { createNote, createText, latestText, setText, textFor } from './text'
+export { createNote, createText, setText, textFor } from './text'
 export { saveView } from './views'
 export {
   catalogOffer,

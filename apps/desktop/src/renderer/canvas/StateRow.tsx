@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, remakesSame, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { failedStep, staleSteps, stepsOf, type Size, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { Again, Back, Eye, More, Off, Trash } from '../icons'
@@ -24,7 +25,7 @@ import type { StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { aboutSeconds, priceText, priceTip, useStepsPrice, WaitAgain } from './RecipeBar'
 import { padRatio, type Sides } from './StepForm'
-import { blockerWords, isBusy, placesOf, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
+import { blockerWords, isBusy, queuedSteps, runningStep, stepBadge, stepName } from './stepState'
 
 /** How far, in px, a card has to be dragged before it moves; less is a press that chooses it. */
 const DRAG_SLOP = 4
@@ -141,13 +142,12 @@ function useStepDrag(store: Store, id: string, steps: readonly Step[], row: Reac
       const settled = () => setDrag((d) => (d === settling ? null : d))
       if (order) {
         // One command for the whole move, so one undo puts the cards back. If it fails, the cards go back to their places.
-        void act
-          .setSteps(
-            store,
-            id,
-            order.map((i) => steps[i]!),
-          )
-          .finally(settled)
+        act.setSteps(
+          store,
+          id,
+          order.map((i) => steps[i]!),
+        )
+        settled()
         return
       }
       // Nothing to send: the drag ends once the dragged card is back in its place. The others were there or glide back
@@ -211,15 +211,15 @@ export function StateRow({
   /** The state the page shows: a step, or null for the picture as made; none on the canvas. */
   chosen?: string | null
   open: ((step: string | null) => void) | undefined
-  /** Sends what is set on the page and not in the document yet, before a run; whether it is all there. */
-  flush?: () => Promise<boolean>
+  /** Does what 全部更新 does at the price `shown`; without it that runs the steps at once. */
+  update?: (shown: ShownPlaces | undefined) => Promise<void>
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = readImage(node)
   return p ? <States store={store} id={id} p={p} {...props} /> : null
 }
 
-function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
+function States({ store, id, p, chosen, open, update }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   // That the recipe or an input changed is said of 原图 alone, which 重新生成 makes again: its steps stand as they did.
@@ -233,7 +233,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
   const [running, queued, failed] = [runningStep(run), queuedSteps(links, run, same), failedStep(links, run)]
   const row = useRef<HTMLDivElement>(null)
   const { drag, start, moved } = useStepDrag(store, id, steps, row)
-  const change = (next: Step[] | null) => next && void act.setSteps(store, id, next)
+  const change = (next: Step[] | null) => next && act.setSteps(store, id, next)
   const base = currentResult(p)
   const making = run?.state === 'running' && run.kind === 'generate' && !run.step
   const unmade = run?.state === 'failed' && run.kind === 'generate' && !run.interrupted
@@ -306,7 +306,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
           )
         })}
       </div>
-      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} flush={flush} />
+      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} update={update} />
     </div>
   )
 }
@@ -435,14 +435,14 @@ function UpdateAll({
   links,
   checks,
   run,
-  flush,
+  update = (shown) => act.runSteps(store, id, undefined, { shown }),
 }: {
   store: Store
   id: string
   links: FrameLink[]
   checks: StepChecks['checks']
   run: RunState | undefined
-  flush: (() => Promise<boolean>) | undefined
+  update: Parameters<typeof StateRow>[0]['update']
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const stopped = useStopped(store, id)
@@ -477,21 +477,14 @@ function UpdateAll({
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const tip = [blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`, said.tip].filter(Boolean).join('\n') || undefined
   const off = held || stop === 0
-  const update = async () => {
-    // The price the person pressed: one that comes while the changes below are stored was never shown to them.
-    const shown = placesOf(checks.values())
-    // A change just made on the page, such as the words the press took the focus from, is in first.
-    if (flush && !(await flush())) return
-    await store.settled()
-    await act.runSteps(store, id, undefined, { shown })
-  }
   return (
     <button
       className="states-update"
       aria-disabled={off || undefined}
       data-tip={tip}
       aria-description={tip}
-      onClick={() => !off && void update()}
+      // At the price the person pressed: one that comes while their changes are stored was never shown to them.
+      onClick={() => !off && void update(price?.places)}
     >
       <Again />
       全部更新

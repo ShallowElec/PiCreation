@@ -24,7 +24,7 @@ import type { ShownPlaces } from './shared/places'
 import { defaultSettings } from './shared/prefs'
 import { resultsOf } from './shared/steps'
 import { newPictureRecipe } from './shared/standing'
-import type { StepCheck } from './shared/steps'
+import { callOf, type StepCheck } from './shared/steps'
 
 /** A platform that keeps jobs: it counts what it is ordered and how often it is told to cancel, and answers as a test sets it. */
 const platform = {
@@ -1692,6 +1692,23 @@ it.each<[string, { press: string; before?: Change; during?: Change; stops: [stri
   },
   60_000,
 )
+
+it('a step after one whose file came out larger than planned runs at once, at the price its button names', async () => {
+  Object.assign(platform, { says: 'completed', side: 1536 })
+  const id = await add('picture')
+  const model = (await kernel.session()).backend.models.find((m) => m.name === 'M')!.id
+  const [input, larger] = [await kernel.importImage(png(1024, 1024)), await kernel.importImage(png(1536, 1536))]
+  const params = {
+    results: [{ asset: input, width: 1024, height: 1024 }],
+    steps: [edit(model, 'first'), edit(model)],
+    outputs: { first: { asset: larger, width: 1536, height: 1536, made: { input, step: callOf(edit(model, 'first')), seed: 1 } } },
+  }
+  expect(await kernel.execute({ command: 'node.setParams', args: { id, params } })).toMatchObject({ ok: true })
+  const checks = await kernel.checkSteps(id)
+  await kernel.runSteps(id, 's', { shown: shownOf(checks) })
+  await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
+  expect({ asked: checks[1]?.costs, orders: platform.orders }).toEqual({ asked: [{ amount: 0.09, currency: 'USD' }], orders: 1 })
+}, 60_000)
 
 it('a run that makes the picture larger pays for its edit step at once where the price of that size was shown', async () => {
   Object.assign(platform, { says: 'completed', side: 2048 })

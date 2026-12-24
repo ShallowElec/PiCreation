@@ -4,7 +4,6 @@
  */
 import { useEffect, useRef, type ReactNode } from 'react'
 import * as act from '../actions'
-import { api } from '../bridge'
 import { mayContinue } from '../chrome/queue'
 import { SidePanel } from '../chrome/SidePanel'
 import { Film, Picture, Spark, Stop } from '../icons'
@@ -122,7 +121,7 @@ export function BusyAction({ store, page: { run, node } }: { store: Store; page:
         <Stop />
         {run?.state === 'queued' ? cancelLabel(run) : '停止'}
       </button>
-      {held && <Bright store={store} icon={<Spark />} label="继续" onPress={() => void api.continueRuns([node]).catch(act.failed)} />}
+      {held && <Bright store={store} icon={<Spark />} label="继续" onPress={() => void act.continueRuns(store, [node])} />}
     </span>
   )
 }

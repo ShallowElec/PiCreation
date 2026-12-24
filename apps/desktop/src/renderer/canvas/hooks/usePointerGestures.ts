@@ -460,7 +460,7 @@ export function usePointerGestures(input: Gestures) {
       }
       void act.move(moves)
     }
-    if (g.kind === 'resize' && (g.size.w !== g.from.w || g.size.h !== g.from.h)) void act.setFrame(g.id, g.size)
+    if (g.kind === 'resize' && (g.size.w !== g.from.w || g.size.h !== g.from.h)) act.setFrame(store, g.id, g.size)
     if (g.kind === 'link' && g.rewire) {
       const edge = doc.edges[g.rewire]
       const at = local(e)

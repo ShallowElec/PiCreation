@@ -78,7 +78,7 @@ function FrameNodeView({ node, f, box, selected, members, heads, pulse, mayEdit,
           onBlur={(e) => {
             stopRenaming()
             const name = e.currentTarget.value.trim()
-            if (name && name !== f.name) void act.setFrame(node.id, { name })
+            if (name && name !== f.name) act.setFrame(store, node.id, { name })
           }}
           onKeyDown={(e) => {
             if (isEnter(e)) e.currentTarget.blur()
@@ -162,7 +162,7 @@ export function FrameBar({
       )}
       <div className="bar-actions">
         {mayEdit && (
-          <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => void act.setFrame(id, { collapsed: !f.collapsed })}>
+          <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => act.setFrame(store, id, { collapsed: !f.collapsed })}>
             <icon.Fold folded={f.collapsed} />
           </icon.IconButton>
         )}

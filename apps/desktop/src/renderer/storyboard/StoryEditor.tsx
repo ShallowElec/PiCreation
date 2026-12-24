@@ -199,15 +199,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setLocalError('')
     setPendingConfirm(null)
   }
-  /** While the page sends an edit of its own, nothing in it takes a press or a key. */
-  const [sending, setBusy] = useState(false)
-  /**
-   * While 版本与建议 saves, the script takes no words, which it would write over, but keeps the keys. With the connection
-   * lost there is no telling when that ends, so the script is free again.
-   */
-  const [keeping, setKeeping] = useState(false)
-  const online = useStore(store, (s) => s.online)
-  const busy = sending || (keeping && online)
+  const [busy, setBusy] = useState(false)
   const [requestAgents, setRequestAgents] = useState<StoryRequestAgent[] | null>(null)
   const [requestLoading, setRequestLoading] = useState(false)
   const [requestError, setRequestError] = useState('')
@@ -244,7 +236,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const locateAllOnCanvas = () => {
     const cards = plan.shots.flatMap((shot) => linked(shot.id) ?? [])
-    if (cards.length) void goTo(store, { cards, sight: boardsOf(doc, cards) })
+    if (cards.length) goTo(store, { cards, sight: boardsOf(doc, cards) })
   }
 
   const applyToCanvas = async () => {
@@ -257,7 +249,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       const { frame, pictures } = await apply(at)
       // The header can have taken the person elsewhere meanwhile, where they stay. The frame, for its name, the script and
       // the notes show with the pictures.
-      if (store.state.workspace === 'board') await goTo(store, { cards: pictures, sight: [frame] })
+      if (store.state.workspace === 'board') goTo(store, { cards: pictures, sight: [frame] })
     } catch (reason) {
       setLocalError((reason instanceof Error && reason.message) || '添加到画布失败，请重试')
     } finally {
@@ -594,7 +586,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   const locateShotInScript = (shot: string) => {
     setLocateShotId(shot)
-    void goTo(store, { workspace: 'script', shot })
+    goTo(store, { workspace: 'script', shot })
   }
 
   const drafts = episode.suggestions?.length ?? 0
@@ -626,7 +618,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         </div>
       )}
 
-      <div className="story-content" inert={sending} aria-busy={busy || undefined}>
+      <div className="story-content" inert={busy} aria-busy={busy || undefined}>
         {mode === 'script' ? (
           <ScriptWorkspace
             // Someone's undo can turn the page to another episode while a person types: the rest must not go into its script.
@@ -717,7 +709,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onRemoveShot={removeShot}
             onUse={(shot, version) => void chooseVersion(shot, version)}
             onApply={() => void applyToCanvas()}
-            onLocateCanvas={(card) => void goTo(store, { card })}
+            onLocateCanvas={(card) => goTo(store, { card })}
             onLocateAllCanvas={locateAllOnCanvas}
             onLocateScript={locateShotInScript}
             onBackToScript={() => !busy && store.set({ workspace: 'script' })}
@@ -730,8 +722,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             store={store}
             editor={records}
             story={plan}
-            readOnly={!mayEdit || sending || keeping}
-            onSaving={setKeeping}
+            readOnly={!mayEdit || busy}
             onClose={() => openPanel(store, 'right', false)}
             onLocate={selectInScript}
           />

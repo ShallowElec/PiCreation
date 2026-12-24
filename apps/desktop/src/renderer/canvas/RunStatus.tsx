@@ -47,7 +47,13 @@ export function Instead({ store, id, run }: { store: Store; id: string; run: Run
   const step = run?.state === 'failed' ? run.step?.id : runningStep(run)
   if (step === undefined) return null
   const stepOffer = offerOf(offer, step)
-  return <OfferButton store={store} offer={stepOffer} onPress={() => void act.runSteps(store, id, step, { offer: stepOffer })} />
+  return (
+    <OfferButton
+      store={store}
+      offer={stepOffer}
+      onPress={() => void act.runSteps(store, id, step, { again: true, shown: stepOffer.places })}
+    />
+  )
 }
 
 /** What a running picture says of the GPU's memory, or null: only a local run reports it, and only near full is it news. */

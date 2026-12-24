@@ -13,14 +13,15 @@ import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { inFull } from '../../shared/failure'
 import { api } from '../bridge'
+import { commandsOf } from '../fakeDom'
 import { Store, type State } from '../store'
 import { dismiss, toast } from '../toast'
 import { register } from '../unsaved'
 import {
   connect,
+  disconnect,
   failed,
   keepLiked,
-  latestPrompt,
   logFrom,
   paste,
   redo,
@@ -46,9 +47,11 @@ beforeEach(() => {
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { addEventListener: () => undefined })
+  vi.stubGlobal('document', { activeElement: null })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 /** Picture `p` described as `prompt`, with edit steps of these ids. */
 function picture(prompt: string, steps: string[] = []): NodeRecord {
@@ -71,22 +74,28 @@ const changed = (rev: number, prompt: string) => ({
   history: {},
 })
 
-it('a description on its way is the latest until the document shows it, after which later changes count', async () => {
-  let answer: (outcome: Outcome) => void = () => {}
-  vi.spyOn(api, 'execute').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
-  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 0, runs: [] }
-  const store = new Store(session as unknown as Session, { state: 'idle' })
+/** Who may edit, as a session says it. */
+const principal = { id: 'user', scopes: ['edit'] }
 
-  const sent = setRecipe(store, 'p', { prompt: 'a cat on grass' })
-  expect(latestPrompt(store, 'p')).toBe('a cat on grass')
+it('shows a prompt as it is set, before and after the kernel answers, until others change it', async () => {
+  let answer: (outcome: Outcome) => void = () => {}
+  const execute = vi.spyOn(api, 'execute').mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 0, runs: [], principal }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ online: true })
+  const prompt = () => (store.state.doc.nodes['p']?.params as ImageParams).recipe?.prompt
+
+  setRecipe(store, 'p', { prompt: 'a cat on grass' })
+  expect(prompt()).toBe('a cat on grass')
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
   answer({ ok: true, result: null, rev: 1 })
-  await sent
-  // The kernel answers before it broadcasts the change, so the document still has the old text.
-  expect(latestPrompt(store, 'p')).toBe('a cat on grass')
+  await Promise.resolve()
+  // The kernel answers before it broadcasts the change.
+  expect(prompt()).toBe('a cat on grass')
 
   store.update(changed(1, 'a cat on grass'))
   store.update(changed(2, 'a dog'))
-  await vi.waitFor(() => expect(latestPrompt(store, 'p')).toBe('a dog'))
+  await vi.waitFor(() => expect(prompt()).toBe('a dog'))
 })
 
 it.each<[string, string, string | undefined, 'one' | 'several']>([
@@ -100,6 +109,7 @@ it.each<[string, string, string | undefined, 'one' | 'several']>([
     document: { nodes: { p: { ...node, params: { ...params, recipe: { ...params.recipe!, tier: 'high' } } } }, edges: {} },
     rev: 0,
     runs: [],
+    principal,
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const models = [
@@ -109,19 +119,19 @@ it.each<[string, string, string | undefined, 'one' | 'several']>([
   store.set({ backend: { models, backends: [] } as unknown as BackendInfo })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: null, rev: 1 })
   const cell = { id: 'p', recipe: { model: 'sft' }, ...(renamed && { name: renamed }) }
-  if (many === 'one') await setRecipe(store, 'p', { model: 'sft' })
-  else await setRecipes(store, [{ id: 'p', recipe: { ...params.recipe!, tier: 'high', model: 'sft' } }])
+  if (many === 'one') setRecipe(store, 'p', { model: 'sft' })
+  else setRecipes(store, [{ id: 'p', recipe: { ...params.recipe!, tier: 'high', model: 'sft' } }])
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled())
   // One command is one undo step: undoing it puts back the model and the name together.
-  expect(execute.mock.calls.map(([request]) => request)).toEqual([
-    many === 'one' ? { command: 'image.setRecipe', args: cell } : { command: 'image.setRecipes', args: { items: [cell] } },
-  ])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: cell }])
 })
 
 const step = (id: string) => ({ id, on: true, kind: 'blur', version: 1, settings: {} }) as unknown as Step
 
 /** A page at revision 1 with picture `p`, which 小明 has open too, and `actor`'s write of its steps at revision 2. */
 function stepsPage() {
-  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
+  const line = { id: 'e', from: { node: 'q', port: 'image' }, to: { node: 'p', port: 'init' } }
+  const session = { document: { nodes: { p: picture('a cat') }, edges: { e: line } }, rev: 1, runs: [], principal }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ clients: [{ principalId: 'p1', name: '小明', kind: 'person', account: 'p1', devices: [], selected: [], since: 0 }] })
   const written = (actor: Actor, steps: string[]) =>
@@ -132,16 +142,30 @@ function stepsPage() {
   return { store, written }
 }
 
-it('drops steps someone else changed since the page saw them, shows their change and names them', async () => {
+it('drops a change of lines someone else changed since the page saw them, and names them', async () => {
   const { store, written } = stepsPage()
   const execute = vi.spyOn(api, 'execute').mockImplementation(() => {
     written('user:p1', ['theirs'])
     return Promise.resolve({ ok: false, code: 'stale', message: '', rev: 2, by: 'user:p1' })
   })
-  await setSteps(store, 'p', [step('mine')])
+  await disconnect(store, 'e')
   expect(execute.mock.calls.map(([request]) => request.baseRev)).toEqual([1])
   expect(toast).toHaveBeenCalledWith('小明 刚改过这里，已更新')
-  expect(store.state.doc.nodes['p']?.params['steps']).toEqual([step('theirs')])
+})
+
+it('adds a step beside the one someone else added meanwhile', async () => {
+  const { store, written } = stepsPage()
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockImplementationOnce(() => {
+      written('user:p1', ['theirs'])
+      return Promise.resolve({ ok: false, code: 'stale', message: '', rev: 2, by: 'user:p1' })
+    })
+    .mockResolvedValue({ ok: true, result: null, rev: 3 })
+  setSteps(store, 'p', [step('mine')])
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2))
+  expect(execute.mock.lastCall?.[0]).toMatchObject({ baseRev: 2, args: { id: 'p', after: null, step: step('mine') } })
+  expect(toast).not.toHaveBeenCalled()
 })
 
 it('sends steps again, without a word, once the page has caught up with its own write they were refused over', async () => {
@@ -150,14 +174,11 @@ it('sends steps again, without a word, once the page has caught up with its own 
     .spyOn(api, 'execute')
     .mockResolvedValueOnce({ ok: false, code: 'stale', message: '', rev: 2 })
     .mockResolvedValueOnce({ ok: true, result: null, rev: 3 })
-  const sent = setSteps(store, 'p', [step('again')], 'visit')
+  setSteps(store, 'p', [step('again')])
   await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
   written('user', ['before'])
-  await sent
-  expect(execute.mock.calls.map(([request]) => [request.baseRev, request.visit])).toEqual([
-    [1, 'visit'],
-    [2, 'visit'],
-  ])
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(2))
+  expect(execute.mock.calls.map(([request]) => request.baseRev)).toEqual([1, 2])
   expect(toast).not.toHaveBeenCalled()
 })
 
@@ -210,8 +231,9 @@ it.each([
 ] as const)('says why the kernel refused %s, in its words', async (_, code, message) => {
   const { store } = stepsPage()
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code, message, rev: 1 })
-  await setSteps(store, 'p', [step('bad')])
-  expect(toast).toHaveBeenCalledWith(message)
+  setSteps(store, 'p', [step('bad')])
+  await vi.waitFor(() => expect(vi.mocked(toast).mock.lastCall?.[0]).toBe(message))
+  expect(store.state.doc.nodes['p']?.params['steps']).toEqual([])
 })
 
 it('adds a text asked for over a picture clear of it, so its port does not land on the picture’s', async () => {
