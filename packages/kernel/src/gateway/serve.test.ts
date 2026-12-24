@@ -2162,11 +2162,12 @@ describe('sharing a project', () => {
   })
 
   it.each([
-    ['ends a call to the project once it is no longer shared with them', 'rpc/execute', 'edit', null, 'cut'],
-    ['ends an upload to the project once it is no longer shared with them', 'assets', 'edit', null, 'cut'],
+    ['ends a call to the project once it is no longer shared with them', 'rpc/execute', 'edit', 'unshared', 'cut'],
+    ['ends an upload to the project once it is no longer shared with them', 'assets', 'edit', 'unshared', 'cut'],
     ['ends a call to the project once they may only view it', 'rpc/execute', 'edit', 'view', 'cut'],
     ['ends an upload to the project once they may only view it', 'assets', 'edit', 'view', 'cut'],
-    ['ends a call to their own project, which could read the one no longer shared with them', 'own', 'view', null, 'cut'],
+    ['ends a call to their own project, which could read the one no longer shared with them', 'own', 'view', 'unshared', 'cut'],
+    ['ends a call to their own project once they are disabled', 'own', 'view', 'disabled', 'cut'],
     ['lets a call to the project go on once they may edit it', 'rpc/execute', 'view', 'edit', 200],
   ] as const)('%s, of someone who has yet to send its body', async (_, path, from, to, ends) => {
     const { url, owner, project } = await ownerAndMember()
@@ -2176,10 +2177,14 @@ describe('sharing a project', () => {
     await opened(url, at, c.cookie)
     const send = await heldBack(url, `/p/${at}/${path === 'own' ? 'rpc/listProjects' : path}`, c.cookie)
     // Sent as early as it can be: the change is made, and not written down yet.
-    const write = holdWrites('projects.json')
-    const change = to
-      ? callGateway(url, owner, 'projects.share', project, c.id, to)
-      : callGateway(url, owner, 'projects.unshare', project, c.id)
+    const [file, name, ...args] = {
+      unshared: ['projects.json', 'projects.unshare', project, c.id] as const,
+      disabled: ['accounts.json', 'members.disable', c.id] as const,
+      view: ['projects.json', 'projects.share', project, c.id, to] as const,
+      edit: ['projects.json', 'projects.share', project, c.id, to] as const,
+    }[to]
+    const write = holdWrites(file)
+    const change = callGateway(url, owner, name, ...args)
     await vi.waitFor(() => expect(saving.waiting).toBe(1))
     const sent = await send('[]')
     write()

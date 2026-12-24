@@ -472,6 +472,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         people,
         worker,
         archive: new Archive(root),
+        lessened: endUnsent,
         online,
         presenceChanged: (notify) => {
           presenceChanged = notify
