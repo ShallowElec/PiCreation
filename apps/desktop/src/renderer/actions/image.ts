@@ -462,6 +462,7 @@ async function pressVariant(store: Store, id: string, said: SaidCost | undefined
  */
 async function showPrice(store: Store, id: string, recipe: Recipe): Promise<boolean> {
   try {
+    if (goesByFilm(readImage(store.state.doc.nodes[id])) && !(await allSaved('生成', []))) return true
     await cardsSaved(store, [id])
     const result = await api.check(id)
     const cost = variantCost(recipe, [{ result }], store.state.backend)
