@@ -1,8 +1,8 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
 // IPC and answers every request with the launch token by echoing it as JSON, with its arguments, the worker's address, the token in
 // its `--worker-token-file`, its `--plugin-catalog` and its `--sample-board`, except `<base>events` and `GET <base>mcp`, event streams
-// that send one event at once, with the id the gateway gave the request, and never end (`<base>events?late` opens only after the next message
-// of the gateway's, as one that message overtook, and is a line in `heard` meanwhile), `POST <base>busy`, whose JSON `{ runs, turns, films, exports, unsaved }` it reports as its
+// that send one event at once, with the id the gateway gave the request, and never end (`<base>events?late` opens only once the
+// gateway says that someone's rights changed, as one that message overtook, and is a line in `heard` meanwhile), `POST <base>busy`, whose JSON `{ runs, turns, films, exports, unsaved }` it reports as its
 // runs, agent turns, film jobs and exports under way and whether its changes could not be saved, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
 // asks it sends at once, as a kernel serving two pages may, and answers an array. An ask whose `request` is `'this'`
@@ -253,7 +253,7 @@ function fakeKernel() {
     if (message.type === 'rename') process.send({ type: 'answer', id: message.id })
     if (message.type !== 'shutdown') {
       hear(message)
-      for (const open of late.splice(0)) open()
+      if (message.type === 'revokeAccount') for (const open of late.splice(0)) open()
       return
     }
     if (stuck) return
