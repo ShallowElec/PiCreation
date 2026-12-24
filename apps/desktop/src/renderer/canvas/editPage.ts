@@ -152,17 +152,21 @@ function modelIn(info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, id: 
   return info.models.find((m) => m.id === id && (at === undefined || m.backend === at))
 }
 
-/** Whether the mask of an edit from words is a hint alone to the model it goes to: the one chosen, or else the one its `check` says. */
+/**
+ * Whether the mask of an edit from words is a hint alone to the model it goes to: the one chosen, or else the one its
+ * `check` says. Undefined for another step, and while no such model is known.
+ */
 export function hinted(
   data: Pick<StepDef['data'], 'settings'>,
   settings: Record<string, unknown>,
   check: StepCheck | undefined,
   info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>,
-): boolean {
+): boolean | undefined {
   const field = Object.entries(data.settings).find(([, f]) => f.type === 'model' && f.task === 'instruct-edit')?.[0]
-  if (field === undefined) return false
+  if (field === undefined) return undefined
   const id = settings[field] || check?.shown?.['instruct-edit']?.model
-  return typeof id === 'string' && hintsAt(modelIn(info, id))
+  const model = typeof id === 'string' ? modelIn(info, id) : undefined
+  return model && hintsAt(model)
 }
 
 /** What a person set a tool to before running it (`Step.draft`), and the step it comes after. */

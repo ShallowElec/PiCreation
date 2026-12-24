@@ -409,8 +409,8 @@ function Area({
   tool: NonNullable<ReturnType<typeof toolIn>>
   settings: Settings
   mayEdit: boolean
-  /** The model may change what is round the mask too. */
-  hint: boolean
+  /** Whether the model may change what is round the mask too, where that is to be said. */
+  hint: boolean | undefined
 }) {
   const mask = maskIn(c, settings)
   const field = c.data.settings[tool.key]
@@ -447,7 +447,7 @@ function Area({
           </button>
         )}
       </span>
-      {mask !== null && hint && <p className="quiet">选区只作提示，周围也可能改动</p>}
+      {mask !== null && hint !== undefined && <p className="quiet">{hint ? '选区只作提示，周围也可能改动' : '只改动选区内'}</p>}
     </div>
   )
 }
