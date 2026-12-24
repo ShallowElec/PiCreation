@@ -1178,7 +1178,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spent: (account) => spend.spent(account),
     openRequests: (account) => session?.openRequests(account) ?? [],
     llmSpent: (account) => spend.outsideRuns(account),
-    activity: (entry, account) => session?.withCost(entry, account) ?? entry,
+    activity: (entry, account) => session?.viewOf(entry, account) ?? entry,
   })
   const asks = new Ask({
     present: (client, scope, account) => clients.present(client, scope, account),
@@ -1251,6 +1251,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     spend,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     served: options.principalHeader !== undefined,
+    own: (account = OWNER) => ownActivity.of(account),
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })

@@ -2,6 +2,7 @@ import { fork, type ChildProcess } from 'node:child_process'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Credentials, LibraryState, LogLevel, PluginFix } from '@picreation/plugin-api'
+import { callUnderWay } from './activity'
 import { nothing, Starting } from './backend'
 import { oomKills } from './oomKills'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
@@ -392,7 +393,8 @@ export class PluginHost {
     const before = oomKills()
     let child: ChildProcess
     try {
-      child = fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() })
+      // It outlives the tool call that may have started it, and what it does later is none of that.
+      child = callUnderWay.exit(() => fork(HOST_ENTRY, [], { serialization: 'advanced', env: pluginEnvironment() }))
     } catch (error) {
       // As for want of memory. Not at once: whoever makes this host does not listen yet.
       return queueMicrotask(() => {

@@ -19,7 +19,7 @@ import { ASSET_ID } from './shared/image'
 export const ACTIVITY = 'agent/activity.jsonl'
 
 /** How large a file grows before its oldest entries are cut down, then left out. */
-export const ACTIVITY_LIMIT = 5 * 1024 * 1024
+const ACTIVITY_LIMIT = 5 * 1024 * 1024
 /** How much of the limit the entries kept whole take once it was reached, and all that are kept. */
 const WHOLE = 0.5
 const KEPT = 0.7
@@ -65,6 +65,9 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
 const lineSchema = entrySchema.partial().required({ id: true })
 type Line = z.infer<typeof lineSchema>
 
+/** Whether `entry` is of a setting put back as it was at once (`OwnActivity.record`), of which nothing is to be said. */
+export const isUnmade = ({ kind, changes }: Pick<ActivityEntry, 'kind' | 'changes'>): boolean => kind === 'setting' && changes?.length === 0
+
 /** What an old entry keeps once the file is too large: who, when, what it was called and how it ended. */
 const bare = ({ args: _args, targets: _targets, changes: _changes, more: _more, detail: _detail, ...kept }: ActivityEntry): ActivityEntry =>
   kept
@@ -77,14 +80,17 @@ function json(line: string): unknown {
   }
 }
 
-/** The entries `text` holds, by id and in order; `skipped` hears the number of each line that is none. */
-function entriesOf(text: string, skipped: (line: number) => void = () => undefined): Map<string, ActivityEntry> {
+/**
+ * The entries `text` holds, by id and in order; `skipped` hears the number of each line that is none, or a setting's
+ * where `settings` says that the file has none of those.
+ */
+function entriesOf(text: string, settings: boolean, skipped: (line: number) => void = () => undefined): Map<string, ActivityEntry> {
   const entries = new Map<string, ActivityEntry>()
   for (const [index, line] of text.split('\n').entries()) {
     if (!line) continue
     const read = lineSchema.safeParse(json(line))
     const whole = read.success && entrySchema.safeParse({ ...entries.get(read.data.id), ...read.data })
-    if (whole && whole.success) entries.set(whole.data.id, whole.data)
+    if (whole && whole.success && (settings || whole.data.kind !== 'setting')) entries.set(whole.data.id, whole.data)
     else skipped(index + 1)
   }
   return entries
@@ -95,6 +101,7 @@ function shrunk(entries: ReadonlyMap<string, ActivityEntry>, limit: number): Act
   const kept: ActivityEntry[] = []
   let size = 0
   for (const entry of [...entries.values()].reverse()) {
+    if (isUnmade(entry)) continue
     const whole = Buffer.byteLength(JSON.stringify(entry)) + 1
     const small = bare(entry)
     const fits = size + whole <= limit * WHOLE
@@ -120,6 +127,13 @@ export interface ActivityOptions {
   warn: (message: string) => void
   mode?: number
   limit?: number
+  /**
+   * Whether the file is a person's own, which says what was changed of their settings. A project's never does: it may come
+   * from someone else, and 撤销 of a setting puts back what its entry says.
+   */
+  settings?: boolean
+  /** Keeps other kernels that write the same file from it, until what this gives is called. */
+  lock?: () => Promise<() => Promise<void>>
 }
 
 export class Activity {
@@ -129,6 +143,8 @@ export class Activity {
   #entries: Map<string, ActivityEntry>
   /** The entries under way now; one without an outcome that is not among them never came to its end. */
   readonly #live = new Set<string>()
+  /** The runs held from before a restart until their person lets them go on. */
+  readonly #held = new Set<string>()
   /** The entries whose further changes are gathered before they are written. */
   readonly #gathered = new Map<string, Line>()
   #timer: NodeJS.Timeout | undefined
@@ -141,7 +157,7 @@ export class Activity {
   private constructor(file: string, options: ActivityOptions, entries: Map<string, ActivityEntry>, size: number) {
     this.#file = file
     this.#options = options
-    this.#lines = new Lines(file, options.mode)
+    this.#lines = new Lines(file, options.mode, options.lock)
     this.#entries = entries
     this.#size = size
     this.#limit = options.limit ?? ACTIVITY_LIMIT
@@ -149,15 +165,19 @@ export class Activity {
 
   /**
    * Reads the activity in `file`; none when it is not there. The line a crash left without its end is cut off, any other
-   * that is no entry is skipped, and a file that cannot be read has nothing to show but stops nobody: `warn` hears of each.
+   * that is no entry of its kind of file is skipped, and a file that cannot be read has nothing to show but stops nobody:
+   * `warn` hears of each.
    */
   static async open(file: string, options: ActivityOptions): Promise<Activity> {
     try {
       const text = await readFile(file, 'utf8')
       const whole = text.slice(0, text.lastIndexOf('\n') + 1)
       const size = Buffer.byteLength(whole)
-      if (whole !== text) await truncate(file, size)
-      const entries = entriesOf(whole, (line) => options.warn(`skipped line ${line} of ${file}, which is no activity`))
+      // Where others write too it may be a line just being written, and the next goes on a line of its own.
+      if (whole !== text && !options.lock) await truncate(file, size)
+      const entries = entriesOf(whole, options.settings ?? false, (line) =>
+        options.warn(`skipped line ${line} of ${file}, which is no activity`),
+      )
       return new Activity(file, options, entries, size)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') options.warn(`could not read ${file}: ${String(error)}`)
@@ -167,13 +187,21 @@ export class Activity {
 
   /** Records that `entry` began; `end` says how it ended. One known already goes on, as a run does after a restart. */
   begin(entry: ActivityEntry): void {
+    this.#held.delete(entry.id)
     this.#live.add(entry.id)
     if (this.#entries.has(entry.id)) this.#tell(entry.id)
     else this.#put(entry)
   }
 
+  /** Says of the entry `id`, which a restart cut off, that it waits for its person. */
+  hold(id: string): void {
+    this.#held.add(id)
+    this.retell(id)
+  }
+
   /** Adds `more` to the entry `id`, with its outcome. */
   end(id: string, more: Omit<Line, 'id'>): void {
+    this.#held.delete(id)
     this.#live.delete(id)
     this.#put({ id, ...more })
   }
@@ -241,7 +269,8 @@ export class Activity {
   }
 
   #view(entry: ActivityEntry): ActivityView {
-    return { ...entry, outcome: entry.outcome ?? (this.#live.has(entry.id) ? 'running' : 'unfinished') }
+    const { id, outcome } = entry
+    return { ...entry, outcome: outcome ?? (this.#live.has(id) ? 'running' : this.#held.has(id) ? 'paused' : 'unfinished') }
   }
 
   #tell(id: string | undefined): void {
@@ -298,7 +327,7 @@ export class Activity {
     this.#shrinking = true
     const rewritten = this.#lines.rewrite((text) => {
       // What was recorded while the file was read is only here, and what another kernel wrote only there.
-      const kept = shrunk(new Map([...entriesOf(text), ...this.#entries]), limit)
+      const kept = shrunk(new Map([...entriesOf(text, this.#options.settings ?? false), ...this.#entries]), limit)
       this.#entries = new Map(kept.map((entry) => [entry.id, entry]))
       const all = kept.map((entry) => `${JSON.stringify(entry)}\n`).join('')
       this.#size = Buffer.byteLength(all)
@@ -353,18 +382,23 @@ export class CallRecord {
   /** Whether the person said yes to any, and how long they took over all. */
   agreed = false
   waited = 0
+  /** Whether it has ended: what goes on in its context since, as a program it started, is not its doing. */
+  over = false
 
   constructor(id: string) {
     this.id = id
   }
 
-  /** One of its commands changed what `of` says. */
-  wrote(of: Pick<ActivityEntry, 'targets' | 'changes'>): void {
+  /** One of its commands changed what `of` says; whether it still takes that. */
+  wrote(of: Pick<ActivityEntry, 'targets' | 'changes'>): boolean {
+    if (this.over) return false
     this.changes = joined(this.changes, of.changes ?? [])
     this.targets = [...new Map([...this.targets, ...(of.targets ?? [])].map((target) => [target.id, target])).values()]
+    return true
   }
 
   answered(action: AskAnswer['action'], ms: number): void {
+    if (this.over) return
     this.answer = action
     this.agreed ||= action === 'accept'
     this.waited += ms

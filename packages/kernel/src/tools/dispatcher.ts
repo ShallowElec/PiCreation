@@ -9,7 +9,7 @@ import type { Actor, Change, EdgeRecord, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
-import { callUnderWay, CallRecord } from '../activity'
+import { callUnderWay, CallRecord, type Activity } from '../activity'
 import { atMost, declared, nameOf } from '../activityChanges'
 import type { AskVia } from '../ask'
 import type { Grants } from '../permissions'
@@ -90,6 +90,8 @@ export interface DispatcherOptions {
   plans: Plans
   spend: Pick<SpendGate, 'run'>
   ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
+  /** The person's own activity, for a call their agent makes while no project is open; none to do without. */
+  own?(account: string | undefined): Promise<Activity | null>
   /** Whether the kernel serves members, whose agents are told no folder of the server's. */
   served?: boolean
   /** Reports a tool that failed in a way it did not name, or a call the ledger could not record, for the log. */
@@ -131,10 +133,13 @@ export class Dispatcher {
 
   /**
    * Calls tool `name` with `rawArgs` as the model gave them. A plan approved for the caller's turn takes the place of the
-   * scope's allowance. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it.
+   * scope's allowance. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it, and where
+   * that cannot be the call goes on all the same.
    */
   async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
-    const { record, ended } = this.#recorded(name, rawArgs, caller)
+    const session = this.#openSession()
+    const activity = session ? session.activity : await this.#own(caller)
+    const { record, ended } = this.#recorded(activity, session, name, rawArgs, caller)
     let failure: unknown
     const result = await callUnderWay.run(record, () =>
       this.#answered(name, rawArgs, caller, scope, record, (error) => {
@@ -147,23 +152,53 @@ export class Dispatcher {
 
   /** Records a call that was turned away before it could be made, for `error`, as one of a task there is none of. */
   turnedAway(name: string, rawArgs: unknown, caller: CallerContext, error: KernelError): void {
-    this.#recorded(name, rawArgs, caller).ended({ text: error.message, isError: true }, error)
+    const say = (activity: Activity | undefined) =>
+      this.#recorded(activity, session, name, rawArgs, caller).ended({ text: error.message, isError: true }, error)
+    const session = this.#openSession()
+    if (session) say(session.activity)
+    else void this.#own(caller).then(say)
   }
 
-  /** The record of a call that begins now, and what has 活动 say how it ended; with no project open there is none to say it in. */
-  #recorded(name: string, rawArgs: unknown, caller: CallerContext) {
+  async #own({ account }: CallerContext): Promise<Activity | undefined> {
+    try {
+      return (await this.#options.own?.(account)) ?? undefined
+    } catch (error) {
+      this.#options.error(`could not open the person's activity: ${messageOf(error)}`)
+      return undefined
+    }
+  }
+
+  /** What `work` gives; undefined when it throws, which the log hears: no call is held up by what is said of it. */
+  #tried<T>(name: string, work: () => T): T | undefined {
+    try {
+      return work()
+    } catch (error) {
+      this.#options.error(`could not record tool ${name.slice(0, 64)} in the activity: ${messageOf(error)}`)
+      return undefined
+    }
+  }
+
+  /** The record of a call that begins now, and what has `activity` say how it ended. */
+  #recorded(activity: Activity | undefined, session: Session | undefined, name: string, rawArgs: unknown, caller: CallerContext) {
     const { registry } = this.#options
     const record = new CallRecord(randomUUID())
-    const session = this.#openSession()
-    const activity = session?.activity
-    if (!session || !activity) return { record, ended: () => undefined }
+    if (!activity)
+      return {
+        record,
+        ended: () => {
+          record.over = true
+        },
+      }
     const def = registry.get(name)
     const at = Date.now()
     if (caller.turn !== undefined) {
-      const label = caller.turnLabel ?? this.#tasks.get(session)?.get(caller.turn)
+      const label = caller.turnLabel ?? (session && this.#tasks.get(session)?.get(caller.turn))
       record.task = { turn: caller.turn, ...(label === undefined ? {} : { task: label.replace(AGENT_LABEL, '') }) }
     }
-    const args = def && declared(registry.marked(def), rawArgs, activity.cut)
+    const args = this.#tried(name, () => {
+      const kept = def && declared(registry.marked(def), rawArgs, activity.cut)
+      return kept !== undefined && JSON.stringify(kept).length <= MAX_TEXT ? kept : undefined
+    })
     const entry: ActivityEntry = {
       id: record.id,
       at,
@@ -175,26 +210,33 @@ export class Dispatcher {
       title: def?.title ?? '未知工具',
       tool: name.slice(0, 64),
       ...(def ? { effect: def.effect } : {}),
-      ...(args === undefined || JSON.stringify(args).length > MAX_TEXT ? {} : { args }),
+      ...(args === undefined ? {} : { args }),
     }
     // A look that never ended is nobody's loss, so it is written once, as it ends.
     const looks = def?.effect === 'read'
-    if (!looks) activity.begin(entry)
+    if (!looks) this.#tried(name, () => activity.begin(entry))
     const ended = (result: ToolResult, failure: unknown) => {
-      const names = record.targets.length
-        ? record.targets
-        : record.given.map((id) => ({ id, name: nameOf(session.bus.document, id) })).slice(0, MAX_TARGETS)
-      const more = {
-        ms: Date.now() - at,
-        ...record.task,
-        ...(names.length ? { targets: names } : {}),
-        ...atMost(record.changes),
-        ...(record.agreed ? { agreed: true } : {}),
-        ...(record.waited ? { waited: record.waited } : {}),
-        ...outcomeOf(record, { ...result, text: activity.cut(result.text) }, failure, caller.signal.aborted),
-      }
-      if (looks) activity.add({ ...entry, ...more })
-      else activity.end(record.id, more)
+      record.over = true
+      const ms = Date.now() - at
+      const say = (more: Omit<Partial<ActivityEntry>, 'id'>) =>
+        looks ? activity.add({ ...entry, ...more }) : activity.end(record.id, more)
+      const said = this.#tried(name, () => {
+        const names = record.targets.length
+          ? record.targets
+          : record.given.slice(0, MAX_TARGETS).map((id) => ({ id, name: session ? nameOf(session.bus.document, id) : '' }))
+        say({
+          ms,
+          ...record.task,
+          ...(names.length ? { targets: names } : {}),
+          ...atMost(record.changes),
+          ...(record.agreed ? { agreed: true } : {}),
+          ...(record.waited ? { waited: record.waited } : {}),
+          ...outcomeOf(record, { ...result, text: activity.cut(result.text) }, failure, caller.signal.aborted),
+        })
+        return true
+      })
+      // How it ended at least, or it would seem to go on for good.
+      if (!said) this.#tried(name, () => say({ ms, outcome: result.isError ? 'failed' : 'done' }))
     }
     return { record, ended }
   }

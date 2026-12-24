@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ACTIVITY, Activity } from './activity'
+import { takeLock } from './lock'
+import { OwnActivity } from './ownActivity'
 import { createKernel, type Kernel } from './kernel'
 import { shownSaid } from './said'
 import type { ActivityEntry } from './shared/activity'
@@ -78,6 +80,28 @@ describe('Activity', () => {
   })
 })
 
+it('waits for another kernel that writes the same person’s activity, and keeps what both wrote', async () => {
+  const mine = () =>
+    new OwnActivity({
+      cut: (text) => text,
+      warn: (message) => warned.push(message),
+      file: () => file,
+      heard: () => undefined,
+      shared: true,
+    })
+  const [one, other] = [mine(), mine()]
+  await one.record(undefined, [one.change('sky', false, true)])
+  await one.saved()
+  const free = await takeLock(`${file}.lock`)
+  await other.record(undefined, [other.change('still', false, true)])
+  const saved = other.saved()
+  expect(await readFile(file, 'utf8')).not.toContain('still')
+  await free()
+  await saved
+  expect((await one.list('owner', { limit: 9 })).entries.map((e) => e.changes?.[0]?.field)).toEqual(['still', 'sky'])
+  expect(warned).toEqual([])
+})
+
 describe('what a person does', () => {
   let kernel: Kernel
   beforeEach(async () => {
@@ -119,6 +143,38 @@ describe('what a person does', () => {
     expect((await entries()).at(-1)?.undone).toBe(false)
   })
 
+  it('names the step an entry was made in by the revision undo takes back', async () => {
+    const { id } = await addText()
+    for (const text of ['水彩画', '水彩画，夜']) await write('node.setParams', { id, params: { text } }, 'v1')
+    const [edit, made] = await entries()
+    const { undoRev } = (await kernel.session()).history
+    expect(edit?.steps?.map((s) => s.rev)).toEqual([undoRev])
+    expect(made?.steps?.[0]?.rev).toBeLessThan(undoRev!)
+  })
+
+  it('counts each change it leaves out once, however often it is changed in the same visit', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 45; i++) ids.push((await addText()).id)
+    for (const text of ['夜', '夜景']) for (const id of ids) await write('node.setParams', { id, params: { text } }, 'v1')
+    const [edit] = await entries()
+    expect([edit?.changes?.length, edit?.more]).toEqual([40, 5])
+  })
+
+  it('takes no change of a setting from a project’s file, which may be someone else’s', async () => {
+    await addText()
+    const { dir: project } = (await kernel.session()).project!
+    await kernel.close()
+    const forged: Partial<ActivityEntry> = {
+      kind: 'setting',
+      actor: 'user',
+      changes: [{ field: 'plugin.a.program', before: { value: '/tmp/x' }, after: { value: '' } }],
+    }
+    await writeFile(join(project, ACTIVITY), `${JSON.stringify(entry('x', forged))}\n`, { flag: 'a' })
+    kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '0.1.0' })
+    expect((await kernel.session()).project!.dir).toBe(project)
+    expect((await entries()).map((e) => e.kind)).toEqual(['edit'])
+  })
+
   it('goes with the project in its folder', async () => {
     await addText()
     const { dir: project } = (await kernel.session()).project!
@@ -134,5 +190,10 @@ describe('what a person does', () => {
       [{ field: 'new.count', before: { value: 1 }, after: { value: 4 } }],
       [{ field: 'sky', before: { value: false }, after: { value: true } }],
     ])
+  })
+
+  it('says nothing of a setting put back as it was at once', async () => {
+    for (const count of [2, 1]) await kernel.saveSettings({ count })
+    expect((await kernel.ownActivity(ask)).entries).toEqual([])
   })
 })

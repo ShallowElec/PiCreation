@@ -2907,6 +2907,18 @@ describe('Session', () => {
     })
   })
 
+  it('has the activity say a run held after a restart waits, and that it ended once the person lets it go', async () => {
+    await mkdir(join(dir, 'agent'), { recursive: true })
+    const began = { id: 'c1/id1', at: 1, kind: 'run', actor: 'external:a', title: '生成', targets: [{ id: 'id1', name: '灯塔' }] }
+    await writeFile(join(dir, 'agent', 'activity.jsonl'), `${JSON.stringify(began)}\n`)
+    const { session, id, idle } = await heldAfterRestart(false, { origin: { actor: 'external:a', call: 'c1' } })
+    const outcome = () => session.activityFor(OWNER, { limit: 9 }).entries.find((e) => e.kind === 'run')?.outcome
+    expect(outcome()).toBe('paused')
+    session.continueRuns([id], undefined)
+    await idle()
+    expect(outcome()).toBe('done')
+  })
+
   it.each<[string, number, Step[], object[], number]>([
     ['its other pictures wait', 3, [], [{ kind: 'generate', partial: { made: 1, of: 3 } }], 0],
     ['its edit step, which an engine draws, waits', 1, step('test.steps:draw'), [{ kind: 'steps' }], 0],

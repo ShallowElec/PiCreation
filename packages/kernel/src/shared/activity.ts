@@ -72,8 +72,13 @@ export interface ActivityEntry {
 
 /** An entry as a page gets it. `cost` is from the ledger, and only of what the person asking may see. */
 export interface ActivityView extends Omit<ActivityEntry, 'outcome'> {
-  /** `running` while it goes on; `unfinished` when the app ended before it did. */
-  outcome: ActivityOutcome | 'running' | 'unfinished'
+  /** `running` while it goes on; `paused`, a run held since a restart; `unfinished` when the app ended before it did. */
+  outcome: ActivityOutcome | 'running' | 'paused' | 'unfinished'
+  /**
+   * The steps of the undo history it was made in, while the project is not closed: `rev` is the revision a step had last
+   * written at by then (`History.undoRev`), which a later entry of the same step may know better.
+   */
+  steps?: { id: number; rev: number }[]
   cost?: Cost[]
 }
 

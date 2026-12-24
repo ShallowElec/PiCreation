@@ -9,12 +9,12 @@ export function agentRoutes(agent: AgentService, { ownActivity }: Pick<KernelPar
   return {
     agentAbort: (ctx) => agent.abort(ctx),
     async agentLogin(provider, type, ctx) {
-      await agent.login(provider, type, ctx)
-      await ownActivity.record(ctx.principal, [{ field: `agentLogin.${provider}`, title: provider, secret: 'replaced' }])
+      const title = await agent.login(provider, type, ctx)
+      await ownActivity.record(ctx.principal, [{ field: `agentLogin.${provider}`, title, secret: 'replaced' }], '登录')
     },
     async agentLogout(provider, ctx) {
-      await agent.logout(provider, accountOf(ctx.principal))
-      await ownActivity.record(ctx.principal, [{ field: `agentLogin.${provider}`, title: provider, secret: 'removed' }])
+      const title = await agent.logout(provider, accountOf(ctx.principal))
+      await ownActivity.record(ctx.principal, [{ field: `agentLogin.${provider}`, title, secret: 'removed' }], '退出登录')
     },
     agentNew: (ctx) => agent.reset(ctx),
     agentPrompt: (text, ctx) => agent.prompt(text, ctx),

@@ -160,6 +160,17 @@ export const PERSON_FILES = {
   activity: 'activity.jsonl',
 } as const
 
+/** Takes the lock `lock` of a file in a person's folder, once another of their kernels writing that has let it go. */
+export async function lockOnceFree(lock: string): Promise<() => Promise<void>> {
+  for (const deadline = Date.now() + VAULT_WAIT_MS; ; await delay(VAULT_RETRY_MS)) {
+    try {
+      return await takeLock(lock)
+    } catch (error) {
+      if (!(error instanceof Held) || Date.now() > deadline) throw error
+    }
+  }
+}
+
 /**
  * The vault of one person on a server, in their folder `dir`: `vault/credentials.bin`, keyed by `vault.key` beside it
  * (`readKey`), never by the machine, so it opens in a new container. Every project kernel the person has open reads and
@@ -185,23 +196,13 @@ export function personVault(dir: string): Vault {
     if (of !== kept.of) kept = { secrets: of ? unseal(readFileSync(file), readKey(key)) : {}, of }
     return kept.secrets
   }
-  /** The lock, once another kernel changing the vault has let it go. */
-  const locked = async (): Promise<() => Promise<void>> => {
-    for (const deadline = Date.now() + VAULT_WAIT_MS; ; await delay(VAULT_RETRY_MS)) {
-      try {
-        return await takeLock(join(dir, PERSON_FILES.vault, '.lock'))
-      } catch (error) {
-        if (!(error instanceof Held) || Date.now() > deadline) throw error
-      }
-    }
-  }
   let changing: Promise<unknown> = Promise.resolve()
   return {
     read,
     change(change) {
       const changed = changing.then(async () => {
         await mkdir(dirname(file), { recursive: true })
-        const unlock = await locked()
+        const unlock = await lockOnceFree(join(dir, PERSON_FILES.vault, '.lock'))
         try {
           const next = change(read())
           await replace(file, seal(next, readKey(key)))

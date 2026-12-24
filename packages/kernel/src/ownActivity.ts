@@ -4,9 +4,10 @@
  */
 import { randomUUID } from 'node:crypto'
 import { equal } from '@picreation/core'
-import { Activity, type ActivityOptions } from './activity'
+import { Activity, isUnmade, type ActivityOptions } from './activity'
 import { settingValue } from './activityChanges'
 import { accountOf, actorOf, namedAccount } from './auth'
+import { lockOnceFree } from './secrets'
 import type { ActivityChange, ActivityPage, ActivityView } from './shared/activity'
 import type { Principal } from './shared/auth'
 
@@ -32,7 +33,7 @@ const GROUPS: ReadonlySet<string> = new Set(['agent', 'keys', 'taskModels'])
 
 type Values = Readonly<Record<string, unknown>>
 
-export interface OwnActivityOptions extends Omit<ActivityOptions, 'limit' | 'mode'> {
+export interface OwnActivityOptions extends Pick<ActivityOptions, 'cut' | 'warn'> {
   /** Where the activity of `account` is; null where they have no folder of their own. */
   file(account: string): string | null
   /** Hears each entry of `account`'s as it is added or changed, and none as their file fails to be written or is again. */
@@ -71,30 +72,37 @@ export class OwnActivity {
 
   /**
    * Records `changes` of the settings of `principal`'s person, made as them; of several of one setting in a row it says
-   * the first value and the last. The setting is saved by now, so what keeps it from being recorded is the log's to say.
+   * the first value and the last, and nothing where those are the same. `title` says what was done, where that is not
+   * plain from the change. The setting is saved by now, so what keeps it from being recorded is the log's to say.
    */
-  async record(principal: Principal | undefined, changes: readonly ActivityChange[]): Promise<void> {
+  async record(principal: Principal | undefined, changes: readonly ActivityChange[], title?: string): Promise<void> {
     try {
-      await this.#record(principal, changes)
+      await this.#record(principal, changes, title)
     } catch (error) {
       this.#options.warn(`could not record a change of settings: ${String(error)}`)
     }
   }
 
-  async #record(principal: Principal | undefined, changes: readonly ActivityChange[]): Promise<void> {
+  async #record(principal: Principal | undefined, changes: readonly ActivityChange[], title: string | undefined): Promise<void> {
     if (!changes.length) return
     const account = accountOf(principal)
-    const activity = await this.#of(account)
+    const activity = await this.of(account)
     if (!activity) return
     const [at, actor] = [Date.now(), actorOf(principal)]
     for (const change of changes) {
       const same = activity
         .newest(LOOKED)
-        .find((e) => e.actor === actor && e.changes?.[0]?.field === change.field && at - e.at - (e.ms ?? 0) < SAME_MS)
+        .find(
+          (e) => e.kind === 'setting' && e.actor === actor && e.changes?.[0]?.field === change.field && at - e.at - (e.ms ?? 0) < SAME_MS,
+        )
       const was = same?.changes?.[0]
       if (same && was && !change.secret) {
         const { after: _after, ...first } = was
-        activity.amend(same.id, { ms: at - same.at, changes: [{ ...first, ...(change.after ? { after: change.after } : {}) }] })
+        const back = !!first.before && 'value' in first.before && equal(first.before, change.after)
+        activity.amend(same.id, {
+          ms: at - same.at,
+          changes: back ? [] : [{ ...first, ...(change.after ? { after: change.after } : {}) }],
+        })
         continue
       }
       activity.add({
@@ -103,7 +111,7 @@ export class OwnActivity {
         kind: 'setting',
         actor,
         ...(principal?.account === undefined ? {} : { account, name: namedAccount(principal).name }),
-        title: change.secret ? (change.secret === 'removed' ? '移除密钥' : '更换密钥') : '修改设置',
+        title: title ?? (change.secret ? (change.secret === 'removed' ? '移除密钥' : '更换密钥') : '修改设置'),
         changes: [change],
         outcome: 'done',
       })
@@ -115,8 +123,9 @@ export class OwnActivity {
       await (await this.#open.get(account))?.saved()
       this.#open.delete(account)
     }
-    const activity = await this.#of(account)
-    return { entries: [], more: false, ...activity?.list(limit, before), turns: {}, unsaved: activity?.unsaved ?? false }
+    const activity = await this.of(account)
+    const { entries, more } = activity?.list(limit, before) ?? { entries: [], more: false }
+    return { entries: entries.filter((e) => !isUnmade(e)), more, turns: {}, unsaved: activity?.unsaved ?? false }
   }
 
   /** Waits for what was recorded to be written. */
@@ -124,15 +133,22 @@ export class OwnActivity {
     await Promise.all([...this.#open.values()].map(async (open) => (await open)?.saved()))
   }
 
-  #of(account: string): Promise<Activity | null> {
-    const { cut, warn, heard } = this.#options
+  /** The record of `account`, which also has the calls their agents made while no project was open; null where they have no folder. */
+  of(account: string): Promise<Activity | null> {
+    const { cut, warn, heard, shared } = this.#options
     const known = this.#open.get(account)
     if (known) return known
     const file = this.#options.file(account)
     const open =
       file === null
         ? Promise.resolve(null)
-        : Activity.open(file, { cut, warn, mode: 0o600 }).then((activity) => {
+        : Activity.open(file, {
+            cut,
+            warn,
+            mode: 0o600,
+            settings: true,
+            ...(shared ? { lock: () => lockOnceFree(`${file}.lock`) } : {}),
+          }).then((activity) => {
             activity.listen((entry) => heard(account, entry, activity.unsaved))
             return activity
           })

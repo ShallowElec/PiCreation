@@ -205,7 +205,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     activity,
     (actor) => parts.personAt(actor)?.name,
   )
-  activity.listen((entry) => emit('activity', entry ? { entry: session.withCost(entry, OWNER) } : { unsaved: activity.unsaved }))
+  activity.listen((entry) => emit('activity', entry ? { entry: session.viewOf(entry, OWNER) } : { unsaved: activity.unsaved }))
   session.films.listen((job) => emit('filmJob', job))
   resuming = true
   session.resume()

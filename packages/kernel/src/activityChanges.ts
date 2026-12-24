@@ -104,8 +104,30 @@ export const atMost = (changes: ActivityChange[]): Pick<ActivityEntry, 'changes'
   ...(changes.length > MOST ? { more: changes.length - MOST } : {}),
 })
 
-/** What a field is called that holds a secret, whatever tool declares it. */
-const SECRET = /token|secret|passw|credential|authorization|cookie|(?:api|access|private)[_-]?key|^key$/i
+/** The words in the name of a field that holds a secret, whatever tool declares it, and such words written as part of one. */
+const SECRET = new Set(['auth', 'bearer', 'jwt', 'otp', 'pass', 'passcode', 'pin', 'pwd', 'sig', 'signature'])
+const SECRET_IN = /token|secret|passw|passphrase|credential|authori[sz]ation|cookie|(?:api|access|private|licen[cs]e)key/
+/** What stands before the `key` that is none to anything. */
+const PLAIN_KEY = new Set(['cache', 'foreign', 'group', 'idempotency', 'primary', 'public', 'sort'])
+/** The fields that name what a `value` beside them is, as in a list of headers. */
+const NAMES = ['name', 'key', 'header', 'field']
+
+/** Whether a field or header called `name` holds a secret: `apiKey`, `hf_key`, `X-Auth-Token`, `passphrase`. */
+function isSecret(name: string): boolean {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+  const key = /^keys?$/.test(words.at(-1) ?? '') && !PLAIN_KEY.has(words.at(-2) ?? '')
+  return key || words.some((word) => SECRET.has(word)) || SECRET_IN.test(words.join(''))
+}
+
+/** Whether field `key` of `value` is to be left out: never a number or a switch, which are no secrets, as `maxTokens` is none. */
+function hides(value: Record<string, unknown>, key: string): boolean {
+  if (typeof value[key] === 'number' || typeof value[key] === 'boolean') return false
+  if (key === 'value') return NAMES.some((name) => typeof value[name] === 'string' && isSecret(value[name]))
+  return isSecret(key) && !(key === 'key' && 'value' in value)
+}
 
 type Schema = z.core.JSONSchema.JSONSchema
 
@@ -129,8 +151,8 @@ export function declared(root: Schema, value: unknown, cut: Cut, schema: z.core.
   for (const branch of branches) Object.assign(kept, declared(root, value, cut, branch))
   for (const [key, of] of Object.entries(schema.properties ?? {})) {
     if (!Object.hasOwn(value, key)) continue
-    const given = (value as Record<string, unknown>)[key]
-    const read = SECRET.test(key) ? '••••' : declared(root, given, cut, of)
+    const given = value as Record<string, unknown>
+    const read = hides(given, key) ? '••••' : declared(root, given[key], cut, of)
     if (read !== undefined) kept[key] = read
   }
   return kept

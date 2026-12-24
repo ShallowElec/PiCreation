@@ -22,7 +22,7 @@ import {
 } from '@picreation/core'
 import { callUnderWay, type Activity } from './activity'
 import { atMost, changesOf, joined, nameOf as nameIn } from './activityChanges'
-import type { ActivityPage, ActivityView } from './shared/activity'
+import type { ActivityChange, ActivityEntry, ActivityPage, ActivityView } from './shared/activity'
 import { aiLabel, APP } from './shared/aiLabel'
 import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
@@ -415,8 +415,13 @@ export class Session {
   readonly #nameOf: (actor: Actor) => string | undefined
   /** The entries of 活动 each step of the undo history was made in, by the step. */
   readonly #stepEntries = new Map<number, string[]>()
+  /** The steps each of those entries was made in, and the revision each step last wrote at (`ActivityView.steps`). */
+  readonly #entrySteps = new Map<string, Set<number>>()
+  readonly #stepRevs = new Map<number, number>()
+  /** All changes of the entries that leave some out (`atMost`). */
+  readonly #long = new Map<string, ActivityChange[]>()
   /** The runs under way that 活动 follows, by their picture, with what that showed as they began. */
-  readonly #runEntries = new Map<string, { call: string; at: number; shown: string | undefined; cancelled?: true }>()
+  readonly #runEntries = new Map<string, { call: string; at: number; shown: string | undefined; held: boolean; cancelled?: true }>()
   readonly #unsubscribe: () => void
   readonly #saveDocument: (again?: boolean) => void
   #lastWrite = Promise.resolve()
@@ -3127,23 +3132,22 @@ export class Session {
     const { activity } = this
     if (!activity) return
     const of = changesOf(changes, this.bus.document, activity.cut)
-    const entries = this.#stepEntries.get(id) ?? []
+    this.#stepRevs.set(id, this.bus.rev)
     const call = callUnderWay.getStore()
-    if (kind === 'done' && call) {
-      call.wrote(of)
-      if (!entries.includes(call.id)) this.#stepEntries.set(id, [...entries, call.id])
-      return
-    }
+    if (kind === 'done' && call?.wrote(of)) return this.#madeIn(id, call.id)
     const at = Date.now()
+    const entries = this.#stepEntries.get(id) ?? []
     const [last] = entries.slice(-1)
     const known = last === undefined ? undefined : activity.get(last)
-    if (kind === 'done' && known) {
+    if (kind === 'done' && known?.kind === 'edit') {
       const targets = [...new Map([...(known.targets ?? []), ...(of.targets ?? [])].map((target) => [target.id, target])).values()]
-      activity.amend(known.id, { ms: at - known.at, targets, ...atMost(joined(known.changes ?? [], of.changes ?? [])) })
+      const all = joined(this.#long.get(known.id) ?? known.changes ?? [], of.changes ?? [])
+      activity.amend(known.id, { ms: at - known.at, targets, ...this.#shortened(known.id, all) })
       return
     }
     const entry = randomUUID()
     const name = this.#nameOf(actor)
+    if (kind === 'done') this.#madeIn(id, entry)
     activity.add({
       id: entry,
       at,
@@ -3155,12 +3159,24 @@ export class Session {
       ...(turn === undefined || turn.startsWith(visitTurn('')) ? {} : { turn }),
       title: label,
       targets: of.targets ?? [],
-      ...atMost(of.changes ?? []),
+      ...this.#shortened(entry, of.changes ?? []),
       outcome: 'done',
       ...(kind === 'done' || !entries.length ? {} : { of: entries }),
     })
-    if (kind === 'done') this.#stepEntries.set(id, [entry])
-    else for (const each of entries) activity.amend(each, { undone: kind === 'undo' })
+    if (kind !== 'done') for (const each of entries) activity.amend(each, { undone: kind === 'undo' })
+  }
+
+  #madeIn(step: number, entry: string): void {
+    const entries = this.#stepEntries.get(step) ?? []
+    if (!entries.includes(entry)) this.#stepEntries.set(step, [...entries, entry])
+    this.#entrySteps.set(entry, (this.#entrySteps.get(entry) ?? new Set()).add(step))
+  }
+
+  /** `changes` as `entry` holds them, all of which are remembered where it leaves some out, for those that join them. */
+  #shortened(entry: string, changes: ActivityChange[]): Pick<ActivityEntry, 'changes' | 'more'> {
+    const kept = atMost(changes)
+    if (kept.more !== undefined) this.#long.set(entry, changes)
+    return kept
   }
 
   /** Has 活动 say of each run that something asked for how it goes: as it begins, and once it is over what it made or why not. */
@@ -3195,12 +3211,19 @@ export class Session {
       })
     }
     for (const r of runs) {
+      if (r.state === 'failed') continue
       // One held from before a restart goes on only once its person lets it.
-      if (r.state === 'failed' || (r.state === 'queued' && r.paused) || this.#runEntries.has(r.node)) continue
+      const held = r.state === 'queued' && !!r.paused
+      const followed = this.#runEntries.get(r.node)
+      if (followed && (held || !followed.held)) continue
       const origin = this.runs.origin(r.node)
       if (origin?.call === undefined) continue
       const at = Date.now()
-      this.#runEntries.set(r.node, { call: origin.call, at, shown: shows(r.node) })
+      this.#runEntries.set(r.node, { call: origin.call, at, shown: shows(r.node), held })
+      if (held) {
+        activity.hold(runEntry(origin.call, r.node))
+        continue
+      }
       const by = activity.get(origin.call)
       const name = by?.name ?? origin.accountName
       activity.begin({
@@ -3227,15 +3250,20 @@ export class Session {
     const { entries, more } = this.activity?.list(limit, before) ?? { entries: [], more: false }
     const turns = new Set(entries.flatMap((e) => (e.turn !== undefined && this.#theirs(e, account) ? [e.turn] : [])))
     return {
-      entries: entries.map((entry) => this.withCost(entry, account)),
+      entries: entries.map((entry) => this.viewOf(entry, account)),
       more,
       turns: Object.fromEntries([...turns].map((turn) => [turn, this.ledger.turn(turn).total])),
       unsaved: this.activity?.unsaved ?? false,
     }
   }
 
-  /** `entry` with what it cost, as the ledger has it, where `account` may see that. */
-  withCost(entry: ActivityView, account: string): ActivityView {
+  /** `entry` with the steps it was made in and, where `account` may see that, with what it cost, as the ledger has it. */
+  viewOf(entry: ActivityView, account: string): ActivityView {
+    const steps = [...(this.#entrySteps.get(entry.id) ?? [])].flatMap((id) => {
+      const rev = this.#stepRevs.get(id)
+      return rev === undefined ? [] : [{ id, rev }]
+    })
+    if (steps.length) entry = { ...entry, steps }
     if (!this.#theirs(entry, account)) return entry
     const [call, node] = entry.kind === 'run' ? callOfRun(entry.id) : [entry.id, undefined]
     const cost = this.ledger.call(call, node)
