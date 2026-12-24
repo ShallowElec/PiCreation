@@ -1494,6 +1494,7 @@ export class Session {
           ...(r.charged && (status === 'lost' || status === 'stopped') ? { unfetched: true as const } : {}),
           ...(own && this.#reconnects(r) ? { reconnects: true as const } : {}),
           ...(this.#outdated(r) ? { outdated: true as const } : {}),
+          ...(r.empty ? { empty: r.charged ? ('charged' as const) : ('unsure' as const) } : {}),
           ...(status === 'unknown' && state !== undefined ? { missing: true as const } : {}),
           ...(own && state !== undefined && ['lost', 'stopped', 'unknown'].includes(status) ? { checkable: true as const } : {}),
           ...(this.#kept.unsaved ? { unsaved: true as const } : {}),

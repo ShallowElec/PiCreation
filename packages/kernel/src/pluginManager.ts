@@ -472,7 +472,7 @@ export class PluginManager {
         const result = checkedMade(made, resuming ? '恢复任务' : '生成结果')
         if (progressError) {
           // A bad progress event must not discard a finished picture the person already paid for.
-          if (!result.outputs.length) throw progressError
+          if (!result.outputs.length && !result.cost) throw progressError
           this.#o.logs.add('kernel', 'warn', `${backend} ${progressError.message}`)
         }
         // It is kept with the result, so it goes wherever the project does. One too long is no reason to lose the picture.

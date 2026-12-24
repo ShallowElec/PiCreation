@@ -315,6 +315,52 @@ describe('a provider definition', () => {
     expect(heard).toEqual(['sending', 'submitted'])
   })
 
+  /** The provider, whose answers name their charge, and a refusal in place of a picture. */
+  const charging = {
+    ...definition,
+    operations: Object.fromEntries(
+      Object.entries(definition.operations).map(([name, op]) => [
+        name,
+        { ...op, cost: [{ path: 'response.charged', rate: 0.01 }], outputs: { ...op.outputs, refusal: [{ path: 'blocked' }] } },
+      ]),
+    ),
+  }
+  const DONE = { status: 'done', video: { url: 'https://files.demo.test/clip.mp4' } }
+  const EMPTY_FILE = { bytes: new Uint8Array() }
+  const cost = { amount: 0.2, currency: 'USD' }
+  it.each<[string, Json, object, string[]]>([
+    ['is done and names its charge', { status: 'done', charged: 20 }, { empty: 'done', cost }, []],
+    ['is done and names no charge', { status: 'done' }, { empty: 'done' }, []],
+    ['is done and names a charge of nothing', { status: 'done', charged: 0 }, {}, ['ended']],
+    ['gives a file that is none and names its charge', { ...DONE, charged: 20 }, { empty: 'done', cost }, []],
+    ['gives a file that is none for nothing', { ...DONE, charged: 0 }, {}, ['ended']],
+    ['gives a file that is none and names no charge', DONE, { code: 'unfetched' }, []],
+    ['refuses what it did and names its charge', { status: 'done', blocked: true, charged: 20 }, { empty: 'over', cost }, []],
+    ['refuses what it did', { status: 'done', blocked: true }, {}, ['ended']],
+    ['fails and names its charge', { status: 'failed', charged: 20 }, { empty: 'over', cost }, []],
+    ['fails', { status: 'failed' }, {}, ['ended']],
+  ])('says what is known of the money when a job %s', async (_, answer, said, ended) => {
+    fake = await fakeProvider({
+      'POST api.demo.test/v1/videos': { json: { id: 'job-1' } },
+      'GET api.demo.test/v1/videos/job-1': { json: answer },
+      [FILE]: EMPTY_FILE,
+    })
+    const heard: string[] = []
+    const error: unknown = await runOn(createProvider(charging, {}, fake), video, { heard }).catch((e: unknown) => e)
+    const { code, empty, cost: charged } = error as Record<string, unknown>
+    expect({ code, empty, cost: charged }).toEqual({ code: undefined, empty: undefined, cost: undefined, ...said })
+    expect(heard).toEqual(['sending', 'submitted', ...ended])
+  })
+
+  it('names the charge of an answer its plugin finds no picture in', async () => {
+    fake = await fakeProvider({ 'POST api.demo.test/v1/images': { json: { charged: 20 } } })
+    const response = () => {
+      throw new Error('平台未返回图片')
+    }
+    const failure = runOn(createProvider(charging, { response }, fake), { model: 'pic' })
+    await expect(failure).rejects.toMatchObject({ message: '平台未返回图片', empty: 'done', cost })
+  })
+
   /** The provider, whose pictures come with the answer to their request, by address `url`. */
   const byAddress = {
     ...definition,

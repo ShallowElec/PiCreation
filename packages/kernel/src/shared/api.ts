@@ -254,6 +254,8 @@ export interface OpenRequest {
    * `checkRequest` one that was called off.
    */
   unfetched?: true
+  /** Its platform ended it with nothing made, and charged `cost` for it, or may have; `reconnect` looks at it once more. */
+  empty?: 'charged' | 'unsure'
   /** The platform took it and does not know it any more, so whether it was done, and what it cost, cannot be learnt. */
   missing?: true
   /** `reconnect` can go on waiting for it: its card, or its edit step as it is now, takes what it makes. */

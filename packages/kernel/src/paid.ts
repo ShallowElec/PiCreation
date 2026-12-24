@@ -6,11 +6,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { Cost, GenerateRequest, JobState, Made } from '@picreation/plugin-api'
-import { unreachable } from '@picreation/provider-kit'
+import { MESSAGES, unreachable } from '@picreation/provider-kit'
 import { Starting } from './backend'
 import { because, inWords, UNKNOWN, worded } from './shared/reason'
 import { CLOUD_GRACE_MS, paidFor, PluginError } from './pluginHost'
 import { jobRunsOn, PluginGone, RunFailure, Unwatched } from './runs'
+import { emptyWords } from './shared/image'
 import { KernelError } from './shared/rpc'
 import { inputsOf, mapInputs } from './shared/calls/worker'
 import type { KeptRuns, PaidRequest, Platform } from './keptRuns'
@@ -135,7 +136,7 @@ export class PaidRequests {
 
   /** Puts down what `request` cost, unless that was done as its platform had made it. */
   #charge(request: PaidRequest): void {
-    if (!request.charged) this.#spent(request)
+    if (!request.charged && request.cost?.amount !== 0) this.#spent(request)
   }
 
   /** `request` was done at its platform, and what it made is not to be had: it is paid for, which the person has yet to hear. */
@@ -258,8 +259,39 @@ export class PaidRequests {
         this.keep({ ...kept, cost })
       })
     }
+    /** Its platform ended it with nothing made, which `error` tells: what that says was charged is put down, once. */
+    const emptied = (shown: unknown, { outcome: { cost, empty }, detail }: PluginError): unknown => {
+      if (!record) return shown
+      const charged = record.charged ?? !!cost
+      if (cost && !record.charged) {
+        record = { ...record, cost }
+        this.#charge(record)
+      }
+      record = { ...record, empty: true, ...(charged ? { charged } : {}) }
+      // Its run is not told, so the next opening finds what became of it.
+      if (this.#held) {
+        now({ status: 'unknown' })
+        return shown
+      }
+      const { state } = record
+      const again = empty !== 'over' && state !== undefined
+      if (calledOff() && (again || !charged)) {
+        now({ status: 'stopped' })
+        return shown
+      }
+      const why = inWords(shown)
+      const reason = why === undefined || why === UNKNOWN || why === MESSAGES.nothing ? '' : `。${why}`
+      const words = `${emptyWords(to.platform, charged, record.cost)}${again ? reason.replaceAll(/[重再]试/g, '取回结果') : reason}`
+      if (again || !charged) {
+        now({ status: again ? 'lost' : 'unknown' })
+        return new RunFailure(words, { ...(charged ? { code: 'unfetched' } : {}), detail, request: id })
+      }
+      if (calledOff() || record.late) this.expire(record)
+      else release()
+      return new RunFailure(words, { code: 'expired', detail })
+    }
     if (known) {
-      const { gone: _, ...rest } = known
+      const { gone: _, empty: __, ...rest } = known
       record = { ...rest, to: { ...known.to, ...to } }
       now({ status: calledOff() ? 'cancelling' : 'sent' })
     }
@@ -321,6 +353,9 @@ export class PaidRequests {
         // As `unstored` answered it, for an edit step, whose requests are stored while its engine is still called.
         if (error instanceof RunFailure) return error
         over()
+        // A job is looked at again once the project is opened again; what came with the answer to its request is known only here.
+        if (error instanceof PluginError && error.outcome.empty && !(this.#held && record?.state !== undefined))
+          return emptied(shown, error)
         // Not over, but no longer watched: it goes on once the project is opened again.
         if (!record || this.#held || signal.reason instanceof Unwatched) return shown
         if (error instanceof PluginError && error.code === 'expired') {
@@ -333,6 +368,7 @@ export class PaidRequests {
           return new RunFailure(worded(shown).message, { code: error.code, detail: error.detail })
         }
         const made = paidFor(error)
+        if (error instanceof PluginError && error.outcome.cost && !record.charged) record = { ...record, cost: error.outcome.cost }
         if (made) this.#charge(record)
         if (calledOff()) {
           now({ status: 'stopped', ...(made ? { charged: true } : {}) })
