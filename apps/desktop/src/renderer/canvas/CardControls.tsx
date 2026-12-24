@@ -1892,6 +1892,7 @@ function SetRun({ store, ids, going }: { store: Store; ids: readonly string[]; g
       <span className="card2d-go">
         <button
           className="card2d-run"
+          data-tip={restart ? RESTART_TIP : undefined}
           disabled={ending && !restart}
           onClick={() => (restart ? act.restartEngine() : void act.cancelRuns(store, going))}
         >
@@ -2519,8 +2520,9 @@ export const cancelLabel = (run: RunState | undefined): string =>
 /** Whether `run` was called off and has yet to end, as a platform takes its time to say so: there is nothing more to stop. */
 export const isStopping = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.stopping
 
-/** What the button of a run whose engine does not answer its stop (`RunState.unanswered`) says. */
+/** What the button of a run whose engine has not stopped (`RunState.unanswered`) says, and what else its press does. */
 export const RESTART = '重新启动引擎'
+export const RESTART_TIP = '引擎中的其他任务也会中断'
 
 /** Whether `run` was called off, and its engine does not answer that. */
 export const isUnanswered = (run: RunState | undefined): boolean => run?.state === 'running' && !!run.unanswered
@@ -2552,7 +2554,7 @@ export function BusyRun({ store, id, run, actions }: { store: Store; id: string;
   if (isUnanswered(run))
     return (
       <span className="card2d-go">
-        <button className="card2d-run" onClick={act.restartEngine}>
+        <button className="card2d-run" data-tip={RESTART_TIP} onClick={act.restartEngine}>
           <Again />
           <span className="card2d-value">{RESTART}</span>
         </button>

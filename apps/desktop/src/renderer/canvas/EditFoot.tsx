@@ -11,7 +11,7 @@ import { openPanel } from '../panels'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
-import { cancelLabel, isStopping, isUnanswered, RESTART, useStopped } from './CardControls'
+import { cancelLabel, isStopping, isUnanswered, RESTART, RESTART_TIP, useStopped } from './CardControls'
 import { mediaOf } from './EditLayer'
 import { Reason } from './EditReason'
 import { useRunStep } from './hooks/useCheck'
@@ -130,7 +130,7 @@ export function BusyAction({ store, page: { run, node } }: { store: Store; page:
   if (isUnanswered(run))
     return (
       <span className="edit-actions">
-        <button className="edit-action quiet" onClick={act.restartEngine}>
+        <button className="edit-action quiet" data-tip={RESTART_TIP} onClick={act.restartEngine}>
           <Again />
           {RESTART}
         </button>

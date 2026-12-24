@@ -513,7 +513,7 @@ describe('a provider definition', () => {
     ],
     [{ status: 429, json: {} }, '平台请求过多，稍后重试', 'HTTP 429'],
     [{ status: 429, json: {}, headers: { 'retry-after': '3600' } }, '平台请求过多，约 1 小时后重试', 'HTTP 429'],
-    [{ status: 429, json: {}, headers: { 'retry-after': '90' } }, '平台请求过多，约 2 分钟后重试', 'HTTP 429'],
+    [{ status: 429, json: {}, headers: { 'retry-after': '3601' } }, '平台请求过多，约 61 分钟后重试', 'HTTP 429'],
     [{ status: 503, json: {}, headers: { 'retry-after': '172800' } }, '平台请求过多，约 2 天后重试', 'HTTP 503'],
     [{ status: 429, json: {}, headers: { 'retry-after': '20' } }, '平台请求过多，约 20 秒后重试', 'HTTP 429'],
   ])('turns an error answer into words for the user, with the platform’s own beside them: %j', async (reply, message, said) => {

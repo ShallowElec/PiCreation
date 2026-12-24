@@ -856,7 +856,7 @@ export const LATE = '比预计久'
  */
 export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): string =>
   run.unanswered
-    ? '引擎没有响应'
+    ? '引擎还没有停止'
     : run.stopping
       ? '正在停止'
       : (run.waits?.why ?? step?.text ?? run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中'))

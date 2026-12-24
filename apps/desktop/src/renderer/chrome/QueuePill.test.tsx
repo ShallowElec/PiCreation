@@ -465,7 +465,7 @@ it('a run whose engine does not answer the stop says so in the queue, and its ro
   const restarted = vi.spyOn(api, 'restartEngine').mockResolvedValue(undefined)
   const page = queued(1, { ...here, stopping: true, unanswered: true })
   await page.click('生成中 1')
-  expect([page.text().includes('引擎没有响应'), page.text().includes('%')]).toEqual([true, false])
+  expect([page.text().includes('引擎还没有停止'), page.text().includes('%')]).toEqual([true, false])
   await page.click('重新启动引擎')
   expect(restarted).toHaveBeenCalledOnce()
 })

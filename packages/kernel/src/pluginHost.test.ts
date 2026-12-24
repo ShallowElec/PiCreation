@@ -378,6 +378,7 @@ export function activate(context) {
       job.progress({ fraction: 0.5 })
       if (request.prompt === 'leak') throw new Error('平台返回 ' + job.credentials.key, { cause: new Error(encodeURIComponent(job.credentials.key)) })
       if (request.prompt === 'hang') return
+      if (request.prompt === 'slow') return job.signal.addEventListener('abort', () => job.progress({ fraction: 0.6 }))
       if (request.prompt === 'confirm') return job.signal.addEventListener('abort', () => { job.ended(); resolve({ outputs: [] }) })
       if (request.prompt !== 'wait') resolve({ outputs: [] })
       else job.signal.addEventListener('abort', () => { context.log('aborted'); resolve({ outputs: [] }) })
@@ -545,6 +546,29 @@ export function activate(context) {
       await host.stop()
       await over
       expect(host.silent).toBe(false)
+    })
+
+    it('counts the minute from the last report of an engine that is only slow to stop', async () => {
+      const [silent, progress] = [vi.fn(), vi.fn()]
+      const host = await active(events({ silent }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const abort = new AbortController()
+      const options = { signal: abort.signal, timeoutMs: null, progress }
+      const over = expect(host.invoke('backend:b', 'generate', [{ prompt: 'slow' }, {}], options)).rejects.toThrow()
+      const reported = (fraction: number) =>
+        expect.poll(() => progress.mock.calls, { timeout: 10_000 }).toContainEqual(['progress', { fraction }])
+      await reported(0.5)
+      abort.abort()
+      // Polling moves the faked clock on too, so none of these goes to the last moment.
+      vi.advanceTimersByTime(ENGINE_GRACE_MS / 2)
+      await reported(0.6)
+      vi.advanceTimersByTime(ENGINE_GRACE_MS * 0.8)
+      expect(silent).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(ENGINE_GRACE_MS * 0.2)
+      expect(silent).toHaveBeenCalledOnce()
+      vi.useRealTimers()
+      await host.stop()
+      await over
     })
 
     it('cancels a call the plugin leaves unanswered for 60 s, rejects it as unavailable and logs it under the plugin', async () => {

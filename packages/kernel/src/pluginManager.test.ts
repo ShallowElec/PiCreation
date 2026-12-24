@@ -654,12 +654,12 @@ describe('PluginManager', () => {
     expect(alive(pid)).toBe(false)
   })
 
-  it('restarts a plugin that does not answer a cancel once the person asks, and no other', async () => {
+  it('restarts a plugin that does not answer a cancel once, however often the person presses, and no other', async () => {
     const deaf = `export function activate(context) {
   context.backends.register({ id: 'a', catalog: () => ${CATALOG}, onCatalog: () => {}, check: () => ({ ok: true, pid: process.pid }), generate: () => new Promise(() => {}) })
 }`
     const silent = vi.fn()
-    const { plugins, calls } = await start({ a: deaf, b: WAITS_FOR_MODELS }, { silent })
+    const { plugins, calls, backends } = await start({ a: deaf, b: WAITS_FOR_MODELS }, { silent })
     const pids = async () => [((await calls.check('a', REQUEST, {})) as unknown as { pid: number }).pid, await pidOf(calls)]
     const before = await pids()
     await plugins.restartSilent()
@@ -673,7 +673,10 @@ describe('PluginManager', () => {
     vi.advanceTimersByTime(ENGINE_GRACE_MS)
     vi.useRealTimers()
     expect(silent.mock.calls).toEqual([[stop.signal.reason]])
-    await plugins.restartSilent()
+    const restarted = vi.spyOn(backends, 'restarting')
+    await Promise.all([plugins.restartSilent(), plugins.restartSilent()])
+    // One restart tells it as the old process stops and as the new one starts.
+    expect(restarted.mock.calls).toEqual([['a'], ['a']])
     await run
     await expect.poll(() => states(), { timeout: 10_000 }).toEqual({ 'test.a': 'active', 'test.b': 'active' })
     const after = await pids()

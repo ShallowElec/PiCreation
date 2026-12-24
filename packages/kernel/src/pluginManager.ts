@@ -695,10 +695,13 @@ export class PluginManager {
 
   /**
    * Restarts the plugins that did not answer a cancel (`PluginHost.silent`), with their engines, as the person asks: every
-   * one, as an edit step that does not end may only be waiting for its engine.
+   * one, as an edit step that does not end may only be waiting for its engine. Looked for as its turn comes, so a second
+   * press restarts nothing the first did.
    */
-  async restartSilent(): Promise<void> {
-    await Promise.all([...this.#hosts].flatMap(([id, host]) => (host.silent ? [this.start(id)] : [])))
+  restartSilent(): Promise<void> {
+    return this.#serially(async () => {
+      for (const [id, host] of [...this.#hosts]) if (host.silent) await this.#start(id)
+    })
   }
 
   #serially<T>(work: () => Promise<T>): Promise<T> {

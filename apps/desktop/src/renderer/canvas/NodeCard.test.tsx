@@ -1229,7 +1229,7 @@ it('a card whose engine does not answer the stop says so and restarts the engine
   const run: RunState = { node: 'n1', state: 'running', kind: 'generate', progress: 0.5, stopping: true, unanswered: true }
   const page = mount(soloCard(storeWith(picture(), [run])))
   await page.settle()
-  expect(page.text()).toContain('引擎没有响应')
+  expect(page.text()).toContain('引擎还没有停止')
   await page.click('重新启动引擎')
   expect(restarted).toHaveBeenCalledOnce()
 })

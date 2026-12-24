@@ -2156,7 +2156,7 @@ it('offers to restart an engine that does not answer the stop', async () => {
   const restarted = vi.spyOn(api, 'restartEngine').mockResolvedValue(undefined)
   const run = { node: 'p', state: 'running', kind: 'steps', progress: 0.5, stopping: true, unanswered: true } as const
   const { page } = await open({ checks: [check()], run })
-  expect(page.text()).toContain('引擎没有响应')
+  expect(page.text()).toContain('引擎还没有停止')
   await page.click('重新启动引擎')
   expect(restarted).toHaveBeenCalledOnce()
 })

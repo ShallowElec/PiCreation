@@ -58,7 +58,10 @@ export const MESSAGES = {
   unnumbered: '平台没有给出任务编号，可能已经计费',
 }
 
-/** `MESSAGES.busy`, of a platform that said to come back in `seconds`: rounded up, so that no retry comes too early. */
+/**
+ * `MESSAGES.busy`, of a platform that said to come back in `seconds`: rounded up, so that no retry comes too early, and
+ * in the smaller unit below two of the larger, as an hour and a second would read as two hours.
+ */
 function busyFor(seconds: number | undefined): string {
   if (!seconds) return MESSAGES.busy
   const [unit, size] = (
@@ -67,7 +70,7 @@ function busyFor(seconds: number | undefined): string {
       ['小时', 3600],
       ['分钟', 60],
     ] as const
-  ).find(([, size]) => seconds >= size) ?? ['秒', 1]
+  ).find(([, size]) => seconds === size || seconds >= 2 * size) ?? ['秒', 1]
   return MESSAGES.busy.replace('稍后', `约 ${Math.ceil(seconds / size)} ${unit}后`)
 }
 
