@@ -409,7 +409,9 @@ describe('AgentService', () => {
     const { agent, session, receipt } = await setup({ models: fauxAgentModels([reply]) })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     await receipt(turn)
-    expect(session.activity!.list(1).entries).toMatchObject([{ kind: 'end', turn, task: expect.stringContaining('在画布上'), ...expected }])
+    expect(session.activity!.list(1).entries).toMatchObject([
+      { kind: 'end', account: 'owner', turn, task: expect.stringContaining('在画布上'), ...expected },
+    ])
   })
 
   it('a turn the kernel itself could not run ends in words, what the system said kept for 明细 without its paths', async () => {

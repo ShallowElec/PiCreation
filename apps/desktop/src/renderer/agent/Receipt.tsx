@@ -20,7 +20,7 @@ import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
 import { held } from '../modal'
 import { jump, placeAt } from '../places/places'
-import { holds, useStore, type State, type Store } from '../store'
+import { drafterOf, holds, useStore, type State, type Store } from '../store'
 import { Stat } from '../ui/labels'
 import { agentHue } from './marks'
 import { costsText } from './receiptText'
@@ -43,7 +43,7 @@ const endWord = ({ outcome }: ActivityView): string => (outcome === 'done' || ou
 
 /** The marks of the tasks that ended while the page was open, drawn in `at`, and the sheet of the one that is open. */
 export function Receipts({ store, at }: { store: Store; at: HTMLElement | null }) {
-  const account = useStore(store, (s) => s.principal.account)
+  const account = useStore(store, drafterOf)
   const [over, setOver] = useState<readonly Over[]>([])
   const [open, setOpen] = useState<string>()
   // An agent is off the list once its task is over, so its colour is noted while it is at work.

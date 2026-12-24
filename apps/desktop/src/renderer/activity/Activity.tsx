@@ -11,7 +11,7 @@ import { Choice } from '../canvas/controls'
 import { timeLeft } from '../chrome/settings/primitives'
 import * as icon from '../icons'
 import { jump, placeAt } from '../places/places'
-import { holds, useStore, type Store } from '../store'
+import { drafterOf, holds, useStore, type Store } from '../store'
 import { Chip, Empty, Stat, Status, StatusDot } from '../ui/labels'
 import { linesOf } from './outcome'
 import { Lines, Pictures, targetOf, UndoAll, UndoSetting, useNames } from './Lines'
@@ -25,17 +25,17 @@ const FILTERS = [
   { value: 'agent', label: 'Agent' },
 ]
 
-const isMine = (e: ActivityView, account: string | undefined) =>
+const isMine = (e: ActivityView, account: string) =>
   !isAgent(e) && !e.actor.startsWith('plugin') && (e.account === undefined || e.account === account)
 
 /** Who did `e`, as the person at the page `account` calls them. */
-const whoOf = (e: ActivityView, account: string | undefined): string =>
+const whoOf = (e: ActivityView, account: string): string =>
   isAgent(e) ? (e.name ?? 'Agent') : isMine(e, account) ? '你' : (e.name ?? (e.actor.startsWith('plugin') ? '插件' : '其他成员'))
 
 export function Activity({ store }: { store: Store }) {
   const read = useActivity(store)
   const { entries, project, own, turns, unsaved, again, older } = read
-  const account = useStore(store, (s) => s.principal.account)
+  const account = useStore(store, drafterOf)
   const undoRev = useStore(store, (s) => (holds(s, 'edit') ? s.history.undoRev : undefined))
   const names = useNames(store)
   const [filter, setFilter] = useState('all')
@@ -189,7 +189,7 @@ function TaskPanel(o: {
   names: Names
   who: string
   cost: string
-  account: string | undefined
+  account: string
   own: ReadonlySet<ActivityView>
   /** The project's entries, which say what was undone since. */
   project: readonly ActivityView[]

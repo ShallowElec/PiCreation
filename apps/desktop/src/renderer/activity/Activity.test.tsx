@@ -81,6 +81,11 @@ it('says who did what, what changed, and why a step came to nothing', async () =
   for (const words of ['Codex', '修改参数「灯塔」', '步数：4 → 8', '删除图片', '被拒', '没有权限']) expect(view.text()).toContain(words)
 })
 
+it('calls the owner of this computer 你, whom the kernel names and the page has no account of', async () => {
+  const view = await shown(page([entry('a', { actor: 'agent:a', name: undefined, account: 'owner', agreed: true })]))
+  expect(view.text()).toContain('谁同意的你')
+})
+
 it('says what became of the work of an agent the person stopped', async () => {
   const stopped = { cancelled: 2, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 3 }
   const { text } = await shown(page([entry('s', { kind: 'agent', actor: 'user', name: undefined, title: '停止「Codex」', stopped })]))

@@ -854,7 +854,7 @@ type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 /** Whose what a window keeps is: on a server someone else may sign in here next. */
 export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
 
-/** Whose drafts of edit steps (`Step.draft`) are the person's: their account's, the owner's where there are none. */
+/** Whose entries of 活动 and drafts of edit steps (`Step.draft`) are the person's: their account's, the owner's where there are none. */
 export const drafterOf = ({ principal }: Pick<State, 'principal'>): string => principal.account ?? OWNER.id
 
 /**

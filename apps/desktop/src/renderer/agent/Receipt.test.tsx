@@ -36,6 +36,8 @@ const entry = (id: string, more: Partial<ActivityView> = {}): ActivityView => ({
   at: Date.now(),
   kind: 'tool',
   actor: 'agent:a',
+  // The kernel names the owner, whose page on their own computer has no account.
+  account: 'owner',
   turn: 't1',
   task: '换成夜景',
   title: '修改参数',
@@ -99,6 +101,11 @@ it.each<[string, boolean, ActivityView[], Partial<ActivityView>, Partial<State>]
   ['stays closed in a place beside the canvas', false, THREE, {}, { place: placeAt('agent') }],
 ])('the sheet of a task that is over %s by itself', async (_, opens, did, end, on) => {
   expect((await ended(did, end, on)).isOpen()).toBe(opens)
+})
+
+it('shows no mark for the task of another member', async () => {
+  const view = await ended([], { account: 'mei' })
+  expect(view.said().filter((name) => name.startsWith('任务结果'))).toEqual([])
 })
 
 it('its mark opens what a small task came to, with the agent’s words told as its own', async () => {
