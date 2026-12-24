@@ -75,10 +75,9 @@ describe('what goes back into a picture drawn anew', () => {
     for (const [x, y] of [[70, 65], [86, 80]] as const) expect(at(picture, x, y)).toEqual(at(kept, x, y)) // prettier-ignore
   })
 
-  it('keeps a picture spoilt all over out of everything but the marked place, and says so', async () => {
+  it('keeps a picture spoilt all over out of everything but the marked place', async () => {
     const stained: Painter = (x, y) => (y < 100 ? [255, 0, 255] : room(x, y))
-    const { bitmap: picture, astray } = await putBack(kept, paint(stained), white(disc(70, 60, 20)))
-    expect(astray).toBe(true)
+    const { bitmap: picture } = await putBack(kept, paint(stained), white(disc(70, 60, 20)))
     for (const [x, y] of [[70, 38], [92, 60], [150, 60]] as const) expect(at(picture, x, y)).toEqual(at(kept, x, y)) // prettier-ignore
   })
 
@@ -164,6 +163,18 @@ describe('what goes back into a picture drawn anew', () => {
     expect(alphas([[150, 300], [120, 330], [256, 150], [400, 140], [100, 390]])).toEqual([0, 0, 0, 0, 0]) // prettier-ignore
   })
 
+  it('shows a hat, and not the dark soft shadow between its brim and the head', async () => {
+    const page = { width: 640, height: 480 }
+    const head = (x: number, y: number) => Math.hypot(x - 320, y - 300) < 81
+    const hat = (x: number, y: number) => y > 163 && y < 250 && Math.abs(x - 320) < (y > 234 ? 119 : 69)
+    const shade: Painter = (x, y) => [0, 0, 0].map(() => 255 - 150 * Math.max(0, 1 - Math.hypot((x - 400) / 44, (y - 262) / 31)))
+    const cutOut = paint((x, y) => (head(x, y) ? [90, 60, 50] : [0, 0, 0, 0]), page)
+    const made = paint((x, y) => (hat(x, y) ? RED : head(x, y) ? [90, 60, 50] : shade(x, y)), page)
+    const mark = paint((x, y) => (x > 187 && x < 453 && y > 125 && y < 291 ? WHITE : [0, 0, 0]), page)
+    const { bitmap: picture } = await putBack(cutOut, made, mark)
+    expect([at(picture, 400, 243)[3], at(picture, 400, 257)[3], at(picture, 406, 265)[3]]).toEqual([255, 0, 0])
+  })
+
   it('shows a hat whose edge fades into the ground at a gleam', async () => {
     const cutOut = paint((_, y) => (y > 300 ? RED : [0, 0, 0, 0]), wide)
     const gleam = fade(200, 200, 2, 30)
@@ -177,15 +188,81 @@ describe('what goes back into a picture drawn anew', () => {
     expect([at(picture, 260, 220)[3], at(picture, 260, 270)[3], at(picture, 150, 200)[3]]).toEqual([255, 255, 0])
   })
 
-  it('shows a thing drawn on clear ground that is larger than what was marked, as far as the mark goes', async () => {
+  it.each([false, true])('shows a thing larger than its mark on clear ground, not on the figure (held: %s)', async (within) => {
     const small = white(disc(120, 80, 12))
     const { bitmap: picture } = await putBack(
       bare,
       paint((x, y) => (hat(x, y) ? RED : [255, 255, 255])),
       small,
-      { within: true },
+      { within },
     )
-    expect([at(picture, 120, 80)[3], at(picture, 95, 80)[3]]).toEqual([255, 0])
+    expect([at(picture, 120, 80)[3], at(picture, 95, 80)[3], at(picture, 70, 80)[3]]).toEqual([255, 255, 0])
+    expect(at(picture, 100, 104)).toEqual(at(bare, 100, 104))
+  })
+
+  it('shows a sleeve made plain white on white ground whole', async () => {
+    const shirt = (x: number, y: number) => x > 150 && x < 362 && y > 200
+    const sleeve = (x: number, y: number) => shirt(x, y) && x < 230 && y < 380
+    const cutOut = paint((x, y) => (shirt(x, y) ? [60, 40, 90] : [0, 0, 0, 0]), wide)
+    const made = paint((x, y) => (sleeve(x, y) ? [251, 251, 251] : shirt(x, y) ? [60, 40, 90] : WHITE), wide)
+    const mark = paint((x, y) => (x > 120 && x < 240 && y > 180 && y < 390 ? WHITE : [0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(cutOut, made, mark, { within: true })
+    const places = [[156, 290], [190, 206], [190, 290], [190, 370]] as const // prettier-ignore
+    expect(places.map(([x, y]) => at(picture, x, y)[3])).toEqual([255, 255, 255, 255])
+    expect(at(picture, 190, 290)[0]).toBeGreaterThan(240)
+  })
+
+  it('holds a scene drawn on the clear ground of a cut-out to what was marked', async () => {
+    const grass: Painter = (x, y) => (y > 330 ? [60 + ((x * 7 + y * 3) % 40), 140, 50] : WHITE)
+    const cutOut = paint((x, y) => (disc(256, 200, 50)(x, y) ? RED : [0, 0, 0, 0]), wide)
+    const mark = paint((x, y) => (disc(256, 350, 60)(x, y) ? WHITE : [0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(
+      cutOut,
+      paint((x, y) => (disc(256, 200, 50)(x, y) ? RED : grass(x, y)), wide),
+      mark,
+    )
+    expect([at(picture, 256, 360)[3], at(picture, 60, 450)[3]]).toEqual([255, 0])
+  })
+
+  it('shows the white eye of a thing drawn on white ground past the mark', async () => {
+    const drawn: Painter = (x, y) => (disc(256, 200, 100)(x, y) && !disc(256, 170, 8)(x, y) ? RED : WHITE)
+    const mark = paint((x, y) => (disc(256, 260, 50)(x, y) ? WHITE : [0, 0, 0]), wide)
+    const cutOut = paint((x, y) => (y > 400 ? [40, 60, 160] : [0, 0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(
+      cutOut,
+      paint((x, y) => (y > 400 ? [40, 60, 160] : drawn(x, y)), wide),
+      mark,
+    )
+    expect([at(picture, 256, 170)[3], at(picture, 256, 130)[3], at(picture, 60, 60)[3]]).toEqual([255, 255, 0])
+  })
+
+  it.each<[string, boolean]>([
+    ['nothing', false],
+    ['a hat', true],
+  ])('leaves the glass and the soft shadow of a cut-out as they are where the model drew %s', async (_, drawn) => {
+    const shade = fade(330, 330, 20, 80)
+    const own: Painter = (x, y) =>
+      disc(200, 300, 70)(x, y) ? [90, 60, 50] : x > 280 && y < 240 ? [120, 170, 210, 77] : [0, 0, 0, 150 * shade(x, y)]
+    const hat = (x: number, y: number) => drawn && x > 130 && x < 270 && y > 190 && y < 250
+    const cutOut = paint(own, wide)
+    const made = paint((x, y) => (hat(x, y) ? RED : mix(WHITE, own(x, y), (own(x, y)[3] ?? 255) / 255)), wide)
+    const mark = paint((x, y) => (x > 120 && x < 340 && y > 160 && y < 330 ? WHITE : [0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(cutOut, made, mark)
+    const places = [[300, 200], [335, 200], [345, 200], [325, 320], [345, 330], [330, 345]] as const // prettier-ignore
+    expect(places.map(([x, y]) => at(picture, x, y))).toEqual(places.map(([x, y]) => at(cutOut, x, y)))
+    expect(at(picture, 200, 210)[3]).toBe(drawn ? 255 : at(cutOut, 200, 210)[3])
+  })
+
+  it('keeps the colour of a thing drawn on clear ground, and the figure beside it that the model took away', async () => {
+    const figure = (x: number, y: number) => x > 300 && y > 100
+    const dog = disc(250, 256, 60)
+    const cutOut = paint((x, y) => (figure(x, y) ? [60, 100, 170] : [0, 0, 0, 0]), wide)
+    // In another tone, and with only ground where the figure's upper half was.
+    const made = paint((x, y) => (dog(x, y) ? [150, 100, 60] : figure(x, y) && y > 256 ? [40, 120, 170] : [0, 0, 0]), wide)
+    const mark = paint((x, y) => (disc(250, 256, 40)(x, y) ? WHITE : [0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(cutOut, made, mark)
+    expect(apart(at(picture, 240, 256), [150, 100, 60])).toBeLessThanOrEqual(3)
+    expect(at(picture, 312, 215)).toEqual([60, 100, 170, 255])
   })
 
   it('leaves what a model made see-through in an opaque picture see-through', async () => {
