@@ -1,5 +1,6 @@
 import { Activity, type RefObject } from 'react'
 import { ZoomCluster } from '../../chrome/ViewMenu'
+import { Part, SidePart } from '../../chrome/Part'
 import { holds, useStore, type Store } from '../../store'
 import { toScreen, type Point, type Rect } from '../camera'
 import { CompareView, type Compared } from '../CompareView'
@@ -88,6 +89,7 @@ export function ScreenLayer({
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const setting = useStore(store, (s) => s.preferences.minimap)
   const viewport = useView(view, (v) => v.viewport)
+  const back = page ? '编辑' : '画布'
   const box = marquee ? spanned(marquee.start, marquee.now) : null
   /** Where picture `id` is on screen now, for pictures to fly from and back to. */
   const onScreen = (id: string): Rect | null => {
@@ -112,33 +114,43 @@ export function ScreenLayer({
       <Mount id="canvas.screen.bottom" store={store} tray={markTray}>
         {page && !reviewing.review && (
           <div className={`edit-page${folded ? ' folded' : ''}`} key={page.node}>
-            <MaskLook view={view} />
-            <div className="edit-stage">
-              <EditHead store={store} page={page} exit={exitEdit} to={to} depth={toggleDepth && { on: focused, toggle: toggleDepth }}>
-                {mayEdit && <MarkStrip store={store} page={page} />}
-              </EditHead>
-              {mayEdit && <EditRail store={store} page={page} kinds={kinds} />}
-              <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} update={page.do.update} />
-              {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}
-              {page.held !== null && <HeldName view={view} at={() => onScreen(page.node)} name={page.held} />}
-            </div>
-            <EditPanel store={store} page={page} kinds={kinds} />
+            <Part id="page picture" leave={{ to, go: exitEdit }}>
+              <MaskLook view={view} />
+              <div className="edit-stage">
+                <EditHead store={store} page={page} exit={exitEdit} to={to} depth={toggleDepth && { on: focused, toggle: toggleDepth }}>
+                  {mayEdit && <MarkStrip store={store} page={page} />}
+                </EditHead>
+                {mayEdit && <EditRail store={store} page={page} kinds={kinds} />}
+                <StateRow store={store} id={page.node} chosen={page.at.card} open={page.do.look} update={page.do.update} />
+                {!focused && <EditZoom store={store} view={view} fit={fitEdit} />}
+                {page.held !== null && <HeldName view={view} at={() => onScreen(page.node)} name={page.held} />}
+              </div>
+              <SidePart id="panel picture" label="编辑面板" at={page.link?.step.id}>
+                <EditPanel store={store} page={page} kinds={kinds} />
+              </SidePart>
+            </Part>
           </div>
         )}
       </Mount>
       <Mount id="canvas.screen.stage" store={store} tray={markTray}>
-        {comparing && <CompareView store={store} items={comparing} viewport={view.viewport} from={onScreen} onClose={closeCompare} />}
+        {comparing && (
+          <Part id="page compare" leave={{ to: back, go: closeCompare }}>
+            <CompareView store={store} items={comparing} viewport={view.viewport} from={onScreen} onClose={closeCompare} />
+          </Part>
+        )}
         {reviewing.review && (
-          <ReviewView
-            store={store}
-            review={reviewing.review}
-            pictures={reviewing.pictures}
-            commands={reviewing.commands}
-            from={onScreen}
-            viewport={view.viewport}
-            back={page ? '编辑' : '画布'}
-            onClosed={reviewing.closed}
-          />
+          <Part id="page review" leave={{ to: back, go: reviewing.closed }}>
+            <ReviewView
+              store={store}
+              review={reviewing.review}
+              pictures={reviewing.pictures}
+              commands={reviewing.commands}
+              from={onScreen}
+              viewport={view.viewport}
+              back={back}
+              onClosed={reviewing.closed}
+            />
+          </Part>
         )}
         {box && <div ref={marqueeRef} className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
         {/* Steps aside for a new picture, and is as it was once that goes without being made. */}
