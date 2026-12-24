@@ -8,7 +8,7 @@
 import { equal } from '@picreation/core'
 import type { Contribution, RunState } from '@picreation/kernel/shared/api'
 import { stepChain, type ImageParams } from '@picreation/kernel/shared/image'
-import { failedStep, stepsOf, worksAtOnce, type Step } from '@picreation/kernel/shared/steps'
+import { failedStep, stepsOf, worksAtOnce, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { STEP_GROUPS, stepKind } from '@picreation/plugin-api'
 import { randomId } from '../bridge'
 import type { Rect, Viewport } from './camera'
@@ -113,6 +113,20 @@ export function fitRail({ groups, rest }: Rail, height: number): { groups: StepD
 
 /** Whether a change to a step of `c` runs by itself (`worksAtOnce`). */
 export const atOnce = ({ data }: StepDef): boolean => worksAtOnce(data)
+
+/** Whether a mark on the picture is all a step of `c` waits for, as with 擦除: its other fields only choose a model. */
+export function marksAlone(c: StepDef): boolean {
+  const tool = toolIn(c)
+  const fields = Object.entries(c.data.settings)
+  return tool?.type === 'mask' && fields.every(([key, f]) => (key === tool.key ? 'required' in f : f.type === 'model'))
+}
+
+/** `check` of the tool in hand as one that can run where only a setting is lacking: what it takes is told before that is set. */
+export function weighed(check: StepCheck | undefined): StepCheck | undefined {
+  if (!check?.runs || check.cause !== undefined) return check
+  const { blocker: _, ...rest } = check
+  return rest
+}
 
 /** Why a step of `c`, up to date with `settings`, would only make its result again; undefined when chance may make another. */
 export function sameResult({ data }: StepDef, settings: Settings): string | undefined {

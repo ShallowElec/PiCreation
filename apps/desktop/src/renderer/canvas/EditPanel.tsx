@@ -7,32 +7,33 @@ import { useEffect } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
 import { offerWords } from '@picreation/kernel/shared/places'
-import { SMALL_TOOLS } from '@picreation/kernel/shared/standing'
-import { stepsOf, stepsToRun, stepSchema, type Listed, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { setSince, useIsSaving } from '../film/project'
-import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
+import { Again, Check, Download, Eye, Off, Pencil, Spark } from '../icons'
 import { openPanel } from '../panels'
+import { Said } from '../said'
 import { holds, lostStep, ordersAgain, useStore, type Store } from '../store'
 import { useIsStoring } from '../unsaved'
-import { blockedTip, ORDERS_AGAIN, Stat } from '../ui/labels'
+import { Switch } from '../ui/inputs'
+import { blockedTip, ORDERS_AGAIN, Stat, Unavailable } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
-import { Bright, BusyAction, PagePanel, Progress, StoppedOr } from './EditFoot'
+import { Bright, BusyAction, PagePanel, Percent, Progress, StopAction, StoppedOr } from './EditFoot'
 import { frames, inputSize, mediaOf, taskBlocker, toolIn, useToolNeeds, type FrameLink, type StepKinds } from './EditLayer'
-import { maskIn, resets, sameResult, type StepDef } from './editPage'
+import { marksAlone, maskIn, resets, sameResult, weighed, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
-import { FirstUse } from './FirstUse'
+import { fetchTip, fetchWord, LackingLine, useFirstUse } from './FirstUse'
 import type { EditPage } from './hooks/useEditPage'
-import { useFindsObject, useMaskTool } from './MaskTool'
+import { useFindsObject, useMaskTool, useWorksAtOnce, workAtOnce } from './MaskTool'
 import { MissingStep } from './MissingNode'
-import { OBJECT_TASK, runTaskOn, useTaskPlatform } from './objectPlace'
+import { OBJECT_TASK } from './objectPlace'
 import { PictureResults } from './PictureResults'
-import { awayTip, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
+import { awayTip, costless, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
 import { StepSettings, type Sides } from './StepForm'
 import { blockerWords, isBusy, offerOf, stepName } from './stepState'
 
@@ -87,16 +88,32 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const dearer = priced && asked && { ...priced, free: false, ...(asked.cost.length ? {} : { costs: [] }) }
   const price = undone ? { costs: [], places: {}, free: true, rate: null } : (dearer ?? priced)
 
-  // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
-  const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
+  // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not. One
+  // that works on each mark shows that run as any other, with 停止, as it takes an engine seconds.
+  const instant = mayRun && hand !== null && (isBusy(run) ? page.instant && ofStep(page, step) : page.instant || page.once)
+  const required = c && fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+  const same = c && link.fresh ? sameResult(c, settings) : undefined
   const why = c?.enabled && mayRun && !instant && !lost ? offWhy(c) : undefined
-  const needs = useStepNeeds(store, page, settings)
-  const reason = useStepReason(store, page, step, settings, kinds, why, needs.lacks)
+  const { tasks, need, both } = useToolNeeds(store, page, settings)
+  const lacking = useFirstUse(store, tasks)
+  const told = c?.enabled && mayEdit && !undone ? lacking : undefined
+  // What can be fetched is what the button does first, and the step's own work after it where that is all it waits for.
+  const fetching = told?.why === undefined ? told : undefined
+  const goes = mayRun && step.on && !required && same === undefined && toRun.length === 1
+  const reason = useStepReason(store, page, step, settings, kinds, fetching ? undefined : why, need !== undefined)
   // What the step needs on this machine is told in the panel: one folded away opens for it, and stays as it is then left.
-  const { asks, both } = needs
+  const asks = need !== undefined && (!need.setup || need.setup.state === 'missing')
   useEffect(() => {
     if (asks) openPanel(store, 'right', true)
   }, [store, asks, both, step.id])
+  const isHeld = lacking ? lacking.working : pending || !checks.checked || check?.cause === 'starting' || isBusy(run)
+  useEffect(() => {
+    if (!page.due || isHeld) return
+    // Nobody saw a price: what costs, or is not weighed, waits for a press of the button that names it.
+    if (c?.enabled && !lacking && !lost && offWhy(c) === undefined && price && costless(price)) {
+      void page.do.run(price.places).catch(act.failed)
+    } else page.do.wait(false)
+  })
 
   /** Why the button of a step of `c` would do nothing, or nothing new. */
   function offWhy(c: StepDef): string | undefined {
@@ -105,12 +122,10 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((word) => word !== undefined)
     if (needed !== undefined) return needed
     if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
-    const required = fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings)
     // Something besides that keeps it from running, which the person mends first: nothing filled in would help.
     if (required) return (check?.cause === 'starting' ? undefined : check?.cause && blockerWords(check)?.tip) ?? asMarked(required)
     // What was checked before the last change says nothing of what is set now.
     if (pending) return undefined
-    const same = link.fresh ? sameResult(c, settings) : undefined
     if (same !== undefined || !checks.checked) return same
     if (check?.blocker !== undefined) {
       if (check.cause === 'starting') return `${check.blocker}…`
@@ -139,6 +154,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       {reason}
       {busy ? (
         <Progress store={store} page={page} />
+      ) : fetching?.working && fetching.bar ? (
+        <Percent label={fetching.bar.label} share={fetching.bar.value / fetching.bar.max} />
       ) : (
         mayRun && !instant && !lost && c?.enabled && price && <Estimate estimate={price} {...price} />
       )}
@@ -151,7 +168,20 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   )
   const action = busy ? (
     mayRun && <BusyAction store={store} page={page} />
-  ) : !mayRun || !c?.enabled ? undefined : instant ? (
+  ) : !mayRun || !c?.enabled ? undefined : fetching?.working ? (
+    <StopAction onStop={fetching.stop} />
+  ) : fetching ? (
+    <Bright
+      store={store}
+      icon={<Download />}
+      label={fetchWord(fetching, goes ? `${fetching.verb}并${c.data.verb ?? c.data.name}` : undefined)}
+      about={fetchTip(fetching)}
+      onPress={() => {
+        fetching.start()
+        page.do.wait(goes)
+      }}
+    />
+  ) : instant ? (
     <Bright store={store} icon={<Check />} label="完成" keys="putToolAway" onPress={() => page.do.putAway()} />
   ) : (
     <StoppedOr store={store} id={page.node}>
@@ -217,19 +247,24 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       menu={menu}
       {...(shown && { foot, action })}
     >
-      {c?.enabled && mayEdit && (
-        <FirstUse
-          key={needs.tasks.join()}
-          bright
-          store={store}
-          tasks={needs.tasks}
-          elsewhere={needs.platform && { ...needs.platform, onUse: () => page.set.now(needs.nameIn(needs.platform!.place)) }}
-        />
+      {told && (
+        <LackingLine lacking={told}>
+          <Said text={told.problem?.detail} />
+        </LackingLine>
       )}
       <PictureResults page={page} mayEdit={mayEdit} />
       {c?.enabled ? (
         <fieldset className="edit-fields" disabled={!mayEdit}>
-          <StepBody store={store} page={page} c={c} settings={settings} check={check} mayEdit={mayEdit} />
+          <StepBody
+            store={store}
+            page={page}
+            c={c}
+            settings={settings}
+            check={check}
+            mayEdit={mayEdit}
+            mayRun={mayRun}
+            paid={!!price && !costless(price)}
+          />
         </fieldset>
       ) : (
         <MissingStep
@@ -240,35 +275,6 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       )}
     </PagePanel>
   )
-}
-
-/** What the step of `page`, set to `settings`, needs on this machine (FirstUse.tsx), and the platform that would do it for its price. */
-function useStepNeeds(store: Store, page: EditPage, settings: Settings) {
-  const { tasks, need, both } = useToolNeeds(store, page, settings)
-  // The field that names the model of the small tool the step is, which a platform is named in from the card too.
-  const [key, task] = Object.entries(page.c?.data.settings ?? {}).flatMap(([key, f]) =>
-    f.type === 'model' && SMALL_TOOLS.has(f.task) && tasks.includes(f.task) ? [[key, f.task] as const] : [],
-  )[0] ?? ['', '']
-  return {
-    tasks,
-    both,
-    lacks: need !== undefined,
-    /** Nothing of it is on its way yet, so the person is asked. */
-    asks: need !== undefined && (!need.setup || need.setup.state === 'missing'),
-    platform: useTaskPlatform(store, task),
-    /** Has the tool run at `place` from now on, and gives the setting that has this step do so. */
-    nameIn(place: Listed): Settings {
-      runTaskOn(store, task, place)
-      return { [key]: place.model }
-    },
-  }
-}
-
-/** `check` of the tool in hand as one that can run where only a setting is lacking: what it takes is told before that is set. */
-function weighed(check: StepCheck | undefined): StepCheck | undefined {
-  if (!check?.runs || check.cause !== undefined) return check
-  const { blocker: _, ...rest } = check
-  return rest
 }
 
 /** Whether the picture's run is of `step` alone, as a tool that works at once starts one with every change. */
@@ -282,6 +288,8 @@ function StepBody({
   settings,
   check,
   mayEdit,
+  mayRun,
+  paid,
 }: {
   store: Store
   page: EditPage
@@ -289,6 +297,9 @@ function StepBody({
   settings: Settings
   check: StepCheck | undefined
   mayEdit: boolean
+  mayRun: boolean
+  /** What its button runs costs. */
+  paid: boolean
 }) {
   const { link, hand, set } = page
   const tool = toolIn(c)
@@ -298,9 +309,12 @@ function StepBody({
   const size = input ?? (frame ? { width: frame.width, height: frame.height, duration: frame.duration } : null)
   const settled = stepSchema.shape.settings
   // In hand, a tool has its own ways: over the picture for a mask, and for a frame here in the panel.
-  const area = tool && (!hand || (hand.fix && tool.type === 'mask')) && (
-    <Area page={page} c={c} tool={tool} settings={settings} mayEdit={mayEdit} />
-  )
+  const area =
+    tool && (!hand || (hand.fix && tool.type === 'mask')) ? (
+      <Area page={page} c={c} tool={tool} settings={settings} mayEdit={mayEdit} />
+    ) : hand && mayRun && marksAlone(c) ? (
+      <EachMark verb={c.data.verb ?? c.data.name} paid={paid} />
+    ) : undefined
   return (
     <>
       {/* A form of its own for each step and tool: the words of the next take the keys, and those of the last end with it. */}
@@ -319,6 +333,27 @@ function StepBody({
       />
       {check?.note && <p className="quiet">{check.note}</p>}
     </>
+  )
+}
+
+/** Whether the tool in hand works on each mark as soon as it is made, which it does only for nothing. */
+function EachMark({ verb, paid }: { verb: string; paid: boolean }) {
+  const label = `选好后立即${verb}`
+  const isOn = useWorksAtOnce()
+  return (
+    <div className="field">
+      <span className="label">选区</span>
+      <span className="step-switch">
+        {label}
+        {paid ? (
+          <Unavailable look="ui-switch" reason="unsupported" label={label} why="付费的运行需要手动开始">
+            <span className="ui-switch-thumb" />
+          </Unavailable>
+        ) : (
+          <Switch checked={isOn} label={label} onChange={workAtOnce} />
+        )}
+      </span>
+    </div>
   )
 }
 

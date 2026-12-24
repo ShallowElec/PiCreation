@@ -30,14 +30,15 @@ type Looked = 'drawn' | 'failed' | 'dropped'
 
 /**
  * What the tool on the picture and the page share, kept for the session: the mode, the brush's size as a share of the
- * picture's width, whether it is being changed, whether the tool takes away, and what an object selection is doing,
- * which the panel's footer shows.
+ * picture's width, whether it is being changed, whether the tool takes away, whether a mark is worked on as soon as it is
+ * made where a mark alone will do (`marksAlone`), and what an object selection is doing, which the panel's footer shows.
  */
 interface MaskState {
   mode: MaskMode
   size: number
   sizing: boolean
   erase: boolean
+  atOnce: boolean
   status: { text: string; bad: boolean; detail?: string; again?: () => void } | null
   /** What the last click asked the engine for: `over` gives it up. Nothing of it is on the mask yet, so nothing is unsaved. */
   search: { over: AbortController; done: Promise<Looked> } | null
@@ -48,7 +49,16 @@ interface MaskState {
 /** The brush's sizes, as shares of the picture's width, and the step `[` and `]` change it by, as its slider does. */
 export const BRUSH = { min: 0.01, max: 0.25, step: 0.01 }
 
-let state: MaskState = { mode: 'brush', size: 0.06, sizing: false, erase: false, status: null, search: null, pending: false }
+let state: MaskState = {
+  mode: 'brush',
+  size: 0.06,
+  sizing: false,
+  erase: false,
+  atOnce: false,
+  status: null,
+  search: null,
+  pending: false,
+}
 const listeners = new Set<() => void>()
 function update(patch: Partial<MaskState>): void {
   state = { ...state, ...patch }
@@ -74,6 +84,10 @@ export function chooseMaskMode(mode: MaskMode, blocker?: string): void {
 
 /** Sets whether the tool takes away from the mask. */
 export const eraseMask = (erase: boolean): void => update({ erase })
+
+/** Sets whether a mark is worked on as soon as it is made, where a mark alone will do. */
+export const workAtOnce = (atOnce: boolean): void => update({ atOnce })
+export const useWorksAtOnce = (): boolean => useSyncExternalStore(subscribe, () => state.atOnce)
 
 /** How long, in ms, after a price came a click is no yes to it: it may have been on its way before that could be read. */
 const YES_AFTER_MS = 500
@@ -109,9 +123,6 @@ export function dropSearch(): void {
   state.search?.over.abort()
   if (state.search || state.status) update({ search: null, status: null })
 }
-
-/** Whether a press takes away: as the strip is set, turned the other way while Alt is held. */
-const subtracting = (alt: boolean): boolean => state.erase !== alt
 
 /**
  * Which pixels of a `width` × `height` picture a lasso along `path` (in its pixels) takes in, 1 for each: those whose
@@ -241,6 +252,7 @@ export function MaskTool({
   waits,
   platform,
   onPlatform,
+  adds = false,
   mask,
   file,
   onMask,
@@ -254,6 +266,8 @@ export function MaskTool({
   platform?: Listed | undefined
   /** Hears the prices the next click agrees to, after one that was not sent as `platform` asks more. */
   onPlatform(at: Listed): void
+  /** Each mark is worked on by itself, so there is nothing to take away from. */
+  adds?: boolean
   mask: string | null
   /** What the mask is stored for, as `unsaved.ts` has it. */
   file: string
@@ -263,7 +277,7 @@ export function MaskTool({
   onStoring(file: Promise<unknown>, again: () => Promise<unknown>): void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const { mode, size, sizing, erase } = useMaskTool()
+  const { mode, size, sizing } = useMaskTool()
   const last = useRef<Point | null>(null)
   /** The mask as it was before the stroke under way, which Escape puts back. */
   const unpainted = useRef<ImageData | null>(null)
@@ -296,6 +310,8 @@ export function MaskTool({
   const stroke = useRef<(() => void) | null>(null)
   const ending = useRef<() => void>(() => undefined)
   const context = () => canvas.current?.getContext('2d', { willReadFrequently: true })
+  /** Whether a press takes away: as the strip is set, turned the other way while Alt is held. */
+  const subtracting = (alt: boolean): boolean => !adds && state.erase !== alt
 
   /** Draws mask `asset` once it has loaded, unless another is to be drawn by then. */
   const load = (asset: string) => {
@@ -537,7 +553,7 @@ export function MaskTool({
   ending.current = cancel
   // The pointer is on the strip while the brush's size changes, so its ring stands in the middle of the picture.
   const ring = mode === 'brush' && !lasso ? (pointer ?? (sizing ? { x: width / 2, y: height / 2 } : null)) : null
-  const less = erase !== alt
+  const less = subtracting(alt)
 
   return (
     <div

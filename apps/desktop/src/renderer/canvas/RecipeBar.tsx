@@ -1083,6 +1083,9 @@ export function useStepsPrice(store: Store, steps: readonly (StepCheck | undefin
   }
 }
 
+/** Whether a run at `price` costs nobody anything, for all that is known of it. */
+export const costless = ({ costs, unpriced, free, rate }: StepsPrice): boolean => free && !costs.length && !unpriced && !rate
+
 /** The price of a run of edit steps in a few characters. */
 export const priceText = ({ costs, unpriced = false, free, rate }: StepsPrice): string =>
   amounts(costs, unpriced) || (rate ? `${money(rate)}/显卡小时` : free ? '免费' : '价格未知')

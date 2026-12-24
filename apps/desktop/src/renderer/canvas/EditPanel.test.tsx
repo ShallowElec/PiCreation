@@ -18,7 +18,7 @@ import { EditTool, type StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
 import { useEditing } from './hooks/useEditMode'
 import { MarkStrip } from './MarkStrip'
-import { chooseMaskMode, invertMask } from './MaskTool'
+import { chooseMaskMode, invertMask, workAtOnce } from './MaskTool'
 import { markedPart, tilePart } from './PictureResults'
 import { StateRow } from './StateRow'
 import { keyHandlers } from './useCanvasKeys'
@@ -1081,7 +1081,7 @@ it.each<[string, Setup, object]>([
   await later()
   expect({
     offered: page.text().includes('首次使用需下载约 180 MB'),
-    owner: page.text().includes('「ONNX Runtime」：联系所有者安装用 fal'),
+    owner: page.text().includes('「ONNX Runtime」：联系所有者安装'),
     said: page.text().split('没有能抠图的模型').length - 1,
   }).toEqual({ offered: false, owner: false, ...shown })
 })
@@ -1124,15 +1124,16 @@ it('a folded panel opens for 选择对象 once its card asks for that too', asyn
   await page.click('画笔')
 })
 
-it.each<[string, Setup, string[], boolean]>([
-  ['下载 of the panel, while the step lacks something', ERASING, ['erase', 'segment'], false],
-  ['the step’s own, while 选择对象 alone does', { steps: [paint({ mask: asset('f') })], data: MARKED, hand: true }, ['segment'], true],
-])('lights one button of the page: %s', async (_, setup, lacks, own) => {
-  const { page, store } = await open({ ...setup, checks: [check()] })
+it.each<[string, Setup, string[], string]>([
+  ['下载, while the step lacks something', ERASING, ['erase', 'segment'], '下载'],
+  ['the step’s, while 选择对象 alone does', { steps: [paint({ mask: asset('f') })], data: MARKED, hand: true }, ['segment'], '重绘'],
+])('lights one button of the page, the panel’s: %s', async (_, setup, lacks, label) => {
+  const { page, store, button } = await open({ ...setup, checks: [check()] })
   await page.settle(() => store.set({ ...lackingFor(store, ...lacks) }))
   await page.click('选择对象')
   const lit = page.tagged('button').filter((b) => b.class === 'edit-action' && b['aria-disabled'] === undefined)
-  expect([page.text().includes('首次使用'), lit.map((b) => b['data-edit-action'] !== undefined)]).toEqual([true, [own]])
+  expect([page.text().includes('首次使用'), lit]).toEqual([true, [button()]])
+  expect(page.said()).toContain(label)
   await page.click('画笔')
 })
 
@@ -1177,7 +1178,7 @@ it.each<[string, string | null]>([
   expect([object, page.text().includes('在图上涂出要重绘的部分')]).toEqual([[true, false], true])
 })
 
-it('a platform named in a tool’s card is the model of that tool and of the next one taken, until then of none', async () => {
+it('a platform named in a tool’s 运行于 is the model of that tool and of the next one taken, until then of none', async () => {
   vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
   const other = { ...CUTTING.data, name: '换背景' }
   const { page, store, at } = await open({ ...CUTTING, steps: [], state: null, other })
@@ -1188,12 +1189,154 @@ it('a platform named in a tool’s card is the model of that tool and of the nex
     return at()!.link?.step.settings['model']
   }
   const before = [await model(OTHER), await model(KIND)]
-  await page.click('用 fal价格未知')
+  await page.click('运行于：本机')
+  await page.click('fal价格未知')
   expect({ before, named: await model(KIND), next: await model(OTHER) }).toEqual({
     before: ['', ''],
     named: 'cloud:fal:c',
     next: 'cloud:fal:c',
   })
+})
+
+/** What the kernel says of a step an engine here can do, for nothing. */
+const FREE = check({ runs: [{ backend: 'ONNX Runtime', model: 'BiRefNet' }] })
+type Fetching = Awaited<ReturnType<typeof open>>
+it.each<[string, StepCheck, (page: Fetching) => unknown, number]>([
+  ['then does the step’s work', FREE, () => undefined, 1],
+  ['leaves the work to a press where that costs', { ...FREE, costs: [{ amount: 0.1, currency: 'CNY' }] }, () => undefined, 0],
+  ['does no work once it was stopped', FREE, async ({ page, later }) => (await later(), page.click('停止')), 0],
+  ['does no work once another state is looked at', FREE, ({ page, at }) => page.settle(() => at()!.do.look(null)), 0],
+])('one press of 下载并抠图 fetches the model and %s', async (_, checked, meanwhile, runs) => {
+  const library = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const opened = await open({ ...CUTTING, data: { ...CUTTING.data, verb: undefined } })
+  const { page, store, later } = opened
+  const [onnx, fal] = TO_FETCH.backends as [Session['backend']['backends'][number], object]
+  const stand = (item: object, ready = false) => {
+    const models = ready ? [{ id: 'cut', name: 'BiRefNet', backend: 'onnx', tiers: [], capabilities: ['remove-background'] }] : []
+    const engine = { ...onnx, ready, library: { items: [{ ...onnx.library!.items[0]!, ...item }] } }
+    return page.settle(() => store.set({ backend: { ...TO_FETCH, models, backends: [engine, fal] } as unknown as Session['backend'] }))
+  }
+  await stand({})
+  await page.click('下载并抠图')
+  await stand({ state: 'downloading', progress: { fraction: 0.5, phase: '正在下载' } })
+  const during = [page.text().includes('进度50%'), page.said().includes('停止')]
+  await later()
+  await meanwhile(opened)
+  if (library.mock.calls.length > 1) await stand({})
+  vi.mocked(api.checkSteps).mockResolvedValue([checked])
+  await stand({ state: 'installed' }, true)
+  await later()
+  expect({ during, fetched: library.mock.calls[0], runs: run.mock.calls.length }).toEqual({
+    during: [true, true],
+    fetched: ['download', ['cut'], 'onnx'],
+    runs,
+  })
+})
+
+/** 擦除 in hand on the picture, which `checked` says of whatever is marked, with its switch on. */
+async function erasing(checked: Partial<StepCheck>) {
+  const settings = { mask: { type: 'mask', required: '在图上涂出要擦除的部分' }, model: { type: 'model', title: '模型', task: 'erase' } }
+  const opened = await open({
+    steps: [],
+    state: null,
+    data: { name: '擦除', verb: undefined, needs: ['erase'], defaults: { mask: null, model: '' }, settings },
+    models: [{ id: 'm', name: 'LaMa', backend: 'one', tiers: [], capabilities: ['erase'] }],
+  })
+  const { page, store, later, at } = opened
+  const kernel = kernelOf(store)
+  const says = (more: Partial<StepCheck>) =>
+    vi
+      .mocked(api.checkSteps)
+      .mockImplementation((_, about) =>
+        Promise.resolve([{ ...FREE, runs: [{ backend: '本机', model: 'LaMa' }], ...more, id: about?.tool?.step.id ?? 's' }]),
+      )
+  says({})
+  onTestFinished(() => act(() => workAtOnce(false)))
+  await page.settle(() => at()!.do.take(KIND))
+  await later()
+  await page.click('选好后立即擦除')
+  says(checked)
+  const marked = async (seen: Step['settings'] = { mask: null }) => {
+    await page.settle(() => at()!.set.now({ mask: asset('d') }, seen))
+    await later()
+  }
+  return { ...opened, kernel, marked }
+}
+const STRIP = ['添加', '减去', '反选', '清除']
+
+it('with 选好后立即擦除 on, each mark is erased as it is made and the tool is there for the next, until 完成', async () => {
+  const { page, store, at, button, kernel, marked } = await erasing({})
+  const ready = () => [page.said().filter((name) => STRIP.includes(name)), page.said().includes('完成'), page.text().includes('预计')]
+  const before = ready()
+  await marked()
+  const step = kernel.step()
+  const during = [kernel.run.mock.calls.map(([, id]) => id), page.said().includes('停止')]
+  await page.settle(() => kernel.made(step))
+  expect({ before, during, after: ready() }).toEqual({ before: [[], true, false], during: [[step.id], true], after: [[], true, false] })
+  expect([at()!.hand?.kind, at()!.at.card, at()!.link?.step.settings['mask']]).toEqual([KIND, step.id, null])
+  const { instant } = keyHandlers({ store, scene: {}, page: at() } as unknown as Parameters<typeof keyHandlers>[0])
+  await page.click('完成')
+  expect([instant, at()!.hand, button()?.['data-tip']]).toEqual([true, null, expect.stringContaining('设置没变')])
+})
+
+it('with 选好后立即擦除 on, a run that failed is looked at, with its mark and 擦除', async () => {
+  const { page, store, at, kernel, marked } = await erasing({})
+  await marked()
+  const { id } = kernel.step()
+  await page.settle(() => store.set({ runs: new Map([['p', failed({ step: { id, input: asset('a'), call: callOf(kernel.step()) } })]]) }))
+  expect([at()!.hand, at()!.at.card, page.said().includes('擦除')]).toEqual([null, id, true])
+})
+
+it.each<[string, Partial<StepCheck>, Step['settings'] | undefined]>([
+  ['whose work costs by then', { costs: [{ amount: 0.1, currency: 'CNY' }] }, { mask: null }],
+  ['whose work has a price nobody knows', { unpriced: [{ on: 'fal', model: 'cloud:fal:c', task: 'erase' }] as never }, { mask: null }],
+  ['that is not one just made, as one an undo brings back', {}, undefined],
+])('with 选好后立即擦除 on, a mark %s waits for a press of 擦除', async (_, checked, seen) => {
+  const { page, kernel, at, later } = await erasing(checked)
+  await page.settle(() => at()!.set.now({ mask: asset('d') }, seen))
+  await later()
+  expect([kernel.run.mock.calls, page.said().filter((name) => STRIP.includes(name)), page.said().includes('擦除')]).toEqual([
+    [],
+    STRIP,
+    true,
+  ])
+})
+
+it('with 选好后立即擦除 on, Alt held takes nothing away, as there is no mark to take from', async () => {
+  const { page, store, at } = await erasing({})
+  const less = async () => {
+    const tool = mount(<EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
+    await tool.fire('pointermove', 'mask-tool', { buttons: 0, altKey: true, clientX: 9, clientY: 9 })
+    return tool.styleOf('less') !== undefined
+  }
+  const on = await less()
+  await page.click('选好后立即擦除')
+  expect([on, await less()]).toEqual([false, true])
+})
+
+it('greys 选好后立即擦除 where the work costs, and says why', async () => {
+  const { page, later, marked } = await erasing({ costs: [{ amount: 0.1, currency: 'CNY' }] })
+  await marked()
+  await later()
+  const [toggle] = page.tagged('button').filter((b) => b['aria-label'] === '选好后立即擦除')
+  expect(toggle).toMatchObject({ 'aria-disabled': 'true', 'data-tip': '不支持：付费的运行需要手动开始' })
+})
+
+it('keeps the model of a tool and where it runs in sight as its press makes it a step, which nothing has checked yet', async () => {
+  const model = { type: 'model', title: '模型', task: 'inpaint' }
+  const { page, store, at, later } = await open({ steps: [], state: null, data: { ...SEEDED, settings: { ...SEEDED.settings, model } } })
+  kernelOf(store)
+  const checks = vi.mocked(api.checkSteps)
+  checks.mockImplementation((_, about) => Promise.resolve([{ ...FREE, id: about!.tool!.step.id }]))
+  await page.settle(() => at()!.do.take(KIND))
+  await page.settle(() => at()!.set.now({ text: '金色' }))
+  await later()
+  const named = () => ['BiRefNet', 'ONNX Runtime'].map((name) => page.text().includes(name))
+  const before = named()
+  checks.mockReturnValue(new Promise(() => undefined))
+  await page.click('重绘')
+  expect([at()!.own, before, named()]).toEqual([true, [true, true], [true, true]])
 })
 
 it('a tool taken again after a step on a platform’s model starts on none that costs, as the person named none for the next', async () => {
@@ -1343,6 +1486,17 @@ it('says that a step before it failed over the button that waits for its lost jo
   const { page } = await open({ steps: LATER, state: 't', requests: [lost()], run, checks: [check(), check({ id: 't' })] })
   expect(page.text()).toContain('「局部重绘」失败：连接中断')
   expect(page.said()).toEqual(expect.arrayContaining(['查看', '重新连接']))
+})
+
+it('says quietly that a step before it was interrupted, on its card of the row too, and of no failure', async () => {
+  const run = failed({ step: STOPPED, message: '已中断：应用关闭时还在生成', interrupted: true })
+  const { page } = await open({ steps: LATER, state: 't', run, checks: [check(), check({ id: 't' })] })
+  expect(page.text()).toContain('「局部重绘」已中断：应用关闭时还在生成')
+  expect([page.text().includes('失败'), page.said().includes('已中断 局部重绘：金色'), page.styleOf('edit-reason bad')]).toEqual([
+    false,
+    true,
+    undefined,
+  ])
 })
 
 it('says why a lost job cannot be waited for while its platform’s plugin is off', async () => {

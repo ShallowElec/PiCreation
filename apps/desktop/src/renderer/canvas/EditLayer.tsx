@@ -71,8 +71,8 @@ function needsHere(
 }
 
 /**
- * What the tool of `page`, its step set to `settings`, needs on this machine, as its card in the panel asks for it
- * (`tasks`, and what of its own keeps it, `need`). While 选择对象 is in hand and lacks as much, that card asks for both
+ * What the tool of `page`, its step set to `settings`, needs on this machine, as the line in its panel asks for it
+ * (`tasks`, and what of its own keeps it, `need`). While 选择对象 is in hand and lacks as much, that line asks for both
  * (`both`), and the strip over the picture shows none of its own.
  */
 export function useToolNeeds(store: Store, page: EditPage, settings: Step['settings']) {
@@ -425,6 +425,7 @@ export function EditTool({ store, page, rect, frame }: { store: Store; page: Edi
           waits={!platform?.chosen && need !== undefined}
           platform={platform?.chosen ? platform.place : undefined}
           onPlatform={(at) => runTaskOn(store, OBJECT_TASK, at)}
+          adds={page.once}
           mask={typeof value === 'string' ? value : null}
           file={page.file}
           onMask={(mask, seen) => page.set.now({ [tool.key]: mask }, { [tool.key]: seen })}
