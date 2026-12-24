@@ -108,7 +108,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
       outputs: {},
     }
     const x = left + index * (NODE_SIZE + gap)
-    nodes.push({ key, type: IMAGE, position: { x, y: top }, params: picture })
+    // Under its card, which grows down over it with who comes along.
     if (words)
       nodes.push({
         key: `note-${index}`,
@@ -116,6 +116,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
         position: { x, y: top + noteTop },
         params: { name: `镜头 ${shot.number || index + 1}`, text: words } satisfies TextParams,
       })
+    nodes.push({ key, type: IMAGE, position: { x, y: top }, params: picture })
     for (const source of new Set(shot.imageIds)) edges.push({ from: source, to: key, port: 'reference', fromPort: OUT })
   }
   if (script && scriptBox)

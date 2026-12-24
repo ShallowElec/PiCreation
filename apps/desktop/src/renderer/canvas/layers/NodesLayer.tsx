@@ -40,8 +40,7 @@ export interface Picture {
 }
 
 /**
- * `stack` with each shot's note just under its card, where the two still lie as the board laid them (storyboard/apply.ts),
- * the note next above the card: the card grows down with who comes along, over a note left less room than that.
+ * `stack` with each shot's note just under its card on a board laid with the note on top, where the two still lie so: the card grows down with who comes along, over a note left less room than that.
  */
 function belowTheirCards(stack: readonly NodeRecord[]): NodeRecord[] {
   const drawn = [...stack]

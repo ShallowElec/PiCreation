@@ -79,7 +79,7 @@ it('adds unrun shot cards with no prompt of their own, notes, a frame and dedupl
       params: { name: '阿澈', recipe, results: [result], current: 0, size: 320, steps: [], outputs: {} },
     },
   })
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'note', 'shot', 'script'] } })
 
   await expect(applyShots(store, plan(['ready', 'ready']), { x: 400, y: 300 })).resolves.toEqual({
     frame: 'frame',
@@ -92,8 +92,8 @@ it('adds unrun shot cards with no prompt of their own, notes, a frame and dedupl
     args: {
       nodes: [
         { type: 'frame', params: { name: '夜航' } },
-        { type: IMAGE, params: { name: '镜头 12', shotId: 'station', recipe: { prompt: '' }, results: [] } },
         { type: 'note', params: { text: expect.stringContaining('声音：海浪') } },
+        { type: IMAGE, params: { name: '镜头 12', shotId: 'station', recipe: { prompt: '' }, results: [] } },
         { type: 'note', params: { name: '夜航·剧本', text: '船靠岸。' } },
       ],
       edges: [{ from: 'ready', to: 'shot-0', port: 'reference', fromPort: 'image' }],
@@ -102,14 +102,14 @@ it('adds unrun shot cards with no prompt of their own, notes, a frame and dedupl
 })
 
 it('starts the card of a shot in the shape of its film', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'note', 'shot', 'script'] } })
   await applyShots(page(storyOf('station', '船靠岸')), plan(), { x: 0, y: 0 })
   const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; params: object }[] }
   expect(nodes.find(({ type }) => type === IMAGE)?.params).toMatchObject({ recipe: { width: 1344, height: 768 } })
 })
 
 it('puts its frame clear of a picture still being made there', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'note', 'shot', 'script'] } })
   const store = page()
   const making = { at: { x: 0, y: 0 }, recipe, inputs: [] }
   store.set({ making: [making] })
@@ -120,7 +120,7 @@ it('puts its frame clear of a picture still being made there', async () => {
 })
 
 it('writes under a shot the length it has on the board, not one that was proposed for less than is said in it', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'note', 'shot', 'script'] } })
   const spoken = { ...plan().shots[0]!, sound: '林晚：船要开了，我们得走了，快一点，再晚就来不及了。' }
   await applyShots(page(), { ...plan(), shots: [spoken] }, { x: 0, y: 0 })
   const { nodes } = execute.mock.calls[0]![0].args as { nodes: { type: string; params: { text?: string } }[] }
@@ -134,7 +134,7 @@ it('rejects a reference that is no longer a generated still before sending a com
 })
 
 it('leaves each person who comes along with a shot room between its card and its note', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'note', 'shot', 'script'] } })
   const between = async (nodes: Record<string, NodeRecord>) => {
     await applyShots(page(nodes), plan(), { x: 0, y: 0 })
     const laid = (execute.mock.lastCall![0].args as { nodes: { type: string; position: { y: number } }[] }).nodes
