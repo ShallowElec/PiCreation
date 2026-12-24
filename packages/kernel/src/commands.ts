@@ -53,6 +53,7 @@ const setRecipe = defineCommand({
   id: 'image.setRecipe',
   title: '修改参数',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()), name: z.string().optional() }),
   run(tx, { id, recipe, name }) {
     mergeRecipe(tx, id, recipe, name)
@@ -64,6 +65,7 @@ const setRecipes = defineCommand({
   id: 'image.setRecipes',
   title: '修改参数',
   effect: 'edit',
+  about: { at: 'canvas', risks: [], note: '一次改几张图片，撤销也是一步' },
   args: z.strictObject({ items: z.array(setRecipe.args).min(1) }),
   run(tx, { items }) {
     for (const { id, recipe, name } of items) mergeRecipe(tx, id, recipe, name)
@@ -136,6 +138,7 @@ const setSteps = (kindOf: StepKindOf) =>
       return stepsLabel(stepsOf(readImage(document.nodes[id]) ?? { steps: [] }), now, kindOf)
     },
     effect: 'edit',
+    about: { at: 'canvas', risks: [] },
     args: z.strictObject({ id: z.string(), steps: z.array(z.json()) }),
     run(tx, { id, steps }, sender) {
       const by = personOf(sender)
@@ -161,6 +164,7 @@ const putStep = (kindOf: StepKindOf) =>
     label: ({ step, set }) =>
       step.on || set === undefined ? (kindOf(step.kind)?.name ?? '添加步骤') : settingsLabel(kindOf, step.kind, [set]),
     effect: 'edit',
+    about: { at: 'canvas', risks: [] },
     args: z.strictObject({ id: z.string(), ...toolSchema.shape, set: z.string().optional() }),
     run(tx, { id, after, step: { draft: _draft, ...step } }, sender) {
       const by = personOf(sender)
@@ -184,6 +188,7 @@ const chooseVariant = defineCommand({
   id: 'image.chooseVariant',
   title: '选择结果',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ id: z.string(), step: z.string(), asset: z.string(), at: z.int().optional() }),
   run(tx, { id, step, asset, at }) {
     const node = tx.node(id)
@@ -204,6 +209,7 @@ const setCurrent = defineCommand({
   id: 'image.setCurrent',
   title: '设为当前',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ id: z.string(), index: z.int().min(0) }),
   run(tx, { id, index }) {
     const node = tx.node(id)
@@ -222,6 +228,7 @@ const replacePicture = defineCommand({
   id: 'image.replace',
   title: '替换图片',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ id: z.string(), asset: z.string(), width: z.int().min(1), height: z.int().min(1) }),
   run(tx, { id, ...file }) {
     const node = tx.node(id)
@@ -246,6 +253,7 @@ const removeResults = defineCommand({
   id: 'image.removeResults',
   title: '删除结果',
   effect: 'destructive',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ id: z.string(), assets: z.array(z.string()).min(1) }),
   run(tx, { id, assets }) {
     const node = tx.node(id)
@@ -267,6 +275,7 @@ const like = defineCommand({
   id: 'image.like',
   title: '标记喜欢',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ items: z.array(z.strictObject({ id: z.string(), index: z.int().min(0) })).min(1), liked: z.boolean() }),
   run(tx, { items, liked }) {
     for (const { id, index } of items) {
@@ -302,6 +311,7 @@ const connectText = defineCommand({
   id: 'edge.connectText',
   title: '连线',
   effect: 'edit',
+  about: { at: 'canvas', risks: [], note: '把提示词片段连到图片' },
   args: z.strictObject({ from: z.string(), to: z.string(), mode: z.enum(TEXT_MODES), replace: z.string().optional() }),
   run(tx, { from, to, mode, replace }) {
     tx.node(from)
@@ -337,6 +347,7 @@ const connectLayout = defineCommand({
   id: 'edge.connectLayout',
   title: '连线',
   effect: 'edit',
+  about: { at: 'canvas', risks: [], note: '把图片连成另一张图片的构图' },
   args: z.strictObject({ from: z.string(), to: z.string(), replace: z.string().optional() }),
   run(tx, { from, to, replace }) {
     tx.node(from)
@@ -367,6 +378,7 @@ const paste = defineCommand({
   id: 'canvas.paste',
   title: '粘贴',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({
     nodes: z.array(z.strictObject({ key: z.string(), type: z.string().min(1), position, params: z.record(z.string(), z.json()) })).min(1),
     edges: z.array(
@@ -425,6 +437,7 @@ const rewire = defineCommand({
   id: 'edge.rewire',
   title: '改接连线',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({
     id: z.string(),
     to: z.strictObject({ node: z.string(), port: z.string().min(1) }),
@@ -452,6 +465,7 @@ const arrange = defineCommand({
   id: 'canvas.arrange',
   title: '整理',
   effect: 'edit',
+  about: { at: 'canvas', risks: [], note: '按来源和画框排开所选卡片' },
   args: z.strictObject({
     moves: z.array(z.strictObject({ id: z.string(), position })),
     frames: z.array(z.strictObject({ id: z.string(), w: z.number().positive(), h: z.number().positive() })).min(1),
@@ -487,6 +501,7 @@ const saveFilm = defineCommand({
   title: '编辑影片',
   label: filmLabel,
   effect: 'edit',
+  about: { at: 'film', risks: [], note: '剧本、分镜、设定和剪辑的每一处修改，包括其中的删除，都是一步可撤销的操作' },
   args: z.strictObject({
     put: z.array(z.strictObject({ id: filmRecord, params: z.record(z.string(), z.json()) })),
     remove: z.array(filmRecord),

@@ -28,6 +28,7 @@ export const stepCommands = [
     id: 'image.putStep',
     title: '添加步骤',
     effect: 'edit',
+    about: { plumbing: 'a test' },
     args: anyArgs<{ id: string; after: string | null; step: Step }>(),
     run: (tx, { id, after, step }) =>
       write(tx, id, (had) => {
@@ -41,6 +42,7 @@ export const stepCommands = [
     id: 'image.setSteps',
     title: '修改编辑步骤',
     effect: 'edit',
+    about: { plumbing: 'a test' },
     args: anyArgs<{ id: string; steps: Step[] }>(),
     run: (tx, { id, steps }) =>
       write(tx, id, (had) => withDrafts(steps, steps.some((s) => s.draft) ? had.filter((s) => s.draft === undefined) : had)),

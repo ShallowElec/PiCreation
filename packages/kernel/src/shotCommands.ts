@@ -62,6 +62,7 @@ const useVersion = defineCommand({
   id: 'shot.use',
   title: '选用版本',
   effect: 'edit',
+  about: { at: 'film', risks: [] },
   args: z.strictObject({ shot: z.string(), card: z.string(), asset: z.string() }),
   run(tx, { shot, card, asset }) {
     const { episode } = shotIn(tx, shot)
@@ -79,6 +80,7 @@ const moveInOrder = defineCommand({
   id: 'shot.move',
   title: '移动镜头',
   effect: 'edit',
+  about: { at: 'film', risks: [] },
   args: z.strictObject({ shot: z.string(), after: z.string().nullable() }),
   run(tx, { shot: id, after }) {
     const { episode } = shotIn(tx, id)
@@ -91,6 +93,7 @@ const setLength = defineCommand({
   id: 'shot.setLength',
   title: '修改时长',
   effect: 'edit',
+  about: { at: 'film', risks: [] },
   args: z.strictObject({ shot: z.string(), seconds: z.number().min(0.01).nullable() }),
   run(tx, { shot: id, seconds }) {
     const { episode } = shotIn(tx, id)
@@ -120,6 +123,7 @@ const deleteShots = defineCommand({
   id: 'shot.delete',
   title: '删除镜头',
   effect: 'destructive',
+  about: { at: 'film', risks: [] },
   args: z.strictObject({ shots: z.array(z.string()).min(1) }),
   run(tx, { shots }) {
     const episodes = new Set(shots.map((shot) => shotIn(tx, shot).episode))
@@ -135,6 +139,7 @@ const replaceShots = defineCommand({
   id: 'shot.replace',
   title: '替换分镜',
   effect: 'destructive',
+  about: { at: 'film', risks: [], note: '用一份新的分镜换掉现有的镜头' },
   args: z.strictObject({ episode: z.string(), shots: storySchema.shape.shots }),
   run(tx, { episode: id, shots }) {
     const episode = readFilm(tx.document.nodes).film.episodes.find((other) => other.id === id)
@@ -148,6 +153,7 @@ const joinNext = defineCommand({
   id: 'shot.join',
   title: '合并镜头',
   effect: 'edit',
+  about: { at: 'film', risks: [] },
   args: z.strictObject({ shot: z.string() }),
   run(tx, { shot }) {
     editEpisode(tx, withNextJoined(tx.document, shotIn(tx, shot).episode, shot).episode, {})
@@ -159,6 +165,7 @@ const keepWords = defineCommand({
   id: 'shot.keepWords',
   title: '保留分镜文字',
   effect: 'edit',
+  about: { plumbing: 'A write of the app’s own, which puts the cards of a shot right after an undo' },
   args: z.strictObject({ nodes: z.array(z.strictObject({ id: z.string(), params: z.record(z.string(), z.json()) })) }),
   run(tx, { nodes }) {
     for (const { id, params } of nodes) tx.put('nodes', { ...tx.node(id), params })

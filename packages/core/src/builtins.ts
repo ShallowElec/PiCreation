@@ -10,6 +10,7 @@ const createNode = defineCommand({
   id: 'node.create',
   title: '添加卡片',
   effect: 'edit',
+  about: { at: 'canvas', risks: [], note: '提示词片段、便签、画框、保存的视图和图片都这样添加' },
   args: z.strictObject({ type: z.string().min(1), position, params: z.record(z.string(), z.json()).optional() }),
   run(tx, { type, position, params }, { named }) {
     const asked = named?.()
@@ -24,6 +25,7 @@ const moveNodes = defineCommand({
   id: 'node.move',
   title: '移动',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ moves: z.array(z.strictObject({ id: z.string(), position })).min(1) }),
   run(tx, { moves }) {
     for (const { id, position } of moves) tx.put('nodes', { ...tx.node(id), position })
@@ -34,6 +36,7 @@ const setParams = defineCommand({
   id: 'node.setParams',
   title: '修改',
   effect: 'edit',
+  about: { at: 'canvas', risks: [], note: '改卡片自己的内容：名称、提示词片段和便签的文字、画框的大小、保存的视图' },
   args: z.strictObject({ id: z.string(), params: z.record(z.string(), z.json()) }),
   run(tx, { id, params }) {
     const node = tx.node(id)
@@ -45,6 +48,7 @@ const deleteNodes = defineCommand({
   id: 'node.delete',
   title: '删除',
   effect: 'destructive',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ ids: z.array(z.string()).min(1) }),
   run(tx, { ids }) {
     for (const id of ids) tx.node(id)
@@ -63,6 +67,7 @@ const reorderNodes = defineCommand({
   id: 'node.reorder',
   title: '调整层级',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ ids: z.array(z.string()).min(1), to: z.enum(['front', 'back']) }),
   run(tx, { ids, to }) {
     for (const id of ids) tx.node(id)
@@ -85,6 +90,7 @@ const connect = defineCommand({
   id: 'edge.connect',
   title: '连线',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ from: port, to: port, replace: z.string().optional() }),
   run(tx, { from, to, replace }) {
     tx.node(from.node)
@@ -112,6 +118,7 @@ const disconnect = defineCommand({
   id: 'edge.disconnect',
   title: '断开连线',
   effect: 'edit',
+  about: { at: 'canvas', risks: [] },
   args: z.strictObject({ id: z.string() }),
   run(tx, { id }) {
     tx.edge(id)
