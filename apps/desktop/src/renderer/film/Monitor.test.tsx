@@ -96,8 +96,11 @@ it('updates the animatic card as transport moves through unmade shots', () => {
 
 it('surfaces an HTML media error without replacing the selected clip', async () => {
   const page = mount(<Monitor cut={cut()} frame={12} playing={false} onSeek={vi.fn()} onPause={vi.fn()} />)
-  await page.fire('error', 'film-monitor-picture', {}, { error: { message: '媒体不存在' } })
-  expect(page.text()).toContain('海面：媒体不存在')
+  await page.fire('error', 'film-monitor-picture', {}, { error: { message: 'PIPELINE_ERROR_DECODE' } })
+  expect(page.text()).toContain('「海面」无法播放')
+  expect(page.text()).not.toContain('PIPELINE_ERROR_DECODE')
+  await page.click('详情')
+  expect(page.text()).toContain('PIPELINE_ERROR_DECODE')
 })
 
 it('keeps Web Audio routes mounted across a monitor render', () => {

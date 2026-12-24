@@ -1,7 +1,9 @@
 /** The programme monitor renders project assets at the same cut frame model used by the editor and exporter. */
 import { assetUrl } from '@picreation/kernel/shared/api'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { audible, type PlayedCut } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
+import { Said } from '../said'
 import { activeCaptions, activeSounds, activeVisuals, elapsedFrames, previewLength, soundSourceTime, visualSource } from './playback'
 import { MonitorAudio } from './monitorAudio'
 import './monitor.css'
@@ -44,7 +46,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   const audio = useRef(new MonitorAudio())
   const currentFrame = useRef(frame)
   const running = useRef(new Map<Media, Promise<void>>())
-  const [mediaErrors, setMediaErrors] = useState<Record<string, string>>({})
+  const [mediaErrors, setMediaErrors] = useState<Record<string, Worded>>({})
 
   const stableMediaRef = useCallback(
     (
@@ -83,7 +85,7 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
   }, [])
 
   const showMediaError = useCallback((id: string, name: string, message?: string) => {
-    setMediaErrors((current) => ({ ...current, [id]: message ? `${name}：${message}` : `${name} 无法播放` }))
+    setMediaErrors((current) => ({ ...current, [id]: { message: `「${name}」无法播放`, ...(message && { detail: message }) } }))
   }, [])
 
   useEffect(() => setMediaErrors({}), [cut])
@@ -260,10 +262,11 @@ export function Monitor({ cut, frame, playing, onSeek, onPause }: MonitorProps) 
             onError={(event) => showMediaError(sound.id, sound.source.name, event.currentTarget.error?.message)}
           />
         ))}
-        {Object.entries(mediaErrors).map(([id, message]) => (
-          <p key={id} className="film-monitor-error" role="alert">
+        {Object.entries(mediaErrors).map(([id, { message, detail }]) => (
+          <div key={id} className="film-monitor-error" role="alert">
             {message}
-          </p>
+            <Said text={detail} />
+          </div>
         ))}
         {captions.length > 0 && (
           <div className="film-monitor-captions" style={{ '--caption-size': `${cut.captionSize ?? 4.4}cqh` } as CSSProperties}>

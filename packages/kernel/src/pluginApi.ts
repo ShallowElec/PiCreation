@@ -62,13 +62,18 @@ export type RefusalCode = 'invalid' | 'not-found' | 'stale' | 'refused'
 
 export class PluginApiError extends Error {
   readonly code: RefusalCode
+  /** What the system said of it, for 「详情」. */
+  readonly detail: string | undefined
 
-  constructor(code: RefusalCode, message: string) {
+  constructor(code: RefusalCode, message: string, detail?: string) {
     super(message)
     this.name = 'PluginApiError'
     this.code = code
+    this.detail = detail
   }
 }
+
+const unreadyError = (info: EnvInfo) => new PluginApiError('refused', unready(info), info.detail)
 
 interface ApiMethod<A extends unknown[]> {
   args: z.ZodType<A>
@@ -564,10 +569,10 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         // A failed build says why in the environment's state too, which the plugin hears in the words the page shows,
         // with where to fix it.
         await s.envs.install(id, env).catch(async (error: unknown) => {
-          if (error instanceof KernelError) throw new PluginApiError('refused', unready(await ownEnv(id, env)))
+          if (error instanceof KernelError) throw unreadyError(await ownEnv(id, env))
           throw error
         })
-        if (s.envs.python(id, env) === null) throw new PluginApiError('refused', unready(await ownEnv(id, env)))
+        if (s.envs.python(id, env) === null) throw unreadyError(await ownEnv(id, env))
       },
     },
     'python.ready': {
@@ -575,7 +580,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       run: async ({ id }, [env]) => {
         const info = await ownEnv(id, env)
         const python = s.envs.python(id, env)
-        if (python === null) throw new PluginApiError('refused', unready(info))
+        if (python === null) throw unreadyError(info)
         served.set(`${id}/${env}`, python)
         return python
       },

@@ -469,6 +469,24 @@ it.each([
   expect(vi.mocked(api.runSteps)).toHaveBeenCalledTimes(runs)
 })
 
+it('says of a first stroke that cannot be stored that alone, once, also when a press stores it again', async () => {
+  vi.mocked(toast).mockClear()
+  const checks = [check({ blocker: '在图上涂出要重绘的部分' })]
+  const { page, store, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, checks })
+  const { run } = kernelOf(store)
+  const keep = vi.fn((): Promise<void> => Promise.reject(new Error('磁盘已满')))
+  const says = () => [page.text().includes('没有保存：磁盘已满'), page.text().includes('在图上涂出'), told()]
+  await page.settle(() => at()!.set.once(keep(), keep))
+  expect(says()).toEqual([true, false, []])
+  await page.click('重绘')
+  await page.settle()
+  expect([keep.mock.calls.length, ...says(), run.mock.calls]).toEqual([2, true, false, [], []])
+
+  keep.mockImplementation(async () => at()!.set.now({ mask: asset('e') }))
+  await page.click('重试')
+  expect([page.text().includes('没有保存'), left()]).toEqual([false, []])
+})
+
 /** A picture the page loads, which is there at once. */
 class LoadedImage {
   onload = () => undefined

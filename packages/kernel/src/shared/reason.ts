@@ -106,7 +106,25 @@ const PROXY_SAID = /Proxy response \((\d+)\)/
 const NAMES = /(["'`]).*?\1|(?<![^\s:(=])(?:[A-Za-z]:)?[\\/](?:[^\n"'`:：]*[\\/])?\S*/g
 
 const textOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-const isChinese = (text: string): boolean => /\p{Script=Han}/u.test(text.replace(NAMES, ''))
+const HAN = /\p{Script=Han}/u
+/** Two words of English, which a name in Chinese may follow. */
+const ENGLISH = /[A-Za-z] [a-z]{2,}/
+/**
+ * What parts a sentence, and what of a part goes up to the ending of a file with a name in Chinese, which may hold
+ * spaces. A name in 「」 is in a sentence in Chinese. The run after the last such character holds no other, or a long
+ * text would be read again from each of them.
+ */
+const PAUSE = /[\n:：,，;；。！？]/
+const UP_TO_FILE = /^[^「]*\p{Script=Han}[^\s.「」\p{Script=Han}]*\.[A-Za-z][A-Za-z0-9]{0,11}(?![A-Za-z0-9])/u
+
+/** Whether `text` is a sentence in Chinese by its words, and not for a file it names, quoted or after words in English. */
+function isChinese(text: string): boolean {
+  const words = text.replace(NAMES, '')
+  const at = words.search(HAN)
+  if (at < 0) return false
+  const named = ENGLISH.test(words.slice(0, at)) && !words.split(PAUSE).some((part) => HAN.test(part.replace(UP_TO_FILE, '')))
+  return !named
+}
 
 /** `error`, then what lies behind it: its cause and those an `AggregateError` gathers, as deep as libraries nest them. */
 function* behind(error: unknown, depth = 0): Generator<unknown> {

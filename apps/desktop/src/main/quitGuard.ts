@@ -10,7 +10,7 @@
  */
 import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
-import { because, messageOf, saying } from '@picreation/kernel/shared/reason'
+import { because, messageOf, saying, type Worded } from '@picreation/kernel/shared/reason'
 import { inFull } from '../shared/failure'
 import { logged, unsavedDialog } from './leaveGuard'
 
@@ -79,11 +79,11 @@ export const releasingDialog = (then: Then): Electron.MessageBoxOptions => ({
 const UNREAD_TITLE = '无法确认 Google Colab 的 GPU 是否已释放'
 
 /** The question while it cannot be told whether a GPU of Google Colab is left, and why: its safe answer first. */
-export const unreadDialog = (unread: string, then: Then): Electron.MessageBoxOptions => ({
+export const unreadDialog = ({ message }: Worded, then: Then): Electron.MessageBoxOptions => ({
   type: 'warning',
   title: UNREAD_TITLE,
   message: UNREAD_TITLE,
-  detail: unread,
+  detail: message,
   buttons: ['取消', `仍然${then}`],
   defaultId: 0,
   cancelId: 0,

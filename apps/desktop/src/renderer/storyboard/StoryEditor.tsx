@@ -10,12 +10,14 @@ import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shar
 import { withJoined } from '@picreation/kernel/shared/editCut'
 import { cutWithout, shotRuns, takenOut } from '@picreation/kernel/shared/followCut'
 import { canMergeShots } from '@picreation/kernel/shared/joinShots'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { withNextJoined, withShotLength, withShotMoved } from '@picreation/kernel/shared/shotEdits'
 import { readSeconds, shotLength, withLength } from '@picreation/kernel/shared/shotLength'
 import { allCardsOf, shotShows, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { wordsOf } from '../../shared/failure'
 import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
@@ -29,6 +31,7 @@ import { StoryHistory } from '../film/StoryHistory'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { openPanel, usePanel, useUnsent } from '../panels'
+import { Said } from '../said'
 import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { boardsOf, referenceChoices } from './apply'
@@ -190,7 +193,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [rulerOpen, setRulerOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [importedText, setImportedText] = useUnsent(store, 'shot table', '')
-  const [localError, setLocalError] = useState('')
+  const [localError, setProblem] = useState<Worded | null>(null)
+  const setLocalError = (message: string) => setProblem(message ? { message } : null)
   const [pendingConfirm, setPendingConfirm] = useState<Question | null>(null)
   // What the one page says or asks is not the other's.
   const [shownMode, setShownMode] = useState(mode)
@@ -251,7 +255,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       // the notes show with the pictures.
       if (store.state.workspace === 'board') goTo(store, { cards: pictures, sight: [frame] })
     } catch (reason) {
-      setLocalError((reason instanceof Error && reason.message) || '添加到画布失败，请重试')
+      setProblem(wordsOf(reason, '添加到画布失败，请重试'))
     } finally {
       setBusy(false)
     }
@@ -430,7 +434,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     try {
       parsed = readShots(text).shots
     } catch (reason) {
-      setLocalError(reason instanceof Error ? reason.message : '无法读取分镜表，请检查格式')
+      setProblem(wordsOf(reason, '无法读取分镜表，请检查格式'))
       return
     }
     const commit = async () => {
@@ -609,12 +613,13 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
       {localError && (
         <div className="story-banner danger" role="alert">
-          <span>{localError}</span>
+          <span>{localError.message}</span>
           <div className="story-banner-actions">
             <button type="button" className="icon-button small" aria-label="关闭提示" onClick={() => setLocalError('')}>
               <icon.Close size={14} />
             </button>
           </div>
+          <Said text={localError.detail} />
         </div>
       )}
 

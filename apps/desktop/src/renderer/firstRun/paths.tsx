@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ReactNode, type Ref, type RefObject }
 import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import type { Price } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import { engineState, type LocalStart } from '@picreation/kernel/shared/standing'
@@ -19,6 +20,7 @@ import { bytes, timeLeft } from '../chrome/settings/primitives'
 import { Back, ChevronDown, Close, Download, Folder, Globe, IconButton, Key, Machine, Monitor, Trash } from '../icons'
 import { pasteText } from '../labels'
 import { jump, placeAt, type Where } from '../places/places'
+import { Said } from '../said'
 import { useStore, type AwaitedStart, type Store } from '../store'
 import { SecretInput } from '../ui/inputs'
 import { BLOCKED, Chip, CountBadge, Stat, Status } from '../ui/labels'
@@ -30,9 +32,13 @@ type Lookup = FirstRunInfo | Error | undefined
 /** A start asked for: the kernel's call, which fails when nothing was queued, and what of the start a card follows. */
 export type StartAsk = Pick<AwaitedStart, 'plan' | 'env' | 'backend'> & { call: Promise<unknown> }
 
-/** What is known of the machine, asked once; `recheck` reads its models' disk again, moved to `dir` when given. */
+/**
+ * What is known of the machine, asked once, and once more by `again`, for when that failed; `recheck` reads its
+ * models' disk again, moved to `dir` when given.
+ */
 function useLookup() {
   const [lookup, setLookup] = useState<Lookup>()
+  const [asked, setAsked] = useState(0)
   useEffect(() => {
     let live = true
     api.firstRun().then(
@@ -42,14 +48,18 @@ function useLookup() {
     return () => {
       live = false
     }
-  }, [])
+  }, [asked])
+  const again = () => {
+    setLookup(undefined)
+    setAsked((n) => n + 1)
+  }
   const recheck = (dir?: string) => {
     const set = (disk: Partial<FirstRunInfo['disk']>) =>
       setLookup((l) => (l && !(l instanceof Error) ? { ...l, disk: { ...l.disk, ...disk } } : l))
     if (dir !== undefined) set({ path: dir })
     void api.libraryDisk().then(({ free, total }) => set({ freeBytes: free, totalBytes: total }), act.failed)
   }
-  return { lookup, recheck }
+  return { lookup, again, recheck }
 }
 
 /* ---- the cloud ---- */
@@ -359,8 +369,9 @@ type Size = { bytes?: number } | Error | undefined
  * Asks the model sites for the size of each of `plans`, each filled in when its site answers, so that a slow or
  * unreachable site holds up only its own plan's figures.
  */
-function useSizes(plans: readonly StarterPlan[] | undefined): ReadonlyMap<string, Size> {
+function useSizes(plans: readonly StarterPlan[] | undefined): { sizes: ReadonlyMap<string, Size>; reread(): void } {
   const [sizes, setSizes] = useState<ReadonlyMap<string, Size>>(new Map())
+  const [asked, setAsked] = useState(0)
   useEffect(() => {
     if (!plans) return
     let live = true
@@ -373,8 +384,12 @@ function useSizes(plans: readonly StarterPlan[] | undefined): ReadonlyMap<string
     return () => {
       live = false
     }
-  }, [plans])
-  return sizes
+  }, [plans, asked])
+  const reread = () => {
+    setSizes(new Map())
+    setAsked(asked + 1)
+  }
+  return { sizes, reread }
 }
 
 /** Something left to download. */
@@ -461,8 +476,8 @@ interface Offer {
   source?: { name: string; bytesPerSecond?: number | undefined } | undefined
   coming: boolean
   failed?: { what: string; why: Where } | undefined
-  /** Why its files could not be read, which keeps it from starting. */
-  unread?: string | undefined
+  /** Why its files could not be read, which keeps it from starting until they are, read `again`. */
+  unread?: { why: Worded; again(): void } | undefined
   /** The site that gives the files only to a person signed in there who accepted the model's terms. */
   signIn?: { site: string; page: string } | undefined
   start(): StartAsk
@@ -481,7 +496,7 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
   const { downloads, upstreams } = useStore(store, (s) => s.downloads)
   const machine = useStore(store, (s) => (s.server ? '服务器' : '这台电脑'))
   const own = useOwnStart(store)
-  const sizes = useSizes(known?.plans)
+  const { sizes, reread } = useSizes(known?.plans)
   if (!known) return []
   const { gpu, plans, disk } = known
   const offer = (o: Omit<Offer, 'total' | 'full' | 'estimate'>, backend: string): Offer => {
@@ -536,7 +551,7 @@ function useOffers(store: Store, known: FirstRunInfo | undefined): Offer[] {
           coming: env?.state === 'installing' || files.some((d) => COMING.has(d.state)),
           failed:
             env?.state === 'failed' ? engineFailed(engine.plugin) : files.some((d) => d.state === 'failed') ? MODEL_FAILED : undefined,
-          unread: size instanceof Error ? size.message : undefined,
+          unread: size instanceof Error ? { why: act.wordsOf(size, '无法读取模型文件，请检查网络'), again: reread } : undefined,
           signIn: plan.signIn && { site: upstream?.name ?? '模型网站', page: plan.model.page },
           start: () => ({
             call: api.startStarter(plan.id),
@@ -600,6 +615,16 @@ const Way = ({
   </section>
 )
 
+const Failed = ({ why, again }: { why: Worded; again(): void }) => (
+  <>
+    <span className="bad">{why.message}</span>
+    <Said text={why.detail} />
+    <button className="link" onClick={again}>
+      重试
+    </button>
+  </>
+)
+
 /** What a way's button does and says; `label` where its word alone does not name what it changes. */
 interface Next {
   word: string
@@ -637,6 +662,7 @@ function LocalWay({
   button,
   others,
   move,
+  again,
   recheck,
   started,
 }: {
@@ -647,6 +673,7 @@ function LocalWay({
   button: Ref<HTMLButtonElement>
   others(): void
   move(): void
+  again(): void
   recheck(): void
   started(ask: StartAsk): void
 }) {
@@ -663,7 +690,7 @@ function LocalWay({
   let next: Next | undefined
   if (lookup === undefined) line = '正在检测…'
   else if (!offer) {
-    line = lookup instanceof Error ? <span className="bad">{lookup.message}</span> : gpu ? '显存或内存不足' : '没有 NVIDIA 显卡'
+    line = lookup instanceof Error ? <Failed why={act.wordsOf(lookup)} again={again} /> : gpu ? '显存或内存不足' : '没有 NVIDIA 显卡'
     next = { word: '其他模型', run: others }
   } else if (offer.coming) {
     line = <Status tone="info">下载中</Status>
@@ -692,7 +719,7 @@ function LocalWay({
         </button>
       </>
     ) : unread !== undefined ? (
-      <span className="bad">{unread}</span>
+      <Failed why={unread.why} again={unread.again} />
     ) : (
       <span data-tip={estimate.tip} aria-description={estimate.tip}>
         免费，{estimate.text}
@@ -874,7 +901,7 @@ export function StartWays({
 }) {
   const member = useStore(store, (s) => s.server?.role === 'member')
   const server = useStore(store, (s) => !!s.server)
-  const { lookup, recheck } = useLookup()
+  const { lookup, again, recheck } = useLookup()
   const known = member || lookup instanceof Error ? undefined : lookup
   const offers = useOffers(store, known)
   const chosen = useStore(store, (s) => s.start.offer)
@@ -940,6 +967,7 @@ export function StartWays({
             }}
             others={() => go('models')}
             move={move}
+            again={again}
             recheck={() => recheck()}
             started={started}
           />

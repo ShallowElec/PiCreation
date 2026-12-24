@@ -16,7 +16,7 @@ import { setSince, useIsSaving } from '../film/project'
 import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
 import { openPanel } from '../panels'
 import { holds, lostStep, ordersAgain, useStore, type Store } from '../store'
-import { useIsStoring } from '../unsaved'
+import { useIsStoring, useUnstored } from '../unsaved'
 import { blockedTip, ORDERS_AGAIN, Stat } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
@@ -55,8 +55,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   const tool = toolIn(c)
   const field = tool?.key
   // A stroke just let go is set once it is stored, and an object clicked once it is found: the button counts either as
-  // there, and its press waits for it.
-  const marking = [useIsStoring(page.file), useFindsObject()].includes(true)
+  // there, and its press waits for it. One that could not be stored is painted too, and is stored again with the press.
+  const marking = [useIsStoring(page.file), useFindsObject(), useUnstored(page.file) !== undefined].includes(true)
   const isSaving = useIsSaving(store, page.node)
   const pending = marking || isSaving
   const { links } = frames(page.p)
