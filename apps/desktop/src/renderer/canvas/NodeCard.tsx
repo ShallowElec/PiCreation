@@ -32,6 +32,7 @@ import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { withoutSetting } from '@picreation/kernel/shared/shotPlaces'
 import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
@@ -1322,7 +1323,7 @@ export function DraftCard({
               output={recipe.output}
               linked={linkedInputs}
               cast={cast}
-              takeOff={(entityId) => change((d) => ({ ...d, ...act.withoutSetting(act.draftOf(store.state.doc, d), entityId) }))}
+              takeOff={(entityId) => change((d) => ({ ...d, ...withoutSetting(act.draftOf(store.state.doc, d), entityId) }))}
               hasPromptLink={!!fromText}
               expanded
               mayEdit

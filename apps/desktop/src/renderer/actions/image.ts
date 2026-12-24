@@ -46,7 +46,7 @@ import { stepsOf } from '@picreation/kernel/shared/steps'
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
-import { cardSettings, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
+import { cardSettings, withoutSetting, type ShotSetting } from '@picreation/kernel/shared/shotPlaces'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { takesOver } from '@picreation/kernel/shared/shots'
 import { newPictureRecipe } from '@picreation/kernel/shared/standing'
@@ -243,10 +243,6 @@ export const newCast = (
   sockets: readonly Socket[],
   recipe: Recipe,
 ): CastMember[] => castAmong(newSettings(doc, of, recipe), sockets, recipe, backend)
-
-/** What is a card's own of its settings, `own` until now, once setting `entityId` is taken off it. */
-export const withoutSetting = ({ cast, castOut = [] }: Pick<ImageParams, 'cast' | 'castOut'>, entityId: string) =>
-  cast ? { cast: cast.filter((ref) => ref.entityId !== entityId) } : { castOut: [...castOut, entityId] }
 
 /** Takes setting `entityId` off picture `id` alone; its shot keeps it. */
 export function takeSettingOff(store: Store, id: string, entityId: string): void {

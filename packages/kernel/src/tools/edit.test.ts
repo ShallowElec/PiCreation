@@ -86,7 +86,7 @@ const catalog: Offering = {
 }
 /** The backends as the read tools see them: the catalog's models, each with its backend. */
 const info: BackendInfo = {
-  models: catalog.models.map((m) => ({ ...m, backend: m.backend ?? 'local', capabilities: m.capabilities ?? [] })),
+  models: catalog.models.map((m) => ({ ...m, backend: m.backend ?? 'local', capabilities: m.capabilities ?? catalog.capabilities! })),
   runsOn: {},
   backends: [],
 }
@@ -802,6 +802,31 @@ describe('edit tools', () => {
     views.report('tab', { ...view(0, 0), selection: ['a'] })
     return { call, seen: (await call('canvas_view', {})).text }
   }
+
+  it('inspect_item tells who goes along with a picture by its shot, and edit_recipes takes one off it and puts them back', async () => {
+    const { call } = await storyboarded()
+    const { film } = readFilm(doc().nodes)
+    const entity = (id: string, name: string, references: { asset: string; kind: 'image'; name: string }[]) => {
+      const revisions = [{ id: `${id}1`, created: 1, notes: '短发', avoid: '', variant: '', references }]
+      return { id, name, kind: 'character' as const, current: `${id}1`, revisions }
+    }
+    const [episode] = film.episodes
+    const shots = [{ id: 's3', references: ['lin', 'su'].map((id) => ({ entityId: id, revisionId: `${id}1` })) }]
+    const entities = [entity('lin', '林夏', [{ asset: `${'a'.repeat(64)}.png`, kind: 'image', name: '定妆' }]), entity('su', '苏晴', [])]
+    const args = filmEdit(film, { ...film, entities, episodes: [{ ...episode!, shots }] }, doc().nodes, 2)
+    expect(session.execute({ command: 'film.save', args }, undefined).ok).toBe(true)
+    const along = async () => /^Goes along .*$/m.exec((await call('inspect_item', { item: 'p1' })).text)?.[0]
+    const both =
+      'Goes along by the storyboard: 「林夏」 (character): description and 1 picture; 「苏晴」 (character): description only, as it has no picture.'
+    expect(await along()).toBe(both)
+    expect((await call('edit_recipes', { items: ['p1'], settings: { takeOff: ['林夏'] } })).text).toContain('p1: set settings')
+    expect(await along()).toBe('Goes along by the storyboard: 「苏晴」 (character): description only, as it has no picture.')
+    expect((await call('edit_recipes', { items: ['p1'], settings: { takeOff: ['林夏'] } })).text).toContain(
+      'No 「林夏」 goes along with p1',
+    )
+    await call('edit_recipes', { items: ['p1'], settings: 'shot' })
+    expect(await along()).toBe(both)
+  })
 
   it.each([
     [
