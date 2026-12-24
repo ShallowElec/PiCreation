@@ -726,6 +726,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       if (state.phase !== 'ready')
         return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目没有运行：重新打开页面')
+      // The device may have been signed out while the kernel started, as when its person was disabled (`agentMcp`).
+      if (!devices.get(device.id)) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       kernels.called(project.id)
       track(res, device.id)
       const person: Person = {
@@ -898,6 +900,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if ((body || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)) {
         const length = body ? body.length : Number(req.headers['content-length']) || 0
         if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
+        // They may have been disabled, or this device signed out, meanwhile, as for an agent (`agentMcp`).
+        if (!signedIn(req)) return notSignedIn(req, res)
       }
       // An event stream is no one using the project, whichever way it is opened.
       if (req.method !== 'GET' && req.method !== 'HEAD' && rest !== '/events') {

@@ -1911,6 +1911,22 @@ describe('disabling and deleting a member', () => {
     expect((await sitesCall(url, token, 'downloadModel')).status).toBe(401)
   })
 
+  it('passes on no call of a member’s extension once they are disabled while their project’s kernel starts', async () => {
+    const { url: before, owner, cookie, id, project } = await withMember()
+    const { token } = await extension(before, cookie)
+    await stop(running[0]!)
+    const { url } = await start()
+    // The kernel waits for its folder's lock before it starts.
+    const release = await takeLock(join(root, 'kernels', project, '.lock'))
+    const answer = sitesCall(url, token, 'downloadModel')
+    await vi.waitFor(async () =>
+      expect(await (await get(url, `/p/${project}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' }),
+    )
+    expect((await callGateway(url, owner, 'members.disable', id)).status).toBe(200)
+    await release()
+    expect((await answer).status).toBe(401)
+  })
+
   it('tells the owner’s pages of a disabled member once, not once more for each device signed out', async () => {
     const { url, owner, id } = await withMember()
     const events = await gatewayEvents(url, owner)
@@ -2060,7 +2076,10 @@ describe('sharing a project', () => {
     },
   )
 
-  it('refuses an upload of someone the project stopped being shared with while the disk was looked at', async () => {
+  it.each([
+    ['the project stopped being shared with', 'projects.unshare', 404],
+    ['the owner disabled', 'members.disable', 401],
+  ] as const)('refuses an upload of someone %s while the disk was looked at', async (_, call, status) => {
     const { url, owner, cookie, project, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
     await opened(url, project, cookie)
@@ -2074,9 +2093,10 @@ describe('sharing a project', () => {
       body: 'png',
     })
     await looking
-    await callGateway(url, owner, 'projects.unshare', project, memberId)
+    const of = call === 'members.disable' ? [memberId] : [project, memberId]
+    expect((await callGateway(url, owner, call, ...of)).status).toBe(200)
     release()
-    expect((await upload).status).toBe(404)
+    expect((await upload).status).toBe(status)
   })
 
   it('shuts a disabled member out of a project shared with them, shares it again once they are back, and drops it when they are deleted', async () => {
