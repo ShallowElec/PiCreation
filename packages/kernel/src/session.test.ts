@@ -1519,9 +1519,11 @@ describe('Session', () => {
     expect((await risen()).made).toBe(3)
   })
 
+  /** The backends as a platform's, which makes two at once. */
+  const platform: SessionBackends = { ...backends, laneOf: () => laneAt({ plugin: 'acme.cloud', cloud: true }) }
   /** Backends whose picture costs what `costs` says when it is sent. */
   const costing = (costs: (recipe: Recipe) => number): SessionBackends => ({
-    ...backends,
+    ...platform,
     check: async (job) => ({ ok: true, cost: yuan(costs(job.recipe)) }),
     runner: () => ({
       generate: (job, hooks) =>
@@ -1536,7 +1538,7 @@ describe('Session', () => {
   /** A session and its gate, which asks nobody but by `ask`, with a card of each of `cards`, a recipe's changes. */
   async function several(
     cards: Partial<Recipe>[],
-    using = backends,
+    using = platform,
     budget: Cost | null = null,
     ask: SpendOptions['ask'] = () => Promise.reject(new Error('asked')),
   ) {
@@ -1567,7 +1569,7 @@ describe('Session', () => {
   ])('a grid %s orders nothing, though it was agreed to as one, and says so once, with what all of it costs', async (_, told, message) => {
     const { session, spend, ids, made, stopped, press } = await several(
       ten({}).map(() => ({})),
-      backends,
+      platform,
       yuan(100),
     )
     const { recipe } = readImage(session.bus.document.nodes[ids[0]!])!
@@ -1587,21 +1589,47 @@ describe('Session', () => {
     expect([made(), stopped()]).toEqual([ten().map(() => 1), []])
   })
 
-  it('a grid the app was closed on while it waited stops once as it goes on at a price that went up since', async () => {
-    const first = await several([{}, {}, {}])
-    const { recipe } = readImage(first.session.bus.document.nodes[first.ids[0]!])!
+  it.each([
+    ['above its budget at the prices its form showed', 0.15, true],
+    ['within its budget at those, though they went up since', 0.25, false],
+  ])('a grid about to be added that comes to %s is asked about: %s, %s', async (_, budget, asks) => {
+    const ask = vi.fn(async () => ({ action: 'decline' as const }))
+    const { session, spend, ids } = await several([{}], platform, yuan(budget), ask)
+    const { recipe } = readImage(session.bus.document.nodes[ids[0]!])!
+    const planned = [0, 1].map(() => ({ on: ids[0]!, recipe: recipe!, price: at(0.1) }))
+    await spend.run({ actor: 'user', kind: 'generate', nodes: [], planned }).catch(() => undefined)
+    expect(ask.mock.calls.length > 0).toBe(asks)
+  })
+
+  /** What becomes of a grid shown at ¥0.1 a picture, `made` of each of two there, that the app was closed on, as its first `on` go on. */
+  const reopened = async (made: number[], on = made.length) => {
+    const recipe = { ...params({ model: 'cloud' }).recipe!, count: 2 }
+    const result = { asset: `${'0'.repeat(64)}.png`, width: 96, height: 64 }
+    const first = await several(made.map(() => ({ count: 2 })))
     await first.session.close(true)
     const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
-    for (const node of first.ids) {
-      await kept.set({ job: { node, recipe: recipe!, inputs: [] }, results: [], index: 0, told: at(0.1), press: 'grid' })
+    for (const [i, node] of first.ids.entries()) {
+      const results = Array<typeof result>(made[i]!).fill(result)
+      await kept.set({ job: { node, recipe, inputs: [] }, results, index: made[i]!, told: at(0.1 * (2 - made[i]!)), press: 'grid' })
     }
-    const { session, idle, runs } = await open()
+    const { session, runs } = await open(APP_NODE_TYPES, platform)
     session.resume()
-    session.continueRuns(first.ids, undefined)
-    await idle()
-    expect(runs()).toMatchObject([
-      { state: 'failed', message: '3 张未生成，共约 ¥0.75。运行前显示的是 ¥0.30', retry: { cost: yuan(0.75) } },
-    ])
+    session.continueRuns(first.ids.slice(0, on), undefined)
+    await vi.waitUntil(() => runs().every((r) => r.state === 'failed' || (r.state === 'queued' && r.paused)))
+    return runs().map((r) => (r.state === 'failed' ? r.message : r.state))
+  }
+
+  it.each([
+    ['stops once as it goes on', [0, 0, 0], 3, ['6 张未生成，共约 ¥1.50。运行前显示的是 ¥0.60']],
+    [
+      'says of one that had made some how many',
+      [0, 1],
+      2,
+      ['重试约 ¥0.50。运行前显示的是 ¥0.20', '已生成 1 张，第 2 张未生成：重试约 ¥0.25。运行前显示的是 ¥0.10'],
+    ],
+    ['leaves those that still wait for the person', [0, 0], 1, ['queued', '重试约 ¥0.50。运行前显示的是 ¥0.20']],
+  ])('a grid the app was closed on while it waited, whose price went up since, %s', async (_, made, on, says) => {
+    expect((await reopened(made, on)).toSorted()).toEqual(says.toSorted())
   })
 
   it('of several started by one press, those whose price holds are made, whether before or after one whose price went up', async () => {
@@ -1617,16 +1645,56 @@ describe('Session', () => {
   })
 
   it('one of several that made some before the price went up says how many it made, and stops the rest with it', async () => {
-    const calls = { count: 0 }
-    const { ids, made, stopped, press } = await several(
-      [{ count: 3 }, {}],
-      costing(() => 0.25 + (calls.count++ ? 0.15 : 0)),
-    )
-    calls.count = -2
+    const { generate } = backends.runner(() => null)
+    // One at a time, so that the other still waits as it rises.
+    const rising: SessionBackends = {
+      ...backends,
+      runner: () => ({
+        generate: (job, hooks) =>
+          generate(job, {
+            ...hooks,
+            made: async (index, made) => {
+              await hooks.made(index, made)
+              price = 0.4
+            },
+          }),
+      }),
+    }
+    const { ids, made, stopped, press } = await several([{ count: 3 }, {}], rising)
     await press([at(0.75), at(0.25)])
     expect({ made: made(), stopped: stopped().map((r) => [r.node, r.message, r.partial]) }).toEqual({
       made: [1, 0],
       stopped: [[ids[0], '已生成 1 张：其余 3 张未生成，共约 ¥1.20。运行前显示的是 ¥1.00', { made: 1, of: 3 }]],
+    })
+  })
+
+  it('one of several already sent at the price shown is made, though the price goes up for another that stops', async () => {
+    const [sent, stop] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const { generate } = backends.runner(() => null)
+    const rising: SessionBackends = {
+      ...platform,
+      runner: () => ({
+        generate: (job, hooks) =>
+          generate(job, {
+            ...hooks,
+            agreed: async (index, check) => {
+              if (job.node === ids[1]) {
+                await sent.promise
+                return hooks.agreed?.(index, check).finally(stop.resolve)
+              }
+              await hooks.agreed?.(index, check)
+              price = 0.4
+              sent.resolve()
+              await stop.promise
+            },
+          }),
+      }),
+    }
+    const { ids, made, stopped, press } = await several([{}, {}], rising)
+    await press([at(0.25), at(0.25)])
+    expect({ made: made(), stopped: stopped().map((r) => [r.node, r.message]) }).toEqual({
+      made: [1, 0],
+      stopped: [[ids[1], '重试约 ¥0.40。运行前显示的是 ¥0.25']],
     })
   })
 
@@ -1639,7 +1707,7 @@ describe('Session', () => {
   })
 
   it('the pictures an agent was allowed are made at what they cost, as it says no price', async () => {
-    const { made, press } = await several([{}, {}], backends, null, async () => ({ action: 'accept', values: {} }))
+    const { made, press } = await several([{}, {}], platform, null, async () => ({ action: 'accept', values: {} }))
     await press([], { actor: 'agent:a', turn: 't' })
     expect(made()).toEqual([1, 1])
   })
@@ -1676,7 +1744,7 @@ describe('Session', () => {
     const asking = Promise.withResolvers<void>()
     const ordered = vi.fn()
     const slow: SessionBackends = {
-      ...backends,
+      ...platform,
       runner: () => ({
         generate: async ({ node }, hooks) => {
           await hooks.agreed?.(0, async () => {

@@ -1006,6 +1006,24 @@ it.each<[string, JobCheck, string]>([
   })
 })
 
+it('a new picture’s run button drops its price as the size changes, until that size has its own', async () => {
+  vi.useFakeTimers()
+  const store = onPlatform()
+  const asks = async (r: Recipe) => ({ ok: true, cost: { amount: r.width === 2048 ? 0.23 : 0.13, currency: 'USD' } })
+  vi.spyOn(api, 'checkNew').mockImplementation(asks as typeof api.checkNew)
+  const { page, seen } = drafting(store, { recipe: { ...act.newRecipe(store, '猫'), ...large, count: 1 } })
+  const says: (string | undefined)[] = []
+  const see = () => says.push(page.text().match(/US\$[\d.]+/)?.[0])
+  await page.settle(() => vi.advanceTimersByTime(400))
+  see()
+  await page.settle(() => seen.change((d) => ({ ...d, recipe: { ...d.recipe, width: 1024, height: 1024 } })))
+  see()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  see()
+  vi.useRealTimers()
+  expect(says).toEqual(['US$0.23', undefined, 'US$0.13'])
+})
+
 it('a new picture on this computer is ready to press at once, no price asked for', async () => {
   const store = firstRun()
   store.set({ backend: reported(true) })

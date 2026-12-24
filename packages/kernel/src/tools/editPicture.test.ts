@@ -296,6 +296,15 @@ describe('edit_picture', () => {
     expect(queued()).toHaveLength(ran)
   })
 
+  it('runs the steps anew right after their run was called off, and does not tell of that one as under way', async () => {
+    const { call, picture } = await setup(['accept', 'accept'])
+    await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }], run: true })
+    const { node } = session.runs.states()[0]!
+    session.runs.cancel(node)
+    expect(picture()?.steps).toHaveLength(1)
+    expect((await call({ picture: 'p1', run: true })).text).toMatch(/\nr2 for p1: running/)
+  })
+
   it('reports a step that cannot run with its reason, and runs nothing', async () => {
     const { call, asked, queued } = await setup()
     const result = await call({ picture: 'p1', add: [{ step: 'acme.steps:upscale' }, { step: 'acme.steps:cutout' }], run: true })

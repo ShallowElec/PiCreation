@@ -223,8 +223,8 @@ describe('generate', () => {
     expect(queued()).toEqual(started ? nodes : [])
   })
 
-  it('runs a picture anew whose run was just called off once that has ended, and does not tell of it as under way', async () => {
-    const { nodes, call } = await setup(['local'])
+  it('runs a picture anew whose run was just called off once that has ended, at its estimate, and does not tell of it as under way', async () => {
+    const { nodes, call } = await setup(['cloud'], { answers: ['accept', 'accept'] })
     hold = new Promise(() => undefined)
     await call('generate', { items: ['p1'] })
     const ends = Promise.withResolvers<void>()
@@ -233,7 +233,7 @@ describe('generate', () => {
     const again = call('generate', { items: ['p1'] })
     await new Promise((resolve) => setTimeout(resolve, 0))
     ends.resolve()
-    expect((await again).text).toMatch(/\nr2 for p1: running[^,]*$/)
+    expect((await again).text).toMatch(/^Estimate: [^\n]*0\.25[^\n]*\nr2 for p1: running/)
   })
 
   it('asks once what the turn spent leaves too little of the plan’s cap', async () => {
