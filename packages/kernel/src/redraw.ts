@@ -403,8 +403,13 @@ const FILLS = 2 / 3
  * off its own: such patches took 3 to 86 % of the margins klein was to fill (2026-12-22). A scene in magenta light has as
  * near a colour, but not evenly: at most 5 % of it is. So more than `share` of what was marked may be a mark left. A flat
  * sign or a ground of such a colour, rightly made, looks the same, so that is only ever said of a picture.
+ *
+ * Where nothing new is asked for, a haze of the mark's hue counts too, a pixel from `tinge` levels on (`tingeOf`),
+ * unless the rest of the picture has more than `known` of that hue, as a few roses in it (at most 0.0001 of those
+ * judged had). So 27 of the 29 marks klein left were found, against 22 by the even colour alone, and none in the other
+ * 235 answers (2026-12-24). Of a thing that was asked for, the hue says nothing.
  */
-const LEFT = { near: 80, even: 8, share: 0.1 }
+const LEFT = { near: 80, even: 8, share: 0.1, tinge: 40, known: 0.001 }
 
 /** How much larger than its native size a picture still goes to the model whole. */
 const WHOLE = 1.1
@@ -520,8 +525,39 @@ async function marked(
   return { picture: { ...picture, data: shown }, hole: { ...part, data: gone }, painted }
 }
 
-/** How much of the mark in `colour` still seems to be in `made`, as a share of where it was `painted` on the picture the model was given (`LEFT`). */
-async function unfilled(made: Bitmap, painted: Uint8Array, colour: string): Promise<number> {
+/** How much stronger the weakest colour the `mark` is full of is in pixel `i` than the strongest it has none of. */
+function tingeOf({ data }: Bitmap, i: number, mark: number[]): number {
+  let [full, none] = [255, 0]
+  for (let n = 0; n < 3; n++) {
+    const level = data[i * 4 + n]!
+    if (mark[n] === 255) full = Math.min(full, level)
+    else if (mark[n] === 0) none = Math.max(none, level)
+  }
+  return full - none
+}
+
+/** The share of the mark's hue where it was `painted` on `picture`, in the answer `made`; none when the rest of the picture has that hue itself. */
+async function tinged(made: Bitmap, picture: Bitmap, painted: Uint8Array, mark: number[]): Promise<number> {
+  let [inside, tinge, outside, known] = [0, 0, 0, 0]
+  await inBands(made.height, made.width, (from, to) => {
+    for (let i = from * made.width; i < to * made.width; i++) {
+      if (painted[i]) {
+        inside++
+        if (tingeOf(made, i, mark) >= LEFT.tinge) tinge++
+      } else {
+        outside++
+        if (tingeOf(picture, i, mark) >= LEFT.tinge) known++
+      }
+    }
+  })
+  return known > LEFT.known * outside ? 0 : tinge && tinge / inside
+}
+
+/**
+ * How much of the mark in `colour` still seems to be in `made`, as a share of where it was `painted` on `picture`, which
+ * the model was given (`LEFT`).
+ */
+async function unfilled(made: Bitmap, picture: Bitmap, painted: Uint8Array, { colour = '', margins, erased }: Shown): Promise<number> {
   const mark = rgb(colour)
   const within = (i: number, [r = 0, g = 0, b = 0]: number[], by: number) =>
     Math.abs(made.data[i * 4]! - r) <= by && Math.abs(made.data[i * 4 + 1]! - g) <= by && Math.abs(made.data[i * 4 + 2]! - b) <= by
@@ -544,7 +580,8 @@ async function unfilled(made: Bitmap, painted: Uint8Array, colour: string): Prom
   await each((i) => {
     if (within(i, middle, LEFT.even)) even++
   })
-  return even && even / painted.reduce((sum, v) => sum + v, 0)
+  const share = even && even / painted.reduce((sum, v) => sum + v, 0)
+  return margins || erased ? Math.max(share, await tinged(made, picture, painted, mark)) : share
 }
 
 /** `made` fading into `kept` along each side of the window `box` that lies inside a picture of `input`'s size, where a thing may reach out of it. */
@@ -678,7 +715,7 @@ export async function instruct(
       const progress = (p: Progress) =>
         tools.progress(wholeRun({ ...p, fraction: p.fraction ?? 0 }, (performance.now() - started) / 1000, i, count))
       const drawn = await tools.engine(seen?.picture ?? reference, size, { prompt, seed }, progress)
-      const left = seen?.painted ? await unfilled(await resized(codec, drawn.bitmap, size), seen.painted, shown?.colour ?? '') : 0
+      const left = shown && seen?.painted ? await unfilled(await resized(codec, drawn.bitmap, size), seen.picture, seen.painted, shown) : 0
       return { drawn, seed, left }
     }
     let best = await draw(i)
@@ -698,7 +735,8 @@ export async function instruct(
             box,
             input,
           )
-        : await blend(kept, await matchTone(kept, back, blendMask), blendMask)
+        : // Not shown the selection, the model may change what is round it too, which says nothing of the light in it.
+          (await putBack(kept, back, blendMask, { within: true })).bitmap
       if (kept === input) bitmap = changed
       else {
         bitmap = await copied(input)

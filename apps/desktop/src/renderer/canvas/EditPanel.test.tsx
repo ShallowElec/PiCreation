@@ -1166,6 +1166,35 @@ const lackingFor = (store: Store, ...tasks: string[]) => {
 }
 const ERASING = { steps: [paint({ mask: null })], data: { ...MARKED, name: '擦除', needs: ['erase'] }, hand: true }
 
+it.each([
+  ['offers what 擦除 was made for, beside a model that erases only when chosen', '', true],
+  ['offers nothing more once that one was chosen', 'klein', false],
+])('%s', async (_, model, offered) => {
+  const selection = { erase: { as: 'fill', colour: '#ff00ff', words: 'Fill it.' } }
+  const klein = { id: 'klein', name: 'klein', backend: 'one', tiers: [], capabilities: ['instruct-edit', 'erase'], selection }
+  const settings = { ...MARKED.settings, model: { type: 'model', title: '模型', task: 'erase' } }
+  const data = { ...ERASING.data, settings }
+  const { page, store } = await open({ ...ERASING, steps: [paint({ mask: null, model })], data, models: [klein] })
+  await page.settle(() => store.set({ ...lackingFor(store, 'erase') }))
+  expect(page.text().includes('首次使用需下载')).toBe(offered)
+})
+
+it.each([
+  ['the model chosen, which may change more', 'klein', undefined, ['选区只作提示，周围也可能改动']],
+  ['the model the check says, which may change more', '', 'klein', ['选区只作提示，周围也可能改动']],
+  ['a model whose result is held to it', 'qwen', undefined, ['只改动选区内']],
+  ['no model yet, which says nothing', '', undefined, null],
+])('an edit from words says at its mask what may change, by %s', async (_, model, takes, says) => {
+  const selection = { redraw: { as: 'fill', colour: '#ff00ff', words: '{prompt}' } }
+  const able = { backend: 'one', tiers: [], capabilities: ['instruct-edit'] }
+  const models = [{ id: 'klein', name: 'klein', ...able, selection }, { id: 'qwen', name: 'Qwen', ...able }] // prettier-ignore
+  const settings = { ...MARKED.settings, model: { type: 'model', title: '模型', task: 'instruct-edit' } }
+  const shown = takes && ({ 'instruct-edit': { model: takes } } as unknown as StepCheck['shown'])
+  const steps = [paint({ text: '蓝色', mask: asset('f'), model })]
+  const { page } = await open({ steps, data: { ...MARKED, settings }, models, checks: [check(shown ? { shown } : {})] })
+  expect(page.text().match(/选区只作提示，周围也可能改动|只改动选区内/g)).toEqual(says)
+})
+
 it('a step and 选择对象 in hand ask for what both lack in one card, which goes back to the step’s once it is put down', async () => {
   const { page, store } = await open(ERASING)
   await page.settle(() => store.set({ ...lackingFor(store, 'erase', 'segment') }))

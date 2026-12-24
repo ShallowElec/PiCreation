@@ -183,19 +183,24 @@ it('where a step’s model runs is a chip of its own, whose menu tells the kerne
   expect(runOn).toHaveBeenCalledWith('rmbg', 'cloud')
 })
 
-it('a small tool’s one model, a platform’s, is chosen from the menu where an engine here could do it, as nothing else takes it', async () => {
+it.each([
+  ['a platform’s', { backend: 'cloud' }],
+  ['one that is shown what to do', { selection: { erase: { as: 'fill', colour: '#ff00ff', words: 'Fill it.' } } }],
+])('a small tool’s one model, %s, is chosen from the menu where an engine here could do it, as nothing else takes it', async (_, of) => {
   const onChange = vi.fn()
-  const item = { id: 'b', kind: 'model', name: 'BiRefNet', state: 'available', capabilities: ['remove-background'] }
-  const engine = { id: 'local', name: '本机', plugin: 'l', ready: false, library: { items: [item] } }
+  const task = 'erase'
+  const item = { id: 'b', kind: 'model', name: 'LaMa', state: 'available', capabilities: [task] }
+  const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'l', ready: false, library: { items: [item] } }
   const models = {
     ...offering,
-    models: [cutter('cloud:cloud:c', 'BiRefNet v2', 'cloud')],
-    backends: [engine, offering.backends[1]],
+    models: [{ ...cutter('e', 'Eraser', 'local'), capabilities: [task], ...of }],
+    backends: [engine, ...offering.backends],
   } as unknown as BackendInfo
+  const erase = { ...cutOut, data: { ...cutOut.data, settings: { model: { type: 'model', title: '模型', task } } } }
   const page = mount(
     <StepSettings
       store={store(models)}
-      step={cutOut}
+      step={erase as unknown as typeof cutOut}
       settings={{ model: '' }}
       input={null}
       check={undefined}
@@ -205,8 +210,8 @@ it('a small tool’s one model, a platform’s, is chosen from the menu where an
     />,
   )
   await page.click('自动')
-  await page.click('BiRefNet v2')
-  expect(onChange.mock.calls).toEqual([[{ model: 'cloud:cloud:c' }]])
+  await page.click('Eraser')
+  expect(onChange.mock.calls).toEqual([[{ model: 'e' }]])
 })
 
 it('自动 taken again ends the platform the card had the tool run on, for the next such step too', async () => {

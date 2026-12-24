@@ -41,6 +41,7 @@ import { inputsOf, mapInputs, type Account } from './shared/calls/worker'
 import {
   capabilitiesOf,
   fitBlocker,
+  hintsAt,
   inputIssue,
   isPictureAsset,
   levelOf,
@@ -77,7 +78,17 @@ import {
   type Offer,
   type StepPlaces,
 } from './shared/places'
-import { costsNothing, engineProblem, modelForTask, notApproved, ownMachine, pageElsewhere, SMALL_TOOLS, unfitWhy } from './shared/standing'
+import {
+  costsNothing,
+  engineProblem,
+  goesByItself,
+  modelForTask,
+  notApproved,
+  ownMachine,
+  pageElsewhere,
+  SMALL_TOOLS,
+  unfitWhy,
+} from './shared/standing'
 import {
   asksNoMore,
   perRun,
@@ -632,7 +643,7 @@ function shownIn(model: ModelChoice, { task, extend }: Pick<TaskCall, 'task' | '
   const margins = task === 'inpaint' && extend && model.selection?.extend
   if (margins) return { ...margins, margins: true }
   // An instruction speaks of what is there, which the model has to see, so its selection is not marked.
-  if (task === 'instruct-edit') return model.selection?.redraw && {}
+  if (task === 'instruct-edit') return hintsAt(model) ? {} : undefined
   const way = shownFor(model, task)
   return way && task === 'erase' ? { ...way, erased: true } : way
 }
@@ -2437,11 +2448,10 @@ export class Backends {
   /**
    * The model a task runs on: the one the user chose; else the one the run's check named, unless the picture's own model
    * is another by now; else the recipe's, when it can do the task; else the first that can on a ready local backend, in
-   * the order `PREFERS` gives the task, one made for it before one shown the selection, then on a ready cloud one, the
-   * named one first. While a local one that may do it is still starting, or has not said which models it runs, the task
+   * the order `PREFERS` gives the task, then on a ready cloud one, the named one first. While a local one that may do it is still starting, or has not said which models it runs, the task
    * waits for it: no cloud one is taken by itself but what the run's check named, or with `now`, for the person to
-   * choose. A small tool goes to nothing that costs unless the user chose it, whatever a check named (`SMALL_TOOLS`), and
-   * a `free` call to no platform at all. An error says why there is none: what a backend able to do it, or its model,
+   * choose. A small tool goes to nothing that costs, nor to a model that draws the picture anew with the selection marked
+   * on it, unless the user chose it, whatever a check named (`SMALL_TOOLS`), and a `free` call to no platform at all. An error says why there is none: what a backend able to do it, or its model,
    * lacks, that a platform which may is still `Starting`, or that none offers it, which it says too of a platform that
    * lacks something where an engine here could be set up for it.
    */
@@ -2456,7 +2466,12 @@ export class Backends {
     const able = (backend: string | undefined, id?: string) => {
       const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
       if (backend === undefined || !catalog) return undefined
-      const can = catalog.models.filter((m) => (id === undefined || m.id === id) && capabilitiesOf(catalog, m.id).includes(call.task))
+      const can = catalog.models.filter(
+        (m) =>
+          (id === undefined || m.id === id) &&
+          capabilitiesOf(catalog, m.id).includes(call.task) &&
+          (!!call.model || goesByItself(m, call.task)),
+      )
       const free = small ? can.filter((m) => this.#free(backend, m)) : []
       const of = free.length ? free : can
       return of.find((m) => !m.lacking?.length) ?? of[0]
@@ -2491,9 +2506,6 @@ export class Backends {
       // A remote machine's stay behind this computer's, however good: the picture would have to travel there and back.
       local.sort((a, b) => away(a) - away(b) || (prefers === 'best' ? level(b) - level(a) : level(a) - level(b)))
     }
-    // One made for the task is lighter to run than one that draws the picture anew with the selection marked on it.
-    const drawsAnew = (d: DeclaredBackend) => Number(!!shownFor(able(d.id), call.task))
-    if (local.some(drawsAnew)) local.sort((a, b) => away(a) - away(b) || drawsAnew(a) - drawsAnew(b))
     const namedFirst = (of: DeclaredBackend[]) =>
       of.map((d): [string] => [d.id]).sort(([a], [b]) => Number(b === was?.backend) - Number(a === was?.backend))
     const own: [string | undefined, string] = [this.#placeOf(call.recipe.model, call.account), call.recipe.model]
@@ -2534,6 +2546,8 @@ export class Backends {
     if (this.starting()) return new Starting()
     if (here) return new Error(`「${here.name}」能${verb}：${here.problem}`)
     // Nothing names a platform here: an agent reads this too, and only the person may send a picture to one.
+    const other = local.flatMap((d) => this.#catalogs.get(d.id)?.models.filter((m) => !goesByItself(m, call.task)) ?? [])[0]
+    if (other) return new Error(`「${other.name}」也能${verb}：在「模型」中选择`)
     if (passed && !call.free) return new Error(`没有能${verb}的免费引擎：在「引擎与平台」中安装`)
     return new Error(`没有能${verb}的模型：在「引擎与平台」中安装引擎${call.free ? '' : '或启用平台'}`)
   }

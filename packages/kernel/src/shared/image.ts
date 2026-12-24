@@ -100,6 +100,12 @@ export const shownFor = (model: Pick<ModelChoice, 'selection'> | undefined, task
   task === 'inpaint' ? model?.selection?.redraw : task === 'erase' ? model?.selection?.erase : undefined
 
 /**
+ * Whether an edit from words on `model` takes a selection as a hint alone, and so may change what is round it too: with
+ * a model that is shown one. Any other's result is held to it.
+ */
+export const hintsAt = (model: Pick<ModelChoice, 'selection'> | undefined): boolean => !!model?.selection?.redraw
+
+/**
  * Whether a step of `fields` set to `settings` redraws on a model that takes no mask: the one it names, or else its
  * picture's `own`. `find` gives a model by its id, where it runs.
  */

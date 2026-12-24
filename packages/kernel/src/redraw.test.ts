@@ -213,6 +213,27 @@ describe('an instruction edit', () => {
     expect(differs(155 * 512 + 225)).toBe(true)
   })
 
+  it('keeps the colour it made inside a mask when the model also changed what is round it', async () => {
+    const plate = (dish: number[], cup: number[]): Bitmap => {
+      const b = { width: 512, height: 512, data: new Uint8Array(512 * 512 * 4).fill(255) }
+      for (let i = 0; i < 512 * 512; i++) {
+        const away = Math.hypot((i % 512) - 256, Math.floor(i / 512) - 256)
+        b.data.set(away < 60 ? cup : away < 120 ? dish : [120, 90, 70], i * 4)
+      }
+      return b
+    }
+    const [green, blue] = [
+      [40, 190, 90],
+      [30, 50, 150],
+    ]
+    const input = plate(green!, green!)
+    const [out] = await edit(input, mask(512, 512, { x: 206, y: 206, width: 100, height: 100 }), async () => ({
+      bitmap: plate(blue!, blue!),
+    }))
+    const at = (x: number) => [...out!.bitmap.data.subarray((256 * 512 + x) * 4, (256 * 512 + x) * 4 + 3)]
+    expect([at(256), at(350)]).toEqual([blue, green])
+  })
+
   it('an instruction keeps what the engine said of the picture', async () => {
     const [out] = await edit(picture(64, 48), null, async (reference) => ({ bitmap: reference, note: '尺寸有调整' }))
     expect(out?.note).toBe('尺寸有调整')
@@ -435,6 +456,27 @@ describe('a selection shown to a model that takes no mask', () => {
     expect(beside).toEqual([])
   })
 
+  it.each<[string, Shown | undefined]>([
+    ['painted over', FILL],
+    ['with an instruction alone', {}],
+    ['held to', undefined],
+  ])('shows a hat drawn over the head of a cut-out, its selection %s', async (_, shown) => {
+    const input = ground()
+    for (let i = 0; i < SIDE * 300; i++) input.data.set([0, 0, 0, 0], i * 4)
+    const hat = (x: number, y: number) => x > 215 && x < 285 && y > 235 && y < 300
+    const engine: InstructEngine = async (picture) => {
+      const bitmap = { ...picture, data: new Uint8Array(picture.data) }
+      for (let i = 0; i < SIDE ** 2; i++) {
+        const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
+        bitmap.data.set([...(hat(x, y) ? RED : y < 300 ? [255, 255, 255] : sky(y, SIDE)), 255], i * 4)
+      }
+      return { bitmap }
+    }
+    const spec = { input, mask: mask(SIDE, SIDE, { x: 70, y: 60, width: 372, height: 380 }), prompt: '加一顶帽子', seed: 7 }
+    const [made] = await instruct(spec, { codec, engine, limits, ...(shown && { shown }), progress: () => undefined })
+    expect([250, 205, 20].map((x) => made?.bitmap.data[(290 * SIDE + x) * 4 + 3])).toEqual([255, 0, 0])
+  })
+
   it.each<[string, Shown]>([
     ['painted over', FILL],
     ['with an instruction alone', {}],
@@ -454,7 +496,7 @@ describe('a selection shown to a model that takes no mask', () => {
      * `count` pictures of a model whose answers fill the mark as `fills` say, one after another, and that fails when there
      * is none left: the seeds asked for, and of each picture its seed, its colour at the right of the mark and its note.
      */
-    async function tried(fills: Fill[], free: boolean, { count = 1, shown = FILL, seed = 7 as number | null } = {}) {
+    async function tried(fills: Fill[], free: boolean, { count = 1, shown = FILL, seed = 7 as number | null, input = ground() } = {}) {
       const seeds: (number | null)[] = []
       const engine: InstructEngine = async (picture, _size, ask) => {
         const fill = fills[seeds.length]
@@ -467,7 +509,7 @@ describe('a selection shown to a model that takes no mask', () => {
         }
         return { bitmap }
       }
-      const spec = { input: ground(), mask: mask(SIDE, SIDE, box), prompt: '一只猫', seed, count }
+      const spec = { input, mask: mask(SIDE, SIDE, box), prompt: '一只猫', seed, count }
       const made = await instruct(spec, { codec, engine, limits, shown, free, progress: () => undefined })
       return { seeds, made: made.map(({ seed, bitmap, note }) => [seed, at(bitmap, 250, 250), note]) }
     }
@@ -528,6 +570,18 @@ describe('a selection shown to a model that takes no mask', () => {
     it('is told from a thing in magenta light', async () => {
       const lit: Fill = (x, y) => [180 + ((x * 7 + y * 3) % 76), (x * 5 + y) % 76, 180 + ((x + y * 9) % 76)]
       expect((await tried([lit], false)).made[0]?.[2]).toBeUndefined()
+    })
+
+    it.each<[string, Shown, Colour | null, string | undefined]>([
+      ['something is to go', { ...FILL, erased: true }, null, NOTE],
+      ['a margin is to be filled', { ...FILL, margins: true }, null, '新的部分里可能残留标记色，可换一个模型'],
+      ['the picture has that colour itself', { ...FILL, erased: true }, [190, 70, 180], undefined],
+      ['a thing was asked for, which may have that colour', FILL, null, undefined],
+    ])('as a haze of its colour is told where %s', async (_, shown, own, note) => {
+      const input = ground()
+      if (own) for (let i = 0; i < SIDE ** 2 / 400; i++) input.data.set(own, i * 4)
+      const haze: Fill = (x, y) => [140 + (x % 50), 60 + (y % 30), 130 + (x % 50)]
+      expect((await tried([haze], false, { shown, input })).made[0]?.[2]).toBe(note)
     })
   })
 
