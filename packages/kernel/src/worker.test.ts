@@ -702,6 +702,7 @@ async function pathsWorker(
   data: string,
   failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
   flow: Pick<ModelChoice, 'id' | 'formerIds' | 'processorOnly'> = { id: `workflow:${data}/flows/a.json` },
+  state: { ready: boolean; busy?: string } = { ready: true },
 ): Promise<{ kernel: Kernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
   await mkdir(join(plugins, 'paths'), { recursive: true })
@@ -722,7 +723,7 @@ async function pathsWorker(
     export function activate(context) {
       context.backends.register({
         id: 'paths',
-        catalog: () => ({ ready: true, models: [{ ...${JSON.stringify(flow)}, name: 'a', tiers: ['standard'] }],
+        catalog: () => ({ ...${JSON.stringify(state)}, models: [{ ...${JSON.stringify(flow)}, name: 'a', tiers: ['standard'] }],
           capabilities: ['text-to-image'], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
         onCatalog: () => () => {},
         check: async () => ({ ok: false, reason: ${said} }),
@@ -753,6 +754,17 @@ async function pathsWorker(
   })
   return { kernel, flow: listed.models.find((m) => m.backend === 'paths')?.id ?? '' }
 }
+
+it('tells a check that its engine is still starting, apart from one that cannot run it', async () => {
+  const data = join(dir, 'starts')
+  const { kernel } = await pathsWorker(data, undefined, undefined, { ready: false, busy: '正在加载模型' })
+  try {
+    const checked = await kernel.dispatch('backendCheck', ['paths', { ...request, model: 'any' }], {})
+    expect(checked).toEqual({ ok: false, reason: '正在加载模型', starting: true })
+  } finally {
+    await kernel.close()
+  }
+})
 
 it('lists a workflow under the same id of no path when started again on its data folder', async () => {
   const data = join(dir, 'named')
