@@ -91,53 +91,82 @@ export function AgentsFrame({ store, children }: { store: Store; children: React
   )
 }
 
-/** How long the bar goes on naming an agent once the pointer left it, as a touch leaves between two taps. */
+/** How long the bar goes on naming an agent once the pointer or the focus left it, as a touch leaves between two taps. */
 const HOLD_MS = 1000
 
 function AtWork({ store }: { store: Store }) {
   const agents = useStore(store, (s) => s.agents)
   const following = useStore(store, (s) => s.following)
   const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
-  // Under the pointer it stays the same agent, so that no other's 停止 comes to where one was about to be pressed.
-  const [held, setHeld] = useState<string>()
+  // Under the pointer and the keyboard's focus it stays the same agent, though it left meanwhile, so that no other's
+  // 停止 comes to where one was about to be pressed.
+  const [held, setHeld] = useState<AgentAtWork>()
+  const holding = useRef({ pointer: false, focus: false })
   const letGo = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(letGo.current), [])
   const stoppedAt = useRef(0)
   // The one followed is the one the page shows.
-  const first = agents.find((a) => a.id === held) ?? agents.find((a) => a.id === following) ?? agents[0]
-  const doing = first && (first.stopped ? stopCounts(first.stopped) : doingText(first))
+  const there = agents.find((a) => a.id === (held?.id ?? following))
+  const first = there ?? held ?? agents[0]
+  const gone = !!held && !there
+  const doing = first && (gone ? '已结束' : first.stopped ? stopCounts(first.stopped) : doingText(first))
+  // A turn of the built-in agent that was stopped has nothing to press either (`Stop`).
+  const stops = !!first && !gone && first.silent === undefined && !(first.stopped && first.actor.startsWith('agent:'))
+  const letGoSoon = () => {
+    clearTimeout(letGo.current)
+    if (!holding.current.pointer && !holding.current.focus) letGo.current = setTimeout(setHeld, HOLD_MS, undefined)
+  }
+  useEffect(() => {
+    if (stops) return
+    // The focus went with the button, which no blur tells of.
+    holding.current.focus = false
+    letGoSoon()
+  }, [stops])
   if (!first) return null
+  const hold = (by: 'pointer' | 'focus') => {
+    clearTimeout(letGo.current)
+    holding.current[by] = true
+    setHeld(first)
+  }
   return (
     <span
       className="at-work"
-      onPointerEnter={() => {
-        clearTimeout(letGo.current)
-        setHeld(first.id)
+      onPointerEnter={() => hold('pointer')}
+      onPointerLeave={() => {
+        holding.current.pointer = false
+        letGoSoon()
       }}
-      onPointerLeave={() => (letGo.current = setTimeout(setHeld, HOLD_MS, undefined))}
+      onFocus={() => {
+        // That of a press stays on the button once the pointer is gone, and would hold it for good.
+        if (!holding.current.pointer) hold('focus')
+      }}
+      onBlur={() => {
+        holding.current.focus = false
+        letGoSoon()
+      }}
     >
       <MenuButton
         look="home-nav-btn at-work-button"
         label={`Agent：${agentName(first)}`}
         tip={false}
-        description={doingText(first)}
+        description={gone ? doing : doingText(first)}
         menuClass="flyout at-work-list"
         menu={(close) => <AgentList store={store} agents={agents} stoppedAt={stoppedAt} close={close} />}
       >
         <Who agent={first} />
         {elsewhere !== undefined && <span className="at-work-doing">「{elsewhere}」</span>}
         {following === first.id && <Chip tone="info">跟随中</Chip>}
-        {first.waiting !== undefined && <Chip tone="warn">等你回答</Chip>}
+        {!gone && first.waiting !== undefined && <Chip tone="warn">等你回答</Chip>}
         {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
-        {first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
-        {first.waiting === undefined && doing && (
-          <span className={first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
+        {!gone && first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
+        {(gone || first.waiting === undefined) && doing && (
+          <span className={gone || first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
         )}
         {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
         {agents.length > 1 && <CountBadge count={agents.length} />}
         <icon.ChevronDown />
       </MenuButton>
-      {first.silent === undefined && <Stop store={store} agent={first} stoppedAt={stoppedAt} />}
+      {stops && <Stop store={store} agent={first} stoppedAt={stoppedAt} />}
     </span>
   )
 }
@@ -157,14 +186,15 @@ const DOUBLE_MS = 500
 /** 停止, or 继续 for one that was stopped and may go on; nothing for whoever may not. */
 function Stop({
   store,
-  agent: { id, stopped, locked, actor },
+  agent,
   stoppedAt,
 }: {
   store: Store
   agent: AgentAtWork
-  /** When 停止 was last pressed, of any agent. */
+  /** When 停止 or 继续 was last pressed, of any agent. */
   stoppedAt: RefObject<number>
 }) {
+  const { id, stopped, locked, actor } = agent
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   if (!mayEdit || locked) return null
   if (!stopped)
@@ -172,6 +202,7 @@ function Stop({
       <button
         type="button"
         className="btn small"
+        aria-label={`停止「${agentName(agent)}」`}
         onClick={() => {
           if (Date.now() - stoppedAt.current < DOUBLE_MS) return
           stoppedAt.current = Date.now()
@@ -187,9 +218,12 @@ function Stop({
     <button
       type="button"
       className="btn small"
+      aria-label={`继续「${agentName(agent)}」`}
       onClick={() => {
-        // It takes the place of 停止, where the second press falls.
-        if (Date.now() - stoppedAt.current >= DOUBLE_MS) void api.resumeAgent(id).catch(act.failed)
+        // It takes the place of 停止, and 停止 its, where the second press falls.
+        if (Date.now() - stoppedAt.current < DOUBLE_MS) return
+        stoppedAt.current = Date.now()
+        void api.resumeAgent(id).catch(act.failed)
       }}
     >
       继续
@@ -229,7 +263,7 @@ function AgentList({
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   // There from the start or not at all, as it would push the rows down.
   const [several] = useState(agents.length > 1)
-  const going = agents.filter((a) => !a.stopped && !a.locked)
+  const going = agents.filter((a) => !a.stopped && !a.locked && a.silent === undefined)
   const allAsks = useStore(store, (s) => s.asks)
   // One for another page of the person's is answered there.
   const asks = visibleAsks(allAsks, client)

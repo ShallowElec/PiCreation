@@ -41,6 +41,10 @@ export interface LiveCaller {
 interface CalledOff {
   node: string
   run?: number
+  /** The call that started it (`RunOrigin.call`), which tells what is its own from what the picture gets later. */
+  call?: string | undefined
+  /** The pictures that call had added to its card by the stop. */
+  made: number
   /**
    * The paid requests it had out then, by their ids, and what its platform was last seen to do with each, once that is
    * known: that stays so when the person takes it off the list.
@@ -51,18 +55,15 @@ interface CalledOff {
 interface Stop {
   at: number
   caller: LiveCaller
-  /** The project it was stopped in, whose requests say what became of `runs`, until another is open. */
-  session?: Session
   /** What it came to, as last counted. */
-  counts?: AgentStopped
+  counts: AgentStopped
   /** Its entry in the activity of that project, which says so too. */
   entry: string
   runs: CalledOff[]
   downloads: number
   /** The files of those downloads, by their ids, which take a moment to end. */
   files: Set<string>
-  /** The pictures the agent had made before the task that was stopped, and by the stop (`Session.generated`). */
-  before: number
+  /** The pictures the agent had made in the task that was stopped by then. */
   made: number
   /** It called `start_task` since, which was refused as well. */
   wants?: true
@@ -90,29 +91,29 @@ interface Work {
 
 /**
  * What became of `runs`, as `requests`, the paid requests there still are, and `charged`, whether anything was put down
- * for a run since, have it: a request that is gone and was not charged was called off in time. `kept` pictures there are
- * now, the `came` last of them since the stop, so of runs that were charged. The rest is told as given.
+ * for a run since, have it: a request that is gone and was not charged was called off in time. A charged one whose
+ * pictures, or some of them, `came` since is told by those, which are among the `kept`. The rest is told as given.
  */
 export function stoppedOf(
   runs: CalledOff[],
   requests: readonly Pick<PaidRequest, 'id' | 'status' | 'charged'>[],
-  charged: (node: string) => boolean,
-  { downloads, kept, came }: Pick<AgentStopped, 'downloads' | 'kept'> & { came: number },
+  charged: (run: CalledOff) => boolean,
+  came: (run: CalledOff) => boolean,
+  { downloads, kept }: Pick<AgentStopped, 'downloads' | 'kept'>,
 ): AgentStopped {
   const by = new Map(requests.map((r) => [r.id, r]))
   const counts = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads, kept }
   for (const run of runs) {
-    const { node, requests: had } = run
+    const had = run.requests
     const open = [...had.keys()].flatMap((id) => by.get(id) ?? [])
     for (const { id, status, charged } of open)
       had.set(id, charged ? 'charged' : status === 'lost' || status === 'stopped' ? 'submitted' : undefined)
     const known = [...had.values()]
-    if (known.includes('submitted') && !charged(node)) counts.submitted += 1
+    if (known.includes('submitted') && !charged(run)) counts.submitted += 1
     else if (open.some((r) => !r.charged && ['sending', 'sent', 'cancelling', 'unknown'].includes(r.status))) counts.unsure += 1
-    else if (charged(node) || known.includes('charged')) counts.charged += 1
+    else if (charged(run) || known.includes('charged')) counts.charged += came(run) ? 0 : 1
     else counts.cancelled += 1
   }
-  counts.charged = Math.max(0, counts.charged - came)
   return counts
 }
 
@@ -151,6 +152,8 @@ export class Live {
   readonly #works = new Map<string, Work>()
   /** The external agents a person stopped, by who each is: in whatever project is open, until they let it go on. */
   readonly #stops = new Map<string, Stop>()
+  /** The stops in the project open now, those let go on too: what a platform says late still changes what they came to. */
+  readonly #counted = new Map<Stop, Session>()
   /** The files each agent alone had downloaded, by their ids: in whatever project is open, as they are the machine's. */
   readonly #fetched = new Map<string, { caller: LiveCaller; files: Set<string> }>()
   readonly #heard = new WeakSet<Session>()
@@ -249,12 +252,11 @@ export class Live {
     const stop: Stop = {
       at: Date.now(),
       caller,
-      session,
       runs: [],
       downloads: 0,
       files: new Set(),
-      before: work.before,
-      made: session.generated(id),
+      made: session.generated(id) - work.before,
+      counts: { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0 },
       entry: '',
     }
     work.stop = stop
@@ -265,7 +267,9 @@ export class Live {
     work.halt = new AbortController()
     work.end?.()
     this.#callOff(work, stop)
-    stop.entry = this.#record(by, session, '停止', caller, this.#countsOf(stop, session))
+    this.#count(stop, session)
+    stop.entry = this.#record(by, session, '停止', caller, stop.counts)
+    this.#counted.set(stop, session)
     this.#tell()
   }
 
@@ -280,7 +284,9 @@ export class Live {
       const requests: CalledOff['requests'] = known?.requests ?? new Map()
       for (const r of out) if (r.node === node && !stop.runs.some((o) => o.requests.has(r.id))) requests.set(r.id, undefined)
       if (known) continue
-      stop.runs.push({ node, ...(run === undefined ? {} : { run }), requests })
+      const call = session.runs.origin(node)?.call
+      const made = call === undefined ? 0 : session.generated(call, node)
+      stop.runs.push({ node, ...(run === undefined ? {} : { run }), call, made, requests })
       session.runs.cancel(node)
     }
     const own = this.#fetched.get(work.id)?.files
@@ -346,6 +352,11 @@ export class Live {
   list(): AgentAtWork[] {
     const session = this.#open()
     const now = Date.now()
+    for (const [stop, its] of this.#counted) {
+      // A closed project is not held in memory for its counts, which stay as last told.
+      if (its === session) this.#count(stop, its)
+      else this.#counted.delete(stop)
+    }
     for (const [id, work] of this.#works) if (work.session !== session || this.#isOver(work, now)) this.#works.delete(id)
     if (session) for (const [actor, stop] of this.#stops) if (!this.#works.has(actor)) this.#workOf(stop.caller, session)
     for (const [agent, { caller, files }] of this.#fetched) {
@@ -361,7 +372,7 @@ export class Live {
 
   /** Something the agents did elsewhere moved, such as a run's request or the ledger. */
   changed(): void {
-    if (this.#works.size) this.#tell()
+    if (this.#works.size || this.#counted.size) this.#tell()
   }
 
   #mine(id: string): Work {
@@ -443,23 +454,20 @@ export class Live {
     return !work.stop || now - work.stop.at >= SILENT_MS
   }
 
-  /** What `stop` came to by now, as far as `session` can say; once another project is open, as it was last told. */
-  #countsOf(stop: Stop, session: Session): AgentStopped {
-    // A closed project is not held in memory for its counts.
-    if (stop.session !== session) delete stop.session
-    if (stop.session || !stop.counts) {
-      const chargedSince = (node: string) =>
-        session.ledger.runs().some((e) => e.at >= stop.at && !!e.targets?.includes(node) && e.cost.some((c) => c.amount > 0))
-      const made = session.generated(idOf(stop.caller))
-      const counts = stoppedOf(stop.runs, session.paidRequests(), chargedSince, {
-        downloads: stop.downloads,
-        kept: made - stop.before,
-        came: made - stop.made,
-      })
-      if (stop.entry && stop.session && !isDeepStrictEqual(counts, stop.counts)) session.activity?.amend(stop.entry, { stopped: counts })
-      stop.counts = counts
-    }
-    return { ...stop.counts, ...(stop.wants ? { wants: true } : {}) }
+  /** Counts what `stop` came to by now, and has its entry say so. */
+  #count(stop: Stop, session: Session): void {
+    const { caller, runs, downloads } = stop
+    const since = session.ledger.runs().filter((e) => e.at >= stop.at && e.actor === caller.actor && e.cost.some((c) => c.amount > 0))
+    const late = ({ call, node, made }: CalledOff) => (call === undefined ? 0 : session.generated(call, node) - made)
+    const counts = stoppedOf(
+      runs,
+      session.paidRequests(),
+      ({ call, node }) => since.some((e) => e.call === call && !!e.targets?.includes(node)),
+      (run) => late(run) > 0,
+      { downloads, kept: runs.reduce((sum, run) => sum + late(run), stop.made) },
+    )
+    if (stop.entry && !isDeepStrictEqual(counts, stop.counts)) session.activity?.amend(stop.entry, { stopped: counts })
+    stop.counts = counts
   }
 
   #viewOf(work: Work, now: number): AgentAtWork {
@@ -497,7 +505,7 @@ export class Live {
       ...(waiting === undefined ? {} : { waiting }),
       ...(!busy && !stop && now - work.last >= SILENT_MS ? { silent: work.last } : {}),
       spent: builtin ? session.ledger.turn(id).total : session.ledger.spent(caller.actor, work.since),
-      ...(stop ? { stopped: this.#countsOf(stop, session) } : {}),
+      ...(stop ? { stopped: { ...stop.counts, ...(stop.wants ? { wants: true } : {}) } } : {}),
     }
   }
 

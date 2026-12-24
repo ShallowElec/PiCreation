@@ -58,7 +58,7 @@ it('says who is at work, what it does and what it has spent, and stops it at one
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
   const { text, click } = page([agent('Codex', { ...moving, spent: [{ amount: 1.2, currency: 'CNY' }] })])
   expect(text()).toMatch(/Codex移动「灯塔」.*1\.2/)
-  await click('停止')
+  await click('停止「Codex」')
   expect(stop).toHaveBeenCalledWith('external:Codex')
 })
 
@@ -68,8 +68,8 @@ it('lets an external agent that was stopped go on, and says what came of the sto
     agent('Codex', { stopped: { cancelled: 2, submitted: 1, charged: 0, unsure: 0, downloads: 0, kept: 5 } }),
   ])
   expect(text()).toContain('已停止取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张')
-  expect(said()).not.toContain('停止')
-  await click('继续')
+  expect(said()).not.toContain('停止「Codex」')
+  await click('继续「Codex」')
   expect(resume).toHaveBeenCalledWith('external:Codex')
 })
 
@@ -77,7 +77,7 @@ it('says that a stopped agent wants to begin a new task, beside 继续', () => {
   const stopped = { cancelled: 0, submitted: 0, charged: 0, unsure: 0, downloads: 0, kept: 0, wants: true as const }
   const { text, said } = page([agent('Codex', { stopped })])
   expect(text()).toContain('Codex想开始新任务')
-  expect(said()).toContain('继续')
+  expect(said()).toContain('继续「Codex」')
 })
 
 it('does not let an agent go on at the second press of a double click on 停止', async () => {
@@ -86,13 +86,13 @@ it('does not let an agent go on at the second press of a double click on 停止'
   resume.mockClear()
   const now = vi.spyOn(Date, 'now').mockReturnValue(10_000)
   const { click, say } = page([agent('Codex', moving)])
-  await click('停止')
+  await click('停止「Codex」')
   say(agent('Codex', { stopped: none }))
   now.mockReturnValue(10_200)
-  await click('继续')
+  await click('继续「Codex」')
   expect(resume).not.toHaveBeenCalled()
   now.mockReturnValue(11_000)
-  await click('继续')
+  await click('继续「Codex」')
   expect(resume).toHaveBeenCalledOnce()
   now.mockRestore()
 })
@@ -117,7 +117,7 @@ it.each([
   ["another person's agent", [agent('Codex', { person: '小林', locked: true })], undefined],
   ['an agent where one may only look', [agent('Codex')], ['view']],
 ])('offers no stop for %s', (_, agents, scopes) => {
-  expect(page(agents, scopes).said()).not.toContain('停止')
+  expect(page(agents, scopes).said()).not.toContain('停止「Codex」')
 })
 
 it('follows an agent from the list, and leads to where it works when that is not the canvas', async () => {
@@ -126,7 +126,7 @@ it('follows an agent from the list, and leads to where it works when that is not
     agent('Codex', { step: { id: '1', title: '下载模型', at: 'models' } }),
   ])
   await click('Agent：Claude Code')
-  expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(5)
+  expect(said().filter((name) => name === '跟随' || name.startsWith('停止'))).toHaveLength(5)
   await click('跟随')
   expect(store.state.following).toBe('external:Claude Code')
   expect(text()).toContain('Claude Code跟随中')
@@ -143,7 +143,7 @@ it('lists an agent long silent in one line, with what it did last and how long a
   ])
   await click('Agent：Codex')
   expect(text()).toContain('Gemini上一步：整理4 分钟前')
-  expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(3)
+  expect(said().filter((name) => name === '跟随' || name.startsWith('停止'))).toHaveLength(3)
   now.mockRestore()
 })
 
@@ -151,17 +151,23 @@ it('stops one agent at two presses on one place, though the next agent is first 
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
   stop.mockClear()
   const { click, say } = page([agent('Codex', moving), agent('Gemini', moving)])
-  await click('停止')
+  await click('停止「Codex」')
   say(agent('Gemini', moving), agent('Codex', { stopped: none }))
-  await click('停止')
+  await click('停止「Gemini」')
   expect(stop.mock.calls).toEqual([['external:Codex']])
 })
 
-it('goes on naming an agent under the pointer, whoever comes before it meanwhile', async () => {
-  const { fire, say, said } = page([agent('Codex', moving)])
-  await fire('pointerover', 'at-work')
+it.each([
+  ['the pointer', 'pointerover'],
+  ['the focus', 'focusin'],
+])('goes on naming an agent under %s, whoever comes before it, and once it left offers no 停止 there', async (_, begins) => {
+  const { fire, say, said, text } = page([agent('Codex', moving)])
+  await fire(begins, 'at-work')
   say(agent('Gemini', { waiting: 'q' }), agent('Codex', moving))
-  expect(said()).toContain('Agent：Codex')
+  expect(said()).toEqual(expect.arrayContaining(['Agent：Codex', '停止「Codex」']))
+  say(agent('Gemini', { waiting: 'q' }))
+  expect(said()).toEqual(['Agent：Codex'])
+  expect(text()).toContain('Codex已结束')
 })
 
 it('keeps the order of the open list, with one that came since at its end and one that left where it was', async () => {
@@ -174,7 +180,13 @@ it('keeps the order of the open list, with one that came since at its end and on
 it('stops all agents that may be stopped at one press in the list', async () => {
   const stop = vi.spyOn(api, 'stopAgent').mockResolvedValue(undefined as never)
   stop.mockClear()
-  const { click } = page([agent('Codex', moving), agent('Gemini', { locked: true }), agent('Kimi', { stopped: none }), agent('Claude')])
+  const { click } = page([
+    agent('Codex', moving),
+    agent('Gemini', { locked: true }),
+    agent('Kimi', { stopped: none }),
+    agent('Claude'),
+    agent('Qwen', { silent: 0 }),
+  ])
   await click('Agent：Codex')
   await click('全部停止')
   expect(stop.mock.calls.flat()).toEqual(['external:Codex', 'external:Claude'])
@@ -189,14 +201,14 @@ it('is on every page once: in its bar, over a place, and on the page of all proj
       </header>
     </AgentsFrame>,
   )
-  const stops = () => frame.said().filter((name) => name === '停止')
+  const stops = () => frame.said().filter((name) => name.startsWith('停止'))
   const corner = () => frame.tagged('div').filter((div) => div.class === 'at-work-corner')
   await frame.settle(() => store.set({ home: false }))
-  expect([stops(), corner()]).toEqual([['停止'], []])
+  expect([stops(), corner()]).toEqual([['停止「Codex」'], []])
   await frame.settle(() => store.set({ place: { place: 'activity' } }))
-  expect([stops(), corner()]).toMatchObject([['停止'], [{}]])
+  expect([stops(), corner()]).toMatchObject([['停止「Codex」'], [{}]])
   await frame.settle(() => store.set({ home: true, place: { place: 'canvas' } }))
-  expect([stops(), corner()]).toEqual([['停止'], []])
+  expect([stops(), corner()]).toEqual([['停止「Codex」'], []])
   expect(frame.text()).toContain('Codex「Sea」')
 })
 

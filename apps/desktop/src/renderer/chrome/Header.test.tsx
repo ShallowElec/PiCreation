@@ -138,7 +138,7 @@ it.each(['canvas', 'script', 'board', 'edit'] as const)('says on %s who is at wo
       <Header store={store} />
     </AgentsFrame>,
   )
-  expect(shown.said()).toEqual(expect.arrayContaining(['Agent：Codex', '停止']))
+  expect(shown.said()).toEqual(expect.arrayContaining(['Agent：Codex', '停止「Codex」']))
 })
 
 it.each([

@@ -405,7 +405,7 @@ export class Session {
    * until its turn, as it may be put back before that.
    */
   readonly #toMake = new Map<string, Map<string, Estimate | undefined>>()
-  /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
+  /** How many results the runs each turn, actor and call started have added, a call's by picture: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   /**
    * The results the document let go of steps that work at once (`newestOnly`), by picture and step, for an undo or a redo
@@ -765,9 +765,12 @@ export class Session {
     }
   }
 
-  /** How many results the runs started in turn `by`, or by the actor `by`, have added to their pictures so far, free ones included. */
-  generated(by: string): number {
-    return this.#generated.get(by) ?? 0
+  /**
+   * How many results the runs started in turn `by`, or by the actor `by`, have added to their pictures so far, free ones
+   * included; with `node`, how many call `by` added to that picture.
+   */
+  generated(by: string, node?: string): number {
+    return this.#generated.get(node === undefined ? by : runEntry(by, node)) ?? 0
   }
 
   /** The requests that cost money and have not come to their platform's final answer. */
@@ -3320,7 +3323,8 @@ export class Session {
       if (i < shown) current ??= at
     }
     this.#system(node, { results: listed, current: current ?? p.current })
-    for (const by of [origin?.turn, origin?.actor]) if (by !== undefined) this.#generated.set(by, this.generated(by) + results.length)
+    const call = origin?.call === undefined ? undefined : runEntry(origin.call, node)
+    for (const by of [origin?.turn, origin?.actor, call]) if (by !== undefined) this.#generated.set(by, this.generated(by) + results.length)
     return true
   }
 }
