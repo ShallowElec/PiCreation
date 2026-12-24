@@ -91,6 +91,11 @@ export interface ToolDef<A = unknown> {
   effect: Effect
   input: z.ZodType<A>
   source: 'builtin' | `plugin:${string}`
+  /**
+   * The actions a person has (`shared/catalogue.ts`) that this tool carries out, by their ids; a plugin's tool names none.
+   * `reach.test.ts` lists those no tool does, and what is missing where one does only a part.
+   */
+  does?: readonly string[]
   /** Who is offered the tool; both when left out. */
   audience?: Audience[]
   /**

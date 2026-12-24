@@ -444,6 +444,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
     // It installs a plugin into the owner's app and saves a key for it, as installPlugin needs admin.
     admin: true,
     source: 'builtin',
+    does: ['installPlugin'],
     audience: ['builtin'],
     input: z.object({
       draft: handle('d'),

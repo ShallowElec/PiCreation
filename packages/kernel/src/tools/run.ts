@@ -255,6 +255,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       what: z.enum(['generate', 'steps']).default('generate'),
     }),
     source: 'builtin',
+    does: ['run', 'runSteps'],
     targets: ({ items }) => items,
     async run({ items, what }, ctx) {
       const { session, handles } = ctx
@@ -278,6 +279,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
     effect: 'run',
     input: z.object({ picture: handle('p') }),
     source: 'builtin',
+    does: ['reconnect', 'checkRequest'],
     targets: ({ picture }) => [picture],
     async run({ picture: node }, ctx) {
       const { session, account = OWNER } = ctx

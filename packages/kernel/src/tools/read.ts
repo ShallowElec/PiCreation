@@ -411,6 +411,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       page: z.int().min(1).default(1),
     }),
     source: 'builtin',
+    does: ['page.search'],
     async run({ text, model, seed, liked, frame, after, page }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
@@ -604,6 +605,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       ready: z.boolean().optional().describe('true: only models that can run now'),
     }),
     source: 'builtin',
+    does: ['queryModels'],
     async run({ text, capability, ready }, ctx) {
       const info = options.backends(ctx.account ?? OWNER)
       const backends = new Map(info.backends.map((b) => [b.id, b]))
