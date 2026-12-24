@@ -198,6 +198,27 @@ describe('an instruction edit', () => {
     expect(differs(155 * 512 + 225)).toBe(true)
   })
 
+  it('keeps the colour it made inside a mask when the model also changed what is round it', async () => {
+    const plate = (dish: number[], cup: number[]): Bitmap => {
+      const b = { width: 512, height: 512, data: new Uint8Array(512 * 512 * 4).fill(255) }
+      for (let i = 0; i < 512 * 512; i++) {
+        const away = Math.hypot((i % 512) - 256, Math.floor(i / 512) - 256)
+        b.data.set(away < 60 ? cup : away < 120 ? dish : [120, 90, 70], i * 4)
+      }
+      return b
+    }
+    const [green, blue] = [
+      [40, 190, 90],
+      [30, 50, 150],
+    ]
+    const input = plate(green!, green!)
+    const [out] = await edit(input, mask(512, 512, { x: 206, y: 206, width: 100, height: 100 }), async () => ({
+      bitmap: plate(blue!, blue!),
+    }))
+    const at = (x: number) => [...out!.bitmap.data.subarray((256 * 512 + x) * 4, (256 * 512 + x) * 4 + 3)]
+    expect([at(256), at(350)]).toEqual([blue, green])
+  })
+
   it('without a mask is the picture the model answers, at the input’s size whatever size it answers at', async () => {
     const engine: InstructEngine = async () => ({
       bitmap: { width: 1024, height: 1024, data: new Uint8Array(new Uint32Array(1024 * 1024).fill(0xff636363).buffer) },

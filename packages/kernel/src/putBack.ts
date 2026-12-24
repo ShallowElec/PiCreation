@@ -98,12 +98,16 @@ export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, {
   const astray = !!inside && taking > SPILT.times * sizeOf(inside) && taking > SPILT.share * area.length
   if (astray) area = inside
   const edge = await fading(area, c)
-  if (inside && (within || astray)) {
+  const held = inside && (within || astray)
+  if (held) {
     const deep = await depth(inside, c)
     for (let i = 0; i < edge.length; i++) if (edge[i]) edge[i] = Math.min(edge[i]!, smooth(deep[i]! / (WITHIN * c.unit)))
     await turn()
   }
-  return { bitmap: await mixed(kept, made, c, edge, await correction(c, area), alpha, !erased), ...(astray ? { astray } : {}) }
+  return {
+    bitmap: await mixed(kept, made, c, edge, await correction(c, area, held ? MOVED : undefined), alpha, !erased),
+    ...(astray ? { astray } : {}),
+  }
 }
 
 /**
@@ -589,8 +593,12 @@ interface Grid extends Size {
   planes: Plane[]
 }
 
-/** What is added to what is taken so that its light and colour go on from the ground's: how they differ just outside it, carried through it. */
-async function correction(c: Compared, area: Mask): Promise<Grid> {
+/**
+ * What is added to what is taken so that its light and colour go on from the ground's: how they differ just outside it,
+ * carried through it. What differs by more than `most` levels there was changed too, as a saucer that took its cup's new
+ * colour, and says nothing of the light.
+ */
+async function correction(c: Compared, area: Mask, most = Infinity): Promise<Grid> {
   const { width, height, unit, seen } = c
   const away = await distance(area, c, BAND[1] * unit)
   // As nothing finer than the blur comes along, a coarser grid does, down to a blur of three cells.
@@ -602,6 +610,9 @@ async function correction(c: Compared, area: Mask): Promise<Grid> {
     const row = Math.floor(y / cell) * grid.width
     for (let x = 0; x < width; x++, i++) {
       if (away[i]! <= BAND[0] * unit || away[i]! > BAND[1] * unit || (seen && !seen[i])) continue
+      let move = 0
+      for (let n = 0; n < 3; n++) move = Math.max(move, Math.abs(c.kept[n]![i]! - c.made[n]![i]!))
+      if (move > most) continue
       const g = row + Math.floor(x / cell)
       count[g]!++
       for (let n = 0; n < 3; n++) sums[n]![g]! += c.kept[n]![i]! - c.made[n]![i]!

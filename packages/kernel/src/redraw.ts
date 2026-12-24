@@ -722,7 +722,8 @@ export async function instruct(
             box,
             input,
           )
-        : await blend(kept, await matchTone(kept, back, blendMask), blendMask)
+        : // Not shown the selection, the model may change what is round it too, which says nothing of the light in it.
+          (await putBack(kept, back, blendMask, { within: true })).bitmap
       if (kept === input) bitmap = changed
       else {
         bitmap = await copied(input)
