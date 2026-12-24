@@ -12,10 +12,11 @@ export type Effect = 'read' | 'edit' | 'run' | 'destructive'
  */
 export type Actor = 'user' | `user:${string}` | `agent:${string}` | `external:${string}` | `plugin:${string}` | 'system'
 
-/** Who sends a command, and the person it is for when the host keeps writes by person. */
+/** Who sends a command, the person it is for when the host keeps writes by person, and the sender's `id` for it, if any. */
 export interface Sender {
   actor: Actor
   account?: string
+  id?: string
 }
 
 export interface CommandDef<A = unknown, R = unknown> {
