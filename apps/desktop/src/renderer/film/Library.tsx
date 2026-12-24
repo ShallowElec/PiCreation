@@ -21,7 +21,7 @@ import { Said } from '../said'
 import { useStore, type Store } from '../store'
 import { OlderElsewhere } from './OlderElsewhere'
 import { ScriptPeople } from './ScriptPeople'
-import { NextNotes, SettingPicture } from './SettingPicture'
+import { isUnsaved, SettingNotes, SettingPicture } from './SettingPicture'
 import {
   canvasMedia,
   givePicture,
@@ -210,6 +210,8 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     const target = materialRefs.current.get(focusMaterial)
     target?.scrollIntoView({ block: 'nearest' })
   }, [focusMaterial, visible])
+  /** The 说明 written of versions that stay as they are, by setting, until each is saved as a new one. */
+  const [typed, setTyped] = useState<Readonly<Record<string, string>>>({})
   const commit = async (next: Parameters<LibraryProps['onChange']>[0]) => {
     setSending(true)
     try {
@@ -742,26 +744,31 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                       )}
                     </div>
                   ))}
-                  {frozen && !readOnly ? (
-                    <NextNotes
-                      key={current.id}
+                  {readOnly ? (
+                    <textarea value={current.notes} placeholder="说明" aria-label={`${entity.name} 说明`} disabled />
+                  ) : (
+                    <SettingNotes
                       entity={entity}
                       as="textarea"
-                      save={(notes) => save(withNotes(film, entity.id, notes, newId('rev')))}
+                      frozen={frozen}
+                      typed={typed[entity.id]}
+                      type={(notes) => setTyped((now) => ({ ...now, [entity.id]: notes }))}
+                      write={(notes) => save(withNotes(film, entity.id, notes))}
+                      save={(notes) =>
+                        void commit(withNotes(film, entity.id, notes, newId('rev'))).then(
+                          (kept) =>
+                            kept &&
+                            setTyped(({ [entity.id]: was, ...others }) =>
+                              was === undefined || was === notes ? others : { ...others, [entity.id]: was },
+                            ),
+                        )
+                      }
                     >
                       {usage}
-                    </NextNotes>
-                  ) : (
-                    <textarea
-                      value={current.notes}
-                      placeholder="说明"
-                      aria-label={`${entity.name} 说明`}
-                      disabled={readOnly}
-                      onChange={(event) => save(withNotes(film, entity.id, event.target.value))}
-                    />
+                    </SettingNotes>
                   )}
                   {frozen && readOnly && <div className="film-library-frozen">{usage}</div>}
-                  {!readOnly && !frozen && takesPictures(entity) && (
+                  {!readOnly && !frozen && !isUnsaved(entity, typed[entity.id]) && takesPictures(entity) && (
                     <SettingPicture
                       store={store}
                       film={film}

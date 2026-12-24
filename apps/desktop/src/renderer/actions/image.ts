@@ -316,8 +316,9 @@ async function addPicture(
   use = false,
   ask?: string,
   refused?: (why: Worded) => void,
+  visit?: string,
 ): Promise<string | null | undefined> {
-  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, refused)
+  const add = (command: string, args: unknown) => send(command, args, undefined, undefined, undefined, ask, refused, visit)
   const alone = !lines.length && params.shotId === undefined
   const outcome = alone
     ? await add('node.create', { type: IMAGE, position, params })
@@ -346,7 +347,8 @@ export async function createPicture(
     whole = false,
     refused,
     asks = () => undefined,
-  }: { whole?: boolean; refused?: (why: Worded) => void; asks?: (ask: Ask | undefined) => void } = {},
+    visit,
+  }: { whole?: boolean; visit?: string | undefined; refused?: (why: Worded) => void; asks?: (ask: Ask | undefined) => void } = {},
 ): Promise<string | null> {
   const standing = draftPicture(store.state, draft)
   if (standing) return standing.id
@@ -354,7 +356,7 @@ export async function createPicture(
   if (!ask) return null
   if (ask !== draft.ask) asks(ask)
   const { x, y } = draftRect(draft)
-  const id = await addPicture({ x, y }, ask.params, ask.lines, ask.use, ask.id, refused)
+  const id = await addPicture({ x, y }, ask.params, ask.lines, ask.use, ask.id, refused, visit)
   if (id === null) asks(undefined)
   return id ?? null
 }
@@ -741,37 +743,41 @@ export async function run(store: Store, ids: string[], said = saidNow(store, ids
   if (goes) await started(goes, { said })
 }
 
-/** The pictures `makePicture` asked for without hearing whether they were made, by what they are of. */
-const unheard = new WeakMap<Store, Map<string, Draft>>()
+/** What `makePicture` last asked for of each recipe, with the card it became once the kernel told, and its undo step. */
+const ordered = new WeakMap<Store, Map<string, { draft: Draft; card?: string; visit?: string | undefined }>>()
 
 /**
- * Adds a picture of `recipe` where the canvas has room, tells `added` its id and starts it, at what its button `said`.
- * Asked again after its answer was lost, it asks the kernel for the same one, which then makes no second. Resolves once
- * its run shows, or it is not to have one.
+ * Adds a picture of `recipe` where the canvas has room, tells `added` its id and starts it, at what its button `said`; it
+ * is one undo step with what else was sent in `visit`. Pressed again before that card runs, as where an answer was lost or
+ * the page has not heard of the run yet, it goes on with the same one, which the kernel never runs twice at once.
  */
-export async function makePicture(store: Store, recipe: Recipe, said: SaidCost | undefined, added: (id: string) => void): Promise<void> {
-  const lost = unheard.get(store) ?? new Map<string, Draft>()
-  unheard.set(store, lost)
+export async function makePicture(
+  store: Store,
+  recipe: Recipe,
+  said: SaidCost | undefined,
+  { added, visit }: { added(id: string): void; visit?: string | undefined },
+): Promise<void> {
+  const orders = ordered.get(store) ?? new Map<string, { draft: Draft; card?: string; visit?: string | undefined }>()
+  ordered.set(store, orders)
   const key = JSON.stringify([store.state.documentId, recipe])
-  const draft = lost.get(key) ?? { at: clearSpot({ x: 0, y: 0 }, draftSize(recipe), allRects(store)), recipe, inputs: [] }
-  const asks = (ask: Ask | undefined) => void (ask ? lost.set(key, { ...draft, ask }) : lost.delete(key))
-  const id = await createPicture(store, draft, { whole: true, asks })
+  const before = orders.get(key)
+  if (before?.card !== undefined && store.state.online) await store.caughtUp()
+  const { doc } = store.state
+  const isOpen = (card: string) => readImage(doc.nodes[card])?.recipe?.prompt === recipe.prompt && !wasStarted(store.state, card)
+  const again = before && (before.card === undefined || isOpen(before.card)) ? before : undefined
+  const at = () => clearSpot({ x: 0, y: 0 }, draftSize(recipe), allRects(store))
+  const { draft, ...known } = again ?? { draft: { at: at(), recipe, inputs: [] }, visit }
+  const asks = (ask: Ask | undefined) => void (ask ? orders.set(key, { ...known, draft: { ...draft, ask } }) : orders.delete(key))
+  const id = known.card ?? (await createPicture(store, draft, { whole: true, asks, visit: known.visit }))
   if (!id) return
-  lost.delete(key)
-  added(id)
-  const { documentId } = store.state
-  if (!(await runDraft(store, id, draft, said ? { [id]: said } : {}))) return
-  // The kernel answers before it tells of the run, and until that shows the button would order another.
-  const made = () => !!readImage(store.state.doc.nodes[id])?.results.length
-  await store.until(() => store.state.runs.has(id) || made() || !store.state.online || store.state.documentId !== documentId)
+  orders.set(key, { draft, card: id })
+  if (id !== known.card) added(id)
+  await runDraft(store, id, draft, said ? { [id]: said } : {})
 }
 
-/**
- * Starts picture `id`, just made of `draft`, at what its button `said`, and says whether the kernel took it: what feeds
- * it can still wait to be saved.
- */
-export async function runDraft(store: Store, id: string, draft: Draft, said: SaidCosts): Promise<boolean> {
-  return !!(await ready(store, [id], '生成', { draft })) && !!(await started([id], { said }))
+/** Starts picture `id`, just made of `draft`, at what its button `said`: what feeds it can still wait to be saved. */
+export async function runDraft(store: Store, id: string, draft: Draft, said: SaidCosts): Promise<void> {
+  if (await ready(store, [id], '生成', { draft })) await started([id], { said })
 }
 
 /**
@@ -966,6 +972,8 @@ type Pasted = { nodes: { key: string; type: string; position: { x: number; y: nu
 /** A set of pictures the kernel was asked for, with the id of the asking; `had`, how many results its source had then. */
 interface SetAsk extends Pasted {
   id: string
+  /** What `once` calls the order. */
+  of: string
   had: number
   /** Its cards, once the kernel told of them. */
   ids?: string[]
@@ -974,11 +982,15 @@ interface SetAsk extends Pasted {
 /** The sets whose cards, or whose start, the kernel was asked for without its answer coming, by what is in them. */
 const unansweredSets = new WeakMap<Store, Map<string, SetAsk>>()
 
+/** The set last ordered as `of` (`comparisonOf`, `gridOf`) whose answer was lost, if any. */
+export const unansweredSet = (store: Store, of: string): { had: number } | undefined =>
+  [...(unansweredSets.get(store)?.values() ?? [])].findLast((ask) => ask.of === of)
+
 /**
  * What to ask the kernel for a set made of picture `id`: what it was asked before, where that answer was lost and its
  * cards, if known, are still there, so that no second set is made or paid for. It is kept until `forget`.
  */
-function setAsk(store: Store, id: string, { nodes, edges }: Pasted) {
+function setAsk(store: Store, id: string, of: string, { nodes, edges }: Pasted) {
   const { documentId, doc } = store.state
   const asks = unansweredSets.get(store) ?? new Map<string, SetAsk>()
   unansweredSets.set(store, asks)
@@ -987,7 +999,7 @@ function setAsk(store: Store, id: string, { nodes, edges }: Pasted) {
   const had = readImage(doc.nodes[id])?.results.length ?? 0
   const kept = asks.get(key)
   const again = kept?.ids?.some((card) => !doc.nodes[card]) ? undefined : kept
-  const ask: SetAsk = again ?? { id: randomId(), nodes, edges, had }
+  const ask: SetAsk = again ?? { id: randomId(), of, nodes, edges, had }
   asks.set(key, ask)
   const isBusy = ['queued', 'running'].includes(store.state.runs.get(id)?.state ?? '')
   return {
@@ -1068,7 +1080,7 @@ async function orderComparison(store: Store, id: string, others: ModelPick[], sa
     return { key: `beside-${i}`, type: IMAGE, position, params }
   })
   const edges = nodes.flatMap(({ key }) => sameInputs(store.state.doc, id, key))
-  const { ask, again, ran, forget } = setAsk(store, id, { nodes, edges })
+  const { ask, again, ran, forget } = setAsk(store, id, comparisonOf(id), { nodes, edges })
   const isWaiting = planned.map((_, i) => !wasStarted(store.state, ask.ids?.[i]))
   const waiting = planned.filter((_, i) => isWaiting[i])
   const heard = { lost: false }
@@ -1198,7 +1210,7 @@ async function orderSweep(
   }))
   const edges = placed.flatMap(({ id: key, cell }) => sameInputs(doc, id, key).filter((e) => e.port !== PROMPT || keeps(cell)))
   const nodes = [{ key: 'frame', type: FRAME, position: at, params: around.params }, ...pictures]
-  const { ask, again, forget } = setAsk(store, id, { nodes, edges })
+  const { ask, again, forget } = setAsk(store, id, gridOf(id), { nodes, edges })
   const starting = going.map((goes, i) => goes && !wasStarted(store.state, ask.ids?.[i + 1]))
   const planned = placed.filter((_, i) => starting[i]).map(({ cell, price }) => ({ on: id, recipe: cell.recipe, ...(price && { price }) }))
   const granted = planned.length ? await started([], { planned }) : {}

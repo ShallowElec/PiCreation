@@ -15,12 +15,22 @@ const blank = (name: string, kind: Entity['kind']): Entity => {
 
 const keyOf = (name: string) => name.trim().toLowerCase()
 
-/** The place a scene's words begin with: 码头 of 内景 码头，深夜，小雨。 */
+const TIME =
+  '[日夜昼晨晚]|[白半雨雪]?天|[深午雨雪月黑]夜|夜晚|清晨|早晨|早上|上午|中午|正午|下午|黄昏|傍晚|晚上|凌晨|day|night|dawn|dusk|morning|evening'
+const numbering = /^\s*(?:第[\d一二三四五六七八九十百]+[场幕]|场景[\d一二三四五六七八九十百]+|\d+(?=[\s.、:：-]))[\s.、:：-]*/u
+const inOrOut = /^(?:内外景|内景|外景|(?:int|ext)\b\.?(?:\s*\/\s*(?:int|ext)\b\.?)?)\s*/iu
+const breaks = new RegExp(`[，,。；;、（）()/／\\n]|\\s[-–—]+\\s|[-–—]+(?=(?:${TIME})\\s*$)|\\s(?=\\p{Script=Han})`, 'iu')
+/** What a scene says besides its place. */
+const NO_PLACE = new RegExp(`^(?:${TIME}|[内外]|室内|室外|同上|待定|未定)$`, 'iu')
+
+/** The place a scene names: 码头 of 内景 码头，深夜，小雨。 and of 第一场 夜 码头. */
 const placeOf = (scene: string): string =>
   scene
-    .replace(/^\s*(?:内外景|内景|外景|(?:int|ext)\.)[\s./、:：]*/iu, '')
-    .split(/[，,。；;、（(\n]|\s[-–—]\s|\s(?=\p{Script=Han})/u)[0]!
-    .trim()
+    .replace(numbering, '')
+    .replace(inOrOut, '')
+    .split(breaks)
+    .map((part) => part.trim().replace(inOrOut, ''))
+    .find((part) => /\p{L}/u.test(part) && !NO_PLACE.test(part)) ?? ''
 
 /** `film` with a setting of `kind` for each of `names`, in the shots that name it. */
 const withSettings = (film: OpenFilm, names: readonly string[], kind: Entity['kind']): OpenFilm =>

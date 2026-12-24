@@ -445,7 +445,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   }, [selectUnmoved])
   const withModels = useCallback(
     async (id: string, others: act.ModelPick[], mark: number, said?: SaidCosts) => {
-      const before = readImage(store.state.doc.nodes[id])?.results.length ?? 0
+      // Pressed again after a lost answer, its own result may have come from the press before.
+      const { had } = act.unansweredSet(store, act.comparisonOf(id)) ?? {}
+      const before = had ?? readImage(store.state.doc.nodes[id])?.results.length ?? 0
       const ids = await act.runWithModels(store, id, others, said)
       if (!ids.length) {
         // Nothing ran: the picture stays selected with its picks, as a new picture's draft had them, to try again.

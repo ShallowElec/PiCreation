@@ -247,13 +247,15 @@ function manualShots(text: string): Shot[] {
     const offscreen = /^(画外音|旁白|os|vo)$|[（(]\s*(录音|画外音|旁白|电话音|语音|广播|os|vo)\s*[）)]$/i.test(speakerName)
     const isVoice = offscreen || [...CROWD, ...spokenNames].includes(keyOf(speakerName))
     const speaks = speaker && (isVoice || !isNobody(speakerName))
+    const said = speaker?.[2]?.trim() ?? ''
+    const isCue = names.sound.includes(keyOf(speakerName))
     const number = String(shots.length + 1)
     shots.push({
       ...emptyShot(number),
       action: line,
       people: speaks && !isVoice ? speakerName : people,
       scene,
-      sound: speaks ? `${speakerName}：${speaker[2]?.trim() ?? ''}` : '',
+      sound: isCue ? said : speaks ? `${speakerName}：${said}` : '',
       source: line,
     })
     actionSinceScene = true

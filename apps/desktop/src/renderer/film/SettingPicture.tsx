@@ -38,6 +38,14 @@ export function SettingPicture({
   const [open, setOpen] = useState(() => lacksPicture(entity))
   const [problem, setProblem] = useState<Worded | null>(null)
   const [importing, setImporting] = useState(false)
+  const [typed, setTyped] = useState<string>()
+  /** Has what was written be the 说明 of a new version. */
+  const keep = async (visit?: string): Promise<boolean> => {
+    if (!isUnsaved(entity, typed)) return true
+    const kept = await changeFilm(store, (now) => withNotes(now, entity.id, typed, randomId()), visit === undefined ? {} : { visit })
+    if (kept) setTyped((now) => (now === typed ? undefined : now))
+    return kept
+  }
   const made = madeHere(store, entity.id)
   // One that shows somebody else is not a picture of this one.
   const taken = new Set(
@@ -72,21 +80,15 @@ export function SettingPicture({
   }
   return (
     <div className="setting-picture" role="group" aria-label={`${entity.name} 参考图`}>
-      {writes && isFrozen(film, store.state.doc.nodes, entity) && (
-        <NextNotes
-          key={entity.current}
+      {writes && (
+        <SettingNotes
           entity={entity}
           as="input"
-          save={(notes) => void changeFilm(store, (now) => withNotes(now, entity.id, notes, randomId()))}
-        />
-      )}
-      {writes && !isFrozen(film, store.state.doc.nodes, entity) && (
-        <input
-          className="setting-picture-notes"
-          aria-label={`${entity.name} 说明`}
-          placeholder="说明"
-          value={current?.notes ?? ''}
-          onChange={(event) => void changeFilm(store, (now) => withNotes(now, entity.id, event.target.value))}
+          frozen={isFrozen(film, store.state.doc.nodes, entity)}
+          typed={typed}
+          type={setTyped}
+          write={(notes) => void changeFilm(store, (now) => withNotes(now, entity.id, notes))}
+          save={() => void keep()}
         />
       )}
       <div className="setting-picture-ways">
@@ -109,7 +111,7 @@ export function SettingPicture({
             onChange={(event) => void upload(event)}
           />
         </label>
-        {mayRun && <FromNotes key={entity.current} store={store} entity={entity} />}
+        {mayRun && <FromNotes store={store} entity={entity} {...(isUnsaved(entity, typed) && { typed, keep })} />}
       </div>
       {open && choices.length > 0 && (
         <div className="setting-picture-choices" id={list}>
@@ -139,20 +141,36 @@ export function SettingPicture({
   )
 }
 
-/** The 说明 of a version of `entity` that stays as it is: 保存新版本 has what was written here be the next one's. */
-export function NextNotes({
+/** Whether `typed` is a 说明 of `entity` that is not saved yet. */
+export const isUnsaved = (entity: Entity, typed: string | undefined): typed is string =>
+  typed !== undefined && typed !== entity.revisions.find(({ id }) => id === entity.current)?.notes
+
+/**
+ * The field of `entity`'s 说明. Of a version that stays as it is (`frozen`), what is written waits as `typed` until
+ * 保存新版本 makes it the next one's; it stays in the field whichever version the setting goes on to meanwhile.
+ */
+export function SettingNotes({
   entity,
   as: Field,
+  frozen,
+  typed,
+  type,
+  write,
   save,
   children,
 }: {
   entity: Entity
   as: 'input' | 'textarea'
+  frozen: boolean
+  typed: string | undefined
+  type(notes: string): void
+  write(notes: string): void
   save(notes: string): void
   children?: ReactNode
 }) {
   const { notes = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
-  const [text, setText] = useState(notes)
+  const waits = isUnsaved(entity, typed)
+  const text = waits ? typed : notes
   return (
     <>
       <Field
@@ -160,9 +178,9 @@ export function NextNotes({
         aria-label={`${entity.name} 说明`}
         placeholder="说明"
         value={text}
-        onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText(event.target.value)}
+        onChange={(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => (frozen || waits ? type : write)(event.target.value)}
       />
-      {(Field === 'textarea' || text !== notes) && (
+      {(waits || (frozen && Field === 'textarea')) && (
         <div className="film-library-frozen">
           {children}
           <button type="button" onClick={() => save(text)}>
@@ -175,8 +193,20 @@ export function NextNotes({
 }
 
 /** 生成 of a picture of `entity` from its 说明, as a card of the canvas. */
-function FromNotes({ store, entity }: { store: Store; entity: Entity }) {
-  const { notes = '', avoid = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
+function FromNotes({
+  store,
+  entity,
+  typed,
+  keep,
+}: {
+  store: Store
+  entity: Entity
+  /** Written but not saved yet: `keep` saves it before the picture is made of it. */
+  typed?: string
+  keep?: (visit: string) => Promise<boolean>
+}) {
+  const { notes: saved = '', avoid = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
+  const notes = typed ?? saved
   const [base, setBase] = useState(() => act.newRecipe(store))
   const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: avoid }
   const wordless = !notes.trim()
@@ -194,7 +224,7 @@ function FromNotes({ store, entity }: { store: Store; entity: Entity }) {
     recipe,
     inputs: [],
     change: setBase,
-    create: (cost) => void makeFor(store, entity, recipe, cost),
+    create: (cost) => void makeFor(store, entity, recipe, cost, keep),
   })
   if (run || ordering)
     return (

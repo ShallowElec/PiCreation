@@ -2,7 +2,7 @@ import { kindOf, readImage, shownResult, type Recipe } from '@picreation/kernel/
 import { readFilm, type Entity, type EntityRevision, type Film, type OpenFilm } from '@picreation/kernel/shared/film'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { makePicture, once } from '../actions'
-import { send } from '../actions/commands'
+import { allSaved, send } from '../actions/commands'
 import { randomId } from '../bridge'
 import type { SaidCost } from '../canvas/prices'
 import type { State, Store } from '../store'
@@ -188,10 +188,21 @@ export function madeHere(store: Store, entityId: string): { own: ReadonlySet<str
 
 /**
  * Makes a picture of setting `entity` as a card of the canvas; it is the setting's main one as it comes in, if that has
- * none then. Until its run shows, `State.starting` has the setting, and a second press orders nothing.
+ * none then. Words written but not kept yet are first saved by `keep`, in one undo step with the card. Until the kernel
+ * answered, `State.starting` has the setting, and a second press orders nothing.
  */
-export const makeFor = (store: Store, entity: Entity, recipe: Recipe, said: SaidCost | undefined): Promise<void> =>
-  once(store, entity.id, undefined, () => makePicture(store, recipe, said, (card) => becomesMain(store, entity, card)))
+export const makeFor = (
+  store: Store,
+  entity: Entity,
+  recipe: Recipe,
+  said: SaidCost | undefined,
+  keep?: (visit: string) => Promise<boolean>,
+): Promise<void> =>
+  once(store, entity.id, undefined, async () => {
+    const visit = keep && randomId()
+    if (visit && !((await keep(visit)) && (await allSaved('生成', [])))) return
+    await makePicture(store, recipe, said, { added: (card) => becomesMain(store, entity, card), visit })
+  })
 
 function becomesMain(store: Store, entity: Entity, card: string): void {
   madeOf(store).set(card, entity.id)

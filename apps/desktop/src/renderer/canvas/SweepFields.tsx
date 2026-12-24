@@ -360,6 +360,9 @@ function AxisFields({
  * to that model, for the cells that are what their names say; each cell makes `recipe.count` pictures, as the source
  * does, so the count and a priced check count that many times too.
  */
+/** What the seeds of the grid last ordered of each picture were drawn from. */
+const salts = new Map<string, number>()
+
 export function SweepFields({
   store,
   id,
@@ -379,7 +382,8 @@ export function SweepFields({
   const kinds = kindsOf(recipe, backend)
   const [own, setDrafts] = useState<[Draft, Draft]>(() => [empty(kinds[0] ?? null), empty(null)])
   const drafts = fitDrafts(own, kinds)
-  const [salt] = useState(() => Math.floor(Math.random() * 2 ** 32))
+  // A grid whose answer was lost closes this form: opened again, it draws the same, to ask for that grid and no other.
+  const [salt] = useState(() => (act.unansweredSet(store, act.gridOf(id)) && salts.get(id)) ?? Math.floor(Math.random() * 2 ** 32))
   // The same draws on every render, so the seeds shown, the one a sweep fixes and those 随机 draws, are the ones made.
   let draws = 0
   const random = () => ((salt + ++draws * 0x9e3779b9) >>> 0) / 2 ** 32
@@ -450,7 +454,11 @@ export function SweepFields({
           aria-disabled={'waiting' in plan ? 'true' : undefined}
           aria-description={'waiting' in plan ? WAITING : undefined}
           data-tip={'waiting' in plan ? WAITING : undefined}
-          onClick={() => 'cells' in plan && create(plan.cells, plan.title, status.prices)}
+          onClick={() => {
+            if (!('cells' in plan)) return
+            salts.set(id, salt)
+            create(plan.cells, plan.title, status.prices)
+          }}
         >
           {ordering ? '生成中' : '生成网格'}
         </button>

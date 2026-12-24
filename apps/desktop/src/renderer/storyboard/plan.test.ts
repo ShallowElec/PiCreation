@@ -201,6 +201,10 @@ describe('readShots', () => {
     expect(shotsIn(line)).toMatchObject([{ people: '', sound: '', source: line }])
   })
 
+  it('puts a sound cue into the sound of its shot, and names nobody', () => {
+    expect(shotsIn('音效：雷')).toMatchObject([{ people: '', sound: '雷', source: '音效：雷' }])
+  })
+
   it('keeps what a crowd says, whom no picture could show', () => {
     expect(shotsIn('众人：好！')).toMatchObject([{ people: '', sound: '众人：好！' }])
   })
