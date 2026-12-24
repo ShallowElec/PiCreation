@@ -1,13 +1,13 @@
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
-import { fitChange, type Recipe } from '@picreation/kernel/shared/image'
+import { fitChange, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useId, useState, type ChangeEvent } from 'react'
 import { failureOf } from '../../shared/failure'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { DraftGo } from '../canvas/CardControls'
+import { cancelLabel, DraftGo, isStopping } from '../canvas/CardControls'
 import { useNewPicture } from '../canvas/hooks/useNewPicture'
 import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
@@ -137,7 +137,15 @@ function FromNotes({ store, entity, made }: { store: Store; entity: Entity; made
   const [base, setBase] = useState(() => act.newRecipe(store))
   const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: avoid }
   const wordless = !notes.trim()
-  const running = useStore(store, (s) => [...made].some((id) => ['queued', 'running'].includes(s.runs.get(id)?.state ?? '')))
+  // One ordered before the page was loaded anew, or on another page, is known by its words.
+  const run = useStore(store, (s) =>
+    [...s.runs.values()].find(
+      ({ node, state }) =>
+        ['queued', 'running'].includes(state) &&
+        (made.has(node) || readImage(s.doc.nodes[node])?.recipe?.prompt === recipe.prompt),
+    ),
+  )
+  const ordering = useStore(store, (s) => s.starting.has(entity.id))
   const { blocked, issue, menu, go, cost } = useNewPicture({
     store,
     recipe,
@@ -145,7 +153,17 @@ function FromNotes({ store, entity, made }: { store: Store; entity: Entity; made
     change: setBase,
     create: (cost) => void makeFor(store, entity, recipe, cost),
   })
-  if (running) return <span role="status">正在生成</span>
+  if (run || ordering)
+    return (
+      <>
+        <span role="status">生成中</span>
+        {run && (
+          <button type="button" disabled={isStopping(run)} onClick={() => act.stopRun(store, run.node)}>
+            {cancelLabel(run)}
+          </button>
+        )}
+      </>
+    )
   return (
     <span className="setting-picture-make">
       <DraftGo

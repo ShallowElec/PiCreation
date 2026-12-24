@@ -734,17 +734,37 @@ export async function run(store: Store, ids: string[], said = saidNow(store, ids
   if (goes) await started(goes, { said })
 }
 
-/** Adds a picture of `recipe` where the canvas has room and starts it, at what its button `said`; its id once it is there. */
-export async function makePicture(store: Store, recipe: Recipe, said: SaidCost | undefined): Promise<string | null> {
-  const draft: Draft = { at: clearSpot({ x: 0, y: 0 }, draftSize(recipe), allRects(store)), recipe, inputs: [] }
-  const id = await createPicture(store, draft, { whole: true })
-  if (id) void runDraft(store, id, draft, said ? { [id]: said } : {})
-  return id
+/** The pictures `makePicture` asked for without hearing whether they were made, by what they are of. */
+const unheard = new WeakMap<Store, Map<string, Draft>>()
+
+/**
+ * Adds a picture of `recipe` where the canvas has room, tells `added` its id and starts it, at what its button `said`.
+ * Asked again after its answer was lost, it asks the kernel for the same one, which then makes no second. Resolves once
+ * its run shows, or it is not to have one.
+ */
+export async function makePicture(store: Store, recipe: Recipe, said: SaidCost | undefined, added: (id: string) => void): Promise<void> {
+  const lost = unheard.get(store) ?? new Map<string, Draft>()
+  unheard.set(store, lost)
+  const key = JSON.stringify([store.state.documentId, recipe])
+  const draft = lost.get(key) ?? { at: clearSpot({ x: 0, y: 0 }, draftSize(recipe), allRects(store)), recipe, inputs: [] }
+  const asks = (ask: Ask | undefined) => void (ask ? lost.set(key, { ...draft, ask }) : lost.delete(key))
+  const id = await createPicture(store, draft, { whole: true, asks })
+  if (!id) return
+  lost.delete(key)
+  added(id)
+  const { documentId } = store.state
+  if (!(await runDraft(store, id, draft, said ? { [id]: said } : {}))) return
+  // The kernel answers before it tells of the run, and until that shows the button would order another.
+  const made = () => !!readImage(store.state.doc.nodes[id])?.results.length
+  await store.until(() => store.state.runs.has(id) || made() || !store.state.online || store.state.documentId !== documentId)
 }
 
-/** Starts picture `id`, just made of `draft`, at what its button `said`: what feeds it can still wait to be saved. */
-export async function runDraft(store: Store, id: string, draft: Draft, said: SaidCosts): Promise<void> {
-  if (await ready(store, [id], '生成', { draft })) await started([id], { said })
+/**
+ * Starts picture `id`, just made of `draft`, at what its button `said`, and says whether the kernel took it: what feeds
+ * it can still wait to be saved.
+ */
+export async function runDraft(store: Store, id: string, draft: Draft, said: SaidCosts): Promise<boolean> {
+  return !!(await ready(store, [id], '生成', { draft })) && !!(await started([id], { said }))
 }
 
 /**
