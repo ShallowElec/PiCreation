@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom'
 import type { ActivityNews, ActivityView } from '@picreation/kernel/shared/activity'
 import * as act from '../actions'
 import { Lines, UndoAll, useNames } from '../activity/Lines'
-import { countsOf, hasFailed, linesOf, type Line } from '../activity/outcome'
+import { countsOf, hasFailed, hasSettled, linesOf, type Line } from '../activity/outcome'
 import { costOf, isAgent, tasksOf, undoIdOf } from '../activity/tasks'
 import { useActivity, useWhole } from '../activity/useActivity'
 import { clock, saidText, titleOf } from '../activity/words'
@@ -97,10 +97,11 @@ export function Receipts({ store, at }: { store: Store; at: HTMLElement | null }
 }
 
 /** Whether the sheet may open by itself: in the window the person is at, over the project, while they do nothing there. */
-function isFree({ place, home, focus, selected, workspace, focusClip, exportDialog }: State): boolean {
-  const chosen = workspace === 'canvas' ? selected.size > 0 : focusClip !== undefined
+function isFree({ place, home, focus, selected, workspace, focusShot, focusClip, filmPlays, exportDialog }: State): boolean {
+  // 分镜 and 剪辑 have the shot or clip chosen open at the right, where the sheet is.
+  const chosen = workspace === 'canvas' ? selected.size > 0 : workspace !== 'script' && (!!focusShot || focusClip !== undefined)
   const inPicture = focus.depth || focus.edit || focus.review || focus.comparing
-  if (!document.hasFocus() || held() || home || place.place !== 'canvas' || chosen || inPicture || exportDialog) return false
+  if (!document.hasFocus() || held() || home || place.place !== 'canvas' || chosen || inPicture || filmPlays || exportDialog) return false
   const field = document.activeElement
   if (!field?.matches('input, textarea, select, [contenteditable="true"]')) return true
   // The agent's own line keeps the keys once it has sent what was typed there.
@@ -130,27 +131,29 @@ function Ended(o: {
   const isWhole = useWhole(read, task)
   const undoId = task && undoIdOf(task)
   const lines = useMemo(() => (task ? linesOf(task, read.project) : []), [task, read.project])
+  // Its agent may be done before the pictures it asked for: what came of it is known once they are.
+  const settled = !task || hasSettled(task.entries)
   const [seen, setSeen] = useState(false)
-  if (open && !seen) setSeen(true)
+  if (open && settled && !seen) setSeen(true)
   const latest = useRef({ offer, gone })
   useEffect(() => {
     latest.current = { offer, gone }
   })
   const offered = useRef(false)
   useEffect(() => {
-    if (!task || !isWhole || offered.current) return
+    if (!task || !isWhole || !settled || offered.current) return
     offered.current = true
     if (isWorthwhile(end, lines)) latest.current.offer()
-  }, [task, isWhole, end, lines])
-  const failed = end.outcome === 'failed'
+  }, [task, isWhole, settled, end, lines])
+  const failed = end.outcome === 'failed' || (end.outcome === 'done' && settled && lines.some(hasFailed))
   useEffect(() => {
-    if (open || (failed && !seen)) return
+    if (open || !settled || (failed && !seen)) return
     const timer = setTimeout(() => latest.current.gone(), MARK_MS)
     return () => clearTimeout(timer)
-  }, [open, failed, seen])
+  }, [open, settled, failed, seen])
   const onPage = useStore(store, (s) => s.place.place === 'canvas' && !s.home)
   const name = end.name ?? 'Agent'
-  const word = endWord(end)
+  const word = failed ? '失败' : settled || end.outcome !== 'done' ? endWord(end) : '正在生成'
   return (
     <>
       {at &&
@@ -172,7 +175,7 @@ function Ended(o: {
             data-tip="任务结果"
           >
             <Who name={name} hue={hue} />
-            {end.outcome === 'done' ? <icon.Check /> : <span>{word}</span>}
+            {word === WORDS.done ? <icon.Check /> : <span>{word}</span>}
           </PanelButton>,
           at,
         )}
@@ -242,8 +245,7 @@ function Result(o: {
     ) : (
       <p role="status">正在读取…</p>
     )
-  const { done, failed, refused } = countsOf(task, lines)
-  const counts = [['完成', done] as const, ['失败', failed] as const, ['被拦下', refused] as const].filter(([, count]) => count > 0)
+  const counts = countsOf(task, lines)
   const cost = costOf(task.entries, read.turns).filter(({ amount }) => amount > 0)
   return (
     <>

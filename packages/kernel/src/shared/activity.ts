@@ -27,6 +27,8 @@ export interface ActivityChange {
    * of its own; for a setting, its path, as `agent.effort`, `new.width` or `plugin.<plugin>.<key>`.
    */
   field: string
+  /** For `input.<role>`, the line's id: a role may take several. */
+  line?: string
   /** Its name, where only the kernel knows it, as a plugin's setting. */
   title?: string
   before?: ActivityValue
@@ -39,7 +41,7 @@ export interface ActivityChange {
 export function joined(changes: readonly ActivityChange[], later: readonly ActivityChange[]): ActivityChange[] {
   const all = [...changes]
   for (const change of later) {
-    const at = all.findIndex((c) => c.node === change.node && c.field === change.field)
+    const at = all.findIndex((c) => c.node === change.node && c.field === change.field && c.line === change.line)
     if (at < 0) all.push(change)
     else {
       const { after: _was, ...first } = all[at]!
@@ -48,6 +50,9 @@ export function joined(changes: readonly ActivityChange[], later: readonly Activ
   }
   return all
 }
+
+/** The `reason` of a run that failed because someone called it off. */
+export const CANCELLED = '已取消'
 
 export interface ActivityEntry {
   id: string
@@ -82,6 +87,10 @@ export interface ActivityEntry {
   /** A person said yes to it, and how long it waited for their answer in all, in ms. */
   agreed?: boolean
   waited?: number
+  /** What a call did is outside the project, as a plugin it installed, so no undo of the project takes it back. */
+  outside?: boolean
+  /** For an undo, the cards that kept something, as someone changed it since. */
+  kept?: string[]
   /** For an undo or redo, the entries whose step it was; for a run, the call that started it. */
   of?: string[]
   /** For a stop of an agent, what became of its work. */

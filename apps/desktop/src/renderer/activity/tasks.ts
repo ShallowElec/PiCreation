@@ -9,7 +9,7 @@ export const PAUSE_MS = 10 * 60_000
 export const isAgent = ({ actor }: Pick<ActivityView, 'actor'>): boolean => actor.startsWith('agent:') || actor.startsWith('external:')
 
 /** Something an agent looked at and nothing more, which a row counts together with those beside it. */
-const isLook = (e: ActivityView) => e.kind === 'tool' && e.effect === 'read' && e.outcome === 'done'
+const isLook = (e: ActivityView) => e.kind === 'tool' && e.effect === 'read' && e.outcome === 'done' && !e.outside
 
 /** When `e` ended, or was last heard of. */
 export const endOf = (e: Pick<ActivityView, 'at' | 'ms'>): number => e.at + (e.ms ?? 0)
@@ -102,4 +102,5 @@ export function stepOf(task: Task, entries: readonly ActivityView[]): number | u
 
 /** Whether all that `task` did was undone; a picture it made is not, as undo leaves it. */
 export const wasUndone = ({ entries }: Task): boolean =>
-  entries.some((e) => e.undone) && !entries.some((e) => undoable(e) || (e.kind === 'run' && !!e.changes?.length))
+  entries.some((e) => e.undone) &&
+  !entries.some((e) => undoable(e) || (e.outside && e.outcome === 'done') || (e.kind === 'run' && !!e.changes?.length))

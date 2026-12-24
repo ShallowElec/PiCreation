@@ -2,6 +2,7 @@
 import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Cost } from '@picreation/plugin-api'
 import { money, RECIPE_TITLES, roleName, type Role } from '@picreation/kernel/shared/image'
+import { joinName } from '../canvas/wires'
 import { SETTINGS, type SettingId } from '../chrome/settings/settingsIndex'
 import { modelTitle, tierName } from '../labels'
 import { placeAt, type Where } from '../places/places'
@@ -77,6 +78,8 @@ const OWN: Readonly<Record<string, string>> = {
   number: '镜号',
   description: '画面描述',
   dialogue: '对白',
+  textMode: '加入方式',
+  shotId: '所属镜头',
 }
 
 /** The words of the settings that are one of a few. */
@@ -87,6 +90,7 @@ const CHOICES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   updateChannel: { stable: '稳定版', nightly: '预览版' },
   'agent.effort': { low: '低', medium: '中', high: '高' },
   'net.mirrors': { auto: '自动', off: '关闭' },
+  textMode: joinName,
   'recipe.output': { image: '图片', video: '视频', audio: '声音' },
 }
 
@@ -94,7 +98,8 @@ const isCost = (v: unknown): v is Cost => typeof v === 'object' && v !== null &&
 
 /** `value` of `field` in words; undefined for a picture, and for what has none, as a list. */
 export function valueText(field: string, value: ActivityValue | undefined, names: Names): string | undefined {
-  if (!value || 'asset' in value) return undefined
+  // An id says nothing to anyone.
+  if (!value || 'asset' in value || field === 'shotId') return undefined
   const v = 'text' in value ? value.text : value.value
   if (typeof v === 'boolean') return v ? '开' : '关'
   if (v === null) return field === 'budget' ? '不限' : field.startsWith('agent.') ? '自动' : '无'

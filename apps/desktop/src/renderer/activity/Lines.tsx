@@ -11,7 +11,7 @@ import { goTo } from '../pages'
 import { CANVAS, jump } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
-import { hasFailed, undoOf, type Line } from './outcome'
+import { hasFailed, runWord, undoOf, type Line } from './outcome'
 import { changedSince, isSettingBack, settingNow, undoableSetting, undoSetting } from './undoSetting'
 import { changeText, fieldName, settingPlace, valueText, type Names } from './words'
 
@@ -139,18 +139,22 @@ function PictureBack({ store, line: { id, picture } }: { store: Store; line: Lin
 }
 
 function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 'own'> & { line: Line; mine: boolean }) {
-  const { id, changes, came, picture, run, setting } = line
+  const { id, changes, came, picture, run, setting, outside } = line
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const nodes = useStore(store, (s) => s.doc.nodes)
   const busy = useStore(store, (s) => s.runs.get(id)?.state === 'running')
   const isBack = useStore(store, (s) => !!setting && mine && !!changes[0] && isSettingBack(s, changes[0]))
-  const target = targetOf({ kind: setting ? 'setting' : 'edit', changes, targets: [{ id, name: '' }] }, nodes)
+  const target = outside ? undefined : targetOf({ kind: setting ? 'setting' : 'edit', changes, targets: [{ id, name: '' }] }, nodes)
   const [change, ...others] = changes
   const did = [
     came === 'new' ? '新建' : came === 'deleted' ? '删除' : '',
     !change || setting ? '' : others.length ? `修改${changes.map((c) => fieldName(c, names)).join('、')}` : changeText(change, names),
+    line.unlisted ? '已修改' : '',
     line.made ? (picture?.before ? '换了画面' : '新画面') : '',
+    outside ? '不能在这里撤销' : '',
+    line.kept ? '保留了之后的修改' : '',
   ].filter(Boolean)
+  const word = busy ? '正在生成' : runWord(line)
   const name = setting && change ? changeText(change, names) : line.name || '未命名'
   return (
     <li className="task-line">
@@ -161,7 +165,7 @@ function LineRow({ store, task, line, names, mine }: Omit<LinesProps, 'lines' | 
         {hasFailed(line) && run?.reason && <span className="activity-line">{run.reason}</span>}
       </span>
       <span className="activity-side">
-        {busy ? <Status tone="info">正在生成</Status> : hasFailed(line) && <Status tone="warn">失败</Status>}
+        {word && <Status tone={word === '正在生成' ? 'info' : word === '已取消' ? 'neutral' : 'warn'}>{word}</Status>}
         {(line.undone || isBack) && <Chip>已撤销</Chip>}
         {target === 'gone' && came !== 'deleted' && !line.undone && <Chip>已删除</Chip>}
         {line.cost.some(({ amount }) => amount > 0) && <span className="activity-cost">{costsText(line.cost, false)}</span>}

@@ -177,6 +177,8 @@ export interface StepNews {
   also?: readonly number[]
   /** For an undo or redo of a part, the nodes it was of. */
   nodes?: readonly string[]
+  /** For an undo, the nodes that keep something the step's own no more, as someone changed it since. */
+  kept?: readonly string[]
   label: string
   /** Who did this: for an undo, whoever undid the step. */
   actor: Actor
@@ -628,10 +630,15 @@ export class CommandBus {
     // Every turn ends here: a command after an undo or redo is a step of its own.
     this.#open.clear()
     const { id, label, also, nodes: of } = entry
+    const replaced = new Set(forced.applied.map(keyOf))
+    const kept = conflicts.flatMap((c) =>
+      c.kind === 'kept' && c.table === 'nodes' && rest.doc.nodes[c.id] && !replaced.has(keyOf(c)) ? [c.id] : [],
+    )
     this.#commit(rest.doc, actor, command, compact([...applied, ...rest.released]), {
       id,
       ...(also ? { also } : {}),
       ...(of ? { nodes: of } : {}),
+      ...(command === 'undo' && kept.length ? { kept } : {}),
       label,
       kind: command,
       actor,

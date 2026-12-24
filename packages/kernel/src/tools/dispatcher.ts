@@ -19,9 +19,10 @@ import { origin, type Allowance, type SpendGate } from '../spend'
 import type { ActivityEntry } from '../shared/activity'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { Scope as TokenScope } from '../shared/auth'
+import { CALLS } from '../shared/api'
 import { readImage } from '../shared/image'
 import { inWords, messageOf, UNKNOWN } from '../shared/reason'
-import { KernelError, type ErrorCode } from '../shared/rpc'
+import { KernelError, type CallTable, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { Handles, resolveHandles } from './handles'
 import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
@@ -118,6 +119,14 @@ const UNANSWERED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
   cancel: 'The question was cancelled.',
   timeout: 'Nobody answered in time.',
   unavailable: 'No page is open to ask the person.',
+}
+
+const TASK_OVER = 'This task is finished already, and the person was told so. Start another for what comes next.'
+
+/** Whether the action by this id changes something that is not of the project, as the plugins installed. */
+function actsOutside(id: string): boolean {
+  const said = Object.hasOwn(CALLS, id) ? (CALLS as CallTable)[id]!.said : undefined
+  return !!said && 'at' in said && said.undo !== 'look' && !['canvas', 'film', 'queue'].includes(said.at)
 }
 
 /** What a model can do about a delete no page could be asked about. */
@@ -226,6 +235,7 @@ export class Dispatcher {
       title: def?.title ?? '未知工具',
       tool: name.slice(0, 64),
       ...(def ? { effect: def.effect } : {}),
+      ...(def?.does?.some(actsOutside) ? { outside: true } : {}),
       ...(args === undefined ? {} : { args }),
     }
     // A look that never ended is nobody's loss, so it is written once, as it ends.
@@ -306,6 +316,8 @@ export class Dispatcher {
       throw new KernelError('forbidden', `${name} ${VERB[def.effect]}, which this connection may not do.`)
     if (def.admin && !scope.admin)
       throw new KernelError('forbidden', `${name} reaches this machine and the app, which this connection may not do.`)
+    if (caller.turn !== undefined && this.#finished.has(caller.turn) && (def.effect !== 'read' || def.does?.some(actsOutside)))
+      throw new KernelError('refused', TASK_OVER)
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
     const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles), IN_ENGLISH)
@@ -334,8 +346,7 @@ export class Dispatcher {
       },
       finishTask: (summary) => {
         if (caller.turn === undefined) throw new Error('no task to finish')
-        if (this.#finished.has(caller.turn))
-          throw new KernelError('refused', 'This task is finished already, and the person was told so. Start another for what comes next.')
+        if (this.#finished.has(caller.turn)) throw new KernelError('refused', TASK_OVER)
         this.#finished.add(caller.turn)
         // What comes after is a step of its own, so undoing the task takes back what the person was shown of it.
         session.bus.endTurn(caller.turn)

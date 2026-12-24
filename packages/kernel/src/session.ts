@@ -23,7 +23,7 @@ import {
 } from '@picreation/core'
 import { callUnderWay, type Activity } from './activity'
 import { atMost, changesOf, nameOf as nameIn } from './activityChanges'
-import { joined, type ActivityChange, type ActivityEntry, type ActivityPage, type ActivityView } from './shared/activity'
+import { CANCELLED, joined, type ActivityChange, type ActivityEntry, type ActivityPage, type ActivityView } from './shared/activity'
 import { aiLabel, APP } from './shared/aiLabel'
 import type { History, OpenRequest, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
@@ -3229,7 +3229,7 @@ export class Session {
    * Has 活动 say what became of a step: a command of a tool call's is part of that call's entry, another starts an entry
    * or goes with the step's, and an undo or redo is one of its own, which the entries of its step then say.
    */
-  #recordStep({ id, also = [], nodes, kind, label, actor, turn, account, changes }: StepNews): void {
+  #recordStep({ id, also = [], nodes, kept, kind, label, actor, turn, account, changes }: StepNews): void {
     const { activity } = this
     if (!activity) return
     const of = changesOf(changes, this.bus.document, activity.cut)
@@ -3265,6 +3265,7 @@ export class Session {
       targets: of.targets ?? [],
       ...this.#shortened(entry, of.changes ?? []),
       outcome: 'done',
+      ...(kept ? { kept: [...kept] } : {}),
       ...(kind === 'done' || !entries.length ? {} : { of: entries }),
     })
     if (kind === 'done') return
@@ -3327,7 +3328,7 @@ export class Session {
         ...(failed?.state === 'failed'
           ? { outcome: 'failed' as const, reason: failed.message }
           : run.cancelled
-            ? { outcome: 'failed' as const, reason: '已取消' }
+            ? { outcome: 'failed' as const, reason: CANCELLED }
             : { outcome: 'done' as const }),
       })
     }

@@ -207,6 +207,8 @@ export interface State {
    * that closes a panel takes it away. This device keeps it for when the project is opened again (`keepUnsent`).
    */
   unsent: Readonly<Record<string, unknown>>
+  /** The film plays in 剪辑. */
+  filmPlays: boolean
   /** The export dialog: the edit workspace's, or with `record` that one's alone over whatever shows; null while closed. */
   exportDialog: { record?: FilmExport } | null
   /** Canvas world point requested when opening the script workspace from the canvas, cleared once applied. */
@@ -550,6 +552,7 @@ export class Store {
       workspace: 'canvas',
       panels: {},
       unsent: {},
+      filmPlays: false,
       exportDialog: null,
       storyAt: null,
       firstShot: false,

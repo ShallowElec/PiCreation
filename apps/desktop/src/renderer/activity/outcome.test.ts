@@ -1,7 +1,7 @@
-import type { ActivityChange, ActivityView } from '@picreation/kernel/shared/activity'
+import { CANCELLED, type ActivityChange, type ActivityView } from '@picreation/kernel/shared/activity'
 import { describe, expect, it } from 'vitest'
 import type { State } from '../store'
-import { linesOf, undoOf, type Line } from './outcome'
+import { countsOf, linesOf, undoOf, type Line } from './outcome'
 
 let made = 0
 const entry = (more: Partial<ActivityView>): ActivityView => ({
@@ -45,6 +45,38 @@ describe('linesOf', () => {
     expect(lines(task).map((line) => line.came)).toEqual(came)
   })
 
+  it('has a line for a card whose change is over the most its entry lists', () => {
+    const call = entry({
+      targets: ['p', 'q'].map((id) => ({ id, name: id })),
+      changes: [{ node: 'p', field: 'position' }],
+      more: 1,
+    })
+    expect(lines([call]).map(({ id, unlisted }) => [id, unlisted])).toEqual([
+      ['p', undefined],
+      ['q', true],
+    ])
+  })
+
+  it('tells all the lines into one role apart, and none that it drew and took away', () => {
+    const text = (line: string, more: Partial<ActivityChange>) => ({ field: 'input.prompt', line, ...more })
+    const [one, two] = [{ text: '天气' }, { text: '构图' }]
+    const both = [wrote('p', text('1', { after: one }), text('2', { after: two }))]
+    const said = (task: ActivityView[]) => lines(task).map(({ changes }) => changes)
+    expect(said(both)).toEqual([[{ node: 'p', field: 'input.prompt', after: { text: '天气、构图' } }]])
+    expect(said([...both, wrote('p', text('1', { before: one }))])).toEqual([[{ node: 'p', field: 'input.prompt', after: two }]])
+  })
+
+  it('says of an undone card that the undo kept something', () => {
+    const call = wrote('p', prompt('白天', '夜景'))
+    expect(lines([call], [{ ...undo(call, 'p'), kept: ['p'] }])[0]).toMatchObject({ undone: true, kept: true })
+  })
+
+  it('has a line no undo is for where a call installed a plugin', () => {
+    const [line] = lines([entry({ title: '提议安装平台', effect: 'read', outside: true, args: { name: 'Pix' } })])
+    expect(line).toMatchObject({ name: '提议安装平台「Pix」', outside: true })
+    expect(undoOf(line as Line, { doc: { nodes: {}, edges: {} }, runs: new Map(), openRequests: [] })).toBeUndefined()
+  })
+
   it('tells card by card what was undone', () => {
     const both = entry({
       targets: ['p', 'q'].map((id) => ({ id, name: id })),
@@ -66,6 +98,9 @@ describe('undoOf', () => {
     openRequests: [],
   })
   const card = wrote('p', { field: 'card', after: there })
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }]
+  const params = { name: '', recipe: null, results, current: 0, size: 256 }
+  const filled = { ...state(), doc: { nodes: { p: { ...state().doc.nodes.p!, params } }, edges: {} } }
   const requested = { ...state(), openRequests: [{ id: 'r', title: '生成', node: 'p', at: 1, status: 'lost' as const }] }
   it.each<[string, ActivityView[], ReturnType<typeof state>, ReturnType<typeof undoOf>]>([
     ['takes back a card it made', [card], state(), true],
@@ -73,8 +108,27 @@ describe('undoOf', () => {
     ['keeps one that is being generated', [card], state('running'), { why: '正在生成' }],
     ['keeps one a platform may still bill a picture for', [card], requested, { why: '正在生成' }],
     ['keeps one that has a picture', [card, ran('p')], state(), { why: '有生成的图片，会保留' }],
+    ['keeps one that someone else made a picture on', [card], filled, { why: '有生成的图片，会保留' }],
+    ['takes back one that came with its picture', [wrote('p', { field: 'card', after: a })], filled, true],
     ['offers none for a card that only ran', [ran('p')], state(), undefined],
   ])('%s', (_, task, now, undo) => {
     expect(undoOf(lines(task)[0] as Line, now)).toEqual(undo)
   })
+})
+
+it('countsOf tells pictures still being made, those called off and calls that failed from what is done', () => {
+  const task = [
+    wrote('p', { field: 'position' }),
+    ran('q', { outcome: 'running', changes: [] }),
+    ran('r', { outcome: 'failed', reason: CANCELLED, changes: [] }),
+    ran('s', { outcome: 'failed', reason: '连不上', changes: [] }),
+    entry({ outcome: 'failed' }),
+  ]
+  expect(countsOf({ id: 't', entries: task }, lines(task))).toEqual([
+    ['完成', 1],
+    ['正在生成', 1],
+    ['已取消', 1],
+    ['失败', 1],
+    ['调用失败', 1],
+  ])
 })

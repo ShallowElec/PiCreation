@@ -93,6 +93,8 @@ it.each<[string, boolean, ActivityView[], Partial<ActivityView>, Partial<State>]
   ['stays closed for less', false, [wrote('a')], {}, {}],
   ['stays closed for one the person stopped', false, THREE, { outcome: 'declined' }, {}],
   ['stays closed while something is selected', false, THREE, {}, { selected: new Set(['a']) }],
+  ['stays closed over the shot chosen in 分镜', false, THREE, {}, { workspace: 'board', focusShot: 's' }],
+  ['stays closed while the film plays', false, THREE, {}, { workspace: 'edit', filmPlays: true }],
   ['stays closed in the 3D view', false, THREE, {}, { focus: { ...NO_FOCUS, depth: true } }],
   ['stays closed in a place beside the canvas', false, THREE, {}, { place: placeAt('agent') }],
 ])('the sheet of a task that is over %s by itself', async (_, opens, did, end, on) => {
@@ -114,6 +116,23 @@ it.each<[string, string[], Partial<ActivityView>]>([
   expect(view.said().filter((name) => name.startsWith('任务结果'))).toHaveLength(1)
   await view.settle(() => void vi.advanceTimersByTime(MARK_MS))
   expect(view.said().filter((name) => name.startsWith('任务结果'))).toEqual(marks)
+})
+
+it.each<[string, Partial<ActivityView>, boolean]>([
+  ['a new picture opens the sheet', picture, true],
+  ['a failure leaves the mark until it was seen', { outcome: 'failed', reason: '连不上' }, false],
+])('once the pictures of a task that is over are made, %s', async (_, made, opens) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const { changes: _none, ...run } = picture
+  const view = await ended([{ ...run, outcome: 'running' }])
+  await view.settle(() => void vi.advanceTimersByTime(MARK_MS))
+  expect([view.isOpen(), view.said().includes('任务结果：Agent正在生成')]).toEqual([false, true])
+  if (!opens) await view.settle(() => view.store.set({ selected: new Set(['a']) }))
+  await view.settle(() => hear({ entry: { ...run, outcome: 'done', ...made, id: 'run' } }))
+  expect(view.isOpen()).toBe(opens)
+  if (opens) return
+  await view.settle(() => void vi.advanceTimersByTime(MARK_MS))
+  expect(view.said()).toContain('任务结果：Agent失败')
 })
 
 it.each<[string, Partial<Receipt>, string[]]>([

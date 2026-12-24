@@ -23,6 +23,18 @@ function setup(options: Pick<BusOptions, 'authorize' | 'check' | 'basis' | 'pros
 }
 
 describe('CommandBus', () => {
+  it('tells of an undo which nodes kept what someone changed since', () => {
+    const kept: unknown[] = []
+    const { bus, run, create } = setup({ onStep: (step) => step.kind === 'undo' && kept.push(step.kept) })
+    const [node, other] = [create(), create()]
+    const agent = { actor: 'agent:a', turn: 't' } as const
+    run('node.setParams', { id: node, params: { prompt: 'dusk', seed: 1 } }, agent)
+    run('node.setParams', { id: other, params: { seed: 1 } }, agent)
+    run('node.setParams', { id: node, params: { prompt: 'mine' } })
+    expect(bus.undoParts({ steps: [3] }, { actor: 'user' }, 'keep')).toMatchObject({ ok: true })
+    expect([kept, bus.document.nodes[node]!.params]).toEqual([[[node]], { prompt: 'mine' }])
+  })
+
   it('tells of a step under one id as it is made, joined, undone and redone, and not of what the app does', () => {
     const steps: [number, string][] = []
     const { bus, run, create } = setup({ onStep: ({ id, kind }) => steps.push([id, kind]) })

@@ -652,6 +652,59 @@ describe('Dispatcher', () => {
     expect(ends.map((e) => e.said)).toEqual(['好了。 用户已确认删除'])
   })
 
+  it('refuses what an agent would still change under a task it said is done, and lets it look', async () => {
+    const { call, registry, ran } = await setup()
+    registry.register(finishTask)
+    await call('finish_task', { summary: '好了' }, { audience: 'mcp', tier: 'read' })
+    expect(await call('rename', { items: ['p1'] })).toMatchObject({ isError: true, text: expect.stringContaining('finished already') })
+    expect(await call('look', {})).not.toHaveProperty('isError')
+    expect(ran).toEqual(['look'])
+  })
+
+  it('names every card a call wrote to, and says of each that came or went that it did, however many', async () => {
+    const { call, registry } = await setup()
+    registry.register({
+      name: 'many',
+      title: '添加',
+      description: 'Adds notes.',
+      effect: 'edit',
+      input: z.object({}),
+      source: 'builtin',
+      does: [],
+      async run(_args, ctx) {
+        for (let x = 0; x < 45; x++) write(ctx, 'node.create', { type: 'note', position: { x, y: 9 }, params: {} }, [])
+        return { text: 'made' }
+      },
+    })
+    await call('many', {})
+    const { changes, targets, more } = session.activity!.list(1).entries[0]!
+    expect([changes?.length, targets?.length, more]).toEqual([45, 45, undefined])
+  })
+
+  it('marks a call that did something outside the project', async () => {
+    const { call, registry } = await setup()
+    for (const [name, does] of [
+      ['install', 'installPlugin'],
+      ['models', 'queryModels'],
+    ] as const)
+      registry.register({
+        name,
+        title: name,
+        description: 'Reaches the app.',
+        effect: 'read',
+        input: z.object({}),
+        source: 'builtin',
+        does: [does],
+        run: async () => ({ text: 'done' }),
+      })
+    await call('install', {})
+    await call('models', {})
+    expect(session.activity!.list(2).entries.map(({ tool, outside }) => [tool, outside])).toEqual([
+      ['models', undefined],
+      ['install', true],
+    ])
+  })
+
   it('refuses to finish a task when it is not told which', async () => {
     const { registry, dispatcher, stop } = await setup()
     registry.register(finishTask)

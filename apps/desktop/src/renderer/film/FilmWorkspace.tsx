@@ -154,6 +154,11 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
+  const plays = playing || reverse
+  useEffect(() => {
+    store.set({ filmPlays: plays })
+    return () => store.set({ filmPlays: false })
+  }, [store, plays])
   const [height, setHeight] = useState(38)
   const [markers, setMarkers] = useState<{ start?: number; end?: number }>({})
   const length = pictureLength(cut)

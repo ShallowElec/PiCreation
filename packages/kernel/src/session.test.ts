@@ -526,6 +526,14 @@ describe('Session', () => {
       expect(session.bus.document.nodes[made] !== undefined).toBe(stays)
     })
 
+    it('records of an undo which cards kept what the person wrote since', async () => {
+      const { session, old, run } = await task()
+      run('image.setRecipe', { id: old, recipe: { prompt: '黄昏' } }, mine)
+      run('node.move', { moves: [{ id: old, position: { x: 5, y: 0 } }] }, { actor: 'external:codex', turn: 't' })
+      undoTask(session, me, { task: 't', edited: { choice: 'keep', rev: session.bus.rev } })
+      expect(session.activity!.list(1).entries[0]).toMatchObject({ kind: 'undo', kept: [old] })
+    })
+
     it('has nothing to undo of what was done before the project was opened', async () => {
       const { session } = await task()
       await session.close()

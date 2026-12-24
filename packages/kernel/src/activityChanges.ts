@@ -11,7 +11,7 @@ import { deref } from './tools/handles'
 const LONG = 160
 const HEAD = 100
 const TAIL = 40
-/** The most changes one entry holds, and items of a list in a call's arguments. */
+/** The most changes one entry holds, but for the cards that came and went, and items of a list in a call's arguments. */
 const MOST = 40
 
 /** Takes the paths, keys and tokens out of a text (`ActivityOptions.cut`): before it is cut short, as half a key is not known for one. */
@@ -105,17 +105,27 @@ export function changesOf(changes: readonly Change[], document: ProjectDocument,
     if (!names.has(edge.to.node)) names.set(edge.to.node, nameOf(document, edge.to.node))
     const from = (e: EdgeRecord) => ({ text: nameOf(document, e.from.node) })
     return [
-      { node: edge.to.node, field: `input.${edge.to.port}`, ...(was ? { before: from(was) } : {}), ...(is ? { after: from(is) } : {}) },
+      {
+        node: edge.to.node,
+        field: `input.${edge.to.port}`,
+        line: id,
+        ...(was ? { before: from(was) } : {}),
+        ...(is ? { after: from(is) } : {}),
+      },
     ]
   })
   return { targets: [...names].map(([id, name]) => ({ id, name })), changes: found }
 }
 
-/** `changes` as an entry holds them, which says how many it leaves out. */
-export const atMost = (changes: ActivityChange[]): Pick<ActivityEntry, 'changes' | 'more'> => ({
-  ...(changes.length ? { changes: changes.slice(0, MOST) } : {}),
-  ...(changes.length > MOST ? { more: changes.length - MOST } : {}),
-})
+/**
+ * `changes` as an entry holds them, which says how many it leaves out: never that a card came or went, which nothing else
+ * of the entry says.
+ */
+export function atMost(changes: ActivityChange[]): Pick<ActivityEntry, 'changes' | 'more'> {
+  let room = MOST
+  const kept = changes.filter(({ field }) => field === 'card' || room-- > 0)
+  return { ...(kept.length && { changes: kept }), ...(changes.length > kept.length && { more: changes.length - kept.length }) }
+}
 
 /** The words in the name of a field that holds a secret, whatever tool declares it, and such words written as part of one. */
 const SECRET = new Set(['auth', 'bearer', 'jwt', 'otp', 'pass', 'passcode', 'pin', 'pwd', 'sig', 'signature'])

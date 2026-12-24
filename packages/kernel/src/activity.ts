@@ -33,6 +33,7 @@ const valueSchema = z.union([
 const changeSchema = z.object({
   node: z.string().optional(),
   field: z.string(),
+  line: z.string().optional(),
   title: z.string().optional(),
   before: valueSchema.optional(),
   after: valueSchema.optional(),
@@ -58,6 +59,8 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   said: z.string().optional(),
   agreed: z.boolean().optional(),
   waited: z.number().optional(),
+  outside: z.boolean().optional(),
+  kept: z.array(z.string()).optional(),
   of: z.array(z.string()).optional(),
   stopped: z
     .object({
@@ -79,8 +82,15 @@ type Line = z.infer<typeof lineSchema>
 export const isUnmade = ({ kind, changes }: Pick<ActivityEntry, 'kind' | 'changes'>): boolean => kind === 'setting' && changes?.length === 0
 
 /** What an old entry keeps once the file is too large: who, when, what it was called and how it ended. */
-const bare = ({ args: _args, targets: _targets, changes: _changes, more: _more, detail: _detail, ...kept }: ActivityEntry): ActivityEntry =>
-  kept
+const bare = ({
+  args: _args,
+  targets: _targets,
+  changes: _changes,
+  more: _more,
+  kept: _kept,
+  detail: _detail,
+  ...kept
+}: ActivityEntry): ActivityEntry => kept
 
 function json(line: string): unknown {
   try {
