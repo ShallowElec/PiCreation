@@ -41,7 +41,7 @@ import { inFull } from '../shared/failure'
 import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { endKernel } from './kernelEnd'
-import { mayLeave, savePage, unsavedDialog, type LeaveDeps } from './leaveGuard'
+import { mayLeave, savedToReload, savePage, type LeaveDeps } from './leaveGuard'
 import { LocalKernel, openFirst, rejoin } from './localKernel'
 import { portFree, readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
@@ -756,10 +756,14 @@ async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void
       if (go && !opened.isDestroyed()) opened.close()
     })
   })
-  // What the page holds is saved before each way out above. On any other, such as 重新加载 in macOS's menu, the page asks
-  // to stay while something waits, which Electron takes for a no and says nothing.
+  // What the page holds is saved before each way out above. The only other one is 重新加载, as in macOS's menu, where the
+  // page asks to stay while something waits, which Electron takes for a no and says nothing.
+  const reload = savedToReload(beforeLeaving, () => {
+    if (!opened.isDestroyed()) opened.reload()
+  })
+  opened.webContents.on('did-navigate', reload.gone)
   opened.webContents.on('will-prevent-unload', (event) => {
-    if (goes() || dialog.showMessageBoxSync(opened, unsavedDialog('', '继续')) === 1) event.preventDefault()
+    if (goes() || reload.mayGo()) event.preventDefault()
   })
   // The window only ever shows our own page, or the server's: no pop-ups, no navigating away. Loading this machine's
   // page again is allowed, since it reloads itself when another project opens; a server's page goes to another of its
