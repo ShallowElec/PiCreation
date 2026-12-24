@@ -49,6 +49,19 @@ const spokenNames = voices.flatMap((voice) => names[voice])
 const knownNames = new Set(Object.values(names).flat())
 const contentNames = new Set([names.number, names.source, names.action, names.sound, spokenNames].flat())
 
+/** What a line begins with that is no person. */
+const NOT_PEOPLE = new Set(['时间', '地点', '场次', '内景', '外景', '字幕', '转场', '标题', '备注', '说明', '镜头', '众人', '所有人'])
+
+/** The people `script` marks as the speakers of its lines (林夏：…), each once. A sentence before a colon is none. */
+export function speakersIn(script: string): string[] {
+  const found = script.split(/\r?\n/).flatMap((line) => {
+    const name = spokenLine.exec(line.trim())?.[1]?.replace(notes, '').trim() ?? ''
+    const isName = /^\p{L}[\p{L}\p{N}·.' ]{0,15}$/u.test(name) && !/(?:说|道|问|喊|答|叫)$/u.test(name)
+    return isName && !knownNames.has(keyOf(name)) && !NOT_PEOPLE.has(name) ? [name] : []
+  })
+  return [...new Set(found)]
+}
+
 const notes = /[（(【[].*?[）)】\]]/gsu
 /** 时长（秒）, Shot Size and shot_size without what each table writes its own way. */
 const keyOf = (heading: string): string =>
