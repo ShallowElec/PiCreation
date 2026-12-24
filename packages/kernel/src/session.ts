@@ -91,7 +91,7 @@ import {
   type ShownRun,
 } from './shared/places'
 import type { Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile } from '@picreation/plugin-api'
-import { drawsAlike, type Backends, type CallCheck, type Job, type Runner, type TaskCall } from './backend'
+import { drawsAlike, Starting, type Backends, type CallCheck, type Job, type Runner, type TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
 import { DepthMaps } from './depthMaps'
@@ -2832,8 +2832,9 @@ export class Session {
           failed: charge,
         },
       )
-      const { id, blocker, detail, retry } = checks[stop] ?? {}
-      if (id !== undefined && blocker !== undefined && !free && stands(id)) throw new RunFailure(blocker, { detail, retry })
+      const { id, blocker, cause, detail, retry } = checks[stop] ?? {}
+      if (id !== undefined && blocker !== undefined && !free && stands(id))
+        throw cause === 'starting' ? new Starting(blocker) : new RunFailure(blocker, { detail, retry })
       for (const s of steps.slice(runnable.length)) leftOut.add(s.id)
     } catch (error) {
       this.#ends(node, signal)
@@ -2845,6 +2846,11 @@ export class Session {
       const ends = waiting && !signal.aborted ? this.#paid.unfollowed(waiting.id, error) : error
       const { message: why, detail } = worded(ends, this.#accountNeeded)
       const account = origin?.account ?? OWNER
+      // Asked for before its plugin was up, a job lost earlier is waited for once that is (`pluginsChanged`).
+      if (error instanceof Starting && !signal.aborted)
+        for (const r of this.#paid.all())
+          if (r.status === 'lost' && r.state !== undefined && r.node === node && ownerOf(r) === account)
+            if (r.of?.kind === 'step' && r.of.step === failed.id) this.#paid.keep({ ...r, gone: true })
       const kept = (r: PaidRequest) => r.status === 'made' && r.node === node && ownerOf(r) === account && this.#asksStill(r)
       // What was paid for is not lost with the plugin: the step takes it as it runs again (`#payStep`).
       const bought = ends instanceof PluginGone && this.#paid.all().some(kept)

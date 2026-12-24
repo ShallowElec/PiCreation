@@ -1,4 +1,5 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
+import { createHash } from 'node:crypto'
 import { CommandError, defineCommand, equal, removeAt, type ProjectDocument, type Sender, type Transaction } from '@picreation/core'
 import { stepTitles, type EditStepContribution } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -360,7 +361,8 @@ const connectLayout = defineCommand({
  * is (`edge.connectLayout`). With `replace`, the line already arriving where a connection goes leaves in the same step,
  * as `edge.connect` replaces one; without, one is refused at a port of a picture already there that takes one line and
  * has it, as what is asked for did not know of that. A picture of a shot comes to it now, whatever it was copied from,
- * and a video in `use` is what its shot shows from now on (`takeOver`).
+ * and a video in `use` is what its shot shows from now on (`takeOver`). One sent with an id names its nodes by that, so
+ * that sent again to a kernel started since, whose bus remembers no answer, it finds them there and adds none.
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -382,11 +384,18 @@ const paste = defineCommand({
   }),
   // A variant of a shot's picture that nothing feeds comes this way for its time alone.
   label: ({ nodes, edges }) => (nodes.length === 1 && !edges.length && nodes[0]?.params['shotId'] !== undefined ? '添加卡片' : '粘贴'),
-  run(tx, { nodes, edges, use = [] }) {
+  run(tx, { nodes, edges, use = [] }, { actor, id: request }) {
+    const asked =
+      request &&
+      createHash('sha256')
+        .update(JSON.stringify([actor, request, nodes, edges, use]))
+        .digest('hex')
+    const named = asked ? nodes.map((_, i) => `${asked.slice(0, 32)}-${i}`) : []
+    if (named.some((id) => tx.document.nodes[id])) return { ids: named }
     const ids = new Map<string, string>()
     let since = latestSince(tx.document.nodes)
-    for (const { key, type, position, params } of nodes) {
-      const id = tx.newId()
+    for (const [i, { key, type, position, params }] of nodes.entries()) {
+      const id = named[i] ?? tx.newId()
       ids.set(key, id)
       const ofShot = params['shotId'] !== undefined
       if (ofShot) since = Math.max(since + 1, Date.now())

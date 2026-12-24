@@ -42,7 +42,7 @@ import { siteBrowser } from './browser'
 import { endKernel } from './kernelEnd'
 import { mayLeave, savePage, unsavedDialog, type LeaveDeps } from './leaveGuard'
 import { LocalKernel, openFirst, rejoin } from './localKernel'
-import { readLocalPort, saveLocalPort } from './localPort'
+import { portFree, readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, takeGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
 import { openOutside } from './outside'
@@ -369,10 +369,20 @@ const localKernel = new LocalKernel({
   start: async () => {
     // Where it listened before: the address the window and anything outside the app was given this launch.
     const before = local.listening
+    await portFree(before, () => quitting)
+    if (quitting) throw new Error('the app is quitting')
     port = await startKernel(token, before)
     local = { ...local, listening: port }
     // Quitting, the window is hidden and goes with this kernel.
     if (quitting) return
+    if (port !== before && theWindow.window && theWindow.shown.page === 'local')
+      void dialog.showMessageBox({
+        type: 'warning',
+        title: 'PiCreation 的端口被占用',
+        message: `端口 ${before} 被其他程序占用，已改用 ${port}。`,
+        detail: `窗口会重新载入，未保存的输入可能丢失。\n浏览器扩展和外部 Agent 需改用 ${port}。`,
+        buttons: ['知道了'],
+      })
     await rejoin(port !== before, {
       window: theWindow,
       current: servers.list.current,
