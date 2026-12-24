@@ -195,6 +195,15 @@ describe('a page shows of', () => {
       [SMALLER],
       `HTTP 500 RuntimeError ${CUDA_OOM}`,
     ],
+    // Forge: backend/loader.py's split_state_dict.
+    [
+      'Forge with a model of a family it does not know',
+      webui('ValueError', 'Failed to recognize model type!'),
+      'Forge 不支持模型「dreamshaper_8.safetensors」，或文件不完整，请更换模型',
+      'model',
+      [],
+      'HTTP 500 ValueError Failed to recognize model type!',
+    ],
     [
       'the WebUI for a reason not known here',
       webui('HTTPError', '403 Client Error: Forbidden for url: https://cdn.example.com/vae.pt?X-Amz-Signature=0f3c'),

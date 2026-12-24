@@ -46,6 +46,9 @@ export function explain({ type, said }: Answer, model: string, vae: boolean): { 
     const file = weightsIn(said) ?? (vae ? undefined : model)
     return { code: 'model', message: `${file ? `模型文件「${file}」` : '模型或 VAE 文件'}不完整或已损坏，请重新下载` }
   }
+  // Forge tells a checkpoint's family from its tensors, and names no file when it knows none like it.
+  if (/Failed to recognize model type!/.test(said))
+    return { code: 'model', message: `Forge 不支持模型「${model}」，或文件不完整，请更换模型` }
   if (/Error\(s\) in loading state_dict for (?!Autoencoder)/.test(said))
     return { code: 'model', message: `WebUI 无法加载模型「${model}」，请更换模型` }
   return engine('「AUTOMATIC1111 / Forge」没有完成这次生成')
