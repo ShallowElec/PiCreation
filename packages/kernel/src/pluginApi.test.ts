@@ -483,7 +483,7 @@ describe('context.python at the facade', () => {
         name: 'Torch 运行环境',
         state: state(),
         previous: false,
-        ...(built && problem ? { problem } : {}),
+        ...(built && problem ? { problem, detail: 'hash mismatch for numpy' } : {}),
       },
     ]
     return {
@@ -515,6 +515,7 @@ describe('context.python at the facade', () => {
     await expect(api.call(runner, 'python.install', ['torch'])).rejects.toMatchObject({
       code: 'refused',
       message: expect.stringContaining('uv pip install 失败：哈希不符'),
+      detail: 'hash mismatch for numpy',
     })
   })
 

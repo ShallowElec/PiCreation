@@ -615,7 +615,7 @@ class Writer {
       api.execute({ ...request, ...(edit.visit && { visit: edit.visit }) }).catch((error: unknown) => {
         // Refused before any command ran, as a recipe is whose file the project does not have.
         if (error instanceof KernelError && error.code === 'invalid')
-          return { ok: false, code: 'failed', message: error.message, rev: -1 } as const
+          return { ok: false, code: 'failed', ...wordsOf(error), rev: -1 } as const
         console.warn('[film] no answer to a save:', error)
         return { ok: false, code: 'lost', rev: -1, why: troubleOf(error) } as const
       }),
@@ -641,7 +641,7 @@ class Writer {
       if (this.seen.documentId === documentId)
         this.putOff(answer.code === 'stale' ? undefined : answer.code === 'lost' ? answer.why : answer)
     } else if (answer.code !== 'declined' && this.edits.includes(edit) && [...edit.writes.keys()].every((id) => cardOf(id))) {
-      this.drop(edit, { message: explain(answer) })
+      this.drop(edit, { message: explain(answer), ...('detail' in answer && answer.detail && { detail: answer.detail }) })
     } else {
       // The project does not take this one, which is no reason to keep the others.
       delete edit.flight

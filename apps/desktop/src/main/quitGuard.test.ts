@@ -1,5 +1,6 @@
 import type { ColabHeld } from '@picreation/kernel/shared/calls/colab'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { expect, it, vi } from 'vitest'
 import {
   asksToMove,
@@ -70,7 +71,7 @@ async function quit(
     held?: ColabHeld
     late?: boolean
     release?: () => Promise<void>
-    unread?: string
+    unread?: Worded
     may?: typeof mayQuit
   } = {},
 ) {
@@ -265,7 +266,7 @@ it.each([
   ['quits on 仍然退出', true],
   ['stays on 取消', false],
 ])('asks while there is no telling of GPUs of Google Colab, and %s', async (_, confirmed) => {
-  const { quits, confirms } = await quit([], 'cancel', undefined, { unread: '无法读取任务记录', confirmed })
+  const { quits, confirms } = await quit([], 'cancel', undefined, { unread: { message: '无法读取任务记录' }, confirmed })
   expect({ quits, confirms }).toEqual({ quits: confirmed, confirms: ['无法读取任务记录'] })
 })
 
@@ -278,9 +279,9 @@ it.each<[QuitAnswer, boolean, string[], string[]]>([
   expect(await quit([], 'cancel', undefined, { gpu, may: mayMove })).toMatchObject({ quits, asked, freed, confirms })
 })
 
-it.each<[string, MachineInfo[] | Error, { gpu?: QuitAnswer; unread?: string }, boolean]>([
+it.each<[string, MachineInfo[] | Error, { gpu?: QuitAnswer; unread?: Worded }, boolean]>([
   ['here, to ask, while a GPU of Google Colab is left', [], { gpu: 'cancel' }, true],
-  ['here, to ask, while there is no telling of one', [], { unread: '无法读取任务记录' }, true],
+  ['here, to ask, while there is no telling of one', [], { unread: { message: '无法读取任务记录' } }, true],
   ['there while none is left', [], {}, false],
   ['there when the kernel does not say', new Error('fetch failed'), {}, false],
 ])('an app left on a server starts %s', async (_, machines, left, here) => {
@@ -330,7 +331,7 @@ it('shuts a server down when the person confirms, and one nobody uses without as
 
 it.each([
   ['a server in use', busyDialog('小林 在线'), '关闭机器并退出'],
-  ['GPUs there is no telling of', unreadDialog('无法读取任务记录', '继续'), '仍然继续'],
+  ['GPUs there is no telling of', unreadDialog({ message: '无法读取任务记录' }, '继续'), '仍然继续'],
   ['GPUs being given back', releasingDialog('退出'), '仍然退出'],
 ])('asks about %s with 取消 first, which Escape and Enter pick', (_, dialog, other) => {
   expect(dialog).toMatchObject({ buttons: ['取消', other], defaultId: 0, cancelId: 0 })

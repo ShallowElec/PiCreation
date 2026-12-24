@@ -635,6 +635,20 @@ describe('FFmpeg', () => {
     expect(components.list().find((c) => c.id === 'ffmpeg')?.problem).toContain(said)
   })
 
+  it('keeps what the system said of the FFmpeg that came with the app, for the page and for whoever needs it', async () => {
+    const m = machine([], {}, {}, 'darwin')
+    const said = `dyld: Library not loaded: ${SHIPPED}/libssl.3.dylib`
+    const run: Machine['run'] = async (_, __, options) => {
+      options?.failed?.(`${said}\n`)
+      return null
+    }
+    const components = new Components(root, fakeNet(), () => {}, appOnly, { ...m, run }, undefined, undefined, SHIPPED)
+    await components.detect()
+    const detail = 'dyld: Library not loaded: libssl.3.dylib'
+    expect(components.list().find((c) => c.id === 'ffmpeg')).toMatchObject({ state: 'unavailable', detail })
+    await expect(components.need('ffmpeg')).rejects.toMatchObject({ code: 'unavailable', detail })
+  })
+
   it('keeps the one that came with the app when asked to remove it', async () => {
     const m = machine(both, answersOf(`${SHIPPED}/ffmpeg`, '9.0.2'), {}, 'darwin')
     const components = new Components(root, fakeNet(), () => {}, appOnly, m, undefined, undefined, SHIPPED)

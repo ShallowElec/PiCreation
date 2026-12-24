@@ -313,11 +313,14 @@ function ColabCard({ store }: { store: Store }) {
         {status?.pending.length ? <Chip tone="warn">GPU 未释放</Chip> : null}
       </span>
       {cli === 'missing' || cli === 'unsupported' ? (
-        <p className="engine-problem bad">
-          {status?.message ?? '请先安装 Google Colab CLI'}
-          <br />
-          <code>uv tool install google-colab-cli==0.8.1</code>
-        </p>
+        <>
+          <p className="engine-problem bad">
+            {status?.message ?? '请先安装 Google Colab CLI'}
+            <br />
+            <code>uv tool install google-colab-cli==0.8.1</code>
+          </p>
+          <Said text={status?.detail} />
+        </>
       ) : null}
       {!status?.added && cli !== 'missing' && cli !== 'unsupported' && (
         <p className="quiet">
@@ -325,7 +328,7 @@ function ColabCard({ store }: { store: Store }) {
         </p>
       )}
       <Problem why={error} />
-      {status?.unread && <p className="engine-problem bad">{status.unread}</p>}
+      <Problem why={status?.unread} />
       {status?.pending.map((gpu) => (
         <ColabLeft key={gpu.id} gpu={gpu} onStatus={setStatus} />
       ))}

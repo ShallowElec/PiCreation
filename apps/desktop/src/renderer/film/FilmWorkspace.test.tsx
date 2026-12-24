@@ -90,7 +90,7 @@ const job = (over: Partial<FilmJob> = {}): FilmJob => ({
 })
 
 /** Why an export failed, as the kernel tells it. */
-const failed = job({ state: 'failed', error: '镜头「灯塔」无法读取' })
+const failed = job({ state: 'failed', error: '镜头「灯塔」无法读取', detail: 'moov atom not found' })
 
 /** What a device keeps for its pages. */
 const device = () => {
@@ -317,8 +317,8 @@ it.each([
 it('tells of an export that failed while no page was open as the next one loads, once on the device', () => {
   const storage = device()
   followExports(page(failed), storage)
-  const [text, , action] = vi.mocked(toast).mock.lastCall ?? []
-  expect([text, action?.label]).toEqual(['导出「初剪」失败：镜头「灯塔」无法读取', '重试'])
+  const [text, , action, detail] = vi.mocked(toast).mock.lastCall ?? []
+  expect([text, action?.label, detail]).toEqual(['导出「初剪」失败：镜头「灯塔」无法读取', '重试', 'moov atom not found'])
   followExports(page(failed), storage)
   expect(toast).not.toHaveBeenCalled()
 })

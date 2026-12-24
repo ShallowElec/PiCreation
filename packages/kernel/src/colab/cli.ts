@@ -53,6 +53,8 @@ export interface ColabAvailability {
   /** The CLI has no non-interactive auth probe. This check never starts OAuth. */
   authorization: 'unknown'
   reason?: string
+  /** What the system said of it, for 「详情」. */
+  detail?: string | undefined
 }
 
 /** What came of giving a job's GPU back, and if that is not known, why. */
@@ -199,7 +201,8 @@ export class ColabCli {
       checked = await this.#run(['version'], 15_000, signal)
     } catch (error) {
       signal?.throwIfAborted()
-      return { available: false, authorization: 'unknown', reason: worded(error).message }
+      const { message, detail } = worded(error)
+      return { available: false, authorization: 'unknown', reason: message, detail }
     }
     const version = /^Version:\s*(\S+)$/m.exec(checked.stdout)?.[1]
     if (!version) return { available: false, authorization: 'unknown', reason: '无法读取 Google Colab CLI 版本' }

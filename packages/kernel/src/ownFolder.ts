@@ -16,8 +16,7 @@ import { OUTSIDE } from './jail'
 import { CALLS, type Channel, type Events } from './shared/api'
 import type { Principal } from './shared/auth'
 import { KernelError, PATH_KEYWORD, type CallDef, type ResultOf } from './shared/rpc'
-import { told } from './told'
-import { withoutPaths } from './withoutPaths'
+import { told, withoutServerPaths } from './told'
 
 /** Folders whose paths a page names from the person's own folder: each as the kernel has it, and as the page names it. */
 export interface OwnFolder {
@@ -206,7 +205,7 @@ export function shownResult(own: OwnFolder, name: string, result: unknown): unkn
 export function shownError(own: OwnFolder, error: unknown): KernelError {
   const { code, message, detail } = told(error)
   return new KernelError(code, shownText(own, message), {
-    detail: detail && withoutPaths(shownText(own, detail), []),
+    detail: detail && withoutServerPaths(shownText(own, detail)),
     // A bug's whole error stays behind it, which the kernel's log writes out.
     ...(code === 'internal' ? { cause: error } : {}),
   })

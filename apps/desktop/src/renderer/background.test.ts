@@ -63,6 +63,17 @@ it('refuses invalid background values without replacing the current background',
   expect(vi.mocked(toast)).toHaveBeenCalledTimes(4)
 })
 
+it('says that a background could not be saved, with the browser’s own words behind 详情', async () => {
+  const open = () => {
+    throw new Error('The operation is insecure.')
+  }
+  vi.stubGlobal('indexedDB', { open })
+  saveBackground(page(), { kind: 'solid', color: '#102030' })
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenLastCalledWith('无法保存此设备的背景，请重试', 8000, undefined, 'The operation is insecure.'),
+  )
+})
+
 it('does not let a later server preference update change this device background', () => {
   const store = page(true)
   saveBackground(store, { kind: 'solid', color: '#102030' })

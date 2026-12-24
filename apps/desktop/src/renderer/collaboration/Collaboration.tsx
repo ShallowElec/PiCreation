@@ -7,11 +7,13 @@ import type {
   PeerSettings,
   PeerUpdate,
 } from '@picreation/kernel/shared/calls/collaboration'
-import { KernelError } from '@picreation/kernel/shared/rpc'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import * as icon from '../icons'
 import { holdModal } from '../modal'
+import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { Card, Status } from '../ui/labels'
@@ -23,7 +25,7 @@ type Connection = 'connecting' | 'direct' | 'relay' | 'paused'
 type ReviewKind = 'service' | 'invite'
 type SharedView = 'canvas' | 'script' | 'board' | 'edit'
 const genericError = '协作出错，请重试'
-const errorMessage = (reason: unknown) => (reason instanceof KernelError && reason.code !== 'internal' ? reason.message : genericError)
+const errorMessage = (reason: unknown) => wordsOf(reason, genericError)
 const copyText = (text: string, label: string) =>
   void navigator.clipboard.writeText(text).then(
     () => toast(`已复制${label}`),
@@ -48,7 +50,9 @@ interface Collaboration {
   pendingDraft: PeerDraft | null
   rejoiningWithDraft: boolean
   connection: Connection | null
-  error: string | null
+  error: Worded | null
+  /** Why the link of one of the rooms was lost, for as long as that room is here. */
+  lost?: Worded | undefined
   open(mode: 'join' | 'room'): void
   close(): void
   host(permission: PeerPermission): Promise<void>
@@ -129,7 +133,9 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   const [review, setReview] = useState<Review | null>(null)
   const [busy, setBusy] = useState(false)
   const [approving, setApproving] = useState<string>()
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
+  /** Why the link of a room was lost, by the room, which stays paused from then on. */
+  const [lost, setLost] = useState<Readonly<Record<string, Worded>>>({})
   const [open, setOpen] = useState<'join' | 'room' | null>(null)
   const panel = useRef<HTMLDetailsElement>(null)
   const link = useRef<(() => void) | null>(null)
@@ -192,9 +198,10 @@ export function CollaborationProvider({ store, children }: { store: Store; child
               members.map((member) => (member.room.room === next.room ? { room: value.state, connection: state } : member)),
             )
         },
-        () => {
+        (reason) => {
           if (activeRoom.current?.room !== next.room) return
           setConnection('paused')
+          setLost((was) => ({ ...was, [next.room]: errorMessage(reason) }))
         },
       )
     },
@@ -213,8 +220,10 @@ export function CollaborationProvider({ store, children }: { store: Store; child
           setMembers((members) =>
             members.map((member) => (member.room.room === next.room ? { room: value.state, connection: state } : member)),
           ),
-        () =>
-          setMembers((members) => members.map((member) => (member.room.room === next.room ? { ...member, connection: 'paused' } : member))),
+        (reason) => {
+          setMembers((members) => members.map((member) => (member.room.room === next.room ? { ...member, connection: 'paused' } : member)))
+          setLost((was) => ({ ...was, [next.room]: errorMessage(reason) }))
+        },
       )
       memberLinks.current.set(next.room, stopMember)
     } catch (reason) {
@@ -248,7 +257,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     let live = true
     void api.peerSettings().then(
       (next) => live && setSettings(next),
-      () => live && setError(genericError),
+      (reason: unknown) => live && setError(errorMessage(reason)),
     )
     return () => {
       live = false
@@ -363,7 +372,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
   }
   const flushDraft = async () => {
     if (await draftWritesRef.current) return true
-    setError('草稿保存失败，请重试')
+    setError({ message: '草稿保存失败，请重试' })
     return false
   }
   const submit = async (overwrite: boolean, revision?: number) => {
@@ -373,7 +382,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     try {
       if (revision === undefined) return
       if (!(await draftWritesRef.current)) {
-        setError('草稿保存失败，请重新编辑')
+        setError({ message: '草稿保存失败，请重新编辑' })
         return
       }
       if (activeRoom.current?.room !== current.room) return
@@ -501,6 +510,7 @@ export function CollaborationProvider({ store, children }: { store: Store; child
     rejoiningWithDraft,
     connection: room ? connection : (members[0]?.connection ?? null),
     error,
+    lost: [room, ...members.map((member) => member.room)].flatMap((one) => (one && lost[one.room]) ?? [])[0],
     open: show,
     close,
     host,
@@ -603,7 +613,8 @@ export function CollaborationSettings({ store }: { store: Store }) {
           )}
         </>
       )}
-      {collaboration.error && <p className="collaboration-error">{collaboration.error}</p>}
+      {collaboration.error && <p className="collaboration-error">{collaboration.error.message}</p>}
+      <Said text={collaboration.error?.detail} />
     </section>
   )
 }
@@ -852,7 +863,10 @@ function CollaborationDialog({
           ) : null}
         </>
       )}
-      {collaboration.error && <p className="collaboration-error">{collaboration.error}</p>}
+      {collaboration.lost && <p className="collaboration-error">{collaboration.lost.message}</p>}
+      <Said text={collaboration.lost?.detail} />
+      {collaboration.error && <p className="collaboration-error">{collaboration.error.message}</p>}
+      <Said text={collaboration.error?.detail} />
     </dialog>
   )
 }

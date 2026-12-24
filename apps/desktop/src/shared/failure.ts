@@ -24,12 +24,18 @@ function told(error: unknown): Worded {
 /**
  * Why a page's call to the kernel or the shell failed, in words for the user: the kernel's and the plugins' as they are,
  * and in their place a system error in words or, for an error with no Chinese in it, such as the browser's 「Failed to
- * fetch」, that it did not go through. Its `detail`, which 「详情」 opens beside them (`Said`), is what the system said, as
- * the kernel passed it on, or an error's own words left out of them.
+ * fetch」, that it did not go through, or `otherwise`, which can say what did not. Its `detail`, which 「详情」 opens
+ * beside them (`Said`), is what the system said, as the kernel passed it on, or an error's own words left out of them.
  */
-export function wordsOf(error: unknown): Worded {
+export function wordsOf(error: unknown, otherwise = UNKNOWN): Worded {
   const { message: said, detail } = told(error)
-  const message = inWords(said) ?? UNKNOWN
+  const message = inWords(said) ?? otherwise
   const left = detail ?? (message === said ? undefined : said)
   return { message, ...(left !== undefined && { detail: left }) }
+}
+
+/** The same after `what` failed: 「导入失败：连接超时」, or 「导入失败，请重试」 where there are no words for why. */
+export function failureOf(what: string, error: unknown): Worded {
+  const { message, ...said } = wordsOf(error, '')
+  return { ...said, message: message ? `${what}：${message}` : `${what}，请重试` }
 }
