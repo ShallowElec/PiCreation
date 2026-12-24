@@ -166,7 +166,7 @@ const redrawSchema = z.strictObject({
   prompt: z.string(),
   strength: z.number().min(0).max(1),
   seed,
-  mode: z.enum(['redraw', 'instruct', 'erase']).optional(),
+  mode: z.enum(['redraw', 'instruct', 'erase', 'extend']).optional(),
   model: z.string().min(1).optional(),
   count: z.int().min(1).max(8).optional(),
 })

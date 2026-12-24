@@ -6,8 +6,8 @@
  * (`withTool`), so all that works on a picture's steps works on it too.
  */
 import { equal } from '@picreation/core'
-import type { Contribution, RunState } from '@picreation/kernel/shared/api'
-import { stepChain, type ImageParams } from '@picreation/kernel/shared/image'
+import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
+import { placeOf, stepChain, takesNoMask, type ImageParams } from '@picreation/kernel/shared/image'
 import { failedStep, stepsOf, worksAtOnce, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { STEP_GROUPS, stepKind } from '@picreation/plugin-api'
 import { randomId } from '../bridge'
@@ -134,6 +134,18 @@ export function sameResult({ data }: StepDef, settings: Settings): string | unde
   if (seed === undefined) return '设置没变，结果会一样'
   return typeof settings[seed] === 'number' ? '种子已固定，结果会一样' : undefined
 }
+
+/** Whether a step of `data` set to `settings` redraws, in a picture of model `own`, on a model that takes no mask. */
+export const unmasked = (
+  data: Pick<StepDef['data'], 'settings'>,
+  settings: Record<string, unknown>,
+  own: string | undefined,
+  info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>,
+): boolean =>
+  takesNoMask(data.settings, settings, own, (id) => {
+    const at = placeOf(info, id)
+    return info.models.find((m) => m.id === id && (at === undefined || m.backend === at))
+  })
 
 /** What a person set a tool to before running it (`Step.draft`), and the step it comes after. */
 export interface Draft {

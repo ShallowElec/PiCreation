@@ -276,12 +276,12 @@ export function useNewCost(
 
 /**
  * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the
- * backends' checks summed, a picture's time and cost times how many it is still to make (`leftOf`), with what its edit
- * steps that the run comes to after take and cost (`stepsCost`). Null until they have answered, and when none is to be
- * made; a picture without a recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it
- * from running, and nor does one whose run only waits for a job that was lost (`lostJob`).
+ * backends' checks summed, a picture's time and cost times how many it is still to make (`leftOf`), or the `whole` of
+ * them, with what its edit steps that the run comes to after take and cost (`stepsCost`). Null until they have answered,
+ * and when none is to be made; a picture without a recipe, or one its backend would not run, adds nothing, as its own run
+ * reports what keeps it from running, and nor does one whose run only waits for a job that was lost (`lostJob`).
  */
-export function useEstimate(store: Store, ids: readonly string[]): RunCost | null {
+export function useEstimate(store: Store, ids: readonly string[], whole = false): RunCost | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const kinds = useEditSteps(store)
@@ -291,7 +291,7 @@ export function useEstimate(store: Store, ids: readonly string[]): RunCost | nul
     return recipe && !lostJob({ openRequests: requests }, id) ? [{ id, recipe }] : []
   })
   const stepsKeys = useStore(store, (s) => JSON.stringify(recipes.map(({ id }) => stepsCostKey(s, id))))
-  const left = useStore(store, (s) => recipes.map(({ id, recipe }) => leftOf(s.runs.get(id), recipe.count)).join())
+  const left = useStore(store, (s) => recipes.map(({ id, recipe }) => (whole ? recipe.count : leftOf(s.runs.get(id), recipe.count))).join())
   const stopped = useStore(store, (s) => recipes.map(({ id }) => offered(s.runs.get(id))).join('\n'))
   const key = JSON.stringify([
     left,
@@ -451,15 +451,17 @@ async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useE
 /**
  * What running again what failed as `run` costs together, as the button that does it names (`againWords`): the edit
  * steps it goes through (`Failure`), or, where making the picture failed, the picture and the steps after, with what of
- * that its press sends (`said`), which is nothing where it names no price.
+ * that its press sends (`said`), which is nothing where it names no price. Of several pictures, those the run did not
+ * come to, or the `whole` of them for a button that makes them all.
  */
 export function useAgainCosts(
   store: Store,
   run: RunState | undefined,
   failure: Failure | undefined,
+  whole = false,
 ): Pick<RunCost, 'costs' | 'unpriced' | 'said'> | undefined {
   const making = run?.kind === 'generate'
-  const estimate = useEstimate(store, making ? [run.node] : [])
+  const estimate = useEstimate(store, making ? [run.node] : [], whole)
   if (!making) return failure && { costs: failure.costs, unpriced: failure.unpriced, said: {} }
   return estimate?.costs.length || estimate?.unpriced ? estimate : undefined
 }

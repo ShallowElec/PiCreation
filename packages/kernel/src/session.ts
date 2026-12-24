@@ -90,13 +90,13 @@ import {
   type ShownPrice,
   type ShownRun,
 } from './shared/places'
-import type { Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile, StepMade } from '@picreation/plugin-api'
+import type { Cost, ExportMeta, JobStatus, Made, ModelEntry, Output as MadeFile } from '@picreation/plugin-api'
 import { drawsAlike, type Backends, type CallCheck, type Job, type Runner, type TaskCall } from './backend'
 import type { ProjectPeople } from './gatewayLink'
 import { grayMask, pictureSize } from './codec'
 import { DepthMaps } from './depthMaps'
 import { mediaSeconds } from './mediaLength'
-import { stepsProblem, type ContributedStep, type EditSteps, type StepInput, type StepJob } from './editSteps'
+import { stepsProblem, type ContributedStep, type EditSteps, type NotedMade, type StepInput, type StepJob } from './editSteps'
 import { FilmJobs, untilStopped } from './film/jobs'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
@@ -141,6 +141,9 @@ const SOUND_STRIP = { width: 1024, height: 256 }
 const BUSY = '这张图片正在运行：结束后再试'
 /** How long after the project could not be saved it is saved again. */
 const SAVE_AGAIN_MS = 10_000
+/** How long after a check of what a held run costs could not be made it is made again, twice as long each time, and at most. */
+const PRICE_AGAIN_MS = 400
+const PRICE_AGAIN_MAX_MS = 15_000
 /** What a run the app closed on in the middle of a request says after the next start (`Session.resume`). */
 const INTERRUPTED = '已中断：应用关闭时还在生成'
 
@@ -318,9 +321,14 @@ const placesOf = ({ id, shown }: StepCheck, places: RunPlaces): NamedPlaces =>
  */
 function sentTo({ to, request }: PaidRequest, { output, model, tier, width, height, duration }: Recipe): NamedPlaces {
   if (!to || !request) return {}
-  const task = request.task ?? (request.mask ? 'inpaint' : 'image-to-image')
   const card = { output, model, tier, width, height, duration }
-  return { [task]: { backend: to.backend, name: to.platform, model: request.model, tier: request.tier, card, paid: {} } }
+  const place = { backend: to.backend, name: to.platform, model: request.model, tier: request.tier, card, paid: {} }
+  // A model shown a selection is asked for an edit from words, whichever of these the step makes (`ModelChoice.selection`).
+  const tasks =
+    request.task === 'instruct-edit'
+      ? ['instruct-edit', 'inpaint', 'erase']
+      : [request.task ?? (request.mask ? 'inpaint' : 'image-to-image')]
+  return Object.fromEntries(tasks.map((task) => [task, place]))
 }
 
 export class Session {
@@ -375,11 +383,8 @@ export class Session {
       more?: WeighMore | undefined
     }
   >()
-  /**
-   * Of each node's run that is held (`resume`): its work, whether it was priced once every backend had said what it asks,
-   * and what the budget gate weighed it at as the person let it go, with how it is weighed again (`more`).
-   */
-  readonly #held = new Map<string, { run: Run; priced?: boolean; weighed?: Estimate; more?: WeighMore | undefined }>()
+  /** Each node's run that is held (`resume`). */
+  readonly #held = new Map<string, HeldRun>()
   /**
    * The steps each run of edit steps has still to make, by its node, each with what the run's check said it costs, once
    * that is back. One may be current, asked for again (`StepsRun.again`), and one switched off or deleted since counts
@@ -955,7 +960,7 @@ export class Session {
     // run after the gate read what was open.
     const noted = recipe || kind === 'held' ? NOTHING : this.#noted(node, kind)
     const starting = this.#backends.starting()
-    const { untold, asks: _, ...told } = await this.#told(node, kind, account, recipe, how, shown, price)
+    const { untold, missed: _missed, asks: _asks, ...told } = await this.#told(node, kind, account, recipe, how, shown, price)
     if (!untold && !starting && !this.#backends.starting()) return told
     const { past } = beyond(told, noted)
     return { ...told, cost: sumCosts([...told.cost, ...past.cost]), unpriced: [...told.unpriced, ...past.unpriced] }
@@ -992,7 +997,7 @@ export class Session {
     return askedFor(this.#paid.all().filter((r) => waited(r) && ofStep(r)))
   }
 
-  /** `estimate` by what the places say now, and whether one of them did not. */
+  /** `estimate` by what the places say now, and what they did not (`Told`). */
   async #told(
     node: string,
     kind: RunKind | 'held',
@@ -1033,6 +1038,7 @@ export class Session {
       (await dearer(asked, said, (r) => this.#pricing.check({ ...asked, recipe: r })).catch(() => null))
     const {
       untold,
+      missed,
       asks: making,
       ...made
     }: Making & Told = stops ? { cost: said?.cost ? [said.cost] : [], unpriced: [], untold: false } : await this.#makingCost(asked)
@@ -1041,6 +1047,7 @@ export class Session {
     const on = this.#stepsOf(node, (links) => links.filter((l) => l.step.on))
     const {
       untold: more,
+      missed: failed,
       asks: after,
       ...steps
     } = await this.#stepsCost(node, account, to, new Map(on.map((step) => [step, (plan) => plan])), true)
@@ -1050,6 +1057,7 @@ export class Session {
       cost: sumCosts(all.cost),
       generation: { making: made, steps },
       untold: untold || more,
+      missed: missed || failed,
       asks: { ...making, steps: { ...after?.steps } },
     }
   }
@@ -1067,7 +1075,8 @@ export class Session {
       unpriced: unknown ? Array.from({ length: requests }, () => unknown) : [],
       ...byTheHour(at, requests, cost),
       ...(at ? { at } : {}),
-      untold: price === undefined,
+      untold: price !== null && !cost,
+      missed: price === undefined,
       ...(price ? { asks: { price, steps: {} } } : {}),
     }
   }
@@ -1133,7 +1142,8 @@ export class Session {
     // Most pictures have no steps, and a check of none still reads the picture.
     if (!left.size) return { ...NOTHING, untold: false }
     const plans = new Map(this.#toMake.get(node))
-    const checks = (await this.checkSteps(node, account, { shown, anew }).catch(() => [])).filter((c) => left.has(c.id))
+    const all = await this.checkSteps(node, account, { shown, anew }).catch(() => undefined)
+    const checks = (all ?? []).filter((c) => left.has(c.id))
     const stop = checks.findIndex((c) => c.blocker)
     const may = stop < 0 ? checks : checks.slice(0, stop)
     for (const c of may) plans.set(c.id, planOf(c))
@@ -1141,10 +1151,12 @@ export class Session {
       const plan = plans.get(id)
       return plan ? [{ ...plan, ...of(plan) }] : []
     })
-    const all = together(told)
-    // One at a price nobody knows is in no sum, so what it costs is not said with it.
-    const steps = stepsShown(may.filter((c) => !c.unpriced?.length))
-    return { ...all, cost: sumCosts(all.cost), untold: told.length < left.size, asks: { steps } }
+    const sum = together(told)
+    // A step's failed check comes back as its blocker, so it is as worth making again as one that rejected; and so is one
+    // whose plugin or engine still starts.
+    const cause = checks[stop]?.cause
+    const missed = !all || cause === 'fault' || cause === 'starting'
+    return { ...sum, cost: sumCosts(sum.cost), untold: told.length < left.size, missed, asks: { steps: stepsShown(may) } }
   }
 
   /**
@@ -1957,38 +1969,55 @@ export class Session {
     this.#priceHeld()
   }
 
-  /** Puts about what is left of each held run costs beside it, again as the backends start, which say their prices then. */
+  /**
+   * Puts about what is left of each held run costs beside it, again as plugins start, until every place it goes to has
+   * said its price.
+   */
   #priceHeld(): void {
-    const priced = !this.#backends.starting()
-    for (const [node, held] of this.#held) {
-      if (held.priced) continue
-      held.priced = priced
-      this.#askOf(node).then(
-        (ask) => ask && this.runs.estimated(held.run, ask.cost, ask.asks),
-        () => undefined,
-      )
-    }
+    const wait = this.#backends.starting() ? undefined : PRICE_AGAIN_MS
+    for (const [node, held] of this.#held) if (!held.priced && !held.weighed) void this.#askOf(node, held.run, wait)
   }
 
   /**
-   * About what is left of held run `node` costs, as its 继续 says, and what of that the press carries (`RunState.asks`):
-   * not what the run is held to already, nor what that one price leaves out, as it is money of another currency.
+   * Puts beside held `run` of `node` about what is left of it costs, as its 继续 says, and what of that the press carries
+   * (`RunState.asks`): not what the run is held to already, nor what that one price leaves out, as it is money of another
+   * currency. While a check cannot be made it asks again after `wait`, until the person lets the run go; with none, as
+   * while the backends start, each that has asks again (`#priceHeld`). Meanwhile a run held to what it was started at,
+   * which its 继续 lets spend that, says what is known and that the rest is not; any other says no price, as its press
+   * would be a yes to that one.
    */
-  async #askOf(node: string): Promise<{ cost: Cost; asks?: ShownRun } | undefined> {
-    const { cost: costs, asks } = await this.#told(node, 'held', this.runs.origin(node)?.account, undefined, undefined, undefined)
-    const [cost] = costs
+  async #askOf(node: string, run: Run, wait?: number): Promise<void> {
+    const told = await this.#told(node, 'held', this.runs.origin(node)?.account, undefined, undefined, undefined).catch(() => undefined)
+    const held = this.#held.get(node)
     const kept = this.#kept.list().find((k) => k.job.node === node)
-    if (!cost || !kept) return undefined
-    const isSaid = (c: Cost) => c.currency === cost.currency
-    const price = kept.told === undefined && asks?.price?.cost && isSaid(asks.price.cost) ? asks.price : undefined
+    // One asked before the answer that settled it knows no more than that.
+    if (this.#closed || held?.run !== run || held.priced || !kept) return
+    const missed = !told || !!told.missed
+    if (wait !== undefined && !held.weighed) {
+      held.priced = !missed
+      clearTimeout(held.again)
+      if (missed) held.again = setTimeout(() => void this.#askOf(node, run, Math.min(wait * 2, PRICE_AGAIN_MAX_MS)), wait).unref()
+    }
+    const places = Object.values(kept.named?.shown ?? {})
+    const pays = !!kept.told || places.some((s) => s.cost.length || Object.values(s.places).some((place) => place?.paid))
+    if (!told || (missed && !pays)) return
+    const { untold: _untold, missed: _missed, asks, ...costs } = told
+    held.said = costs
+    const [cost] = costs.cost
+    const unpriced = missed || costs.unpriced.length > 0
+    const isSaid = (c: Cost | undefined) => (c ? c.currency === cost?.currency : unpriced)
+    const price = kept.told === undefined && asks?.price && isSaid(asks.price.cost) ? asks.price : undefined
     const steps = kept.named?.shown ? [] : Object.entries(asks?.steps ?? {}).filter(([, step]) => step.cost.every(isSaid))
-    return { cost, ...(price || steps.length ? { asks: { ...(price && { price }), steps: Object.fromEntries(steps) } } : {}) }
+    const carried = price || steps.length ? { ...(price && { price }), steps: Object.fromEntries(steps) } : undefined
+    this.runs.estimated(run, cost, { unpriced, asks: carried })
   }
 
   /**
    * Lets the held runs of `nodes` go (`resume`), each `weighed` as the budget gate did and again by `more` as it is sent,
    * those `account` started: on a server, a held run of someone else's would spend their money, so it stays held for them.
    * What the press said each costs, its steps in `shown` and its pictures in `prices`, holds one that nothing did (`letGo`).
+   * One the gate did not weigh, as a person with no budget pressed, goes on at what its 继续 said: they said yes to that,
+   * so what an agent's run costs of it is no reason to ask them again.
    */
   continueRuns(
     nodes: readonly string[],
@@ -2001,7 +2030,8 @@ export class Session {
     for (const node of own) {
       const held = this.#held.get(node)
       if (!held || held.weighed) continue
-      this.#held.set(node, { ...held, weighed: weighed?.get(node) ?? NOTHING, more })
+      const at = weighed?.get(node) ?? NOTHING
+      this.#held.set(node, { ...held, weighed: at === NOTHING ? (held.said ?? NOTHING) : at, more })
       const kept = this.#kept.list().find((k) => k.job.node === node)
       if (kept) this.#keep(letGo(kept, prices[node], shown[node]))
     }
@@ -2133,7 +2163,7 @@ export class Session {
       return
     }
     void estimate({ ...forRun(kept), skip: kept.index }, this.#pricing).then((price) => {
-      if (price) this.runs.estimated(run, price.cost)
+      if (price?.cost) this.runs.estimated(run, price.cost)
     })
   }
 
@@ -2887,8 +2917,8 @@ export class Session {
    * not take away; else a new one, when `producer` made something new in them.
    */
   async #storeResults(
-    made: StepMade,
-    about: Omit<StepResult['made'], 'seed' | 'producer'>,
+    made: NotedMade,
+    about: Omit<StepResult['made'], 'seed' | 'producer' | 'note'>,
     producer: string | undefined,
   ): Promise<[StepResult, ...StepResult[]]> {
     const read = await this.labelOf([about.input, ...referencedAssets([about.step.settings])])
@@ -2908,7 +2938,12 @@ export class Session {
           ...(seconds === undefined ? {} : { duration: seconds }),
           ...(o.fps === undefined ? {} : { fps: o.fps }),
           ...(poster ? { poster } : {}),
-          made: { ...about, ...(o.seed === undefined ? {} : { seed: o.seed }), ...(producer === undefined ? {} : { producer }) },
+          made: {
+            ...about,
+            ...(o.seed === undefined ? {} : { seed: o.seed }),
+            ...(producer === undefined ? {} : { producer }),
+            ...(o.note === undefined ? {} : { note: o.note }),
+          },
         }
       }),
     )
@@ -3033,12 +3068,26 @@ export class Session {
 }
 
 /**
- * What the places say a run costs, and whether one of them could not say, as its check failed (`Session.estimate`); and
- * the same as a page that shows it carries it.
+ * What the places say a run costs, and whether one of them could not say (`Session.estimate`), or a check was `missed`,
+ * as it could not be made, so that it is worth making again; and the same as a page that shows it carries it.
  */
 interface Told extends Estimate {
   untold: boolean
+  missed?: boolean | undefined
   asks?: ShownRun
+}
+
+/**
+ * A run that is held: its work, whether every place it goes to has said its price, or when they are asked `again`, what
+ * its 继续 `said` that it costs, and what the budget gate weighed it at as the person let it go, with how it is weighed again (`more`).
+ */
+interface HeldRun {
+  run: Run
+  priced?: boolean
+  again?: NodeJS.Timeout
+  said?: Estimate
+  weighed?: Estimate
+  more?: WeighMore | undefined
 }
 
 /**

@@ -20,8 +20,10 @@ import { explainIssues } from './issues'
  * start, the most memory a card may have whose driver does not say, what a result did not follow of its request
  * (`Made.note`), and for what a request to a platform costs: the platform's page of jobs, a note before the request
  * leaves and once it is over, how its job stands, and a run that is no longer watched though not cancelled. 0.7.3 adds
- * whether an importer keeps what it reads, a failure's code for a job whose result came too late, and an edit step's
- * icon, group, order, button word and whether it is retired.
+ * whether an importer keeps what it reads, a failure's code for a job whose result came too late, an edit step's icon,
+ * group, order, button word and whether it is retired, how a model that takes no mask is shown a selection, a redraw of
+ * a picture made wider, that a number is the strength of a redraw through a mask, and the words a step needs where its
+ * model takes none.
  */
 export const API_VERSION = '0.7.3'
 

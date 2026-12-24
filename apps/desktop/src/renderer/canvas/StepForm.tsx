@@ -30,6 +30,7 @@ import {
   type Crop,
   type Turned,
 } from './CropTool'
+import { unmasked } from './editPage'
 import { useTaskNeed } from './FirstUse'
 import { placeName, taskRows } from './ModelPicker'
 import { isPaid, runTaskOn, SmallToolPlace, useTaskPlatform } from './objectPlace'
@@ -89,6 +90,8 @@ interface FormProps extends Changes {
   input: (StepInputSize & { kind: 'image' | 'video' }) | null
   check: StepCheck | undefined
   models: Offered
+  /** The picture's own model, which redraws a part of it while the step has none chosen. */
+  own?: string
   /** What stands for the field an overlay tool sets: the part it has, small, or nothing; the tool's own controls without it. */
   area?: ReactNode
 }
@@ -127,8 +130,13 @@ export function StepSettings({ step, ...props }: FormProps & { step: Contributio
  * the seed and a border's numbers, waits folded under 更多参数.
  */
 function StepForm({ step, ...props }: FormProps & { step: Omit<EditStepContribution, 'id'> }) {
-  const { settings, onChange } = props
-  const fields = Object.entries(step.settings)
+  const { settings, onChange, models, own } = props
+  const all = Object.entries(step.settings)
+  const fields = !unmasked(step, settings, own, models)
+    ? all
+    : all.flatMap(([key, f]): typeof all =>
+        f.type === 'number' && f.strength ? [] : [[key, f.type === 'text' ? { ...f, ...f.unmasked } : f]],
+      )
   const words = fields.some(([, f]) => f.type === 'mask') ? fields.filter(([, f]) => f.type === 'text') : []
   const ordered = [...words, ...fields.filter((f) => !words.includes(f))]
   // Quarter turns and a mirror are pressed as what they do to the picture as it shows (`Turns`).

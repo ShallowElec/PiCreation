@@ -2,6 +2,7 @@ import type { Progress } from '@picreation/plugin-api'
 import { describe, expect, it, vi } from 'vitest'
 import { codec } from './codec'
 import { crop, type Bitmap } from './edits'
+import type { Box, Size } from './shared/steps'
 import {
   engineLimits,
   erase,
@@ -13,6 +14,7 @@ import {
   type EngineAsk,
   type EngineLimits,
   type InstructEngine,
+  type Shown,
 } from './redraw'
 
 /** A picture whose every byte differs from its neighbours, so a pixel out of place shows. */
@@ -275,6 +277,264 @@ describe('an instruction edit', () => {
   ])('is planned as one call, never tiles: %s', (_, width, height, painted, sizes, box, size, noted) => {
     const plan = instructPlan({ width, height }, painted, engineLimits(), sizes)
     expect(typeof plan === 'string' ? plan : [plan.pass, !!plan.note]).toEqual([{ box, size }, noted])
+  })
+})
+
+describe('a selection shown to a model that takes no mask', () => {
+  const SIDE = 512
+  /** A model that draws at its best, and at most, what these pictures are: a quarter of a megapixel, so lengths are half of one's. */
+  const limits = { native: SIDE ** 2, maxPixels: SIDE ** 2, maxSide: 4096, grid: 16 }
+  const colour = '#ff00ff'
+  const FILL: Shown = { as: 'fill', colour, words: 'Paint into the magenta: {prompt}.' }
+  type Colour = [number, number, number]
+  const MAGENTA: Colour = [255, 0, 255]
+  const RED: Colour = [200, 30, 20]
+
+  /** A sky that gets lighter downwards, which such a model gives back a little greyer. */
+  const sky = (y: number, tall: number): Colour => [90 + Math.round((60 * y) / tall), 120, 170]
+  const ground = (width = SIDE, height = SIDE): Bitmap => {
+    const b = { width, height, data: new Uint8Array(width * height * 4).fill(255) }
+    for (let i = 0; i < width * height; i++) b.data.set(sky(Math.floor(i / width), height), i * 4)
+    return b
+  }
+  const at = (b: Bitmap | undefined, x: number, y: number) => [
+    ...(b?.data.subarray((y * b.width + x) * 4, (y * b.width + x) * 4 + 3) ?? []),
+  ]
+  /** The same as a model that knows no transparency gets it. */
+  const onWhite = (b: Bitmap, x: number, y: number) => {
+    const alpha = b.data[(y * b.width + x) * 4 + 3]! / 255
+    return at(b, x, y).map((v) => v * alpha + 255 * (1 - alpha))
+  }
+  const isMagenta = (b: Bitmap | undefined, x: number, y: number) => String(at(b, x, y)) === String(MAGENTA)
+
+  /**
+   * `input` changed in `m` by a model it is `shown` to, that makes the whole picture anew, a little greyer: the sky, no
+   * magenta left, and `thing` in red. What it was sent, and what came of it.
+   */
+  async function changed(shown: Shown, m: Bitmap, thing?: (x: number, y: number) => boolean, input = ground(), words = '一只猫') {
+    const sent: { picture: Bitmap; prompt: string }[] = []
+    const engine: InstructEngine = async (picture, _size, { prompt }) => {
+      sent.push({ picture, prompt })
+      const made = { ...picture, data: new Uint8Array(picture.data) }
+      for (let i = 0; i < made.data.length / 4; i++) {
+        const [x, y] = [i % made.width, Math.floor(i / made.width)]
+        const own = thing?.(x, y) ? RED : isMagenta(picture, x, y) ? sky(y, made.height) : onWhite(picture, x, y)
+        made.data.set([...own.map((v) => v - 6), 255], i * 4)
+      }
+      return { bitmap: made }
+    }
+    const spec = { input, mask: m, prompt: words, seed: 7 }
+    const [made] = await instruct(spec, { codec, engine, limits, shown, progress: () => undefined })
+    return { input, picture: sent[0]?.picture, prompt: sent[0]?.prompt, made: made?.bitmap }
+  }
+  const box = { x: 200, y: 220, width: 100, height: 60 }
+
+  it.each<[string, Shown, string, [boolean, boolean, boolean]]>([
+    ['painted over, and a margin round it', FILL, 'Paint into the magenta: 一只猫.', [true, true, false]],
+    [
+      'left to be seen in an outline',
+      { ...FILL, as: 'outline', words: 'Remove what is outlined.' },
+      'Remove what is outlined.',
+      [false, false, false],
+    ],
+    ['left as it is with an instruction alone', {}, '一只猫', [false, false, false]],
+  ])('is %s, and the model gets the words for that', async (_, shown, words, [inside, near, far]) => {
+    const { input, picture, prompt } = await changed(shown, mask(SIDE, SIDE, box))
+    expect(prompt).toBe(words)
+    // In the middle of it, 10 pixels beside it and 25.
+    expect([250, 310, 325].map((x) => isMagenta(picture, x, 250))).toEqual([inside, near, far])
+    expect(isMagenta(picture, 301, 250)).toBe(shown.as !== undefined)
+    expect(at(picture, 325, 250)).toEqual(at(input, 325, 250))
+  })
+
+  const RECT = (x: number, y: number, width: number, height: number) => ({ x, y, width, height })
+  it.each([
+    [
+      'the dents of a thing, whose shape would tell what it was',
+      [RECT(200, 200, 40, 120), RECT(200, 200, 120, 40), RECT(200, 280, 120, 40)],
+      290,
+      true,
+    ],
+    [
+      'nothing of what a ring goes round, as hair does a face',
+      [RECT(150, 150, 200, 30), RECT(150, 320, 200, 30), RECT(150, 150, 30, 200), RECT(320, 150, 30, 200)],
+      250,
+      false,
+    ],
+    ['nothing between two things', [RECT(100, 230, 60, 60), RECT(340, 230, 60, 60)], 250, false],
+  ])('paints over %s', async (_, boxes, x, over) => {
+    const m = mask(SIDE, SIDE, boxes[0]!)
+    for (const b of boxes) for (let y = b.y; y < b.y + b.height; y++) m.data.fill(255, (y * SIDE + b.x) * 4, (y * SIDE + b.x + b.width) * 4)
+    const { picture } = await changed(FILL, m)
+    expect(isMagenta(picture, x, 260)).toBe(over)
+  })
+
+  it('takes a thing back whole that reaches past where it was asked for, and nothing else', async () => {
+    const { input, made } = await changed(FILL, mask(SIDE, SIDE, box), (x, y) => x > 210 && x < 380 && y > 225 && y < 275)
+    expect(at(made, 370, 250)).toEqual(RED)
+    for (const [x, y] of [
+      [20, 250],
+      [250, 20],
+      [250, 480],
+      [450, 250],
+    ] as const)
+      expect(at(made, x, y)).toEqual(at(input, x, y))
+  })
+
+  /** A figure of radius 165 whose edge is `soft` pixels wide, or with a shadow `cast` round it. */
+  const cutOut = (soft: number, cast = 0): Bitmap => {
+    const b = ground()
+    for (let i = 0; i < SIDE ** 2; i++) {
+      const out = Math.hypot((i % SIDE) - 256, Math.floor(i / SIDE) - 256) - 165
+      const fades = (over: number, from: number) => Math.round(from * Math.max(0, Math.min(1, 1 - out / over)))
+      if (cast && out >= 0) b.data.set([20, 20, 24, fades(cast, 190)], i * 4)
+      else b.data[i * 4 + 3] = fades(soft, 255)
+    }
+    return b
+  }
+  it.each<[string, Shown, Bitmap, number]>([
+    ['a cut-out with a soft edge beside its figure', FILL, cutOut(3), 71],
+    ['a cut-out with a soft edge, changed by an instruction, beside its figure', {}, cutOut(3), 71],
+    ['a cut-out with a soft shadow beside the place', FILL, cutOut(1, 70), 180],
+    ['a cut-out with a soft shadow, changed by an instruction, beside the place', {}, cutOut(1, 70), 180],
+  ])('leaves %s as it is', async (_, shown, input, x) => {
+    const place = { x, y: 236, width: 40, height: 40 }
+    const { made } = await changed(shown, mask(SIDE, SIDE, place), undefined, input)
+    const beside: number[] = []
+    for (let i = 0; i < SIDE ** 2; i++) {
+      const [dx, dy] = [(i % SIDE) - x, Math.floor(i / SIDE) - place.y]
+      const away = Math.max(-dx, dx - 39, -dy, dy - 39)
+      if (away > 40 && [0, 1, 2, 3].some((c) => made?.data[i * 4 + c] !== input.data[i * 4 + c])) beside.push(i)
+    }
+    expect(beside).toEqual([])
+  })
+
+  it.each<[string, Shown]>([
+    ['painted over', FILL],
+    ['with an instruction alone', {}],
+  ])('takes back what was made of a line thinner than a pixel of the model’s, %s', async (_, shown) => {
+    // Drawn at 512, a third of its size.
+    const line = mask(1500, 1500, RECT(150, 751, 1200, 1))
+    const { made } = await changed(shown, line, (_, y) => Math.abs(y - 256) < 12, ground(1500, 1500))
+    expect(at(made, 750, 751)).toEqual(RED)
+  })
+
+  describe('that seems left in the picture', () => {
+    const PALE: Colour = [224, 16, 224]
+    type Fill = (x: number, y: number) => Colour
+    const NOTE = '选区里可能残留标记色，可重试或换一个模型'
+
+    /**
+     * `count` pictures of a model whose answers fill the mark as `fills` say, one after another, and that fails when there
+     * is none left: the seeds asked for, and of each picture its seed, its colour at the right of the mark and its note.
+     */
+    async function tried(fills: Fill[], free: boolean, { count = 1, shown = FILL } = {}) {
+      const seeds: (number | null)[] = []
+      const engine: InstructEngine = async (picture, _size, { seed }) => {
+        const fill = fills[seeds.length]
+        seeds.push(seed)
+        if (!fill) throw new Error('引擎已停止')
+        const bitmap = { ...picture, data: new Uint8Array(picture.data) }
+        for (let i = 0; i < SIDE ** 2; i++) {
+          const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
+          if (isMagenta(picture, x, y)) bitmap.data.set(fill(x, y), i * 4)
+        }
+        return { bitmap }
+      }
+      const spec = { input: ground(), mask: mask(SIDE, SIDE, box), prompt: '一只猫', seed: 7, count }
+      const made = await instruct(spec, { codec, engine, limits, shown, free, progress: () => undefined })
+      return { seeds, made: made.map(({ seed, bitmap, note }) => [seed, at(bitmap, 250, 250), note]) }
+    }
+    const red: Fill = () => RED
+    const pale: Fill = () => PALE
+    const patch: Fill = (x) => (x < 230 ? PALE : RED)
+
+    it.each<[string, Fill[], number[], unknown[][]]>([
+      [
+        'is the result when it has none',
+        [pale, red, red],
+        [7, 9, 8],
+        [
+          [9, RED, undefined],
+          [8, RED, undefined],
+        ],
+      ],
+      [
+        'is the result when it has as much, and says so',
+        [pale, pale, red],
+        [7, 9, 8],
+        [
+          [9, PALE, NOTE],
+          [8, RED, undefined],
+        ],
+      ],
+      [
+        'gives way to the first when that has less',
+        [patch, pale, red],
+        [7, 9, 8],
+        [
+          [7, RED, NOTE],
+          [8, RED, undefined],
+        ],
+      ],
+    ])('is drawn once more where that costs nothing, with a seed no other of the set has: the second %s', async (_, fills, seeds, made) => {
+      expect(await tried(fills, true, { count: 2 })).toEqual({ seeds, made })
+    })
+
+    it('keeps the first picture when the second try fails', async () => {
+      expect(await tried([pale], true)).toEqual({ seeds: [7, 8], made: [[7, PALE, NOTE]] })
+    })
+
+    it('keeps the one picture that was paid for and says so', async () => {
+      expect(await tried([pale], false)).toEqual({ seeds: [7], made: [[7, PALE, NOTE]] })
+    })
+
+    it('is said of the new part where a picture was made wider', async () => {
+      const { made } = await tried([pale], false, { shown: { ...FILL, margins: true } })
+      expect(made[0]?.[2]).toBe('新的部分里可能残留标记色，可重试或换一个模型')
+    })
+
+    it('is told from a thing in magenta light', async () => {
+      const lit: Fill = (x, y) => [180 + ((x * 7 + y * 3) % 76), (x * 5 + y) % 76, 180 + ((x + y * 9) % 76)]
+      expect((await tried([lit], false)).made[0]?.[2]).toBeUndefined()
+    })
+  })
+
+  it.each<[string, Shown, number, number, Box, Box, Size]>([
+    ['a small picture whole', FILL, 500, 500, RECT(10, 10, 50, 50), RECT(0, 0, 500, 500), { width: 512, height: 512 }],
+    ['a window on a large one', FILL, 3000, 2000, RECT(1400, 900, 400, 200), RECT(1100, 500, 1000, 1000), { width: 512, height: 512 }],
+    ['one that stays in the picture', FILL, 3000, 2000, RECT(0, 1900, 100, 100), RECT(0, 1744, 256, 256), { width: 512, height: 512 }],
+    [
+      'all of a large one whose margins are to be filled',
+      { ...FILL, margins: true },
+      2000,
+      500,
+      RECT(1000, 0, 1000, 500),
+      RECT(0, 0, 2000, 500),
+      { width: 1024, height: 256 },
+    ],
+  ])('sees %s', (_, shown, width, height, painted, seen, size) => {
+    const plan = instructPlan({ width, height }, painted, limits, [], shown)
+    expect(typeof plan === 'string' ? plan : plan.pass).toEqual({ box: seen, size })
+  })
+
+  it('leaves no edge where a thing reaches out of the window', async () => {
+    const input = ground(1200, 1000)
+    // The window goes from 422 to 678 and is drawn twice as large; the thing goes on to its right side.
+    const { made } = await changed(FILL, mask(1200, 1000, RECT(500, 450, 100, 100)), (x, y) => x > 200 && y > 220 && y < 290, input)
+    const changedBy = [660, 677, 678].map((x) => Math.abs((at(made, x, 500)[0] ?? 0) - (at(input, x, 500)[0] ?? 0)))
+    expect(changedBy).toEqual([expect.closeTo(80, -1), expect.closeTo(7, -1), 0])
+  })
+
+  it('fills the margins of a picture made wider and keeps the picture within them', async () => {
+    const m = mask(SIDE, SIDE, RECT(400, 0, 112, SIDE))
+    // As a step fades the new into the old, which is no margin.
+    for (let y = 0; y < SIDE; y++) for (let x = 380; x < 400; x++) m.data.fill(120, (y * SIDE + x) * 4, (y * SIDE + x) * 4 + 3)
+    const { input, picture, made } = await changed({ ...FILL, margins: true }, m, (x) => x > 450)
+    expect([398, 402].map((x) => isMagenta(picture, x, 100))).toEqual([false, true])
+    expect(at(made, 470, 100)).toEqual(RED)
+    expect(at(made, 300, 100)).toEqual(at(input, 300, 100))
+    expect(isMagenta(made, 410, 100)).toBe(false)
   })
 })
 

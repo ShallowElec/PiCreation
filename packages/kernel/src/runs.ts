@@ -133,14 +133,15 @@ export class RunFailure extends Error {
   }
 }
 
+type ShownFix = NonNullable<Extract<RunState, { state: 'failed' }>['fixes']>[number]
 /**
- * A fix as a page sees it: its label, whether it `runs` the picture again, and what the page opens for one the person does
- * there, a machine's card or an address.
+ * A fix as a page sees it: its label, which of its pictures it `runs` again, and what the page opens for one the person
+ * does there, a machine's card or an address. What a run had made counts for one of the same recipe alone (`#holding`).
  */
-const shownFix = ({ label, action }: Fix): { label: string; runs?: true; machine?: string; url?: string } => {
+const shownFix = ({ label, action }: Fix): ShownFix => {
   if (action.kind === 'machineCard') return { label, machine: action.machine }
   if (action.kind === 'link') return { label, url: action.url }
-  return action.kind === 'machineDownload' ? { label } : { label, runs: true }
+  return action.kind === 'machineDownload' ? { label } : { label, runs: action.kind === 'recipe' ? 'all' : 'left' }
 }
 
 /**
@@ -271,7 +272,7 @@ interface Job {
   /** What the person said yes to for it (`RunHooks.agreed`). */
   agreed?: Cost[] | null | undefined
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
-  cost?: { cost: Cost; spent: boolean; asks?: ShownRun | undefined }
+  cost?: { cost?: Cost | undefined; spent: boolean } & HeldCost
   /**
    * Held: it was queued when the app or kernel stopped, and starts only once the person lets it go (`unpause`), as it
    * would spend their time and money on a run they may have closed the app to stop.
@@ -282,6 +283,9 @@ interface Job {
   /** What it leaves for the person to let go, which is held in its place once it has ended (`leave`). */
   rest?: Job
 }
+
+/** What the person reads of what a held run costs besides that (`RunState.unpriced`), and its press carries (`RunState.asks`). */
+type HeldCost = { unpriced?: boolean | undefined; asks?: ShownRun | undefined }
 
 /** A run that is held (`Job.paused`): what it does once it is let go, and for the rest of a run, what that had made. */
 export interface Held {
@@ -381,7 +385,7 @@ export class RunQueue {
         ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(progress.overdue ? { overdue: true } : {}),
         ...(preview ? { preview: preview.count } : {}),
-        ...(job.cost ? { cost: job.cost.cost } : {}),
+        ...(job.cost?.cost ? { cost: job.cost.cost } : {}),
         ...(progress.vram ? { vram: progress.vram } : {}),
         ...(progress.machine ? { machine: progress.machine } : {}),
         ...(progress.waits ? { waits: progress.waits } : {}),
@@ -398,7 +402,8 @@ export class RunQueue {
           node: job.node,
           state: 'queued',
           kind: job.kind,
-          ...(job.cost ? { cost: job.cost.cost } : {}),
+          ...(job.cost?.cost ? { cost: job.cost.cost } : {}),
+          ...(job.cost?.unpriced ? { unpriced: true } : {}),
           ...(job.cost?.asks ? { asks: job.cost.asks } : {}),
           ...(job.partial ? { partial: job.partial } : {}),
           ...shownLane(job),
@@ -415,7 +420,7 @@ export class RunQueue {
         node: job.node,
         state: 'queued',
         kind: job.kind,
-        ...(job.cost ? { cost: job.cost.cost } : {}),
+        ...(job.cost?.cost ? { cost: job.cost.cost } : {}),
         ...shownLane(job),
         ...(held ? { held } : {}),
       })
@@ -620,13 +625,12 @@ export class RunQueue {
 
   /**
    * Shows about what `run` will cost beside it while it is queued or running. It is found by the run itself, not its
-   * node, so an estimate for a run cancelled meanwhile never lands on the node's next one. One that is held says with it
-   * what the press that lets it go carries (`RunState.asks`).
+   * node, so an estimate for a run cancelled meanwhile never lands on the node's next one. One that is `held` says more.
    */
-  estimated(run: Run, cost: Cost, asks?: ShownRun): void {
+  estimated(run: Run, cost: Cost | undefined, held?: HeldCost): void {
     const job = this.#jobOf(run)
     if (!job || job.cost?.spent) return
-    job.cost = { cost, spent: false, asks }
+    job.cost = { cost, spent: false, ...held }
     this.#changed()
   }
 

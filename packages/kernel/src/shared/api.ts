@@ -315,8 +315,9 @@ export type RunState =
    * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
    * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped, or is the
    * rest of a run that was under way then, which had made `partial`. It starts only once the person lets it go
-   * (`continueRuns`): it has no place in its lane and holds up no run. `asks` is what of its `cost` it was held to no
-   * price for as it was started, as one of an agent's, for the press that lets it go to carry.
+   * (`continueRuns`): it has no place in its lane and holds up no run. `unpriced` says of a paused one that its `cost`
+   * leaves out something, or that it has none, as nobody knows the price. `asks` is what of that it was held to no price
+   * for as it was started, as one of an agent's, for the press that lets it go to carry.
    */
   | {
       node: string
@@ -326,6 +327,7 @@ export type RunState =
       lane?: RunLane
       held?: true
       paused?: true
+      unpriced?: true
       asks?: ShownRun
       partial?: PartlyMade
     }
@@ -358,9 +360,10 @@ export type RunState =
     }
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
-   * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
-   * `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser, which
-   * the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
+   * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again: of the pictures it
+   * was to make those `left` (`leftOf`), or `all` where the fix changes the recipe, as what was made was of another; one
+   * with a `machine` is the person's to do on that machine's card, and one with a `url` at that address in their browser,
+   * which the page opens instead. `step` is the edit step a run of steps stopped on; none when it stopped before reaching one,
    * such as on a picture with nothing to edit; `until` the one it was asked to go up to, as running it again does, or
    * without it all of them. `retry` is what the button that runs it again does where that is not the
    * same once more, as it costs more than was shown (`offerWords`), and `instead` what may be pressed beside it, as the
@@ -380,7 +383,7 @@ export type RunState =
       message: string
       code?: RunFailureCode
       detail?: string
-      fixes?: { label: string; runs?: true; machine?: string; url?: string }[]
+      fixes?: { label: string; runs?: 'left' | 'all'; machine?: string; url?: string }[]
       step?: FailedStep
       until?: string
       retry?: Offer

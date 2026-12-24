@@ -137,6 +137,24 @@ it('a card says under its picture what the result shown did not follow, and noth
   expect([await told(0), await told(1)]).toEqual([true, false])
 })
 
+it('a card says under its picture what is wrong with an edit of it, also through the edits after that one', async () => {
+  const note = '选区里可能残留标记色，可重试或换一个模型'
+  const [first, second] = [step('s1'), step('s2')]
+  const edited = (from: string, { kind, version, settings }: typeof first, more = {}) => ({
+    ...result,
+    asset: from === ASSET ? `${'c'.repeat(64)}.png` : `${'d'.repeat(64)}.png`,
+    made: { input: from, step: { kind, version, settings }, ...more },
+  })
+  const s1 = edited(ASSET, first, { note })
+  const outputs = { s1, s2: edited(s1.asset, second) }
+  const told = async (on: boolean) => {
+    const page = mount(card(storeWith(picture({ steps: [{ ...first, on }, second], outputs }))))
+    await page.settle()
+    return page.text().includes(note)
+  }
+  expect([await told(true), await told(false)]).toEqual([true, false])
+})
+
 it.each<[Freshness, string]>([
   ['stale-recipe', '提示词或参数已更改'],
   ['stale-inputs', '输入图片已更改'],
@@ -223,12 +241,16 @@ it('a card whose run was held after a restart says 已暂停 and has no place in
   expect({ paused: page.text().includes('已暂停'), place: page.text().includes('第 1 位') }).toEqual({ paused: true, place: false })
 })
 
-it('a card with the rest of a run held after a restart says on 继续 what that costs', async () => {
-  const rest = { ...paused, partial: { made: 1, of: 3 }, cost: { amount: 1.2, currency: 'USD' } }
+it.each<[string, object, string]>([
+  ['what that costs', { cost: { amount: 1.2, currency: 'USD' } }, 'US$1.20'],
+  ['that nobody knows what it costs', { unpriced: true }, '价格未知'],
+  ['what of that is known', { cost: { amount: 1.2, currency: 'USD' }, unpriced: true }, 'US$1.20 + 价格未知'],
+])('a card with the rest of a run held after a restart says on 继续 %s', async (_, costs, says) => {
+  const rest = { ...paused, partial: { made: 1, of: 3 }, ...costs }
   const page = mount(soloCard(storeWith(picture(), [rest])))
   await page.settle()
   const go = page.tagged('button').find((b) => b.class === 'card2d-run')
-  expect([page.text().includes('继续US$1.20'), go?.['data-tip']]).toEqual([true, '继续，预计US$1.20'])
+  expect([page.text().includes(`继续${says}`), go?.['data-tip']]).toEqual([true, `继续，预计${says}`])
 })
 
 it('a card shows a change to its own node from the store, without the canvas drawing it again', async () => {

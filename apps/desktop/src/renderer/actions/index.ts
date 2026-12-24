@@ -61,6 +61,7 @@ export {
   modelRecipe,
   newRecipe,
   NODE_SIZE,
+  ownModel,
   patchDraft,
   pictureEdit,
   picturesAt,

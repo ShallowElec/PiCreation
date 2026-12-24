@@ -2,7 +2,6 @@
  * What the panels of a picture's page share: the panel that folds to a bar, and what stands at its foot, the one bright
  * button or, in its place, what stops the run under way, and how far that is.
  */
-import { money } from '@picreation/kernel/shared/image'
 import { useEffect, useRef, type ReactNode } from 'react'
 import * as act from '../actions'
 import { mayContinue } from '../chrome/queue'
@@ -18,7 +17,7 @@ import { Reason } from './EditReason'
 import { useRunStep } from './hooks/useCheck'
 import type { EditPage } from './hooks/useEditPage'
 import { saidOf } from './prices'
-import { aboutSeconds, LATE, priceTip, startsInText, statusOf, useQueuePlace, type StepsPrice } from './RecipeBar'
+import { aboutSeconds, heldCost, LATE, priceTip, startsInText, statusOf, useQueuePlace, type StepsPrice } from './RecipeBar'
 import './editPanel.css'
 
 /** The panel of whatever the page is about, which folds to a bar at the page's top right. */
@@ -127,7 +126,7 @@ export function StopAction({ label = '停止', onStop }: { label?: string; onSto
 /** Stops the run under way, or takes it out of the queue; one held after a restart goes on with the bright button. */
 export function BusyAction({ store, page: { run, node } }: { store: Store; page: EditPage }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
-  const estimate = run?.state === 'queued' && run.cost ? money(run.cost) : undefined
+  const estimate = heldCost(run)
   return (
     <span className="edit-actions">
       <StopAction {...(run?.state === 'queued' && { label: cancelLabel(run) })} onStop={() => act.stopRun(store, node)} />

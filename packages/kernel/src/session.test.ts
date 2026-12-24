@@ -40,15 +40,15 @@ import {
 import { currentValues } from './shared/modelFields'
 import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
-import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepsRun, type Unpriced } from './shared/steps'
+import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type StepsRun, type Unpriced } from './shared/steps'
 import type { NamedPlaces, ShownPrice } from './shared/places'
 import { Backends, nothing, type BackendCalls, type Job } from './backend'
 import { codec } from './codec'
 import { Contributions } from './contributions'
-import { EditSteps, type EditStepsDeps, type StepHooks, type StepInput, type StepJob } from './editSteps'
+import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
-import { KeptRuns } from './keptRuns'
+import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger, type LedgerEntry } from './ledger'
 import { NodeTypes, type NodeTypeDef } from './nodeTypes'
 import { Grants } from './permissions'
@@ -122,7 +122,7 @@ const UNPRICED = 'test.steps:cut'
 const NAMES: Record<string, string> = { [PAID]: '放大', [BLOCKED]: '局部重绘', [FREE]: '调色', [UNPRICED]: '抠图' }
 
 /** What a run of `step` makes from `input`: one picture of the input's size, what it spent, and who drew in it. */
-type MakeStep = (step: Pick<Step, 'id' | 'kind'>, input: StepInput) => Promise<{ made: StepMade; spent: Cost[]; producer?: string }>
+type MakeStep = (step: Pick<Step, 'id' | 'kind'>, input: StepInput) => Promise<{ made: NotedMade; spent: Cost[]; producer?: string }>
 const makeOne: MakeStep = async (step, input) => {
   const path = join(dir, `${step.id}-${edits.length}-${Math.random()}.png`)
   await writeFile(path, picture())
@@ -1736,6 +1736,13 @@ describe('Session', () => {
     expect(await generated({ cost: yuan(0.8) })).toBe(3)
   })
 
+  it('a run of several that stopped, given another size, makes all of them and keeps those it had made', async () => {
+    const { session, generated } = await risen({ cost: yuan(0.75) })
+    const [id] = Object.keys(session.bus.document.nodes)
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { width: 64, height: 64 } } }, undefined)
+    expect(await generated({ cost: yuan(1.2) })).toBe(4)
+  })
+
   it('a run the app was closed on at its second picture fetches that, and let go on, stops before the third as its price went up', async () => {
     let quitting = true
     const { generate } = backends.runner(() => null)
@@ -2270,6 +2277,33 @@ describe('Session', () => {
     await idle()
   })
 
+  it.each<[string, Partial<GenerateRequest>, string]>([
+    ['an instruction edit', { task: 'instruct-edit' }, 'instruct-edit'],
+    ['a redraw', {}, 'image-to-image'],
+    ['a redraw by a model that was shown the selection', { task: 'instruct-edit' }, 'inpaint'],
+    ['an erase by one', { task: 'instruct-edit' }, 'erase'],
+  ])('the job of %s, fetched after its run was lost, is asked for at the platform that has it', async (_, request, task) => {
+    const { session, create, idle } = await open(APP_NODE_TYPES, {
+      ...backends,
+      steps: {
+        ...stepsOf(),
+        run: async (job, hooks) => {
+          named = hooks.named
+          const call = await hooks.pay(job.steps[0]!)(ACME, { seed: 1, ...request } as GenerateRequest, async () => undefined)
+          if (!('sending' in call)) return
+          if (call.state === undefined) await call.sending(yuan(0.6))
+          call.submitted({ job: 1 })
+          throw call.failed(new Error('断开'), new Error('断开'))
+        },
+      },
+    })
+    session.runSteps(create({ ...params(), results: [{ asset: await photo(session), width: 40, height: 30 }], steps: step(PAID) }))
+    await idle()
+    session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)
+    await idle()
+    expect(named?.['s']?.[task]).toMatchObject({ backend: 'acme', name: 'ACME', paid: {} })
+  })
+
   it('a run counts no more at an edit step it was weighed at and that was turned off since', async () => {
     const [reached, ended] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
     const generate = async () => {
@@ -2401,6 +2435,31 @@ describe('Session', () => {
     expect(await Promise.all(left)).toEqual([{ cost: [yuan(0.5)], unpriced: [] }, NOTHING])
   })
 
+  it('keeps with a picture an edit step made what was said of it, and with no other of the same run', async () => {
+    const make: MakeStep = async (step, input) => {
+      const [one, other] = await Promise.all([makeOne(step, input), makeOne(step, input)])
+      return {
+        ...one,
+        made: {
+          outputs: [
+            { ...one.made.outputs[0]!, note: '可能残留标记色', seed: 1 },
+            { ...other.made.outputs[0]!, seed: 2 },
+          ],
+        },
+      }
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps: stepsOf(make) })
+    const results = [{ asset: await photo((await open()).session), width: 96, height: 64 }]
+    const id = create({ ...params(), results, steps: step(PAID) })
+    session.runSteps(id)
+    await idle()
+    const { outputs } = readImage(session.bus.document.nodes[id])!
+    expect(resultsOf(outputs['s']).map(({ made }) => [made.seed, made.note])).toEqual([
+      [1, '可能残留标记色'],
+      [2, undefined],
+    ])
+  })
+
   it.each([
     ['its platform tells the prices', false],
     ['nothing does, as its plugin stopped', true],
@@ -2518,6 +2577,7 @@ describe('Session', () => {
           return { ok: true, ...(call.model ? { unpriced } : { cost: yuan(0.5) }) }
         },
         priceable: async () => undefined,
+        modelOf: () => undefined,
         producer: () => 'Acme',
         task: async (call, _dir, _signal, _progress, pay) => {
           if (early) await weigh()
@@ -2692,20 +2752,20 @@ describe('Session', () => {
     expect(totals).toEqual(['2.45', '3.05', '3.05'])
   })
 
-  /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */
-  async function heldAfterRestart(accountNeeded = false, origin?: { actor: 'user:b'; account: 'b' }, using = backends) {
+  /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, `as` it says. */
+  async function heldAfterRestart(accountNeeded = false, as: Partial<KeptRun> = {}, using = backends, steps: Step[] = []) {
     const opened = await open()
-    const id = opened.create(params({ model: 'cloud', count: 1 }))
+    const id = opened.create({ ...params({ model: 'cloud', count: 1 }), steps })
     await opened.session.close(true)
     const kept = await KeptRuns.open(join(dir, 'runs.json'), () => undefined)
     await kept.set({
       job: { node: id, recipe: params({ model: 'cloud', count: 1 }).recipe!, inputs: [] },
       results: [],
       index: 0,
-      ...(origin ? { origin } : {}),
+      ...as,
     })
     const sent: string[] = []
-    const runner = backends.runner(() => null)
+    const runner = using.runner(() => null)
     const counting: SessionBackends = {
       ...using,
       runner: () => ({ ...runner, generate: (job, hooks) => (sent.push(job.node), runner.generate(job, hooks)) }),
@@ -2819,8 +2879,82 @@ describe('Session', () => {
     expect({ made: readImage(session.bus.document.nodes[id])!.results.length, failed }).toEqual(expected)
   })
 
+  it('a run held after a restart whose price nobody knows, as one an agent started, says so on its 继续, which goes on at that', async () => {
+    const { generate } = backends.runner(() => null)
+    const check = async () => ({ ok: true })
+    const { session, id, idle, runs } = await heldAfterRestart(false, undefined, {
+      ...backends,
+      check,
+      unpriced: () => ({ ...OPEN, task: 'generate' }),
+      runner: () => ({ generate: (job, hooks) => generate(job, { ...hooks, agreed: async (i) => hooks.agreed?.(i, check) }) }),
+    })
+    await vi.waitUntil(() => runs().some((r) => r.state === 'queued' && r.unpriced))
+    const prices = Object.fromEntries(runs().flatMap((r) => (r.state === 'queued' && r.asks?.price ? [[r.node, r.asks.price]] : [])))
+    session.continueRuns([id], undefined, undefined, undefined, { prices })
+    await idle()
+    expect({ made: readImage(session.bus.document.nodes[id])!.results.length, left: runs() }).toEqual({ made: 1, left: [] })
+  })
+
+  it('asks again what a held run costs while that could not be checked, less often each time, until it is known', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const check = vi.fn(backends.check).mockRejectedValue(new Error('fetch failed'))
+    const { runs } = await heldAfterRestart(false, undefined, { ...backends, check })
+    const asked: [number, (number | undefined)[]][] = []
+    const after = async (ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms)
+      asked.push([check.mock.calls.length, runs().map((r) => (r.state === 'queued' ? r.cost?.amount : undefined))])
+    }
+    for (const ms of [0, 400, 800, 800]) await after(ms)
+    check.mockImplementation(backends.check)
+    for (const ms of [800, 60_000]) await after(ms)
+    expect(asked).toEqual([
+      [1, [undefined]],
+      [2, [undefined]],
+      [3, [undefined]],
+      [3, [undefined]],
+      [4, [0.25]],
+      [4, [0.25]],
+    ])
+  })
+
+  /** A held run, kept `as` it says, whose edit step for `cost` is checked in vain the first time, for `cause`, and what its 继续 says. */
+  async function heldWithStep(cause: 'fault' | 'starting', as: Partial<KeptRun>, cost = [yuan(0.5)]) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const check = vi.fn(async (job: StepJob): Promise<StepCheck[]> => job.steps.map(({ id }) => ({ id, costs: cost })))
+    check.mockImplementationOnce(async (job) => job.steps.map(({ id }) => ({ id, costs: [], blocker: 'not there', cause })))
+    const using = { ...backends, steps: { ...stepsOf(), check } }
+    const { session, runs } = await heldAfterRestart(false, as, using, step('test.steps:draw'))
+    await vi.advanceTimersByTimeAsync(0)
+    return { session, says: () => runs().flatMap((r) => (r.state === 'queued' ? [[r.cost?.amount, !!r.unpriced]] : [])) }
+  }
+  type Says = [cost: number | undefined, unknown: boolean]
+  const startedAt = (told: ShownPrice | null, cost: Cost[]): Partial<KeptRun> => ({
+    told,
+    named: { tasks: {}, shown: Object.fromEntries(step(PAID).map(({ id }) => [id, { places: {}, cost }])) },
+  })
+
+  it.each<[string, 'fault' | 'starting', Partial<KeptRun>, Says, Says]>([
+    ['no price for one an agent started, as its step failed', 'fault', {}, [undefined, false], [0.75, false]],
+    ['no price for one an agent started, as its step still starts', 'starting', {}, [undefined, false], [0.75, false]],
+    ['what is known for one started at a price', 'fault', startedAt({ cost: yuan(0.25) }, [yuan(0.5)]), [0.25, true], [0.75, false]],
+    ['nothing for one started as free', 'fault', startedAt(null, []), [undefined, false], [undefined, false]],
+  ])('asks again what a held run costs while its edit step could not be checked, and says %s', async (_, cause, as, first, then) => {
+    const { says } = await heldWithStep(cause, as, as.told === null ? [] : undefined)
+    const before = says()
+    await vi.advanceTimersByTimeAsync(400)
+    expect({ before, after: says() }).toEqual({ before: [first], after: [then] })
+  })
+
+  it('asks what a held run costs at once when the plugin of its edit step comes later than the platform', async () => {
+    const { session, says } = await heldWithStep('starting', {})
+    const before = says()
+    session.pluginsChanged()
+    await vi.advanceTimersByTimeAsync(0)
+    expect({ before, after: says() }).toEqual({ before: [[undefined, false]], after: [[0.75, false]] })
+  })
+
   it('on a server, lets a held run go only for the person who started it, as it spends their money', async () => {
-    const { session, id, sent, idle } = await heldAfterRestart(true, { actor: 'user:b', account: 'b' })
+    const { session, id, sent, idle } = await heldAfterRestart(true, { origin: { actor: 'user:b', account: 'b' } })
     session.continueRuns([id], 'a')
     const other = [...sent]
     session.continueRuns([id], 'b')
@@ -4084,7 +4218,11 @@ describe('Session', () => {
       expect(named).toEqual({ t: quotedAt(placed('cloud'), 0.04) })
     })
 
-    it('holds the edit steps of a run started at no price to what its 继续 shows once a restart held it', async () => {
+    const cutting = { ...OPEN, task: 'remove-background' }
+    it.each<[string, Cost[], Estimate['unpriced']]>([
+      ['a price', [yuan(0.5)], []],
+      ['that nobody knows it', [], [cutting]],
+    ])('holds a run’s edit steps started at no price to %s, as its 继续 says once held, and weighs them so', async (_, costs, unpriced) => {
       const first = await open()
       const id = first.create({ ...params({ count: 1 }), steps: [step('t', FREE)] })
       await first.session.close(true)
@@ -4094,15 +4232,21 @@ describe('Session', () => {
       const held: StepJob['named'][] = []
       const check: SessionBackends['steps']['check'] = async ({ steps, named: to }) => {
         if (to) held.push(to)
-        return steps.map((s) => ({ id: s.id, costs: [yuan(0.5)], shown: placed('cloud') }))
+        return steps.map((s) => ({ id: s.id, costs, unpriced, shown: placed('cloud') }))
       }
       const { session, idle, runs } = await open(APP_NODE_TYPES, { ...backends, steps: { ...stepsOf(), check } })
       session.resume()
       const asks = () => runs().flatMap((r) => (r.state === 'queued' && r.asks ? [r.asks] : []))
       await vi.waitUntil(() => asks().length)
-      session.continueRuns([id], undefined, undefined, undefined, { shown: { [id]: asks()[0]!.steps } })
+      // The person has no budget, so the gate weighs nothing, and each call of an agent's run past what it is weighed at asks.
+      const spend = new SpendGate({ session: () => session, budget: () => null, ask: () => expect.fail('asked'), warn: () => {} })
+      await spend.run({ actor: 'user', kind: 'held', nodes: [id], shown: { [id]: asks()[0]!.steps } })
       await idle()
-      expect({ held, named }).toEqual({ held: [{ t: { places: placed('cloud'), cost: [yuan(0.5)] } }], named: { t: placed('cloud') } })
+      expect({ held, named, weighed }).toEqual({
+        held: [{ t: { places: placed('cloud'), cost: costs } }],
+        named: { t: placed('cloud') },
+        weighed: { cost: costs, unpriced },
+      })
     })
 
     it('stops at a step that asks more since the card was given another model while its picture was made', async () => {

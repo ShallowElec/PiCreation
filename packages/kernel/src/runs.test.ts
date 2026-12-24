@@ -354,11 +354,15 @@ describe('RunQueue', () => {
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
     const { runs, states, settle } = queue()
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }
-    runs.add('a', () => Promise.reject(new RunFailure('显存不足', { fixes: [free] })), LOCAL_LANE)
+    const smaller: Fix = { label: '改为 832×832 后重试', action: { kind: 'recipe', recipe: { width: 832, height: 832 } } }
+    runs.add('a', () => Promise.reject(new RunFailure('显存不足', { fixes: [free, smaller] })), LOCAL_LANE)
     await settle()
-    expect(states()).toEqual([
-      { node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label, runs: true }] },
-    ])
+    // What the run had made is of another recipe than the smaller one, so that makes all of them.
+    const fixes = [
+      { label: free.label, runs: 'left' },
+      { label: smaller.label, runs: 'all' },
+    ]
+    expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes }])
     expect(runs.fix('a', 0)).toEqual({ kind: 'generate', fix: free })
     runs.start(['a'])
     expect(runs.fix('a', 0)).toBeUndefined()

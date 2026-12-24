@@ -100,6 +100,8 @@ const madeSchema = z.object({
   at: z.int().nonnegative().optional(),
   /** Who made something new in it, as an AI label names them; absent when nobody did, as in a crop or a cut-out. */
   producer: z.string().optional(),
+  /** What may be wrong with it, in words for the person, as a picture's own `made.note`. */
+  note: z.string().optional(),
 })
 const resultSchema = madeMedia.extend({ made: madeSchema })
 /** One picture or video a step made. */
@@ -319,7 +321,7 @@ export interface Box extends Size {
 
 /**
  * The largest picture a step may make: 16384 on a side and 64 MP (8192 × 8192) in all. Past the engine's own limit a
- * redraw goes in tiles, but the whole picture is held in memory several times over while it does, about 1 GB here.
+ * redraw goes in tiles, but the whole picture is held in memory several times over while it does, up to 2.5 GB here.
  */
 const OUTPUT_SIDE = 16384
 const OUTPUT_PIXELS = 64 * 1024 * 1024

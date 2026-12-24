@@ -24,7 +24,7 @@ import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
 import { Bright, BusyAction, PagePanel, Percent, Progress, StopAction, StoppedOr } from './EditFoot'
 import { frames, inputSize, mediaOf, taskBlocker, toolIn, useToolNeeds, type FrameLink, type StepKinds } from './EditLayer'
-import { marksAlone, maskIn, resets, sameResult, weighed, type StepDef } from './editPage'
+import { marksAlone, maskIn, resets, sameResult, unmasked, weighed, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
 import { fetchTip, fetchWord, LackingLine, useFirstUse } from './FirstUse'
@@ -108,7 +108,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not. One
   // that works on each mark shows that run as any other, with 停止, as it takes an engine seconds.
   const instant = mayRun && hand !== null && (isBusy(run) ? page.instant && ofStep(page, step) : page.instant || page.once)
-  const required = c && fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+  const noMask = !!c && unmasked(c.data, settings, act.ownModel(store, page.p.recipe), backend)
+  const required = c && fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings, noMask)
   const same = c && link.fresh ? sameResult(c, settings) : undefined
   const why = c?.enabled && mayRun && !instant && !lost ? offWhy(c) : undefined
   const { tasks, need, both } = useToolNeeds(store, page, settings)
@@ -276,6 +277,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
         </LackingLine>
       )}
       <PictureResults page={page} mayEdit={mayEdit} />
+      {link.used?.made.note && <p className="quiet">{link.used.made.note}</p>}
       {c?.enabled ? (
         <fieldset className="edit-fields" disabled={!mayEdit}>
           <StepBody
@@ -349,6 +351,7 @@ function StepBody({
         input={size && { ...size, kind: mediaOf(page.doc) }}
         check={check}
         models={store.state.backend}
+        own={act.ownModel(store, page.p.recipe)}
         {...(area ? { area } : {})}
         onChange={(next) => set.now(settled.parse(next))}
         onType={(next, composing) => !composing && set.typed(settled.parse(next))}

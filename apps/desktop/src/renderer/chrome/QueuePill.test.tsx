@@ -478,6 +478,12 @@ it.each([
   })
 })
 
+it('a run held after a restart says in the queue that nobody knows what it costs', async () => {
+  const page = queued(1, { ...HELD, node: 'n1', unpriced: true })
+  await page.click('已暂停 1')
+  expect(page.text()).toContain('价格未知')
+})
+
 it('清除已中断 clears every run the app was closed on at once, and no other run', async () => {
   const cancelled = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
   const closedOn = (node: string): RunState => ({ node, state: 'failed', kind: 'generate', message: '已中断', interrupted: true })

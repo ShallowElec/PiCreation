@@ -8,7 +8,15 @@ import { APP_MANIFEST } from './appManifest'
 import { Backends, ModelMissing, nothing, Starting, type BackendCalls, type RunProgress } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
-import { EditSteps, type ContributedStep, type EditStepsDeps, type StepHooks, type StepInput, type StepInvoke } from './editSteps'
+import {
+  EditSteps,
+  type ContributedStep,
+  type EditStepsDeps,
+  type NotedMade,
+  type StepHooks,
+  type StepInput,
+  type StepInvoke,
+} from './editSteps'
 import { runFailure } from './gpu/fixes'
 import type { StepRunScope } from './plugin-host/protocol'
 import { PluginError, type InvokeOptions } from './pluginHost'
@@ -91,6 +99,15 @@ const REDO: EditStepContribution = {
   },
   defaults: { mask: null, text: '', count: 1, model: '' },
 }
+
+/** One that may draw with the picture's words, but on a model that takes no mask needs its own. */
+const PAINT: EditStepContribution = {
+  ...REDO,
+  id: 'paint',
+  settings: { ...REDO.settings, text: { type: 'text', title: '提示词', unmasked: { placeholder: '画什么', required: '写下要画什么' } } },
+}
+/** How such a model is shown what to redraw. */
+const SHOWN = { redraw: { as: 'fill' as const, colour: '#ff00ff', words: 'Paint {prompt}.' } }
 
 /** ComfyUI holds 3 GB of the graphics card's memory. */
 const GPU: GpuState = {
@@ -184,7 +201,7 @@ function editSteps(
     version: '1.0.0',
     name: 'Acme',
     engines: { '@picreation/plugin-api': '^0.7.0' },
-    contributes: { editSteps: [CUT, CLIP, REDO] },
+    contributes: { editSteps: [CUT, CLIP, REDO, PAINT] },
   }
   contributions.rebuild([{ manifest, builtIn: false, enabled }])
   const plan: Handler = ([call]) => ({
@@ -197,6 +214,7 @@ function editSteps(
     backends: {
       checkTask: async () => ({ ok: true }),
       priceable: async () => undefined,
+      modelOf: () => undefined,
       producer: () => 'PiCreation',
       ...backends,
     } as EditStepsDeps['backends'],
@@ -546,6 +564,50 @@ describe('EditSteps.check', () => {
     expect([going?.model ?? recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
   })
 
+  it('checks and makes a redraw of the margins of a picture made wider as one', async () => {
+    const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
+    const redraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['redraw']>) => [{ bitmap: picture, seed: 7 }])
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({ output: { width: 8, height: 6 }, calls: [{ task: 'inpaint', extend: true, width: 8, height: 6 }] }),
+        'cut.run': async (args) => {
+          const [{ input, assets }, { run }] = args as [StepCall, StepRunScope]
+          await steps.redraw(PLUGIN, run, { input: input.path, mask: assets.mask!, prompt: '海', strength: 1, seed: 3, mode: 'extend' })
+          return doubles(args)
+        },
+      },
+      { checkRedraw, redraw },
+    )
+    await steps.check(job([step('s')]))
+    await steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
+    expect([checkRedraw.mock.calls[0]?.[5]?.extend, redraw.mock.calls[0]?.[2].extend]).toEqual([true, true])
+  })
+
+  it('keeps what a redraw said of a picture with that one, whether or not the plugin passes it on', async () => {
+    const redraw = async () => [{ bitmap: picture }, { bitmap: picture, note: '可能残留标记色' }]
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const [{ input }, { run }] = args as [StepCall, StepRunScope]
+          const drawn = await steps.redraw(PLUGIN, run, { input: input.path, prompt: '海', strength: 1, seed: 3, count: 2 })
+          return { outputs: drawn.map(({ file, width, height }) => ({ path: file, kind: 'image', width, height })) }
+        },
+      },
+      { redraw },
+    )
+    const store = storing()
+    const { signal } = new AbortController()
+    await steps.run(job([step('s')]), { signal, pay, progress: () => {}, store, origin: PERSON, named: {} })
+    expect((store.mock.calls[0]![1] as NotedMade).outputs.map((o) => o.note)).toEqual([undefined, '可能残留标记色'])
+  })
+
   it('checks a plan’s redraw through a mask painted at another size as drawn at the size of the call', async () => {
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
     const plan = () => ({ output: { width: 16, height: 12 }, calls: [{ task: 'inpaint', mask: join(ROOT, MASK), width: 16, height: 12 }] })
@@ -693,6 +755,28 @@ describe('EditSteps.run', () => {
       store: storing(),
     })
     await expect(running).rejects.toThrow(reason)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the one it names', 'klein', 'sdxl'],
+    ['the picture’s own', '', 'klein'],
+  ])('neither checks as ready nor runs a redraw without words when %s takes no mask', async (_, model, own) => {
+    const run = vi.fn(doubles)
+    const paint = { ...step('s', {}, `${PLUGIN}:paint`), settings: { mask: MASK, text: '', count: 1, model } }
+    const modelOf = (id: string) => ({ id, name: id, tiers: [], ...(id === 'klein' ? { selection: SHOWN } : {}) })
+    const steps = editSteps({ 'paint.run': run }, { modelOf, checkRedraw: async () => ({ ok: true }) })
+    const asked = { ...job([paint]), recipe: { ...recipe, model: own } }
+    expect(await steps.check(asked)).toEqual([{ id: 's', blocker: '写下要画什么', costs: [] }])
+    const running = steps.run(asked, {
+      signal: new AbortController().signal,
+      pay,
+      origin: PERSON,
+      named: {},
+      progress: () => {},
+      store: storing(),
+    })
+    await expect(running).rejects.toThrow('写下要画什么')
     expect(run).not.toHaveBeenCalled()
   })
 

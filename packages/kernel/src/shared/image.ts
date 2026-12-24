@@ -5,7 +5,18 @@
  * starts or ends on.
  */
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
-import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef, ModelSetting } from '@picreation/plugin-api'
+import type {
+  BackendCatalog,
+  Capability,
+  Choice,
+  Cost,
+  EditStepContribution,
+  MediaKind,
+  ModelChoice,
+  ModelRef,
+  ModelSetting,
+  SelectionWay,
+} from '@picreation/plugin-api'
 import type { FieldTitles } from '@picreation/plugin-api/issues'
 import { QUALITY_LEVEL_IDS, qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
@@ -84,9 +95,32 @@ export const NOTHING_OFFERED: Offering = { models: [], backends: [] }
 /** What tells what a model can do: one backend's catalog, or every backend's models with their capabilities. */
 type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'> | AllOffered
 
-/** What a model can do: its own capabilities, or its backend's. */
-export const capabilitiesOf = (catalog: Catalog, model: string): Capability[] =>
-  catalog.models.find((m) => m.id === model)?.capabilities ?? ('capabilities' in catalog ? catalog.capabilities : [])
+/** How `model` is shown a selection to do `task`, when it is one that takes no mask for it (`ModelChoice.selection`). */
+export const shownFor = (model: Pick<ModelChoice, 'selection'> | undefined, task: Capability): SelectionWay | undefined =>
+  task === 'inpaint' ? model?.selection?.redraw : task === 'erase' ? model?.selection?.erase : undefined
+
+/**
+ * Whether a step of `fields` set to `settings` redraws on a model that takes no mask: the one it names, or else its
+ * picture's `own`. `find` gives a model by its id, where it runs.
+ */
+export function takesNoMask(
+  fields: EditStepContribution['settings'],
+  settings: Record<string, unknown>,
+  own: string | undefined,
+  find: (id: string) => Pick<ModelChoice, 'selection'> | undefined,
+): boolean {
+  const names = Object.entries(fields).find(([, f]) => f.type === 'model')?.[0]
+  const id = (names !== undefined && settings[names]) || own
+  return typeof id === 'string' && !!shownFor(find(id), 'inpaint')
+}
+
+/** What a model can do: its own capabilities, or its backend's, and what an edit from words does where it is shown a selection. */
+export function capabilitiesOf(catalog: Catalog, model: string): Capability[] {
+  const found = catalog.models.find((m) => m.id === model)
+  const own = found?.capabilities ?? ('capabilities' in catalog ? catalog.capabilities : [])
+  if (!own.includes('instruct-edit')) return own
+  return [...own, ...(['inpaint', 'erase'] as const).filter((task) => !own.includes(task) && shownFor(found, task))]
+}
 
 /** Whether a model can make `output`. */
 export const canMake = (catalog: Catalog, model: string, output: MediaKind): boolean =>

@@ -1,0 +1,146 @@
+import { describe, expect, it } from 'vitest'
+import type { Bitmap } from './edits'
+import { putBack, widened } from './putBack'
+
+type Pixel = readonly number[]
+type Painter = (x: number, y: number) => Pixel
+
+const size = { width: 240, height: 160 }
+const paint = (at: Painter, { width, height } = size): Bitmap => {
+  const data = new Uint8Array(width * height * 4)
+  for (let i = 0; i < width * height; i++) {
+    const [r = 0, g = 0, b = 0, a = 255] = at(i % width, Math.floor(i / width))
+    data.set([r, g, b, a], i * 4)
+  }
+  return { width, height, data }
+}
+const at = (b: Bitmap, x: number, y: number) => [...b.data.subarray((y * b.width + x) * 4, (y * b.width + x) * 4 + 4)]
+/** By how much two colours differ, the most of the three. */
+const apart = (a: Pixel, b: Pixel) => Math.max(...[0, 1, 2].map((n) => Math.abs((a[n] ?? 0) - (b[n] ?? 0))))
+
+const disc = (cx: number, cy: number, r: number) => (x: number, y: number) => (x - cx) ** 2 + (y - cy) ** 2 < r ** 2
+const white = (holds: (x: number, y: number) => boolean) => paint((x, y) => (holds(x, y) ? [255, 255, 255] : [0, 0, 0]))
+
+/** A room: light from one side, a pattern on its wall. */
+const room: Painter = (x, y) => [90 + x / 4 + ((x >> 3) % 2) * 12, 110 + y / 4, 150 - x / 5]
+/** The same as a model draws it again: a little paler, in another tone. */
+const drifted =
+  (of: Painter): Painter =>
+  (x, y) => {
+    const [r = 0, g = 0, b = 0, a = 255] = of(x, y)
+    return [r * 0.96 + 8, g * 0.97 + 2, b * 0.96 + 1, a]
+  }
+const RED: Pixel = [200, 40, 40]
+const withDisc =
+  (ground: Painter, ...discs: ((x: number, y: number) => boolean)[]): Painter =>
+  (x, y) =>
+    discs.some((d) => d(x, y)) ? RED : ground(x, y)
+
+const kept = paint(room)
+const left = disc(70, 80, 24)
+const right = disc(190, 80, 18)
+
+describe('what goes back into a picture drawn anew', () => {
+  it.each<[name: string, made: Painter, hole: Bitmap | null, taken: [number, number][], untouched: [number, number][]]>([
+    ['the one thing that changed, and nothing of the ground', withDisc(drifted(room), left), null, [[70, 80], [70, 60]], [[70, 20], [150, 80], [5, 5]]],
+    ['every thing that changed when no place was marked', withDisc(drifted(room), left, right), null, [[70, 80], [190, 80]], [[130, 80], [5, 5]]],
+    ['a thing that grew out of the marked place, whole', withDisc(drifted(room), left), white(disc(70, 80, 10)), [[70, 80], [70, 60], [90, 80]], [[70, 20], [150, 80]]],
+    ['what hangs together with the marked place, and no other change', withDisc(drifted(room), left, right), white(disc(70, 80, 10)), [[70, 80], [90, 80]], [[190, 80], [130, 80]]],
+    ['a thing put before a plain sky', withDisc(drifted(() => [120, 150, 200]), left), null, [[70, 80]], [[150, 80], [5, 5]]],
+  ])('takes %s', async (name, made, hole, taken, untouched) => {
+    const before = name.includes('sky') ? paint(() => [120, 150, 200]) : kept
+    const { bitmap: picture } = await putBack(before, paint(made), hole)
+    // In the colour the model gave it but for the light of the ground, which a drift moves by up to 6 levels.
+    for (const [x, y] of taken) expect(apart(at(picture, x, y), RED)).toBeLessThanOrEqual(8)
+    for (const [x, y] of untouched) expect(at(picture, x, y)).toEqual(at(before, x, y))
+  }) // prettier-ignore
+
+  it.each<[name: string, made: Painter]>([
+    ['every place changed', (x, y) => room(x, y).map((v) => v / 4)],
+    ['only the tone moved, by a little', drifted(room)],
+    ['nothing changed', room],
+  ])('leaves a picture as it came when %s and no place was marked', async (_, made) => {
+    expect(await putBack(kept, paint(made), null)).toEqual({ bitmap: paint(made) })
+  })
+
+  it('fills a marked place with the ground so that no edge shows', async () => {
+    const { bitmap: picture } = await putBack(paint(withDisc(room, left)), paint(drifted(room)), white(disc(70, 80, 30)))
+    for (let x = 30; x < 110; x++) expect(apart(at(picture, x, 80), at(kept, x, 80))).toBeLessThanOrEqual(3)
+  })
+
+  it('holds what is taken to the marked place when asked to', async () => {
+    const hole = white(disc(70, 80, 14))
+    const { bitmap: picture } = await putBack(kept, paint(withDisc(drifted(room), left)), hole, { within: true })
+    expect(apart(at(picture, 70, 80), RED)).toBeLessThanOrEqual(8)
+    for (const [x, y] of [[70, 65], [86, 80]] as const) expect(at(picture, x, y)).toEqual(at(kept, x, y)) // prettier-ignore
+  })
+
+  it('keeps a picture spoilt all over out of everything but the marked place, and says so', async () => {
+    const stained: Painter = (x, y) => (y < 100 ? [255, 0, 255] : room(x, y))
+    const { bitmap: picture, astray } = await putBack(kept, paint(stained), white(disc(70, 60, 20)))
+    expect(astray).toBe(true)
+    for (const [x, y] of [[70, 38], [92, 60], [150, 60]] as const) expect(at(picture, x, y)).toEqual(at(kept, x, y)) // prettier-ignore
+  })
+
+  it('keeps the ground of a cut-out clear, whatever the model drew there', async () => {
+    // A figure whose clear ground hides pure green, which the model shows as black.
+    const figure = disc(120, 80, 60)
+    const cutOut = paint((x, y) => (figure(x, y) ? room(x, y) : [0, 255, 0, 0]))
+    const made = paint((x, y) => (left(x, y) || !figure(x, y) ? (left(x, y) ? RED : [0, 0, 0]) : room(x, y)))
+    const { bitmap: picture } = await putBack(cutOut, made, white(disc(80, 80, 8)))
+    expect(at(picture, 80, 80)).toEqual([...at(made, 80, 80).slice(0, 3), 255])
+    // The thing reaches past the figure's edge at 60, where nothing showed.
+    expect(at(picture, 50, 80)[3]).toBe(0)
+    expect(at(picture, 150, 80)).toEqual(at(cutOut, 150, 80))
+  })
+
+  // A figure whose outline is at 60, and a small one that is all in what is marked.
+  const [figure, small] = [disc(120, 80, 60), disc(120, 80, 20)]
+  it.each([
+    ['what is drawn anew across its outline', figure, disc(60, 80, 20), false, [72, 48], [255, 0]],
+    ['what is taken out across its outline', figure, disc(60, 80, 20), true, [72, 48], [255, 0]],
+    ['a figure drawn anew whole', small, disc(120, 80, 35), false, [120, 90], [255, 0]],
+    ['a figure taken out whole', small, disc(120, 80, 35), true, [120, 90], [0, 0]],
+  ])('shows all or nothing of a cut-out for %s', async (_, holds, marked, erased, places, alphas) => {
+    const cutOut = paint((x, y) => (holds(x, y) ? room(x, y) : [0, 0, 0, 0]))
+    const made = paint((x, y) => (holds(x, y) ? room(x, y) : [255, 255, 255]))
+    const { bitmap: picture } = await putBack(cutOut, made, white(marked), { erased })
+    expect(places.map((x) => at(picture, x, 80)[3])).toEqual(alphas)
+  })
+
+  it('leaves a veil as thin as it is where something was taken out of it', async () => {
+    const veil = paint((x, y) => [...room(x, y), 100])
+    const { bitmap: picture } = await putBack(veil, paint(room), white(left), { erased: true })
+    expect(at(picture, 70, 80)[3]).toBe(100)
+  })
+
+  it('compares a large photo at a megapixel and leaves every pixel beside the thing exact', async () => {
+    const large = { width: 1500, height: 800 }
+    const thing = disc(500, 400, 100)
+    const photo = paint(room, large)
+    const { bitmap: picture } = await putBack(photo, paint(withDisc(drifted(room), thing), large), null)
+    expect(apart(at(picture, 500, 400), RED)).toBeLessThanOrEqual(8)
+    expect(at(picture, 700, 400)).toEqual(at(photo, 700, 400))
+  })
+})
+
+describe('a picture made wider', () => {
+  // The room in the middle, with margins of 60 to its left and right that are marked in magenta.
+  const marginal = (x: number) => x < 60 || x >= 180
+  const margin = white(marginal)
+
+  it('keeps the old picture and goes on from it in its own light, with nothing left of the colour that marked the margin', async () => {
+    const page = paint((x, y) => (marginal(x) ? [255, 0, 255] : room(x, y)))
+    const picture = await widened(page, paint(drifted(room)), margin)
+    for (const x of [90, 120, 150]) expect(at(picture, x, 80)).toEqual(at(kept, x, 80))
+    for (const y of [5, 80, 155])
+      for (let x = 0; x < size.width; x++) expect(apart(at(picture, x, y), at(kept, x, y))).toBeLessThanOrEqual(4)
+  })
+
+  it('goes on see-through where the old picture is see-through at its edge', async () => {
+    const page = paint((x, y) => (marginal(x) ? [255, 0, 255] : disc(120, 80, 40)(x, y) ? room(x, y) : [0, 255, 0, 0]))
+    const picture = await widened(page, paint(drifted(room)), margin)
+    expect([10, 230].map((x) => at(picture, x, 80)[3])).toEqual([0, 0])
+    expect(at(picture, 120, 80)).toEqual(at(kept, 120, 80))
+  })
+})

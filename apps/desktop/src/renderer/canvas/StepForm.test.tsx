@@ -107,6 +107,53 @@ it('a step’s 自动 model names the model its check says it runs on in its tip
   expect(page.tagged('button').find((b) => b.class === 'chip')?.['data-tip']).toBe('模型：自动（RMBG）')
 })
 
+it.each([
+  ['may use the picture’s words and shows 重绘幅度', 'the step’s model takes a mask', 'sdxl', 'klein', '留空则使用原图的提示词', true],
+  ['asks for words and has no 重绘幅度', 'the step’s model is shown what to redraw', 'klein', 'sdxl', '描述选区里要画什么', false],
+  ['asks for words and has no 重绘幅度', 'the picture’s own is, and the step names none', '', 'klein', '描述选区里要画什么', false],
+])('a redraw %s where %s', (_, __, model, own, hint, there) => {
+  const redraw = {
+    ...cutOut,
+    data: {
+      name: '局部重绘',
+      version: 1,
+      settings: {
+        prompt: {
+          type: 'text',
+          title: '提示词',
+          placeholder: '留空则使用原图的提示词',
+          unmasked: { placeholder: '描述选区里要画什么', required: '写下选区里要画什么' },
+        },
+        strength: { type: 'number', title: '重绘幅度', min: 0.1, max: 1, format: 'percent', strength: true },
+        model: { type: 'model', title: '模型', task: 'inpaint' },
+      },
+    },
+  } as unknown as Contribution<'editSteps'>
+  const shown = { redraw: { as: 'fill', colour: '#ff00ff', words: 'Paint {prompt}.' } }
+  const models = {
+    ...offering,
+    models: [
+      { ...cutter('sdxl', 'SDXL', 'local'), capabilities: ['inpaint'] },
+      { ...cutter('klein', 'klein', 'local'), capabilities: ['instruct-edit', 'inpaint'], selection: shown },
+    ],
+  } as unknown as BackendInfo
+  const page = mount(
+    <StepSettings
+      store={store(models)}
+      step={redraw}
+      settings={{ prompt: '', strength: 1, model }}
+      input={null}
+      check={undefined}
+      models={models}
+      own={own}
+      {...typing}
+      onChange={() => undefined}
+    />,
+  )
+  expect(page.tagged('textarea').map((t) => t.placeholder)).toEqual([hint])
+  expect(page.tagged('input').some((i) => i['aria-label'] === '重绘幅度')).toBe(there)
+})
+
 it.each<[string, StepCheck | undefined, BackendInfo['models'], boolean]>([
   ['before its check answers, so that nothing moves as it does', undefined, offering.models, true],
   ['not once that knows of none', { id: 's', costs: [] }, offering.models, false],

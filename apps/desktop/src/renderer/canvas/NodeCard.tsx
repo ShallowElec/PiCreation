@@ -560,7 +560,9 @@ function PictureCardView(props: CardProps) {
   // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
   // menu here.
   const needing = useNeeding(store, [id], solo && tier === 'full')
-  const { provenance: made, note } = p?.results[p.current]?.made ?? {}
+  const { provenance: made, note: first } = p?.results[p.current]?.made ?? {}
+  // Of its edits the last that says something, as what is wrong there shows through those after it.
+  const note = (p && stepChain(p).findLast(({ step, used }) => step.on && used?.made.note)?.used?.made.note) ?? first
   // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
   const lacked = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
   // That its model cannot make its recipe as it stands shows the same way, as a grid's cell the model cannot make.
