@@ -118,12 +118,14 @@ async function post(
       answer.on('data', (chunk: Buffer) => chunks.push(chunk))
       answer.on('end', () => {
         const { location } = answer.headers
-        resolve(
-          new Response(chunks.length ? Buffer.concat(chunks) : null, {
-            status: answer.statusCode!,
-            headers: location ? { location } : {},
-          }),
-        )
+        const status = answer.statusCode!
+        const body = Buffer.concat(chunks)
+        try {
+          resolve(new Response(body.length ? body : null, { status, headers: location ? { location } : {} }))
+        } catch {
+          // A status no `Response` has, as over 599. Thrown here, outside the promise, it would end the plugin's process.
+          reject(failure(status, answerOf(status, body.toString())))
+        }
       })
     })
       .on('error', reject)
@@ -156,7 +158,7 @@ async function call<T>(server: Server, path: string, options: { body?: unknown; 
       : fetch(url, { ...sent, ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }) })
   ).catch((error: unknown) => {
     if (late()) throw timeout()
-    if (signal?.aborted) throw error
+    if (signal?.aborted || error instanceof WebUiError) throw error
     throw runError(`无法连接到 ${serverName(server.base)} 上的 WebUI：请确认它已用 --api 参数启动`, 'webui_unreachable')
   })
   if (!response.ok) throw failure(response.status, answerOf(response.status, await response.text()))
@@ -545,7 +547,8 @@ export class WebUiBackend implements Backend {
     const body = await this.#body(r)
     const request = new AbortController()
     const interrupt = () => {
-      call(server, '/sdapi/v1/interrupt', { body: {} }).then(
+      // A WebUI that is stuck takes the connection and never answers.
+      call(server, '/sdapi/v1/interrupt', { body: {}, signal: AbortSignal.timeout(LIST_TIMEOUT_MS) }).then(
         () => request.abort(job.signal.reason),
         (error: unknown) => {
           this.#log(`could not interrupt the WebUI: ${String(error)}`, 'warn')

@@ -404,9 +404,14 @@ describe('ProcessSupervisor', () => {
 
   it.each([
     ['linux for want of memory', 'linux', [7, 8], 'lines 意外退出，可能是内存不足（信号 SIGKILL）'],
-    ['linux by hand', 'linux', [7, 7], 'lines 已退出（信号 SIGKILL）'],
+    [
+      'linux by hand or for memory before the system does',
+      'linux',
+      [7, 7],
+      'lines 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',
+    ],
     ['a linux that does not count', 'linux', [undefined, undefined], 'lines 意外退出，可能是内存不足（信号 SIGKILL）'],
-    ['darwin', 'darwin', [undefined, undefined], 'lines 已退出（信号 SIGKILL）'],
+    ['darwin', 'darwin', [undefined, undefined], 'lines 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）'],
   ])('a program something else killed on %s ends saying so', async (_, platform, counts, why) => {
     vi.mocked(oomKills).mockReturnValueOnce(counts[0]).mockReturnValueOnce(counts[1])
     const own = Object.getOwnPropertyDescriptor(process, 'platform')!

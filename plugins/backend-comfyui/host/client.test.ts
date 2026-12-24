@@ -213,15 +213,30 @@ describe('the ComfyUI client', () => {
       expect(ended()).toEqual([picture])
     })
 
-    it('waits on for a ComfyUI too busy to answer', async () => {
-      const { phases, ended } = await taken()
-      // What a request rejects with whose answer did not come in time.
-      vi.stubGlobal('fetch', async () => {
-        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
-      })
+    it.each([
+      [
+        'whose answer does not come in time',
+        () => {
+          throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+        },
+      ],
+      ['behind a proxy that stops waiting', () => new Response('<h1>Gateway Time-out</h1>', { status: 504 })],
+    ])('waits on for a ComfyUI %s, says after the second time that it does not answer, and ends at once when cancelled', async (_, get) => {
+      const cancel = new AbortController()
+      const { phases, network, ended } = await taken(cancel.signal)
+      network.get = get
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(phases).toEqual(['排队中'])
       await vi.advanceTimersByTimeAsync(10 * 60_000)
       expect(ended()).toBe('not yet')
-      expect(phases).not.toContain('连接中断，正在重连')
+      expect(phases).toEqual(['排队中', 'ComfyUI 没有响应'])
+      network.get = running
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(phases.at(-1)).toBe('排队中')
+      network.get = get
+      cancel.abort(new Error('cancelled'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(ended()).toMatchObject({ message: 'cancelled' })
     })
 
     // ComfyUI forgets an interrupt as it starts a workflow, a moment after its queue says that it runs.

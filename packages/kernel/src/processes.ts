@@ -302,21 +302,30 @@ async function end(l: Launched, stop: ProcessSpec['stop'], log: (message: string
 }
 
 /**
- * Whether a program that ended with `signal`, which the app did not send, probably ran out of the computer's memory: on
- * Linux a SIGKILL is the system taking it back, or a person who ends the program by hand. The system counts what it
- * kills, and `before` is that count from when the program was started; where it does not count, it is taken for the
- * system's. Windows and macOS do not tell.
+ * Whether a program that ended with `signal`, which the app did not send, ran out of the computer's memory. On Linux a
+ * SIGKILL is `likely` the system taking it back: it counts what it kills, and `before` is that count from when the
+ * program was started; where it does not count, it is taken for the system's. Where the count stayed, and on macOS, a
+ * SIGKILL is a person's, or a program's that frees memory before the system does, as earlyoom: `possible`.
  */
-export function lacksMemory(signal: unknown, before: number | undefined): boolean {
-  if (signal !== 'SIGKILL' || process.platform !== 'linux') return false
+export function shortOfMemory(signal: unknown, before: number | undefined): 'likely' | 'possible' | undefined {
+  if (signal !== 'SIGKILL') return undefined
+  if (process.platform !== 'linux') return 'possible'
   const now = oomKills()
-  return before === undefined || now === undefined || now > before
+  return before === undefined || now === undefined || now > before ? 'likely' : 'possible'
 }
 
 /** Why `name` ended by itself, for the user. */
 function endedText(name: string, { code, signal }: Outcome, before: number | undefined): string {
   const why = signal ? `信号 ${signal}` : `代码 ${code}`
-  return lacksMemory(signal, before) ? `${name} 意外退出，可能是内存不足（${why}）` : `${name} 已退出（${why}）`
+  // The plugins tell these apart by their words, for sentences of their own.
+  switch (shortOfMemory(signal, before)) {
+    case 'likely':
+      return `${name} 意外退出，可能是内存不足（${why}）`
+    case 'possible':
+      return `${name} 被系统或其他程序结束，内存不足时也会这样（${why}）`
+    case undefined:
+      return `${name} 已退出（${why}）`
+  }
 }
 
 /** `message` with the lines that say why, as a failure carries them. */

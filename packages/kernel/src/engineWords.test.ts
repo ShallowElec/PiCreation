@@ -114,6 +114,14 @@ describe('a page shows of', () => {
       'CUDA error cudaErrorMemoryAllocation (out of memory) in cudaHostAlloc(&raw, total) at upload.cpp:265',
     ],
     [
+      'MOSS that something else killed',
+      moss('exited', 'moss-server 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）'),
+      'MOSS 本地引擎被系统或其他程序结束，内存不足时也会这样，请重试',
+      'exited',
+      [],
+      'moss-server 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',
+    ],
+    [
       'MOSS that the system killed',
       moss('exited', 'moss-server 意外退出，可能是内存不足（信号 SIGKILL）\nloaded in 8.1 s'),
       'MOSS 本地引擎意外退出，可能是内存不足，请关闭占用内存的程序后重试',
@@ -230,6 +238,14 @@ describe('a page shows of', () => {
       `KSampler (3): torch.AcceleratorError: ${CUDA_OOM}`,
     ],
     [
+      'ComfyUI that something else killed',
+      startFailure(new Error('ComfyUI 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）')) as RunError,
+      'ComfyUI 被系统或其他程序结束，内存不足时也会这样，请重试',
+      'exited',
+      [],
+      'ComfyUI 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',
+    ],
+    [
       'its own ComfyUI that the system killed as it started',
       startFailure(new Error('ComfyUI 意外退出，可能是内存不足（信号 SIGKILL）')) as RunError,
       'ComfyUI 意外退出，可能是内存不足，请关闭占用内存的程序后重试',
@@ -299,6 +315,14 @@ describe('a page shows of', () => {
       'out_of_memory',
       [SMALLER],
       'RuntimeError: cuBLASLt: CUDA_ERROR_OUT_OF_MEMORY',
+    ],
+    [
+      'stable-diffusion.cpp that something else killed',
+      sdcppEnded('stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）'),
+      'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样',
+      'exited',
+      [],
+      'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',
     ],
     [
       'stable-diffusion.cpp that the system killed',

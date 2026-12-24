@@ -71,6 +71,9 @@ const QUIET_MS = 30_000
  * taking a workflow off its queue to starting it.
  */
 const STARTED_MS = 1_000
+/** After how many looks without an answer the person is told: one may fall into a node that takes long. */
+const UNANSWERED = 2
+const SILENT: Progress = { phase: 'ComfyUI 没有响应' }
 const RECONNECTING: Progress = { phase: '连接中断，正在重连' }
 
 /** Whether `error` says the server could not be reached, itself or by the proxy before it, rather than what it answered. */
@@ -82,8 +85,14 @@ const refused = (error: unknown) => {
   return cause?.cause?.code === 'ECONNREFUSED'
 }
 
-/** Whether a server took a question and did not answer in time, as one does whose nodes keep Python to themselves. */
-const busy = (error: unknown) => ((error as Error).cause as Partial<Error> | undefined)?.name === 'TimeoutError'
+/**
+ * Whether a question got no answer of ComfyUI's although its server, or a proxy before it, is there: it took too long,
+ * as one does whose nodes keep Python to themselves, or the proxy says so. A failed connection has its cause.
+ */
+const unanswered = (error: unknown) => {
+  const { cause } = error as { cause?: Partial<Error> }
+  return dropped(error) && (cause === undefined || cause.name === 'TimeoutError')
+}
 
 /** What gives up on an answer: the run called off, or `ms` gone by. */
 const within = (ms: number, signal: CancelSignal) => AbortSignal.any([signal as AbortSignal, AbortSignal.timeout(ms)])
@@ -447,20 +456,30 @@ export class Comfy {
     let following = false
     let quiet: NodeJS.Timeout | undefined
     let look = () => {}
+    let silent = 0
     const listen = () => {
       clearTimeout(quiet)
       if (following) quiet = setTimeout(look, QUIET_MS)
     }
+    const heard = () => {
+      if (silent >= UNANSWERED) progress(last)
+      silent = 0
+      listen()
+    }
     const ended = new Promise<void>((resolve, reject) => {
       look = () =>
         void this.#stands(prompt, signal).then(
-          (at) => (at === null ? reject(lost()) : typeof at === 'string' ? listen() : resolve()),
-          (error: unknown) => (dropped(error) && !busy(error) ? reject(lost()) : listen()),
+          (at) => (at === null ? reject(lost()) : typeof at === 'string' ? heard() : resolve()),
+          (error: unknown) => {
+            if (!unanswered(error)) return dropped(error) ? reject(lost()) : heard()
+            if (++silent === UNANSWERED) progress(SILENT)
+            listen()
+          },
         )
       signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
       socket.addEventListener('close', () => reject(lost()))
       socket.addEventListener('message', (event: MessageEvent) => {
-        listen()
+        heard()
         if (event.data instanceof ArrayBuffer) {
           const bytes = Buffer.from(event.data)
           if (!preview || bytes.length < 8 || bytes.readUInt32BE(0) !== PREVIEW) return

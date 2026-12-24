@@ -10,7 +10,6 @@
  */
 import { randomInt } from 'node:crypto'
 import { copyFile, link, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { freemem } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type {
   Backend,
@@ -58,7 +57,8 @@ interface Video {
 /**
  * sd-server keeps more of the computer's own memory after every run, and gives it back only as it ends: FLUX.2 klein's
  * grew by 5.3 GB over five runs, the most measured. After so many it is started again before the next one where less than
- * another five may take is left. Loading the model again takes a few seconds, so where memory is plenty it runs on.
+ * another five may take is left, of what the system can give: on a Mac hardly any memory is ever free as such. Loading
+ * the model again takes a while, so where memory is plenty it runs on.
  */
 const RUNS_MEASURED = 5
 const GROWTH = 6 * GIB
@@ -296,7 +296,7 @@ class SdcppBackend implements Backend {
     const asked = [...args, ...loras.map((l) => l.file)].join('\0')
     const running = this.#running
     const same = running?.dir === engine.dir && running.model === asked
-    const grown = same && running.runs >= RUNS_MEASURED && freemem() < GROWTH
+    const grown = same && running.runs >= RUNS_MEASURED && process.availableMemory() < GROWTH
     if (same && !grown && (await this.#fits(running))) {
       running.runs++
       return running.ready()
@@ -423,6 +423,8 @@ class SdcppBackend implements Backend {
    */
   async free(): Promise<void> {
     await this.#running?.program.stop()
+    // What it had kept went with it.
+    if (this.#running) this.#running.runs = 0
     this.#context.gpu.holding(0)
   }
 

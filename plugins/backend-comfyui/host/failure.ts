@@ -138,11 +138,15 @@ export function nodeFailure({ node_id, node_type, exception_type = '', exception
 }
 
 /**
- * A ComfyUI the system took the memory from, as the app says in the first line of `said`, why it ended; undefined for
- * one that ended otherwise. That was the computer's memory, which none of the app's fixes for the GPU's would free.
+ * A ComfyUI the system took the memory from, or something else killed, which may have been for memory, as the app says
+ * in the first line of `said`, why it ended; undefined for one that ended otherwise. That was the computer's memory, which none of the app's fixes for the GPU's would free.
  */
 const killed = (said: string) =>
-  /^.*可能是内存不足/.test(said) ? failure('ComfyUI 意外退出，可能是内存不足，请关闭占用内存的程序后重试', 'exited', said) : undefined
+  /^.*可能是内存不足/.test(said)
+    ? failure('ComfyUI 意外退出，可能是内存不足，请关闭占用内存的程序后重试', 'exited', said)
+    : /^.*被系统或其他程序结束/.test(said)
+      ? failure('ComfyUI 被系统或其他程序结束，内存不足时也会这样，请重试', 'exited', said)
+      : undefined
 
 /** `error`, which a run of the plugin's own ComfyUI ended with as that stopped, by `said`, why the app says it did. */
 export const stopFailure = (error: Error, said: string): Error => killed(said) ?? Object.assign(error, { said })

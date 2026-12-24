@@ -231,7 +231,11 @@ describe('PluginHost', () => {
       8,
       { message: '「引擎甲」意外退出，可能是内存不足，会自动重新启动，请关闭占用内存的程序后重试', code: 'exited' },
     ],
-    ['nothing of memory when it was killed by hand', 7, { message: '「引擎甲」意外退出，会自动重新启动，可以再试一次' }],
+    [
+      'no more than that memory can be why when the system did not kill it',
+      7,
+      { message: '「引擎甲」被系统或其他程序结束，内存不足时也会这样，会自动重新启动，可以再试一次' },
+    ],
   ])('says %s', async (_, after, said) => {
     vi.mocked(oomKills).mockReturnValueOnce(7).mockReturnValueOnce(after)
     const source = `export function activate(context) {

@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { access, chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { freemem, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
@@ -18,8 +18,6 @@ import type {
 } from '@picreation/plugin-api'
 import { activate } from './index.ts'
 import { GIB } from './memory.ts'
-
-vi.mock('node:os', { spy: true })
 
 const FAKE_SERVER = fileURLToPath(new URL('../test/fake-server.mjs', import.meta.url))
 
@@ -618,7 +616,7 @@ describe('runs', () => {
     ['starts sd-server again after five runs when little memory is left', 4, [1, 1, 1, 1, 1, 2]],
     ['keeps sd-server running while memory is plenty', 16, [1, 1, 1, 1, 1, 1]],
   ])('%s', async (_, left, servers) => {
-    vi.mocked(freemem).mockReturnValue(left * GIB)
+    const available = vi.spyOn(process, 'availableMemory').mockReturnValue(left * GIB)
     const { backend, programs } = await setUp('cpu', [SDXL])
     const used = new Set<Supervised>()
     const counts: number[] = []
@@ -628,7 +626,18 @@ describe('runs', () => {
       counts.push(used.size)
     }
     expect(counts).toEqual(servers)
-    vi.mocked(freemem).mockReset()
+    available.mockRestore()
+  })
+
+  it('counts the runs anew once sd-server was stopped for another runtime', async () => {
+    const available = vi.spyOn(process, 'availableMemory').mockReturnValue(4 * GIB)
+    const { backend, gpu, programs } = await setUp('cpu', [SDXL])
+    for (let i = 0; i < 5; i++) await backend.generate(request({}), job())
+    const [before] = programs.keys()
+    await gpu.free()
+    await backend.generate(request({}), job())
+    expect([...programs.keys()]).toEqual([before])
+    available.mockRestore()
   })
 
   it('stops sd-server when another runtime needs the GPU, and starts it again at the next run', async () => {

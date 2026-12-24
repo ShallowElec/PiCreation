@@ -593,6 +593,38 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
     }
   })
 
+  it('tells an answer with a status there is none of as an error of the WebUI', async () => {
+    const { url } = await webui({ ...generating('txt2img'), 'POST /sdapi/v1/txt2img': () => new Failed(799, { detail: 'odd' }) })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }).context)
+    await expect(run).rejects.toMatchObject({ code: 'engine_error', said: 'HTTP 799 odd' })
+  })
+
+  it('ends a cancelled run although the WebUI is stuck and does not take the interrupt', async () => {
+    const cancel = new AbortController()
+    const never = () => new Promise(() => {})
+    const { url } = await webui({
+      ...LISTS,
+      'GET /sdapi/v1/progress': () => ({ progress: 0.1, eta_relative: 9, current_image: null }),
+      'POST /sdapi/v1/txt2img': () => {
+        cancel.abort(new Error('cancelled'))
+        return never()
+      },
+      'POST /sdapi/v1/interrupt': never,
+    })
+    const backend = new WebUiBackend(credentials({ url }), { pollMs: 0 })
+    await backend.refresh()
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(50))
+    try {
+      const run = backend.generate(await requestFor({ model: 'sd_xl_base_1.0' }), job({ url }, cancel.signal).context)
+      await expect(run).rejects.toThrow('cancelled')
+    } finally {
+      limit.mockRestore()
+    }
+  })
+
   it('interrupts the WebUI when the run is cancelled', async () => {
     let interrupted: () => void = () => {}
     const interrupt = new Promise<void>((resolve) => (interrupted = resolve))
