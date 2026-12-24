@@ -56,7 +56,8 @@ const BY_NAME = ['properties', 'patternProperties', '$defs', 'definitions'] as c
 
 /**
  * `schema` with every object that does not say what other fields it takes closed to them, as the app's own tools are:
- * strict tool use asks for it, and a field the model made up is refused rather than passed to the plugin.
+ * strict tool use asks for it, and a field the model made up is refused rather than passed to the plugin. A password is
+ * marked `writeOnly`, which 活动 keeps it out by, as zod forgets a `format` it does not check.
  */
 function closed(schema: JsonSchema | boolean): JsonSchema | boolean {
   if (typeof schema === 'boolean') return schema
@@ -68,6 +69,7 @@ function closed(schema: JsonSchema | boolean): JsonSchema | boolean {
     if (typeof at[key] === 'object' && at[key] !== null)
       at[key] = Object.fromEntries(Object.entries(at[key] as Record<string, JsonSchema>).map(([name, sub]) => [name, closed(sub)]))
   if ((out.type === 'object' || out.properties !== undefined) && out.additionalProperties === undefined) out.additionalProperties = false
+  if (out.format === 'password') out.writeOnly = true
   return out
 }
 

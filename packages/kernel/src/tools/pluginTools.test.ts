@@ -270,6 +270,32 @@ describe('PluginTools', () => {
     expect(session.ledger.turn('t1').total).toEqual(ledger)
   })
 
+  it('keeps a secret the plugin was given out of the activity, also where its error repeats it', async () => {
+    const text = { type: 'string' }
+    const input = {
+      type: 'object',
+      properties: { passphrase: text, door: { ...text, format: 'password' }, code: { ...text, writeOnly: true }, note: text },
+    }
+    const tool = declared('open', 'edit')
+    const { call } = await setup({
+      tools: [{ ...tool, data: { ...tool.data, input } }],
+      invoke: async () => {
+        throw new PluginError(
+          'login refused for "say \\"friend\\"" at https://a.test/?q=blue%20moon with green-lamp, for 灯塔',
+          'acme.paint',
+          'failed',
+          undefined,
+        )
+      },
+    })
+    await call('paint_open', { passphrase: 'say "friend"', door: 'blue moon', code: 'green-lamp', note: '灯塔' })
+    const [entry] = session.activity!.list(1).entries
+    expect(entry).toMatchObject({ outcome: 'failed', args: { passphrase: '••••', door: '••••', code: '••••', note: '灯塔' } })
+    const said = JSON.stringify(entry)
+    expect(said).toContain('login refused')
+    for (const secret of ['friend', 'moon', 'lamp']) expect(said).not.toContain(secret)
+  })
+
   it('puts what the plugin writes in the calling turn, so one undo takes back the turn with it', async () => {
     const set = await setup({
       tools: [declared('rename', 'edit')],

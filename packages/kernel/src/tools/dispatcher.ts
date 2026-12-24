@@ -10,7 +10,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { callUnderWay, CallRecord, type Activity } from '../activity'
-import { atMost, declared, nameOf } from '../activityChanges'
+import { atMost, declared, nameOf, without } from '../activityChanges'
 import type { AskVia } from '../ask'
 import type { Grants } from '../permissions'
 import type { Session } from '../session'
@@ -195,8 +195,10 @@ export class Dispatcher {
       const label = caller.turnLabel ?? (session && this.#tasks.get(session)?.get(caller.turn))
       record.task = { turn: caller.turn, ...(label === undefined ? {} : { task: label.replace(AGENT_LABEL, '') }) }
     }
+    // What it was given that nobody is to read, which the words of an error may hold too.
+    const hidden = new Set<string>()
     const args = this.#tried(name, () => {
-      const kept = def && declared(registry.marked(def), rawArgs, activity.cut)
+      const kept = def && declared(registry.marked(def), rawArgs, activity.cut, hidden)
       return kept !== undefined && JSON.stringify(kept).length <= MAX_TEXT ? kept : undefined
     })
     const entry: ActivityEntry = {
@@ -231,7 +233,7 @@ export class Dispatcher {
           ...atMost(record.changes),
           ...(record.agreed ? { agreed: true } : {}),
           ...(record.waited ? { waited: record.waited } : {}),
-          ...outcomeOf(record, { ...result, text: activity.cut(result.text) }, failure, caller.signal.aborted),
+          ...outcomeOf(record, result, failure, caller.signal.aborted, (text) => activity.cut(without(text, hidden))),
         })
         return true
       })
@@ -463,12 +465,13 @@ const REASON: Partial<Record<ErrorCode, string>> = {
   unavailable: '现在无法使用',
 }
 
-/** How a call ended, for the person. `failure` is what it threw. */
+/** How a call ended, for the person. `failure` is what it threw; `cut` takes out of its words what is not to be kept. */
 function outcomeOf(
   { answer }: CallRecord,
   result: ToolResult,
   failure: unknown,
   stopped: boolean,
+  cut: (text: string) => string,
 ): Pick<ActivityEntry, 'outcome' | 'reason' | 'detail'> {
   if (answer === 'decline') return { outcome: 'declined' }
   if (answer !== undefined && answer !== 'accept')
@@ -479,11 +482,12 @@ function outcomeOf(
   if (!result.isError) return { outcome: 'done' }
   const code = failure instanceof KernelError ? failure.code : undefined
   const words = failure === undefined ? undefined : inWords(failure)
-  const reason = stopped ? '已停止' : (words ?? (code && REASON[code]) ?? '操作未完成')
+  const reason = cut(stopped ? '已停止' : (words ?? (code && REASON[code]) ?? '操作未完成'))
+  const said = cut(result.text)
   return {
     outcome: code === 'forbidden' ? 'refused' : 'failed',
     reason,
-    ...(result.text.includes(reason) && result.text.length <= reason.length ? {} : { detail: result.text.slice(0, MAX_DETAIL) }),
+    ...(said.includes(reason) && said.length <= reason.length ? {} : { detail: said.slice(0, MAX_DETAIL) }),
   }
 }
 

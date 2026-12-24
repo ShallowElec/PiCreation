@@ -311,6 +311,10 @@ describe('Dispatcher', () => {
     ['headers', [{ name: 'X-Api-Key', value: 'plain-words' }], true],
     ['headers', [{ name: 'Accept', value: 'plain-words' }], false],
     ['settings', [{ key: 'theme', value: 'plain-words' }], false],
+    ['headers', [{ name: 'X-Api-Key', content: 'plain-words' }], true],
+    ['arguments', ['--api-key', 'plain-words'], true],
+    ['arguments', ['a secret garden', 'plain-words'], false],
+    ['密码', 'plain-words', true],
     ['maxTokens', 4321, false],
     ['keyframe', 'plain-words', false],
     ['author', 'plain-words', false],
@@ -323,7 +327,9 @@ describe('Dispatcher', () => {
       effect: 'edit',
       input: z.object({
         [field]: Array.isArray(given)
-          ? z.array(z.object({ name: z.string().optional(), key: z.string().optional(), value: z.string() }))
+          ? z.array(
+              z.union([z.string(), z.object({ name: z.string(), key: z.string(), value: z.string(), content: z.string() }).partial()]),
+            )
           : z.union([z.string(), z.number()]),
       }),
       source: 'builtin',

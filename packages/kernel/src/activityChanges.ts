@@ -106,7 +106,7 @@ export const atMost = (changes: ActivityChange[]): Pick<ActivityEntry, 'changes'
 
 /** The words in the name of a field that holds a secret, whatever tool declares it, and such words written as part of one. */
 const SECRET = new Set(['auth', 'bearer', 'jwt', 'otp', 'pass', 'passcode', 'pin', 'pwd', 'sig', 'signature'])
-const SECRET_IN = /token|secret|passw|passphrase|credential|authori[sz]ation|cookie|(?:api|access|private|licen[cs]e)key/
+const SECRET_IN = /token|secret|passw|passphrase|credential|authori[sz]ation|cookie|passkey|密码|令牌|(?:api|access|private|licen[cs]e)key/
 /** What stands before the `key` that is none to anything. */
 const PLAIN_KEY = new Set(['cache', 'foreign', 'group', 'idempotency', 'primary', 'public', 'sort'])
 /** The fields that name what a `value` beside them is, as in a list of headers. */
@@ -117,45 +117,93 @@ function isSecret(name: string): boolean {
   const words = name
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{N}]+/u)
   const key = /^keys?$/.test(words.at(-1) ?? '') && !PLAIN_KEY.has(words.at(-2) ?? '')
   return key || words.some((word) => SECRET.has(word)) || SECRET_IN.test(words.join(''))
 }
 
-/** Whether field `key` of `value` is to be left out: never a number or a switch, which are no secrets, as `maxTokens` is none. */
+/** Whether `value` is a number or a switch, which are no secrets. */
+const isPlain = (value: unknown): boolean => typeof value === 'number' || typeof value === 'boolean'
+/** Whether `value` is the name of a secret, as `--api-key` is, and no sentence that has such a word. */
+const namesSecret = (value: unknown): boolean => typeof value === 'string' && !/\s/.test(value) && isSecret(value)
+
+/**
+ * Whether field `key` of `value` is to be left out, by its name or by what the one other field names: never a number or
+ * a switch, which are no secrets, as `maxTokens` is none.
+ */
 function hides(value: Record<string, unknown>, key: string): boolean {
-  if (typeof value[key] === 'number' || typeof value[key] === 'boolean') return false
-  if (key === 'value') return NAMES.some((name) => typeof value[name] === 'string' && isSecret(value[name]))
+  if (isPlain(value[key])) return false
+  const others = Object.keys(value).filter((other) => other !== key)
+  if (others.length === 1 && namesSecret(value[others[0]!])) return true
+  if (key === 'value') return NAMES.some((name) => namesSecret(value[name]))
   return isSecret(key) && !(key === 'key' && 'value' in value)
 }
 
 type Schema = z.core.JSONSchema.JSONSchema
 
+/** `schema` and all it refers to or has a value be one of, each once. */
+function branchesOf(root: Schema, schema: z.core.JSONSchema._JSONSchema, found = new Set<Schema>()): Set<Schema> {
+  if (typeof schema === 'boolean' || found.has(schema)) return found
+  found.add(schema)
+  const target = schema.$ref === undefined ? undefined : deref(root, schema.$ref)
+  for (const branch of [target, ...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])])
+    if (branch !== undefined) branchesOf(root, branch, found)
+  return found
+}
+
+const HIDDEN = '••••'
+
+/** Tells `hidden` each text and number in `value`, which an entry says no more of than that it was there. */
+function hide(value: unknown, hidden: Set<string>): typeof HIDDEN {
+  if (typeof value === 'string' || typeof value === 'number') hidden.add(String(value))
+  else if (typeof value === 'object' && value !== null) for (const each of Object.values(value)) hide(each, hidden)
+  return HIDDEN
+}
+
 /**
  * The arguments `value` a model gave a tool whose input is `schema`, as an entry keeps them: only the fields that schema
- * declares, each text cut short, and of a secret one that it was there.
+ * declares, each text cut short, and of a secret one that it was there. `hidden` gets the secrets, for `without`. One is
+ * known by its name, or by the schema, which marks it `writeOnly`.
  */
-export function declared(root: Schema, value: unknown, cut: Cut, schema: z.core.JSONSchema._JSONSchema = root): unknown {
-  if (typeof schema === 'boolean') return undefined
-  const target = schema.$ref === undefined ? undefined : deref(root, schema.$ref)
-  const branches = [target, ...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])].filter((s) => s !== undefined)
-  if (typeof value === 'string') return schema.type === undefined && !branches.length ? undefined : short(value, cut).text
+export function declared(
+  root: Schema,
+  value: unknown,
+  cut: Cut,
+  hidden: Set<string>,
+  schema: z.core.JSONSchema._JSONSchema = root,
+): unknown {
+  const branches = [...branchesOf(root, schema)]
+  if (branches.some((s) => s.writeOnly === true)) return hide(value, hidden)
+  if (typeof value === 'string') return branches.length > 1 || branches[0]?.type !== undefined ? short(value, cut).text : undefined
+  if (!branches.length) return undefined
   if (typeof value !== 'object' || value === null) return value
   if (Array.isArray(value)) {
-    const items = [schema, ...branches].find((s) => typeof s === 'object' && s.items !== undefined)
-    const of = typeof items === 'object' && !Array.isArray(items.items) ? items.items : undefined
-    if (of !== undefined) return value.slice(0, MOST).map((v) => declared(root, v, cut, of))
-    return undefined
+    const of = branches.find((s) => s.items !== undefined)?.items
+    if (of === undefined || Array.isArray(of)) return undefined
+    const read = (v: unknown, i: number) =>
+      namesSecret(value[i - 1]) && !isPlain(v) ? hide(v, hidden) : declared(root, v, cut, hidden, of)
+    return value.map(read).slice(0, MOST)
   }
   const kept: Record<string, unknown> = {}
-  for (const branch of branches) Object.assign(kept, declared(root, value, cut, branch))
-  for (const [key, of] of Object.entries(schema.properties ?? {})) {
-    if (!Object.hasOwn(value, key)) continue
-    const given = value as Record<string, unknown>
-    const read = hides(given, key) ? '••••' : declared(root, given[key], cut, of)
+  const given = value as Record<string, unknown>
+  // Also of a field the schema does not declare, as in a record of headers: an error may repeat it.
+  for (const key of Object.keys(given)) if (hides(given, key)) hide(given[key], hidden)
+  for (const [key, of] of branches.flatMap((s) => Object.entries(s.properties ?? {}))) {
+    if (!Object.hasOwn(given, key) || kept[key] === HIDDEN) continue
+    const read = hides(given, key) ? HIDDEN : declared(root, given[key], cut, hidden, of)
     if (read !== undefined) kept[key] = read
   }
   return kept
+}
+
+/** `text` without the secrets in `hidden`, as they are or as an address or JSON spells them; one or two letters are none. */
+export function without(text: string, hidden: ReadonlySet<string>): string {
+  const spelled = [...hidden].flatMap((v) => [v, v.trim(), JSON.stringify(v).slice(1, -1), encodeURIComponent(v.toWellFormed())])
+  // The longest first, as one may be part of another.
+  return spelled
+    .filter((v) => v.length > 2)
+    .sort((a, b) => b.length - a.length)
+    .reduce((said, v) => said.replaceAll(v, HIDDEN), text)
 }
 
 /** The value of a setting, which 撤销 puts back; `cut` says what may be kept of its texts, and one that loses any is words alone. */
