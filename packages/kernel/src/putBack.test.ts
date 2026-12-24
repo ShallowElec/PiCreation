@@ -108,6 +108,56 @@ describe('what goes back into a picture drawn anew', () => {
     expect(places.map((x) => at(picture, x, 80)[3])).toEqual(alphas)
   })
 
+  /** A figure at the bottom of clear ground, a mark over its head, and a hat with a white band drawn there. */
+  const body = (_: number, y: number) => y > 100
+  const over = white((x, y) => x > 60 && x < 180 && y > 40 && y < 115)
+  const hat = (x: number, y: number) => x > 90 && x < 150 && y > 60 && y < 106
+  const band = (x: number, y: number) => x > 100 && x < 140 && y > 75 && y < 85
+  const bare = paint((x, y) => (body(x, y) ? room(x, y) : [0, 0, 0, 0]))
+  const withHat =
+    (ground: Painter): Painter =>
+    (x, y) =>
+      band(x, y) ? ground(x, y) : hat(x, y) ? RED : body(x, y) ? room(x, y) : ground(x, y)
+
+  it.each<[string, Painter, number[]]>([
+    ['on white, as one without transparency does', () => [255, 255, 255], [255, 255, 0, 0]],
+    ['on a ground a little off white', () => [246, 248, 243], [255, 255, 0, 0]],
+    ['on black', () => [0, 0, 0], [255, 255, 0, 0]],
+    ['on clear ground of its own', () => [0, 0, 0, 0], [255, 0, 0, 0]],
+  ])('shows a hat a model drew over the head of a cut-out %s, and no ground with it', async (_, ground, alphas) => {
+    const { bitmap: picture } = await putBack(bare, paint(withHat(ground)), over, { within: true })
+    expect(apart(at(picture, 95, 80), RED)).toBeLessThanOrEqual(8)
+    // The hat, its band, beside it in the mark and past the mark.
+    const places = [[95, 80], [120, 80], [70, 60], [20, 20]] as const // prettier-ignore
+    expect(places.map(([x, y]) => at(picture, x, y)[3])).toEqual(alphas)
+  })
+
+  it.each<[string, Painter]>([
+    ['a scene on it', (x, y) => [x, y, 255 - x]],
+    ['a ground of its own in what was marked', (x, y) => (over.data[(y * size.width + x) * 4] ? [120, 150, 200] : [255, 255, 255])],
+  ])('leaves the ground of a cut-out clear where the model drew %s', async (_, ground) => {
+    const { bitmap: picture } = await putBack(bare, paint(withHat(ground)), over, { within: true })
+    expect(at(picture, 70, 60)[3]).toBe(0)
+  })
+
+  it('shows a thing drawn on clear ground that is larger than what was marked, as far as the mark goes', async () => {
+    const small = white(disc(120, 80, 12))
+    const { bitmap: picture } = await putBack(
+      bare,
+      paint((x, y) => (hat(x, y) ? RED : [255, 255, 255])),
+      small,
+      { within: true },
+    )
+    expect([at(picture, 120, 80)[3], at(picture, 95, 80)[3]]).toEqual([255, 0])
+  })
+
+  it('leaves what a model made see-through in an opaque picture see-through', async () => {
+    const made = paint((x, y) => (left(x, y) ? [0, 0, 0, 0] : room(x, y)))
+    const { bitmap: picture } = await putBack(kept, made, white(disc(70, 80, 40)), { within: true })
+    expect([at(picture, 70, 80)[3], at(picture, 70, 45)[3]]).toEqual([0, 255])
+    expect(apart(at(picture, 70, 45), room(70, 45))).toBeLessThanOrEqual(1)
+  })
+
   it('leaves a veil as thin as it is where something was taken out of it', async () => {
     const veil = paint((x, y) => [...room(x, y), 100])
     const { bitmap: picture } = await putBack(veil, paint(room), white(left), { erased: true })

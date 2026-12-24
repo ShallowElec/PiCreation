@@ -456,6 +456,27 @@ describe('a selection shown to a model that takes no mask', () => {
     expect(beside).toEqual([])
   })
 
+  it.each<[string, Shown | undefined]>([
+    ['painted over', FILL],
+    ['with an instruction alone', {}],
+    ['held to', undefined],
+  ])('shows a hat drawn over the head of a cut-out, its selection %s', async (_, shown) => {
+    const input = ground()
+    for (let i = 0; i < SIDE * 300; i++) input.data.set([0, 0, 0, 0], i * 4)
+    const hat = (x: number, y: number) => x > 215 && x < 285 && y > 235 && y < 300
+    const engine: InstructEngine = async (picture) => {
+      const bitmap = { ...picture, data: new Uint8Array(picture.data) }
+      for (let i = 0; i < SIDE ** 2; i++) {
+        const [x, y] = [i % SIDE, Math.floor(i / SIDE)]
+        bitmap.data.set([...(hat(x, y) ? RED : y < 300 ? [255, 255, 255] : sky(y, SIDE)), 255], i * 4)
+      }
+      return { bitmap }
+    }
+    const spec = { input, mask: mask(SIDE, SIDE, { x: 70, y: 60, width: 372, height: 380 }), prompt: '加一顶帽子', seed: 7 }
+    const [made] = await instruct(spec, { codec, engine, limits, ...(shown && { shown }), progress: () => undefined })
+    expect([250, 205, 20].map((x) => made?.bitmap.data[(290 * SIDE + x) * 4 + 3])).toEqual([255, 0, 0])
+  })
+
   it.each<[string, Shown]>([
     ['painted over', FILL],
     ['with an instruction alone', {}],

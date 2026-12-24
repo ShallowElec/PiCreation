@@ -50,6 +50,14 @@ const SPILT = { times: 6, share: 0.45 }
 const MOVED = 33
 /** So was one of which more than this share changed. One thing takes up to 0.29, a change of the whole 0.41 to 1. */
 const MOST = 0.6
+/**
+ * In levels: on the clear ground of a cut-out a model without transparency draws a thing over one even colour. What is
+ * within the first of that colour is still ground, what is past the second shows whole, and between them it shows partly.
+ */
+const STANDS_OUT = [10, 40] as const
+/** How far each side of a hole's edge tells a thing, which goes on past it, from a ground that fills the hole and ends there. */
+const ENDS = [2, 8] as const
+
 /** With no hole, a changed place smaller than this share of the picture is a leaf or a glint drawn anew, unless it is the largest. */
 const LEAST = 0.001
 
@@ -66,6 +74,8 @@ interface Compared extends Size {
   made: Plane[]
   /** How much of the kept picture shows; undefined when all of it does. */
   alpha: Plane | undefined
+  /** How much of the made one shows, by a model that knows transparency; undefined when all of it does. */
+  veil: Plane | undefined
   /** Where the kept picture shows anything: the colour of a pixel nobody sees says nothing. Undefined when all of it shows. */
   seen: Mask | undefined
 }
@@ -80,15 +90,16 @@ export interface PutBack {
  * What of `made` goes back into `kept`, both of one size: the `hole` (white over black, where the picture was shown
  * painted over) and what changed beside it, or without one what changed at all, unless that is the picture as a whole,
  * which then stays as it was made. `within` holds it to the hole, as does a picture spoilt far beyond it. How much of
- * `kept` shows stays its own, but inside the hole goes by what is round it, and is less than its own only with `erased`,
- * where something was taken out.
+ * `kept` shows stays its own, but inside the hole it is the made picture's where that has clear places itself. Of one
+ * that has none it goes by what stands out from the clear ground (`standing`), or else by what is round the hole, and
+ * is less than its own only with `erased`, where something was taken out.
  */
 export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, { within = false, erased = false } = {}): Promise<PutBack> {
   const c = await compared(kept, made)
   // Whatever holds any of the hole is of it, or one thinner than a pixel of these would be none.
   const white = hole && (await smaller(hole, c, [0]))[0]!
   const inside = white && where(white.length, (i) => white[i]! > 0)
-  const alpha = await shown(c, inside)
+  const alpha = inside && c.veil && !erased ? { hole: inside, alpha: c.veil } : await shown(c, inside, !erased)
 
   const { ground, moved } = await differences(c, inside)
   let area = await taken(c, ground, inside)
@@ -105,7 +116,7 @@ export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, {
     await turn()
   }
   return {
-    bitmap: await mixed(kept, made, c, edge, await correction(c, area, held ? MOVED : undefined), alpha, !erased),
+    bitmap: await mixed(kept, made, c, edge, await correction(c, area, held ? MOVED : undefined), alpha, !erased && !c.veil),
     ...(astray ? { astray } : {}),
   }
 }
@@ -171,10 +182,18 @@ async function compared(kept: Bitmap, made: Bitmap): Promise<Compared> {
   const scale = Math.min(1, Math.sqrt(MEGAPIXEL / (kept.width * kept.height)))
   const size = { width: Math.round(kept.width * scale), height: Math.round(kept.height * scale) }
   const [r, g, b, a] = await smaller(kept, size, [0, 1, 2, 3])
-  const drawn = await smaller(made, size, [0, 1, 2])
+  const [red, green, blue, veil] = await smaller(made, size, [0, 1, 2, 3])
   const seen = a!.includes(0) ? where(a!.length, (i) => a![i]! > 0) : undefined
   const alpha = a!.some((v) => v < 255) ? a : undefined
-  return { ...size, unit: Math.sqrt((size.width * size.height) / MEGAPIXEL), kept: [r!, g!, b!], made: drawn, alpha, seen }
+  return {
+    ...size,
+    unit: Math.sqrt((size.width * size.height) / MEGAPIXEL),
+    kept: [r!, g!, b!],
+    made: [red!, green!, blue!],
+    alpha,
+    veil: veil!.some((v) => v < 240) ? veil : undefined,
+    seen,
+  }
 }
 
 /**
@@ -687,9 +706,64 @@ function read(plane: Plane, width: number, across: Between, x: number, down: Bet
   return top * (1 - ty) + bottom * ty
 }
 
-/** How much of the picture shows inside the `hole`, going by what is round it; undefined when all of it does or there is no hole. */
-async function shown(c: Compared, hole: Mask | null): Promise<{ hole: Mask; alpha: Plane } | undefined> {
+/**
+ * How much of what a model without transparency drew in the `hole` of a cut-out shows, going by the colour it gave the
+ * clear ground; undefined when that is no even colour, or the hole got a ground of its own, as nothing tells the thing
+ * asked for from the scene round it. A place of that colour shut in by what it drew, as the band of a hat, is part of the thing.
+ */
+async function standing(c: Compared, hole: Mask, alpha: Plane): Promise<Plane | undefined> {
+  const { width, height, made, kept } = c
+  const clear = where(alpha.length, (i) => alpha[i]! < 16)
+  const at: number[] = []
+  for (let i = 0; i < clear.length; i++) if (clear[i]) at.push(i)
+  if (!at.length) return undefined
+  // Some thousands tell the middle one as well as all of them, which would take long to sort.
+  const some = at.filter((_, s) => s % Math.ceil(at.length / 2 ** 14) === 0)
+  const ground = made.map((plane) => median(Float64Array.from(some, (i) => plane[i]!)))
+  await turn()
+  const [least, most] = STANDS_OUT
+  const show = new Float32Array(alpha.length)
+  let even = 0
+  for (let i = 0; i < show.length; i++) {
+    let off = 0
+    // What the kept picture has there, a soft edge or a shadow, shows on that ground already.
+    const under = 1 - alpha[i]! / 255
+    for (let n = 0; n < 3; n++) off = Math.max(off, Math.abs(made[n]![i]! - kept[n]![i]! + under * (255 - ground[n]!)))
+    show[i] = 255 * smooth((off - least) / (most - least))
+    if (clear[i] && off <= least) even++
+  }
+  await turn()
+  if (2 * even < at.length) return undefined
+  const [out, deep] = [await distance(hole, c, ENDS[1] * c.unit), await depth(hole, c)]
+  const covered = (d: Plane) => {
+    let [all, stands] = [0, 0]
+    for (const i of at) {
+      if (d[i]! <= ENDS[0] * c.unit || d[i]! > ENDS[1] * c.unit) continue
+      all++
+      if (show[i]! >= 128) stands++
+    }
+    return stands / Math.max(1, all)
+  }
+  const inside = covered(deep)
+  if (inside > 0.5 && covered(out) < inside / 2) return undefined
+  const open = where(show.length, (i) => !!clear[i] && show[i]! < 128)
+  const rim = (i: number) => !hole[i] || i < width || i >= width * (height - 1) || i % width === 0 || i % width === width - 1
+  const from = where(show.length, (i) => !!open[i] && rim(i))
+  const before = reached(clear, from, c, 4)
+  await turn()
+  const now = reached(open, from, c, 4)
+  for (let i = 0; i < show.length; i++) if (open[i] && before[i] && !now[i]) show[i] = 255
+  return show
+}
+
+/**
+ * How much of the picture shows inside the `hole`: with `drawn`, what stands out from the clear ground there, and else
+ * going by what is round it. Undefined when all of it does or there is no hole.
+ */
+async function shown(c: Compared, hole: Mask | null, drawn = false): Promise<{ hole: Mask; alpha: Plane } | undefined> {
   if (!hole || !c.alpha) return undefined
+  const stands = drawn && (await standing(c, hole, c.alpha))
+  if (stands) return { hole, alpha: stands }
   // Just outside it, as its tone is read, but off its edge, where what was marked may still show a little.
   const away = await distance(hole, c, BAND[1] * c.unit)
   const { alpha } = c
