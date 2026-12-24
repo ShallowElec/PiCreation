@@ -235,8 +235,8 @@ span.header-project > span {
  * What steps back where there is too little room (`useTight` in Header.tsx): the words beside icons, then what a figure
  * is of and a machine's longer name, then all of a machine but its cost and 保持开机, with the people as one number; then
  * the people, and the spend, are in the project's menu; then the queue's word and the agents go, which ✦ leads to as
- * well; then all machines but the first are counted; then the agent at work has its name and 停止 alone, and then the
- * room of the queue, over whatever is left. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
+ * well; then all machines but the first are counted; then the agent at work has its name, its state and 停止 alone,
+ * then the room of the queue, and then no state either, over whatever is left. It clips what does not fit even so, but for the rings round its buttons, and from the right: what costs money by
  * the minute stays in sight.
  */
 .header-right {
@@ -312,12 +312,13 @@ span.header-project > span {
   display: none;
 }
 
-.header-right[data-tight~='8'] .at-work-button > :not(.agent-who),
-.header-right[data-tight~='9']:has(.at-work) .queue-pill {
+.header-right[data-tight~='8'] .at-work-button > :not(.agent-who, .ui-chip),
+.header-right[data-tight~='9']:has(.at-work) .queue-pill,
+.header-right[data-tight~='10'] .at-work-button > .ui-chip {
   display: none;
 }
 
-.header-right[data-tight~='9'] > .at-work-slot {
+.header-right[data-tight~='10'] > .at-work-slot {
   position: sticky;
   right: 0;
   flex-shrink: 1;
@@ -325,7 +326,7 @@ span.header-project > span {
   background: var(--sr-s0);
 }
 
-.header-right[data-tight~='9'] .at-work :is(.home-menu-button, .at-work-button, .agent-who) {
+.header-right[data-tight~='10'] .at-work :is(.home-menu-button, .at-work-button, .agent-who) {
   min-width: 0;
 }
 

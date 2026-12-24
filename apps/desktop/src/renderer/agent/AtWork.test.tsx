@@ -170,6 +170,27 @@ it.each([
   expect(text()).toContain('Codex已结束')
 })
 
+it('goes on naming one of two agents that call in turns, until it is idle for ten seconds or another waits for an answer', () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+  const calls = (n: number, over: boolean) => ({ step: { id: `${n}`, title: '移动', ...(over && { over: true }) } })
+  const { say, said } = page([agent('Codex', calls(0, false)), agent('Gemini')])
+  const named = () => said().find((name) => name.startsWith('Agent：'))
+  for (let n = 1; n <= 6; n += 1) {
+    now.mockReturnValue(n * 4000)
+    // The one under way comes first; a short call of Codex is seen only once it is over.
+    say(agent('Gemini', calls(n, false)), agent('Codex', calls(n, true)))
+    expect(named()).toBe('Agent：Codex')
+  }
+  say(agent('Claude', { waiting: 'q' }), agent('Gemini', calls(7, false)), agent('Codex', calls(7, false)))
+  expect(named()).toBe('Agent：Claude')
+  say(agent('Codex', calls(8, false)), agent('Gemini', calls(8, true)), agent('Claude', calls(8, true)))
+  expect(named()).toBe('Agent：Claude')
+  now.mockReturnValue(24_000 + 10_000)
+  say(agent('Codex', calls(9, false)), agent('Gemini', calls(8, true)), agent('Claude', calls(8, true)))
+  expect(named()).toBe('Agent：Codex')
+  now.mockRestore()
+})
+
 it('keeps the order of the open list, with one that came since at its end and one that left where it was', async () => {
   const { click, say, text } = page([agent('Codex', moving), agent('Gemini', moving), agent('Kimi', moving)])
   await click('Agent：Codex')

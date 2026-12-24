@@ -1,7 +1,7 @@
 /**
  * The agents at work, wherever the person is: at the right end of the bar, and in the window's corner over a place,
- * which has none. One says its name, what it does, what it spent and 停止; of several, the first of the list, one that
- * waits for an answer before all. It opens on a list of them all. Nothing shows while none is at work.
+ * which has none. One says its name, what it does, what it spent and 停止; of several, one that waits for an
+ * answer before all, else one that is busy for as long as it is (`useNamed`). It opens on a list of them all. Nothing shows while none is at work.
  */
 import type { Place } from '@picreation/core'
 import type { AgentAtWork, AgentStep, AgentStopped } from '@picreation/kernel/shared/live'
@@ -70,21 +70,47 @@ const SlotContext = createContext<(slot: HTMLElement | null) => void>(() => unde
 /** Where the bar of a page has the agents at work. */
 export const AgentsSlot = () => <span className="at-work-slot" ref={useContext(SlotContext)} />
 
+/** How long after its last call an agent still counts as busy, as between one call and the next. */
+const BUSY_MS = 10_000
+
+/**
+ * The agent the bar names, by its id: the same one while it is busy, whoever calls meanwhile, until it is stopped, silent
+ * or gone or another waits for an answer.
+ */
+function useNamed(agents: readonly AgentAtWork[]): string | undefined {
+  const next = (id: string | undefined, step: string | undefined, busyAt: number) => {
+    const now = Date.now()
+    const it = agents.find((a) => a.id === id)
+    const at = it && (it.runs || !it.step?.over || it.step.id !== step) ? now : busyAt
+    const asking = agents.find((a) => a.waiting !== undefined)
+    if (it && !it.stopped && it.silent === undefined && (it.waiting !== undefined || (!asking && now - at < BUSY_MS)))
+      return { agents, id, step: it.step?.id, at }
+    const other = asking ?? agents[0]
+    return { agents, id: other?.id, step: other?.step?.id, at: now }
+  }
+  const [last, setLast] = useState(() => next(undefined, undefined, 0))
+  if (last.agents === agents) return last.id
+  const named = next(last.id, last.step, last.at)
+  setLast(named)
+  return named.id
+}
+
 /** Draws the agents at work once for all pages: in the bar of the one that shows, else in the corner. */
 export function AgentsFrame({ store, children }: { store: Store; children: ReactNode }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   const away = useStore(store, (s) => s.place.place !== 'canvas')
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const agents = useStore(store, (s) => s.agents)
+  const named = useNamed(agents)
   return (
     <SlotContext value={setSlot}>
       {children}
       {mayEdit && <Told agents={agents} />}
       {slot && !away ? (
-        createPortal(<AtWork store={store} />, slot)
+        createPortal(<AtWork store={store} named={named} />, slot)
       ) : (
         <div className="at-work-corner">
-          <AtWork store={store} />
+          <AtWork store={store} named={named} />
         </div>
       )}
     </SlotContext>
@@ -94,7 +120,7 @@ export function AgentsFrame({ store, children }: { store: Store; children: React
 /** How long the bar goes on naming an agent once the pointer or the focus left it, as a touch leaves between two taps. */
 const HOLD_MS = 1000
 
-function AtWork({ store }: { store: Store }) {
+function AtWork({ store, named }: { store: Store; named: string | undefined }) {
   const agents = useStore(store, (s) => s.agents)
   const following = useStore(store, (s) => s.following)
   const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
@@ -107,7 +133,7 @@ function AtWork({ store }: { store: Store }) {
   const stoppedAt = useRef(0)
   // The one followed is the one the page shows.
   const there = agents.find((a) => a.id === (held?.id ?? following))
-  const first = there ?? held ?? agents[0]
+  const first = there ?? held ?? agents.find((a) => a.id === named) ?? agents[0]
   const gone = !!held && !there
   const doing = first && (gone ? '已结束' : first.stopped ? stopCounts(first.stopped) : doingText(first))
   // A turn of the built-in agent that was stopped has nothing to press either (`Stop`).

@@ -433,7 +433,7 @@ function useTight(half: RefObject<HTMLElement | null>, most: number): number {
 const PEOPLE_AWAY = 4
 const SPEND_AWAY = 5
 /** The last: for more machines than have room in the app's smallest window, then for a page narrower than that. */
-const MOST_TIGHT = 9
+const MOST_TIGHT = 10
 
 /** Who has the project open; null for the person alone. */
 function usePeople(store: Store): ReactNode {
