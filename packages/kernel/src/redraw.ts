@@ -188,11 +188,15 @@ export function maskBox(mask: Bitmap): Box | null {
   return right < 0 ? null : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }
 }
 
-/** Refuses a mask that is not of the size of the picture it is for. */
+/** Why `mask` does not go with the picture it is for, of size `input`, as when that has changed since; null when it does. */
+export const maskIssue = (input: Size, mask: Size): string | null =>
+  mask.width === input.width && mask.height === input.height
+    ? null
+    : `蒙版是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}：请重新绘制蒙版`
+
 function checkMask(input: Size, mask: Size): void {
-  if (mask.width !== input.width || mask.height !== input.height) {
-    throw new Error(`蒙版是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}`)
-  }
+  const issue = maskIssue(input, mask)
+  if (issue) throw new Error(issue)
 }
 
 /** The engine calls that redraw a picture of `input`'s size where `mask` (its size) is not black, or all of it. */
@@ -260,6 +264,12 @@ export function wholeRun<P extends { fraction: number; etaSeconds?: number }>(
   }
 }
 
+/** What `notes` say of one picture, each thing once, as every call for it may say the same; nothing when none says any. */
+export function noted(notes: Iterable<string | undefined>): { note?: string } {
+  const said = [...new Set(notes)].filter((note) => note)
+  return said.length ? { note: said.join('；') } : {}
+}
+
 /** `spec.input` drawn again, as many times as `spec.count` asks. */
 export async function redraw(
   spec: RedrawSpec,
@@ -276,6 +286,7 @@ export async function redraw(
     let seed = spec.seed === null ? null : (spec.seed + i) % 2 ** 32
     const canvas = { ...input, data: new Uint8Array(input.data) }
     const costs: Cost[] = []
+    const notes: (string | undefined)[] = []
     for (const [k, pass] of plan.entries()) {
       const done = i * plan.length + k
       const started = performance.now()
@@ -294,10 +305,11 @@ export async function redraw(
       const drawn = await drawPass(canvas, mask, pass, plan.slice(0, k), ask, { ...tools, progress })
       seed ??= drawn.seed ?? null
       if (drawn.cost) costs.push(drawn.cost)
+      notes.push(drawn.note)
     }
     // One redraw's calls all go to one model, which charges in one currency.
     const cost = sumCosts(costs)[0]
-    variants.push({ bitmap: canvas, ...(seed === null ? {} : { seed }), ...(cost ? { cost } : {}) })
+    variants.push({ bitmap: canvas, ...(seed === null ? {} : { seed }), ...(cost ? { cost } : {}), ...noted(notes) })
   }
   return variants
 }
@@ -736,9 +748,12 @@ export async function instruct(
       ...(used === null ? {} : { seed: used }),
       ...(drawn.cost ? { cost: drawn.cost } : {}),
       // With the seed the person fixed, trying again would make the same picture.
-      ...(left > LEFT.share
-        ? { note: `${shown?.margins ? '新的部分' : '选区'}里可能残留标记色，可${spec.seed === null ? '重试或' : ''}换一个模型` }
-        : {}),
+      ...noted([
+        drawn.note,
+        left > LEFT.share
+          ? `${shown?.margins ? '新的部分' : '选区'}里可能残留标记色，可${spec.seed === null ? '重试或' : ''}换一个模型`
+          : undefined,
+      ]),
     })
   }
   return variants
@@ -841,5 +856,5 @@ export async function erase({ input, mask }: EraseSpec, tools: { codec: Codec; e
     paste(bitmap, await blend(kept, drawn, through), box, { left: 0, top: 0 })
   }
   const [cost] = sumCosts([made, shape].flatMap((call) => call?.cost ?? []))
-  return { ...made, bitmap, ...(cost ? { cost } : {}) }
+  return { ...made, bitmap, ...(cost ? { cost } : {}), ...noted([made.note, shape?.note]) }
 }

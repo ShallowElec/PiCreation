@@ -1,7 +1,17 @@
 /** The models a plugin offers, each with all of its files as one download; see ModelLibrary.offers. */
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import type { DownloadInfo, Library, LibraryItem, ModelLibrary, ModelOffer, OfferedFile, PluginContext } from '@picreation/plugin-api'
+import type {
+  DownloadInfo,
+  Library,
+  LibraryItem,
+  ModelLibrary,
+  ModelOffer,
+  OfferedFile,
+  PluginContext,
+  RunError,
+} from '@picreation/plugin-api'
+import { worded } from '../shared/reason.ts'
 
 /** What the offers read and act on: the plugin's own services. */
 export interface OffersHost extends Pick<PluginContext, 'dataDir' | 'log'> {
@@ -20,7 +30,7 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
   downloads.onProgress(changed)
   models.onChange(changed)
   /** Why an offer's download could not be queued, by the offer's id. */
-  const refused = new Map<string, string>()
+  const refused = new Map<string, Pick<LibraryItem, 'problem' | 'detail'>>()
 
   /** What was wrong with the offers, each said to the log once: they are read at every change. */
   const said = new Set<string>()
@@ -41,7 +51,7 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
     return { parts, own: parts.filter((d) => !d.group || d.group.slice(0, d.group.lastIndexOf(':')) === offer.id) }
   }
 
-  const standing = (offer: ModelOffer): Pick<LibraryItem, 'state' | 'progress' | 'problem' | 'size'> => {
+  const standing = (offer: ModelOffer): Pick<LibraryItem, 'state' | 'progress' | 'problem' | 'detail' | 'size'> => {
     const { parts, own } = queued(offer)
     if (own.length && parts.some(active)) {
       const live = new Set(parts.filter(active).map((d) => d.group))
@@ -51,8 +61,8 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
     }
     const missing = offer.files.filter((f) => !there(f))
     if (!missing.length) return { state: 'installed', size: sizeOf(offer.files.filter((f) => f.into === 'models')) }
-    const problem = refused.get(offer.id) ?? parts.find((d) => d.state === 'failed')?.problem
-    return { size: sizeOf(missing), ...(problem ? { state: 'failed', problem } : { state: 'available' }) }
+    const { problem, detail } = refused.get(offer.id) ?? parts.find((d) => d.state === 'failed') ?? {}
+    return { size: sizeOf(missing), ...(problem ? { state: 'failed', problem, ...(detail ? { detail } : {}) } : { state: 'available' }) }
   }
 
   /** `offer` as the library shows it; undefined for one that could not be shown or fetched. */
@@ -115,9 +125,11 @@ export function modelOffers({ models, downloads, dataDir, log }: OffersHost, lis
       refused.delete(id)
       void enqueue(offer)
         .catch((error: unknown) => {
-          const message = messageOf(error)
-          log(`download of ${id} failed: ${message}`, 'error')
-          refused.set(id, message)
+          log(`download of ${id} failed: ${messageOf(error)}`, 'error')
+          const { message, detail } = worded(error)
+          // What the system said, which the kernel sends beside its sentence.
+          const { said = detail } = error as Partial<RunError>
+          refused.set(id, { problem: message, ...(said ? { detail: said } : {}) })
         })
         .finally(changed)
     },

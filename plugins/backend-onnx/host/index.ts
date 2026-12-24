@@ -158,7 +158,7 @@ class OnnxBackend implements Backend {
 
   async generate(r: GenerateRequest, job: JobContext): Promise<Made> {
     const found = this.#found.find((f) => f.path === r.model)
-    if (!found) throw new Error('未找到该模型的文件')
+    if (!found) throw new Error('未找到该模型的文件，请更换模型，或在「模型库」中重新导入')
     const { model, path } = found
     const parts = Object.fromEntries(model.files.flatMap((f) => (f.part ? [[f.part, join(path, f.name)]] : [])))
     const file = join(r.dir, PICTURE)

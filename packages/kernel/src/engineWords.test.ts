@@ -5,6 +5,7 @@ import { answerOf, explain as explainWebUi } from '../../../plugins/backend-a111
 import { nodeFailure, startFailure, type NodeFailure } from '../../../plugins/backend-comfyui/host/failure.ts'
 import { runError } from '../../../plugins/backend-diffusers/host/failure.ts'
 import { explain as explainMoss } from '../../../plugins/backend-moss/host/failure.ts'
+import { ended as sdcppEnded } from '../../../plugins/backend-sdcpp/host/failure.ts'
 import type { GenerateHooks, Job } from './backend'
 import { gpuRunner } from './gpu/fixes'
 import { PluginError } from './pluginHost'
@@ -113,6 +114,14 @@ describe('a page shows of', () => {
       'CUDA error cudaErrorMemoryAllocation (out of memory) in cudaHostAlloc(&raw, total) at upload.cpp:265',
     ],
     [
+      'MOSS that something else killed',
+      moss('exited', 'moss-server 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）'),
+      'MOSS 本地引擎被系统或其他程序结束，内存不足时也会这样，请重试',
+      'exited',
+      [],
+      'moss-server 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',
+    ],
+    [
       'MOSS that the system killed',
       moss('exited', 'moss-server 意外退出，可能是内存不足（信号 SIGKILL）\nloaded in 8.1 s'),
       'MOSS 本地引擎意外退出，可能是内存不足，请关闭占用内存的程序后重试',
@@ -194,6 +203,15 @@ describe('a page shows of', () => {
       [SMALLER],
       `HTTP 500 RuntimeError ${CUDA_OOM}`,
     ],
+    // Forge: backend/loader.py's split_state_dict.
+    [
+      'Forge with a model of a family it does not know',
+      webui('ValueError', 'Failed to recognize model type!'),
+      'Forge 不支持模型「dreamshaper_8.safetensors」，或文件不完整，请更换模型',
+      'model',
+      [],
+      'HTTP 500 ValueError Failed to recognize model type!',
+    ],
     [
       'the WebUI for a reason not known here',
       webui('HTTPError', '403 Client Error: Forbidden for url: https://cdn.example.com/vae.pt?X-Amz-Signature=0f3c'),
@@ -218,6 +236,14 @@ describe('a page shows of', () => {
       'out_of_memory',
       [SMALLER],
       `KSampler (3): torch.AcceleratorError: ${CUDA_OOM}`,
+    ],
+    [
+      'ComfyUI that something else killed',
+      startFailure(new Error('ComfyUI 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）')) as RunError,
+      'ComfyUI 被系统或其他程序结束，内存不足时也会这样，请重试',
+      'exited',
+      [],
+      'ComfyUI 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',
     ],
     [
       'its own ComfyUI that the system killed as it started',
@@ -289,6 +315,22 @@ describe('a page shows of', () => {
       'out_of_memory',
       [SMALLER],
       'RuntimeError: cuBLASLt: CUDA_ERROR_OUT_OF_MEMORY',
+    ],
+    [
+      'stable-diffusion.cpp that something else killed',
+      sdcppEnded('stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）'),
+      'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样，请重试',
+      'exited',
+      [],
+      'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样（信号 SIGKILL）',
+    ],
+    [
+      'stable-diffusion.cpp that the system killed',
+      sdcppEnded('stable-diffusion.cpp 意外退出，可能是内存不足（信号 SIGKILL）'),
+      'stable-diffusion.cpp 意外退出，可能是内存不足：关闭其他程序后重试',
+      'exited',
+      [],
+      'stable-diffusion.cpp 意外退出，可能是内存不足（信号 SIGKILL）',
     ],
     [
       'Diffusers that the system killed',

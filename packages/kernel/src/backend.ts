@@ -109,6 +109,7 @@ import type { PaidCall, Paying, Price } from './paid'
 import type { ProviderHealth } from './providerHealth'
 import type { RequestFolders } from './requestFolders'
 import { PluginGone, RunFailure } from './runs'
+import { shownSaid } from './said'
 import {
   engineLimits,
   erase,
@@ -120,6 +121,7 @@ import {
   instruct,
   instructPlan,
   maskBox,
+  maskIssue,
   type EngineLimits,
   type EraseEngine,
   type EraseSpec,
@@ -840,6 +842,8 @@ export class Backends {
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
+  /** What an engine or the system said, as a page may show it (`shownWith`). */
+  readonly #shown: (said: string) => string
   readonly #credentials: (plugin: string, account: string | undefined) => PluginCredentials
   #declared: DeclaredBackend[] = []
   /** How to reach the plugins' backends, once the plugins are found. */
@@ -887,7 +891,9 @@ export class Backends {
     logWarning: (plugin: string, message: string) => void = () => undefined,
     naming?: (backend: string, id: string) => string,
     upright: (file: string) => Promise<string> = async (file) => file,
+    shown: (said: string) => string = (said) => shownSaid(said, []),
   ) {
+    this.#shown = shown
     this.#upright = upright
     this.#naming = naming
     this.#logWarning = logWarning
@@ -1228,10 +1234,15 @@ export class Backends {
     this.#keep(account, person)
   }
 
-  /** A backend's library changed; `null` when it is gone. Every backend's shows in the 引擎与平台 place. */
+  /**
+   * A backend's library changed; `null` when it is gone. Every backend's shows in the 引擎与平台 place, what the system or
+   * a site said of a download without the paths and addresses in it (`shownSaid`).
+   */
   library(backend: string, state: LibraryState | null): void {
-    if (state) this.#libraries.set(backend, state)
-    else this.#libraries.delete(backend)
+    if (state) {
+      const items = state.items.map((i) => (i.detail === undefined ? i : { ...i, detail: this.#shown(i.detail) }))
+      this.#libraries.set(backend, { ...state, items })
+    } else this.#libraries.delete(backend)
     this.#autoUpdate(backend)
     this.#emit()
   }
@@ -1394,20 +1405,31 @@ export class Backends {
     return this.#listed().filter((id) => this.#catalogs.get(id)?.models.some((m) => m.id === now))
   }
 
-  /** The backend `model` runs on for `account`, under any id a recipe may name it by; see resolvePlace. */
+  /** Whether `backend` lists `model`, by its id now, as one it cannot run (`ModelChoice.unfit`). */
+  #unfitAt(backend: string, model: string): boolean {
+    return this.#catalogs.get(backend)?.models.find((m) => m.id === model)?.unfit !== undefined
+  }
+
+  /**
+   * The backend `model` runs on for `account`, under any id a recipe may name it by; see resolvePlace. Not settled on one
+   * that cannot run it while another it may go to by itself has not said yet which models it runs: that one may run it.
+   */
   #placeOf(model: string, account: string | undefined): string | undefined {
     const now = this.#now('model', model)
     const { choices } = this.#person(account)
-    return resolvePlace(
+    const chosen = Object.hasOwn(choices, now) ? choices[now] : undefined
+    const place = resolvePlace(
       this.#offering(now),
-      Object.hasOwn(choices, now) ? choices[now] : undefined,
+      chosen,
       (id) => this.#billed(id),
       (id) =>
         !!this.#credentialsOf(
           this.#declared.find((d) => d.id === id),
           account,
-        ).missing || this.#catalogs.get(id)?.models.find((m) => m.id === now)?.unfit !== undefined,
+        ).missing || this.#unfitAt(id, now),
     )
+    const early = chosen === undefined && place !== undefined && this.#unfitAt(place, now) && this.#silent().some((d) => !d.billed)
+    return early ? undefined : place
   }
 
   /** Model `id` as the backend it runs on for `account` lists it; undefined while none does. */
@@ -1837,9 +1859,8 @@ export class Backends {
     const blocker = redrawBlocker(catalog, model, masked, going.extend)
     if (blocker) return { ok: false, reason: blocker }
     const bitmap = mask && 'data' in mask ? mask : null
-    if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
-      return { ok: false, reason: `蒙版是 ${bitmap.width}×${bitmap.height}，图片是 ${size.width}×${size.height}` }
-    }
+    const issue = bitmap && maskIssue(size, bitmap)
+    if (issue) return { ok: false, reason: issue }
     const goes = this.#redrawCall(asked, account, going, size, masked)
     if (goes && shownFor(goes.chosen.model, goes.call.task)) {
       return this.#withPlace(goes.call, goes.chosen, await this.#selectionCheck(goes.call, goes.chosen, size, mask))
@@ -2208,6 +2229,7 @@ export class Backends {
         bitmap: await codec.read(picture.file),
         ...(made.seed === undefined ? {} : { seed: made.seed }),
         ...(made.cost ? { cost: made.cost } : {}),
+        ...(made.note ? { note: made.note } : {}),
       }
     } finally {
       await rm(dir, { recursive: true, force: true })
@@ -2823,10 +2845,12 @@ export class Backends {
    */
   #unplaced(recipe: Named): Error {
     const offering = this.#offering(recipe.model)
+    const now = this.#now('model', recipe.model)
+    // Those that offer it cannot run it, or none does: one still starting may.
+    if (offering.every((id) => this.#unfitAt(id, now)) && this.#coming({ model: recipe.model })) return new Starting()
     const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
     if (offering.length > 1) return new Error(`「${this.#nameOf(recipe)}」可以在${names}运行：先在「运行于」中选择`)
     if (offering.length === 1) return new Error(`「${this.#nameOf(recipe)}」只能在按时计费的${names}运行：先在「运行于」中选择`)
-    if (this.#coming({ model: recipe.model })) return new Starting()
     return new Error(`${this.#unoffered(recipe)}：在「模型库」中查找`)
   }
 
@@ -3108,7 +3132,12 @@ export class Backends {
       if (!picture) throw new Error('引擎没有返回图片')
       const bitmap = await codec.read(picture.file)
       if (handed !== undefined) await calls.taken?.(backend, handed)
-      return { bitmap, seed: made.seed ?? o.seed ?? 0, ...(made.cost ? { cost: made.cost } : {}) }
+      return {
+        bitmap,
+        seed: made.seed ?? o.seed ?? 0,
+        ...(made.cost ? { cost: made.cost } : {}),
+        ...(made.note ? { note: made.note } : {}),
+      }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

@@ -1,5 +1,5 @@
 import { mkdtempSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -606,6 +606,35 @@ describe('EditSteps.check', () => {
     const { signal } = new AbortController()
     await steps.run(job([step('s')]), { signal, pay, progress: () => {}, store, origin: PERSON, named: {} })
     expect((store.mock.calls[0]![1] as NotedMade).outputs.map((o) => o.note)).toEqual([undefined, '可能残留标记色'])
+  })
+
+  it.each([
+    ['the file it made, only what was said of that one', (files: string[]) => files[1]!, '甲'],
+    ['a file of the plugin’s own, all that was said', (_: string[], dir: string) => join(dir, 'own.png'), '乙；甲'],
+  ])('keeps what the engine said in a task for a step: of %s', async (_, chosen, note) => {
+    const said = ['乙', '甲']
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const { run, dir } = args[1] as StepRunScope
+          const files: string[] = []
+          for (let i = 0; i < 2; i++) files.push((await steps.engine(PLUGIN, run, 'remove-background', {})).outputs[0]!.file)
+          const path = chosen(files, dir)
+          await writeFile(path, '')
+          return { outputs: [{ path, kind: 'image', width: 8, height: 6 }] }
+        },
+      },
+      {
+        task: async (_call, dir) => ({
+          outputs: [{ file: join(dir, 'made.png'), mime: 'image/png', kind: 'image', width: 8, height: 6 }],
+          note: said.shift()!,
+        }),
+      },
+    )
+    const store = storing()
+    const { signal } = new AbortController()
+    await steps.run(job([step('s')]), { signal, pay, progress: () => {}, store, origin: PERSON, named: {} })
+    expect((store.mock.calls[0]![1] as NotedMade).outputs.map((o) => o.note)).toEqual([note])
   })
 
   it('checks a plan’s redraw through a mask painted at another size as drawn at the size of the call', async () => {

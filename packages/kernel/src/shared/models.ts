@@ -493,6 +493,8 @@ export interface LibraryModel {
   capabilities: Capability[]
   /** Why none of them can run it here (`ModelChoice.unfit`), as the first says it. */
   unfit?: string
+  /** With none that can run it as it is, how many things one of them still lacks for it (`ModelChoice.lacking`), and which. */
+  lacking?: { count: number; why: string }
   /** A platform's model: each platform that offers it, with what a run costs and about how many seconds it takes there. */
   platforms?: { backend: string; prices?: Price[]; seconds?: number }[]
   missing?: MissingPart[]

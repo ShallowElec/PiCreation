@@ -47,7 +47,11 @@ export function unmade(said: string): RunError {
 const killed = (why: string) => /^.*可能是内存不足/.test(why)
 
 /** sd-server ended during a run; `why` is the app's line of how, then its own last ones. */
-export const ended = (why: string): RunError => failure('exited', killed(why) ? `${ENDED}，可能是${RAM_SHORT}` : ENDED, why)
+export const ended = (why: string): RunError => {
+  if (killed(why)) return failure('exited', `${ENDED}，可能是${RAM_SHORT}`, why)
+  const other = /^.*被系统或其他程序结束/.test(why)
+  return failure('exited', other ? 'stable-diffusion.cpp 被系统或其他程序结束，内存不足时也会这样，请重试' : ENDED, why)
+}
 
 /**
  * sd-server did not start with model `name`, by `error`. It ran before without one, so where it ended by itself it is the

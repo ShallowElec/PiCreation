@@ -231,8 +231,35 @@ it('offers nothing where the plugin fails to list its offers, and logs why', asy
   expect(logged).toEqual(['offers of models: they could not be listed: no table'])
 })
 
-it('says why a download the queue refuses did not start', async () => {
+it('says that a download the queue refuses did not start, with its English behind the sentence', async () => {
   const { lib } = await open([offer(EDITOR.id, part('model', 60, { file: '../model' }))])
   lib.download(EDITOR.id)
-  await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'failed', problem: expect.stringContaining('outside its folder') }))
+  const told = { state: 'failed', problem: '操作未完成，请重试', detail: expect.stringContaining('outside its folder') }
+  await vi.waitFor(() => expect(item(lib)).toMatchObject(told))
+})
+
+it.each([
+  ['the queue refuses', 'refuse'],
+  ['failed', 'fail'],
+] as const)('keeps what the system said of a download %s behind the sentence', async (_, how) => {
+  close = async () => {}
+  const why = { problem: '磁盘空间不足', detail: 'ENOSPC: no space left on device' }
+  const failed = { id: 'd', file: '/models/editor/model', state: 'failed', ...why } as DownloadInfo
+  const refused = Object.assign(new Error(why.problem), { said: why.detail })
+  const lib = modelOffers(
+    {
+      dataDir: '/data',
+      log: () => {},
+      models: { dir: '/models', list: () => [], onChange: () => () => {} },
+      downloads: {
+        enqueue: () => Promise.reject(refused),
+        list: () => (how === 'fail' ? [failed] : []),
+        onProgress: () => () => {},
+        cancel: () => {},
+      },
+    },
+    () => [offer(EDITOR.id, part('model', 60))],
+  )
+  if (how === 'refuse') lib.download(EDITOR.id)
+  await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'failed', ...why }))
 })

@@ -27,7 +27,7 @@ const DRAWINGS = new Set<Capability | undefined>([undefined, 'text-to-image', 'i
  */
 export function serverCall(r: GenerateRequest, sources: Map<string, Source>, output: string): ServerCall {
   const model = sources.get(r.model)
-  if (!model) throw new Error('未找到该模型的文件')
+  if (!model) throw new Error('未找到该模型的文件，请更换模型，或在「模型库」中重新导入')
   if (r.task === 'remove-background') return { method: 'remove_background', params: { model, input: input(r), output } }
   if (r.task === 'segment') return { method: 'segment', params: { model, input: input(r), points: points(r.params?.['points']), output } }
   if (r.task === 'instruct-edit')

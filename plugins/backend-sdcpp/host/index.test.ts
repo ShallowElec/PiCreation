@@ -612,6 +612,34 @@ describe('runs', () => {
     await expect(backend.generate(request({ model: FLUX.path }), job())).rejects.toThrow('缺少 T5-XXL、Flux VAE')
   })
 
+  it.each([
+    ['starts sd-server again after five runs when little memory is left', 4, [1, 1, 1, 1, 1, 2]],
+    ['keeps sd-server running while memory is plenty', 16, [1, 1, 1, 1, 1, 1]],
+  ])('%s', async (_, left, servers) => {
+    const available = vi.spyOn(process, 'availableMemory').mockReturnValue(left * GIB)
+    const { backend, programs } = await setUp('cpu', [SDXL])
+    const used = new Set<Supervised>()
+    const counts: number[] = []
+    for (let i = 0; i < 6; i++) {
+      await backend.generate(request({}), job())
+      for (const program of programs.keys()) used.add(program)
+      counts.push(used.size)
+    }
+    expect(counts).toEqual(servers)
+    available.mockRestore()
+  })
+
+  it('counts the runs anew once sd-server was stopped for another runtime', async () => {
+    const available = vi.spyOn(process, 'availableMemory').mockReturnValue(4 * GIB)
+    const { backend, gpu, programs } = await setUp('cpu', [SDXL])
+    for (let i = 0; i < 5; i++) await backend.generate(request({}), job())
+    const [before] = programs.keys()
+    await gpu.free()
+    await backend.generate(request({}), job())
+    expect([...programs.keys()]).toEqual([before])
+    available.mockRestore()
+  })
+
   it('stops sd-server when another runtime needs the GPU, and starts it again at the next run', async () => {
     const { backend, gpu, programs } = await setUp('vulkan', [SDXL])
     await backend.generate(request({}), job())

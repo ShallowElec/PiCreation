@@ -9,7 +9,7 @@ import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-ap
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { OWNER } from '../auth'
-import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
+import { Backends, Starting, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
@@ -1994,6 +1994,21 @@ it.each([
     await vi.waitFor(() => expect(offered()?.ready).toBe(false), WAIT)
     const b = offered()
     expect(b && { state: engineState(b), busy: b.busy }).toEqual({ state: 'starting', busy: words })
+  } finally {
+    await liar.close()
+  }
+})
+
+it('says that a worker’s engine is starting when a check of a run there finds it so', async () => {
+  const c = await client()
+  const liar = await lyingWorker([])
+  liar.answers['/rpc/backendCheck'] = { ok: false, reason: '正在加载模型', starting: true }
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const failure = await c.backends.check(job(2), () => null).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Starting)
+    expect(failure).toHaveProperty('message', '正在加载模型')
   } finally {
     await liar.close()
   }

@@ -548,6 +548,7 @@ export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends
     const [at] = [...engines.filter((b) => recommends(b, envs)), ...engines.filter((b) => !recommends(b, envs))] as [BackendSummary]
     return { ...own, state: 'uninstalled', why: at.ownName ?? at.name, at }
   }
+  if (m.lacking) return { ...own, state: 'partial', why: m.lacking.why }
   // A missing part or a newer version says more of a file whose engine is only not running.
   if (m.state !== 'ready' || runs.some((b) => b.ready)) return own
   // The synthetic fallback above is always ready, so each remaining run is a known backend.
