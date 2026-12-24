@@ -4,6 +4,7 @@
  */
 import { IMAGE, nameFromPrompt, readImage, replacedLine, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import { relabelled } from '@picreation/kernel/shared/aiLabel'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { PictureInfo } from '@picreation/kernel/shared/api'
 import { SOURCE_BYTES, SOURCE_TOO_LARGE } from '@picreation/kernel/shared/calls/assets'
 import { choicesNamed } from '@picreation/kernel/shared/exported'
@@ -11,10 +12,11 @@ import { api, randomId } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { bounds, nodeRect, placeAround } from '../canvas/geometry'
 import type { Source } from '../canvas/incoming'
-import { personOf, type Store } from '../store'
+import { holds, personOf, type Store } from '../store'
 import { toast } from '../toast'
 import { allRects, begin, came, type Begun } from './added'
-import { connect, remove, send, worded, type Refusal } from './commands'
+import { chooseFile } from './files'
+import { connect, failed, remove, send, worded } from './commands'
 import { NODE_SIZE } from './image'
 
 /** The picture formats a project stores. */
@@ -63,6 +65,22 @@ async function bring(source: Source): Promise<string> {
   const type = url.slice(5, url.indexOf(';'))
   const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1).replace(/\s/g, '')), (c) => c.charCodeAt(0))
   return api.importImage(IMPORTABLE.has(type) ? bytes : await pngOf(new Blob([bytes])))
+}
+
+/** Asks for a file to put in the place of imported picture `id` (`image.replace`), and says what keeps it out. */
+export async function replacePicture(store: Store, id: string): Promise<void> {
+  if (!holds(store.state, 'edit')) return
+  const documentId = store.state.documentId
+  const file = await chooseFile('.png,.jpg,.jpeg,.webp')
+  if (!file || !holds(store.state, 'edit') || store.state.documentId !== documentId) return
+  try {
+    const asset = await bring({ file })
+    const { width, height } = await api.pictureInfo(asset)
+    // Another project may have been opened while the file was read: the kernel refuses a command for this one then.
+    await send('image.replace', { id, asset, width, height }, undefined, undefined, documentId)
+  } catch (error) {
+    failed(error)
+  }
 }
 
 /** `url` when it is a picture in itself, which the page can show as it is. */
@@ -118,7 +136,7 @@ export interface Arriving {
   asked?: boolean
   begun?: Begun | undefined
   /** Why it did not come in, and what tries again where that may help. */
-  notMade?: (Refusal & { retry?(): void }) | undefined
+  notMade?: (Worded & { retry?(): void }) | undefined
 }
 
 type Shape = { width: number; height: number }
@@ -260,7 +278,7 @@ export async function importPictures(
   const keysOf = (these: readonly Dropped[]) => new Set(these.map((f) => f.card.key))
   const waiting = ({ card }: Dropped) => store.state.arriving.some((a) => a.key === card.key)
   /** Has the cards of `these` say why they did not come in; 重试 on one asks again for all of them not closed since. */
-  const refuse = (these: readonly Dropped[], why: Refusal, retry: () => Promise<string[]>) => {
+  const refuse = (these: readonly Dropped[], why: Worded, retry: () => Promise<string[]>) => {
     const anew = () => {
       begun = begin(store)
       change(store, keysOf(these), { begun })
@@ -295,7 +313,7 @@ export async function importPictures(
       if (personOf(store.state) !== person) return
       // The answer may be that of the first time, or the kernel have stopped before it had them in the project's file.
       const isOld = again || store.state.documentId !== documentId
-      if (isOld && !ids.some((made) => store.state.doc.nodes[made])) return refuse(stored, { said: '图片已被删除，请重试' }, anew)
+      if (isOld && !ids.some((made) => store.state.doc.nodes[made])) return refuse(stored, { message: '图片已被删除，请重试' }, anew)
       leave(store, keysOf(stored))
       const unwanted = ids.filter((_, i) => closed[i])
       if (unwanted.length) void remove(unwanted)
@@ -326,7 +344,7 @@ export async function importPictures(
           const found = await workflow(source.file)
           if (found) read.push({ file, ...found })
           // Asked again, it is still none.
-          else change(store, keysOf([file]), { notMade: { said: '不是 ComfyUI 工作流' } })
+          else change(store, keysOf([file]), { notMade: { message: '不是 ComfyUI 工作流' } })
         } else {
           const asset = await bring(source)
           read.push({ file, asset, name: card.name, info: await api.pictureInfo(asset) })

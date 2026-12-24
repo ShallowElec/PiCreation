@@ -2,9 +2,11 @@ import { builtinCommands, CommandBus, type Invocation, type ProjectDocument } fr
 import { expect, it } from 'vitest'
 import { APP_NODE_TYPES } from '../appManifest'
 import { appCommands } from '../commands'
+import { card, file, setup, shot } from '../fakeFilm'
 import { NodeTypes } from '../nodeTypes'
 import type { Session } from '../session'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, replaceEpisode, type Episode } from '../shared/film'
+import { editCut } from '../shared/editCut'
 import { IMAGE } from '../shared/image'
 import { emptyCut, type Cut, type FilmSource } from '../shared/timeline'
 import { peerMedia, snapshot, writeItem } from './document'
@@ -30,6 +32,14 @@ const episode = (id: string, name: string, n: string) => {
     cuts: [{ ...emptyCut('cut-1', name), clips: [{ ...clip, transition: 'cut' as const }] }],
   }
 }
+const host = (bus: CommandBus) =>
+  ({
+    documentId: '11111111-1111-4111-8111-111111111111',
+    project: { name: '潮汐来信' },
+    bus,
+    execute: (request: Invocation) => bus.execute({ ...request, actor: 'user:peer' }),
+    written: () => Promise.resolve(),
+  }) as unknown as Session
 /** A film of two episodes on the real bus, with the records of `damaged` as its file held them, and these cards on the canvas. */
 const session = (damaged: Record<string, Record<string, unknown>> = {}, cards: ProjectDocument['nodes'] = {}) => {
   const { film } = readFilm({})
@@ -42,7 +52,7 @@ const session = (damaged: Record<string, Record<string, unknown>> = {}, cards: P
     ]),
   )
   const types = new NodeTypes(APP_NODE_TYPES)
-  const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
+  const bus = new CommandBus([...builtinCommands, ...appCommands(() => null)], {
     newId: () => 'unused',
     document: { nodes: { ...nodes, ...cards }, edges: {} },
     onListenerError: (error) => {
@@ -50,13 +60,7 @@ const session = (damaged: Record<string, Record<string, unknown>> = {}, cards: P
     },
     check: (changes, document) => types.check(changes, document),
   })
-  return {
-    documentId: '11111111-1111-4111-8111-111111111111',
-    project: { name: '潮汐来信' },
-    bus,
-    execute: (request: Invocation) => bus.execute({ ...request, actor: 'user:peer' }),
-    written: () => Promise.resolve(),
-  } as unknown as Session
+  return host(bus)
 }
 
 it.each([
@@ -75,7 +79,8 @@ it.each([
 
 it.each<[string, string, Partial<Episode>]>([
   ['script', '起风了。', { story: { title: '灯塔', script: '起风了。', shots: [] } }],
-  ['cut', JSON.stringify(emptyCut('cut-1', '粗剪')), { cuts: [emptyCut('cut-1', '粗剪')] }],
+  // Emptied by hand it stays empty, and does not follow the storyboard again.
+  ['cut', JSON.stringify(emptyCut('cut-1', '粗剪')), { cuts: [{ ...emptyCut('cut-1', '粗剪'), edited: true }] }],
 ])('writes a member’s %s into the episode they were shown, and nothing else', async (kind, value, change) => {
   const at = session()
   const { film } = readFilm(at.bus.document.nodes)
@@ -83,6 +88,33 @@ it.each<[string, string, Partial<Episode>]>([
   const item = snapshot(at, project, opened).items.find((item) => item.kind === kind)!
   await writeItem(at, 'bob', item, value, opened)
   expect(readFilm(at.bus.document.nodes).film).toEqual(replaceEpisode(film, { ...film.episodes[1]!, ...change }))
+})
+
+it('shows a peer what the shots play in a cut nobody has edited, and stores only their trim of it', async () => {
+  const film = setup([card('picture', [file('1')])], { shots: [shot('s1'), shot('s2')] })
+  const at = host(film.bus)
+  const item = snapshot(at, project, { cuts: {} }).items.find((item) => item.kind === 'cut')!
+  const shown = JSON.parse(item.value) as Cut
+  expect(shown.clips).toMatchObject([{ id: 's1', source: { asset: file('1') }, frames: 72 }, { id: 's2' }])
+  const trimmed = editCut(shown, { type: 'rippleTrim', clip: 's1', frames: 24 })
+  await writeItem(at, 'bob', item, JSON.stringify(trimmed), { cuts: {} })
+  expect(film.episode().cuts[0]!.clips[0]).toEqual({
+    ...{ id: 's1', shotId: 's1', frames: 24, speed: 1, volume: 1 },
+    ...{ fit: 'cover', transition: 'cut', transitionFrames: 0 },
+  })
+})
+
+it('has a comment stay where it was shown last as a peer deletes the clip it is on', async () => {
+  const at = session()
+  const { nodes } = at.bus.document
+  const { film } = readFilm(nodes)
+  const review = { id: 'note', cutId: 'cut-1', created: 1, text: '太暗', author: '导演', assignee: '', status: 'open' as const }
+  const reviews = [{ ...review, time: 9, clip: { id: 'clip', time: 0.5 } }]
+  const args = filmEdit(film, replaceEpisode(film, { ...film.episodes[0]!, reviews }), nodes, 1)
+  at.bus.execute({ command: 'film.save', args, actor: 'user' })
+  const item = snapshot(at, project, { cuts: {} }).items.find(({ kind }) => kind === 'cut')!
+  await writeItem(at, 'bob', item, JSON.stringify({ ...JSON.parse(item.value), clips: [] }), { cuts: {} })
+  expect(readFilm(at.bus.document.nodes).film.episodes[0]).toMatchObject({ cuts: [{ clips: [] }], reviews: [{ time: 0.5 }] })
 })
 
 /** A project with a video on the canvas, what a member is offered of it, and how they put a source into the cut. */

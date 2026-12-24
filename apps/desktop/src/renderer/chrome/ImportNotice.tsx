@@ -109,7 +109,7 @@ function ModelLine({ store, pictures }: { store: Store; pictures: { id: string; 
   const need = lacking.flatMap((l) => l.needs).find((n) => n.kind === 'model')
   const ids = pictures.map((p) => p.id)
   if (!need) return <SwapModel store={store} ids={ids} />
-  return <ModelWays store={store} need={need} pictures={ids} onUse={() => void act.setRecipes(store, fills)} />
+  return <ModelWays store={store} need={need} pictures={ids} onUse={() => act.setRecipes(store, fills)} />
 }
 
 /**

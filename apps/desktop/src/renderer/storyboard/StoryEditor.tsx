@@ -3,12 +3,16 @@
  * Saves only to the project through `useStory(store)` and creates ordinary unrun canvas cards only when the user
  * triggers 「添加到画布」, keeping the script and shot list editable afterwards.
  */
-import type { ProjectDocument } from '@picreation/core'
+import { CommandError, type ProjectDocument } from '@picreation/core'
 import { activeEpisode, filmId, openFilm, readFilm, type FilmEdit, type OpenFilm } from '@picreation/kernel/shared/film'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
-import { shotLength, withLength } from '@picreation/kernel/shared/shotLength'
-import { shotShows, shotsWithCards, type Version } from '@picreation/kernel/shared/shots'
+import { withJoined } from '@picreation/kernel/shared/editCut'
+import { cutWithout, shotRuns, takenOut } from '@picreation/kernel/shared/followCut'
+import { canMergeShots } from '@picreation/kernel/shared/joinShots'
+import { withNextJoined, withShotLength, withShotMoved } from '@picreation/kernel/shared/shotEdits'
+import { readSeconds, shotLength, withLength } from '@picreation/kernel/shared/shotLength'
+import { allCardsOf, shotShows, type Version } from '@picreation/kernel/shared/shots'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -16,7 +20,8 @@ import { send } from '../actions/commands'
 import { randomId } from '../bridge'
 import { toWorld } from '../canvas/camera'
 import type { View } from '../canvas/view'
-import { useFilm } from '../film/project'
+import { alsoDeleted } from '../film/names'
+import { useFilm, type FilmEditor } from '../film/project'
 import { PanelButton } from '../chrome/PanelButton'
 import { agentAccessLabel, listAgentTokens } from '../chrome/settings/ExternalAgents'
 import { shotSettings } from '../film/shotSettings'
@@ -28,10 +33,11 @@ import { chooseShot, holds, shotAmong, useStore, type Store } from '../store'
 import { toast } from '../toast'
 import { boardsOf, referenceChoices } from './apply'
 import { BoardWorkspace, type BoardFilter, type BoardLayout } from './BoardWorkspace'
+import { ConfirmBar, type Question } from './ConfirmBar'
 import { newShot, useStory, type StoryShot } from './draft'
 import { agentRequest, agentSelectionRequest, readShots } from './plan'
 import { ScriptWorkspace, type SelectionSpan, type StoryRequestAgent } from './ScriptWorkspace'
-import { canMergeShots, mergeShots, reorderShots, splitShot } from './shotEditing'
+import { reorderShots, splitShot } from './shotEditing'
 import './storyEditor.css'
 
 const THUMB_WIDTH: ThumbWidth = 512
@@ -41,13 +47,6 @@ interface ShotMedia {
   url: string | null
   nodeId?: string
   name?: string
-}
-
-interface PendingConfirm {
-  text: string
-  actionLabel: string
-  danger?: boolean
-  run(): void
 }
 
 interface ShotRefStatus {
@@ -153,7 +152,7 @@ export function ShotThumbImage({ src, alt, fallback }: { src: string; alt: strin
   return <img className="story-thumb-img" src={src} alt={alt} draggable={false} onError={() => setBroken(true)} />
 }
 
-const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
+const hasShotData = (shot: StoryShot): boolean =>
   Boolean(
     shot.number.trim() ||
     shot.action.trim() ||
@@ -165,20 +164,19 @@ const hasShotData = (shot: StoryShot, linkedId: string | undefined): boolean =>
     shot.source.trim() ||
     shot.size?.trim() ||
     shot.camera?.trim() ||
-    shot.imageIds.length ||
-    linkedId,
+    shot.imageIds.length,
   )
 
 export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script' | 'board'; view?: Pick<View, 'camera' | 'viewport'> }) {
-  const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const onServer = useStore(store, (s) => Boolean(s.server))
   const mayBrowseAgents = useStore(store, (s) => holds(s, onServer ? 'own' : 'admin'))
   const visible = useStore(store, (s) => s.place.place === 'canvas')
   const { film, plan, change, closed, flush, apply, linked } = useStory(store)
   const mayEdit = useStore(store, (s) => holds(s, 'edit')) && !closed
-  // The episode's versions, takes and drafts, which are records of their own.
+  // The episode's versions, drafts and cuts, which are records of their own, and the project with what is not saved yet.
   const records = useFilm(store)
+  const { doc } = records
   const side = usePanel(store, 'right')
 
   const [scriptFocus, setScriptFocus] = useState(false)
@@ -193,7 +191,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
   const [importOpen, setImportOpen] = useState(false)
   const [importedText, setImportedText] = useUnsent(store, 'shot table', '')
   const [localError, setLocalError] = useState('')
-  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
+  const [pendingConfirm, setPendingConfirm] = useState<Question | null>(null)
   // What the one page says or asks is not the other's.
   const [shownMode, setShownMode] = useState(mode)
   if (shownMode !== mode) {
@@ -201,15 +199,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setLocalError('')
     setPendingConfirm(null)
   }
-  /** While the page sends an edit of its own, nothing in it takes a press or a key. */
-  const [sending, setBusy] = useState(false)
-  /**
-   * While 版本与建议 saves, the script takes no words, which it would write over, but keeps the keys. With the connection
-   * lost there is no telling when that ends, so the script is free again.
-   */
-  const [keeping, setKeeping] = useState(false)
-  const online = useStore(store, (s) => s.online)
-  const busy = sending || (keeping && online)
+  const [busy, setBusy] = useState(false)
   const [requestAgents, setRequestAgents] = useState<StoryRequestAgent[] | null>(null)
   const [requestLoading, setRequestLoading] = useState(false)
   const [requestError, setRequestError] = useState('')
@@ -242,11 +232,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     setSubmittedRequest(null)
   }, [episode.suggestions, pendingRequest, submittedRequest])
 
-  const lengthOf = (shot: StoryShot) => shotLength(doc, shot, backend)
+  const lengthOf = (shot: StoryShot) => ({ ...shotLength(doc, shot, backend), ...shotRuns(doc, shot, backend) })
 
   const locateAllOnCanvas = () => {
     const cards = plan.shots.flatMap((shot) => linked(shot.id) ?? [])
-    if (cards.length) void goTo(store, { cards, sight: boardsOf(doc, cards) })
+    if (cards.length) goTo(store, { cards, sight: boardsOf(doc, cards) })
   }
 
   const applyToCanvas = async () => {
@@ -259,7 +249,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       const { frame, pictures } = await apply(at)
       // The header can have taken the person elsewhere meanwhile, where they stay. The frame, for its name, the script and
       // the notes show with the pictures.
-      if (store.state.workspace === 'board') await goTo(store, { cards: pictures, sight: [frame] })
+      if (store.state.workspace === 'board') goTo(store, { cards: pictures, sight: [frame] })
     } catch (reason) {
       setLocalError((reason instanceof Error && reason.message) || '添加到画布失败，请重试')
     } finally {
@@ -443,10 +433,8 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError(reason instanceof Error ? reason.message : '无法读取分镜表，请检查格式')
       return
     }
-    const commit = () => {
-      const created = parsed.map((shot) => newShot(shot))
-      change((prev) => ({ ...prev, shots: created }))
-      setLocalError('')
+    const commit = async () => {
+      if (!(await editShots('shot.replace', { episode: episode.id, shots: parsed.map((shot) => newShot(shot)) }, '未替换'))) return
       if (sourceKind === 'import') {
         setImportOpen(false)
         setImportedText('')
@@ -455,14 +443,14 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     }
     if (plan.shots.length > 0) {
       setPendingConfirm({
-        text: `${sourceKind === 'split' ? '按行拆分' : '导入分镜'}将替换现有 ${plan.shots.length} 个镜头，确认继续？`,
+        text: `${sourceKind === 'split' ? '按行拆分' : '导入分镜'}将替换现有 ${plan.shots.length} 个镜头${goesWith(plan.shots)}，确认继续？`,
         actionLabel: '确认替换',
         danger: true,
-        run: commit,
+        run: () => void commit(),
       })
       return
     }
-    commit()
+    void commit()
   }
 
   const extractSelection = (text: string, start: number, end: number, openBoard: boolean) => {
@@ -493,24 +481,47 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     change({ ...plan, shots: plan.shots.map((shot) => (shot.id === id ? edit(shot) : shot)) })
   }
 
-  const moveShot = (index: number, direction: -1 | 1) => {
+  /** Edits the shots with the cuts and the cards they are in, as one step that is saved like any other; says why if it cannot. */
+  const editEpisode = (edit: Parameters<FilmEditor['changeEpisode']>[0]) => {
     if (!mayEdit || busy) return
-    change((prev) => {
-      const target = index + direction
-      if (target < 0 || target >= prev.shots.length) return prev
-      const next = [...prev.shots]
-      const moved = next[index]
-      const swapped = next[target]
-      if (!moved || !swapped) return prev
-      next[index] = swapped
-      next[target] = moved
-      return { ...prev, shots: next }
-    })
+    setLocalError('')
+    try {
+      void records.changeEpisode(edit)
+    } catch (refusal) {
+      if (!(refusal instanceof CommandError)) throw refusal
+      setLocalError(refusal.message)
+    }
+  }
+
+  /**
+   * Has a command change a shot with its cards, once the page's own words are saved, so that undo takes both back in order.
+   * False when it was refused, or the page has not heard of it. `unsaved` says what is not done while they cannot be saved.
+   */
+  const editShots = async (command: `shot.${string}`, args: object, unsaved: string): Promise<boolean> => {
+    if (!mayEdit || busy) return false
+    setLocalError('')
+    if (!(await flush())) {
+      setLocalError(`保存失败，${unsaved}`)
+      return false
+    }
+    const { documentId } = store.state
+    const outcome = await send(command, args)
+    return outcome.ok && store.received(documentId, outcome.rev)
+  }
+
+  const setLength = (id: string, text: string) => {
+    const shot = plan.shots.find((shot) => shot.id === id)
+    if (!shot || !lengthOf(shot).inCut) return editShot(id, (shot) => withLength(shot, text))
+    const seconds = text.trim() ? readSeconds(text) : null
+    if (seconds === undefined) return setLocalError(`无法识别时长「${text.trim()}」`)
+    editEpisode((doc, episode) => ({ episode: withShotLength(doc, episode, id, seconds) }))
   }
 
   const reorderShot = (from: number, to: number) => {
-    if (!mayEdit || busy) return
-    change((prev) => ({ ...prev, shots: reorderShots(prev.shots, from, to) }))
+    const shot = plan.shots[from]
+    const order = reorderShots(plan.shots, from, to).map(({ id }) => id)
+    const at = shot ? order.indexOf(shot.id) : from
+    if (shot && at !== from) editEpisode((doc, episode) => ({ episode: withShotMoved(doc, episode, shot.id, order[at - 1] ?? null) }))
   }
 
   const splitBoardShot = (id: string, at: number) => {
@@ -538,31 +549,30 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
       setLocalError('没有下一镜可合并')
       return
     }
-    const checked = canMergeShots(current, next, shotsWithCards(doc.nodes))
+    const checked = canMergeShots(current, next)
     if (!checked.ok) {
       setLocalError(checked.reason)
       return
     }
-    change((prev) => {
-      const at = prev.shots.findIndex((shot) => shot.id === id)
-      const first = prev.shots[at]
-      const second = prev.shots[at + 1]
-      if (!first || !second) return prev
-      const check = canMergeShots(first, second, shotsWithCards(doc.nodes))
-      if (!check.ok) return prev
-      const shots = [...prev.shots]
-      shots.splice(at, 2, mergeShots(first, second))
-      return { ...prev, shots }
-    })
-    setLocalError('')
+    const run = () => editEpisode((doc, episode) => withNextJoined(doc, episode, id))
+    const lost = alsoGone(0, (cut) => withJoined(cut, current.id, next.id))
+    if (!lost) return run()
+    const numbers = `${shotDisplayNumber(current, index)} 和 ${shotDisplayNumber(next, index + 1)}`
+    setPendingConfirm({ text: `合并镜头 ${numbers}${lost}？`, actionLabel: '合并', danger: true, run })
   }
+
+  /** What is deleted besides, for the question before: `cards`, and what `change` takes out of the cuts. */
+  const alsoGone = (cards: number, change: Parameters<typeof takenOut>[2]) => alsoDeleted({ cards, ...takenOut(doc, episode, change) })
+  const goesWith = (shots: readonly StoryShot[]) =>
+    alsoGone(allCardsOf(doc.nodes, new Set(shots.map(({ id }) => id))).length, (cut) => cutWithout(doc, cut, shots))
 
   const removeShot = (shot: StoryShot, index: number) => {
     if (!mayEdit || busy) return
-    const doRemove = () => change((prev) => ({ ...prev, shots: prev.shots.filter((item) => item.id !== shot.id) }))
-    if (hasShotData(shot, linked(shot.id))) {
+    const doRemove = () => void editShots('shot.delete', { shots: [shot.id] }, '未删除')
+    const others = goesWith([shot])
+    if (others || hasShotData(shot)) {
       setPendingConfirm({
-        text: `删除镜头 ${shotDisplayNumber(shot, index)}？`,
+        text: `删除镜头 ${shotDisplayNumber(shot, index)}${others}？`,
         actionLabel: '删除',
         danger: true,
         run: doRemove,
@@ -572,14 +582,11 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
     doRemove()
   }
 
-  /** Has the shot show one of its versions, once the page's own words are saved, so undo takes them back in order. */
-  const chooseVersion = async (shot: string, { card, result }: Version) => {
-    if (mayEdit && !busy && (await flush())) await send('shot.use', { shot, card, asset: result.asset })
-  }
+  const chooseVersion = (shot: string, { card, result }: Version) => editShots('shot.use', { shot, card, asset: result.asset }, '未选用')
 
   const locateShotInScript = (shot: string) => {
     setLocateShotId(shot)
-    void goTo(store, { workspace: 'script', shot })
+    goTo(store, { workspace: 'script', shot })
   }
 
   const drafts = episode.suggestions?.length ?? 0
@@ -598,27 +605,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
 
   return (
     <div className="story-workspace">
-      {pendingConfirm && (
-        <div className="story-banner confirm" role="alert">
-          <span>{pendingConfirm.text}</span>
-          <div className="story-banner-actions">
-            <button type="button" className="story-btn sm" onClick={() => setPendingConfirm(null)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className={pendingConfirm.danger ? 'story-btn sm danger' : 'story-btn sm primary'}
-              onClick={() => {
-                const run = pendingConfirm.run
-                setPendingConfirm(null)
-                run()
-              }}
-            >
-              {pendingConfirm.actionLabel}
-            </button>
-          </div>
-        </div>
-      )}
+      {pendingConfirm && <ConfirmBar question={pendingConfirm} onClose={() => setPendingConfirm(null)} />}
 
       {localError && (
         <div className="story-banner danger" role="alert">
@@ -631,7 +618,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
         </div>
       )}
 
-      <div className="story-content" inert={sending} aria-busy={busy || undefined}>
+      <div className="story-content" inert={busy} aria-busy={busy || undefined}>
         {mode === 'script' ? (
           <ScriptWorkspace
             // Someone's undo can turn the page to another episode while a person types: the rest must not go into its script.
@@ -714,15 +701,15 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             onImportTable={() => replaceShotsFromText(importedText, 'import')}
             onAddShot={addBlankShot}
             onUpdateShot={(id, patch) => editShot(id, (shot) => ({ ...shot, ...patch }))}
-            onSetLength={(id, text) => editShot(id, (shot) => withLength(shot, text))}
-            onMoveShot={moveShot}
+            onSetLength={setLength}
+            onMoveShot={(index, direction) => reorderShot(index, index + direction)}
             onReorderShot={reorderShot}
             onSplitShot={splitBoardShot}
             onMergeShot={mergeBoardShot}
             onRemoveShot={removeShot}
             onUse={(shot, version) => void chooseVersion(shot, version)}
             onApply={() => void applyToCanvas()}
-            onLocateCanvas={(card) => void goTo(store, { card })}
+            onLocateCanvas={(card) => goTo(store, { card })}
             onLocateAllCanvas={locateAllOnCanvas}
             onLocateScript={locateShotInScript}
             onBackToScript={() => !busy && store.set({ workspace: 'script' })}
@@ -735,8 +722,7 @@ export function StoryEditor({ store, mode, view }: { store: Store; mode: 'script
             store={store}
             editor={records}
             story={plan}
-            readOnly={!mayEdit || sending || keeping}
-            onSaving={setKeeping}
+            readOnly={!mayEdit || busy}
             onClose={() => openPanel(store, 'right', false)}
             onLocate={selectInScript}
           />

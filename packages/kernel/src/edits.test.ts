@@ -24,8 +24,13 @@ describe('the engine grid', () => {
 })
 
 describe('blend', () => {
-  it('keeps the old picture under black, takes the new one under white, and mixes between', () => {
-    expect(firsts(blend(grays(0, 0, 0), grays(200, 200, 200), grays(0, 255, 128)))).toEqual([0, 200, 100])
+  it('keeps the old picture under black, takes the new one under white, and mixes between', async () => {
+    expect(firsts(await blend(grays(0, 0, 0), grays(200, 200, 200), grays(0, 255, 128)))).toEqual([0, 200, 100])
+  })
+
+  it('fades in over see-through ground in its own colour, not in the black hidden there', async () => {
+    const ground = { width: 1, height: 1, data: new Uint8Array(4) }
+    expect([...(await blend(ground, grays(200), grays(128))).data]).toEqual([200, 200, 200, 128])
   })
 })
 

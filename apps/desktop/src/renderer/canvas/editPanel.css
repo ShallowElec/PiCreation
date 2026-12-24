@@ -1,0 +1,406 @@
+/* What stands in the side panel of a picture's page (EditPanel.tsx, BasePicture.tsx), apart from the panel itself. */
+
+.edit-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+/* The bright button, and the quiet ones beside it. */
+.edit-action,
+.edit-generate .card2d-run {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex: none;
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 8px;
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* The card's run button, without the pill the card draws behind it, and quiet while its press goes to what is missing. */
+.edit-generate .card2d-go,
+.edit-generate .card2d-go.blocked {
+  gap: 6px;
+  min-width: 0;
+  height: auto;
+  background: none;
+}
+
+.edit-generate .blocked .card2d-run {
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+}
+
+.edit-action.quiet {
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+  font-weight: 400;
+}
+
+.edit-action.quiet:is(button):hover,
+.edit-action.quiet[aria-pressed='true'] {
+  background: var(--sr-s4);
+}
+
+.edit-action[aria-disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.edit-action svg,
+.edit-generate .card2d-run svg {
+  width: 16px;
+  height: 16px;
+}
+
+.edit-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.side-bar > :is(.edit-action, .edit-actions > .edit-action, .edit-generate .card2d-run) {
+  height: 36px;
+}
+
+/* The line over the button has a row of the foot to itself, and values too long for one row go on to the next whole. */
+.edit-page > .side-panel > footer:has(> .edit-action, > .edit-actions, > .edit-reason) {
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.edit-page > .side-panel > footer > .run-estimate {
+  flex: 0 1 auto;
+  gap: 14px;
+}
+
+.edit-page > .side-panel > footer .ui-stat-value {
+  white-space: nowrap;
+}
+
+.edit-reason {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--sr-t2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.edit-reason.bad > span:first-child {
+  color: var(--sr-err);
+}
+
+.edit-reason .run-status {
+  flex-wrap: wrap;
+}
+
+:is(.edit-reason, .mark-status) .link {
+  color: var(--sr-t1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* How far the run is, along the foot's upper edge. */
+.edit-progress {
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  background: var(--sr-s4);
+}
+
+.edit-progress > i {
+  display: block;
+  height: 100%;
+  background: var(--sr-star);
+  transition: width 240ms linear;
+}
+
+.side-body .label {
+  color: var(--sr-t3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.side-body .step-words textarea,
+.side-body .prompt-field textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 118px;
+  max-height: 40vh;
+  padding: 9px 11px;
+  border: none;
+  border-radius: 7px;
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+  outline: none;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.side-body .step-words textarea:focus-visible,
+.side-body .prompt-field textarea:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--sr-field);
+}
+
+.step-model {
+  display: flex;
+  gap: 8px;
+}
+
+.step-model > .field {
+  min-width: 0;
+  flex: 1;
+}
+
+.step-model > .field:first-child {
+  flex-grow: 1.5;
+}
+
+.step-model .chip,
+.step-model .chip-wrap {
+  width: 100%;
+}
+
+.step-model .chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+}
+
+/* Where there is nothing to choose, no box as if there were, on the same line. */
+.step-told {
+  overflow: hidden;
+  color: var(--sr-t1);
+  font-size: 13px;
+  line-height: 34px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-body .choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.side-body .choice button {
+  flex: 1;
+  justify-content: center;
+  min-height: 30px;
+  padding: 4px 7px;
+}
+
+.side-body .choice button[aria-checked='true'] {
+  background: var(--sr-s4);
+  color: var(--sr-t1);
+}
+
+/* Tiles as the ratios over them are. */
+.step-turns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.step-turns .chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 52px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.step-turns svg,
+.step-more summary svg,
+.step-field-head svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Each ratio is a tile with its shape. */
+.side-body .ratios .choice {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0;
+  background: none;
+}
+
+.side-body .ratios .choice button {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  place-items: center;
+  height: 58px;
+  padding: 7px 4px 6px;
+  border-radius: 8px;
+  background: var(--sr-s2);
+}
+
+.side-body .ratios .choice button[aria-checked='true'] {
+  background: var(--sr-s4);
+  box-shadow: inset 0 0 0 1.5px var(--sr-star);
+}
+
+.ratios .choice i {
+  display: block;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  opacity: 0.75;
+}
+
+.ratios .choice i.free {
+  width: 24px;
+  height: 18px;
+  border-style: dashed;
+}
+
+.step-more summary,
+.step-field-head .link {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.step-more[open] summary svg {
+  rotate: 180deg;
+}
+
+.step-more[open] > :not(summary) {
+  margin-top: 16px;
+}
+
+/* Results: two share the width, more stand four abreast; from five on they scroll, with a piece of the next in sight. */
+.edit-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.edit-results > h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.edit-results > div {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.edit-results.scrolls > div {
+  display: flex;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  margin: -4px -8px -4px -4px;
+  padding: 4px 0 4px 4px;
+}
+
+.edit-results button {
+  position: relative;
+  height: 60px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--sr-s3);
+}
+
+.edit-results.scrolls button {
+  flex: 0 0 71px;
+}
+
+.edit-results.pair > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.edit-results.pair button {
+  height: auto;
+  aspect-ratio: 74 / 60;
+}
+
+.edit-results button.on {
+  outline: 2px solid var(--sr-star);
+  outline-offset: 1.5px;
+}
+
+.edit-results > [aria-disabled] button {
+  cursor: default;
+}
+
+.edit-results img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.edit-results img.part {
+  position: absolute;
+  max-width: none;
+  object-fit: fill;
+}
+
+/* The part a step has of its picture, small, and the way to change it. */
+.edit-area {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.edit-area-still {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border-radius: 7px;
+}
+
+.edit-area-still.pad {
+  outline: 1.5px dashed var(--sr-t2);
+  outline-offset: -1.5px;
+}
+
+.edit-area-still img {
+  position: absolute;
+}
+
+.edit-area-still .edit-area-mask {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: url('#mask-look-small');
+}
+
+.edit-area-still > i {
+  position: absolute;
+  outline: 1.5px solid var(--sr-star);
+  box-shadow: 0 0 0 100vmax oklch(0.1 0.006 60 / 0.66);
+}

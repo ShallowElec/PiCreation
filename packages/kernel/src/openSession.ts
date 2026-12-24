@@ -3,16 +3,17 @@ import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
-import { reasonOf } from './diskFloor'
 import { onceAMinute } from './faults'
 import { gpuRunner } from './gpu/fixes'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
-import { Project } from './project'
+import { ASSETS, folderThere, Project } from './project'
+import { hasProject } from './projects'
 import { laneAt } from './runs'
 import { Session } from './session'
 import { readImage } from './shared/image'
+import { inWords, UNKNOWN } from './shared/reason'
 import { newPictureRecipe } from './shared/standing'
 
 /**
@@ -23,7 +24,10 @@ import { newPictureRecipe } from './shared/standing'
  * that was open, they hold what that session's runs left and spent as they stopped.
  */
 export async function openSession(parts: KernelParts, dir: string, name: string): Promise<() => Promise<Session>> {
-  const { dataDir, version, logs } = parts
+  const { dataDir, version, logs, projects } = parts
+  // One made here only now is not the one that was in this folder before. With its `assets/` there it is that one, which
+  // lost its file.
+  if (!(await hasProject(dir)) && !(await folderThere(join(dir, ASSETS)))) await projects.newIn(dir)
   const project = await Project.open(dir, name, version, (message) => logs.add('kernel', 'warn', message))
   const keptFile = KeptRuns.fileOf(dataDir, dir)
   await mkdir(dirname(keptFile), { recursive: true })
@@ -97,14 +101,17 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       current: (kind, id) => backends.current(kind, id),
       starting: () => backends.starting(),
       check: (job, assetPath) => backends.check(job, assetPath),
-      priced: (job) => backends.priced(job),
+      listed: (job) => backends.listed(job),
+      unpriced: (job) => backends.unpriced(job),
+      priceable: (asked, signal) => backends.priceable(asked, signal),
       blocked: (recipe, account) => backends.blocked(recipe, account),
       offering: (account) => backends.info(account),
       platforms: backends,
       running: (kind) => parts.plugins.running(kind.slice(0, kind.indexOf(':'))),
       laneOf: (model, account) => laneAt(placed(model, account)?.backend),
       steps: parts.steps,
-      // A selection answers the page's call; only the session's end cancels it, and it reports no progress.
+      // A selection answers the page's call; only the session's end cancels it, or a look at a picture nobody waits for any
+      // more, and neither reports progress.
       task: (call, dir, signal, pay) => backends.task(call, dir, signal, () => undefined, pay),
       checkTask: (call) => backends.checkTask(call),
       named: (recipe, account) => backends.named(recipe, account),
@@ -142,8 +149,10 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
           // A run the app was closed on did not fail.
           if (r.state !== 'failed' || r.interrupted || resuming || failed.has(r.node)) continue
           const picture = readImage(session.bus.document.nodes[r.node])?.name || r.node
-          // The panel shows it, in the words the card uses.
-          logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}`)
+          // The panel shows it, in the words the card uses; what a plugin's call failed with, which has a code, is there
+          // already, from its host.
+          const said = r.detail && r.code === undefined ? `（${r.detail}）` : ''
+          logs.add('kernel', 'error', `「${picture}」生成失败：${r.message}${said}`)
         }
         failed = new Set(runs.flatMap((r) => (r.state === 'failed' ? [r.node] : [])))
         emit('runs', runs)
@@ -156,7 +165,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       error: (error) => {
         logs.failed('could not save the project', error)
         // It is tried again and again, and the mark at the project's name stays for as long as that fails.
-        const reason = reasonOf(error, parts.accountNeeded)
+        const reason = inWords(error, parts.accountNeeded) ?? UNKNOWN
         // By its code, as the system's words name the temporary file, another each time.
         once((error as NodeJS.ErrnoException).code ?? reason, (more) => {
           if (more === 0) emit('error', `项目保存失败：${reason}`)

@@ -17,30 +17,42 @@ const call = (settings: Record<string, unknown>, width: number, height: number, 
   assets: 'mask' in settings ? { mask: MASK } : {},
 })
 
-const adjust = { crop: null, rotate: 0, flip: false, brightness: 0, contrast: 0, saturation: 0 }
-const inpaint = { mask: 'm.png', prompt: '', strength: 1, seed: null, count: 1 }
-const outpaint = { pad: { left: 0, top: 0, right: 0, bottom: 0 }, prompt: '', seed: null }
+const crop = { crop: null, rotate: 0, flip: false }
+const tone = { brightness: 0, contrast: 0, saturation: 0 }
+const inpaint = { mask: 'm.png', prompt: '', strength: 1, seed: null, count: 1, model: '' }
+const erase = { mask: 'm.png', model: '' }
+const outpaint = { pad: { left: 0, top: 0, right: 0, bottom: 0 }, prompt: '', seed: null, count: 1, model: '' }
 const upscale = { factor: 2, strength: 0.3, seed: null }
 
 describe('the basic steps', () => {
   it.each([
     [
       'a crop to the left half turned a quarter',
-      'adjust',
-      call({ ...adjust, crop: { x: 0, y: 0, w: 0.5, h: 1 }, rotate: 90 }, 100, 70),
+      'crop',
+      call({ ...crop, crop: { x: 0, y: 0, w: 0.5, h: 1 }, rotate: 90 }, 100, 70),
       { output: { width: 70, height: 50 }, calls: [] },
     ],
+    ['a change of tone', 'tone', call({ ...tone, contrast: 0.2 }, 100, 70), { output: { width: 100, height: 70 }, calls: [] }],
     [
       'a redraw of a painted area',
       'inpaint',
-      call({ ...inpaint, count: 3 }, 70, 50),
-      { output: { width: 70, height: 50 }, calls: [{ task: 'inpaint', width: 70, height: 50, masked: true, mask: MASK, count: 3 }] },
+      call({ ...inpaint, count: 3, model: 'sdxl' }, 70, 50),
+      {
+        output: { width: 70, height: 50 },
+        calls: [{ task: 'inpaint', width: 70, height: 50, masked: true, mask: MASK, count: 3, model: 'sdxl' }],
+      },
     ],
     [
       'a redraw of a picture without a description',
       'inpaint',
       call(inpaint, 512, 512, ''),
-      { blocker: '原图没有提示词：填写「重绘内容」', output: { width: 512, height: 512 } },
+      { blocker: '原图没有提示词，需要在这一步填写', output: { width: 512, height: 512 } },
+    ],
+    [
+      'an erase, which needs no words',
+      'erase',
+      call({ ...erase, model: 'lama' }, 70, 50, ''),
+      { output: { width: 70, height: 50 }, calls: [{ task: 'erase', width: 70, height: 50, model: 'lama' }] },
     ],
     [
       'an extension, exactly as large as its pads make it',
@@ -52,7 +64,7 @@ describe('the basic steps', () => {
       'an extension of a picture without a description',
       'outpaint',
       call({ ...outpaint, pad: { left: 64, top: 0, right: 0, bottom: 0 } }, 512, 512, ''),
-      { blocker: '原图没有提示词：填写「扩展内容」', output: { width: 576, height: 512 } },
+      { blocker: '原图没有提示词，需要在这一步填写', output: { width: 576, height: 512 } },
     ],
     [
       'an upscale that adds detail',
@@ -91,19 +103,51 @@ describe('the basic steps', () => {
 
   it('an extension redraws the picture extended by its pads, all the way, through the mask of its new border', async () => {
     const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(70, 50) })
-    const made = await runners()['outpaint']?.run(call({ ...outpaint, pad: { left: 0, top: 0, right: 10, bottom: 0 } }, 70, 50), ctx)
-    expect(redraws).toEqual([{ input: '/run/init.png', mask: '/run/mask.png', prompt: '灯塔', strength: 1, seed: null }])
+    const asked = { ...outpaint, pad: { left: 0, top: 0, right: 10, bottom: 0 }, count: 2, model: 'sdxl' }
+    const made = await runners()['outpaint']?.run(call(asked, 70, 50), ctx)
+    const redraw = { input: '/run/init.png', mask: '/run/mask.png', prompt: '灯塔', strength: 1, seed: null, count: 2, model: 'sdxl' }
+    expect(redraws).toEqual([redraw])
     expect([pictures['/run/init.png'], pictures['/run/mask.png']].map((b) => b && `${b.width}×${b.height}`)).toEqual(['80×50', '80×50'])
     expect(made?.outputs).toEqual([{ path: '/run/drawn.png', kind: 'image', width: 1, height: 1, seed: 5 }])
   })
 
-  it('a redraw stretches its mask, painted on the picture as it was, to the picture an earlier step has since resized', async () => {
-    const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(160, 120), [MASK]: gray(80, 60) })
-    await runners()['inpaint']?.run(call(inpaint, 160, 120), ctx)
-    expect({ mask: redraws.map((r) => r.mask), size: `${pictures['/run/mask.png']?.width}×${pictures['/run/mask.png']?.height}` }).toEqual({
-      mask: ['/run/mask.png'],
-      size: '160×120',
-    })
+  it.each([
+    ['a redraw', 'inpaint', inpaint, undefined],
+    ['an erase', 'erase', erase, 'erase'],
+  ])(
+    '%s stretches its mask, painted on the picture as it was, to the picture an earlier step has since resized',
+    async (_, id, s, mode) => {
+      const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(160, 120), [MASK]: gray(80, 60) })
+      await runners()[id]?.run(call(s, 160, 120), ctx)
+      expect(redraws.map((r) => [r.input, r.mask, r.mode])).toEqual([['/project/assets/in.png', '/run/mask.png', mode]])
+      expect(`${pictures['/run/mask.png']?.width}×${pictures['/run/mask.png']?.height}`).toBe('160×120')
+      // The app picks the model where the step names none.
+      expect(redraws[0]).not.toHaveProperty('model')
+    },
+  )
+
+  it.each([
+    ['inpaint', { mask: 'm.png', prompt: '海', strength: 0.5, seed: 3, count: 4 }, { model: '' }],
+    ['outpaint', { pad: outpaint.pad, prompt: '', seed: null }, { count: 1, model: '' }],
+  ])('%s brings the settings of version 1 up to date, which then run as they did', (step, settings, added) => {
+    expect(runners()[step]?.migrate?.(settings, 1)).toEqual({ ...settings, ...added })
+  })
+
+  it('a crop, and then a tone, make the picture that 裁剪与调整 made of both at once', async () => {
+    const picture: Bitmap = { width: 4, height: 2, data: Uint8Array.from({ length: 32 }, (_, i) => (i % 4 === 3 ? 255 : i * 7)) }
+    const [cropped, toned] = [
+      { crop: { x: 0, y: 0, w: 0.5, h: 1 }, rotate: 90, flip: true },
+      { brightness: 0.1, contrast: 0.2, saturation: -0.3 },
+    ]
+    /** What step `id` makes of `input`. */
+    const makes = async (id: string, settings: Record<string, unknown>, input: Bitmap) => {
+      const { ctx, pictures } = context({ '/project/assets/in.png': input })
+      const made = await runners()[id]!.run(call(settings, input.width, input.height), ctx)
+      return pictures[made.outputs[0]!.path]!
+    }
+    const both = await makes('adjust', { ...cropped, ...toned }, picture)
+    expect([both.width, both.height]).toEqual([2, 2])
+    expect(await makes('tone', toned, await makes('crop', cropped, picture))).toEqual(both)
   })
 
   /** The box of a mask's pixels that are not black, as the app's redraw finds the region it draws. */

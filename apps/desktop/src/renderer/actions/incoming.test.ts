@@ -9,7 +9,8 @@ import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
 import { undo } from './commands'
-import { giveUp, importPictures, pngOf } from './incoming'
+import * as files from './files'
+import { giveUp, importPictures, pngOf, replacePicture } from './incoming'
 import { createText } from './text'
 
 // The store reads the page's window and location at import, which unit tests do not have.
@@ -57,7 +58,7 @@ it('a dropped file no importer reads adds nothing, and its card says so with not
   const store = page()
 
   expect(await importPictures(store, dropped('{"notes":[]}'), { at: { x: 0, y: 0 } })).toEqual([])
-  expect([execute.mock.calls, store.state.arriving.map((a) => a.notMade)]).toEqual([[], [{ said: '不是 ComfyUI 工作流' }]])
+  expect([execute.mock.calls, store.state.arriving.map((a) => a.notMade)]).toEqual([[], [{ message: '不是 ComfyUI 工作流' }]])
 })
 
 const picture = (name: string) => ({ file: new File([name], `${name}.png`, { type: 'image/png' }) })
@@ -115,7 +116,7 @@ it('one of several files that cannot be stored says why on its card, without the
   stored.mockRejectedValueOnce(new KernelError('unavailable', '磁盘空间不足'))
   const again = vi.fn()
   await importPictures(store, [picture('雨夜'), picture('海边')], at, undefined, again)
-  await vi.waitFor(() => expect(store.state.arriving.map((a) => [a.name, a.notMade?.said])).toEqual([['雨夜', '磁盘空间不足']]))
+  await vi.waitFor(() => expect(store.state.arriving.map((a) => [a.name, a.notMade?.message])).toEqual([['雨夜', '磁盘空间不足']]))
   store.state.arriving[0]!.notMade!.retry!()
   await again.mock.calls[0]![0]
   expect(pasted()).toEqual([['海边'], ['雨夜']])
@@ -158,7 +159,7 @@ it('files whose answer was lost, and which were deleted before the retry, stay o
   execute.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'))
   await importPictures(store, [picture('雨夜')], at)
   store.state.arriving[0]!.notMade!.retry!()
-  await vi.waitFor(() => expect(store.state.arriving[0]?.notMade?.said).toBe('图片已被删除，请重试'))
+  await vi.waitFor(() => expect(store.state.arriving[0]?.notMade?.message).toBe('图片已被删除，请重试'))
   store.state.arriving[0]!.notMade!.retry!()
   const [first, , , another] = execute.mock.calls.map(([request]) => request)
   expect([another?.args, another?.id === first?.id]).toEqual([first?.args, false])
@@ -281,6 +282,47 @@ it.each([
 
   await importPictures(page(), dropped('{"kind":"fake-workflow"}'), { at: { x: 0, y: 0 } })
   expect(vi.mocked(toast).mock.calls).toEqual([[said]])
+})
+
+it('replaces an imported original while preserving earlier results and edit steps', async () => {
+  const store = page()
+  const old = `${'a'.repeat(64)}.png`
+  const replacement = `${'b'.repeat(64)}.png`
+  store.set({
+    documentId: 'project',
+    principal: { id: 'user', name: 'User', kind: 'person', scopes: ['view', 'edit'] },
+    doc: {
+      nodes: {
+        p: {
+          id: 'p',
+          type: IMAGE,
+          position: { x: 0, y: 0 },
+          params: {
+            name: '导入的图',
+            recipe: null,
+            results: [{ asset: old, width: 10, height: 8 }],
+            current: 0,
+            size: 260,
+            steps: [{ id: 'crop', kind: 'test.steps:crop', version: 1, on: true, settings: {} }],
+            outputs: {},
+          },
+        },
+      },
+      edges: {},
+    },
+  })
+  vi.spyOn(files, 'chooseFile').mockResolvedValue(new File(['new'], 'new.png', { type: 'image/png' }))
+  vi.spyOn(api, 'importImage').mockResolvedValue(replacement)
+  vi.spyOn(api, 'pictureInfo').mockResolvedValue({ width: 12, height: 9, recipe: null })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
+
+  await replacePicture(store, 'p')
+
+  expect(execute).toHaveBeenCalledWith({
+    command: 'image.replace',
+    args: { id: 'p', asset: replacement, width: 12, height: 9 },
+    documentId: store.state.documentId,
+  })
 })
 
 it('a picture drawn as a PNG keeps the AI label its file carries', async () => {

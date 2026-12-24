@@ -16,7 +16,7 @@ import { MEDIA_ID } from './mediaId'
 import { onCanvas } from './nodeTypes'
 import { shotAt } from './shotPlaces'
 import { shotWords } from './shotWords'
-import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
+import { chain, costSchema, outputSchema, runsOf, shown, stepSchema, stepsOf, type Link, type StepResult } from './steps'
 import { composePrompt, readText, replacesOwn, TEXT_MODES, type TextMode, type TextParams } from './text'
 
 export const IMAGE = 'image'
@@ -74,6 +74,12 @@ type AllOffered = {
   /** A backend of a remote machine says which, by id, and a cloud platform's that it is one. */
   backends: { id: string; offers: Offers; machine?: string; cloud?: boolean }[]
 }
+
+/**
+ * No models at all, where what is worked out has to follow from the document alone. Nothing says then that a model takes no
+ * length, and a video that is yet to be made is as long as its recipe asks for.
+ */
+export const NOTHING_OFFERED: Offering = { models: [], backends: [] }
 
 /** What tells what a model can do: one backend's catalog, or every backend's models with their capabilities. */
 type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'> | AllOffered
@@ -149,11 +155,13 @@ export const recipeSchema = z.object({
   strength: z.number().min(0).max(1),
   /**
    * How a layout input steers the picture: which control adapter ('' for the backend's first), which kind of control
-   * image it is, how strongly, and over which share of the steps.
+   * image it follows, how strongly, and over which share of the steps. `from` is what the input is: a `picture`, such as
+   * a photo, whose depth is read first (`readsDepth`), or the `map` already, as in a recipe that does not say.
    */
   control: z.object({
     adapter: z.string(),
     kind: z.string(),
+    from: z.enum(['picture', 'map']).optional(),
     strength: z.number().min(0).max(10),
     start: z.number().min(0).max(1),
     end: z.number().min(0).max(1),
@@ -179,6 +187,18 @@ export const recipeSchema = z.object({
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
+/** Whether a run of `recipe` follows the depth read from its layout input, rather than that input as it is. */
+export const readsDepth = ({ control }: Pick<Recipe, 'control'>): boolean => control.kind === 'depth' && control.from === 'picture'
+
+/**
+ * `recipe` with its layout input taken for `from`, as a line drawn into its free layout port is for a picture. One that
+ * does not say takes it for a map, so a recipe put back on that reads as it did before.
+ */
+export function withLayout(recipe: Recipe, from: 'picture' | 'map' = 'picture'): Recipe {
+  const { from: _was, ...control } = recipe.control
+  return { ...recipe, control: from === 'picture' ? { ...control, from } : control }
+}
+
 /** The recipe's fields by the names the inspector shows, so that a recipe that does not fit says where in those words. */
 export const RECIPE_TITLES = {
   output: '类型',
@@ -202,7 +222,7 @@ export const RECIPE_TITLES = {
   strength: '重绘幅度',
   control: {
     title: 'ControlNet',
-    fields: { adapter: '模型', kind: '控制类型', strength: '构图权重', start: '介入时机', end: '终止时机' },
+    fields: { adapter: '模型', kind: '控制类型', from: '输入图片', strength: '构图权重', start: '介入时机', end: '终止时机' },
   },
   refs: '缺少的模型',
   plugins: '插件参数',
@@ -368,7 +388,7 @@ export const imageParamsSchema = z.object({
     .array(stepSchema)
     .refine((steps) => new Set(steps.map((s) => s.id)).size === steps.length, '两个步骤用了同一个 id')
     .default([]),
-  /** Each step's last output, by step id; kept when a step is removed, so undo brings it back current. */
+  /** What each step made, by step id; kept when a step is removed, so undo brings it back current. */
   outputs: z.record(z.string(), outputSchema).default({}),
   /**
    * How the words of the text feeding this picture's 文本 port join its own prompt. It is the line's, kept here as a
@@ -438,8 +458,8 @@ export function videoOf(
 
 export const currentResult = (p: ImageParams): Result | undefined => p.results[p.current]
 
-/** What a result or an edit step's output is: a picture unless it says otherwise. */
-export const kindOf = (r: Result | Output): MediaKind => ('kind' in r && r.kind) || 'image'
+/** What a result, the picture's own or an edit step's, is: a picture unless it says otherwise. */
+export const kindOf = (r: Result | StepResult): MediaKind => ('kind' in r && r.kind) || 'image'
 
 /**
  * What a run of picture `p` makes, as its recipe says, where the picture it has does not tell: it has none yet, or one
@@ -466,13 +486,14 @@ export function isVideo(p: ImageParams): boolean {
 }
 
 /** The picture a result shows when small or still: itself, a video's poster, nothing for sound. */
-export const stillOf = (r: Result | Output): string | undefined => (kindOf(r) === 'image' ? r.asset : 'poster' in r ? r.poster : undefined)
+export const stillOf = (r: Result | StepResult): string | undefined =>
+  kindOf(r) === 'image' ? r.asset : 'poster' in r ? r.poster : undefined
 
-/** The picture's edit steps in order, each with the picture it reads, its output and whether that is current. */
-export const stepChain = (p: ImageParams): Link[] => chain(currentResult(p)?.asset ?? null, p.steps, p.outputs)
+/** The picture's edit steps in order, each with the picture it reads, its result in use and whether that is current. */
+export const stepChain = (p: ImageParams): Link[] => chain(currentResult(p)?.asset ?? null, stepsOf(p), p.outputs)
 
-/** What the picture shows, and what lines leaving it carry: the current result as far as its edit steps are current. */
-export const shownResult = (p: ImageParams): Result | Output | undefined => shown(currentResult(p), stepChain(p))
+/** What the picture shows, and what lines leaving it carry: the current result, or what its edit steps made of it. */
+export const shownResult = (p: ImageParams): Result | StepResult | undefined => shown(currentResult(p), stepChain(p))
 
 /** A picture's box in world units: its width is the node's size, its height follows the picture's shape. */
 export function nodeRect(node: NodeRecord, p: ImageParams): { x: number; y: number; w: number; h: number } {
@@ -494,14 +515,22 @@ export function cardRects(doc: ProjectDocument): { x: number; y: number; w: numb
   })
 }
 
+/** Every card asks for its lines on every change of the document, so they are sorted by where they end once for each set. */
+const byEnd = new WeakMap<ProjectDocument['edges'], ReadonlyMap<string, readonly EdgeRecord[]>>()
+
+/** The lines that end at `node`, whatever they bring it. */
+function linesTo({ edges }: ProjectDocument, node: string): readonly EdgeRecord[] {
+  let lines = byEnd.get(edges)
+  if (!lines) byEnd.set(edges, (lines = Map.groupBy(Object.values(edges), ({ to }) => to.node)))
+  return lines.get(node) ?? []
+}
+
 /** Every edge arriving at a node, with its role. Edges whose port is not a role are not inputs. */
 export function inputEdges(doc: ProjectDocument, node: string): { edge: EdgeRecord; role: Role }[] {
-  const found: { edge: EdgeRecord; role: Role }[] = []
-  for (const edge of Object.values(doc.edges)) {
+  return linesTo(doc, node).flatMap((edge) => {
     const role = roles.find((r) => r === edge.to.port)
-    if (edge.to.node === node && role) found.push({ edge, role })
-  }
-  return found
+    return role ? [{ edge, role }] : []
+  })
 }
 
 /** The pictures a run of `node` would use now. A source with no picture yet makes the input `null`. */
@@ -534,8 +563,8 @@ export function promptSource(
   doc: ProjectDocument,
   node: string,
 ): { edge: EdgeRecord; text: TextParams; mode: TextMode | undefined } | null {
-  for (const edge of Object.values(doc.edges)) {
-    if (edge.to.node !== node || edge.to.port !== PROMPT) continue
+  for (const edge of linesTo(doc, node)) {
+    if (edge.to.port !== PROMPT) continue
     const text = readText(doc.nodes[edge.from.node])
     if (text) return { edge, text, mode: storedTextMode(doc.nodes[node]) }
   }
@@ -675,12 +704,17 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
 /**
  * What a picture is made from, to compare with what it was made from another time: its recipe as it runs (`runRecipe`)
  * and its inputs. How many a run makes is no part of any one result, as asking for more next time leaves this one as
- * it was made, and the inputs count in no order.
+ * it was made, and the inputs count in no order. Nor is what a layout input is (`Recipe.control`) where that changes
+ * nothing, as for a line drawn and taken away again.
  */
-export const madeFrom = (recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) => ({
-  recipe: { ...recipe, count: 0 },
-  inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
-})
+export function madeFrom(recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) {
+  const { from: _from, ...control } = recipe.control
+  const read = readsDepth(recipe) && inputs.some((i) => i.role === 'control')
+  return {
+    recipe: { ...recipe, count: 0, control: read ? recipe.control : control },
+    inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
+  }
+}
 
 /**
  * How picture `node`'s result shown was made, when it is older than its newest one and was made from other settings or
@@ -711,14 +745,22 @@ export function connectedSockets(doc: ProjectDocument, node: string): Socket[] {
 }
 
 /** Why `node` cannot run now, or null when it can; `info` says whether its model takes words (`wordsTaken`). */
-export function runBlocker(doc: ProjectDocument, node: string, info: Offering): string | null {
+export const runBlocker = (doc: ProjectDocument, node: string, info: Offering): string | null =>
+  wordsBlocker(doc, node, info) ?? blockerButWords(doc, node, info)
+
+/** Why picture `node` has no words to be made from, of its own or a text's; null when it has, or its model takes none. */
+export function wordsBlocker(doc: ProjectDocument, node: string, info: Offering): string | null {
+  const recipe = readImage(doc.nodes[node])?.recipe
+  if (!recipe || !wordsTaken(doc, node, recipe, info) || runRecipe(doc, node, recipe).prompt.trim()) return null
+  const source = promptSource(doc, node)
+  return source && replacesOwn(source.text.text, source.mode) ? `提示词片段「${source.text.name}」还是空的` : '还没有提示词'
+}
+
+/** Why `node` cannot run now, whether or not it has its words yet (`wordsBlocker`). */
+export function blockerButWords(doc: ProjectDocument, node: string, info: Offering): string | null {
   const p = readImage(doc.nodes[node])
   if (!p) return '这不是图片'
   if (!p.recipe) return '导入的图片不需要生成'
-  if (wordsTaken(doc, node, p.recipe, info) && !runRecipe(doc, node, p.recipe).prompt.trim()) {
-    const source = promptSource(doc, node)
-    return source && replacesOwn(source.text.text, source.mode) ? `提示词片段「${source.text.name}」还是空的` : '还没有提示词'
-  }
   const { output } = p.recipe
   const inputs = currentInputs(doc, node)
   const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
@@ -954,16 +996,27 @@ export function defaultRecipe(
 /** Whether a backend can run now: it is ready and has every credential it needs, and its platform did not refuse the key. */
 const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean => b.ready && !b.missing && b.key?.state !== 'invalid'
 
+/** Every capability that makes something, whatever its kind. */
+const MAKING = new Set<Capability>(Object.values(makers).flat())
+
 /**
- * The models of `info` that can run now: the backend that runs each can, its machine can run the model
+ * The models of `info` that can make something now: the backend that runs each can, its machine can run the model
  * (`ModelChoice.unfit`), and it lists nothing the model still lacks (`ModelChoice.lacking`), such as a workflow's node
- * pack, nor holds it back for its server's owner (`approval`).
+ * pack, nor holds it back for its server's owner (`approval`). One that only works on a picture there is, such as SAM
+ * selecting an object, is none of them: with that alone nothing can be generated.
  */
-export const runnableModels = <M extends { backend: string; lacking?: readonly string[]; approval?: string; unfit?: string }>(
+export const runnableModels = <
+  M extends { backend: string; capabilities: readonly Capability[]; lacking?: readonly string[]; approval?: string; unfit?: string },
+>(
   info: { models: M[] } & Pick<BackendInfo, 'backends'>,
 ): M[] =>
   info.models.filter(
-    (m) => m.unfit === undefined && !m.lacking?.length && !m.approval && info.backends.some((b) => b.id === m.backend && canRun(b)),
+    (m) =>
+      m.capabilities.some((c) => MAKING.has(c)) &&
+      m.unfit === undefined &&
+      !m.lacking?.length &&
+      !m.approval &&
+      info.backends.some((b) => b.id === m.backend && canRun(b)),
   )
 
 /** Different engines can offer different inputs for the same file. Until a location is chosen, check each separately. */
@@ -991,9 +1044,6 @@ export function canStartFromPicture(info: BackendInfo, output: 'image' | 'video'
 
 /** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
 export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id
-
-/** Whether any backend can run now, a platform with its key as much as an engine on this machine. */
-export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.backends.some(canRun)
 
 /**
  * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or
@@ -1203,8 +1253,8 @@ export function sumCosts(costs: Cost[]): Cost[] {
 
 /**
  * What the project's runs cost, summed per currency, in the order the currencies first appear: its pictures' results,
- * and the outputs of the edit steps they still have. Each result asset and each output asset counts once: a pasted
- * picture holds the same assets, and their cost, as the one it was copied from, but was not paid for again.
+ * and the runs of the edit steps they still have. Each result asset, and each run of a step by its first, counts once: a
+ * pasted picture holds the same assets, and their cost, as the one it was copied from, but was not paid for again.
  */
 export function projectCost(doc: ProjectDocument): Cost[] {
   const results = new Set<string>()
@@ -1220,10 +1270,7 @@ export function projectCost(doc: ProjectDocument): Cost[] {
       if (!p) return []
       return [
         ...p.results.flatMap((r) => (once(results, r.asset) ? (r.made?.cost ?? []) : [])),
-        ...p.steps.flatMap((s) => {
-          const output = p.outputs[s.id]
-          return output && once(outputs, output.asset) ? (output.made.cost ?? []) : []
-        }),
+        ...p.steps.flatMap((s) => runsOf(p.outputs[s.id]).flatMap((r) => (once(outputs, r.asset) ? (r.made.cost ?? []) : []))),
       ]
     }),
   )

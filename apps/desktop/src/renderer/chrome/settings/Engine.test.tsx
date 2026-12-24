@@ -443,6 +443,15 @@ it.each([
   expect(mount(<Engines store={store} />).text()).toContain(bytes(total))
 })
 
+it.each<[string, EnvInfo['state'], string]>([
+  ['the app installed as a Python environment is its own', 'ready', 'PiCreation 安装'],
+  ['the person runs is theirs, though the app could install one', 'absent', '自行安装'],
+])('a ready engine without builds that %s', (_, state, said) => {
+  const store = placeStore({ ready: true, modelCount: 1 }, [])
+  store.set({ envs: [{ plugin: 'acme.engine', id: 'env', name: '运行环境', state, previous: false }] })
+  expect(mount(<Engines store={store} />).text()).toContain(said)
+})
+
 it('the place holds the whole log at its foot, which has no other way to it', async () => {
   vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
   vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
@@ -618,6 +627,15 @@ it('a runtime this machine cannot run says 不支持, with why on hover, and the
   await shown.click('运行环境')
   expect(shown.tagged('span').some((a) => a['data-tip'] === '不支持：没有 NVIDIA 显卡')).toBe(true)
   expect([shown.text().includes('CUDA 12'), shown.text().includes('没有 NVIDIA 显卡')]).toEqual([true, false])
+})
+
+it('a runtime that did not install says why, with what the source answered behind 详情', async () => {
+  const problem = '下载源上没有这个文件：换源重试'
+  const detail = 'HTTP 404 from github.com'
+  const shown = runtimesPlace({ 甲: [], 乙: [] }, [{ id: 'spare-lib', name: '备用库', state: 'failed', problem, detail }])
+  expect([shown.text().includes(problem), shown.text().includes(detail)]).toEqual([true, false])
+  await shown.click('详情')
+  expect(shown.text()).toContain(detail)
 })
 
 it('a runtime that came with the app says 内置 and its version, and can be neither downloaded, updated nor removed', () => {

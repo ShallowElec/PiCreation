@@ -16,6 +16,7 @@ import {
   type Plugins,
 } from '@picreation/kernel/shared/api'
 import { engineState, ownMachine, platformState } from '@picreation/kernel/shared/standing'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
@@ -26,6 +27,7 @@ import { jump, PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
 import { useBackTo, useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
+import { Said } from '../../said'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
 import { SearchField, Switch, Tabs } from '../../ui/inputs'
@@ -104,14 +106,14 @@ const whyText = (p: PluginInfo): string | undefined =>
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it
  * offers, and when asked to retry; why it could not be read, while it could not.
  */
-function useCatalog(plugins: Plugins): { catalog: PluginCatalogInfo | null; failed: string | null; retry(): void } {
-  const [read, setRead] = useState<{ catalog: PluginCatalogInfo | null; failed: string | null }>({ catalog: null, failed: null })
+function useCatalog(plugins: Plugins): { catalog: PluginCatalogInfo | null; failed: Worded | null; retry(): void } {
+  const [read, setRead] = useState<{ catalog: PluginCatalogInfo | null; failed: Worded | null }>({ catalog: null, failed: null })
   const [asked, setAsked] = useState(0)
   useEffect(() => {
     let current = true
     api.pluginCatalog().then(
       (catalog) => current && setRead({ catalog, failed: null }),
-      (error: unknown) => current && setRead((r) => ({ ...r, failed: act.reason(error) })),
+      (error: unknown) => current && setRead((r) => ({ ...r, failed: act.wordsOf(error) })),
     )
     return () => {
       current = false
@@ -339,6 +341,7 @@ function InstalledTab({ store, info, updates }: { store: Store; info: Plugins; u
                 <div className="library-text">
                   <span className="path">{p.dir}</span>
                   <small>{p.reason}</small>
+                  {p.detail && <Said text={p.detail} />}
                 </div>
               </li>
             ))}
@@ -375,7 +378,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
     return (
       <Group>
         {failed ? (
-          <Row label="无法读取插件目录" note={failed}>
+          <Row label="无法读取插件目录" note={failed.message} detail={failed.detail && <Said text={failed.detail} />}>
             {again}
           </Row>
         ) : (
@@ -409,7 +412,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
                   <small className="bad">已封禁：{e.blocked}</small>
                 ) : (
                   <span className="library-facts">
-                    <Stat label="标识" mono>
+                    <Stat label="标识" code>
                       {e.id}
                     </Stat>
                     {e.license && <Stat label="许可证">{e.license}</Stat>}
@@ -523,6 +526,7 @@ function PluginPage({
           </span>
           {p.description && <p className="plugin-about">{p.description}</p>}
           {why && <small className={troubled(p) ? 'bad' : ''}>{why}</small>}
+          {p.detail && <Said text={p.detail} />}
           <PluginActions store={store} plugin={p} />
           {/* Named beside their icons: a tip over a bare icon would cover the description above it. */}
           {(p.homepage || p.repository) && (

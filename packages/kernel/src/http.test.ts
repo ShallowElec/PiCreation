@@ -30,17 +30,18 @@ import {
   type LogBatch,
   type LogState,
   type ImportReport,
-  type PersonNews,
   type ProjectSummary,
+  type PersonNews,
   type Session,
   type Update,
 } from './shared/api'
+import { filmId } from './shared/film'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
-import type { Person } from './workspace'
+import { patched, type Person } from './workspace'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -341,14 +342,15 @@ describe('the HTTP layer', () => {
     }
   })
 
-  it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and leaves the path to the log', async (code) => {
+  it.each(['ENOSPC', 'EDQUOT'])('answers a call that %s failed in words for the person, and the system’s own beside them', async (code) => {
     const full = Object.assign(new Error(`${code}: no room, open '/home/ming/prefs.json'`), { code })
     const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
     try {
       const res = await fetch(`http://127.0.0.1:${own.port}/rpc/fail`, { method: 'POST', headers: auth })
-      expect([res.status, await res.json()]).toEqual([503, { error: '磁盘空间不足，腾出空间后重试', code: 'unavailable' }])
+      const said = { error: '磁盘空间不足，腾出空间后重试', code: 'unavailable', detail: full.message }
+      expect([res.status, await res.json()]).toEqual([503, said])
       expect(logged.mock.calls).toEqual([['[rpc]', 'fail', full]])
     } finally {
       logged.mockRestore()
@@ -705,7 +707,7 @@ describe('the HTTP layer', () => {
     const update = await nextEvent<Update>(
       'update',
       (u) => made(u) !== undefined,
-      () => call('run', [id]),
+      () => call('run', [id], { prices: { [id]: { cost: { amount: 0.5, currency: 'CNY' } } } }),
     )
     const url = `${base}/assets/${made(update)?.asset}`
     const whole = Buffer.from(await (await fetch(url, { headers: auth })).arrayBuffer())
@@ -998,6 +1000,20 @@ describe('tokens and their scopes', () => {
     expect((await callAs(token, 'savePreferences', preferences)).status).toBe(200)
   })
 
+  it('tells every page of a person what one of them changed of their preferences, the machine’s too', async () => {
+    const other = await openStream('tab-other')
+    try {
+      const { preferences } = (await call('session')).body as Session
+      const changed = { recentAdds: ['text'], pluginsNoticed: !preferences.pluginsNoticed }
+      expect((await call('savePreferences', changed)).status).toBe(200)
+      const { preferences: heard } = await other.next<PersonNews>('person', () => true)
+      expect(heard).toEqual({ ...preferences, ...changed })
+      await call('savePreferences', { recentAdds: preferences.recentAdds, pluginsNoticed: preferences.pluginsNoticed })
+    } finally {
+      await other.close()
+    }
+  })
+
   it.each(['viewer', 'editor'] as const)('sends a %s only the channels it may see, no admin one', async (role) => {
     const { token } = await makeToken([...ROLES[role]])
     const guest = await openStream(undefined, token)
@@ -1162,14 +1178,33 @@ describe('a gateway naming the person a request is for', () => {
   })
   afterAll(() => gated.close())
 
-  it('tells a person that the server’s disk is full, which only its owner can make room on', async () => {
-    const full = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+  it('tells a person that the server’s disk is full, which only its owner can make room on, and none of its folders', async () => {
+    const full = Object.assign(new Error("ENOSPC: no space left on device, open '/srv/owner/models/index.db'"), { code: 'ENOSPC' })
     const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(full) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     const logged = vi.spyOn(console, 'error').mockReturnValue()
     try {
       const answer = await at(own.url, TOKEN, person('小明', [...ROLES.member]), 'fail')
-      expect(answer).toEqual({ status: 503, body: { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'unavailable' } })
+      const detail = "ENOSPC: no space left on device, open 'index.db'"
+      expect(answer).toEqual({ status: 503, body: { error: '服务器磁盘空间不足，请所有者腾出空间', code: 'unavailable', detail } })
+    } finally {
+      logged.mockRestore()
+      await own.close()
+    }
+  })
+
+  it.each([
+    ['a member, whose folder it is not', 'member', 'flux'],
+    ['its owner', 'owner', '/srv/模型/flux'],
+  ] as const)('names a folder of a server’s in a sentence as %s may know it, and leaves its other slashes', async (_, role, folder) => {
+    const said = (at: string) => `图片/视频（9:16/3:4，2026/12/23）不能放在 ${at}`
+    const refused = new KernelError('refused', said('/srv/模型/flux'))
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(refused) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
+    const logged = vi.spyOn(console, 'warn').mockReturnValue()
+    try {
+      const { body } = await at(own.url, TOKEN, person('小明', [...ROLES[role]]), 'fail')
+      expect(body).toEqual({ error: said(folder), code: 'refused' })
     } finally {
       logged.mockRestore()
       await own.close()
@@ -1249,13 +1284,13 @@ describe('a gateway naming the person a request is for', () => {
     expect([(body as Session).principal.root, (body as Session).app.projects]).toEqual(['.', './projects'])
   })
 
-  it('names a path of a member’s own folder from it in the words of a failure', async () => {
+  it('names a path of a member’s own folder from it in what the system said of a failure', async () => {
     await mkdir(join(dir, '小明'), { recursive: true })
     // A link to itself, which the system refuses in words that quote it.
     await symlink('loop', join(dir, '小明', 'loop'))
     const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', 'loop')
-    const { error } = body as { error: string }
-    expect([error.includes('./loop'), error.includes(dir)]).toEqual([true, false])
+    const { error, detail } = body as { error: string; detail: string }
+    expect([error, detail.includes('./loop'), detail.includes(dir)]).toEqual(['操作未完成，请重试', true, false])
   })
 
   it.each([
@@ -1374,6 +1409,15 @@ describe('a gateway naming the person a request is for', () => {
     expect((await at(gated.url, TOKEN, a, 'savePreferences', { ...mine, sky: !mine.sky })).status).toBe(200)
     const sky = async (header: string | null) => ((await at(gated.url, TOKEN, header, 'session')).body as Session).preferences.sky
     expect([await sky(a), await sky(b), await sky(null)]).toEqual([!mine.sky, mine.sky, mine.sky])
+  })
+
+  it('keeps both of two defaults for new pictures one person changed on two pages, and leaves the others', async () => {
+    const member = person('a', [...ROLES.member])
+    const settings = async () => ((await at(gated.url, TOKEN, member, 'session')).body as Session).settings
+    const before = await settings()
+    const changes = [{ count: 4 }, { width: 512 }]
+    const saved = await Promise.all(changes.map((change) => at(gated.url, TOKEN, member, 'saveSettings', change)))
+    expect([saved.map((s) => s.status), await settings()]).toEqual([[200, 200], { ...before, count: 4, width: 512 }])
   })
 
   it('saves a member’s own preferences and leaves the machine’s as they are, however old the page’s copy', async () => {
@@ -1504,7 +1548,12 @@ describe('a gateway naming the person a request is for', () => {
         ...picture('灯塔', await backendReady),
         results: [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }],
         startedBy: { account: 'b', name: '小红' },
+        shotId: 's1',
       }
+      const words = { action: '灯塔', number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '' }
+      const story = { title: '', script: '', shots: [{ id: 's1', ...words, imageIds: [] }] }
+      const film = { put: [{ id: filmId('story', 'episode-1'), params: story }], remove: [] }
+      await at(served.url, TOKEN, b, 'execute', { command: 'film.save', args: film })
       const create = { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }
       const made = ((await at(served.url, TOKEN, b, 'execute', create)).body as { result: { id: string } }).result.id
       const page = await openStream('tab-a', TOKEN, served.url.replace(/\/$/, ''), { 'x-picreation-principal': a })
@@ -1527,17 +1576,21 @@ describe('a gateway naming the person a request is for', () => {
         exists: async () => (await document()).nodes[made] !== undefined,
         results: async () => readImage((await document()).nodes[made])?.results.length,
         deleting: () => asA('execute', { command: 'node.delete', args: { ids: [made] } }),
+        takingOut: () => asA('execute', { command: 'shot.delete', args: { shots: ['s1'] } }),
+        replacing: () => asA('execute', { command: 'shot.replace', args: { episode: 'episode-1', shots: [] } }),
         removing: () => asA('execute', { command: 'image.removeResults', args: { id: made, assets: [`${'a'.repeat(64)}.png`] } }),
       }
     }
 
     it.each([
-      ['取消 keeps it', 'decline', { ok: false, code: 'declined' }, true],
-      ['删除 deletes it', 'accept', { ok: true }, false],
-    ] as const)('asks at their page a person deleting a picture someone else started: %s', async (_, action, outcome, stays) => {
-      const { page, answer, exists, deleting } = await othersPicture()
+      ['取消 keeps it', 'deleting', 'decline', { ok: false, code: 'declined' }, true],
+      ['删除 deletes it', 'deleting', 'accept', { ok: true }, false],
+      ['取消 keeps it with its shot', 'takingOut', 'decline', { ok: false, code: 'declined' }, true],
+      ['删除 deletes it with a shot table read over its own', 'replacing', 'accept', { ok: true }, false],
+    ] as const)('asks at their page a person deleting a picture someone else started: %s', async (_, by, action, outcome, stays) => {
+      const { page, answer, exists, ...ways } = await othersPicture()
       try {
-        const deleted = deleting()
+        const deleted = ways[by]()
         expect(await answer(action)).toBe('这是 小红 做的图，删除后他不能撤销')
         expect(await deleted).toMatchObject(outcome)
         expect(await exists()).toBe(stays)
@@ -1608,7 +1661,7 @@ describe('a gateway naming the person a request is for', () => {
           ask.op === 'person'
             ? (people.get(ask.account) ?? {})
             : ask.op === 'patch'
-              ? { ...people.get(ask.account), ...ask.patch }
+              ? patched(people.get(ask.account) ?? {}, ask.patch)
               : ask.op === 'create'
                 ? { navigate: '/p/0123456789abcdef/' }
                 : ask.op === 'list'
@@ -1755,9 +1808,7 @@ describe('a gateway naming the person a request is for', () => {
       indexed.set('c', [unreadable])
       people.set('c', { recentProjects: [unreadable] })
       const { body } = await at(served.url, TOKEN, person('c', [...ROLES.member]), 'listProjects')
-      expect(body).toContainEqual(
-        expect.objectContaining({ dir: './projects/坏', problem: expect.stringContaining('./projects/坏/project.json') }),
-      )
+      expect(body).toContainEqual(expect.objectContaining({ dir: './projects/坏', problem: '需要文件，不是文件夹' }))
       expect(JSON.stringify(body)).not.toContain(dir)
     })
 

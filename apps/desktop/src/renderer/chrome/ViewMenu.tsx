@@ -43,7 +43,7 @@ export function Item({
 }
 
 /** The camera's zoom in percent, read on its own so that a zoom renders only what shows it. */
-function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
+export function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
   return children(useView(view, (v) => Math.round(v.camera.z * 100)))
 }
 
@@ -167,7 +167,7 @@ function SavedViews({
                 label="视图名称"
                 done={(name) => {
                   setRenaming(null)
-                  if (name && name !== v.name) void act.rename(v.id, name)
+                  if (name && name !== v.name) act.rename(store, v.id, name)
                 }}
               />
             ) : (

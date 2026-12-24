@@ -17,11 +17,6 @@ export function saidBy(said: unknown): string | undefined {
   return end.includes('\n') ? `…${end.slice(end.indexOf('\n'))}` : end.replace(/^\S*/, '…')
 }
 
-/** What `error` carries of an engine's own words (`PluginError`, `RunFailure`). */
-export function saidOf(error: unknown): string | undefined {
-  return error instanceof Error && 'said' in error && typeof error.said === 'string' ? error.said : undefined
-}
-
 const HIDDEN = '••••'
 /** What stands between a name and its value, as in `a=`, `a: ` and `"a": b"`. */
 const IS = String.raw`(\\*["']?\s*[:=]\s*(?:b(?=\\*["']))?)`

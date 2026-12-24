@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Cost, EditStepContribution, Made, StepCall, StepMade } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
-import { ModelMissing, Starting, type RunProgress } from './backend'
+import { Backends, ModelMissing, nothing, Starting, type BackendCalls, type RunProgress } from './backend'
 import { codec, writePicture } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type ContributedStep, type EditStepsDeps, type StepHooks, type StepInput, type StepInvoke } from './editSteps'
@@ -13,25 +13,28 @@ import { runFailure } from './gpu/fixes'
 import type { StepRunScope } from './plugin-host/protocol'
 import { PluginError, type InvokeOptions } from './pluginHost'
 import { RequestFolders } from './requestFolders'
-import { PluginGone, RunFailure, Unwatched, type RunOrigin } from './runs'
+import { PluginGone, RunFailure, Unwatched, type Aside, type RunOrigin } from './runs'
 import type { LedgerEntry } from './ledger'
 import { STRUCK_REASON, type GpuState } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
 import type { Offer } from './shared/places'
-import { SpendGate, type Spending } from './spend'
-import type { StepCause } from './shared/steps'
+import { UNKNOWN } from './shared/reason'
+import { NOTHING, SpendGate, type Estimate, type Spending } from './spend'
+import type { StepCause, Unpriced } from './shared/steps'
 
 const PLUGIN = 'acme.steps'
-/** The project's assets: the picture edited, a mask and another picture, 8×6 each. */
+/** The project's assets: the picture edited, a mask, one that marks nothing and another picture, 8×6 each. */
 const ROOT = mkdtempSync(join(tmpdir(), 'picreation-steps-test-'))
 const MASK = `${'a'.repeat(64)}.png`
+const BLACK = `${'b'.repeat(64)}.png`
 const picture = { width: 8, height: 6, data: new Uint8Array(8 * 6 * 4).fill(255) }
 
 let requests: RequestFolders
 
 beforeAll(async () => {
   await Promise.all(['base.png', MASK, 'other.png'].map((name) => writePicture(picture, join(ROOT, name))))
+  await writePicture({ ...picture, data: picture.data.map((_, i) => (i % 4 < 3 ? 0 : 255)) }, join(ROOT, BLACK))
   requests = await RequestFolders.create()
 })
 
@@ -72,6 +75,23 @@ const CLIP: EditStepContribution = {
   defaults: {},
 }
 
+/** A step that redraws what its words say with a model it may choose. */
+const REDO: EditStepContribution = {
+  id: 'redo',
+  name: '重画',
+  hue: 50,
+  version: 2,
+  media: ['image'],
+  needs: [],
+  settings: {
+    mask: { type: 'mask', title: '区域' },
+    text: { type: 'text', title: '提示词', required: '还没有提示词' },
+    count: { type: 'count', title: '数量', max: 4 },
+    model: { type: 'model', title: '模型', task: 'inpaint' },
+  },
+  defaults: { mask: null, text: '', count: 1, model: '' },
+}
+
 /** ComfyUI holds 3 GB of the graphics card's memory. */
 const GPU: GpuState = {
   devices: [],
@@ -102,13 +122,20 @@ const NO_BUDGET: EditStepsDeps['spend'] = {
   },
 }
 
-/** A budget gate over an empty project with a budget of `budget` USD, whose questions get `answer`. */
-function budgeted(budget: number | null, answer: AskAnswer['action']) {
+/**
+ * A budget gate with a budget of `budget` USD, whose questions get `answer`, over a project where nothing runs, or the
+ * steps of picture a do that would cost `going` now.
+ */
+function budgeted(budget: number | null, answer: AskAnswer['action'], going?: Estimate) {
   const asked: AskRequest[] = []
   const entries: LedgerEntry[] = []
   const project: Spending = {
     bus: { document: { nodes: {}, edges: {} } },
-    runs: { states: () => [], origin: () => undefined },
+    runs: {
+      states: () => (going ? [{ node: 'a', state: 'running', kind: 'steps', progress: 0 }] : []),
+      origin: () => undefined,
+      agreed: () => undefined,
+    },
     ledger: {
       total: () => entries.flatMap((e) => e.cost),
       spentBy: () => [],
@@ -116,17 +143,20 @@ function budgeted(budget: number | null, answer: AskAnswer['action']) {
       add: async (entry) => void entries.push(entry),
     },
     job: () => 'nothing runs',
-    estimate: async () => [],
+    estimate: async () => going ?? NOTHING,
+    priceable: async () => undefined,
     charged: () => [],
     lostJob: () => undefined,
     othersJobs: () => [],
     openCosts: () => [],
     generate: () => {},
     runSteps: () => {},
+    continueRuns: () => {},
   }
   const gate = new SpendGate({
     session: () => project,
     budget: () => (budget === null ? null : { amount: budget, currency: 'USD' }),
+    agreed: () => true,
     ask: async (request) => {
       asked.push(request)
       return answer === 'accept' ? { action: answer, values: {} } : { action: answer }
@@ -154,7 +184,7 @@ function editSteps(
     version: '1.0.0',
     name: 'Acme',
     engines: { '@picreation/plugin-api': '^0.7.0' },
-    contributes: { editSteps: [CUT, CLIP] },
+    contributes: { editSteps: [CUT, CLIP, REDO] },
   }
   contributions.rebuild([{ manifest, builtIn: false, enabled }])
   const plan: Handler = ([call]) => ({
@@ -164,7 +194,12 @@ function editSteps(
   return new EditSteps({
     contributions,
     invoke: invoker({ 'cut.plan': plan, ...handlers }),
-    backends: { checkTask: async () => ({ ok: true }), producer: () => 'PiCreation', ...backends } as EditStepsDeps['backends'],
+    backends: {
+      checkTask: async () => ({ ok: true }),
+      priceable: async () => undefined,
+      producer: () => 'PiCreation',
+      ...backends,
+    } as EditStepsDeps['backends'],
     codec,
     assetPath,
     requests,
@@ -186,7 +221,7 @@ const step = (id: string, settings: Record<string, unknown> = {}, kind = `${PLUG
 const PERSON: RunOrigin = { actor: 'user' }
 const pay: StepHooks['pay'] = () => () => Promise.reject(new Error('no request here goes to a platform'))
 const input: StepInput = { asset: 'base.png', kind: 'image', width: 1024, height: 768 }
-const job = (steps: ContributedStep[]) => ({ input, steps, description: '灯塔', recipe })
+const job = (steps: ContributedStep[]) => ({ node: 'a', input, steps, description: '灯塔', recipe })
 
 /** A run that writes one picture twice its input's width into its folder. */
 const doubles: Handler = ([call, scope]) => {
@@ -221,6 +256,7 @@ describe('EditSteps.check', () => {
     ['whose plugin is missing, naming it', step('s', {}, 'gone.plugin:cut'), {}, {}, '插件「gone.plugin」未安装'],
     ['whose settings are not valid', step('s', { strength: 2 }), {}, {}, '步骤设置无效：「强度」不能大于 1'],
     ['whose required field is empty', step('s', { mask: null }), {}, {}, '尚未选择区域'],
+    ['whose required mask marks nothing', step('s', { mask: BLACK }), {}, {}, '尚未选择区域'],
     ['that edits videos, on a picture', step('s', {}, `${PLUGIN}:clip`), {}, {}, '这一步不能用于图片'],
     ['by its plan', step('s'), { 'cut.plan': () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }) }, {}, '区域太小'],
     [
@@ -234,6 +270,7 @@ describe('EditSteps.check', () => {
     expect(await editSteps(handlers, backends).check(job([s]))).toMatchObject([{ id: 's', blocker }])
   })
 
+  const denied = Object.assign(new Error("EACCES: permission denied, open 'mask.png'"), { code: 'EACCES' })
   const planned: Handler = () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'image-to-image', width: 1024, height: 768 }] })
   it.each<[string, ContributedStep, Handler, Partial<EditStepsDeps['backends']>, StepCause | undefined]>([
     [
@@ -242,6 +279,13 @@ describe('EditSteps.check', () => {
       planned,
       { checkRedraw: async () => ({ ok: false, reason: '显存不足：2304×1792 超过 4 MP' }) },
       'refused',
+    ],
+    [
+      'an engine here has still to be set up for its task',
+      step('s'),
+      () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] }),
+      { checkTask: async () => ({ ok: false, reason: '没有能抠图的模型', lacks: 'uninstalled' as const }) },
+      'uninstalled',
     ],
     ['it would make a picture past the size cap', step('s'), () => ({ output: { width: 20000, height: 768 }, calls: [] }), {}, 'refused'],
     ['it edits videos, on a picture', step('s', {}, `${PLUGIN}:clip`), planned, {}, 'refused'],
@@ -295,9 +339,22 @@ describe('EditSteps.check', () => {
     ],
     ['its plan says what it lacks', step('s'), () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }), {}, undefined],
     ['a setting is not valid', step('s', { strength: 2 }), planned, {}, undefined],
-  ])('a step is blocked as a refusal, a fault, a missing model or one to wait for only when %s', async (_, s, plan, backends, cause) => {
-    const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
-    expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
+    ['its required mask marks nothing', step('s', { mask: BLACK }), planned, {}, undefined],
+  ])(
+    'a step is blocked as a refusal, a fault, a missing model, an engine to install or one to wait for only when %s',
+    async (_, s, plan, backends, cause) => {
+      const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
+      expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
+    },
+  )
+
+  it.each([
+    ['its plugin’s plan', '插件出错：没有读写这个文件或文件夹的权限', {}],
+    ['the engine’s check', '没有读写这个文件或文件夹的权限', { checkRedraw: () => Promise.reject(denied) }],
+  ])('a step the system keeps from %s says so in words, with the system’s own apart', async (_, blocker, backends) => {
+    const plan: Handler = 'checkRedraw' in backends ? planned : () => Promise.reject(denied)
+    const checks = await editSteps({ 'cut.plan': plan }, backends).check(job([step('s')]))
+    expect(checks).toMatchObject([{ blocker, cause: 'fault', detail: denied.message }])
   })
 
   it('a step whose plugin is off after its crashes is a fault that says how to start it again, and no more', async () => {
@@ -356,6 +413,20 @@ describe('EditSteps.check', () => {
     ])
   })
 
+  it('checks a step after one that is up to date from what that made, though that one cannot run any more', async () => {
+    const plan = vi.fn(([call]: unknown[]) => ({ output: (call as StepCall).input, calls: [] }))
+    const made = new Map([['one', { asset: 'made.png', kind: 'image' as const, width: 2048, height: 768 }]])
+    const gone = step('one', {}, 'acme.gone:cut')
+    const checks = await editSteps({ 'cut.plan': plan }).check({ ...job([gone, step('two')]), made })
+    expect(checks.map((c) => c.cause)).toEqual(['fault', undefined])
+    expect((plan.mock.calls[0]![0][0] as StepCall).input).toEqual({
+      path: join(ROOT, 'made.png'),
+      kind: 'image',
+      width: 2048,
+      height: 768,
+    })
+  })
+
   it('gives as costs the backends’ estimates of the plan’s engine calls, each variant counted', async () => {
     const calls = [
       { task: 'segment', width: 1024, height: 768 },
@@ -374,23 +445,82 @@ describe('EditSteps.check', () => {
     expect(checkTask.mock.calls.map(([call]) => call.task)).toEqual(['segment', 'remove-background'])
   })
 
+  const PRICE = { cost: { amount: 0.25, currency: 'USD' }, seconds: 20, runs: { model: 'SDXL', backend: 'fal' } }
+  const TOLD = { costs: [{ amount: 0.5, currency: 'USD' }], seconds: 40, runs: [PRICE.runs] }
+  /** What `redo` set to `settings` is checked as, its plan `plan` and its model answering `answer`, and with what. */
+  async function lacking(settings: object, answer: object, plan: Handler = () => expect.fail('planned without its words')) {
+    const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true, ...answer }))
+    const redo = { ...step('s', {}, `${PLUGIN}:redo`), settings: { mask: null, text: '', count: 2, model: 'x', ...settings } }
+    const [check] = await editSteps({ 'redo.plan': plan }, { checkRedraw }).check(job([redo]))
+    const [, , size, mask, , on] = checkRedraw.mock.calls[0] ?? []
+    return { check, asked: [on?.model, size?.width, mask && 'data' in mask ? mask.width : null] }
+  }
+
+  it.each([
+    ['on all of the picture', {}, null],
+    ['through the mask it has', { mask: MASK }, 1024],
+  ])('tells of a step that only lacks its words who would run it and for what, %s', async (_, settings, masked) => {
+    const { check, asked } = await lacking(settings, PRICE)
+    expect(check).toEqual({ id: 's', blocker: '还没有提示词', ...TOLD })
+    expect(asked).toEqual(['x', 1024, masked])
+  })
+
+  it('tells the same of a step whose plan says what it lacks', async () => {
+    const calls = [{ task: 'inpaint', width: 1024, height: 768, count: 2 }]
+    const plan = () => ({ blocker: '原图没有描述', output: { width: 1024, height: 768 }, calls })
+    const { check } = await lacking({ text: '雪山' }, PRICE, plan)
+    expect(check).toMatchObject({ blocker: '原图没有描述', ...TOLD })
+  })
+
+  it('says of a step that lacks its words only that, though its model refuses it as it is', async () => {
+    const { check } = await lacking({}, { ok: false, reason: '图片太大', runs: PRICE.runs })
+    expect(check).toEqual({ id: 's', blocker: '还没有提示词', costs: [] })
+  })
+
+  it.each<[string, () => Promise<object>, StepCause]>([
+    ['its picture’s model is one nothing offers', () => Promise.reject(new ModelMissing('还没有能生成的模型')), 'missing'],
+    ['its engine has still to be installed', async () => ({ ok: false, reason: '没有能重绘的模型', lacks: 'uninstalled' }), 'uninstalled'],
+    ['its model cannot do it', async () => ({ ok: false, reason: '当前模型不能局部重绘' }), 'refused'],
+    ['the machine it runs on is out of reach', () => Promise.reject(new Error('「书房」未连接')), 'fault'],
+  ])('says of a step that lacks its words first that %s, which no words mend', async (_, answer, cause) => {
+    const redo = { ...step('s', {}, `${PLUGIN}:redo`), settings: { mask: null, text: '', count: 1, model: '' } }
+    const checkRedraw = answer as EditStepsDeps['backends']['checkRedraw']
+    const [check, next] = await editSteps({}, { checkRedraw }).check(job([redo, step('t')]))
+    expect([check?.cause, check?.blocker === '还没有提示词', next?.blocker]).toEqual([cause, false, expect.stringMatching(/^先解决/)])
+  })
+
   const dollars = (amount: number): Cost => ({ amount, currency: 'USD' })
-  it.each<[string, { cost: Cost; then?: Cost }, Cost[], string | undefined]>([
-    ['comes to what was shown goes on', { cost: dollars(0.04) }, [dollars(0.08)], undefined],
-    ['comes to more than was shown is stopped', { cost: dollars(0.04) }, [dollars(0.04)], '重试约 US$0.08。运行前显示的是 US$0.04'],
-    ['costs money and was shown no price is stopped', { cost: dollars(0.04) }, [], '重试约 US$0.08。运行前未显示价格'],
-    [
-      'goes to a server that expects to charge more at the same rate goes on',
-      { cost: dollars(0.06), then: dollars(0.04) },
-      [dollars(0.08)],
-      undefined,
-    ],
+  it.each<[string, Cost, Cost[], string | undefined]>([
+    ['comes to what was shown goes on', dollars(0.04), [dollars(0.08)], undefined],
+    ['comes to more than was shown is stopped', dollars(0.04), [dollars(0.04)], '重试约 US$0.08。运行前显示的是 US$0.04'],
+    ['reads a file a little larger than planned goes on', dollars(0.0408), [dollars(0.08)], undefined],
+    ['reads one larger than that is stopped', dollars(0.041), [dollars(0.08)], '重试约 US$0.082。运行前显示的是 US$0.08'],
+    ['comes to a sum that reads as the one shown is stopped', dollars(0.0022), [dollars(0.0042)], '重试约 US$0.004。运行前显示的价格更低'],
+    ['costs money and was shown no price is stopped', dollars(0.04), [], '重试约 US$0.08。运行前未显示价格'],
   ])('a run’s step of two pictures that %s by its own check', async (_, price, cost, blocker) => {
     const calls = [{ task: 'remove-background', width: 1024, height: 768, count: 2 }]
-    const checkTask = async () => ({ ok: true, ...price })
+    const checkTask = async () => ({ ok: true, cost: price })
     const steps = editSteps({ 'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls }) }, { checkTask })
     const [check] = await steps.check({ ...job([step('s')]), named: { s: { places: {}, cost } } })
-    expect([check?.blocker, check?.retry?.cost]).toEqual([blocker, blocker && dollars(0.08)])
+    expect([check?.blocker, check?.retry?.cost]).toEqual([blocker, blocker && dollars(price.amount * 2)])
+  })
+
+  it.each([
+    ['goes on where a picture is expected to take longer at the same rate', 6, undefined],
+    ['is stopped where the rate went up', 9, '重试约 US$0.12。运行前显示的是 US$0.08'],
+  ])('a run’s step of two pictures on a server %s', async (_, now, blocker) => {
+    const calls = [{ task: 'remove-background', width: 1024, height: 768, count: 2 }]
+    let [rate, each] = [6, 0.04]
+    const checkTask = async () => {
+      const prices = [{ tier: '', per: 'hour' as const, ...dollars(rate) }]
+      return { ok: true, cost: dollars(each), hourly: [{ on: 'far', model: 'cut', prices, requests: 1, each: dollars(each) }] }
+    }
+    const steps = editSteps({ 'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls }) }, { checkTask })
+    const [shown] = await steps.check(job([step('s')]))
+    ;[rate, each] = [now, 0.06]
+    const named = { s: { places: {}, cost: shown!.costs, hourly: shown!.hourly } }
+    const [check] = await steps.check({ ...job([step('s')]), named })
+    expect(check?.blocker).toBe(blocker)
   })
 
   it('gives as its time the backends’ estimates of the plan’s engine calls, one after another, each variant counted', async () => {
@@ -446,21 +576,25 @@ describe('EditSteps.check', () => {
     expect(checkRedraw).not.toHaveBeenCalled()
   })
 
-  it('checks a step saved at an older version with its settings migrated, and shows those', async () => {
+  it.each([
+    ['', MASK, undefined],
+    [', one that lacks something too', null, expect.any(String)],
+  ])('checks a step saved at an older version with its settings migrated, and shows those%s', async (_, mask, blocker) => {
     const migrate = vi.fn(([settings]: unknown[]) => ({
       ...(settings as object),
       strength: (settings as { strength: number }).strength / 100,
     }))
-    const old = { ...step('s', { strength: 40 }), version: 1 }
+    const old = { ...step('s', { mask, strength: 40 }), version: 1 }
     const [check] = await editSteps({ 'cut.migrate': migrate }).check(job([old]))
-    expect(check).toMatchObject({ settings: { mask: MASK, strength: 0.4 } })
-    expect(check?.blocker).toBeUndefined()
-    expect(migrate.mock.calls[0]?.[0]).toEqual([{ mask: MASK, strength: 40 }, 1])
+    expect([check?.settings, check?.blocker]).toEqual([{ mask, strength: 0.4 }, blocker])
+    expect(migrate.mock.calls[0]?.[0]).toEqual([{ mask, strength: 40 }, 1])
   })
 
   it('says the plugin does not answer when its plan takes longer than 3 s', async () => {
     vi.useFakeTimers()
-    const checking = editSteps({ 'cut.plan': () => new Promise(() => {}) }).check(job([step('s')]))
+    const plan = vi.fn(() => new Promise(() => {}))
+    const checking = editSteps({ 'cut.plan': plan }).check(job([step('s')]))
+    await vi.waitFor(() => expect(plan).toHaveBeenCalled())
     await vi.advanceTimersByTimeAsync(3_000)
     expect(await checking).toMatchObject([{ blocker: '插件无响应' }])
   })
@@ -488,6 +622,39 @@ describe('EditSteps.run', () => {
     ])
   })
 
+  it('leaves out a step no longer wanted as its turn comes, and asks before a later one spends its share', async () => {
+    const store = storing()
+    const { gate, asked } = budgeted(null, 'accept')
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] }),
+        'cut.run': async (args) => {
+          const calls = (args[0] as StepCall).input.path.endsWith('one.png') ? 2 : 1
+          for (let i = 0; i < calls; i++) await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          return doubles(args)
+        },
+      },
+      { task: async () => ({ outputs: [], cost: usd(0.5) }), checkTask: async () => ({ ok: true, cost: usd(0.5) }) },
+      gate,
+    )
+    await steps.run(job([step('one'), step('two'), step('three')]), {
+      signal: new AbortController().signal,
+      pay,
+      origin: { actor: 'agent:a' },
+      named: {},
+      progress: () => {},
+      store,
+      weighed: { cost: [usd(1.5)], unpriced: [] },
+      planned: Object.fromEntries(['one', 'two', 'three'].map((id) => [id, { cost: [usd(0.5)], unpriced: [] }])),
+      wanted: ({ id }) => id !== 'two',
+    })
+    expect(store.mock.calls.map(([s, , from]) => [s.id, from])).toEqual([
+      ['one', 'base.png'],
+      ['three', 'one.png'],
+    ])
+    expect(asked).toHaveLength(1)
+  })
+
   it('reports progress as the share of all the steps, which step it is and the phase as the plugin says it, whatever the plugin reports', async () => {
     const reported: unknown[] = []
     const run: Handler = (args, options) => {
@@ -503,7 +670,7 @@ describe('EditSteps.run', () => {
       progress: (p) => reported.push(p),
       store: storing(),
     })
-    const second = { index: 1, count: 2 }
+    const second = { id: 'two', index: 1, count: 2 }
     expect(reported.slice(3)).toEqual([
       { fraction: 0.5, step: second },
       { fraction: 0.5, step: second },
@@ -512,11 +679,12 @@ describe('EditSteps.run', () => {
   })
 
   it.each([
-    ['its plan says why', { blocker: '原图没有描述', output: { width: 8, height: 6 }, calls: [] }, '原图没有描述'],
-    ['it would make a picture past the size cap', { output: { width: 20000, height: 6 }, calls: [] }, '20000×6'],
-  ])('does not run a step when %s', async (_, answer, reason) => {
+    ['its plan says why', {}, { blocker: '原图没有描述', output: { width: 8, height: 6 }, calls: [] }, '原图没有描述'],
+    ['it would make a picture past the size cap', {}, { output: { width: 20000, height: 6 }, calls: [] }, '20000×6'],
+    ['a required field is empty', { mask: null }, { output: { width: 8, height: 6 }, calls: [] }, '尚未选择区域'],
+  ])('does not run a step when %s', async (_, settings, answer, reason) => {
     const run = vi.fn(doubles)
-    const running = editSteps({ 'cut.plan': () => answer, 'cut.run': run }).run(job([step('one')]), {
+    const running = editSteps({ 'cut.plan': () => answer, 'cut.run': run }).run(job([step('one', settings)]), {
       signal: new AbortController().signal,
       pay,
       origin: PERSON,
@@ -693,6 +861,28 @@ describe('EditSteps.run', () => {
     await expect(running).rejects.toMatchObject(failure)
   })
 
+  it('tells of a step’s own failure and not of an engine call it got over, where there are words for neither', async () => {
+    const unknown = (detail: string) => new PluginError(UNKNOWN, PLUGIN, 'engine_error', [], detail)
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async ([, scope]) => {
+          await steps.engine(PLUGIN, (scope as StepRunScope).run, 'remove-background', {}).catch(() => undefined)
+          throw unknown('items.map is not a function')
+        },
+      },
+      { task: () => Promise.reject(unknown('no kernel image is available')) },
+    )
+    const running = steps.run(job([step('s')]), {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: PERSON,
+      named: {},
+    })
+    await expect(running).rejects.toMatchObject({ message: UNKNOWN, detail: 'items.map is not a function' })
+  })
+
   it.each([
     ['at a platform, with what became of that', true, '任务可能已经完成并计费'],
     ['on an engine here, without waiting for that to stop', false, '插件已停止'],
@@ -812,6 +1002,22 @@ describe('EditSteps.run', () => {
     expect(store.mock.calls[0]?.[3]).toEqual([usd(amount)])
   })
 
+  it('says what a run that fails after its engine calls spent on them', async () => {
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          throw new Error('没有找到主体')
+        },
+      },
+      { task: async () => ({ outputs: [], cost: usd(0.25) }) },
+    )
+    const failed = vi.fn()
+    const hooks = { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), named: {}, failed, origin: PERSON }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow('没有找到主体')
+    expect(failed.mock.calls).toEqual([[expect.objectContaining({ id: 's' }), [usd(0.25)]]])
+  })
+
   const refused = '未抠图调用估算之外的模型：没有同意这笔花费'
   it.each([
     ['two calls of a run weighed for one, by the person past the budget, who agrees', 'user', 0.4, 'accept', [usd(0.5)], 2, 1, 'done'],
@@ -855,7 +1061,7 @@ describe('EditSteps.run', () => {
       store,
       origin: { actor },
       named: {},
-      weighed: [...weighed],
+      weighed: { cost: [...weighed], unpriced: [] },
     }
     expect(
       await steps.run(job([step('s')]), hooks).then(
@@ -867,6 +1073,287 @@ describe('EditSteps.run', () => {
     expect([asked.length, task.mock.calls.length]).toEqual([asks, made])
     // What the run spent is what the session records, the calls past what it was weighed at with the rest.
     expect(store.mock.calls[0]?.[3]).toEqual(outcome === 'done' ? [usd(0.3 * calls)] : undefined)
+  })
+
+  it.each([
+    ['nothing about as many calls as it was weighed with', 2, 6, 0],
+    ['about one past those', 3, 6, 1],
+    ['about one once the server’s price has gone up', 2, 9, 1],
+  ])('asks %s to a server, where each is expected to cost more than the one before', async (_, calls, rate, asks) => {
+    const plan = [{ task: 'remove-background', width: 1024, height: 768, count: 2 }]
+    let [price, each] = [6, 0.5]
+    const checkTask = async () => {
+      const cost = usd((each += 0.1))
+      return {
+        ok: true,
+        cost,
+        hourly: [{ on: 'far', model: 'cut', prices: [{ tier: '', per: 'hour' as const, ...usd(price) }], requests: 1, each: cost }],
+      }
+    }
+    const { gate, asked } = budgeted(null, 'decline')
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls: plan }),
+        'cut.run': async (args) => {
+          for (let i = 0; i < calls; i++) await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          return doubles(args)
+        },
+      },
+      { task: async () => ({ outputs: [] }), checkTask },
+      gate,
+    )
+    const [check] = await steps.check(job([step('s')]))
+    price = rate
+    const weighed = { cost: check!.costs, unpriced: [], hourly: check!.hourly! }
+    const hooks = {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      origin: { actor: 'agent:a' as const },
+      named: {},
+      weighed,
+    }
+    await steps.run(job([step('s')]), hooks).catch(() => undefined)
+    expect(asked).toHaveLength(asks)
+  })
+
+  /** What a step's plugin does, by engine calls `cut` and what the kernel gives it, the first call having `begun`. */
+  type Doing = (cut: () => Promise<unknown>, options: InvokeOptions, begun: Promise<void>) => Promise<unknown>
+  /** A step whose plugin does `run`, for an agent that may spend nothing, whose questions get `answer`; and what happened, in order. */
+  function asking(answer: 'accept' | 'decline', run: Doing) {
+    const did: string[] = []
+    const begun = Promise.withResolvers<void>()
+    const { gate } = budgeted(null, answer)
+    const task = async () => {
+      did.push('call')
+      begun.resolve()
+      await new Promise((resolve) => setImmediate(resolve))
+      did.push('made')
+      return { outputs: [] }
+    }
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args, options) => {
+          await run(() => steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {}), options!, begun.promise)
+          return doubles(args)
+        },
+      },
+      { task, checkTask: async () => ({ ok: true, cost: usd(0.5) }) },
+      gate,
+    )
+    const aside: Aside = async (ask) => {
+      did.push('aside')
+      const answered = await ask()
+      did.push('back')
+      return answered
+    }
+    const hooks = {
+      signal: new AbortController().signal,
+      pay,
+      named: {},
+      progress: () => {},
+      store: (...stored: Parameters<StepHooks['store']>) => {
+        did.push('stored')
+        return storing()(...stored)
+      },
+      aside,
+      origin: { actor: 'agent:a' as const },
+    }
+    const done = steps.run(job([step('s')]), { ...hooks, weighed: { cost: [usd(0.5)], unpriced: [] } }).then(
+      () => 'done',
+      (error: Error) => error.message,
+    )
+    return done.then((outcome) => ({ outcome, did }))
+  }
+  const spend = { kind: 'spend' as const, title: '配音', estimate: async () => [usd(1)], spend: async () => [usd(1)] }
+
+  it.each<[string, Doing, string[]]>([
+    ['an engine call past what it was weighed at', (cut) => Promise.all([cut(), cut()]), ['call', 'made']],
+    ['its plugin’s own spend', (cut, { spend: pay }, begun) => Promise.all([cut(), begun.then(() => pay!(spend))]), []],
+    ['its plugin’s question', (cut, { aside }, begun) => Promise.all([cut(), begun.then(() => aside!(async () => 1))]), []],
+  ])('stands aside to ask about %s once no engine works for the run', async (_, run, after) => {
+    expect(await asking('accept', run)).toEqual({ outcome: 'done', did: ['call', 'made', 'aside', 'back', ...after, 'stored'] })
+  })
+
+  it('takes what a step made, and goes on, only once a question its plugin did not wait for is answered', async () => {
+    const run: Doing = async (_, { aside }) => void aside!(() => new Promise((resolve) => setImmediate(resolve)))
+    expect(await asking('accept', run)).toEqual({ outcome: 'done', did: ['aside', 'back', 'stored'] })
+  })
+
+  it('asks about an engine call again when its price went up between the yes and the run having its place back', async () => {
+    const { gate, asked } = budgeted(null, 'accept')
+    const task = vi.fn(async (): Promise<Made> => ({ outputs: [] }))
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          return doubles(args)
+        },
+      },
+      { task, checkTask: async () => ({ ok: true, cost: usd(asked.length ? 0.8 : 0.5) }) },
+      gate,
+    )
+    const hooks = {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      named: {},
+      origin: { actor: 'agent:a' as const },
+    }
+    await steps.run(job([step('s')]), hooks)
+    expect([asked.map((a) => a.message), task.mock.calls.length]).toEqual([['预计花费 US$0.50。', '比原来的预计多花 US$0.30。'], 1])
+  })
+
+  it('ends a run whose question got a no, though its plugin would go on without', async () => {
+    const run = async (cut: () => Promise<unknown>) => {
+      for (let i = 0; i < 3; i++) await cut().catch(() => undefined)
+    }
+    expect(await asking('decline', run)).toEqual({ outcome: refused, did: ['call', 'made', 'aside'] })
+  })
+
+  it.each<[string, (steps: EditSteps, run: string) => Promise<unknown>, object]>([
+    ['an engine task', (steps, run) => steps.engine(PLUGIN, run, 'remove-background', { model: 'cloud' }), { model: 'cloud' }],
+    [
+      'a redraw, by the model it draws on',
+      (steps, run) => steps.redraw(PLUGIN, run, { input: join(ROOT, 'base.png'), prompt: '', strength: 0.5, seed: null, model: 'cloud' }),
+      { recipe: { ...recipe, model: 'cloud' } },
+    ],
+  ])('weighs %s of an agent’s step only once what it costs can be told', async (_, make, asked) => {
+    let told = false
+    const priceable = vi.fn(async (_asked: object) => void (told = true))
+    const check = async () => (told ? { ok: true, cost: usd(0.5) } : { ok: false, reason: '引擎启动中，稍后重试' })
+    const work = vi.fn()
+    const { gate, asked: questions } = budgeted(null, 'decline')
+    const steps: EditSteps = editSteps(
+      { 'cut.run': (args) => make(steps, (args[1] as StepRunScope).run) },
+      { priceable, checkTask: check, checkRedraw: check, task: work, redraw: work },
+      gate,
+    )
+    const hooks = {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      named: {},
+      origin: { actor: 'agent:a' as const },
+    }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow(refused)
+    expect(priceable.mock.calls[0]?.[0]).toMatchObject(asked)
+    expect([questions.map((q) => q.message), work.mock.calls]).toEqual([['预计花费 US$0.50。'], []])
+  })
+
+  it.each([
+    ['is refused with its price once that is up', true, '重试约 US$0.60。运行前未显示「fal」的价格'],
+    ['is refused when that takes too long', false, 'fal 启动中，请稍后再试'],
+  ])('a step pressed with a budget while its platform is starting again %s', async (_, comes, why) => {
+    const real = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    const generate = vi.fn(() => Promise.reject(new Error('nothing was to be ordered')))
+    const check = async () => ({ ok: true, cost: usd(0.6) })
+    real.attach([{ id: 'fal', name: 'fal', plugin: 'f', version: '1.0.0' }], { check, generate } as unknown as BackendCalls)
+    const cutter = { id: 'cut', name: 'Cut', tiers: ['standard'], capabilities: ['remove-background' as const] }
+    const up = () => real.catalog('fal', { ...nothing(''), ready: true, cloud: true, models: [cutter] })
+    up()
+    real.restarting('fal')
+    const { gate, asked } = budgeted(0.5, 'decline')
+    const steps: EditSteps = editSteps(
+      { 'cut.run': (args) => steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', { model: 'cloud:fal:cut' }) },
+      {
+        checkTask: (call) => real.checkTask(call),
+        priceable: (...asked) => real.priceable(...asked),
+        task: (...asked) => real.task(...asked),
+      },
+      gate,
+    )
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { signal } = new AbortController()
+    const progress = vi.fn()
+    const run = steps.run(job([step('s')]), { signal, pay, progress, store: storing(), named: {}, origin: PERSON }).then(
+      () => 'made',
+      (error: Error) => error.message,
+    )
+    // It says what it waits for.
+    await vi.waitFor(() => expect(progress).toHaveBeenCalled())
+    if (comes) up()
+    else await vi.advanceTimersByTimeAsync(30_000)
+    expect([await run, asked, generate.mock.calls]).toEqual([why, [], []])
+  })
+
+  it('does not make a call whose check refuses it, as what it costs is not known then', async () => {
+    const task = vi.fn()
+    const steps: EditSteps = editSteps(
+      { 'cut.run': (args) => steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', { model: 'cloud' }) },
+      { task, checkTask: async () => ({ ok: false, reason: '图片太大' }) },
+      budgeted(1, 'accept').gate,
+    )
+    const hooks = { signal: new AbortController().signal, pay, progress: () => {}, store: storing(), named: {}, origin: PERSON }
+    await expect(steps.run(job([step('s')]), hooks)).rejects.toThrow('图片太大')
+    expect(task).not.toHaveBeenCalled()
+  })
+
+  const FAL: Unpriced = { task: 'remove-background', on: 'fal', model: 'cloud', platform: 'fal' }
+  it('names each variant of a plan’s engine call at a price nobody knows', async () => {
+    const calls = [{ task: 'remove-background', width: 1024, height: 768, count: 2 }]
+    const plan = () => ({ output: { width: 1024, height: 768 }, calls })
+    const [check] = await editSteps({ 'cut.plan': plan }, { checkTask: async () => ({ ok: true, unpriced: [FAL] }) }).check(
+      job([step('s')]),
+    )
+    expect(check?.unpriced).toEqual([FAL, FAL])
+  })
+
+  it('asks about a call at a price nobody knows only past those an agent’s run was weighed with', async () => {
+    const { gate, asked } = budgeted(null, 'decline')
+    const task = vi.fn(async (): Promise<Made> => ({ outputs: [] }))
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const { run } = args[1] as StepRunScope
+          for (let i = 0; i < 2; i++) await steps.engine(PLUGIN, run, 'remove-background', { model: 'cloud' })
+          return doubles(args)
+        },
+      },
+      { task, checkTask: async () => ({ ok: true, unpriced: [FAL] }) },
+      gate,
+    )
+    const hooks = {
+      signal: new AbortController().signal,
+      pay,
+      progress: () => {},
+      store: storing(),
+      named: {},
+      origin: { actor: 'agent:a' as const },
+    }
+    const weighed = { cost: [], unpriced: [FAL] }
+    await expect(steps.run(job([step('s')]), { ...hooks, weighed })).rejects.toThrow(refused)
+    expect([asked.map((a) => a.message), task.mock.calls.length]).toEqual([['会用到 fal，价格未知。'], 1])
+  })
+
+  it.each<[string, { cost?: Cost; unpriced?: Unpriced[] }, number, number]>([
+    ['goes on without asking', { unpriced: [FAL] }, 1, 0],
+    ['asks about the second, as it had one already', { unpriced: [FAL] }, 2, 1],
+    ['goes on at a price that fits, which is counted once', { cost: usd(0.6) }, 1, 0],
+  ])('a step the person started before its platform told its price, for its calls there: %s', async (_, told, calls, asks) => {
+    const { cost, unpriced = [] } = told
+    const { gate, asked } = budgeted(1, 'accept', { cost: cost ? [cost] : [], unpriced })
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const { run } = args[1] as StepRunScope
+          for (let i = 0; i < calls; i++) await steps.engine(PLUGIN, run, 'remove-background', { model: 'cloud' })
+          return doubles(args)
+        },
+      },
+      { task: async () => ({ outputs: [] }), checkTask: async () => ({ ok: true, ...told }) },
+      gate,
+    )
+    const { signal } = new AbortController()
+    await steps.run(job([step('s')]), { signal, pay, progress: () => {}, store: storing(), named: {}, origin: PERSON })
+    expect(asked).toHaveLength(asks)
   })
 
   it.each([
@@ -911,6 +1398,11 @@ describe('EditSteps.run', () => {
       (steps, run) => steps.redraw(PLUGIN, run, { ...ask, mode: 'instruct' }),
       'instruct-edit on any',
     ],
+    [
+      'an erase by whichever model can',
+      (steps, run) => steps.redraw(PLUGIN, run, { ...ask, mask: join(ROOT, MASK), mode: 'erase' }),
+      'erase on any',
+    ],
     ['an engine task', (steps, run) => steps.engine(PLUGIN, run, 'upscale', { model: 'x4' }), 'upscale on x4'],
     ['its plugin’s own platform', (_, __, options) => options?.spend?.(dub), PLUGIN],
     ['a cut-out, which makes nothing new', (steps, run) => steps.engine(PLUGIN, run, 'remove-background', {}), undefined],
@@ -928,6 +1420,7 @@ describe('EditSteps.run', () => {
       {
         redraw: async () => [],
         instruct: async () => [],
+        erase: async () => ({ bitmap: { width: 1, height: 1, data: new Uint8Array(4) } }),
         task: async () => ({ outputs: [] }),
         producer: ({ task, model }) => `${task} on ${model ?? 'any'}`,
       },
@@ -1017,6 +1510,18 @@ describe('EditSteps.run', () => {
       'an instruction edit',
       (steps, call, run) => steps.redraw(PLUGIN, run, { input: call.input.path, prompt: '海', strength: 0.5, seed: 3, mode: 'instruct' }),
     ],
+    [
+      'an erase',
+      (steps, call, run) =>
+        steps.redraw(PLUGIN, run, {
+          input: call.input.path,
+          mask: call.assets['mask']!,
+          prompt: '',
+          strength: 1,
+          seed: null,
+          mode: 'erase',
+        }),
+    ],
   ])('makes %s for the account of the run’s origin', async (_, engineCall) => {
     const accounts: unknown[] = []
     const steps: EditSteps = editSteps(
@@ -1039,6 +1544,10 @@ describe('EditSteps.run', () => {
         instruct: async (...args) => {
           accounts.push(args[1])
           return []
+        },
+        erase: async (...args) => {
+          accounts.push(args[1])
+          return { bitmap: picture }
         },
       },
     )

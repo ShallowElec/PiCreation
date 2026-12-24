@@ -4,8 +4,8 @@ import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { equal } from '@picreation/core'
-import { namedAccount, requireScope } from '../auth'
-import { belowFloor, DISK_FULL } from '../diskFloor'
+import { accountOf, namedAccount, requireScope } from '../auth'
+import { belowFloor } from '../diskFloor'
 import { NoFfmpeg } from '../film/ffmpeg'
 import { untilStopped, type FilmJobs, type FilmWork } from '../film/jobs'
 import { diskFull, preflightCut, probe, renderCut, type FilmRuntime } from '../film/render'
@@ -17,20 +17,24 @@ import type { Session } from '../session'
 import { aiLabel, APP } from '../shared/aiLabel'
 import type { filmCalls } from '../shared/calls/film'
 import { filmId, readFilm, type FilmExport } from '../shared/film'
+import { followCut } from '../shared/followCut'
+import type { Offering } from '../shared/image'
+import { DISK_FULL, isFull, messageOf } from '../shared/reason'
 import { KernelError, type ArgsOut, type Handlers } from '../shared/rpc'
-import { audible, laidOut, pictureLength, playedCut, type FilmSource } from '../shared/timeline'
+import { audible, laidOut, pictureLength, playedCut, type Cut, type FilmSource } from '../shared/timeline'
 import { pathCutter } from '../withoutPaths'
 
 type Output = ArgsOut<typeof filmCalls.exportFilm>[0]
 
-/** The cut of this id as it is stored, whether or not anyone has it open. */
-const cutOf = (s: Session, episodeId: string, cutId: string) =>
-  readFilm(s.bus.document.nodes)
-    .film.episodes.find((episode) => episode.id === episodeId)
-    ?.cuts.find((cut) => cut.id === cutId)
+const changed = () => new KernelError('conflict', '剪辑已更改，请重新检查')
 
-function savedCut(s: Session, { documentId, episodeId, cut }: Pick<Output, 'documentId' | 'episodeId' | 'cut'>) {
-  if (s.documentId !== documentId || !equal(cutOf(s, episodeId, cut.id), cut)) throw new KernelError('conflict', '剪辑已更改，请重新检查')
+/** `cut` with what it plays by now, while it is the one that is stored, whether or not anyone has it open. */
+function savedCut(s: Session, { documentId, episodeId, cut }: Pick<Output, 'documentId' | 'episodeId' | 'cut'>, offering: Offering): Cut {
+  const { document } = s.bus
+  const episode = readFilm(document.nodes).film.episodes.find(({ id }) => id === episodeId)
+  const stored = episode?.cuts.find(({ id }) => id === cut.id)
+  if (s.documentId !== documentId || !episode || !stored || !equal(stored, cut)) throw changed()
+  return followCut(document, episode, stored, offering)
 }
 
 /**
@@ -68,7 +72,7 @@ function resolveAsset(s: Session) {
  * The AI label of a film: the app's own, once a model made anything that is seen or heard in it. Its id comes from what the
  * film is made of and how, so the same film exported again is the same file, which the project holds once.
  */
-async function filmLabel(s: Session, { cut, format, captions, mark }: Output): Promise<string | undefined> {
+async function filmLabel(s: Session, cut: Cut, { format, captions, mark }: Output): Promise<string | undefined> {
   const { clips, sounds } = playedCut(cut)
   const used = [...clips, ...sounds.filter((sound) => audible(cut, sound.track))]
   const made = await s.labelOf(
@@ -103,7 +107,7 @@ function rendering(processes: ProcessSupervisor, owner: ProcessOwner): FilmRunti
 const CHECK_MEDIA = '请检查媒体文件和 FFmpeg'
 
 export function filmRoutes(
-  { current, ffmpeg, library, logs, dataDir, temp, diskFloor, accountNeeded, gateway }: KernelParts,
+  { current, backends, ffmpeg, library, logs, dataDir, temp, diskFloor, accountNeeded, gateway }: KernelParts,
   processes: ProcessSupervisor,
 ): Handlers<typeof filmCalls> {
   // On a server a film gives way to its project's kernel, and names no one's folders in the log the server's owner reads.
@@ -142,9 +146,9 @@ export function filmRoutes(
     } catch (error) {
       if (signal?.aborted) throw error
       const why = error instanceof KernelError ? error.cause : error
-      if (why) warn(`a film's work failed: ${why instanceof Error ? why.message : String(why)}`)
+      if (why) warn(`a film's work failed: ${messageOf(why)}`)
       if (error instanceof KernelError) throw error
-      throw (error as NodeJS.ErrnoException).code === 'ENOSPC' ? diskFull() : new KernelError('unavailable', said)
+      throw isFull(error) ? diskFull() : new KernelError('unavailable', said, { cause: error })
     }
   }
   /** Starts `work` as `s`'s film job, once `turn` has come if it waits for one. */
@@ -159,10 +163,10 @@ export function filmRoutes(
     async checkFilm(output, ctx) {
       requireScope(ctx.principal, 'edit')
       const session = current()
-      savedCut(session, output)
+      const cut = savedCut(session, output, backends.info(accountOf(ctx.principal)))
       const resolve = resolveAsset(session)
       return explained(CHECK_MEDIA, async () => {
-        const media = await preflightCut(output.cut, resolve, { captions: output.captions })
+        const media = await preflightCut(cut, resolve, { captions: output.captions })
         if (await belowFloor(dataDir, diskFloor)) media.errors.push({ code: 'room', message: DISK_FULL })
         if (media.errors.length) return media
         const tools = await runtime().catch((error: unknown) => {
@@ -171,7 +175,7 @@ export function filmRoutes(
           return null
         })
         if (!tools) return media
-        return preflightCut(output.cut, resolve, { format: output.format, captions: output.captions, runtime: tools })
+        return preflightCut(cut, resolve, { format: output.format, captions: output.captions, runtime: tools })
       })
     },
     async filmHasSound(asset, fetch = false) {
@@ -196,8 +200,9 @@ export function filmRoutes(
       requireScope(ctx.principal, 'run')
       if (ctx.remote) throw new KernelError('refused', '请在本机转写')
       const session = current()
-      savedCut(session, request)
-      const { cut, soundId, language } = request
+      const { soundId, language } = request
+      const now = () => savedCut(session, request, backends.info(accountOf(ctx.principal)))
+      const cut = now()
       const sound = laidOut(cut).sounds.get(soundId)?.drawn
       if (!sound?.source) throw new KernelError('not-found', '找不到这段声音')
       const { asset } = sound.source
@@ -208,7 +213,8 @@ export function filmRoutes(
         if (!source) throw new KernelError('not-found', '找不到音频文件')
         const using = () => runtime(signal)
         const text = await transcribe({ source, sound, fps: cut.fps, language, models: library.dir, temp, signal, runtime: using })
-        savedCut(session, request)
+        // The clip it is the sound of may play another version of its shot by now, which says something else.
+        if (!equal(laidOut(now()).sounds.get(soundId)?.drawn, sound)) throw changed()
         return text
       }).done
     },
@@ -216,15 +222,15 @@ export function filmRoutes(
       requireScope(ctx.principal, 'edit')
       await explained(CHECK_MEDIA, room)
       const s = current()
-      savedCut(s, output)
-      const { episodeId, cut, format, captions, mark } = output
+      const cut = savedCut(s, output, backends.info(accountOf(ctx.principal)))
+      const { episodeId, format, captions, mark } = output
       const id = randomUUID()
       const of = { episodeId, cutId: cut.id, format, captions, mark }
       const about = { id, kind: 'export' as const, cut: cut.name, by: namedAccount(ctx.principal), output: of }
       const make = async ({ signal, progress }: FilmWork, heard = (process: FilmRuntime['process']) => process) => {
         const tools = await runtime(signal)
         await inFolder('film-', async (dir) => {
-          const label = await filmLabel(s, output)
+          const label = await filmLabel(s, cut, output)
           const as = { format, captions, label, mark: mark && label !== undefined }
           const used = { ...tools, process: heard(tools.process) }
           const rendered = await renderCut({ cut, dir, runtime: used, resolve: resolveAsset(s), ...as, signal, progress, room })

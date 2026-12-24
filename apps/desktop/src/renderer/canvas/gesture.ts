@@ -1,7 +1,6 @@
 /**
  * The gesture an edit tool has under way: a drag of a crop, a pad or a trim handle, a lasso or a brush stroke being
- * drawn, an object being picked out click by click. Escape in the editor cancels it first, and leaves the editor only
- * when there is none, so one press leaves an editor whose tool is merely in hand.
+ * drawn, an object being picked out click by click. Escape cancels this before putting the tool away.
  */
 let cancelling: (() => void) | null = null
 

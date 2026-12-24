@@ -7,8 +7,8 @@ afterEach(() => {
 })
 
 /**
- * `unsaved.ts` for a file of tests that each open a page of their own: it forgets what a test's page registered, which
- * lasts as long as a real page, so that the next has nothing of it to save. To be mocked with.
+ * `unsaved.ts` for a file of tests that each open a page of their own: it forgets what a test's page registered or could
+ * not store, which lasts as long as a real page, so that the next has nothing of it to save. To be mocked with.
  */
 export const forgetful = (unsaved: typeof Unsaved): typeof Unsaved => ({
   ...unsaved,
@@ -16,5 +16,9 @@ export const forgetful = (unsaved: typeof Unsaved): typeof Unsaved => ({
     const drop = unsaved.register(entry)
     forget.push(drop)
     return drop
+  },
+  endsInEdit: (...args) => {
+    forget.push(unsaved.dropFiles)
+    return unsaved.endsInEdit(...args)
   },
 })

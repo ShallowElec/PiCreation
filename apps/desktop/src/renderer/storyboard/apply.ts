@@ -3,7 +3,8 @@ import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { IMAGE, OUT, kindOf, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
-import { lengthText, shotLength } from '@picreation/kernel/shared/shotLength'
+import { shotRuns } from '@picreation/kernel/shared/followCut'
+import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
@@ -74,7 +75,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
   const shots = plan.shots.map((shot) => {
     const { doc, backend } = store.state
     const recipe = shotRecipe(doc, shot.id, image.newRecipe(store), backend)
-    const words = detail(shot, shotLength(doc, shot, backend).seconds)
+    const words = detail(shot, shotRuns(doc, shot, backend).seconds)
     return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words }
   })
   const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap

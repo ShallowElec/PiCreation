@@ -42,7 +42,7 @@ async function addCard(store: Store, source: FilmSource): Promise<void> {
   if (!result.ok) return
   // The canvas looks for the card it is to show among what it draws.
   await store.caughtUp()
-  await goTo(store, { card: (result.result as { id: string }).id })
+  goTo(store, { card: (result.result as { id: string }).id })
 }
 
 export function LibraryPanel({ store, editor }: { store: Store; editor: FilmEditor }) {

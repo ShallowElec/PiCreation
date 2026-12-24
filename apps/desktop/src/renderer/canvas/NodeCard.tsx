@@ -30,8 +30,9 @@ import {
 } from '@picreation/kernel/shared/image'
 import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { staleSteps, type Link } from '@picreation/kernel/shared/steps'
+import { staleSteps, stepsOf, type Link } from '@picreation/kernel/shared/steps'
 import { composePrompt, NOTE, readText, readWords, textBox, TEXT_WORDS } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
@@ -59,6 +60,7 @@ import { isTyping } from '../keys'
 import { modelTitle, tierName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useEditSteps } from '../registry'
+import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
 import { BLOCKED, Stat, Unavailable } from '../ui/labels'
 import type { Rect } from './camera'
@@ -70,6 +72,7 @@ import {
   ControlRow,
   DraftGo,
   draftText,
+  newEstimate,
   Failed,
   LacksMenu,
   LikeButton,
@@ -119,6 +122,7 @@ import {
   useQueuePlace,
   useRefusedPick,
   waiting,
+  waitText,
 } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
@@ -128,6 +132,7 @@ import { blockerWords, type RunStep } from './stepState'
 import { useRunStep } from './hooks/useCheck'
 import { DRAFT, ownWordsShown, type NotMade } from './hooks/useDraft'
 import { useNewPicture } from './hooks/useNewPicture'
+import type { SaidCost } from './prices'
 import type { Pulse } from './view'
 import { portName, readInputs } from './wires'
 
@@ -236,7 +241,7 @@ function CardName({ store, id, name }: { store: Store; id: string; name: string 
       label="名称"
       done={(next) => {
         store.set({ renameNode: null })
-        if (next && next !== name) void act.rename(id, next)
+        if (next && next !== name) act.rename(store, id, next)
       }}
     />
   )
@@ -273,7 +278,7 @@ function RunBadge({
   if (waiting(run))
     return (
       <span className="card2d-state" data-tip={starting && `排队中：${starting}`}>
-        排队中
+        {waitText(run)}
         {queue && (
           <span className="card2d-eta" data-tip={`排队位置：${queue.position}`}>
             第 {queue.position} 位
@@ -345,7 +350,7 @@ function RunDot({
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
           ? (run.waits?.why ?? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`)
-          : `排队中${queue ? `：第 ${queue.position} 位` : starting ? `：${starting}` : ''}`
+          : `${waitText(run)}${queue ? `：第 ${queue.position} 位` : starting ? `：${starting}` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }
 
@@ -552,10 +557,9 @@ function PictureCardView(props: CardProps) {
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
-  // button is the selection's only one while it is selected alone and drawn in full, out of its focus view, which shows
-  // its own over the card; only then does the run key open the menu here.
-  const covered = useStore(store, (s) => s.focus.depth)
-  const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
+  // button is the selection's only one while it is selected alone and drawn in full; only then does the run key open the
+  // menu here.
+  const needing = useNeeding(store, [id], solo && tier === 'full')
   const { provenance: made, note } = p?.results[p.current]?.made ?? {}
   // What it lacks shows whether or not the menu is open: in its control row while that shows, else by its title.
   const lacked = useLacks(store, p?.recipe ?? null, made)?.needs.length ?? 0
@@ -670,17 +674,20 @@ function PictureCardView(props: CardProps) {
     ) : (
       <Prompt p={p} words={words.trim()} fed={!!fromText} />
     )
-  // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
-  // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
-  // an imported picture has no recipe to make it again from, and a task on Google Colab was not of the recipe.
+  // The selection shows one 重试: the card's run button says it for a failed generation where it shows, but not for the
+  // others that stopped with it. A failure of the edit steps is retried by running the steps alone, never by making the
+  // picture again, which the run button does; an imported picture has no recipe to make it again from, and a task on
+  // Google Colab was not of the recipe.
   const ran = solo && mayRun && !!recipe
   const retry =
     run?.state !== 'failed' || !mayRun || onColab(run)
       ? undefined
       : run.kind === 'steps'
-        ? () => void act.retrySteps(store, run)
-        : p.recipe && !ran
-          ? go
+        ? (shown?: ShownPlaces) => void act.retrySteps(store, run, shown)
+        : p.recipe && (!ran || run.retry?.all)
+          ? run.retry
+            ? () => void act.retryPicture(store, run)
+            : go
           : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   // A run the app was closed on did not fail: its badge says so, and the run button makes the picture again.
@@ -797,7 +804,7 @@ function PictureCardView(props: CardProps) {
                   <PromptWith
                     store={store}
                     target={solo ? id : undefined}
-                    onMode={mayEdit ? (mode) => void act.joinText(id, mode) : undefined}
+                    onMode={mayEdit ? (mode) => act.joinText(store, id, mode) : undefined}
                     from={fromText}
                     mode={storedTextMode(node)}
                     prompt={words}
@@ -963,7 +970,7 @@ function Badges({
  * making them again, a warning that what the picture shows is behind them, as 已改动 says of its recipe.
  */
 function StepsTag({ store, id, p, busy, compact }: { store: Store; id: string; p: ImageParams; busy: boolean; compact: boolean }) {
-  const count = p.steps.length
+  const count = stepsOf(p).length
   const stale = staleSteps(stepChain(p))
   if (stale.length && !busy) return <StaleSteps store={store} id={id} p={p} stale={stale} compact={compact} />
   return count ? (
@@ -1045,7 +1052,7 @@ export function DraftCard({
   notMade?: NotMade | undefined
   change(update: (draft: Draft) => Draft): void
   /** Makes it, with `start` running it with its own model and each of `others`. */
-  create(start: boolean, others: ModelPick[]): void
+  create(start: boolean, others: ModelPick[], cost?: SaidCost): void
   cancel(): void
   leave(): void
   /** Takes what its 生成 button does while it shows, so Ctrl+Enter does it too with the keys elsewhere. */
@@ -1067,12 +1074,13 @@ export function DraftCard({
   }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
-  const { blocked, issue, starts, choosing, menu, go, ready } = useNewPicture({
+  const { blocked, issue, starts, choosing, menu, go, cost, ready } = useNewPicture({
     store,
     recipe,
-    inputs: draft.inputs.map((i) => i.role),
+    others,
+    inputs: draft.inputs,
     change: (update) => change((d) => act.patchDraft(store, d, update(d.recipe))),
-    create: () => create(true, others),
+    create: (cost) => create(true, others, cost),
     runKey,
   })
   const spec = modelInputs(backend, recipe.model, recipe.output)
@@ -1092,12 +1100,14 @@ export function DraftCard({
   })
   // The start is the new picture's still being written, not of one the kernel is asked for.
   const awaited = useStore(store, (s) => !making && s.awaitingStart !== null && s.awaitingStart.picture === undefined)
+  // As a lost connection comes back, not before it is: the start would be spent on a run that is refused.
+  const online = useStore(store, (s) => s.online)
   // The start the person asked for is ready once something can run and the draft has its model: it runs, once, as they
   // asked, through the spend gate as any run. A model they picked meanwhile that still cannot run is left to its badge,
   // with nothing opened by itself. The store is read as it is, so the run is not asked twice.
   useEffect(() => {
     const asked = store.state.awaitingStart
-    if (making || !asked || asked.picture !== undefined || !ready) return
+    if (making || !asked || asked.picture !== undefined || !ready || !online) return
     store.set({ awaitingStart: null })
     if (!blocked) create(true, others)
   })
@@ -1112,7 +1122,6 @@ export function DraftCard({
     <Text
       className="card2d-field"
       value={words}
-      blank={act.draftPrompt(doc, { ...draft, recipe: { ...recipe, prompt: '' } })}
       placeholder="描述你想要的画面，回车生成"
       focus={takesKeys}
       onCommit={setPrompt}
@@ -1335,7 +1344,6 @@ export function DraftCard({
               <Triggers
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
                 prompt={words}
-                latestPrompt={() => words}
                 setPrompt={setPrompt}
               />
             )}
@@ -1349,6 +1357,7 @@ export function DraftCard({
                   <DraftGo
                     store={store}
                     recipe={recipe}
+                    cost={cost}
                     blocked={blocked}
                     issue={issue}
                     go={go}
@@ -1356,7 +1365,7 @@ export function DraftCard({
                     put={(model) => edit.set(fitChange(recipe, { model }, backend))}
                   />
                 }
-                runText={draftText(backend, doc, recipe, blocked, issue)}
+                runText={draftText(newEstimate(store, recipe, cost), blocked, issue)}
                 choosing={choosing}
                 settings={settings}
                 settingsText={comparing}
@@ -1380,9 +1389,6 @@ export function DraftCard({
   )
 }
 
-/** What went wrong, whole, for a tip. */
-const whyInFull = ({ said, detail }: act.Refusal) => (detail ? `${said}（${detail}）` : said)
-
 /**
  * Why the kernel did not make a card, or bring it in, and the one thing that may help: over the foot of its media, or
  * `under` the box of a card of words, which it would cover.
@@ -1393,8 +1399,8 @@ function NotMadeBand({ notMade, under = false }: { notMade: NotMade; under?: boo
     <div className={under ? 'card2d-under' : 'card2d-over'} style={OVER_STYLE}>
       <div className="card2d-error" role="alert">
         <Alert />
-        <span className="card2d-reason" data-tip={whyInFull(notMade)}>
-          {notMade.said}
+        <span className="card2d-reason" data-tip={notMade.message}>
+          {notMade.message}
         </span>
         {/* Pressed while the words are typed on, it leaves them their field until it sends them with the rest. */}
         {go && (
@@ -1402,14 +1408,15 @@ function NotMadeBand({ notMade, under = false }: { notMade: NotMade; under?: boo
             {notMade.disconnect ? '断开' : '重试'}
           </button>
         )}
+        <Said text={notMade.detail} />
       </div>
     </div>
   )
 }
 
 /** `NotMadeBand` where the card is too small on screen for its words. */
-const NotMadeDot = ({ notMade }: { notMade: act.Refusal }) => (
-  <span className="card2d-state dot failed" role="img" aria-label={whyInFull(notMade)} data-tip={whyInFull(notMade)} />
+const NotMadeDot = ({ notMade: { message } }: { notMade: NotMade }) => (
+  <span className="card2d-state dot failed" role="img" aria-label={message} data-tip={message} />
 )
 
 /**
@@ -1652,12 +1659,13 @@ export const TextCard = memo(function TextCard({
   const chosen = selected || waiting
   // What is typed on it as someone else signs in is kept with it for the one who typed it (`keepStart`).
   const typed = useRef<string>(undefined)
+  const words = text?.text
   useEffect(() => {
     if (!waiting) return
     return store.beforeHandover(() => {
-      if (typed.current !== undefined) act.writeAdded(store, id, typed.current)
+      if (typed.current !== undefined) act.writeAdded(store, id, typed.current, words ?? '')
     })
-  }, [waiting, store, id])
+  }, [waiting, store, id, words])
   const writable = near && chosen && mayEdit
   const writing = useStore(store, (s) => s.writeText === id)
   // Its field took the keys as it showed; selected again later, the text is only selected.
@@ -1668,7 +1676,6 @@ export const TextCard = memo(function TextCard({
   // is gone, it is as tall as the document's words again. A send refused, as when the person may no longer edit, leaves
   // the words as they were, so the field's commit lets go of the height too once the page has caught up, whatever came of
   // it: a draft's height around the old words would stay until they next changed.
-  const words = text?.text
   useEffect(
     () => () => {
       if (store.state.growing?.id === id) store.set({ growing: null })
@@ -1720,16 +1727,10 @@ export const TextCard = memo(function TextCard({
                 value={text.text}
                 placeholder={hint}
                 autoFocus={writing}
-                onCommit={(next) => {
-                  if (added?.node) return act.writeAdded(store, added.key, next)
-                  const draft = store.state.growing
-                  void act
-                    .setText(store, id, next)
-                    .then(() => store.caughtUp())
-                    .then(() => {
-                      // Written on since, the field's newer draft keeps its height.
-                      if (draft && store.state.growing === draft) store.set({ growing: null })
-                    })
+                onCommit={(next, was) => {
+                  if (added?.node) return act.writeAdded(store, added.key, next, was)
+                  act.setText(store, id, next, was)
+                  store.set({ growing: null })
                 }}
                 onDraft={grow}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}

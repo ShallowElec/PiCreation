@@ -13,20 +13,31 @@ import { migrate, type RawProject } from './formats'
 import { LOCK, lockProject, refuseInUse, type ProjectFolder } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
-import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project, readProjectFile, refuseFolderGone, refuseMissing, writeAtomic } from './project'
+import {
+  ASSETS,
+  EMPTY_FOLDERS,
+  parseProjectFile,
+  Project,
+  readProjectFile,
+  refuseFolderGone,
+  refuseMissing,
+  unusable,
+  writeAtomic,
+} from './project'
 import type { MovedProject, ProjectModels, ProjectSummary } from './shared/api'
 import type { ChoiceKind, CurrentIds } from './shared/models'
 import { EXPORTING_NOW } from './shared/calls/bundle'
 import { NEW_PROJECT, TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
 import { filmSummary, picturesIn } from './shared/miniature'
+import { inWords, messageOf, UNKNOWN } from './shared/reason'
 import { KernelError } from './shared/rpc'
 import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
 
 const FILE = 'project.json'
 /** In the projects folder; the dot keeps it out of the listing. */
-const TRASH = '.trash'
+export const TRASH = '.trash'
 /**
  * Starts the name of the folder a project going to another disk is copied into, and of the one the folder it came from
  * is set aside as before it is deleted; the dot keeps both out of the listing.
@@ -74,7 +85,6 @@ type Contents = { name?: string } & Pick<
 >
 
 const gone = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const sameIdentity = (one: FileIdentity, other: FileIdentity) => one.dev === other.dev && one.ino === other.ino
 
@@ -247,10 +257,10 @@ export interface ProjectsOptions {
   close(): Promise<void>
   /**
    * Hears that the project in `from` is in `to` now: `relocate` moved it whole, and the one it came from is not deleted
-   * yet, or the person found it there (`locate`). What is kept about a project by its folder outside it, such as its
-   * share links, goes with it.
+   * yet, the person found it there (`locate`), or it went to the trash or comes back from there. With null for `to`, it
+   * is gone for good. What is kept about a project by its folder outside it, such as its share links, goes with it.
    */
-  moved(from: string, to: string): Promise<void>
+  moved(from: string, to: string | null): Promise<void>
   warn(message: string): void
 }
 
@@ -465,11 +475,20 @@ export class Projects {
     }
   }
 
+  /**
+   * Has the new project in `dir`, or about to be, start with nothing of one that was in that folder before, such as one
+   * deleted by hand: what that one cost would count for it, and that one's requests and share links would be its own.
+   */
+  newIn(dir: string): Promise<void> {
+    return this.#o.moved(resolve(dir), null)
+  }
+
   /** Makes a new project of the person's in the projects folder, saved by app `version`, and answers its folder. */
   async make(account: string, version: string): Promise<string> {
     await refuseFolderGone(this.#projects, this.#o.workspace.own)
     const name = await this.freeName(NEW_PROJECT, this.#projects, account)
     const dir = join(this.#projects, name)
+    await this.newIn(dir)
     try {
       await Project.open(dir, name, version, (message) => this.#o.warn(message))
     } catch (error) {
@@ -507,11 +526,12 @@ export class Projects {
    * saved.
    */
   async list(account: string): Promise<ProjectSummary[]> {
-    await emptyTrash(
-      join(this.#projects, TRASH),
-      (batch) => TRASH_BATCH.exec(batch)?.[2],
-      (message) => this.#o.warn(message),
-    )
+    const trash = join(this.#projects, TRASH)
+    const warn = (message: string) => this.#o.warn(message)
+    for (const batch of await emptyTrash(trash, (name) => TRASH_BATCH.exec(name)?.[2], warn))
+      await this.#o
+        .moved(join(trash, batch), null)
+        .catch((error: unknown) => warn(`could not delete what was kept of ${batch}, emptied from the trash: ${messageOf(error)}`))
     const recent = this.#recent(account)
     const open = this.#open()
     const { gateway } = this.#o
@@ -571,11 +591,9 @@ export class Projects {
         } catch (error) {
           // Not kept, so the next listing tries again. A folder in the projects folder that cannot be looked into may
           // be no project at all, and could not be trashed either, so only one opened before is shown.
-          if (opened < 0 && !about.open) {
-            this.#o.warn(`could not read ${dir} for the project library: ${messageOf(error)}`)
-            return null
-          }
-          return { ...blank, ...(opened >= 0 ? { opened } : {}), problem: messageOf(error) }
+          this.#o.warn(`could not read ${dir} for the project library: ${messageOf(error)}`)
+          if (opened < 0 && !about.open) return null
+          return { ...blank, ...(opened >= 0 ? { opened } : {}), problem: inWords(error) ?? UNKNOWN }
         }
       }),
     )
@@ -797,7 +815,7 @@ export class Projects {
       const doc = recordsOf(migrate(file)['document'])
       shown = { ...picturesIn(Object.values(doc.nodes)), ...filmSummary(doc) }
     } catch (error) {
-      return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, problem: messageOf(error) }
+      return { ...this.#about(file), pictures: 0, videos: 0, bytes: 0, problem: unusable(error).message }
     }
     return { ...this.#about(file), ...shown, bytes: await assetBytes(dir) }
   }
@@ -897,6 +915,10 @@ export class Projects {
     const trash = join(this.#projects, TRASH)
     const batch = await newBatch(trash, `${basename(at)}-`)
     await rename(at, join(trash, batch))
+    // Where it was, a new project may be next. One in the trash without it, as on a full disk, is deleted all the same.
+    await this.#o
+      .moved(at, join(trash, batch))
+      .catch((error: unknown) => this.#o.warn(`what is kept of ${at} did not follow it to the trash: ${messageOf(error)}`))
     const recent = this.#recent(account)
     if (recent.includes(at)) {
       this.#trashedAt.set(batch, recent.indexOf(at))
@@ -944,6 +966,8 @@ export class Projects {
       ))
     if (!there) throw new KernelError('not-found', '回收站里没有这个项目')
     const dir = join(this.#projects, await this.freeName(name, this.#projects, account))
+    // First, so that one it cannot follow stays in the trash, to be asked for again.
+    await this.#o.moved(from, dir)
     await rename(from, dir)
     const at = this.#trashedAt.get(batch)
     this.#trashedAt.delete(batch)

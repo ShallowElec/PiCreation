@@ -2,7 +2,7 @@
  * The page's copy of the session. The kernel owns the document; this mirror only applies the changes the kernel
  * broadcasts, so the page never shows an edit the kernel did not make.
  */
-import type { Broadcast, ProjectDocument } from '@picreation/core'
+import type { Broadcast, NodeRecord, ProjectDocument } from '@picreation/core'
 import type { Cost, Json } from '@picreation/plugin-api'
 import { useSyncExternalStore } from 'react'
 import type {
@@ -29,19 +29,21 @@ import type {
 import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
-import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
+import { actorOf, type Presence, type PrincipalInfo, type Scope } from '@picreation/kernel/shared/auth'
+import { OWNER } from '@picreation/kernel/shared/calls/worker'
 import { openedSchema, type FilmExport, type Opened } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import { readImage, recipeSchema, runnableModels, type Recipe } from '@picreation/kernel/shared/image'
-import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
+import { pathsOf, renamedRecipe, type DownloadsState, type ModelsState } from '@picreation/kernel/shared/models'
+import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import { readWords } from '@picreation/kernel/shared/text'
 import type { UpdateState } from '../shared/shell'
 import type { Added } from './actions/added'
-import type { Draft } from './actions/image'
+import type { Draft, RunsWith } from './actions/image'
 import type { Arriving } from './actions/incoming'
 import { backgroundKey, DEFAULT_BACKGROUND, restoreBackground, type CanvasBackground } from './background'
-import { api, client, onConnection, start, type SignedOutFor } from './bridge'
+import { api, client, onConnection, standStill, start, type SignedOutFor } from './bridge'
 import { followGateway } from './gateway'
 import { shouldStartOnHome } from './home/home'
 import { CANVAS, type Away, type Where } from './places/places'
@@ -68,6 +70,8 @@ export interface AwaitedStart {
    * picture, the id of the picture it became, or '' while that is being made, when no card shows the start.
    */
   picture?: string
+  /** What that picture is run with as the person last knew it, which someone else may change while another project is open. */
+  runsWith?: RunsWith
 }
 
 /** What a person wrote and chose on the empty canvas (canvas/Starters.tsx). */
@@ -109,6 +113,8 @@ export interface State {
   filmJob: FilmJob | null
   settings: Settings
   preferences: Preferences
+  /** The two as the kernel last told them, without the page's own changes it has not answered yet (`noteSaving`). */
+  told: { settings: Settings; preferences: Preferences }
   /** This browser's canvas appearance, stored locally for this person and never sent with a project. */
   background: CanvasBackground
   app: AppInfo
@@ -142,7 +148,7 @@ export interface State {
   clients: Presence[]
   /** False while the connection to the kernel is lost and the page tries again, and once it is paused. */
   online: boolean
-  /** True once a server said the project's kernel has stopped: the page must be opened again. */
+  /** True once a server said the project's kernel has stopped, or the page stands still (`standStill`): it must be opened again. */
   paused: boolean
   /** Why, once the kernel or server no longer signs the page's device in: only signing in again lets it back. */
   signedOut: SignedOutFor | null
@@ -239,8 +245,10 @@ export interface State {
   agentLine: boolean
   /** A node to select and glide to, as a row of the queue asks; null once done. */
   showNode: string | null
-  /** A picture to open in the edit view at an edit step, as a failed row of the queue asks; null once done. */
-  editNode: { node: string; step: string } | null
+  /** A picture whose page to open (`openPicture`), as a failed row of the queue or a shot asks; null once done. */
+  editNode: PictureAsked | null
+  /** The picture's page is to close, as the header's 画布 asks while one is open; false once done. */
+  leavePicture: boolean
   /**
    * Nodes to bring into sight, as the agent's prompt line asks for what a turn made, clear of `clear`, a box on the page
    * such as the receipt's; null once done.
@@ -260,11 +268,8 @@ export interface State {
    * pointer, so it hears the double-click, not the name; null once done.
    */
   renameNode: string | null
-  /**
-   * What a left drag on the canvas does: select, pan as Space held does, or, while a picture is edited, work the chosen
-   * step's tool on it (`edit`, one of the rail's edit tools). One at a time, so the rail lights one. Not saved.
-   */
-  tool: 'select' | 'pan' | 'edit'
+  /** What a left drag on the canvas does: select, or pan as Space held does. Not saved. */
+  tool: 'select' | 'pan'
   /**
    * The inspector is folded to a tab on the window's right edge, and stays so for every selection until
    * opened again. A view setting, not saved.
@@ -276,7 +281,7 @@ export interface State {
   opened: Opened
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
-   * inspector's run button or from the picture's own in its focus view; null once closed.
+   * inspector's run button or from the one on the picture's page; null once closed.
    */
   choosingPlace: string | null
   /** The picture whose model chooser in the inspector is open, as a port its model cannot take opens it; null once closed. */
@@ -343,15 +348,8 @@ export interface State {
    * cleared by its 取消 or once the machine is added. Not saved.
    */
   machineDraft: { name: string; command: string }
-  /** The picture being edited and the step chosen on its timeline, as the canvas last drew. */
+  /** The picture whose page is open and the state it shows, by its step, as the canvas last drew. */
   edited: { node: string; step: string | null } | null
-  /**
-   * The edit tool the tool rail asked for, which the editor chooses a step for and takes up, adding one of kind `kind`
-   * if the picture has none (else one only when a single kind can); null once done.
-   */
-  pickTool: { tool: RailTool; kind?: string } | null
-  /** An edit tool asked for that several kinds of step could be added for: the rail offers them beside it. */
-  offerTool: RailTool | null
   /**
    * Each picture whose run the person just stopped or took out of the queue, by id, with what its run buttons say in
    * their place for a moment once it has (`act.stopRun`), so the stop confirms itself and a second click lands on no new
@@ -365,8 +363,16 @@ export type Workspace = 'canvas' | 'script' | 'board' | 'edit'
 /** Of each page the panels the person opened or closed, and whether they show. */
 export type Panels = Partial<Record<Workspace, Partial<Record<'left' | 'right', boolean>>>>
 
-/** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
-export type RailTool = 'brush' | 'lasso' | 'object' | 'crop' | 'pad' | 'trim'
+/** A picture whose page to open, and what it opens on where one asks for that. */
+export interface PictureAsked {
+  node: string
+  /** A state to look at: the one a step made, or null for the picture as made. */
+  state?: string | null
+  /** A tool to take in hand, by its step's kind. */
+  tool?: string
+  /** The page one comes from, where leaving the picture goes back to; the canvas for none. */
+  from?: 'board' | 'edit'
+}
 
 export interface SentPrompt {
   turn: string
@@ -392,6 +398,38 @@ const NONE: ReadonlySet<string> = new Set()
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
 
+/** What the page changed for its person: some of their preferences, or of their defaults for new pictures. */
+interface Saving {
+  preferences?: PreferencesPatch
+  settings?: Partial<State['settings']>
+}
+
+/** The page's changes for its person the kernel has not answered yet, in the order sent. */
+const saving = new Set<Saving>()
+
+/** What the page shows of its person: what the kernel `told`, with the page's changes still on their way over it. */
+const withSaving = (told: State['told']): Pick<State, 'told' | 'settings' | 'preferences'> => ({
+  told,
+  settings: Object.assign({}, told.settings, ...[...saving].map((s) => s.settings)) as State['settings'],
+  preferences: [...saving].reduce((now, s) => withPreferences(now, s.preferences ?? {}), told.preferences),
+})
+
+/**
+ * Notes `change` as on its way until `answer`, so what the kernel says of the state before it does not undo it here. One
+ * that fails was not kept, so `store` goes back to what is.
+ */
+export async function noteSaving(store: Store, change: Saving, answer: Promise<unknown>): Promise<void> {
+  saving.add(change)
+  try {
+    await answer
+  } catch (error) {
+    saving.delete(change)
+    store.set(withSaving(store.state.told))
+    throw error
+  }
+  saving.delete(change)
+}
+
 /** The channels whose payload replaces part of the page's copy, and the part. A channel the page keeps is a row here. */
 const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   runs: (runs) => ({ runs: runMap(runs) }),
@@ -415,7 +453,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   clients: (clients) => ({ clients }),
   closed: (closed) => ({ closed }),
   save: (saved) => ({ saved }),
-  person: ({ settings, preferences }) => ({ settings, preferences }),
+  person: ({ settings, preferences }) => withSaving({ settings, preferences }),
 }
 
 /** Hands each kept channel's part of the state to `apply`, as it arrives. */
@@ -448,6 +486,7 @@ const fromSession = (session: Session) => ({
   doc: session.document,
   runs: runMap(session.runs),
   openRequests: session.openRequests ?? [],
+  told: { settings: session.settings, preferences: session.preferences },
 })
 
 /** The newest revision the page's own commands brought the document to, since the session was last taken. */
@@ -476,6 +515,13 @@ export class Store {
   /** Updates that arrive while the session is asked for again, applied once it is in. */
   #held: Update[] | null = null
   readonly #leaving = new Set<() => void>()
+  /** How often the page lost its connection: others may have changed anything since, which it hears of only once back. */
+  cuts = 0
+  /**
+   * The revision of the newest change this copy was told of that is no one else's: the person's, or the app's own, as it
+   * names a model anew or stores what a run made that no one else started.
+   */
+  ownRev: number | null = null
 
   constructor(session: Session, updates: UpdateState) {
     this.#state = {
@@ -518,6 +564,7 @@ export class Store {
       agentLine: false,
       showNode: null,
       editNode: null,
+      leavePicture: false,
       bringIntoSight: null,
       openAdd: false,
       writeText: null,
@@ -544,8 +591,6 @@ export class Store {
       promptDraft: null,
       refusedPick: null,
       edited: null,
-      pickTool: null,
-      offerTool: null,
       stopped: new Map(),
     }
   }
@@ -569,6 +614,7 @@ export class Store {
   }
 
   set(patch: Partial<State>): void {
+    if (this.#state.online && patch.online === false) this.cuts += 1
     this.#state = { ...this.#state, ...patch }
     // A turn's contour lasts as long as some turn runs: the broadcasts do not say which turn wrote.
     if (patch.agent && patch.agent.running.length === 0) this.#state.agentTouched = NONE
@@ -584,8 +630,12 @@ export class Store {
     const { broadcast, history } = update
     // Paused, the page hears of another project if of any.
     if (this.#state.paused || broadcast.rev <= this.#state.rev) return
+    const doc = applyBroadcast(this.#state.doc, broadcast)
+    const isApps =
+      broadcast.actor === 'system' && broadcast.changes.every(({ id }) => otherStarter(this.#state, doc.nodes[id]) === undefined)
+    if (isApps || broadcast.actor === actorOf(this.#state.principal)) this.ownRev = broadcast.rev
     this.set({
-      doc: applyBroadcast(this.#state.doc, broadcast),
+      doc,
       rev: broadcast.rev,
       history,
       ...(this.#state.agent?.running.length && broadcast.actor === builtinAgent(this.#state.principal.account)
@@ -667,6 +717,7 @@ export class Store {
       if (session.project.dir !== this.#state.project.dir) return loadNext('', this.#state.home, this)
       const changedPerson = backgroundKey(session.principal) !== backgroundKey(this.#state.principal)
       if (changedPerson) for (const leave of this.#leaving) leave()
+      this.ownRev = null
       this.set({
         ...fromSession(session),
         ...(changedPerson
@@ -800,6 +851,9 @@ type VisitStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 /** Whose what a window keeps is: on a server someone else may sign in here next. */
 export const personOf = ({ principal }: Pick<State, 'principal'>) => principal.account ?? principal.id
 
+/** Whose drafts of edit steps (`Step.draft`) are the person's: their account's, the owner's where there are none. */
+export const drafterOf = ({ principal }: Pick<State, 'principal'>): string => principal.account ?? OWNER.id
+
 /**
  * Takes what `storage` kept of how the person started the open project, then keeps it there as it changes: what they
  * wrote on its empty canvas (`State.start`), while that holds words, the start its picture waits on
@@ -831,13 +885,17 @@ export function keepStart(store: Store, storage: VisitStorage): void {
       start: { ...(own.success && { recipe: own.data, picked }), offer },
       drafts,
       added: (kept.added ?? []).filter(({ node }) => readWords(node)),
-      // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
-      // picture, or the next one written would wait on it instead.
-      ...(awaited &&
-        (awaited.picture || drafts.length) && {
-          awaitingStart: { ...awaited, ask: 0, call: awaited.call === 'failed' ? 'failed' : 'taken' },
-        }),
     })
+    // The kernel answers an ask to the page that made it, which has gone. One a new picture waited on goes with that
+    // picture, or the next one written would wait on it instead.
+    if (awaited && (awaited.picture || drafts.length)) {
+      const { call, runsWith } = awaited
+      // The app names a model by its file's hash once it has read the file, which may have been meanwhile.
+      const named = (id: string) => store.state.models.models.find((m) => pathsOf(m).some((path) => id === `path:${path}`))?.id
+      const recipe = runsWith?.recipe && { ...runsWith.recipe, ...renamedRecipe(runsWith.recipe, (_, id) => named(id)) }
+      const renamed = recipe && { runsWith: { ...runsWith, recipe } }
+      store.set({ awaitingStart: { ...awaited, ...renamed, ask: 0, call: call === 'failed' ? 'failed' : 'taken' } })
+    }
   }
   take()
   let last = store.state
@@ -975,17 +1033,27 @@ export const holds = (state: Pick<State, 'principal'>, scope: Scope): boolean =>
 export const lostJob = (state: Pick<State, 'openRequests'>, id: string, kind: RunKind = 'generate'): OpenRequest | undefined =>
   state.openRequests.findLast((r) => r.node === id && r.kind === kind && r.reconnects)
 
+/** The same of one of edit steps `links` of picture `id`, which running them would order, and pay for, again. */
+export const lostStep = (
+  state: Pick<State, 'openRequests'>,
+  id: string,
+  links: readonly { step: { id: string } }[],
+): OpenRequest | undefined => state.openRequests.findLast((r) => r.node === id && r.reconnects && links.some((l) => l.step.id === r.step))
+
 /** Whether running again what failed as `run` orders anew what its platform charged for already, or may have. */
 export const ordersAgain = (state: Pick<State, 'openRequests'>, run: RunState | undefined): boolean =>
   run?.state === 'failed' &&
   (run.code === 'expired' || (run.request !== undefined && !state.openRequests.some((r) => r.id === run.request && r.status === 'failed')))
 
-/** Who sent the job at a platform that `run` ended on, when that is someone else: only they can fetch what it made. */
-export function orderedBy(state: Pick<State, 'doc' | 'principal' | 'server'>, run: RunState | undefined): string | undefined {
-  if (state.server === undefined || run?.state !== 'failed' || run.request === undefined) return undefined
-  const by = readImage(state.doc.nodes[run.node])?.startedBy
-  return by?.account === state.principal.account ? undefined : by?.name
+/** Who started the last run of picture `node`, when that is someone else, whom only a server has. */
+function otherStarter({ principal, server }: Pick<State, 'principal' | 'server'>, node: NodeRecord | undefined): string | undefined {
+  const by = server && readImage(node)?.startedBy
+  return by?.account === principal.account ? undefined : by?.name
 }
+
+/** Who sent the job at a platform that `run` ended on, when that is someone else: only they can fetch what it made. */
+export const orderedBy = (state: Pick<State, 'doc' | 'principal' | 'server'>, run: RunState | undefined): string | undefined =>
+  run?.state === 'failed' && run.request !== undefined ? otherStarter(state, state.doc.nodes[run.node]) : undefined
 
 /** Where a page keeps, over the reload, who opened the project it reloads into; per tab, as the reload is. */
 const SWITCHED_BY = 'picreation.switchedBy'
@@ -1019,7 +1087,7 @@ async function loadNext(by: string, home: boolean, store?: Store | null): Promis
   sessionStorage.setItem(ON_HOME, String(home))
   if (store) {
     leaveField()
-    if (left().length) store.set({ online: false, paused: true })
+    if (left().length) standStill()
     if (!(await giveUp(left(), '打开'))) return
   }
   loadPage()
@@ -1028,7 +1096,7 @@ async function loadNext(by: string, home: boolean, store?: Store | null): Promis
 /**
  * Connects to the kernel: listens first and asks for the session second, so no change made in between is lost; changes
  * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
- * taken again; when another project opens, or was opened meanwhile, the page loads anew.
+ * taken again before the page is online; when another project opens, or was opened meanwhile, the page loads anew.
  */
 export async function connect(options: { imported?: boolean } = {}): Promise<Store> {
   const early: Update[] = []
@@ -1054,10 +1122,14 @@ export async function connect(options: { imported?: boolean } = {}): Promise<Sto
   )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
-  onConnection((connection, why) => {
+  let changes = 0
+  onConnection(async (connection, why) => {
+    const nth = ++changes
     const online = connection === 'online'
-    store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
-    if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
+    // Back only once the page has the project as it is by now: what waited to be saved would else go by the one before,
+    // which a kernel started again refuses.
+    if (online) await store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
+    if (nth === changes) store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' ? why : null })
   })
   await start()
   const [session, updates] = await Promise.all([api.session(), shell ? shell.updates() : ({ state: 'unsupported' } as const)])

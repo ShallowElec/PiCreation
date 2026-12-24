@@ -1,6 +1,7 @@
 /** Frames that group pictures on the canvas. */
 import { FRAME, frameAround, readFrame, type Box, type FrameParams } from '@picreation/kernel/shared/frame'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
+import { changeCards } from '../film/project'
 import type { Store } from '../store'
 import { createdId, send } from './commands'
 
@@ -29,4 +30,4 @@ export const group = (store: Store, ids: Iterable<string>): Promise<string | nul
 /** Puts a new frame, with nothing in it, around world box `box`. */
 export const frameOver = (store: Store, box: Box): Promise<string | null> => create(frameAround([box], nextName(store)))
 
-export const setFrame = (id: string, params: Partial<FrameParams>) => send('node.setParams', { id, params })
+export const setFrame = (store: Store, id: string, params: Partial<FrameParams>) => changeCards(store, [{ id, params }])

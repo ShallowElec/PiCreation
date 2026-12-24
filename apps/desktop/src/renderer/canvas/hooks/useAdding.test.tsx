@@ -30,6 +30,7 @@ const page = (recentAdds: string[] = []) =>
       runs: [],
       backend: { models: [], backends: [], runsOn: {} },
       contributions: { entries: [] },
+      models: { models: [] },
       downloads: { downloads: [] },
       preferences: { keys: {}, recentAdds },
       principal: { scopes: ['view', 'edit', 'run'] },
@@ -142,6 +143,15 @@ it('a model row from an output starts a draft with its named input rather than t
   )
 })
 
+it('a model row that takes the picture as its layout starts a draft that follows the depth of that picture', async () => {
+  const { got, startDraft } = adding(page())
+  const action = { do: 'picture', output: 'image', model: 'painter', role: 'control' }
+  const row = { key: 'model:painter:image:control', section: 'models', name: 'Painter · 构图', tile: 'image', action, about: {} } as AddRow
+  const from = { from: 'output', node: 'source' } as const
+  await act(async () => got.now?.pick({ kind: 'add', at: { x: 0, y: 0 }, world: { x: 0, y: 0 }, from }, row))
+  expect(startDraft.mock.calls[0]?.[2]).toMatchObject({ model: 'painter', control: { from: 'picture' } })
+})
+
 it('a wire menu names the model inputs and does not replace an occupied single input', () => {
   const backend = {
     models: [{ id: 'frames', name: 'Frames', backend: 'b', tiers: [''], capabilities: ['text-to-video', 'image-to-video', 'last-frame'] }],
@@ -167,6 +177,7 @@ it('a wire menu names the model inputs and does not replace an occupied single i
       runs: [],
       backend,
       contributions: { entries: [] },
+      models: { models: [] },
       downloads: { downloads: [] },
       preferences: {},
       principal: { scopes: ['view', 'edit'] },
@@ -212,6 +223,7 @@ it('a wire menu leaves a selected legacy alias unchanged', () => {
       runs: [],
       backend,
       contributions: { entries: [] },
+      models: { models: [] },
       downloads: { downloads: [] },
       preferences: {},
       principal: { scopes: ['view', 'edit'] },

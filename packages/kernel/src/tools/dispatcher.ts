@@ -15,7 +15,9 @@ import { origin, type Allowance, type SpendGate } from '../spend'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { Scope as TokenScope } from '../shared/auth'
 import { readImage } from '../shared/image'
+import { messageOf, UNKNOWN } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
+import { told } from '../told'
 import { Handles, resolveHandles } from './handles'
 import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
 
@@ -84,6 +86,8 @@ export interface DispatcherOptions {
   plans: Plans
   spend: Pick<SpendGate, 'run'>
   ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
+  /** Whether the kernel serves members, whose agents are told no folder of the server's. */
+  served?: boolean
   /** Reports a tool that failed in a way it did not name, or a call the ledger could not record, for the log. */
   error(message: string): void
   /** Makes the turn ids of tasks. */
@@ -129,10 +133,13 @@ export class Dispatcher {
     try {
       return await this.#call(name, rawArgs, caller, scope)
     } catch (error) {
-      if (error instanceof KernelError) return { text: error.message, isError: true }
-      const message = error instanceof Error ? error.message : String(error)
-      this.#options.error(`tool ${name} failed: ${message}`)
-      return { text: `${name} failed: ${message}`, isError: true }
+      // With what the system said, as an agent mends by it what it wrote. Where that is all there is, it stands alone:
+      // an agent would take the 请重试 before it at its word.
+      const { message, detail } = told(error, this.#options.served, scope.admin)
+      const text = [message === UNKNOWN && detail ? [] : message, detail ?? []].flat().join(': ')
+      if (error instanceof KernelError) return { text, isError: true }
+      this.#options.error(`tool ${name} failed: ${messageOf(error)}`)
+      return { text: `${name} failed: ${text}`, isError: true }
     }
   }
 

@@ -7,7 +7,7 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
-import { money, readImage, stepChain } from '@picreation/kernel/shared/image'
+import { money } from '@picreation/kernel/shared/image'
 import { offerWords } from '@picreation/kernel/shared/places'
 import type { MouseEvent, ReactNode } from 'react'
 import * as act from '../actions'
@@ -25,14 +25,11 @@ import { offerOf, runningStep, type StepsOffer } from './stepState'
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
 
-/**
- * The button of `offer`, the place it goes and its price, which runs the steps of picture `id` there up to step `until`,
- * which that is the price of. Nothing on a page that may not run.
- */
-export function OfferButton({ store, id, offer, until }: { store: Store; id: string; offer: StepsOffer; until: string }) {
+/** The button of `offer`, the place it goes and its price, which runs the steps that is the price of. Nothing on a page that may not run. */
+export function OfferButton({ store, offer, onPress }: { store: Store; offer: StepsOffer; onPress(): void }) {
   if (!useStore(store, (s) => holds(s, 'run'))) return null
   return (
-    <button className="chip" onClick={() => void act.runSteps(store, id, until, { offer })}>
+    <button className="chip" onClick={onPress}>
       {offerWords(offer)}
     </button>
   )
@@ -47,10 +44,16 @@ export function Instead({ store, id, run }: { store: Store; id: string; run: Run
   const offer = run?.state === 'running' ? run.waits?.instead : run?.state === 'failed' ? run.instead : undefined
   const lost = useStore(store, (s) => (offer && run?.state === 'failed' ? lostJob(s, id, 'steps') : undefined))
   if (!offer || lost) return null
-  // The step a run is on changes only as the run does, which draws this again.
-  const p = readImage(store.state.doc.nodes[id])
-  const step = run?.state === 'failed' ? run.step?.id : p ? runningStep(stepChain(p), run) : undefined
-  return step === undefined ? null : <OfferButton store={store} id={id} offer={offerOf(offer, step)} until={step} />
+  const step = run?.state === 'failed' ? run.step?.id : runningStep(run)
+  if (step === undefined) return null
+  const stepOffer = offerOf(offer, step)
+  return (
+    <OfferButton
+      store={store}
+      offer={stepOffer}
+      onPress={() => void act.runSteps(store, id, step, { again: true, shown: stepOffer.places })}
+    />
+  )
 }
 
 /** What a running picture says of the GPU's memory, or null: only a local run reports it, and only near full is it news. */
@@ -149,7 +152,7 @@ export function RunStatus({
           </button>
         ))}
       {run && <Instead store={store} id={run.node} run={run} />}
-      {run?.state === 'failed' && run.said && <Said text={run.said} />}
+      {run?.state === 'failed' && <Said text={run.detail} />}
     </div>
   )
 }
@@ -161,7 +164,7 @@ export function OrderedBy({ store, run }: { store: Store; run: RunState | undefi
 }
 
 /** Remote machine `machine`, which a run is on, while the connection to it is not up; undefined while it is, or for none. */
-function useAway(store: Store, machine: string | undefined): MachineInfo | undefined {
+export function useAway(store: Store, machine: string | undefined): MachineInfo | undefined {
   const { machines } = useMachines(store, machine !== undefined)
   const m = machines?.machines.find((x) => x.id === machine)
   return m && m.state.state !== 'connected' ? m : undefined
@@ -172,7 +175,7 @@ function useAway(store: Store, machine: string | undefined): MachineInfo | undef
  * back, as the worker's answer had not come; the app tries again as the machine's state says, and on a machine paid for
  * by the time, the time is still paid for, and what a job made waits there.
  */
-function Away({ m, submitting }: { m: MachineInfo; submitting: boolean }) {
+export function Away({ m, submitting }: { m: MachineInfo; submitting: boolean }) {
   const lost = m.state.state === 'lost' ? m.state : undefined
   const now = useNow(lost !== undefined)
   const seconds = lost ? Math.ceil((lost.retryAt - now) / 1000) : 0

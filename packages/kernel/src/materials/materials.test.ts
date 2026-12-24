@@ -1,6 +1,6 @@
-import { cp, mkdir, mkdtemp, open, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, open, readdir, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { z } from 'zod'
@@ -428,6 +428,31 @@ describe('deleting', () => {
     materials.delete(ids)
     await materials.empty()
     expect([found({ in: 'bin' }), await blobs()]).toEqual([[], []])
+  })
+
+  it('is emptied but for a file that cannot be deleted now, which it names, and which the next time deletes', async () => {
+    const held = await keep('占用.png')
+    const at = join(dir, 'library', 'blobs', (await blobs())[0]!)
+    materials.delete([held, await keep('二.png'), await keep('三.png')])
+    // What a program that has it open does on Windows alone: a folder is no file to delete anywhere.
+    await rm(at)
+    await mkdir(at)
+    await expect(materials.empty()).rejects.toThrow(/^「占用」没有删除：需要文件，不是文件夹$/)
+    expect([found({ in: 'bin' }), await blobs()]).toEqual([['占用'], [basename(at)]])
+    await rmdir(at)
+    await materials.empty()
+    expect(found({ in: 'bin' })).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('says why, and of how many, none could be deleted', async () => {
+    materials.delete([await keep('一.png'), await keep('二.png')])
+    await chmod(join(dir, 'library', 'blobs'), 0o555)
+    try {
+      await expect(materials.empty()).rejects.toThrow(/^「.」等 2 个素材没有删除：没有读写这个文件或文件夹的权限$/)
+    } finally {
+      await chmod(join(dir, 'library', 'blobs'), 0o755)
+    }
+    expect([found({ in: 'bin' }).length, (await blobs()).length]).toEqual([2, 2])
   })
 
   it('deletes for good what has been in the 回收站 for 30 days', async () => {

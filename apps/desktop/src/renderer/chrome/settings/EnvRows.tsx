@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import type { EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { Again, Close, Download, IconButton, Trash, Undo } from '../../icons'
+import { Said } from '../../said'
 import { BLOCKED, Chip, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 
@@ -46,6 +47,7 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string | undefined }) {
         </span>
         {env.note && <small>{env.note}</small>}
         {state === 'failed' && env.problem && <small className="bad">{env.problem}</small>}
+        {state === 'failed' && <Said text={env.detail} />}
         {state === 'installing' && (
           <Meter
             value={env.progress?.fraction ?? 0}

@@ -37,13 +37,15 @@ const unused = () => {
 const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
-  priced: () => false,
+  listed: () => undefined,
+  unpriced: () => undefined,
+  priceable: async () => undefined,
   blocked: () => null,
   offering: () => ({ models: [], backends: [] }),
   laneOf: () => LOCAL_LANE,
   platforms: { platformOf: () => null, holds: () => false, query: async () => 'unknown' },
   running: () => true,
-  steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
+  steps: { check: unused, run: unused, contribution: () => null, settingsProblem: () => null },
   task: unused,
   checkTask: unused,
   named: () => ({}),
@@ -95,6 +97,7 @@ const FLOW_FILE = { model: 'flow', plugin: 'acme.flow', asset: `${'f'.repeat(64)
 const steps: Contribution<'editSteps'>[] = [
   { id: 'upscale', name: '放大', settings: { factor: { type: 'number', title: '倍数', min: 1, max: 4 } }, defaults: { factor: 2 } },
   { id: 'adjust', name: '调色', settings: { brightness: { type: 'number', title: '亮度', min: -1, max: 1 } }, defaults: { brightness: 0 } },
+  { id: 'old', name: '旧调色', settings: { brightness: { type: 'number', title: '亮度' } }, defaults: { brightness: 0 }, retired: true },
 ].map(({ id, ...data }) => ({
   plugin: 'acme.steps',
   version: '1.0.0',
@@ -590,6 +593,12 @@ describe('edit tools', () => {
     ['too many per run', 'edit_recipes', { items: ['p1'], count: 9 }, '图片参数无效'],
     ['a model there is not', 'create_pictures', { pictures: [{ prompt: '灯塔', model: 'nope' }] }, 'There is no model nope'],
     ['a line the model cannot take', 'connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] }, 'cannot feed p2 as control'],
+    [
+      'a layout on a line that has none',
+      'connect',
+      { links: [{ from: 'p2', to: 'p1', role: 'init', layout: 'map' }] },
+      'only control lines have a layout',
+    ],
     ['a strength on a line that has none', 'connect', { links: [{ from: 'p2', to: 'p1', role: 'reference', strength: 0.5 }] }, 'has none'],
     [
       'a step setting out of range',
@@ -705,6 +714,33 @@ describe('edit tools', () => {
     expect(Object.values(doc().edges)).toEqual([
       expect.objectContaining({ from: { node: second, port: OUT }, to: { node: third, port: 'init' } }),
     ])
+  })
+
+  it('has a layout it gives a picture, as it makes that or by a line after, taken for a photo', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('create_pictures', { pictures: [{ prompt: '海浪', inputs: [{ from: 'p1', role: 'control' }] }, { prompt: '雪' }] })
+    await call('connect', { links: [{ from: 'p1', to: 'p3', role: 'control' }] })
+    expect(Object.values(doc().edges).map((e) => e.to.port)).toEqual(['control', 'control'])
+    expect(pictureIds().map((id) => picture(id)?.recipe?.control.from)).toEqual([undefined, 'picture', 'picture'])
+  })
+
+  it('takes a layout for the depth map the agent says it is, as it makes the picture or by a line there', async () => {
+    const { call } = await setup()
+    const map = { from: 'p1', role: 'control', layout: 'map' }
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '雪' }] })
+    await call('create_pictures', { pictures: [{ prompt: '海浪', inputs: [map] }] })
+    const from = () => pictureIds().map((id) => picture(id)?.recipe?.control.from)
+    const made = from()
+    await call('connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] })
+    const drawn = from()
+    const said = await call('connect', { links: [{ ...map, to: 'p2' }] })
+    expect({ made, drawn, said: said.text, after: from() }).toEqual({
+      made: [undefined, undefined, undefined],
+      drawn: [undefined, 'picture', undefined],
+      said: 'p1 feeds p2 as control, as a depth map.',
+      after: [undefined, undefined, undefined],
+    })
   })
 
   const clip = { model: 'clip', output: 'video' }
@@ -934,6 +970,19 @@ describe('edit tools', () => {
     expect(picture(pictureIds()[0]!)?.steps).toEqual([
       expect.objectContaining({ kind: 'acme.steps:upscale', version: 1, settings: { factor: 3 }, on: false }),
     ])
+  })
+
+  it('changes a step of a retired kind, and adds none', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [id] = pictureIds()
+    const old = { id: 's', on: true, kind: 'acme.steps:old', version: 1, settings: { brightness: 0 } }
+    user('image.setSteps', { id, steps: [old] })
+    await call('find_items', {})
+    await call('edit_steps', { item: 'p1', ops: [{ change: 1, settings: { brightness: 0.5 } }] })
+    expect(picture(id!)?.steps).toEqual([{ ...old, settings: { brightness: 0.5 } }])
+    const added = await call('edit_steps', { item: 'p1', ops: [{ add: 'old' }] })
+    expect(added.text).toContain('No plugin offers the edit step old. Offered: acme.steps:upscale (放大), acme.steps:adjust (调色).')
   })
 
   it('likes what each picture shows now', async () => {

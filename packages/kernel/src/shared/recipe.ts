@@ -43,7 +43,7 @@ import {
 import { exportedStep, type StepFields } from './exported'
 import { pathFreeRecipe, refHash } from './models'
 import { migrateStep } from './stepMigration'
-import { stepSchema } from './steps'
+import { stepSchema, stepsOf } from './steps'
 
 export const RECIPE_EXTENSION = '.picreation-recipe.json'
 
@@ -169,7 +169,7 @@ export function recipeFile(
         position: { x: node.position.x - middle.x, y: node.position.y - middle.y },
         model: { id: written.model, ...(name ? { name } : {}) },
         recipe: written,
-        edits: p.steps.map((step) => exportedStep(step, fields, p)),
+        edits: stepsOf(p).map((step) => exportedStep(step, fields, p)),
         inputs: inputs.map(({ role, node: source }) => {
           const from = index.get(source)
           return { role, name: readImage(doc.nodes[source])?.name ?? '', ...(from === undefined ? {} : { from }) }

@@ -20,7 +20,8 @@ import { createPortal } from 'react-dom'
 import type { BackendInfo, Contribution, EnvInfo, ProjectModels } from '@picreation/kernel/shared/api'
 import { RESERVE, SERVER_MACHINE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { itemOffered } from '@picreation/kernel/shared/calls/worker'
-import { canMake, capabilitiesOf, money } from '@picreation/kernel/shared/image'
+import { canMake, capabilitiesOf, money, runnableModels } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import {
   againFrom,
   LIBRARY_FAMILIES,
@@ -34,6 +35,7 @@ import {
   sourceOf,
 } from '@picreation/kernel/shared/models'
 import {
+  engineBuilds,
   engineState,
   keyAction,
   localStart,
@@ -57,6 +59,7 @@ import { useShortWide } from '../../narrow'
 import { CANVAS, jump, placeAt, type Where } from '../../places/places'
 import { PlaceToolsContext } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
+import { Said } from '../../said'
 import { holds, useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
@@ -702,7 +705,7 @@ function useWindowRows(ref: RefObject<HTMLDivElement | null>, layout: Layout, ce
   return rows
 }
 
-type Result = { page: ModelsPage; offset: number } | { error: string } | null
+type Result = { page: ModelsPage; offset: number } | { error: Worded } | null
 
 /** The families' names by id: the text encoders the library itself names, and the families the plugins turned on contribute. */
 export const familyNames = (entries: readonly Contribution[]): Names['families'] =>
@@ -840,7 +843,7 @@ function ModelsTab({ store }: { store: Store }) {
     let current = true
     act.models.query({ ...query, offset, limit: 2 * CHUNK }).then(
       (page) => current && setResult({ page, offset }),
-      (error: unknown) => current && setResult({ error: act.reason(error) }),
+      (error: unknown) => current && setResult({ error: act.wordsOf(error) }),
     )
     return () => {
       current = false
@@ -1100,12 +1103,15 @@ function ModelsTab({ store }: { store: Store }) {
         <div className="models-results">
           {result === null && <p className="models-note">正在读取模型库…</p>}
           {result && 'error' in result && (
-            <p className="models-note bad">
-              {result.error}
-              <button className="link" onClick={() => setTries(tries + 1)}>
-                重试
-              </button>
-            </p>
+            <>
+              <p className="models-note bad">
+                {result.error.message}
+                <button className="link" onClick={() => setTries(tries + 1)}>
+                  重试
+                </button>
+              </p>
+              <Said text={result.error.detail} />
+            </>
           )}
           {empty && <EmptyLibrary store={store} onOffered={() => jump(store, OFFERED)} />}
           {manages && !empty && <EngineForImported store={store} />}
@@ -1202,10 +1208,15 @@ function Disk({ page }: { page: ModelsPage }) {
 
 /**
  * Whether a backend can run on its machine: a build of its engine is installed there, or its plugin recommends one for
- * that machine's GPU, which it does for none that cannot run there (MOSS's CUDA builds without an NVIDIA GPU).
+ * that machine's GPU, which it does for none that cannot run there (MOSS's CUDA builds without an NVIDIA GPU). One that
+ * has no builds, as its engine is a Python environment, can unless its plugin says otherwise; one that could not list
+ * its builds is not one of them.
  */
-const runsThere = (b: BackendInfo['backends'][number]) =>
-  b.library?.items.some((i) => i.kind === 'engine' && (i.recommended || i.state === 'installed' || i.state === 'update')) ?? false
+const runsThere = (b: BackendInfo['backends'][number]) => {
+  const builds = engineBuilds(b)
+  if (!builds.length) return !b.library?.problem && !b.library?.unsupported
+  return builds.some((i) => i.recommended || i.state === 'installed' || i.state === 'update')
+}
 
 /**
  * Whether item `i` of backend `b`'s library is a model its catalog lists with no file, which the library's list
@@ -1268,14 +1279,15 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
 }
 
 /**
- * While no engine here runs anything, the engine not installed that lists the most of the model files brought in: one
+ * While no engine here can generate, the engine not installed that lists the most of the model files brought in: one
  * action installs it for all of them, with what it downloads. Of engines that list as many, the one recommended for
- * this machine comes first. None while an engine here runs, or none lists a file.
+ * this machine comes first. None while an engine here can, or none lists a file.
  */
 export function EngineForImported({ store }: { store: Store }) {
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
-  if (info.backends.some((b) => !b.cloud && b.ready)) return null
+  const engines = new Set(info.backends.filter((b) => !b.cloud).map((b) => b.id))
+  if (runnableModels(info).some((m) => engines.has(m.backend))) return null
   const offers = info.backends.flatMap((b) => {
     const own = envs.filter((e) => e.plugin === b.plugin)
     const fetch = !b.cloud && b.machine === undefined && engineState(b, own) === 'absent' ? engineInstall(b, own) : null
@@ -1655,13 +1667,13 @@ function Unrecognised({
   onToggle(): void
 }) {
   const library = useStore(store, (s) => s.models)
-  const [models, setModels] = useState<LibraryModel[] | { error: string } | null>(null)
+  const [models, setModels] = useState<LibraryModel[] | { error: Worded } | null>(null)
   useEffect(() => {
     if (!open) return
     let current = true
     act.models.query({ text, facets: { state: ['unrecognised'] }, limit: 1000 }).then(
       (page) => current && setModels(page.models),
-      (error: unknown) => current && setModels({ error: act.reason(error) }),
+      (error: unknown) => current && setModels({ error: act.wordsOf(error) }),
     )
     return () => {
       current = false
@@ -1678,7 +1690,12 @@ function Unrecognised({
         <div className="ui-card models-unrecognised-body">
           <p>无法识别这些文件。选择种类和基础模型后即可列出。</p>
           {models === null && <p>正在读取…</p>}
-          {models && 'error' in models && <p className="bad">{models.error}</p>}
+          {models && 'error' in models && (
+            <>
+              <p className="bad">{models.error.message}</p>
+              <Said text={models.error.detail} />
+            </>
+          )}
           {Array.isArray(models) && models.map((m) => <TypeForm key={m.id} model={m} families={families} />)}
         </div>
       )}

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { FieldTitles } from '../issues'
 import { fieldKey, fieldTypes } from './fields'
-import { defineKind } from './kind'
+import { defineKind, iconOf } from './kind'
 
 const { title, description } = fieldTypes.text.shape
 const required = {
@@ -85,14 +85,57 @@ function valueSchema(field: StepField): z.ZodType {
   }
 }
 
+/** The app's own icons an edit step may name; the app draws each in its own style. */
+export const STEP_ICONS = [
+  'adjust',
+  'crop',
+  'cutout',
+  'enlarge',
+  'erase',
+  'expand',
+  'extend',
+  'frames',
+  'instruct',
+  'redraw',
+  'sound',
+  'trim',
+  'voice',
+] as const
+
+export type StepIcon = (typeof STEP_ICONS)[number]
+
+/** Whether a step's `icon` names one of the app's icons rather than a file of the plugin. */
+export const isStepIcon = (icon: string): icon is StepIcon => (STEP_ICONS as readonly string[]).includes(icon)
+
+/**
+ * What a step is for, in the order the editor's rail has the groups: change what is in the picture, reframe it, take
+ * its parts apart, improve it, or move the camera and the light.
+ */
+export const STEP_GROUPS = ['change', 'frame', 'separate', 'improve', 'camera'] as const
+
+export type StepGroup = (typeof STEP_GROUPS)[number]
+
 export const editStepContributionSchema = z
   .strictObject({
     id: z.string().regex(/^[a-z][a-z0-9-]*$/, 'a step id is lower case letters, digits and dashes, starting with a letter'),
     /** Chinese, shown on the step's card. */
     name: z.string().min(1),
-    /** Chinese, the hint in the add menu. */
+    /** Chinese, the tool's hint on hover. */
     description: z.string().optional(),
-    /** The card's colour on the timeline. */
+    /** Over its name in the editor's rail: one of STEP_ICONS, or an SVG or PNG file named from the plugin folder. */
+    icon: iconOf(STEP_ICONS).optional(),
+    /** Where in the rail it stands; one without a group is listed under the rail's 更多. */
+    group: z.enum(STEP_GROUPS).optional(),
+    /** Its place in the group: lower comes first; steps without one follow. */
+    order: z.number().optional(),
+    /** Chinese, the word on the button that runs it, such as 重绘 for 局部重绘; its name when absent. */
+    verb: z.string().min(1).optional(),
+    /**
+     * Offered for no new step, by the rail or to the agent, as others have taken its place. The steps that have it keep
+     * their name and settings, and run as before.
+     */
+    retired: z.literal(true).optional(),
+    /** Its colour. The app tells steps apart by picture and name, and draws none. */
     hue: z.int().min(0).max(359),
     /** The version of its settings; a runner whose settings change bumps it and migrates older ones. */
     version: z.int().min(1),

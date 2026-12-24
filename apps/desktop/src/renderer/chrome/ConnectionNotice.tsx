@@ -1,7 +1,11 @@
 import { ASK_OWNER, SIGNED_OUT } from '@picreation/kernel/shared/gateway'
 import type { ReactNode } from 'react'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { SignedOutFor } from '../bridge'
+import { Said } from '../said'
 import { signOut } from '../shell'
+import { reopen, useUnsavedWords } from '../unsaved'
+import { CopyWords } from './CopyWords'
 
 /**
  * The page's link to its kernel when it is not whole, at the top of the page: lost while the page tries again, with
@@ -13,7 +17,7 @@ export function ConnectionNotice({ online, paused, reconnect }: { online: boolea
     return (
       <p className="offline" role="alert">
         这个项目已暂停
-        <button type="button" onClick={() => location.reload()}>
+        <button type="button" onClick={() => void reopen()}>
           重新打开
         </button>
       </p>
@@ -30,13 +34,23 @@ export function ConnectionNotice({ online, paused, reconnect }: { online: boolea
   return null
 }
 
-/** What stands in for the whole page once it cannot go on: the sentence saying why, and the one way on. */
-const PageGone = ({ reason, children }: { reason: string; children: ReactNode }) => (
-  <main className="page-gone" role="alert">
-    <p>{reason}</p>
-    {children}
-  </main>
-)
+/**
+ * What stands in for the whole page once it cannot go on: the sentence saying why, and the one way on. The words typed
+ * that are not saved can be taken along.
+ */
+function PageGone({ reason, children }: { reason: string; children: ReactNode }) {
+  const isUnsaved = useUnsavedWords() !== ''
+  return (
+    <main className="page-gone" role="alert">
+      <p>
+        {reason}
+        {isUnsaved && '，有修改没有保存'}
+      </p>
+      {children}
+      <CopyWords className="pill" />
+    </main>
+  )
+}
 
 /**
  * The page once its project went from under it (`closed`), such as trashed by its owner on a server, and the way back
@@ -92,10 +106,11 @@ export function SignedOut({ server, why: said }: { server: boolean; why: SignedO
 }
 
 /** The page when it could not reach its kernel to start, with why: trying again is loading it again. */
-export const StartFailed = ({ reason }: { reason: string }) => (
-  <PageGone reason={reason}>
+export const StartFailed = ({ why }: { why: Worded }) => (
+  <PageGone reason={why.message}>
     <button type="button" className="pill primary" onClick={() => location.reload()}>
       重试
     </button>
+    <Said text={why.detail} />
   </PageGone>
 )

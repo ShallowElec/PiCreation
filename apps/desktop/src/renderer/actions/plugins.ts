@@ -5,11 +5,13 @@
  */
 import type { CatalogPlugin, PluginCatalogInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import { placeOf, readImage } from '@picreation/kernel/shared/image'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import { repairPrompt, type Failing } from '../agent/repair'
 import { api } from '../bridge'
 import { holds, type State, type Store } from '../store'
 import { toast } from '../toast'
-import { failed, reason } from './commands'
+import { wordsOf } from '../../shared/failure'
+import { allSaved, failed } from './commands'
 
 /** How long the notice of a plugin turned on or off offers 撤销. */
 const UNDO_MS = 8000
@@ -32,7 +34,9 @@ function lostWith(state: State, p: Pick<PluginInfo, 'id'>): string {
     const place = model && placeOf(state.backend, model)
     return place !== undefined && ids.has(place)
   }).length
-  const edited = Object.values(state.doc.nodes).filter((n) => readImage(n)?.steps.some((step) => step.kind.startsWith(`${p.id}:`))).length
+  const edited = Object.values(state.doc.nodes).filter((n) =>
+    stepsOf(readImage(n) ?? { steps: [] }).some((step) => step.kind.startsWith(`${p.id}:`)),
+  ).length
   if (cards || edited) {
     const affected = [cards && `${cards} 张卡片暂不能生成`, edited && `${edited} 张卡片的编辑步骤将缺少`].filter(Boolean).join('，')
     return `：${affected}`
@@ -55,7 +59,7 @@ export function enablePlugin(store: Store, p: Pick<PluginInfo, 'id' | 'name'>, o
 }
 
 /** Whether the catalog can provide a missing plugin, and why not when it cannot. */
-export type CatalogOffer = { installable: true } | { installable: false; why: string }
+export type CatalogOffer = { installable: true } | { installable: false; why: string; detail?: string }
 
 /**
  * What `catalog` offers for plugin `id`. An installed or blocked version is not offered: the kernel would refuse to
@@ -79,7 +83,8 @@ export async function catalogOffer(id: string): Promise<CatalogOffer> {
   try {
     return offerOf(await asking, id)
   } catch (error) {
-    return { installable: false, why: reason(error) }
+    const { message: why, ...said } = wordsOf(error)
+    return { installable: false, why, ...said }
   }
 }
 
@@ -104,6 +109,7 @@ function listed(store: Store, id: string, version?: string): Promise<PluginInfo>
 export async function repairPlugin(store: Store, plugin: Failing): Promise<void> {
   const text = repairPrompt(plugin)
   try {
+    if (!(await allSaved('发送'))) return
     const { turn } = await api.agentPrompt(text)
     store.set({ agentPrompts: [{ turn, text }, ...store.state.agentPrompts], openAgent: true })
   } catch (error) {

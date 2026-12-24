@@ -1,7 +1,6 @@
 import { FRAME } from '@picreation/kernel/shared/frame'
 import {
   canMake,
-  currentResult,
   fitChange,
   inputEdges,
   isVideo,
@@ -10,13 +9,12 @@ import {
   placeOf,
   PROMPT,
   promptSource,
-  readImage,
   runnableModels,
   shownResult,
   wordedRecipe,
 } from '@picreation/kernel/shared/image'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
-import { chain, failedStep } from '@picreation/kernel/shared/steps'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import {
   useCallback,
   useEffect,
@@ -30,49 +28,26 @@ import {
 } from 'react'
 import * as act from '../../actions'
 import { isNarrow, isSheet } from '../../narrow'
-import { useStore, type Store } from '../../store'
-import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
+import { goTo } from '../../pages'
+import { usePanel } from '../../panels'
+import { drafterOf, holds, NO_FOCUS, useStore, type PictureAsked, type Store } from '../../store'
+import { fitInto, toScreen, type Camera, type Rect } from '../camera'
 import { snippetDifference } from '../differences'
-import {
-  applyStep,
-  editable,
-  editShown,
-  insertStep,
-  masking,
-  moveStep,
-  newStep,
-  padOf,
-  railBlocker,
-  stepForTool,
-  stepTool,
-  taskBlocker,
-  type StepKinds,
-} from '../EditLayer'
-import {
-  besides,
-  bounds,
-  cardFootprint,
-  cardRoom,
-  clearOf,
-  freeOf,
-  inspectorRest,
-  pictureFootprint,
-  TOOLBAR_EDGE,
-  writable,
-} from '../geometry'
+import { availability, editable, padOf, type StepKinds } from '../EditLayer'
+import { editArea, handOf, inUse, maskIn, opensOn, setOf, toolsOf, type Left, type Place } from '../editPage'
+import { besides, bounds, cardFootprint, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
-import { chooseMaskMode } from '../MaskTool'
+import { startOn } from '../objectPlace'
+import { moveStep } from '../StateRow'
+import { useEditPage } from './useEditPage'
 import type { Picture } from '../layers/NodesLayer'
 import { frameFootprint } from '../lod'
-import type { View } from '../view'
+import { useView, type View } from '../view'
 import type { DraftState } from './useDraft'
 
 /** What of a card is brought into sight when it is selected: all it draws, its ports hanging out of its edges too. */
 const CARD_PARTS = '.card2d-title, .card2d-stack, .card2d-box, .port2d, .card2d-out'
 
-/** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
-const EDIT_BOTTOM = 150
-const EDIT_SIDE = 380
 /** How long, in ms, the camera takes to flatten a picture's focus view to edit it, and to go back. */
 const FLATTEN_MS = 420
 /**
@@ -101,42 +76,20 @@ function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rec
 /** Whether camera `a` stands at `b`, where a glide lands but for rounding. */
 const standsAt = (a: Camera, b: Camera): boolean => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.z - b.z) < 1e-6
 
-/**
- * Where the edited picture fits on screen: under the header and centred, with the room the step's settings take on the right kept on the left
- * too, so the picture never moves when a step is chosen and stays the middle of the window.
- */
-const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 56, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 88 })
-
-/**
- * Where the edited picture fits with a border being added round it while the inspector is open beside it: the middle of
- * the room between the tool rail and the inspector, as the border may reach where the picture alone would not, and
- * would come up against the inspector while the room on the left stood empty.
- */
-const besideArea = (viewport: Viewport): Rect => {
-  const { y, h } = editArea(viewport)
-  return { x: TOOLBAR_EDGE.left, y, w: viewport.w - EDIT_SIDE - TOOLBAR_EDGE.left, h }
-}
-
-/**
- * What the edited picture `node` is framed for: the border kept around it, in its pixels, its height on the canvas, and
- * whether it is framed beside the open inspector (`besideArea`).
- */
-const framing = (node: string, border: object | null, h: number | null, beside = false): string => JSON.stringify([node, border, h, beside])
-
-/**
- * The picture being edited on its own (the third layer), the step chosen on its timeline, whether its other side is held
- * up to compare, and where the camera was before it pushed in, to go back to.
- */
-interface Editing {
+export interface Editing extends Place {
   node: string
-  step: string | null
   held: boolean
+  peek: string | null
   back: Camera
-  /** It was opened from the picture's focus view, which leaving it goes back to. */
-  focused?: boolean
+  focused: boolean
+  from?: 'board' | 'edit'
+  /** What each tool put away on this visit was set to, by its kind. */
+  had: ReadonlyMap<string, Left>
+  /** The tool in hand was put away for one the person set in another window. */
+  elsewhere?: boolean
 }
 
-interface EditingState {
+export interface EditingState {
   editing: Editing | null
   /** The same, for handlers that run before React renders again. */
   editingRef: RefObject<Editing | null>
@@ -147,17 +100,18 @@ interface EditingState {
  * The picture being edited. Kept apart from the verbs that open it, since what the canvas draws depends on it, and the
  * verbs in turn on what is drawn.
  */
-export function useEditing(): EditingState {
+export function useEditing(store: Store, steps: StepKinds) {
   const [editing, setEditing] = useState<Editing | null>(null)
   const editingRef = useRef(editing)
   editingRef.current = editing
-  return { editing, editingRef, setEditing }
+  const state = { editing, editingRef, setEditing }
+  return { ...state, page: useEditPage(store, state, steps) }
 }
 
 interface EditMode {
   store: Store
   view: View
-  state: EditingState
+  state: ReturnType<typeof useEditing>
   rootRef: RefObject<HTMLDivElement | null>
   /** The pictures as last rendered, for handlers that run before React renders again. */
   itemsRef: RefObject<ReadonlyMap<string, Picture>>
@@ -177,6 +131,8 @@ interface EditMode {
   draftRef: DraftState['draftRef']
   /** No press is going on. */
   still: boolean
+  /** A picture opens in 3D: the 3D view is on in the settings, motion is not reduced and the window has the room. */
+  depth: boolean
   setSelection(ids: ReadonlySet<string>): void
   startDraft: DraftState['startDraft']
   /** The edit steps plugins contribute. */
@@ -200,11 +156,12 @@ export function useEditMode(m: EditMode) {
     ghost,
     draftRef,
     still,
+    depth,
     setSelection,
     startDraft,
     steps,
   } = m
-  const { editing, editingRef, setEditing } = state
+  const { editing, editingRef, setEditing, page } = state
 
   const actions: NodeActions = useMemo(
     () => ({
@@ -218,190 +175,158 @@ export function useEditMode(m: EditMode) {
     (id: string) => void act.createVariant(store, id).then((created) => created && setSelection(new Set([created]))),
     [store, setSelection],
   )
-  /**
-   * Looks into picture `id`; its settings are the inspector's. A phone's screen has no room for a focus view, so there
-   * it is only selected, its settings in the inspector's sheet.
-   */
-  const openDepth = useCallback(
-    (id: string) => {
-      setSelection(new Set([id]))
-      if (!isNarrow()) view.openFocus(id)
-    },
-    [view, setSelection],
-  )
-  /**
-   * What the camera last framed the edited picture for (`framing`): its node, the border kept around it and its height.
-   * Entering the editor frames the picture as it is about to show, so only a later change of these moves the camera.
-   */
-  const framed = useRef<string | null>(null)
-  /**
-   * Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline at `step`;
-   * nothing for one no step can edit, which it returns false for. From the picture's focus view the camera goes straight
-   * there, as the focus view flattens into the editor.
-   */
-  const enterEdit = useCallback(
-    (id: string, asked: string | null = null) => {
-      const item = itemsRef.current.get(id)
-      if (!item || !editable(item.p, steps)) return false
-      // Asked for no step, as by E or 编辑, it opens on the step the picture's last run failed on, as that failure's
-      // own 编辑 does: that step is what there is to fix.
-      const links = chain(currentResult(item.p)?.asset ?? null, item.p.steps, item.p.outputs)
-      const step = asked ?? failedStep(links, store.state.runs.get(id))?.step ?? null
-      // The picture as the editor shows it at `step`, whose shape its steps may have changed. With no tool in hand it
-      // shows no tool's input, which is all the step checks decide, so none are read.
-      const shown = editShown(item.p, { step, held: false, inHand: false }, steps, new Map(), item.rect)?.rect ?? item.rect
-      const target = fitInto(shown, editArea(view.viewport))
-      // A step chosen along with this, as the add panel's new step is, reshapes the picture before the framing below
-      // first looks: it sees the change and frames the picture again, where it had taken that shape for the one framed.
-      framed.current = framing(id, null, shown.h)
-      const focused = view.open?.node === id
-      setSelection(new Set([id]))
-      // The camera behind the focus view is the canvas's as it was before; that is where leaving both goes back to.
-      setEditing({ node: id, step, held: false, back: view.open?.back ?? view.camera, focused })
-      if (focused) {
-        // Fully open, the focus view shows the same whatever the camera behind it is, so that one moves there unseen and
-        // the focus view closes onto it.
-        view.setCamera(target)
-        view.closeDepth(FLATTEN_MS, target)
-      } else view.glide(target, FLATTEN_MS)
-      return true
-    },
-    [view, itemsRef, setSelection, setEditing, steps, store],
-  )
-  /** Whether a step can edit picture `id`, so the bar offers what a double-click on it does. */
+  const unfolded = useStore(store, (s) => !s.inspectorFolded)
+  const library = usePanel(store, 'left')
+  const viewport = useView(view, (v) => v.viewport)
   const canEdit = useCallback(
     (id: string) => {
       const item = itemsRef.current.get(id)
-      return !!item && editable(item.p, steps)
+      return !!item && editable(item.p)
     },
-    [itemsRef, steps],
+    [itemsRef],
   )
-  const exitEdit = useCallback(() => {
+
+  const openPicture = useCallback(
+    (asked: PictureAsked, focus = false) => {
+      const { node } = asked
+      const item = itemsRef.current.get(node)
+      if (!item || !canEdit(node)) return false
+      const { p } = item
+      const who = drafterOf(store.state)
+      // What is still to install runs nothing yet, so it is no tool to open on.
+      const unavailable = availability(toolsOf(p, steps), store.state.backend, false)
+      const focused = focus && depth
+      // In 3D it is looked at as used. Flat, the tool left on it is taken up.
+      const { step, tool } = opensOn(p, steps, who, store.state.runs.get(node), unavailable, focused ? { state: inUse(p) } : asked)
+      // Who may only look at the project gets the page without its tools.
+      const c = tool && holds(store.state, 'edit') ? steps.get(tool) : undefined
+      const taken = c && handOf(p, steps, who, c, step)
+      const hand = c && taken ? { ...taken, start: startOn(store.state, c, taken.start) } : null
+      const back = editingRef.current?.back ?? view.open?.back ?? view.camera
+      // Open, the panel would cover the lower half of the picture just asked for; its bar has the tool and the button.
+      if (isSheet()) store.set({ inspectorFolded: true })
+      setSelection(new Set([node]))
+      setEditing({
+        node,
+        step,
+        hand,
+        marking: !!(hand && c && maskIn(c, setOf(p, who, hand))),
+        held: false,
+        peek: null,
+        had: new Map(),
+        back,
+        focused,
+        ...(asked.from && { from: asked.from }),
+      })
+      if (focused) view.openFocus(node, FLATTEN_MS, back)
+      return true
+    },
+    [view, itemsRef, setSelection, setEditing, editingRef, steps, store, canEdit, depth],
+  )
+  const enterEdit = useCallback(
+    (node: string, step?: string | null) => openPicture(step === undefined ? { node } : { node, state: step }),
+    [openPicture],
+  )
+  const openDepth = useCallback(
+    (node: string) => {
+      if (isNarrow() || !openPicture({ node }, true)) setSelection(new Set([node]))
+    },
+    [openPicture, setSelection],
+  )
+  /**
+   * Goes from the 3D view, which the camera `from` looks at, to `node`, which feeds its picture: a picture opens as on the
+   * canvas, and what has no page, as a text, shows there.
+   */
+  const openInput = useCallback(
+    (node: string, from: Camera) => {
+      // The canvas's camera waits where the page was opened; the way to the input starts at what shows.
+      view.setCamera(from)
+      // Its page leads back to where the first one was opened, the storyboard too.
+      const opener = editingRef.current?.from
+      if (openPicture({ node, ...(opener && { from: opener }) }, true)) return
+      setEditing(null)
+      view.setOpen(null)
+      store.set({ showNode: node })
+    },
+    [view, store, editingRef, openPicture, setEditing],
+  )
+  /** Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. */
+  const exitEdit = useCallback(
+    ({ stay = false } = {}) => {
+      const e = editingRef.current
+      if (!e) return
+      if (e.from && !stay) goTo(store, { workspace: e.from })
+      setEditing(null)
+      if (view.open) view.closeDepth(FLATTEN_MS, e.back)
+      else view.glide(e.back, FLATTEN_MS)
+    },
+    [view, store, editingRef, setEditing],
+  )
+  // Another page can take the canvas's place while a picture is open on it: the canvas comes back as it was before that,
+  // and nothing goes by what it was in meanwhile.
+  useLayoutEffect(
+    () => () => {
+      view.leave(editingRef.current?.back)
+      store.set({ edited: null, focus: NO_FOCUS })
+    },
+    [store, view, editingRef],
+  )
+  const toggleDepth = useCallback(() => {
     const e = editingRef.current
-    if (!e) return
-    setEditing(null)
+    if (!e || !depth) return
     if (!e.focused) {
-      view.glide(e.back, FLATTEN_MS)
-      return
+      page?.do.putAway()
+      view.openFocus(e.node, FLATTEN_MS, e.back)
     }
-    // Back into the focus view it came from, from where the camera is; leaving the focus view, even before it is fully
-    // open, lands where the canvas was.
-    view.openFocus(e.node, FLATTEN_MS, e.back)
-  }, [view, editingRef, setEditing])
-  /** Shows the edited picture as it is after `step` of its timeline; null for the latest. */
-  const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step, held: false } : e)), [setEditing])
-  /** Holds the chosen step's other side up to compare (hold to compare), or lets it go. */
-  const holdCompare = useCallback((held: boolean) => setEditing((e) => (e && e.held !== held ? { ...e, held } : e)), [setEditing])
-  /** Chooses the card before (-1) or after (1) the chosen one on the timeline, the picture as made first; none past its ends. */
-  const chooseStepBy = useCallback(
-    (by: -1 | 1) => {
-      const e = editingRef.current
-      const p = e && readImage(store.state.doc.nodes[e.node])
-      if (!p) return
-      const cards = [null, ...p.steps.map((s) => s.id)]
-      const next = cards[cards.indexOf(e.step) + by]
-      if (next !== undefined) chooseStep(next)
-    },
-    [store, editingRef, chooseStep],
-  )
-  /** Runs the edited picture's steps up to the chosen one, as Enter asks: what its 运行到这一步 does. */
-  const applyChosen = useCallback(() => {
-    const e = editingRef.current
-    if (e?.step) void applyStep(store, e.node, e.step).catch(act.failed)
-  }, [store, editingRef])
-  /** Moves the chosen step one place earlier (-1) or later (1) on the timeline. */
-  const moveChosen = useCallback(
-    (by: -1 | 1) => {
-      const e = editingRef.current
-      const p = e?.step ? readImage(store.state.doc.nodes[e.node]) : null
-      const next = e?.step && p ? moveStep(p.steps, e.step, by) : null
-      if (e && next) void act.setSteps(store, e.node, next)
-    },
-    [store, editingRef],
-  )
+    setEditing((now) => now && { ...now, focused: !e.focused })
+  }, [depth, editingRef, page, setEditing, view])
 
-  // An edit tool of the tool rail chooses the step its tool works on, adding one where the picture has none, takes the
-  // tool up, and a way to draw a mask is also the mask tool's mode. Several kinds of step could be added for it: the
-  // rail offers them, and the one picked comes back here. A tool's key asks as its button does, so it is refused where
-  // the button is disabled; only the mask tool's own 选择对象 says why, as the mask tool's footer is there to show it.
-  const asked = useStore(store, (s) => s.pickTool)
-  useEffect(() => {
-    if (!asked) return
-    store.set({ pickTool: null, offerTool: null })
-    const e = editingRef.current
-    const p = e && readImage(store.state.doc.nodes[e.node])
-    if (!e || !p) return
-    const blocked = asked.kind === undefined && railBlocker(p, asked.tool, steps, store.state.backend)
-    if (blocked) {
-      if (asked.tool === 'object' && masking(p, e.step, steps)) chooseMaskMode('object', blocked)
-      return
-    }
-    const to = stepForTool(p, e.step, asked.tool, steps, store.state.backend, asked.kind)
-    if (!to) return
-    if ('offer' in to) {
-      store.set({ offerTool: asked.tool })
-      return
-    }
-    if ('add' in to) {
-      const created = newStep(to.add)
-      void act.setSteps(store, e.node, insertStep(p.steps, e.step, created))
-      chooseStep(created.id)
-    } else chooseStep(to.choose)
-    if (asked.tool === 'brush' || asked.tool === 'lasso' || asked.tool === 'object') {
-      chooseMaskMode(asked.tool, asked.tool === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
-    }
-    store.set({ tool: 'edit' })
-  }, [asked, store, editingRef, steps, chooseStep])
+  const chooseStepBy = (by: -1 | 1) => {
+    if (!page) return
+    const cards = [null, ...stepsOf(page.doc).map((s) => s.id)]
+    const next = cards[cards.indexOf(page.at.card) + by]
+    if (next !== undefined) page.do.look(next)
+  }
+  const moveChosen = (by: -1 | 1) => {
+    if (!page?.at.card) return
+    const next = moveStep(stepsOf(page.doc), page.at.card, by)
+    if (next) act.setSteps(store, page.node, next)
+  }
 
-  // Choosing a step whose tool works on the picture, or adding one, takes its tool up, and one with none puts it down;
-  // running the steps puts it down, so what they make shows, unmasked. Leaving the editor leaves the select tool, as
-  // an edit tool means nothing there.
-  // A step just added is chosen before the document has it: its tool is not known yet (undefined) and stays in hand.
-  const chosenTool = useStore(store, (s) => {
-    const p = editing && readImage(s.doc.nodes[editing.node])
-    if (!editing || !p || editing.step === null) return null
-    return p.steps.some((x) => x.id === editing.step) ? stepTool(p, editing.step, steps) : undefined
-  })
-  useEffect(() => {
-    if (chosenTool) store.set({ tool: 'edit' })
-    else if (chosenTool === null && store.state.tool === 'edit') store.set({ tool: 'select' })
-  }, [store, editing?.node, editing?.step, chosenTool])
-  const running = useStore(store, (s) => {
-    const run = editing && s.runs.get(editing.node)
-    return run?.state === 'running' || run?.state === 'queued'
-  })
-  const editingNow = editing !== null
-  useEffect(() => {
-    if ((running || !editingNow) && store.state.tool === 'edit') store.set({ tool: 'select' })
-  }, [store, running, editingNow])
-
-  // While a step that extends the picture's edges is chosen with its tool in hand, the picture shows its input and the
-  // camera keeps the new border around it in sight: it glides back as the border grows, and in again when the step is
-  // left or its tool put down, when the picture shows the result, which has the border in it. A picture shown at another
-  // shape, as a crop's result is, is framed again, so it stays in the middle. Entering edit mode frames the picture itself
-  // (enterEdit), so only a later change moves the camera; held up to compare, the picture flicks to its other side in
-  // place, so the camera stays.
-  const inHand = useStore(store, (s) => s.tool === 'edit')
-  const unfolded = useStore(store, (s) => !s.inspectorFolded)
-  useEffect(() => {
-    if (editing?.held) return
-    const item = editing ? byId.get(editing.node) : undefined
-    const pad = editing && item && inHand ? padOf(item.p, editing.step, steps) : null
-    const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
-    const beside = border !== null && unfolded
-    const key = editing ? framing(editing.node, border, item?.rect.h ?? null, beside) : null
-    const last = framed.current
-    framed.current = key
-    if (key === null || last === null || last === key || !item?.frame) return
-    // The border is in the picture's pixels, the camera fits world units.
-    const k = item.rect.w / item.frame.width
+  // Keep a manual pan or zoom until the space available, shape or border changes. A comparison never moves the camera.
+  const item = page && byId.get(page.node)
+  const pad = page?.hand ? padOf(page.p, page.hand.id, steps) : null
+  const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
+  const fitEdit = () => {
+    if (!item) return
+    const k = item.frame ? item.rect.w / item.frame.width : 1
     const around = border && { left: border.left * k, top: border.top * k, right: border.right * k, bottom: border.bottom * k }
-    const target = fitInto(item.rect, (beside ? besideArea : editArea)(view.viewport), around ?? undefined)
-    // Still flattening out of the focus view, the camera goes on flattening onto the new framing: a glide would end
-    // that flatten half way, leaving the focus view open over the editor.
+    const target = fitInto(item.rect, editArea(viewport, unfolded, library), around ?? undefined)
     if (view.open) view.closeDepth(FLATTEN_MS, target)
-    else view.glide(target, 420)
-  }, [editing, byId, steps, view, inHand, unfolded])
+    else view.glide(target, FLATTEN_MS)
+  }
+  const framed = useRef<string | null>(null)
+  const opened = useView(view, (v) => !!v.open && !v.open.closing)
+  useLayoutEffect(() => {
+    if (!editing) {
+      framed.current = null
+      return
+    }
+    if (!item) {
+      exitEdit()
+      return
+    }
+    if (editing.focused) {
+      framed.current = null
+      if (!depth || !opened) setEditing({ ...editing, focused: false })
+      return
+    }
+    if (editing.held || editing.peek !== null) return
+    const key = JSON.stringify([editing.node, item.rect, border, unfolded, library, viewport])
+    if (key === framed.current) return
+    framed.current = key
+    fitEdit()
+  })
 
   /** Makes a draft only with the explicitly selected, runnable model and its selected run location. */
   const startFrom = useCallback(
@@ -519,7 +444,7 @@ export function useEditMode(m: EditMode) {
       return
     }
     // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
-    if (!still) return
+    if (!still || editing || view.open) return
     // Measured a frame later, once the inspector the selection opens has laid out, and once a glide of the camera, as
     // back out of the editor, has arrived: measured on the way, the card would be brought from where it passes. A card
     // not drawn yet, as a picture just made, is looked for again as the pictures change.
@@ -572,7 +497,7 @@ export function useEditMode(m: EditMode) {
     }
     frame = requestAnimationFrame(measure)
     return () => cancelAnimationFrame(frame)
-  }, [one, oneKey, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store])
+  }, [one, oneKey, soloFrame, drafting, shape, unfolded, byId, still, view, rootRef, store, editing])
   /**
    * Leaves the draft with `leave`, and takes the camera back to where it came to the draft from, if it stands there still
    * and no other draft was begun while the kernel kept that one.
@@ -625,10 +550,11 @@ export function useEditMode(m: EditMode) {
     enterEdit,
     canEdit,
     exitEdit,
-    chooseStep,
+    openPicture,
+    openInput,
+    toggleDepth,
+    fitEdit,
     chooseStepBy,
-    applyChosen,
-    holdCompare,
     moveChosen,
     drawFrom,
     imageToVideo,

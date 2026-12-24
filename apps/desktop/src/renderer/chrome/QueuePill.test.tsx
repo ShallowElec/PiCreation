@@ -1,12 +1,15 @@
 import type { OpenRequest, RunState, Session } from '@picreation/kernel/shared/api'
 import { COLAB_LANE } from '@picreation/kernel/shared/calls/colab'
-import { emptyEpisode, filmEdit, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { emptyEpisode, filmEdit, filmPlace, FIRST_CUT, openFilm, readFilm } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { emptyCut, type StoredCut } from '@picreation/kernel/shared/timeline'
 import type { JobStatus } from '@picreation/plugin-api'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { noteStepChecks } from '../canvas/stepState'
 import { makePicture } from '../film/assemble'
 import { Store, type Workspace } from '../store'
 import { newShot } from '../storyboard/draft'
@@ -29,14 +32,17 @@ vi.mock('../popover', async (original) => ({
 
 afterEach(() => vi.restoreAllMocks())
 
+/** The first cut of an episode once somebody has left only the shot s1 in it. */
+const ONLY_S1 = storedCut({ ...emptyCut(FIRST_CUT), clips: [{ ...makePicture(24), id: 'k1', shotId: 's1' }] })
+
 /**
  * The header's queue on project 灯塔 with `cards`, each a picture called after its id, of the shot given, and `runs`. Its
- * episode has the shots s1 and s2, of which the cut has only s1.
+ * episode has the shots s1 and s2, and the cut `cut`.
  */
-function queue(cards: Record<string, object>, runs: RunState[], then: (store: Store) => void = () => undefined) {
+function queue(cards: Record<string, object>, runs: RunState[], then: (store: Store) => void = () => undefined, cut: StoredCut = ONLY_S1) {
   const episode = emptyEpisode('episode', '第 1 集')
   episode.story.shots = ['s1', 's2'].map((id) => ({ ...newShot({ action: id }), id }))
-  episode.cuts[0]!.clips = [{ ...makePicture(24), id: 'k1', name: 'k1', shotId: 's1' }]
+  episode.cuts = [cut]
   const film = { ...readFilm({}).film, episodes: [episode] }
   const nodes = [
     ...filmEdit(readFilm({}).film, film, {}, 1).put.map(({ id, params }) => ({ id, type: filmPlace(id)!.type, params })),
@@ -121,6 +127,16 @@ it.each<[string, Workspace, string | undefined, Partial<Record<'workspace' | 'fo
   expect(store?.state).toMatchObject(then)
 })
 
+it('a press on a row selects its shot on 剪辑 while the cut is the storyboard, as nobody has edited it', async () => {
+  let store: Store | undefined
+  const opened = (s: Store) => (store = s).set({ workspace: 'edit' })
+  const page = queue({ 灯塔: { shotId: 's2' } }, [{ node: '灯塔', ...RUNNING }], opened, emptyCut(FIRST_CUT))
+  await page.click('生成中 1')
+  await page.click('灯塔')
+  await page.settle()
+  expect(store?.state).toMatchObject({ workspace: 'edit', focusShot: 's2' })
+})
+
 it.each([
   [4, '×4'],
   [1, null],
@@ -128,6 +144,12 @@ it.each([
   const page = queued(count, { node: 'n1', state: 'running', kind: 'generate', progress: 0.5 })
   await page.click('生成中 1')
   expect(/×\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
+})
+
+it('a queue row of the rest of a run held after a restart says how many pictures that makes, and about what they cost', async () => {
+  const page = queued(3, { ...HELD, node: 'n1', partial: { made: 1, of: 3 }, cost: { amount: 1.2, currency: 'USD' } })
+  await page.click('已暂停 1')
+  expect([/×\d+/.exec(page.text())?.[0], page.text().includes('约 US$1.20')]).toEqual(['×2', true])
 })
 
 it('a queue row of a run making 4 pictures that an edit step comes after says ×4 while it makes them', async () => {
@@ -145,8 +167,8 @@ it('a queue row of a run making 4 pictures that an edit step comes after says ×
 })
 
 it.each([
-  [{ index: 1, count: 2 }, '裁剪 2/2 50%'],
-  [{ index: 0, count: 1 }, '裁剪 50%'],
+  [{ id: 's2', index: 1, count: 2 }, '裁剪 2/2 50%'],
+  [{ id: 's1', index: 0, count: 1 }, '裁剪 50%'],
 ])('a queue row of a run of edit steps at %o names the step it is on, as its card does, and no ×N: %s', async (step, words) => {
   const crop = (id: string) => ({ id, on: true, kind: 'test.edit:crop', version: 1, settings: {} })
   const page = queued(4, { node: 'n1', state: 'running', kind: 'steps', progress: 0.5, step }, (store) => {
@@ -271,8 +293,120 @@ it.each([
   expect([run.mock.calls, runSteps.mock.calls]).toEqual([[], [ran]])
 })
 
+it('重试 of a generation that stopped on its price pays that and no more in the queue row, though it has edit steps', async () => {
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const cost = { amount: 2.4, currency: 'USD' }
+  const failed = { node: 'n1', state: 'failed', kind: 'generate', message: '重试约 US$2.40', retry: { cost, places: {} } } as const
+  const page = queued(1, failed, (store) => {
+    const n1 = store.state.doc.nodes.n1!
+    const steps = [{ id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }]
+    store.set({ doc: { ...store.state.doc, nodes: { n1: { ...n1, params: { ...n1.params, steps } } } } })
+    noteStepChecks(store.state.contributions.entries, 'n1', '', [{ id: 's1', costs: [cost], shown: {} }], true)
+  })
+  await page.click('失败 1')
+  await page.click('重试 · US$2.40')
+  await page.settle()
+  expect(run.mock.calls).toEqual([[['n1'], { prices: { n1: { cost } } }]])
+})
+
+it.each<[string, string, string, OpenRequest[]]>([
+  ['重试 · US$0.04', 'the queue row of steps that failed', '失败 1', []],
+  [
+    '重新生成 · US$0.04',
+    'the row of a request that steps ended on',
+    '待确认 1',
+    [{ id: 'r1', title: '抠图', node: 'n1', kind: 'steps', at: 1, status: 'unknown' }],
+  ],
+])('%s in %s carries the price it names', async (name, _, header, openRequests) => {
+  vi.useFakeTimers()
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const cost = [{ amount: 0.04, currency: 'USD' }]
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: cost, shown: {} }])
+  const request = openRequests[0]?.id
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'steps', message: '显存不足', ...(request && { request }) }, (store) => {
+    const n1 = store.state.doc.nodes.n1!
+    const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }]
+    const params = { ...n1.params, results, steps: [{ id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }] }
+    store.set({ doc: { ...store.state.doc, nodes: { n1: { ...n1, params } } }, openRequests })
+  })
+  await page.click(header)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  await page.click(name)
+  await page.settle()
+  expect(runSteps.mock.calls).toEqual([['n1', null, { shown: { s1: { places: {}, cost } } }]])
+})
+
+it.each<[string, string, string, OpenRequest[]]>([
+  ['the queue row of a generation that failed', '重试 · US$0.12', '失败 1', []],
+  [
+    'the row of a request that a generation ended on',
+    '重新生成 · US$0.12',
+    '待确认 1',
+    [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'unknown' }],
+  ],
+])('%s names what making its 2 pictures again and the edit step after them cost: %s', async (_, name, header, openRequests) => {
+  vi.useFakeTimers()
+  const cost = { amount: 0.04, currency: 'USD' }
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [cost] }])
+  const page = queued(2, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', request: 'r1' }, (store) => {
+    const n1 = store.state.doc.nodes.n1!
+    const steps = [{ id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }]
+    store.set({ doc: { ...store.state.doc, nodes: { n1: { ...n1, params: { ...n1.params, steps } } } }, openRequests })
+  })
+  await page.click(header)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.tagged('button').some((b) => String(b['aria-label']).startsWith(name)) || page.said().includes(name)).toBe(true)
+})
+
+it.each<[string, string, OpenRequest[]]>([
+  ['重试 · US$0.08', '失败 1', []],
+  ['重新生成 · US$0.08', '待确认 1', [{ id: 'r1', title: '生成', node: 'n1', kind: 'generate', at: 1, status: 'unknown' }]],
+])(
+  '%s in the queue carries that, though dearer steps are in and it waits for what the picture costs',
+  async (name, header, openRequests) => {
+    vi.useFakeTimers()
+    const usd = (amount: number) => ({ amount, currency: 'USD' })
+    const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+    const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+    const checkSteps = vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [usd(0.04)], shown: {} }])
+    const request = openRequests[0]?.id
+    let store: Store | undefined
+    const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', ...(request && { request }) }, (s) => {
+      store = s
+      const n1 = s.state.doc.nodes.n1!
+      const steps = [{ id: 's1', on: true, kind: 'test.edit:crop', version: 1, settings: {} }]
+      s.set({ doc: { ...s.state.doc, nodes: { n1: { ...n1, params: { ...n1.params, steps } } } }, openRequests })
+    })
+    await page.click(header)
+    await page.settle(() => vi.advanceTimersByTime(400))
+    check.mockReturnValue(new Promise(() => undefined))
+    checkSteps.mockResolvedValue([{ id: 's1', costs: [usd(0.4)], shown: {} }])
+    const model = {
+      id: 'm',
+      name: 'm',
+      backend: 'c',
+      tiers: [],
+      capabilities: [],
+      prices: [{ ...usd(0.4), tier: '', per: 'run' as const }],
+    }
+    await page.settle(() => store?.set({ backend: { ...store.state.backend, models: [model] } }))
+    await page.settle(() => vi.advanceTimersByTime(400))
+    vi.useRealTimers()
+    await page.click(name)
+    await page.settle()
+    const { shown, prices } = run.mock.lastCall?.[1] ?? {}
+    expect({ shown, prices }).toEqual({
+      shown: { n1: { s1: { places: {}, cost: [usd(0.04)] } } },
+      prices: { n1: { cost: usd(0.04) } },
+    })
+  },
+)
+
 it('a failed run’s queue row opens what the engine said in place behind 详情', async () => {
-  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', said: 'CUDA out of memory' })
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', detail: 'CUDA out of memory' })
   await page.click('失败 1')
   const before = page.text().includes('CUDA out of memory')
   await page.click('详情')
@@ -319,6 +453,12 @@ it('a queued run’s row says its place in the queue of where it runs', async ()
   const page = queued(1, { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'cloud:g', slots: 2 } })
   await page.click('生成中 1')
   expect(page.text()).toContain('第 1 位')
+})
+
+it('a run that asks the person says 等待确认 in the queue, with no share done', async () => {
+  const page = queued(1, { ...here, phase: '等待确认', asking: true })
+  await page.click('生成中 1')
+  expect([page.text().includes('等待确认'), page.text().includes('%')]).toEqual([true, false])
 })
 
 it.each([
@@ -370,7 +510,7 @@ it('a run stopped on an edit step that still cannot run names the step and offer
   expect({ line: page.text().includes('「放大」不支持：显存不足'), retry: said.includes('重试'), asked: store?.state.editNode }).toEqual({
     line: true,
     retry: false,
-    asked: { node: 'n1', step: 's2' },
+    asked: { node: 'n1', state: 's2' },
   })
 })
 

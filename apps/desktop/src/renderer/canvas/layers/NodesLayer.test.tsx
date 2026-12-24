@@ -19,7 +19,7 @@ import { NodesLayer, type Picture } from './NodesLayer'
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, devicePixelRatio: 1 })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, devicePixelRatio: 1, addEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   // Moving the camera ends any glide under way, which Node has no frames for.
@@ -94,7 +94,8 @@ function layer(
       store={store}
       view={view}
       doc={store.state.doc}
-      runs={new Map()}
+      run={undefined}
+      state={null}
       backend={{ models: [], backends: [], runsOn: {} } as unknown as BackendInfo}
       items={pictures}
       cards={cards}
@@ -139,13 +140,13 @@ it('a file being brought in shows its picture at once, and says so once that tak
 })
 
 it.each<[string, NonNullable<Arriving['notMade']>, boolean]>([
-  ['may be asked for again', { said: '磁盘空间不足', retry: () => undefined }, true],
-  ['is none for the canvas', { said: '不是 ComfyUI 工作流' }, false],
+  ['may be asked for again', { message: '磁盘空间不足', retry: () => undefined }, true],
+  ['is none for the canvas', { message: '不是 ComfyUI 工作流' }, false],
 ])('a file that did not come in and %s says why on its card, which can be closed', async (_, notMade, again) => {
   const { store, page, scene } = layer()
   store.set({ arriving: [{ ...arriving, notMade }] })
   page.show(scene(1, 1, null, [...store.state.arriving]))
-  expect([page.text().includes(notMade.said), page.text().includes('重试')]).toEqual([true, again])
+  expect([page.text().includes(notMade.message), page.text().includes('重试')]).toEqual([true, again])
   await page.fire('click', '关闭')
   expect(store.state.arriving).toEqual([])
 })
@@ -164,7 +165,6 @@ it('a text just added is written in before the kernel has made it, and its field
       null,
       selection,
       view,
-      new Map(),
       new Map(),
       added,
     )

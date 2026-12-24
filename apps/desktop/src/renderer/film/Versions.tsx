@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { laidOut, type Cut, type DrawnSound, type FilmClip } from '@picreation/kernel/shared/timeline'
-import { reviewFrame, type Episode, type Review } from '@picreation/kernel/shared/film'
+import { laidOut, type Cut, type DrawnSound, type FilmClip, type StoredCut } from '@picreation/kernel/shared/timeline'
+import type { Episode, Review } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
+import { reviewFrame, reviewPlace } from '@picreation/kernel/shared/reviews'
 import { randomId } from '../bridge'
 import { SidePanel } from '../chrome/SidePanel'
 import { useForms, useUnsent } from '../panels'
@@ -92,11 +94,12 @@ const formatDate = (value: number) =>
   new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const reviewLabel: Record<Review['status'], string> = { open: '待修改', changed: '待复核', approved: '已通过' }
 
-const NO_COMMENT = { text: '', time: 0 }
+const NO_COMMENT: Pick<Review, 'text' | 'time' | 'clip'> = { text: '', time: 0 }
 
 export function Versions({
   store,
   episode,
+  seen,
   frame,
   author,
   readOnly,
@@ -107,6 +110,8 @@ export function Versions({
 }: {
   store: Store
   episode: Episode
+  /** A cut of the episode with what its clips play. */
+  seen(cut: StoredCut): Cut
   frame: number
   author: string
   readOnly: boolean
@@ -120,15 +125,17 @@ export function Versions({
   const names = useForms<{ name: string; language: string }>(store, `cut names ${episode.id}`)
   const [compareId, setCompareId] = useState(() => episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
   const [scope, setScope] = useState<ReviewScope>('current')
-  /** A comment stays at the time its words were begun, wherever the playhead goes while they are written. */
+  /** A comment stays at the picture its words were begun at, wherever the playhead goes while they are written. */
   const [comment, setComment] = useUnsent(store, `comment ${episode.id}`, NO_COMMENT)
   const [assignee, setAssignee] = useUnsent(store, `assignee ${episode.id}`, '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const named = { name: active.name, language: active.language ?? '' }
   const draft = names.filled(active.id, named)
-  const here = frame / active.fps
-  const at = comment.text ? reviewFrame(comment, active.fps) : frame
+  const cuts = useMemo(() => new Map(episode.cuts.map((cut) => [cut.id, seen(cut)])), [seen, episode.cuts])
+  const shown = cuts.get(active.id)!
+  const here = reviewPlace(shown, frame)
+  const at = comment.text ? reviewFrame(comment, shown, episode) : frame
 
   useEffect(() => {
     if (!episode.cuts.some((cut) => cut.id === compareId)) setCompareId(episode.cuts.find((cut) => cut.id !== active.id)?.id ?? active.id)
@@ -161,7 +168,8 @@ export function Versions({
   const duplicate = async () => {
     const trimmed = draft.name.trim()
     if (!trimmed) return setError('请输入版本名称')
-    const copy: Cut = { ...active, id: randomId(), name: trimmed, ...(draft.language.trim() ? { language: draft.language.trim() } : {}) }
+    const language = draft.language.trim()
+    const copy = storedCut({ ...shown, id: randomId(), name: trimmed, ...(language && { language }) })
     if (await save({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })) {
       names.drop(active.id)
       setCompareId(active.id)
@@ -183,16 +191,17 @@ export function Versions({
       names.drop(active.id)
   }
   const compare = episode.cuts.find((cut) => cut.id === compareId) ?? active
-  const differences = useMemo(() => compareCuts(active, compare), [active, compare])
+  const differences = useMemo(() => compareCuts(cuts.get(active.id)!, cuts.get(compare.id)!), [cuts, active, compare])
   const reviews = episode.reviews.filter((review) => scope === 'all' || review.cutId === active.id)
   const addReview = async () => {
-    const text = comment.text.trim()
+    const { text: words, ...place } = comment
+    const text = words.trim()
     if (!text) return setError('请输入审阅意见')
     const review: Review = {
       id: randomId(),
       cutId: active.id,
       created: Date.now(),
-      time: comment.time,
+      ...place,
       text,
       author,
       assignee: assignee.trim(),
@@ -204,10 +213,10 @@ export function Versions({
     await save({ ...episode, reviews: episode.reviews.map((item) => (item.id === review.id ? { ...item, status } : item)) })
   }
   const openReview = async (review: Review) => {
-    const cut = episode.cuts.find((item) => item.id === review.cutId)
+    const cut = cuts.get(review.cutId)
     if (!cut) return setError('原版本已删除')
     if (onReview) return onReview(review, cut)
-    if (cut.id === active.id || (await switchCut(cut.id))) onSeek(reviewFrame(review, cut.fps))
+    if (cut.id === active.id || (await switchCut(cut.id))) onSeek(reviewFrame(review, cut, episode))
   }
   return (
     <SidePanel label="版本与审阅" name="版本与审阅" close={onClose}>
@@ -321,7 +330,7 @@ export function Versions({
             placeholder={`在 ${timecode(frame, active.fps)} 添加意见`}
             onChange={(event) => {
               const text = event.currentTarget.value
-              setComment(text ? { text, time: comment.text ? comment.time : here } : NO_COMMENT)
+              setComment(text ? { ...(comment.text ? comment : here), text } : NO_COMMENT)
             }}
           />
           <label>
@@ -339,7 +348,7 @@ export function Versions({
               在 {timecode(at, active.fps)} 请求修改
             </button>
             {at !== frame && (
-              <button type="button" disabled={readOnly || saving} onClick={() => setComment({ ...comment, time: here })}>
+              <button type="button" disabled={readOnly || saving} onClick={() => setComment({ text: comment.text, ...here })}>
                 改到 {timecode(frame, active.fps)}
               </button>
             )}
@@ -349,8 +358,8 @@ export function Versions({
           ) : (
             <ol className="film-versions-reviews">
               {reviews.map((review) => {
-                const cut = episode.cuts.find((item) => item.id === review.cutId)
-                const time = cut && timecode(reviewFrame(review, cut.fps), cut.fps)
+                const cut = cuts.get(review.cutId)
+                const time = cut && timecode(reviewFrame(review, cut, episode), cut.fps)
                 const label = cut ? `${cut.name} · ${time}` : '原版本已删除'
                 return (
                   <li key={review.id}>

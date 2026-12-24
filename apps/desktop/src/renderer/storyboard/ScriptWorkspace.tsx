@@ -5,12 +5,12 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { OpenFilm } from '@picreation/kernel/shared/film'
-import { lengthText, type ShotLength } from '@picreation/kernel/shared/shotLength'
+import type { ShotRuns } from '@picreation/kernel/shared/followCut'
+import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PanelButton } from '../chrome/PanelButton'
 import * as icon from '../icons'
 import type { Store } from '../store'
-import { Status } from '../ui/labels'
 import type { StoryDraft, StoryShot } from './draft'
 import { ImportSummary } from './ImportSummary'
 import { ShotState } from './ShotState'
@@ -94,7 +94,7 @@ export function ScriptWorkspace({
   importOpen: boolean
   importedText: string
   linked(shotId: string): string | undefined
-  lengthOf(shot: StoryShot): ShotLength
+  lengthOf(shot: StoryShot): ShotRuns
   onChangeTitle(title: string): void
   onChangeScript(script: string): void
   onToggleFocus(): void
@@ -253,11 +253,6 @@ export function ScriptWorkspace({
             onChange={(event) => onChangeTitle(event.target.value)}
           />
           <div className="script-head-actions">
-            {locked && (
-              <span role="status">
-                <Status tone="info">正在保存</Status>
-              </span>
-            )}
             {hasShots && (
               <>
                 <button

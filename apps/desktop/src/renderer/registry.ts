@@ -10,8 +10,9 @@ import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import type { StepFields } from '@picreation/kernel/shared/exported'
 import { SCOPES, type Scope } from '@picreation/kernel/shared/auth'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
-import { reason } from './actions/commands'
+import { wordsOf } from '../shared/failure'
 import { api } from './bridge'
 import { chordText, keymapOf, withKeys, type KeyBinding } from './keymap'
 import { useStore, type Focus, type State, type Store } from './store'
@@ -25,15 +26,15 @@ export interface PageContext {
 }
 
 /**
- * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), or `review`
- * or `depth` instead of it; `downloads` while there are any; `scope.<scope>` for each scope the page's token holds;
- * `presence` while someone else is there.
+ * The context keys: `canvas` alone or with `selection` and `edit` (and `mask` while a mask step is chosen), `depth` with
+ * `edit` while a picture's page shows it in 3D, or `review` instead of them; `downloads` while there are any;
+ * `scope.<scope>` for each scope the page's token holds; `presence` while someone else is there.
  */
 export function whenContext(focus: Omit<Focus, 'comparing'>, page: PageContext): WhenContext {
   const mode = focus.review
     ? { review: true }
     : focus.depth
-      ? { depth: true }
+      ? { depth: true, edit: focus.edit }
       : { canvas: true, selection: focus.selection, edit: focus.edit, mask: focus.mask }
   const scopes = Object.fromEntries(page.scopes.map((scope) => [`scope.${scope}`, true]))
   return { ...mode, downloads: page.downloads, ...scopes, presence: page.others }
@@ -133,14 +134,14 @@ export function useKeyOf(store: Store): (command: AppCommand) => string {
  * checks, so the rules come from the kernel, read again whenever the index changes. Null until they are in; `problem`
  * says why they could not be read.
  */
-export function useSiteRules(store: Store): { rules: SiteShellRule[] | null; problem?: string } {
+export function useSiteRules(store: Store): { rules: SiteShellRule[] | null; problem?: Worded } {
   const { entries } = useStore(store, (s) => s.contributions)
-  const [read, setRead] = useState<{ rules: SiteShellRule[] | null; problem?: string }>({ rules: null })
+  const [read, setRead] = useState<{ rules: SiteShellRule[] | null; problem?: Worded }>({ rules: null })
   useEffect(() => {
     let current = true
     api.siteRules().then(
       (rules) => current && setRead({ rules }),
-      (error: unknown) => current && setRead({ rules: null, problem: reason(error) }),
+      (error: unknown) => current && setRead({ rules: null, problem: wordsOf(error) }),
     )
     return () => {
       current = false

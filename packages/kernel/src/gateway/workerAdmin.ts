@@ -17,6 +17,7 @@ import { Unreachable } from '../machines/client'
 import type { Scope } from '../shared/auth'
 import { SERVER_WORKER_CALLS } from '../shared/calls/machines'
 import { relayed } from '../shared/calls/worker'
+import { because } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
 import { servedByWorker } from '../worker'
 
@@ -124,7 +125,7 @@ export class WorkerAdmin {
     try {
       return await work()
     } catch (error) {
-      if (error instanceof Unreachable) throw new KernelError('unavailable', `无法连接服务器的后台服务：${error.message}`)
+      if (error instanceof Unreachable) throw because('无法连接服务器的后台服务', error.cause ?? error)
       throw error
     }
   }

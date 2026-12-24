@@ -21,7 +21,9 @@ it('is of the process it names for as long as that runs', async () => {
   const mark = String(await once(child.stdout, 'data')).trim()
   expect(mark).not.toBe('')
   expect(await system.is(pid, mark)).toBe(true)
-  expect(await system.is(pid, await system.mark(process.pid))).toBe(false)
+  // The first process of all, as macOS tells starts to the second and this one may be as young as the child. On Windows a
+  // mark is a pipe that only its own process holds, so it tells of that one whatever pid stands beside it.
+  expect(await system.is(pid, await system.mark(1))).toBe(process.platform === 'win32')
   child.stdin.end()
   await once(child, 'exit')
   // Elsewhere than on Windows a process that is gone has no mark to compare: its lock is judged by its pid.
@@ -31,7 +33,8 @@ it('is of the process it names for as long as that runs', async () => {
 it('is on Windows a pipe, never an address a lock made up', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-mark-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  const pipes = byPipe(process.platform === 'win32' ? undefined : (mark) => join(dir, mark))
+  // Elsewhere a socket's path has to be short: on macOS the folder alone takes most of the 104 bytes it may have.
+  const pipes = byPipe(process.platform === 'win32' ? undefined : (mark) => join(dir, mark.slice(0, 8)))
   const mark = await pipes.mark(process.pid)
   expect(await pipes.is(process.pid, mark)).toBe(true)
   expect(await pipes.is(process.pid, randomUUID())).toBe(false)

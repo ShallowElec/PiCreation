@@ -299,7 +299,7 @@ export type JobEvent = { seq: number; at: number } &
     | { type: 'preview' }
     /** `gpuSeconds` is how long the job held the GPU, not how long it waited for it. */
     | { type: 'done'; outputs: JobOutput[]; seed?: number; cost?: Cost; note?: string; gpuSeconds: number }
-    | { type: 'failed'; reason: string; code?: RunFailureCode; said?: string; gpuSeconds: number }
+    | { type: 'failed'; reason: string; code?: RunFailureCode; detail?: string; gpuSeconds: number }
     | { type: 'cancelled'; gpuSeconds: number }
     /** It was running when the worker stopped. */
     | { type: 'interrupted'; reason: string }
@@ -327,7 +327,7 @@ export interface QueuedJob {
   kind: JobRequest['kind']
   model: string
   state: 'queued' | 'running'
-  /** While queued: its place in line as the queue would take the jobs now, 1 for the next to start. */
+  /** While queued: its place among the jobs that wait for the GPU, or for the processor, as they would start now, from 1. */
   position?: number
 }
 

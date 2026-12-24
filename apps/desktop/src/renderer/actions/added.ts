@@ -4,10 +4,10 @@
  */
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { cardRects } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { readWords } from '@picreation/kernel/shared/text'
 import { draftRect } from '../canvas/geometry'
 import type { State, Store } from '../store'
-import type { Refusal } from './commands'
 
 /** When the person asked for something that takes a while to come to the canvas. */
 export interface Begun {
@@ -44,10 +44,10 @@ export interface Added {
   closing?: string | undefined
   /** The node the kernel made of it. */
   id?: string
-  /** The node as its card shows it, until the document has it with the words written before then. */
+  /** The node as its card shows it, until the kernel has made it or, of one brought back, its words are to be sent. */
   node?: NodeRecord | undefined
-  /** Why the kernel did not make it, or take those words, and what asks again. */
-  notMade?: (Refusal & { retry(): void }) | undefined
+  /** Why the kernel did not make it, or that its words were left behind, and what asks again. */
+  notMade?: (Worded & { retry(): void }) | undefined
 }
 
 /** `doc` with what was `added` to it here as its cards show it. */
@@ -70,8 +70,9 @@ export const allRects = ({ state: { doc, added, making, arriving } }: Store) => 
 ]
 
 /**
- * The texts added here that cards `ids`, or cards those feed, are made with and whose words the kernel does not have yet:
- * made now, the pictures would go without them. So they would with one closed, which may have taken another's place.
+ * The texts added here that cards `ids`, or cards those feed, are made with and that the kernel has yet to make, or has
+ * none of the words of: made now, the pictures would go without them. So they would with one closed, which may have taken
+ * another's place.
  */
 export function awaitedBy({ doc, added }: Pick<State, 'doc' | 'added'>, ids: readonly string[]): readonly Added[] {
   const feeding = Object.values(doc.edges).flatMap(({ from, to }) => (ids.includes(to.node) ? from.node : []))

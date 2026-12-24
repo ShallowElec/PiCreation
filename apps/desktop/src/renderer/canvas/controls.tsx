@@ -2,7 +2,7 @@
  * The small controls the recipe bar and the depth layers are made of. Each sends its value once the user is done with
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { ChevronDown, Off } from '../icons'
 import { isEnter } from '../keys'
 import { duration } from '../motion'
@@ -39,11 +39,12 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
 /**
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
  * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
- * turns true, or into another word, once mounted. `onDraft` hears each change as it is written, before any is sent.
+ * turns true, or into another word, once mounted. `onDraft` hears each change as it is written, before any is sent, and
+ * whether an input method is still composing it; once that is done it hears the words again. What others make of the text
+ * meanwhile takes nothing away from what is being written: both are also given what the text was as the person began.
  */
 export function Text({
   value,
-  blank,
   name,
   placeholder,
   autoFocus,
@@ -55,22 +56,22 @@ export function Text({
   onEscape,
 }: {
   value: string
-  /** What it says once left blank, as a prompt cleared is its shot's words again; without it, it stays blank. */
-  blank?: string | undefined
   /** What it is read out as, where the example it shows while empty does not name it. */
   name?: string
   placeholder?: string
   autoFocus?: boolean
   focus?: boolean | string
   className?: string
-  onCommit: (v: string) => void
-  onDraft?: (v: string) => void
+  onCommit: (v: string, was: string) => void
+  onDraft?: (v: string, was: string, composing: boolean) => void
   onSubmit?: (v: string) => void
   onEscape?: () => void
 }) {
-  const [draft, setDraft] = useState(value)
+  /** What is being written, and what it was begun on; null while it is what `value` says. */
+  const [typed, setTyped] = useState<{ draft: string; was: string } | null>(null)
+  const draft = typed?.draft ?? value
   const ref = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => setDraft(value), [value])
+  useEffect(() => setTyped((now) => (now?.draft === value || now?.draft === now?.was ? null : now)), [value])
   useEffect(() => {
     const el = ref.current
     if (!focus || !el || el === document.activeElement) return
@@ -79,18 +80,17 @@ export function Text({
     el.setSelectionRange(el.textLength, el.textLength)
     el.focus()
   }, [focus])
-  useCommitOnLeave(draft, value, onCommit)
+  const commit = () => {
+    if (typed && typed.draft !== typed.was) onCommit(typed.draft, typed.was)
+    setTyped(null)
+  }
+  useCommitOnLeave(draft, value, commit)
   useEffect(() => {
     const el = ref.current
     if (!el) return
     el.style.height = '0'
     el.style.height = `${el.scrollHeight}px`
   }, [draft])
-  const commit = () => {
-    if (draft === value) return
-    onCommit(draft)
-    if (blank && !draft.trim()) setDraft(blank)
-  }
   return (
     <textarea
       ref={ref}
@@ -103,9 +103,11 @@ export function Text({
       // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.
       spellCheck={false}
       onChange={(e) => {
-        setDraft(e.target.value)
-        onDraft?.(e.target.value)
+        const was = typed?.was ?? value
+        setTyped({ draft: e.target.value, was })
+        onDraft?.(e.target.value, was, (e.nativeEvent as InputEvent).isComposing)
       }}
+      onCompositionEnd={(e) => onDraft?.(e.currentTarget.value, typed?.was ?? value, false)}
       onBlur={commit}
       onKeyDown={(e) => {
         if (onSubmit && isEnter(e) && !e.shiftKey) {
@@ -124,7 +126,8 @@ export function Text({
 /**
  * A slider with its value beside it, sent once the user lets go. The value is a field too, for a number copied from
  * elsewhere (`SliderValue`); `name` is what it is read out as. `scale` is how many of what `format` shows make one of
- * the value, as 100 for a percent, so a number is typed as it reads.
+ * the value, as 100 for a percent, so a number is typed as it reads. One with 0 between its ends fills from there, and
+ * goes back there with a double press.
  */
 export function Slider({
   value,
@@ -148,10 +151,22 @@ export function Slider({
   const [draft, setDraft] = useState(value)
   useEffect(() => setDraft(value), [value])
   const commit = () => draft !== value && onCommit(draft)
+  const share = (v: number) => (v - min) / (max - min)
+  const signed = min < 0 &&
+    max > 0 && {
+      className: 'signed',
+      style: { '--zero': share(0), '--at': share(draft) } as CSSProperties,
+      onDoubleClick: () => {
+        setDraft(0)
+        // Its first press may have moved the thumb, and sent that.
+        if (draft !== 0 || value !== 0) onCommit(0)
+      },
+    }
   return (
     <span className="slider">
       <input
         type="range"
+        {...signed}
         min={min}
         max={max}
         step={step}

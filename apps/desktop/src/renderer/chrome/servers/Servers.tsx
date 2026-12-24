@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostKeyInfo, SshTarget } from '@picreation/kernel/shared/calls/machines'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import {
   INVITE_LINK,
   type ServerAdded,
@@ -308,8 +309,13 @@ function Trouble({
   moving: boolean
 }) {
   const [typed, setTyped] = useState('')
-  if (problem.kind === 'unreachable') return <Problem text={`无法连接：${problem.message}`} />
-  if (problem.kind === 'protocol' || problem.kind === 'signed-out') return <Problem text={problem.message} />
+  if (problem.kind === 'unreachable')
+    return (
+      <div className="add-keys">
+        <Problem why={problem} />
+      </div>
+    )
+  if (problem.kind === 'protocol' || problem.kind === 'signed-out') return <Problem why={problem.message} />
   const trust = () =>
     void manage
       .trust(id, typed)
@@ -317,12 +323,12 @@ function Trouble({
       .catch(act.failed)
   return (
     <div className="add-keys">
-      <Problem text="证书与上次信任的不同，可能已更换或遭冒充。请向所有者核对新指纹。" />
+      <Problem why="证书与上次信任的不同，可能已更换或遭冒充。请向所有者核对新指纹。" />
       <span className="engine-chips">
-        <Stat label="上次信任的指纹" mono>
+        <Stat label="上次信任的指纹" code>
           {problem.pinned}
         </Stat>
-        <Stat label="现在出示的指纹" mono>
+        <Stat label="现在出示的指纹" code>
           {problem.presented}
         </Stat>
       </span>
@@ -428,7 +434,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [command, setCommand] = useState('')
   // The machine the command reaches as the kernel reads it while it is typed, as 添加机器 reads it, or why it does not.
   const [target, setTarget] = useState<SshTarget | null>(null)
-  const [parseError, setParseError] = useState<string | null>(null)
+  const [parseError, setParseError] = useState<Worded | null>(null)
   // Only the answer to the latest command counts: an earlier one may come back after it.
   const typed = useRef(0)
   const [scan, setScan] = useState<{ target: SshTarget; draft: string; keys: HostKeyInfo[] } | null>(null)
@@ -438,12 +444,12 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [trusted, setTrusted] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const run = (step: () => Promise<void>) => {
     setBusy(true)
     setError(null)
     step()
-      .catch((e: unknown) => setError(act.reason(e)))
+      .catch((e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setBusy(false))
   }
   const type = (text: string) => {
@@ -457,7 +463,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
     if (!text.trim()) return
     api.machineParse(text).then(
       (found) => at === typed.current && setTarget(found),
-      (e: unknown) => at === typed.current && setParseError(act.reason(e)),
+      (e: unknown) => at === typed.current && setParseError(act.wordsOf(e)),
     )
   }
   const read = (target: SshTarget) =>
@@ -494,7 +500,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
           />
         </span>
       </label>
-      <Problem text={parseError} />
+      <Problem why={parseError} />
       {scan ? (
         <>
           <span className="add-field-label">主机指纹</span>
@@ -522,7 +528,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
           <InviteField text={text} busy={busy} onChange={setText} />
         </>
       ) : null}
-      <Problem text={error} />
+      <Problem why={error} />
       <div className="add-actions">
         {scan ? (
           <Go
@@ -533,7 +539,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
             {busy ? connecting(text) : '信任并连接'}
           </Go>
         ) : (
-          <Go why={target ? undefined : (parseError ?? '先填写 SSH 登录命令')} busy={busy} onClick={() => target && read(target)}>
+          <Go why={target ? undefined : (parseError?.message ?? '先填写 SSH 登录命令')} busy={busy} onClick={() => target && read(target)}>
             {busy ? '读取中' : '读取主机指纹'}
           </Go>
         )}
@@ -548,7 +554,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
   const [busy, setBusy] = useState(false)
   const [asked, setAsked] = useState<Exclude<ServerAdded, { state: 'added' }> | null>(null)
   const [same, setSame] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Worded | null>(null)
   const add = (trust?: string) => {
     setBusy(true)
     setError(null)
@@ -559,7 +565,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
         setAsked(added)
         setSame(false)
       })
-      .catch((e: unknown) => setError(act.reason(e)))
+      .catch((e: unknown) => setError(act.wordsOf(e)))
       .finally(() => setBusy(false))
   }
   return (
@@ -577,7 +583,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
           <p className="quiet">
             这台服务器用的是自签证书，粘贴的内容里没有它的指纹。请向所有者或在已登录的设备上核对下面的指纹，一致再信任。
           </p>
-          <Stat label="服务器出示的指纹" mono>
+          <Stat label="服务器出示的指纹" code>
             {asked.presented}
           </Stat>
           <label className="add-confirm">
@@ -588,18 +594,18 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
       )}
       {asked?.state === 'mismatch' && (
         <>
-          <Problem text="桌面应用指纹与粘贴的不一致，未连接。请重新核对指纹。" />
+          <Problem why="桌面应用指纹与粘贴的不一致，未连接。请重新核对指纹。" />
           <span className="engine-chips">
-            <Stat label="粘贴的指纹" mono>
+            <Stat label="粘贴的指纹" code>
               {asked.expected}
             </Stat>
-            <Stat label="服务器出示的指纹" mono>
+            <Stat label="服务器出示的指纹" code>
               {asked.presented}
             </Stat>
           </span>
         </>
       )}
-      <Problem text={error} />
+      <Problem why={error} />
       <div className="add-actions">
         {asked?.state === 'trust' ? (
           <Go why={same ? undefined : '先向所有者核对指纹，一致再打开上面的开关'} busy={busy} onClick={() => add(asked.presented)}>

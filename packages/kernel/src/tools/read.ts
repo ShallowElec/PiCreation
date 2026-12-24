@@ -37,8 +37,10 @@ import {
 } from '../shared/image'
 import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
+import { runsOf } from '../shared/steps'
 import { NOTE, replacesOwn, TEXT, type TextMode } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
+import type { Unpriced } from '../shared/steps'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
@@ -86,7 +88,9 @@ export const excerpt = (text: string, max = 60) => {
   const chars = [...text.replace(/[\s\p{Cc}‪-‮⁦-⁩]+/gu, ' ').trim()]
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : chars.join('')
 }
-export const costText = (costs: Cost[]) => (costs.length ? costs.map(money).join(' + ') : 'nothing')
+/** What something costs; `unpriced`, on platforms at prices nobody knows, which the model must not take for free. */
+export const costText = (costs: Cost[], unpriced: readonly Unpriced[] = []) =>
+  [...costs.map(money), ...new Set(unpriced.map((call) => `an unknown price on ${excerpt(call.platform)}`))].join(' + ') || 'nothing'
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 /** The characters `lines` take, joined one to a line. */
 const size = (lines: string[]) => lines.reduce((n, line) => n + line.length + 1, 0)
@@ -133,9 +137,12 @@ function state(doc: ProjectDocument, id: string, run: RunState | undefined): str
   return fresh === 'empty' ? 'not run yet' : isStale(fresh) ? 'out of date' : 'up to date'
 }
 
-/** What a picture's runs and its edit steps' outputs cost, per currency. */
+/** What a picture's runs and those of its edit steps cost, per currency. */
 const spentOn = (p: ImageParams) =>
-  sumCosts([...p.results.flatMap((r) => r.made?.cost ?? []), ...p.steps.flatMap((s) => p.outputs[s.id]?.made.cost ?? [])])
+  sumCosts([
+    ...p.results.flatMap((r) => r.made?.cost ?? []),
+    ...p.steps.flatMap((s) => runsOf(p.outputs[s.id]).flatMap((r) => r.made.cost ?? [])),
+  ])
 
 /** The pictures feeding `id`, as `reference from p2`. */
 const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>

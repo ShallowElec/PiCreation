@@ -75,7 +75,7 @@ it.each([
   [
     'a machine’s error its lines cut',
     async () => {
-      const page = mount(<Problem text="连接被拒绝" />)
+      const page = mount(<Problem why="连接被拒绝" />)
       await page.fire('pointerover', 'machine-problem', {}, { scrollHeight: 120, clientHeight: 80 })
       return page
     },

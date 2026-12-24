@@ -15,6 +15,7 @@ import { holds, useStore, type Store } from '../store'
 import { DraftGo, RecipeChips } from './CardControls'
 import { Text } from './controls'
 import { useNewPicture } from './hooks/useNewPicture'
+import type { SaidCost } from './prices'
 import { incoming } from './incoming'
 
 /** What the canvas does with what is asked for here. */
@@ -25,8 +26,8 @@ export interface Starting {
   fresh: boolean
   /** Takes what 生成 does while it shows, for Ctrl+Enter with the keys elsewhere. */
   runKey: RefObject<(() => void) | null>
-  /** Makes the first picture with `recipe`, and runs it. */
-  make(recipe: Recipe): void
+  /** Makes the first picture with `recipe`, and runs it at the `cost` its button shows, none while it shows none. */
+  make(recipe: Recipe, cost: SaidCost | undefined): void
   /** Puts a new picture with the words so far on the canvas, which waits on the start asked for and then runs. */
   wait(prompt: string, ask: StartAsk): void
   script(): void
@@ -192,13 +193,13 @@ function Settings({
   wordless: boolean
 } & Pick<Starting, 'make' | 'runKey'>) {
   const backend = useStore(store, (s) => s.backend)
-  const { blocked, issue, choosing, menu, go } = useNewPicture({
+  const { blocked, issue, choosing, menu, go, cost } = useNewPicture({
     store,
     recipe,
     picked,
     inputs: [],
     change,
-    create: () => !wordless && make(recipe),
+    create: (cost) => !wordless && make(recipe, cost),
     runKey,
   })
   const edit: act.RecipeEdit = {
@@ -212,6 +213,7 @@ function Settings({
       <DraftGo
         store={store}
         recipe={recipe}
+        cost={cost}
         blocked={blocked}
         issue={issue}
         apart

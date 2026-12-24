@@ -10,12 +10,15 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { FORMAT } from '../formats'
 import type { Busy } from '../kernel'
 import { takeLock } from '../lock'
+import { KeptRuns } from '../keptRuns'
 import { Shares } from '../shares'
 import type { Person } from '../workspace'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
 
 /** While set, what happens as the gateway next looks into a trash, before it knows what is there. */
 const trashing = vi.hoisted((): { meanwhile: (() => Promise<void>) | null } => ({ meanwhile: null }))
+/** While set, what each write of the file named waits for, and how many do. */
+const saving = vi.hoisted((): { file: string; held: Promise<void> | null; waiting: number } => ({ file: '', held: null, waiting: 0 }))
 
 // A file or folder whose name ends in `.vanishing` is deleted just as the gateway looks at it, as a project's kernel
 // renames its temporary files and deletes others while the gateway walks a person's folder.
@@ -32,6 +35,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...fs,
     lstat: (async (path: string, ...rest: []) => (await vanish(path), fs.lstat(path, ...rest))) as typeof fs.lstat,
     readdir: (async (path: string, ...rest: []) => (await vanish(path), fs.readdir(path, ...rest))) as typeof fs.readdir,
+    writeFile: (async (path: string, ...rest: [string]) => {
+      if (saving.held && String(path).includes(`/${saving.file}.`)) {
+        saving.waiting++
+        await saving.held
+      }
+      return fs.writeFile(path, ...rest)
+    }) as typeof fs.writeFile,
   }
 })
 
@@ -573,9 +583,20 @@ describe("the gateway's projects", () => {
     await echoed(url, `/p/${a}/`, cookie)
   })
 
-  it("shows why a project's kernel did not start, and starts it again on 重试", async () => {
+  it('tells in words that a kernel went over a request, with what the system said beside them', async () => {
     const { url, cookie, ids } = await serverWith(1)
-    vi.stubEnv('FAKE_KERNEL_FAIL', '找不到显卡驱动')
+    await opened(url, ids[0]!, cookie)
+    const res = await post(url, `/p/${ids[0]}/crash`, cookie)
+    const said = { error: '这个项目没有响应：连接已断开', code: 'unavailable', detail: 'socket hang up' }
+    expect([res.status, await res.json()]).toEqual([502, said])
+  })
+
+  it.each([
+    ['', '找不到显卡驱动：/srv/app/driver.so', '找不到显卡驱动：driver.so'],
+    [', but not in the system’s words', "Error: Cannot find module '/srv/app/kernel/dist/cli.js'", '项目已停止运行（1）'],
+  ])("shows why a project's kernel did not start%s, and starts it again on 重试", async (_, printed, why) => {
+    const { url, cookie, ids } = await serverWith(1)
+    vi.stubEnv('FAKE_KERNEL_FAIL', printed)
     const failed = await vi.waitFor(
       async () => {
         const text = await (await get(url, `/p/${ids[0]}/`, cookie, PAGE)).text()
@@ -584,7 +605,8 @@ describe("the gateway's projects", () => {
       },
       { timeout: 4_000, interval: 50 },
     )
-    expect(failed).toContain('找不到显卡驱动')
+    expect(failed).toContain(why)
+    expect(failed).not.toContain('/srv/app')
     vi.unstubAllEnvs()
     expect((await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)).status).toBe(303)
     await opened(url, ids[0]!, cookie)
@@ -658,7 +680,7 @@ describe('the turn to export a film', () => {
 })
 
 describe("a server's people and their projects", () => {
-  it('keeps both fields two kernels patch of one person at once, and tells every kernel', async () => {
+  it('keeps each field and preference two kernels patch of one person at once, and tells every kernel', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
     const owner = await ownerId()
@@ -667,15 +689,92 @@ describe("a server's people and their projects", () => {
     const settings = { model: 'xl', tier: 'fast', width: 1024, height: 1024, count: 1 }
     await Promise.all([
       ask(url, a, cookie, { op: 'patch', account: owner, patch: { runsOn: { xl: 'comfyui' } } }),
-      ask(url, b, cookie, { op: 'patch', account: owner, patch: { settings } }),
+      ask(url, b, cookie, { op: 'patch', account: owner, patch: { settings, preferences: { sky: true } } }),
+      ask(url, a, cookie, { op: 'patch', account: owner, patch: { preferences: { taskModels: {} } } }),
     ])
     const kept = JSON.parse(await readFile(join(root, 'people', owner, 'prefs.json'), 'utf8')) as Record<string, unknown>
-    expect(kept).toMatchObject({ runsOn: { xl: 'comfyui' }, settings })
+    expect(kept).toMatchObject({ runsOn: { xl: 'comfyui' }, settings, preferences: { sky: true, taskModels: {} } })
     // The gateway tells a kernel over IPC and answers the patch without waiting, so the kernel may write the second
     // person after both answers are back.
     await expect
       .poll(async () => (await heard(a)).filter((m) => m['type'] === 'person').at(-1))
       .toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
+  })
+
+  it('keeps what a person had when a patch of it cannot be written', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const account = await ownerId()
+    await opened(url, ids[0]!, cookie)
+    await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { preferences: { sky: true } } })
+    // A folder where the file goes, which no write can replace.
+    const file = join(root, 'people', account, 'prefs.json')
+    await rm(file)
+    await mkdir(file)
+    const { error } = await ask(url, ids[0]!, cookie, { op: 'patch', account, patch: { preferences: { sky: false } } })
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'person', account })
+    expect({ refused: error !== undefined, value }).toMatchObject({ refused: true, value: { preferences: { sky: true } } })
+  })
+
+  /** Has the writes of `file` wait until what it answers is called. */
+  function holdWrites(file: string): () => void {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    Object.assign(saving, { file, held: promise, waiting: 0 })
+    onTestFinished(() => {
+      saving.held = null
+      resolve()
+    })
+    return resolve
+  }
+
+  it.each([
+    [
+      'the project whose page was opened last is remembered',
+      'prefs.json',
+      (url: string, cookie: string, id: string) => opened(url, id, cookie),
+      async (id: string) => {
+        const home = join(root, 'people', await ownerId())
+        const { lastProject } = JSON.parse(await readFile(join(home, 'prefs.json'), 'utf8')) as Person
+        return lastProject === join(home, 'projects', `项目${id}`)
+      },
+    ],
+    [
+      'the member a page invited is written down, though the page is gone',
+      'accounts.json',
+      async (url: string, cookie: string) => void callGateway(url, cookie, 'members.invite', '小红').catch(() => undefined),
+      async () => (await readFile(join(root, 'accounts.json'), 'utf8')).includes('小红'),
+    ],
+  ])('lets go of its folder only once %s', async (_, file, ask, written) => {
+    const { url, cookie, ids } = await serverWith(1)
+    const release = holdWrites(file)
+    await ask(url, cookie, ids[0]!)
+    await vi.waitFor(() => expect(saving.waiting).toBe(1))
+    // The page may be answered before the worker has started.
+    const { pid } = await vi.waitFor(
+      async () => JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { pid: number },
+      { timeout: 4_000, interval: 50 },
+    )
+    const closing = stop(running[0]!)
+    // The worker is the last to go: from then on only the write is waited for.
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow('ESRCH'), { timeout: 4_000, interval: 50 })
+    const held = existsSync(join(root, '.lock'))
+    release()
+    await closing
+    expect([held, await written(ids[0]!)]).toEqual([true, true])
+  })
+
+  it('lets go of its folder though a write never ends, and logs it', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    holdWrites('prefs.json')
+    await opened(url, ids[0]!, cookie)
+    const { setTimeout } = globalThis
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) =>
+      setTimeout(fn, ms === 10_000 ? 10 : ms)) as typeof setTimeout)
+    onTestFinished(() => void vi.restoreAllMocks())
+    await stop(running[0]!)
+    expect([existsSync(join(root, '.lock')), logged.at(-1)]).toEqual([
+      false,
+      'stopped before everything was written: a file did not take it in time',
+    ])
   })
 
   it('sends the person on to the project whose page they opened last, after the gateway started again', async () => {
@@ -943,6 +1042,31 @@ describe("a server's people and their projects", () => {
     expect((await opened(url, b, red)).heard.project).toBe(to)
     expect((await kept()).list(to).map(({ id }) => id)).toEqual([share.id])
     expect(await recent()).toEqual([to])
+  })
+
+  it('has the share links and the runs of a project follow it as it is restored under another name', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    const owner = await ownerId()
+    const from = join(root, 'people', owner, 'projects', `项目${b}`)
+    const data = join(root, 'kernels', b)
+    const kept = async (project: string) => {
+      const shares = new Shares(join(data, 'shares'), () => undefined)
+      await shares.load()
+      return { shares, runs: await KeptRuns.open(KeptRuns.fileOf(data, project), (error) => expect.fail(String(error))) }
+    }
+    const failure = { node: 'a', kind: 'generate' as const, message: '显存不足' }
+    await mkdir(join(data, 'runs'), { recursive: true })
+    const before = await kept(from)
+    const share = await before.shares.create(from, '作品', [])
+    await before.runs.fail([failure])
+    const { value } = await ask(url, a, cookie, { op: 'trash', account: owner, dir: from })
+    await mkdir(from)
+    await ask(url, a, cookie, { op: 'restore', account: owner, batch: (value as { batch: string }).batch })
+    const to = `${from} 2`
+    const { shares, runs } = await kept(to)
+    expect([existsSync(join(to, 'project.json')), shares.list(to), runs.failures()]).toEqual([true, [share], [failure]])
   })
 
   it.each([

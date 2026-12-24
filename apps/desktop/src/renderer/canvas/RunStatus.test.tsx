@@ -69,18 +69,16 @@ function storeWith(scopes: string[]) {
 }
 
 const none = () => undefined
-/** Makes a fix as the canvas does, on the page shown. */
-let fix: (id: string, index: number) => unknown = none
 /** What a card and the inspector hand to the canvas, which makes a fix with the kernel. */
-const actions = {
+const actionsOn = (store: Store) => ({
   run: none,
   cancel: none,
-  fix: (id: string, index: number) => void fix(id, index),
+  fix: (id: string, index: number) => void act.applyFix(store, id, index),
   review: none,
   select: none,
   edit: none,
   askPrompt: none,
-}
+})
 
 /** What each place says of the failure: the card's state badge says 失败 above the reason, the inspector's beside it. */
 const SAID: Record<string, string> = { card: '显存不足', inspector: '失败显存不足' }
@@ -105,7 +103,7 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       pulse={null}
       dimmed={false}
       agent={false}
-      actions={actions}
+      actions={actionsOn(store)}
     />
   ),
   inspector: (store) => (
@@ -113,7 +111,7 @@ const PLACES: Record<string, (store: Store) => ReactNode> = {
       store={store}
       inspected={{ kind: 'picture', id: 'n' }}
       tiers={new CardTiers()}
-      actions={actions}
+      actions={actionsOn(store)}
       picks={{}}
       setPicks={none}
       sweep={none}
@@ -126,9 +124,7 @@ it.each(Object.keys(PLACES))(
   'the %s of a picture whose run failed offers its fixes beside the status, and a click makes one',
   async (place) => {
     const apply = vi.spyOn(api, 'applyFix').mockResolvedValue(undefined)
-    const store = storeWith(['view', 'edit', 'run'])
-    fix = (id, index) => act.applyFix(store, id, index)
-    const page = mount(PLACES[place]!(store))
+    const page = mount(PLACES[place]!(storeWith(['view', 'edit', 'run'])))
     expect(page.text()).toContain(SAID[place])
     expect(page.said()).toEqual(expect.arrayContaining(['释放 ComfyUI', '改用 768×768']))
     await page.click('改用 768×768')
@@ -141,7 +137,7 @@ it.each(Object.keys(PLACES))('the %s opens what the engine said in place behind 
   vi.stubGlobal('navigator', { clipboard: { writeText } })
   const said = 'Traceback:\n  ValueError: no'
   const store = storeWith(['view'])
-  store.set({ runs: new Map([['n', { ...FAILED, said }]]) })
+  store.set({ runs: new Map([['n', { ...FAILED, detail: said }]]) })
   const page = mount(PLACES[place]!(store))
   expect(page.text()).not.toContain(said)
   await page.click('详情')

@@ -7,7 +7,7 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { afterEach, expect, it, vi } from 'vitest'
 import { importedReport } from '../actions'
 import { Navigation } from '../canvas/navigation'
-import { View, type Open } from '../canvas/view'
+import { View } from '../canvas/view'
 import { mount } from '../fakeDom'
 import { useClaimAsks } from '../ask/AskCard'
 import { useStay } from '../modal'
@@ -45,15 +45,10 @@ afterEach(() => vi.mocked(importedReport).mockReturnValue(null))
 const corners = (store: Store, view: View) => <Corners store={store} view={view} navigation={new Navigation(view)} />
 
 /**
- * A page that may change its project, on the canvas, with picture `n1` looked into or edited, or neither; `more`
- * puts its own in the session, such as a document and its runs, and `then` sets its store before the page shows.
+ * A page that may change its project, on the canvas or with the page of picture `n1` open, flat or in 3D; `more` puts
+ * its own in the session, such as a document and its runs, and `then` sets its store before the page shows.
  */
-function rail(
-  at: 'canvas' | 'focus' | 'edit',
-  more: object = {},
-  then: (store: Store) => void = () => undefined,
-  shown: typeof corners = corners,
-) {
+function rail(at: 'canvas' | 'edit', more: object = {}, then: (store: Store) => void = () => undefined, shown: typeof corners = corners) {
   const session = {
     document: { nodes: {}, edges: {} },
     history: {},
@@ -74,7 +69,6 @@ function rail(
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const view = new View()
-  if (at === 'focus') view.setOpen({ node: 'n1', depth: 1 } as Open)
   if (at === 'edit') store.set({ edited: { node: 'n1', step: null } })
   then(store)
   return mount(shown(store, view))
@@ -105,8 +99,7 @@ it('a part of the canvas that failed to draw opens the log at the page’s lines
 
 it.each([
   ['on the canvas', 'canvas', true],
-  ['not while a picture is looked into', 'focus', false],
-  ['not while a picture is edited on its own', 'edit', false],
+  ['not while the page of a picture is open', 'edit', false],
 ] as const)('the rail offers ＋ to add a node %s', (_, at, offered) => {
   expect(
     rail(at)
@@ -173,8 +166,7 @@ it('a page just imported shows the Agent’s receipt for the turn last asked, be
 
 it.each([
   ['shows on the canvas', 'canvas', {}, true],
-  ['hides while a picture is looked into', 'focus', {}, false],
-  ['hides while a picture is edited', 'edit', {}, false],
+  ['hides while the page of a picture is open', 'edit', {}, false],
   ['hides while pictures are compared', 'canvas', { comparing: true }, false],
   ['hides while results are reviewed', 'canvas', { review: true }, false],
 ] as const)('what an imported project lacks %s', (_, at, focus, shown) => {
@@ -189,7 +181,7 @@ it.each([
   [
     'shows at once while a model can run',
     true,
-    { models: [{ id: 'm', backend: 'b' }], backends: [{ id: 'b', ready: true }], runsOn: {} },
+    { models: [{ id: 'm', backend: 'b', capabilities: ['text-to-image'] }], backends: [{ id: 'b', ready: true }], runsOn: {} },
     true,
   ],
 ])('what the sample board lacks %s', (_, quietSample, backend, shown) => {
@@ -260,7 +252,7 @@ it('a page started after the 模型库 was left at 获取模型 opens it at 获�
   expect(started?.state.place).toEqual({ place: 'models', section: 'sites' })
 })
 
-it.each<[string, (page: ReturnType<typeof mount>, store: Store, view: View) => Promise<void>]>([
+it.each<[string, (page: ReturnType<typeof mount>, store: Store) => Promise<void>]>([
   [
     'the page comes back to the canvas from 设置, opened from it',
     async (page, store) => {
@@ -269,11 +261,10 @@ it.each<[string, (page: ReturnType<typeof mount>, store: Store, view: View) => P
     },
   ],
   ['the project page opens or closes', (page, store) => page.settle(() => store.set({ home: true }))],
-  ['a picture is edited', (page, store) => page.settle(() => store.set({ edited: { node: 'n1', step: null } }))],
-  ['a picture is looked into', (page, _, view) => page.settle(() => view.setOpen({ node: 'n1', depth: 1 } as Open))],
+  ['the page of a picture opens', (page, store) => page.settle(() => store.set({ edited: { node: 'n1', step: null } }))],
 ])('the unfolded ✦ row folds once %s', async (_, leave) => {
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const at: { store?: Store; view?: View } = {}
+  const at: { store?: Store } = {}
   const page = rail(
     'canvas',
     {
@@ -286,14 +277,14 @@ it.each<[string, (page: ReturnType<typeof mount>, store: Store, view: View) => P
     },
     undefined,
     (store, view) => {
-      Object.assign(at, { store, view })
+      at.store = store
       return corners(store, view)
     },
   )
   const unfolded = () => page.tagged('button').find((b) => b['aria-label'] === '页面')?.['aria-expanded']
   await page.click('页面')
   const before = unfolded()
-  await leave(page, at.store!, at.view!)
+  await leave(page, at.store!)
   expect({ before, after: unfolded() }).toEqual({ before: true, after: false })
 })
 

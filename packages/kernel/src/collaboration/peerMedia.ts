@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { BUNDLE_LIMIT } from '../bundle'
 import type { Session } from '../session'
 import { MEDIA_ID } from '../shared/mediaId'
+import { inWords } from '../shared/reason'
 import type { FilmSource } from '../shared/timeline'
 import { peerMedia } from './document'
 import type { Owner } from './sync'
@@ -207,7 +208,7 @@ export class PeerFiles {
         await this.#commit(transfer)
       }
     } catch (error) {
-      await this.#failMember(error instanceof Error ? error.message : '媒体下载失败')
+      await this.#failMember(inWords(error) ?? '媒体下载失败')
       throw error
     }
   }

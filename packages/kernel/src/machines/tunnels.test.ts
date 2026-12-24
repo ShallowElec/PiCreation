@@ -92,11 +92,19 @@ it('waits longer before each try to open again a tunnel that keeps dropping as s
   await vi.waitFor(() => expect(retryMs.mock.calls.map(([attempt]) => attempt)).toEqual([1, 2, 3]))
 })
 
-it('refuses the tunnel to a server whose host key changed', async () => {
+it.each([
+  ['whose host key changed', HOST_KEY, 'conflict', /^服务器的主机密钥和添加时核对的不同.*重新添加$/],
+  ['that takes the key no more', 'root@203.0.113.7: Permission denied (publickey).\n', 'refused', /^服务器不再接受这台电脑的密钥$/],
+  ['that is off', 'ssh: connect to host 203.0.113.7 port 22: No route to host\n', 'unavailable', /^连不上服务器：网络不通，请检查网络$/],
+])('refuses the tunnel to a server %s in words, with what ssh said behind them', async (_, stderr, code, message) => {
   const ssh = fakeSsh()
-  ssh.failing.push({ code: 255, stderr: HOST_KEY })
+  ssh.failing.push({ code: 255, stderr })
 
-  await expect(tunnels(ssh.forward).open(server)).rejects.toMatchObject({ code: 'conflict', message: expect.stringContaining('主机密钥') })
+  await expect(tunnels(ssh.forward).open(server)).rejects.toMatchObject({
+    code,
+    message: expect.stringMatching(message) as unknown,
+    cause: { message: stderr.trim() },
+  })
 })
 
 it('tells why a tunnel that was up closed for good once the host key changed on a try to open it again', async () => {

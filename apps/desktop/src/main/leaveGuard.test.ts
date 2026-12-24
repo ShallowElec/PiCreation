@@ -42,7 +42,7 @@ it.each<[string, Parameters<typeof leave>[0], boolean, string[]]>([
   ['stays on 取消 with what could not be saved', { left: [OFFLINE], picks: [false] }, false, ['saves', ASKED]],
   ['goes on 仍然退出 without it', { left: [OFFLINE], picks: [true] }, true, ['saves', ASKED]],
   ['stays on 取消 when the page never answers', { left: [undefined], picks: [false] }, false, ['saves', UNKNOWN]],
-  ['goes on 仍然退出 although it could not save', { left: [null], picks: [true] }, true, ['saves', UNKNOWN]],
+  ['goes on 仍然退出 although it could not save', { left: [{ failed: 'Error: no store' }], picks: [true] }, true, ['saves', UNKNOWN]],
   [
     'asks about machines after what is not saved, and saves again',
     { left: [[], []], machines: true },
@@ -65,6 +65,28 @@ it.each<[string, Parameters<typeof leave>[0], boolean, string[]]>([
   ],
 ])('a page that is to go %s', async (_, given, goes, did) => {
   expect(await leave(given)).toEqual({ goes, did })
+})
+
+it('logs what it asks before it does, of the page and of the person, without the folders of a path, and each answer', async () => {
+  const logs: string[] = []
+  const save = async () => (logs.push('(saves)'), ["剧本：无法保存 open '/home/lin/海边/project.json'", '剪辑：未连接'])
+  const confirm = async () => (logs.push('(asked)'), true)
+  await mayLeave({ save, confirm, log: (message) => logs.push(message) }, '退出')
+  expect(logs).toEqual([
+    'asks the page to save',
+    '(saves)',
+    'the page saved what it could, with 2 left',
+    "asks 还有未保存的改动: 剧本：无法保存 open 'project.json' 剪辑：未连接",
+    '(asked)',
+    'answered 「仍然退出」',
+  ])
+})
+
+it('logs why a page failed to save, without the folders of a path', async () => {
+  const logs: string[] = []
+  const save = async () => ({ failed: "Error: open '/home/lin/海边/project.json'\n  at save" })
+  await mayLeave({ save, confirm: async () => true, log: (message) => logs.push(message) }, '退出')
+  expect(logs[1]).toBe("the page failed to save: Error: open 'project.json'   at save")
 })
 
 it('shows no more than a few short lines of what a server’s page says', async () => {

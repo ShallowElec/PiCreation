@@ -6,11 +6,14 @@ import {
   fitsSource,
   framesLeft,
   inPointAfter,
+  inPointIn,
   intoClip,
   laidOut,
   pictureLength,
   settled,
+  shortBy,
   tied,
+  trimsOf,
 } from './timeline'
 import type {
   Caption,
@@ -42,7 +45,14 @@ export type EditAction =
   | { type: 'setSpeed'; clip: string; speed: number }
   | { type: 'moveClip'; clip: string; to: number }
   | { type: 'exclude'; clip: string; excluded?: boolean }
+  /** The clip plays `source` from now on, whatever its shot shows. */
   | { type: 'replaceTake'; clip: string; source: FilmSource; ripple?: boolean }
+  /** The clip goes on playing the version it plays now, whatever its shot shows. */
+  | { type: 'lockVersion'; clip: string }
+  /** The clip plays what its shot shows again, which by now is `source`. */
+  | { type: 'followShot'; clip: string; source?: FilmSource }
+  /** Ends a clip that is longer than its file where the file does. */
+  | { type: 'cutToSource'; clip: string }
   | { type: 'detachAudio'; clip: string; nextId: string }
   | { type: 'addSound'; sound: Omit<PlayedSound, 'speed'> & { speed?: number } }
   | { type: 'replaceSound'; sound: string; source: FilmSource }
@@ -88,10 +98,14 @@ export function nextTimelineId(cut: Items, prefix: string): string {
   for (let index = 1; ; index++) if (!uses(cut, `${prefix}-${index}`)) return `${prefix}-${index}`
 }
 
-function sourceWindow(cut: Cut, item: SourceWindow) {
+/**
+ * Refuses an `item` of which nothing is in its file, and one that goes on for longer after the file has ended than it did as
+ * `was`: the version a clip plays may be too short for it.
+ */
+function sourceWindow(cut: Cut, item: SourceWindow, was?: SourceWindow) {
   nonnegative(item.inFrame, '素材入点不能小于零')
   positive(item.frames)
-  if (!fitsSource(item, cut.fps)) fail('源素材余量不足')
+  if (framesLeft(item, cut.fps) < 1 || shortBy(item, cut.fps) > (was ? shortBy(was, cut.fps) : 0)) fail('源素材余量不足')
 }
 
 /** How many frames after the clip or the sound `id` something begins, when it stands on that. */
@@ -236,7 +250,11 @@ function put(
  * is at `others(n)`, or with its picture.
  */
 function withClip(cut: Cut, index: number, next: FilmClip, by: number, others?: (n: number) => number): Cut {
-  sourceWindow(cut, next)
+  sourceWindow(cut, next, cut.clips[index]!)
+  return carrying(cut, index, next, by, others)
+}
+
+function carrying(cut: Cut, index: number, next: FilmClip, by: number, others?: (n: number) => number): Cut {
   const clip = cut.clips[index]!
   const slower = clip.speed / next.speed
   const grown = next.frames - clip.frames
@@ -268,6 +286,24 @@ function withClip(cut: Cut, index: number, next: FilmClip, by: number, others?: 
     }
     return withSound(result, carried, to)
   }, changed)
+}
+
+/** Where `clip` is in each version of its shot at its frame `n`, for what begins there and goes on in a version still to come. */
+function versionsFrom({ shotId, from = 0, trims, speed }: FilmClip, n: number): Pick<FilmClip, 'from' | 'trims'> {
+  if (shotId === undefined) return {}
+  const later = (inFrame: number) => inPointAfter({ inFrame, speed }, n)
+  return {
+    from: later(from),
+    ...(trims && { trims: Object.fromEntries(Object.entries(trims).map(([file, inFrame]) => [file, later(inFrame)])) }),
+  }
+}
+
+/** `clip`, a shot's, with `source`, from where it was trimmed to in that. It begins where it does now once it has its own again. */
+function playing(cut: Cut, clip: FilmClip, source: FilmSource | undefined): FilmClip {
+  const { source: _, ...rest } = clip
+  const trims = trimsOf(clip, cut.fps)
+  const next = { ...rest, ...(trims && { trims }) }
+  return { ...next, ...(source && { source }), inFrame: inPointIn(next, source, cut.fps) }
 }
 
 /** `cut` with the clip at `left` ending `by` frames later, and the one at `right` beginning as much later. Nothing else moves. */
@@ -309,6 +345,114 @@ export function changedLock(before: Cut, after: Cut): Track | undefined {
   return before.locked.find((track) => !equal(was!(track), now!(track)))
 }
 
+export const lockText = (track: Track): string =>
+  track === 'picture' ? '画面轨已锁定' : track === 'captions' ? '字幕轨已锁定' : '声音轨已锁定'
+
+/** `cut` without the clips `gone` and what ends with them, as in a cut that leaves them out. What comes after closes up. */
+function withoutClips(cut: Cut, gone: ReadonlySet<string>): Cut {
+  // What the cut plays without them says what goes with them, and where the rest begins from now on.
+  const without = laidOut({ ...cut, clips: cut.clips.map((clip) => (gone.has(clip.id) ? { ...clip, excluded: true } : clip)) })
+  const on = ({ start }: { start: SoundClip['start'] }, ids: ReadonlySet<string>) => typeof start !== 'number' && ids.has(start[0])
+  const sounds = cut.sounds.flatMap((sound) => {
+    const laid = without.sounds.get(sound.id)
+    return !on(sound, gone) ? sound : laid?.played ? { ...sound, start: laid.start } : []
+  })
+  const lost = new Set([...gone, ...cut.sounds.map(({ id }) => id)])
+  for (const { id } of sounds) lost.delete(id)
+  const captions = cut.captions.flatMap((caption) => {
+    const laid = without.captions.get(caption.id)
+    if (!lost.has(caption.soundId ?? '') && !on(caption, lost)) return caption
+    return laid?.played ? { ...caption, start: laid.start } : []
+  })
+  return decided({ ...cut, clips: cut.clips.filter(({ id }) => !gone.has(id)), sounds, captions }, laidOut(cut))
+}
+
+/** What is said in a shot: the files its cards made of it, and its words. */
+export interface Said {
+  voices: ReadonlySet<string>
+  words: ReadonlySet<string>
+}
+
+/**
+ * `cut` without the clips of `shots`, and without what is said in them, wherever that lies. It is the same object when it has
+ * none of either.
+ */
+export function withoutShots(cut: Cut, shots: ReadonlySet<string>, { voices, words }: Said): Cut {
+  const clips = new Set(cut.clips.flatMap(({ id, shotId }) => (shotId !== undefined && shots.has(shotId) ? id : [])))
+  const sounds = new Set(cut.sounds.flatMap(({ id, source }) => (source && voices.has(source.asset) ? id : [])))
+  if (!clips.size && !sounds.size) return cut
+  const before = settled(cut)
+  const laid = laidOut(before)
+  const over = [...clips].map((id) => laid.clips.get(id)!)
+  const isSaid = ({ id, text, soundId = '', start }: Caption) => {
+    if (sounds.has(soundId) || (typeof start !== 'number' && sounds.has(start[0]))) return true
+    const at = laid.captions.get(id)?.drawn.start ?? -1
+    return words.has(text.trim()) && over.some((clip) => at >= clip.start && at < endOf(clip))
+  }
+  const silent = {
+    ...before,
+    sounds: before.sounds.filter(({ id }) => !sounds.has(id)),
+    captions: before.captions.filter((caption) => !isSaid(caption)),
+  }
+  return settled(withoutClips(silent, clips))
+}
+
+/**
+ * `cut` with the clip `id`, a shot's, `frames` long, as the storyboard says. Of a version too short for that it begins as much
+ * sooner as it can, and then holds the last picture, as in a cut that nobody has edited.
+ */
+export function withFrames(cut: Cut, id: string, frames: number): Cut {
+  const before = settled(cut)
+  const [clip, index] = item(before.clips, id, '画面片段')
+  const trims = trimsOf(clip, cut.fps)
+  const longer = { ...clip, ...(trims && { trims }), frames }
+  return settled(carrying(before, index, { ...longer, inFrame: inPointIn(longer, clip.source, cut.fps) }, 0))
+}
+
+/**
+ * `withFrames` for `clip` as it is: what was cut off its beginning stays off. Where its version is too short to go on from
+ * there, it keeps that and holds the last picture.
+ */
+function withLonger(cut: Cut, clip: FilmClip, frames: number): Cut {
+  const longer = withFrames(cut, clip.id, frames)
+  if (item(longer.clips, clip.id, '画面片段')[0].inFrame === clip.inFrame) return longer
+  const before = settled(cut)
+  const { follows: _, ...kept } = clip
+  const index = before.clips.findIndex(({ id }) => id === clip.id)
+  return settled(carrying(before, index, { ...kept, frames }, 0))
+}
+
+/**
+ * `cut` once the shot `next` is one with `first`, which was before it. What is heard and written over the clips of `next` goes to
+ * the last clip of `first`, behind what that has. The clip gets as long as this needs, and at most as long as they were together.
+ * Where no clip of `first` plays, those of `next` are the joined shot's, and go on playing what they do.
+ */
+export function withJoined(cut: Cut, first: string, next: string): Cut {
+  const gone = new Set(cut.clips.flatMap(({ id, shotId }) => (shotId === next ? id : [])))
+  if (!gone.size) return cut
+  const others = cut.clips.filter(({ id }) => !gone.has(id))
+  const on = others.findLast(({ shotId, excluded }) => shotId === first && !excluded)
+  if (!on) {
+    const keeping = ({ follows, ...clip }: FilmClip) => ({ ...clip, ...(follows && !clip.source && { follows }), shotId: first })
+    return { ...cut, clips: cut.clips.map((clip) => (gone.has(clip.id) ? keeping(clip) : clip)) }
+  }
+  const behind = cut.clips.filter(({ id }) => gone.has(id))
+  const before = settled({ ...settled(cut), clips: others.toSpliced(others.indexOf(on) + 1, 0, ...behind) })
+  const { clips, sounds, captions } = laidOut(before)
+  const { start } = clips.get(on.id)!
+  const over = [...clips.values()].filter(({ id, excluded }) => gone.has(id) && !excluded)
+  const moving = [...sounds.values(), ...captions.values()].filter(
+    ({ item, played }) => played && over.some(({ id }) => typeof item.start !== 'number' && item.start[0] === id),
+  )
+  const linked = moving.flatMap(({ item: { id, start } }) => (tied(start) ? id : []))
+  const most = over.reduce((frames, clip) => frames + clip.frames, on.frames)
+  const frames = Math.min(most, Math.max(on.frames, ...moving.map(({ drawn }) => endOf(drawn) - start)))
+  const free = linked.reduce((cut, sound) => applied(cut, { type: 'unlinkSound', sound }), before)
+  const longer = over.reduce((cut, clip) => moved(cut, clip.id, (n) => [on.id, clip.start - start + n]), withLonger(free, on, frames))
+  const joined = settled(withoutClips(longer, gone))
+  return settled(linked.reduce((cut, sound) => applied(cut, { type: 'linkSound', sound, clip: on.id }), joined))
+}
+
 /** Applies one non-destructive, frame-accurate editorial operation. */
 export function editCut(cut: Cut, action: EditAction): Cut {
   const before = settled(cut)
@@ -330,11 +474,13 @@ function applied(cut: Cut, action: EditAction): Cut {
     // A transition belongs to the incoming edge. The right piece begins within the same source, not a new shot.
     const right = {
       ...later(cut, clip, at, clip.frames - at),
+      ...versionsFrom(clip, at),
       id: unused(cut, action.nextId),
       transition: 'cut' as const,
       transitionFrames: 0,
       ...(detached(cut).has(clip.id) && { volume: 0 }),
     }
+    sourceWindow(cut, right, clip)
     let made = 0
     const fresh = () => {
       for (;;) {
@@ -381,21 +527,8 @@ function applied(cut: Cut, action: EditAction): Cut {
     return moved({ ...cut, clips, sounds, captions }, clip.id, (n) => (n < at ? [clip.id, n] : [right.id, n - at]))
   }
   if (action.type === 'rippleDelete') {
-    const [clip, index] = item(cut.clips, action.clip, '画面片段')
-    // What the cut plays without the clip says what goes with it, and where the rest begins from now on.
-    const without = laidOut({ ...cut, clips: replaceAt(cut.clips, index, { ...clip, excluded: true }) })
-    const sounds = cut.sounds.flatMap((sound) => {
-      const laid = without.sounds.get(sound.id)
-      return after(sound, clip.id) === undefined ? sound : laid?.played ? { ...sound, start: laid.start } : []
-    })
-    const gone = new Set([clip.id, ...cut.sounds.map(({ id }) => id)])
-    for (const { id } of sounds) gone.delete(id)
-    const captions = cut.captions.flatMap((caption) => {
-      const laid = without.captions.get(caption.id)
-      if (!gone.has(caption.soundId ?? '') && (typeof caption.start === 'number' || !gone.has(caption.start[0]))) return caption
-      return laid?.played ? { ...caption, start: laid.start } : []
-    })
-    return decided({ ...cut, clips: cut.clips.filter((_, i) => i !== index), sounds, captions }, laidOut(cut))
+    const [clip] = item(cut.clips, action.clip, '画面片段')
+    return withoutClips(cut, new Set([clip.id]))
   }
   if (action.type === 'trimStart') {
     const [clip, index] = item(cut.clips, action.clip, '画面片段')
@@ -443,13 +576,30 @@ function applied(cut: Cut, action: EditAction): Cut {
     return { ...cut, clips: replaceAt(cut.clips, index, (action.excluded ?? !excluded) ? { ...clip, excluded: true } : clip) }
   }
   if (action.type === 'replaceTake') {
-    const [clip, index] = item(cut.clips, action.clip, '画面片段')
+    const [{ follows: _, ...clip }, index] = item(cut.clips, action.clip, '画面片段')
     if (action.source.kind === 'audio') fail('音频不能替换画面')
-    const next = { ...clip, source: action.source }
+    // Another version of a shot begins where the clip was trimmed to in that, and holds its last picture when it is too short.
+    const next = clip.shotId === undefined ? { ...clip, source: action.source } : playing(cut, clip, action.source)
     const left = action.ripple ? framesLeft(next, cut.fps) : Infinity
     if (left < 1) fail('源素材余量不足')
-    if (left < Infinity) next.frames = left
-    return withClip(cut, index, next, 0)
+    if (clip.shotId === undefined) sourceWindow(cut, { ...next, frames: Math.min(next.frames, left) })
+    const replaced = { ...cut, clips: replaceAt(cut.clips, index, next) }
+    return left < Infinity ? withClip(replaced, index, { ...next, frames: left }, 0) : replaced
+  }
+  if (action.type === 'lockVersion') {
+    const [{ follows, ...clip }, index] = item(cut.clips, action.clip, '画面片段')
+    if (!clip.source) fail('镜头没有可锁定的版本')
+    return follows ? { ...cut, clips: replaceAt(cut.clips, index, clip) } : cut
+  }
+  if (action.type === 'followShot') {
+    const [clip, index] = item(cut.clips, action.clip, '画面片段')
+    if (clip.shotId === undefined) fail('片段不属于任何镜头')
+    if (clip.follows) return cut
+    return { ...cut, clips: replaceAt(cut.clips, index, playing(cut, { ...clip, follows: true }, action.source)) }
+  }
+  if (action.type === 'cutToSource') {
+    const [clip, index] = item(cut.clips, action.clip, '画面片段')
+    return withClip(cut, index, { ...clip, frames: Math.min(clip.frames, framesLeft(clip, cut.fps)) }, 0)
   }
   if (action.type === 'detachAudio') {
     const [clip] = item(cut.clips, action.clip, '画面片段')

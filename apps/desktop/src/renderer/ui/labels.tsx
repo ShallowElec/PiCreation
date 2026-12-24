@@ -1,8 +1,7 @@
 /**
  * The kit's small labels: what a thing is (Chip), how many (CountBadge), how it stands (StatusDot, Status), a value
- * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on it yet says (Empty), and a control
- * that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with
- * 「·」, and never restyle them locally.
+ * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on
+ * it yet says (Empty), and a control that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with 「·」, and never restyle them locally.
  */
 import { createContext, useContext, type ReactNode } from 'react'
 import { Download, Engine, Eye, Key, Machine, Monitor, Off, People, Settings, Unlink } from '../icons'
@@ -71,11 +70,14 @@ export const Status = ({ tone, tip, children }: { tone: Tone; tip?: string | und
   </span>
 )
 
-/** A small name above its value; `mono` sets numbers in figures of one width, so that a changing one does not jump. */
-export const Stat = ({ label, mono, children }: { label: string; mono?: boolean; children: ReactNode }) => (
+/**
+ * A small name above its value; `mono` sets numbers in figures of one width, so that a changing one does not jump, and
+ * `code` what is read letter by letter, as a fingerprint or an address, in letters of one width too.
+ */
+export const Stat = ({ label, mono, code, children }: { label: string; mono?: boolean; code?: boolean; children: ReactNode }) => (
   <span className="ui-stat">
     <span className="ui-stat-label">{label}</span>
-    <span className={mono ? 'ui-stat-value ui-mono' : 'ui-stat-value'}>{children}</span>
+    <span className={`ui-stat-value${code ? ' ui-mono' : mono ? ' ui-digits' : ''}`}>{children}</span>
   </span>
 )
 

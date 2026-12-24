@@ -2,6 +2,8 @@ import type { NodeRecord } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { editCut } from './editCut'
 import { emptyEpisode, filmEdit, filmName, filmPlace, openFilm, readFilm, replaceEpisode, type Film, type Review } from './film'
+import { followCut, storedCut } from './followCut'
+import { NOTHING_OFFERED } from './image'
 import { emptyCut, playedCut, type Cut, type FilmClip } from './timeline'
 
 const source = { asset: `${'a'.repeat(64)}.png`, kind: 'image' as const, name: '海面' }
@@ -123,7 +125,7 @@ describe('taking an edit of a film apart', () => {
     }
     const captions = (starts: unknown[]) => starts.map((start, i) => ({ id: `t${i}`, start, frames: 5, text: '起雾了' }))
     const cut: Cut = { ...emptyCut('cut-1'), clips: [clip('c1'), clip('c2')], captions: captions([6, 20, 30]) as Cut['captions'] }
-    const nodes = (cut: Cut) => stored(replaceEpisode(film, { ...first!, cuts: [cut] }))
+    const nodes = (cut: Cut) => stored(replaceEpisode(film, { ...first!, cuts: [storedCut(cut)] }))
     const params = (cut: Cut) => nodes(cut)['cut/episode-1/cut-1']!.params
 
     it.each<[string, Partial<Cut>, unknown[]]>([
@@ -140,7 +142,9 @@ describe('taking an edit of a film apart', () => {
       ['the beginning while its track is not in sync', { sync: [] }, [6, 20, 30]],
     ])('counts a caption’s start from %s', (_, over, starts) => {
       expect(params({ ...cut, ...over })['captions']).toEqual(captions(starts))
-      expect(readFilm(nodes({ ...cut, ...over })).film.episodes[0]!.cuts.map(playedCut)).toEqual([playedCut({ ...cut, ...over })])
+      const [first] = readFilm(nodes({ ...cut, ...over })).film.episodes
+      const read = followCut({ nodes: {}, edges: {} }, first!, first!.cuts[0]!, NOTHING_OFFERED)
+      expect(playedCut(read)).toEqual(playedCut({ ...cut, ...over }))
     })
 
     it('writes of a ripple the clip it trims and the captions that come to stand on another', () => {

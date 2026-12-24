@@ -399,12 +399,18 @@ a.link {
 }
 
 /* What the engine said opens on a line of its own, and the chips stay where they were as it does. */
+.library-foot:has(> .said),
 .run-status:has(> .said) {
   flex-wrap: wrap;
 }
 
 .said {
   display: contents;
+}
+
+/* Under a sentence in a column, 详情 is as wide as its word. */
+.said > .chip {
+  width: fit-content;
 }
 
 .said-box {
@@ -476,7 +482,7 @@ a.link {
 /*
  * Whatever its drawn size, a button takes the pointer over at least 40×40, so a small one is still easy to hit. The area
  * reaches past the button, so a neighbour needs 6px of room beside a 34px button and 14px beside a small one, or the
- * later one takes clicks meant for the other. A static button is not this box's containing block: see `.mask-modes`.
+ * later one takes clicks meant for the other. A static button is not this box's containing block.
  */
 .icon-button::before {
   content: '';
@@ -1182,6 +1188,46 @@ input.rename {
   accent-color: var(--sr-star);
 }
 
+/* One with 0 between its ends, whose own track would fill from the left end: it fills from 0, which a notch marks. It has
+   the browser's own measures, as the sliders beside it, and stays the browser's where the track cannot be drawn. The
+   thumb is 16 px wide, so its middle goes from 8 px in to 8 px before the other end. */
+@supports selector(::-webkit-slider-runnable-track) {
+  .slider input.signed {
+    --middle: calc(8px + var(--zero) * (100% - 16px));
+    --thumb: calc(8px + var(--at) * (100% - 16px));
+    --from: min(var(--middle), var(--thumb));
+    --to: max(var(--middle), var(--thumb));
+
+    appearance: none;
+    height: 16px;
+    margin: 2px;
+    background: linear-gradient(var(--sr-t3) 0 0) var(--middle) 50% / 2px 14px no-repeat;
+  }
+
+  .slider input.signed::-webkit-slider-runnable-track {
+    box-sizing: border-box;
+    height: 8px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background:
+      linear-gradient(to right, #3b3b3b var(--from), var(--sr-star) 0 var(--to), #3b3b3b 0) padding-box,
+      linear-gradient(to right, #858585 var(--from), var(--sr-star) 0 var(--to), #858585 0) padding-box border-box;
+  }
+
+  .slider input.signed::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -5px;
+    border-radius: 50%;
+    background: var(--sr-star);
+  }
+
+  .slider input.signed:disabled {
+    opacity: 0.5;
+  }
+}
+
 .num {
   min-width: 2.6em;
   text-align: right;
@@ -1334,6 +1380,27 @@ input.number {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* The depth map read from a layout input, in the picture's shape from the start, so nothing moves as it comes. */
+.depth-map {
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  height: 120px;
+  max-width: 100%;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--sr-s2);
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.depth-map img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* A role as a tag, and a role's chip that changes it, in the role's colour as its line is. */
@@ -2617,11 +2684,13 @@ input.number {
 
 /* A failure's own words, under its sentence: selectable, and broken anywhere, as a path has no spaces. */
 .toast-detail {
+  display: block;
   flex-basis: 100%;
   margin-top: 6px;
   color: var(--sr-t3);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+  white-space: pre-line;
   user-select: text;
 }
 
@@ -4726,6 +4795,10 @@ input.number {
   gap: 6px;
 }
 
+.plugin-page-title > .said > .said-box {
+  align-self: stretch;
+}
+
 /* An error with a long path or a loader's message: it breaks anywhere and shows four lines, the rest in its tip. */
 .machine-problem {
   display: -webkit-box;
@@ -4899,7 +4972,7 @@ input.number {
   white-space: nowrap;
 }
 
-.billing-pill-main .ui-stat-value.ui-mono {
+.billing-pill-main .ui-stat-value.ui-digits {
   font-size: 13px;
 }
 
@@ -5876,412 +5949,72 @@ input.frame-name {
 }
 
 .canvas.editing .node.selected .card {
-  box-shadow: 0 30px 90px oklch(0.04 0.006 60 / 0.8);
+  border-radius: calc(3px * var(--inv));
+  box-shadow: none;
 }
 
-.edit-bar {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  padding-bottom: 20px;
-  pointer-events: none;
-  animation: edit-rise var(--sr-slow) var(--sr-drift) both;
-}
-
-/*
- * The room the timeline keeps on each side, which it shares out evenly while it fits, so it stays under the middle of
- * the window, as the edited picture does, whatever is beside it. The right keeps `--edit-room`, which the inspector
- * beside the editor widens (canvas2d.css); a long timeline then grows leftward.
- */
-.edit-bar::before,
-.edit-bar::after {
-  content: '';
-  flex: 1 1 0;
-  min-width: 110px;
-}
-
-.edit-bar::after {
-  min-width: var(--edit-room, 110px);
-}
-
-.edit-bar > * {
-  pointer-events: auto;
-}
-
-/* The timeline is the focus view's 编辑 row laid flat along the bottom: it rises into place, a move without a fade. */
-@keyframes edit-rise {
-  from {
-    translate: 0 40px;
-  }
-}
-
-:root[data-motion='off'] .edit-bar {
-  animation: none;
-}
-
-/* The steps, left to right along the bottom: what the picture was made as, then each edit. It is as wide as they are. */
-.timeline {
-  position: relative;
-  flex: 0 1 auto;
-  min-width: 0;
-  height: 116px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 18px 0 10px;
-  border-radius: 22px;
-  background: oklch(0.17 0.008 64 / 0.9);
-  backdrop-filter: blur(18px);
-  box-shadow: var(--sr-float);
-}
-
-/* Only the steps scroll: the buttons beside them keep their size however many steps there are, the run button round. */
-.timeline > :not(.timeline-steps) {
-  flex: none;
-}
-
-/*
- * Room at the end for the last card's tools, wider than the card with their pointer areas (`.icon-button::before`):
- * without it the row would scroll by those few px with every step in view.
- */
-.timeline-steps {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  height: 100%;
-  padding-top: 16px;
-  padding-right: 10px;
-  overflow-x: auto;
-}
-
-.timeline-back {
-  font-size: 22px;
-  line-height: 1;
-}
-
-.step-card {
-  position: relative;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  margin-left: 30px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-}
-
-.step-card.base {
-  margin-left: 14px;
-  cursor: pointer;
-}
-
-/* The short line from the step before. */
-.step-link {
-  position: absolute;
-  left: -30px;
-  top: 32px;
-  width: 30px;
-  height: 2px;
-  background: oklch(0.8 0.11 var(--hue, 85) / 0.5);
-}
-
-.step-face {
-  position: relative;
-  width: 88px;
-  height: 64px;
-  padding: 0;
-  border: 0;
-  border-radius: 12px;
-  overflow: hidden;
-  background: oklch(0.24 0.04 var(--hue, 85) / 0.7);
-  cursor: pointer;
-}
-
-.step-card.base img,
-.step-face img,
-.step-empty {
-  display: block;
-  width: 88px;
-  height: 64px;
-  border-radius: 12px;
-  object-fit: cover;
-}
-
-.step-card.base .step-empty {
-  background: var(--sr-s2);
-}
-
-.step-face img.stale {
-  filter: brightness(0.5) saturate(0.4);
-}
-
-.step-card.on .step-face,
-.step-card.base.on img {
-  box-shadow:
-    0 0 0 2px oklch(0.8 0.11 var(--hue, 85)),
-    0 0 24px oklch(0.8 0.11 var(--hue, 85) / 0.45);
-}
-
-.step-card.off .step-face {
-  opacity: 0.4;
-}
-
-.step-state {
-  position: absolute;
-  inset: auto 6px 6px auto;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: oklch(0.13 0.007 62 / 0.85);
-  color: var(--sr-t2);
-  font-size: 11px;
-}
-
-.step-name {
-  font-size: 12px;
-  color: oklch(0.86 0.05 var(--hue, 85));
-  white-space: nowrap;
-}
-
-.step-card.base .step-name {
-  color: var(--sr-t3);
-}
-
-/* A step whose plugin is missing has no colour of its own: grey, so it reads as a gap, not as a step that ran. */
-.step-card.missing .step-link {
-  background: var(--sr-s3);
-}
-
-.step-card.missing .step-face {
-  background: var(--sr-s2);
-}
-
-.step-card.missing .step-name {
-  color: var(--sr-t3);
-}
-
-.step-card.missing.on .step-face {
-  box-shadow: 0 0 0 2px var(--sr-t3);
-}
-
-/* Move, turn off and remove, shown on hover above the card. */
-.step-tools {
-  position: absolute;
-  top: -14px;
-  left: 50%;
-  translate: -50% 0;
-  display: flex;
-  gap: 2px;
-  padding: 2px 4px;
-  border-radius: 999px;
-  background: oklch(0.22 0.01 64 / 0.95);
-  box-shadow: var(--sr-float);
-  opacity: 0;
-  transition: opacity var(--sr-quick);
-}
-
-.step-card:hover .step-tools,
-.step-card.on .step-tools {
-  opacity: 1;
-}
-
-.step-tools .icon-button {
-  width: 20px;
-  height: 20px;
-  color: var(--sr-t3);
-}
-
-.step-tools .icon-button svg {
-  width: 12px;
-  height: 12px;
-}
-
-.step-tools .icon-button:hover {
-  background: var(--sr-s3);
-  color: var(--sr-t1);
-}
-
-.step-tools .icon-button:disabled {
-  background: none;
-  color: var(--sr-t3);
-  opacity: 0.35;
-}
-
-/* 后移 is 前移's chevron turned over. */
-.step-later svg {
-  rotate: 180deg;
-}
-
-/* Dragging a card: the others slide aside into their new places, and the card follows the pointer above them. */
-.timeline-steps.dragging .step-card {
-  transition: transform var(--sr-medium) var(--sr-drift);
-}
-
-.timeline-steps.dragging .step-card.lifted {
-  z-index: 1;
-  transition: none;
-}
-
-.step-card.lifted .step-face {
-  cursor: grabbing;
-  box-shadow: var(--sr-float);
-}
-
-:root[data-motion='off'] .timeline-steps.dragging .step-card {
-  transition: none;
-}
-
-.timeline > .chip-wrap {
-  margin-left: 6px;
-}
-
-.timeline > .chip-wrap > .chip {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  font-size: 20px;
-}
-
-/* The chosen step's settings: beside the picture, above the timeline, in the step's colour. */
-.step-panel {
-  /* One inline padding for its body and its foot, so their contents line up. */
-  --step-inline: 24px;
-  position: absolute;
-  right: 24px;
-  bottom: 156px;
-  width: 340px;
-  max-height: calc(100% - 200px);
-  display: flex;
-  flex-direction: column;
-  border-radius: 22px;
-  background: radial-gradient(120% 60% at 0% 0%, oklch(0.4 0.08 var(--hue) / 0.35), transparent 60%), var(--panel);
-  box-shadow: 0 40px 90px oklch(0.06 0.008 60 / 0.6);
-}
-
-/* It takes the focus only so ←/→ reach its variants; a click on it is not a field to mark. */
-.step-panel:focus {
+/* It has the keys' focus once its tool is put away: there is nothing else on the page a ring round it would tell it from. */
+.canvas.editing .node {
   outline: none;
 }
 
-/* The variants of the step's last run; the one shown is ringed in the step's colour, as its card is. */
-.step-variants {
+/* What a tool still needs on this machine (FirstUse.tsx): how much it downloads, then how far that has got. */
+.first-use {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-}
-
-.step-variants button {
-  width: 60px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 9px;
-  overflow: hidden;
-  background: none;
-  opacity: 0.6;
-  cursor: pointer;
-  transition: opacity var(--sr-quick);
-}
-
-.step-variants button:hover,
-.step-variants button.on {
-  opacity: 1;
-}
-
-.step-variants button.on {
-  box-shadow:
-    0 0 0 2px oklch(0.8 0.11 var(--hue)),
-    0 0 16px oklch(0.8 0.11 var(--hue) / 0.45);
-}
-
-.step-variants img,
-.step-variants .step-empty {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 0;
-  object-fit: cover;
-}
-
-.step-panel h3 {
-  margin: 0;
-  padding: 22px 24px 4px;
-  font-size: 17px;
-  font-weight: 600;
-  color: oklch(0.95 0.04 var(--hue));
-}
-
-.step-panel.missing {
-  background: var(--panel);
-}
-
-.step-panel.missing h3 {
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--sr-s2);
   color: var(--sr-t2);
-}
-
-.step-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  /* The scrollbar coming and going would narrow the body, and its rows of choices would wrap. */
-  scrollbar-gutter: stable;
-  padding: 12px var(--step-inline) 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 /*
- * What a run of the step makes, who runs it and what it costs, each under its name. A row of them tall even before the
- * step's check says them, so what is below does not move as they come in.
+ * The tool's name, why a download stopped and how far it is each take a line of their own; the rest shares one where it
+ * fits.
  */
-.step-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  min-height: 40px;
+.first-use :is(strong, .bad, .first-use-bar) {
+  flex-basis: 100%;
 }
 
-/* The picture a step's tool needs is not made yet: why, and the run of the steps before it, side by side. */
-.step-unmade {
+.first-use-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 0;
-}
-
-.step-body .quiet {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
-.step-body .links {
-  display: flex;
-  flex-wrap: wrap;
   gap: 14px;
 }
 
-.step-body .link {
-  color: var(--sr-star);
+.first-use strong {
+  color: var(--sr-t1);
+}
+
+.first-use .ui-meter {
+  flex: 1;
+}
+
+.first-use .icon-button {
+  margin-left: auto;
+}
+
+/* On the card's own ground the quiet button would read as words. */
+.first-use .edit-action.quiet {
+  background: var(--sr-s4);
+}
+
+.first-use .edit-action.quiet:hover {
+  background: var(--sr-s5);
+}
+
+/* 详情 stands with the buttons, and what it opens under all of them. */
+.first-use .said-box {
+  order: 1;
+}
+
+.first-use .link {
+  color: var(--sr-t2);
   font-size: 12.5px;
-}
-
-/* A row of chips, such as an extension's presets. */
-.step-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-/* An extension's presets put their tips under them: above, a greyed preset's why would cover the 下 field. */
-.pad-presets {
-  --tip-side: below;
 }
 
 /* A field's name with a chip at its end, such as a crop's 比例 and 重置. */
@@ -6290,31 +6023,6 @@ input.frame-name {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-/* A chip on a row of its own, such as a trim's 重置, is as wide as its word. */
-.step-body > .chip {
-  align-self: flex-start;
-}
-
-/* A crop's ratios, with 对调横竖 under them, as wide as its icon and name. */
-.crop-ratios {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.crop-turn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* Its own icon; the badge's, when it cannot be used, keeps the badge's size. */
-.crop-turn > svg {
-  width: 14px;
-  height: 14px;
 }
 
 .pad-grid {
@@ -6341,78 +6049,6 @@ input.frame-name {
   box-sizing: border-box;
 }
 
-/* Text in a step's settings, in the panel's own dark field rather than the system's white box. */
-.step-body textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--sr-s2);
-  color: var(--sr-t1);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  resize: none;
-  outline: none;
-}
-
-.step-body textarea::placeholder {
-  color: var(--sr-t4);
-}
-
-/* Its status and 运行到这一步 stay at the panel's bottom while the body above scrolls. */
-.step-foot {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px var(--step-inline) 20px;
-}
-
-.step-foot .chip[aria-disabled='true'] {
-  opacity: 0.45;
-  cursor: default;
-}
-
-/*
- * A reason that wraps keeps its last words with the rest, never a lone unit such as 「MP」 on a line of its own, which
- * its last three words joined by no-break spaces also keep (EditLayer.tsx keepEnd); filled line by line, not balanced,
- * which broke 「显存不足：」 off on a line of its own.
- */
-.step-foot .bar-status {
-  text-wrap: pretty;
-}
-
-.step-foot .bar-status.settled {
-  color: var(--sr-t2);
-}
-
-/* A model to mend takes a way or two beside 运行到这一步: the reason has a line of its own above them, and each of them
-   keeps its words on one line, where three columns side by side wrapped all three into a narrow stack. */
-.step-foot.mending {
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.step-foot.mending .bar-status {
-  flex: 1 0 100%;
-}
-
-.step-foot.mending :is(.link, .chip) {
-  white-space: nowrap;
-}
-
-.step-foot.mending .chip {
-  margin-left: auto;
-}
-
-/* A run on the step, in its status's place: how far it has got, before its stop button. */
-.step-foot .ui-meter {
-  flex: 1;
-}
-
 /* The tools, on the picture in world units. */
 .edit-tool {
   position: absolute;
@@ -6421,7 +6057,8 @@ input.frame-name {
   transform-origin: 0 0;
 }
 
-/* The mask over the picture in the step's colour; the lasso being drawn, a thin line on top. */
+/* The mask over the picture, tinted with one white line round it, or the line alone while it cannot be changed
+   (MaskTool.tsx `MaskLook`); the lasso being drawn on top. */
 .mask-tool {
   cursor: crosshair;
 }
@@ -6430,23 +6067,25 @@ input.frame-name {
   cursor: cell;
 }
 
+.mask-tool.loading {
+  cursor: progress;
+}
+
 .mask-paint {
   display: block;
   width: 100%;
   height: 100%;
-  opacity: 0.55;
-  mix-blend-mode: screen;
-  filter: sepia(1) hue-rotate(250deg) saturate(3);
-  border-radius: calc(10px * min(1, var(--inv) * 2));
 }
 
-/* The mask with its tool put down: the same tint, faint, so the picture under it reads as it is. */
+.mask-paint,
 .mask-tint {
+  filter: url('#mask-look');
+  border-radius: calc(3px * var(--inv));
+}
+
+.mask-tint {
+  filter: url('#mask-look-line');
   pointer-events: none;
-  opacity: 0.22;
-  mix-blend-mode: screen;
-  filter: sepia(1) hue-rotate(250deg) saturate(3);
-  border-radius: calc(10px * min(1, var(--inv) * 2));
 }
 
 .mask-lasso {
@@ -6459,27 +6098,44 @@ input.frame-name {
 }
 
 .mask-lasso polygon {
-  fill: oklch(0.8 0.12 305 / 0.18);
-  stroke: oklch(0.92 0.06 305);
-  stroke-width: 1.5;
-  stroke-dasharray: 5 4;
+  fill: oklch(0.62 0.25 322 / 0.24);
+  stroke: #fff;
+  stroke-width: 1.7;
+}
+
+.mask-lasso .under {
+  fill: none;
+  stroke: #0009;
+  stroke-width: 3.4;
 }
 
 /* Taking away: red, the colour of what is lost, so a subtracting lasso or brush reads as such before it is let go. */
-.mask-lasso.erase polygon {
-  fill: oklch(0.65 0.2 25 / 0.16);
-  stroke: oklch(0.78 0.15 25);
+.mask-lasso.erase .line {
+  fill: oklch(0.65 0.2 25 / 0.2);
 }
 
-.brush-outline {
-  fill: none;
-  stroke: oklch(0.97 0.01 85 / 0.9);
-  stroke-width: 1.5;
+/* The brush, as large as its stroke: a white ring in a dark one, so it shows on any ground. With − it takes away. */
+.mask-ring {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 0 0 calc(1.5px * var(--inv)) #fff,
+    0 0 0 calc(1px * var(--inv)) #0009;
+  pointer-events: none;
+  translate: -50% -50%;
 }
 
-.mask-lasso.erase .brush-outline {
-  stroke: oklch(0.72 0.19 25);
-  stroke-dasharray: 4 3;
+.mask-ring.less::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(10px * var(--inv));
+  height: calc(1.5px * var(--inv));
+  background: #fff;
+  box-shadow: 0 0 0 calc(1px * var(--inv)) #0009;
+  translate: -50% -50%;
 }
 
 /* An object's clicks, at a fixed size on screen whatever the zoom: + adds, − takes away. */
@@ -6504,35 +6160,6 @@ input.frame-name {
   background: oklch(0.6 0.2 25);
 }
 
-.mask-modes {
-  position: relative;
-  display: flex;
-}
-
-.mask-modes .icon-button:disabled {
-  opacity: 0.38;
-  cursor: default;
-}
-
-/*
- * Each hint opens from the row's left edge rather than over its own button, so the panel's scrolling body cuts off
- * none of them, nor scrolls sideways for one that would reach past its right edge. A static button's hit area would
- * then cover the whole row, so these take theirs from their own box: 40×40 and drawn at 34, side by side with no gap.
- */
-.mask-modes .icon-button {
-  position: static;
-  box-sizing: border-box;
-  width: 40px;
-  height: 40px;
-  margin: -3px 0;
-  padding: 3px;
-  background-clip: content-box;
-}
-
-.mask-modes .icon-button::before {
-  content: none;
-}
-
 .pad-handles {
   pointer-events: none;
 }
@@ -6540,31 +6167,29 @@ input.frame-name {
 .pad-area {
   position: absolute;
   background: repeating-linear-gradient(
-    45deg,
-    oklch(0.6 0.1 205 / 0.22) 0 calc(10px * var(--inv)),
-    oklch(0.6 0.1 205 / 0.06) 0 calc(20px * var(--inv))
+    135deg,
+    oklch(0.975 0.014 85 / 0.045) 0 calc(7px * var(--inv)),
+    transparent 0 calc(14px * var(--inv))
   );
 }
 
 .pad-outline {
   position: absolute;
-  border-radius: calc(12px * var(--inv));
-  outline: calc(1.5px * var(--inv)) dashed oklch(0.8 0.11 205 / 0.8);
+  outline: calc(1.5px * var(--inv)) dashed var(--sr-t2);
 }
 
 .pad-handle {
   position: absolute;
   pointer-events: auto;
-  background: oklch(0.8 0.11 205);
-  border-radius: 999px;
-  box-shadow: 0 0 calc(12px * var(--inv)) oklch(0.8 0.11 205 / 0.7);
+  background: var(--sr-star);
+  border-radius: calc(3px * var(--inv));
 }
 
 .pad-handle.left,
 .pad-handle.right {
   top: 50%;
-  width: calc(8px * var(--inv));
-  height: calc(56px * var(--inv));
+  width: calc(5px * var(--inv));
+  height: calc(34px * var(--inv));
   translate: -50% -50%;
   cursor: ew-resize;
 }
@@ -6576,8 +6201,8 @@ input.frame-name {
 .pad-handle.top,
 .pad-handle.bottom {
   left: 50%;
-  width: calc(56px * var(--inv));
-  height: calc(8px * var(--inv));
+  width: calc(34px * var(--inv));
+  height: calc(5px * var(--inv));
   translate: -50% -50%;
   cursor: ns-resize;
 }
@@ -6600,13 +6225,24 @@ input.frame-name {
 
 .crop-shade > div {
   position: absolute;
-  box-shadow: 0 0 0 100vmax oklch(0.08 0.006 60 / 0.6);
+  box-shadow: 0 0 0 100vmax oklch(0.1 0.006 60 / 0.66);
 }
 
 .crop-keep {
   position: absolute;
   cursor: move;
-  outline: calc(1.5px * var(--inv)) solid oklch(0.85 0.1 22);
+  outline: calc(1.5px * var(--inv)) solid var(--sr-star);
+}
+
+/* Its thirds. */
+.crop-keep::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  --third:
+    transparent calc(100% / 3 - 0.5px * var(--inv)), #fff5 0 calc(100% / 3 + 0.5px * var(--inv)),
+    transparent 0 calc(200% / 3 - 0.5px * var(--inv)), #fff5 0 calc(200% / 3 + 0.5px * var(--inv)), transparent 0;
+  background: linear-gradient(90deg, var(--third)), linear-gradient(var(--third));
 }
 
 /* A handle on each corner and side, the same size at any zoom. */
@@ -6616,8 +6252,17 @@ input.frame-name {
   height: calc(12px * var(--inv));
   translate: -50% -50%;
   border-radius: calc(3px * var(--inv));
-  background: oklch(0.85 0.1 22);
-  box-shadow: 0 0 calc(8px * var(--inv)) oklch(0.08 0.006 60 / 0.6);
+  background: var(--sr-star);
+}
+
+.crop-handle:is(.n, .s) {
+  width: calc(34px * var(--inv));
+  height: calc(5px * var(--inv));
+}
+
+.crop-handle:is(.w, .e) {
+  width: calc(5px * var(--inv));
+  height: calc(34px * var(--inv));
 }
 
 .crop-handle:is(.nw, .n, .ne) {
@@ -6704,22 +6349,6 @@ input.frame-name {
 .edit-value.trim {
   top: 0;
   transform: translate(-50%, calc(-100% - 8px));
-}
-
-/* Which side of the step the picture shows while held up to compare, over its top, readable over any picture. */
-.edit-held {
-  position: absolute;
-  top: 72px;
-  left: 50%;
-  translate: -50% 0;
-}
-
-.edit-held .ui-chip {
-  padding: 4px 14px;
-  background: var(--panel);
-  color: var(--sr-t1);
-  font-size: 13px;
-  box-shadow: var(--sr-float);
 }
 
 /* The trim range on the video's scrubber: only the handles and the play button take the pointer, so the scrubber still seeks. */

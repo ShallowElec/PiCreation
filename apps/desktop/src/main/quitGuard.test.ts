@@ -79,6 +79,7 @@ async function quit(
   const shut: string[] = []
   const freed: string[] = []
   const failed: string[] = []
+  const logs: string[] = []
   const quits = await may({
     unsaved: async () => {
       if (unsaved instanceof Error) throw unsaved
@@ -120,9 +121,9 @@ async function quit(
       freed.push(id)
     },
     failed: (message) => failed.push(message),
-    log: () => undefined,
+    log: (message) => logs.push(message),
   })
-  return { quits, asked, confirms, shut, freed, failed }
+  return { quits, asked, confirms, shut, freed, failed, logs }
 }
 
 it.each<[string, MachineInfo[] | Error]>([
@@ -196,10 +197,29 @@ it.each<[QuitAnswer, boolean, string[]]>([
   expect(await quit([BILLING], answer)).toMatchObject({ quits, shut })
 })
 
+it('logs each question before quitting and its answer, and that one closed by itself', async () => {
+  const load = { online: ['小林'], running: 0, queued: 0 }
+  const busy = await quit([SERVER], 'shutdown', undefined, { load, confirmed: false })
+  expect(busy.logs).toEqual([
+    'asks the kernel what quitting would end',
+    'asks 仍有机器在计费: A6000 租用 仍开着并在计费，关闭应用后它不会自己关机',
+    'answered shutdown',
+    'asks 服务器上有人在用: 「A6000 租用」上 小林 在线 关机后，他们没做完的工作会中断',
+    'answered 「取消」',
+  ])
+  const moved = await quit([], 'cancel', undefined, { gpu: 'shutdown', may: mayMove })
+  expect(moved.logs).toEqual([
+    'asks Google Colab 的 GPU 仍在占用',
+    'answered shutdown',
+    'asks 正在释放 GPU: 正在释放 GPU，完成后继续',
+    'the question closed by itself',
+  ])
+})
+
 it('stays open, saying why, when a machine could not be told to shut down', async () => {
-  const { quits, failed } = await quit([BILLING], 'shutdown', new Error('连接中断'))
+  const { quits, failed } = await quit([BILLING], 'shutdown', new Error('fetch failed', { cause: new Error('ECONNREFUSED') }))
   expect(quits).toBe(false)
-  expect(failed).toEqual(['远程机器关机失败：连接中断'])
+  expect(failed).toEqual(['远程机器关机失败：对方拒绝连接，服务可能没有运行\n\nfetch failed: ECONNREFUSED'])
 })
 
 it.each<[QuitAnswer, boolean, string[]]>([
@@ -292,7 +312,7 @@ it.each<[string, ServerLoad | Error, string]>([
     { online: ['小林', '阿青'], running: 1, queued: 2 },
     '「A6000 租用」上 小林、阿青 在线，1 个任务在运行，2 个任务在排队',
   ],
-  ['that it cannot tell who', new Error('连接中断'), '「A6000 租用」：无法读取使用情况（连接中断）'],
+  ['that it cannot tell who', new Error('连接中断'), '无法读取「A6000 租用」的使用情况：连接中断'],
 ])('names %s on a server before shutting it down, and leaves it on when the person cancels', async (_, load, said) => {
   const { quits, confirms, shut } = await quit([SERVER], 'shutdown', undefined, { load })
 

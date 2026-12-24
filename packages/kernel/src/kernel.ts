@@ -144,7 +144,7 @@ import type { DownloadsState, NetSettings } from './shared/models'
 import type { FirstRunInfo } from './shared/firstRun'
 import { onHosts } from './shared/sites'
 import { newPictureRecipe } from './shared/standing'
-import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
+import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedDefault } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import { THUMB_WIDTHS, type ThumbWidth } from './shared/thumbs'
 import { thumbnails } from './thumbs'
@@ -180,6 +180,7 @@ import { GpuRate } from './workerRate'
 import { WorkerUsage } from './workerUsage'
 import { haltMachine, IdleShutdown, underway } from './idleShutdown'
 import { NEW_PROJECT } from './shared/calls/project'
+import { messageOf, saying } from './shared/reason'
 import { workerCalls, type RequestedDownload } from './shared/calls/worker'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import { recordInstall, Workspace } from './workspace'
@@ -437,7 +438,6 @@ const SERVER_REACH_MS = 60_000
 const NUMBERED_MS = 1000
 /** How long that question waits for them, or for the platform's answer. */
 const ANSWERED_MS = 5 * 60_000
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 const NO_MATERIALS = '不支持：服务器上还不能使用素材库'
@@ -553,6 +553,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         // The owner's own jobs, the admin's, run any model; a kernel client's as the owner decided on its workflow.
         refused: (backend, model, account) => (account.id === OWNER ? undefined : carriedModels?.refusal(backend, model)),
         pluginOf: (backend) => backends.pluginOf(backend),
+        processorOnly: (backend, model) => backends.processorOnly(backend, model),
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
@@ -654,26 +655,29 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
     // On a server a call that names no one is no one's, and signs in with no one's keys.
-    options.principalHeader ? undefined : OWNER,
+    options.principalHeader ? null : OWNER,
     (plugin, message) => logs.add(plugin, 'warn', message),
     naming,
     // A worker may run where sharp does not load, and its clients hand it pictures that are upright.
     options.worker ? undefined : upright,
   )
-  const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
+  const settings = (account: string): Settings => ({
+    ...defaultSettings(runnableModels(backends.info(account))),
+    ...persons.get(account).settings,
+  })
   /**
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
-   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedSettings`), once every backend
+   * (`Backends.current`), or is dropped on a server's kernel when it holds a path (`renamedDefault`), once every backend
    * has reported, as one still starting may offer it.
    */
   const renameDefaultModel = () => {
     const server = !!options.principalHeader && !backends.starting()
     for (const account of persons.accounts()) {
-      const chosen = persons.get(account).settings
-      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id), server)
-      if (renamed === chosen) continue
+      const chosen = persons.get(account).settings?.model
+      const model = chosen && renamedDefault(chosen, (kind, id) => backends.current(kind, id), server)
+      if (model === undefined || model === chosen) continue
       persons
-        .patch(account, { settings: renamed })
+        .patch(account, { settings: { model } })
         .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
     }
   }
@@ -778,6 +782,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         idle?.activity()
         serverNews?.changed()
       },
+      failed: (file, error) => logs.add('kernel', 'warn', `could not download ${file}: ${messageOf(error)}`),
       // The folder downloads go to is listed as the library's, and the first download into a new one made it.
       kept: (folder): boolean => folder === resolve(library.dir),
       finished: async ({ file, urls, sha256, model, folder }, served) => {
@@ -1178,6 +1183,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const spend = new SpendGate({
     session: current,
     budget: (account) => preferences(account).budget,
+    agreed: (account, { task, on, model }) => {
+      const yes = preferences(account).taskModels[task]
+      return yes?.on === on && yes.model === model && yes.prices?.length === 0
+    },
     accountNeeded: options.principalHeader ?? false,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     warn: (message) => logs.add('kernel', 'warn', message),
@@ -1222,6 +1231,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     plans,
     spend,
     ask: (request, signal, via) => asks.ask(request, signal, via),
+    served: options.principalHeader !== undefined,
     error: (message) => logs.add('kernel', 'error', message),
     newId: randomUUID,
   })
@@ -1314,8 +1324,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       if (session === closing) session = null
     },
     async moved(from, to) {
-      await shares.move(from, to)
+      if (to === null) {
+        await KeptRuns.drop(dataDir, from)
+        return shares.drop(from)
+      }
+      // The runs first, as they are only renamed, which a full disk still takes.
       await KeptRuns.move(dataDir, from, to)
+      await shares.move(from, to)
       if (hasMaterials) await materials.results.move(from, to)
     },
     warn: (message) => logs.add('kernel', 'warn', message),
@@ -1865,10 +1880,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
   }
 
-  // A person's own state changed at another of a server's kernels, or was first read here.
+  // A person's own state changed, on a server perhaps at another kernel, or was first read here.
   persons.on((account) => {
-    backends.reread(account)
-    renameDefaultModel()
+    if (gateway) {
+      backends.reread(account)
+      renameDefaultModel()
+    }
     emit('person', { account, settings: settings(account), preferences: preferences(account) })
   })
   /** Has the open project's owner see to the requests of people who may not open it any more; without any, nothing is asked. */
@@ -1988,7 +2005,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         notices.push(`找不到上次的项目「${name}」`)
       } catch (error) {
         logs.add('kernel', 'warn', `could not reopen ${last}: ${messageOf(error)}`)
-        notices.push(`无法打开上次的项目「${name}」（${messageOf(error)}）`)
+        notices.push(saying(`无法打开上次的项目「${name}」`, error))
       }
     }
     for (;;) {

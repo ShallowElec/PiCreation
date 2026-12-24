@@ -3,6 +3,7 @@
  * building commands themselves, so every way to do a thing (button, shortcut, drag) does it the same way.
  */
 export {
+  allSaved,
   bringIntoSight,
   chooseVariant,
   connect,
@@ -12,13 +13,12 @@ export {
   joinText,
   keepLiked,
   keepLikedBlocker,
-  latestPrompt,
   like,
   likeResult,
+  logPage,
   move,
   paste,
-  reason,
-  reasonInWords,
+  putStep,
   redo,
   removable,
   remove,
@@ -39,8 +39,9 @@ export {
   tidy,
   undo,
   undoTurn,
-  type Refusal,
+  written,
 } from './commands'
+export { wordsOf } from '../../shared/failure'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
   applyFix,
@@ -63,21 +64,27 @@ export {
   patchDraft,
   pictureEdit,
   picturesAt,
+  retryPicture,
   retrySteps,
   run,
   runAnew,
   runDraft,
   runSteps,
+  runsWith,
   runWithModels,
-  shownSteps,
   startedAgain,
   stopRun,
   swapModel,
+  watchChanges,
+  watchConnection,
+  watchPress,
   type Draft,
   type ModelPick,
+  type Press,
   type RecipeEdit,
+  type RunsWith,
 } from './image'
-export { giveUp, importPictures, inMemory, placeIncoming, seenFromKernel, type Arriving } from './incoming'
+export { giveUp, importPictures, inMemory, placeIncoming, replacePicture, seenFromKernel, type Arriving } from './incoming'
 export {
   bringProjects,
   copyImage,
@@ -92,7 +99,7 @@ export {
 } from './files'
 export { frameOver, group, setFrame } from './frame'
 export { allRects, cardKey, named, withAdded, type Added } from './added'
-export { createNote, createText, dropAdded, latestText, setText, textFor, writeAdded } from './text'
+export { createNote, createText, dropAdded, setText, textFor, writeAdded } from './text'
 export { saveView } from './views'
 export {
   catalogOffer,

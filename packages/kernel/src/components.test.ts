@@ -8,8 +8,10 @@ import { APP_MANIFEST } from './appManifest'
 import type { ComponentInfo } from './shared/api'
 import { Components, pluginRuntime, type ComponentPlugins } from './components'
 import { Contributions } from './contributions'
+import { HttpError } from './download'
 import type { NetRequest, Progress } from './net/service'
 import { ffmpegAsset, pickWheel, uvAsset, type Machine, type RuntimeNet } from './runtimes'
+import { worded } from './shared/reason'
 import { ZipWriter } from './zip'
 
 /** The index with the app's manifest and plugin `acme.sox`, which declares SoX while `on`. */
@@ -325,8 +327,21 @@ describe('Components', () => {
         throw new Error('stopped here')
       },
     })
-    await expect(new Components(root, net, () => {}, appOnly, machine([], {})).install('uv')).rejects.toThrow('stopped here')
+    await expect(new Components(root, net, () => {}, appOnly, machine([], {})).install('uv')).rejects.toThrow('「uv」没有装好')
     expect(asked).toEqual([{ urls: [UV_URL], target: join(root, 'uv', '.downloads', UV_ASSET), size: 100, sha256: SHA }])
+  })
+
+  it.each([
+    [403, '下载源拒绝访问：换源重试'],
+    [404, '下载源上没有这个文件：换源重试'],
+    [503, '下载源暂时出错：稍后重试或换源'],
+  ])('says what a source’s HTTP %i means, with the answer itself behind it', async (status, problem) => {
+    const refused = new HttpError(status, { url: UV_URL })
+    const net = fakeNet({ [UV_RELEASES]: release({ digest: `sha256:${SHA}` }) }, { download: () => Promise.reject(refused) })
+    const components = new Components(root, net, () => {}, appOnly, machine([], {}))
+    const detail = `HTTP ${status} from github.com`
+    expect(worded(await components.need('uv').catch((error: unknown) => error))).toEqual({ message: problem, detail })
+    expect(components.list().find((c) => c.id === 'uv')).toMatchObject({ state: 'failed', problem, detail })
   })
 
   it('reports the fraction, speed and time left that the network measures', async () => {
@@ -348,7 +363,7 @@ describe('Components', () => {
     await midway
     expect(components.list()[0]?.progress).toEqual({ fraction: 0.25, bytesPerSecond: 50, etaSeconds: 1.5 })
     finish()
-    await expect(installing).rejects.toThrow('stopped here')
+    await expect(installing).rejects.toThrow('「uv」没有装好')
   })
 
   it('lets a removal call off an install under way, neither of them failing', async () => {
@@ -406,18 +421,25 @@ describe('Components', () => {
       expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'installed' })
     })
 
-    it('fails, naming the source tried last and the last thing uv said, its paths cut, when no source serves', async () => {
+    it('fails in a sentence, with the source tried last and what uv said behind it, its paths cut, when no source serves', async () => {
       const said = [
         'error: Failed to install cpython-3.12.16-linux-x86_64-gnu',
         `  Caused by: failed to rename \`${join(root, 'python/.temp/cpython-3.12.16')}\``,
+        '  Caused by: No space left on device (os error 28)',
         '',
       ].join('\n')
       const net = fakeNet({}, { envs: { 'python-build-standalone': [NJU, ORIGIN] } })
       const components = new Components(root, net, () => {}, appOnly, uvMachine([], said))
-      const problem = 'uv 无法从「官方」安装 Python 3.12：Caused by: failed to rename `cpython-3.12.16`'
+      const problem = '磁盘空间不足，腾出空间后重试'
+      const detail = [
+        '「官方」',
+        'error: Failed to install cpython-3.12.16-linux-x86_64-gnu',
+        'Caused by: failed to rename `cpython-3.12.16`',
+        'Caused by: No space left on device (os error 28)',
+      ].join('\n')
       await expect(components.install('python')).rejects.toMatchObject({ code: 'unavailable', message: `「Python」没有装好：${problem}` })
       expect(installs()).toEqual([NJU.env, ORIGIN.env])
-      expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'failed', problem })
+      expect(components.list().find((c) => c.id === 'python')).toMatchObject({ state: 'failed', problem, detail })
     })
   })
 

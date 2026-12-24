@@ -8,6 +8,7 @@ import { Component, useEffect, useState, type ErrorInfo, type ReactNode } from '
 import * as act from '../actions'
 import { api } from '../bridge'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
+import { Said } from '../said'
 import { holds, useStore, type Store } from '../store'
 import { blockedTip } from '../ui/labels'
 import type { Rect } from './camera'
@@ -70,9 +71,9 @@ export function MissingWhy({ id, view, store }: { id: string; view: NodeTypeView
 
 /**
  * The panel for an edit step whose plugin does not provide it: says what the plugin is, as the page lists it, and offers
- * the way out. Its settings and results stay on the picture whatever is done here.
+ * the way out, `onRemove` on a page that may change it. Its settings and results stay on the picture until then.
  */
-export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin: string; onRemove(): void }) {
+export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin: string; onRemove?: () => void }) {
   const found = useStore(store, (s) => s.plugins.plugins.find((p) => p.id === plugin))
   // On and running, but without this step: a later version may have dropped it.
   const state = found && (found.state === 'active' || found.state === 'idle' ? '没有提供这一步' : PLUGIN_STATE[found.state])
@@ -85,9 +86,11 @@ export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin:
       </p>
       <span className="links">
         <PluginOffer store={store} plugin={plugin} />
-        <button className="link" onClick={onRemove}>
-          删除
-        </button>
+        {onRemove && (
+          <button className="link" onClick={onRemove}>
+            移除
+          </button>
+        )}
       </span>
     </>
   )
@@ -130,7 +133,13 @@ export function CatalogInstall({ store, plugin }: { store: Store; plugin: string
   }, [plugin, plugins])
   if (!mayInstall || installing) return installing ? <span className="quiet">正在安装…</span> : null
   if (!offer) return null
-  if (!offer.installable) return <span className="quiet">{offer.why}</span>
+  if (!offer.installable)
+    return (
+      <>
+        <span className="quiet">{offer.why}</span>
+        <Said text={offer.detail} />
+      </>
+    )
   if (confirming)
     return (
       <span className="missing-plugin-risk">

@@ -1,6 +1,9 @@
+import { equal } from '@picreation/core'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
-import { activeCut, activeEpisode, filmId, replaceEpisode, reviewFrame, type Episode } from '@picreation/kernel/shared/film'
+import { activeCut, activeEpisode, FIRST_CUT, filmId, replaceEpisode, type Episode } from '@picreation/kernel/shared/film'
+import { boardOf, followAgain, followCut, storedCut, takeShots } from '@picreation/kernel/shared/followCut'
+import { reviewFrame } from '@picreation/kernel/shared/reviews'
 import { shotVersions } from '@picreation/kernel/shared/shots'
 import {
   framesLeft,
@@ -14,9 +17,11 @@ import {
   type DrawnSound,
   type FilmClip,
   type FilmSource,
+  type StoredCut,
 } from '@picreation/kernel/shared/timeline'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type DragEvent } from 'react'
 import { api, randomId } from '../bridge'
+import { IconMenu, MenuAction } from '../canvas/controls'
 import { PanelButton } from '../chrome/PanelButton'
 import { SidePanel } from '../chrome/SidePanel'
 import * as icon from '../icons'
@@ -24,15 +29,18 @@ import { held } from '../modal'
 import { goTo } from '../pages'
 import { openPanel, usePanel } from '../panels'
 import { chooseShot, holds, useStore, type Store } from '../store'
+import { ConfirmBar } from '../storyboard/ConfirmBar'
 import { toast } from '../toast'
+import { Chip } from '../ui/labels'
 import { Ring } from '../ui/meters'
-import { changeRate, fromBoard, makePicture, timecode } from './assemble'
+import { changeRate, makePicture, timecode } from './assemble'
 import { ExportDialog, OTHERS_EXPORT } from './ExportDialog'
 import { exportUnderWay } from './exports'
 import { Inspector } from './Inspector'
 import { ImportCaptions } from './ImportCaptions'
 import { Library } from './Library'
 import { Monitor } from './Monitor'
+import { alsoDeleted } from './names'
 import { elapsedFrames, visualSlices } from './playback'
 import { useFilm, type FilmEditor } from './project'
 import { Timeline } from './Timeline'
@@ -117,11 +125,14 @@ function useSilent(cut: Cut, mayAsk: boolean): string[] {
 }
 
 function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor }) {
-  const { film } = editor
+  const { film, doc } = editor
   const episode = activeEpisode(film)
-  const cut = activeCut(episode)
   const { story } = episode
-  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const seen = useCallback((cut: StoredCut) => followCut(doc, episode, cut, backend), [doc, episode, backend])
+  const stored = activeCut(episode)
+  const cut = useMemo(() => seen(stored), [seen, stored])
+  const board = useMemo(() => boardOf(episode, cut), [episode, cut])
   const author = useStore(store, (s) => s.principal.name)
   const own = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -133,6 +144,8 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const setLibrary = (open: boolean) => openPanel(store, 'left', open)
   const [dropTarget, setDropTarget] = useState<string>()
   const [ripple, setRipple] = useState(false)
+  /** The cut 重新跟随分镜 asks about. */
+  const [asking, setAsking] = useState<string>()
   const exporting = useStore(store, (s) => s.exportDialog !== null && !s.exportDialog.record)
   const [playing, setPlaying] = useState(false)
   const [reverse, setReverse] = useState(false)
@@ -184,9 +197,10 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }, [store, key, frame])
   useEffect(() => {
     pause()
-    setFrame((f) => Math.min(f, length))
     setMarkers({})
-  }, [length, cut.id, key, pause])
+  }, [cut.id, cut.fps, key, pause])
+  // A cut that gets longer or shorter as a video arrives plays on.
+  useEffect(() => setFrame((f) => Math.min(f, length)), [length])
   useEffect(() => {
     if (!reverse) return
     let request = 0
@@ -212,15 +226,15 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   const changeEpisode = (next: Episode) => {
     pause()
     if (next.activeCut !== episode.activeCut) {
-      const to = activeCut(next)
+      const to = seen(activeCut(next))
       setFrame(Math.min(pictureLength(to), Math.round((frame * to.fps) / cut.fps)))
     }
     return editor.change(replaceEpisode(film, next))
   }
   const update = (next: Cut) => {
-    if (readOnly) return
+    if (readOnly || equal(next, cut)) return
     if (next.fps !== cut.fps) setFrame(Math.round((frame * next.fps) / cut.fps))
-    void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c.id === cut.id ? next : c)) })
+    void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c === stored ? storedCut(next) : c)) })
   }
   const edit = (action: EditAction) => {
     try {
@@ -259,13 +273,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   })
   const saveAs = () => {
     if (readOnly) return
-    const copy = { ...cut, id: randomId(), name: '剪辑 ' + (episode.cuts.length + 1) }
+    const copy = storedCut({ ...cut, id: randomId(), name: '剪辑 ' + (episode.cuts.length + 1) })
     void changeEpisode({ ...episode, cuts: [...episode.cuts, copy], activeCut: copy.id })
     show('versions')
   }
-  const assemble = () => {
+  const assemble = (shots: { id: string }[]) => {
     try {
-      update(fromBoard(episode, story, doc, store.state.backend))
+      const ids = shots.map(({ id }) => id)
+      update(takeShots(doc, episode, cut, backend, ids))
     } catch (error) {
       message(error)
     }
@@ -316,10 +331,9 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     }
     setAsked('inspector')
   }
-  const nextMissing = () => {
-    const at = placeholders.findIndex((c) => c.id === selected)
-    const next = placeholders[(at + 1) % placeholders.length]
-    if (next) jump(next.id)
+  const next = (clips: readonly FilmClip[]) => {
+    const at = clips.findIndex((c) => c.id === selected)
+    jump(clips[(at + 1) % clips.length]?.id)
   }
   const replace = () => {
     const id = chosen?.id ?? range?.clip.id
@@ -365,7 +379,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
     signal.addEventListener('abort', cancel, { once: true })
     try {
       const value = await api.transcribeFilmSound(
-        { documentId: store.state.documentId, episodeId: episode.id, cut, soundId: sound.id, language },
+        { documentId: store.state.documentId, episodeId: episode.id, cut: stored, soundId: sound.id, language },
         job,
       )
       signal.throwIfAborted()
@@ -377,7 +391,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const addCaption = () => {
     const start = markers.start ?? frame
-    const end = markers.end ?? Math.min(start + cut.fps * 2, length)
+    const end = Math.min(markers.end ?? start + cut.fps * 2, length)
     if (start >= end || cut.locked.includes('captions')) {
       toast(cut.locked.includes('captions') ? '字幕轨已锁定' : '请在画面范围内添加字幕')
       return
@@ -399,7 +413,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const toBoard = () => {
     pause()
-    void goTo(store, { workspace: 'board' })
+    goTo(store, { workspace: 'board' })
   }
   /** 分镜 at the shot of clip `id`. */
   const showShot = (id: string) => {
@@ -464,7 +478,13 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const chosen = cut.clips.find((c) => c.id === selected)
   const placeholders = cut.clips.filter((c) => !c.excluded && !c.source)
-  const loose = story.shots.filter((s) => !cut.clips.some((c) => c.shotId === s.id)).length
+  const mayFollow = !readOnly && cut.id === FIRST_CUT && !cut.follows && story.shots.length > 0
+  const lost = () => {
+    const ofShots = cut.clips.filter(({ shotId }) => shotId !== undefined)
+    const deleted = { inserted: cut.clips.length - ofShots.length, sounds: cut.sounds.length, captions: cut.captions.length }
+    return alsoDeleted(deleted, !equal(ofShots, seen(followAgain(stored)).clips))
+  }
+  const follow = () => void changeEpisode({ ...episode, cuts: episode.cuts.map((c) => (c === stored ? followAgain(c) : c)) })
   const reviewCount = episode.reviews.filter((r) => r.cutId === cut.id && r.status === 'open').length
   return (
     <main className="film-workspace" aria-label="剪辑" onDragEnd={() => setDropTarget(undefined)}>
@@ -476,14 +496,36 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             </option>
           ))}
         </select>
+        {cut.follows && length > 0 && <Chip tip="画面按分镜排列，编辑后不再跟随">跟随分镜</Chip>}
         {!readOnly && (
           <button type="button" className="film-tool" aria-label="另存版本" data-tip="另存版本" onClick={saveAs}>
             <icon.Copy />
           </button>
         )}
-        {loose > 0 && length > 0 && !readOnly && (
-          <button type="button" className="film-tool" onClick={assemble}>
-            添加 {loose} 镜
+        {mayFollow && (
+          <IconMenu label="更多" icon={<icon.More />}>
+            {(close) => (
+              <MenuAction
+                icon={<icon.Shots />}
+                label="重新跟随分镜"
+                {...(cut.locked.length > 0 && { disabled: '先解锁所有轨道' })}
+                onPick={() => {
+                  close()
+                  if (lost()) setAsking(cut.id)
+                  else follow()
+                }}
+              />
+            )}
+          </IconMenu>
+        )}
+        {board.lacking.length > 0 && length > 0 && !readOnly && (
+          <button type="button" className="film-tool" onClick={() => assemble(board.lacking)}>
+            添加 {board.lacking.length} 镜
+          </button>
+        )}
+        {board.gone.length > 0 && !readOnly && (
+          <button type="button" className="film-tool film-alert" data-tip="定位下一个已删除的镜头" onClick={() => next(board.gone)}>
+            {board.gone.length} 镜已删除
           </button>
         )}
         {placeholders.length > 0 && (
@@ -492,7 +534,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             className="film-tool film-alert"
             aria-label={placeholders.length + ' 镜待补画面'}
             data-tip="定位下一个缺少画面的镜头"
-            onClick={nextMissing}
+            onClick={() => next(placeholders)}
           >
             {placeholders.length} 镜待补画面
           </button>
@@ -521,6 +563,12 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <icon.SidePanel />
         </PanelButton>
       </div>
+      {mayFollow && asking === cut.id && (
+        <ConfirmBar
+          question={{ text: `重新跟随分镜${lost()}？`, actionLabel: '重新跟随分镜', danger: true, run: follow }}
+          onClose={() => setAsking(undefined)}
+        />
+      )}
       <div className="film-upper">
         {library && (
           <Library
@@ -567,7 +615,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
                 {!readOnly && (
                   <div>
                     {story.shots.length > 0 ? (
-                      <button type="button" className="film-export-button" onClick={assemble}>
+                      <button type="button" className="film-export-button" onClick={() => assemble(story.shots)}>
                         添加 {story.shots.length} 个镜头
                       </button>
                     ) : (
@@ -622,7 +670,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
             readOnly={readOnly}
             onShot={() => showShot(selected)}
             onClose={closeSide}
-            versions={chosen?.shotId ? shotVersions(doc, chosen.shotId).map(({ source }) => source) : []}
+            versions={chosen?.shotId ? shotVersions(doc, chosen.shotId) : []}
             soundSources={film.materials.map((material) => material.source)}
             onDetachAudio={detachAudio}
             silent={silent}
@@ -633,13 +681,14 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
           <Versions
             store={store}
             episode={episode}
+            seen={seen}
             frame={frame}
             author={author}
             readOnly={readOnly}
             onChange={changeEpisode}
             onSeek={seek}
             onReview={(review, target) => {
-              const at = reviewFrame(review, target.fps)
+              const at = reviewFrame(review, target, episode)
               if (target.id === cut.id) return seek(at)
               void changeEpisode({ ...episode, activeCut: target.id })
               setFrame(Math.min(at, pictureLength(target)))

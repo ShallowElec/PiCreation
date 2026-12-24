@@ -1,18 +1,21 @@
-import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type Contribution, type Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, runRecipe, type Input, type Recipe } from '@picreation/kernel/shared/image'
 import { composePrompt, replacesOwn, TEXT, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import type { JobCheck } from '@picreation/kernel/shared/places'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createSweep } from '../actions/image'
+import { createSweep, runWithModels } from '../actions/image'
 import { api } from '../bridge'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
+import { leftOfCards } from '../film/project'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { CANVAS, placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
 import { chooseModel, runAll } from './CardControls'
-import { FocusBar, FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
 import { CardTiers } from './lod'
@@ -46,6 +49,7 @@ vi.hoisted(() => {
   vi.stubGlobal('innerWidth', 1920)
   vi.stubGlobal('innerHeight', 1080)
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -84,11 +88,6 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
     } as unknown as Session,
     { state: 'idle' },
   )
-
-/** Where a picture in its focus view is on the canvas. */
-const focusRect = { x: 0, y: 0, w: 420, h: 315 }
-/** The first result of `picture`, on its card in the focus view while another is current. */
-const olderCard = { kind: 'result', index: 0, asset: `${'a'.repeat(64)}.png`, aspect: 0.75 } as const
 
 const none = () => undefined
 const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }
@@ -204,7 +203,8 @@ function selectedCard(info = backend) {
         store={store}
         view={view}
         doc={store.state.doc}
-        runs={new Map()}
+        run={undefined}
+        state={null}
         backend={info}
         items={[item]}
         cards={[]}
@@ -369,71 +369,6 @@ it('换模型 on a port opens the selected picture’s model chooser, the panel 
   await page.settle(() => chooseModel(store, 'n1'))
   const models = page.tagged('button').filter((b) => b.role === 'menuitemradio')
   expect(models.map((b) => b['aria-label'])).toEqual(['SDXL'])
-})
-
-it('the run button of a picture in its focus view opens 运行于 in the inspector, folded as it was', async () => {
-  const store = storeWith([picture('n1')], [], twoPlaces())
-  store.set({ inspectorFolded: true, foldedSections: ['模型设置'] })
-  const view = new View()
-  view.setViewport({ w: 1600, h: 1000 })
-  function Focused() {
-    const doc = store.state.doc
-    const focus = useFocusView({ store, view, doc, id: 'n1', rect: focusRect, inspector: true, open: true, editing: null })
-    return (
-      focus && (
-        <>
-          <FocusScene
-            store={store}
-            doc={doc}
-            focus={focus}
-            open
-            leaving={false}
-            kinds={new Map()}
-            more={none}
-            actions={actions}
-            also={undefined}
-          />
-          <Inspector
-            {...{ store, actions, picks: {}, setPicks: none, sweep: none, deselect: none }}
-            inspected={{ kind: 'picture', id: 'n1' }}
-            tiers={new CardTiers()}
-            focused
-          />
-        </>
-      )
-    )
-  }
-  const page = mount(<Focused />)
-  await page.settle()
-  await page.click('选择位置')
-  expect(page.text().includes('第一次用这个模型时问一次')).toBe(true)
-})
-
-it('a failed picture in its focus view says why under it, beside 重试, in place of the hint of what fills the view', async () => {
-  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
-  const store = storeWith([picture('n1')], [], offered)
-  store.set({ runs: new Map([['n1', { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }]]) })
-  const view = new View()
-  view.setViewport({ w: 1600, h: 1000 })
-  function Focused() {
-    const doc = store.state.doc
-    const focus = useFocusView({ store, view, doc, id: 'n1', rect: focusRect, inspector: true, open: true, editing: null })
-    return (
-      focus && (
-        <>
-          <FocusScene {...{ store, doc, focus, actions }} open leaving={false} kinds={new Map()} more={none} also={undefined} />
-          <FocusBar store={store} focus={focus} edit={undefined} />
-        </>
-      )
-    )
-  }
-  const page = mount(<Focused />)
-  await page.settle()
-  expect({
-    why: page.tagged('span').find((a) => a.class === 'focus-reason-why')?.['data-tip'],
-    retry: page.said().filter((b) => b.startsWith('重试')).length,
-    hint: page.tagged('p').some((a) => a.class === 'focus-hint'),
-  }).toEqual({ why: '显存不足', retry: 1, hint: false })
 })
 
 it('a 缺 1 项 menu left open as its need is met stays closed once an undo brings the need back', async () => {
@@ -636,20 +571,18 @@ it('several pictures that differ in 张数 say 混合 there, and a count picked 
   const mixed = page.said().filter((b) => b === '混合').length
   await page.click('混合')
   await page.click('2 张')
-  expect([mixed, execute.mock.calls]).toEqual([
+  expect([mixed, commandsOf(execute)]).toEqual([
     1,
     [
-      [
-        {
-          command: 'image.setRecipes',
-          args: {
-            items: [
-              { id: 'a', recipe: { count: 2 } },
-              { id: 'b', recipe: { count: 2 } },
-            ],
-          },
+      {
+        command: 'image.setRecipes',
+        args: {
+          items: [
+            { id: 'a', recipe: { count: 2 } },
+            { id: 'b', recipe: { count: 2 } },
+          ],
         },
-      ],
+      },
     ],
   ])
 })
@@ -684,16 +617,54 @@ it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: n
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes(estimate)).toBe(true)
 })
 
-it('the foot of several pictures adds the time of the edit steps each one’s run goes on to', async () => {
+it.each<[string, Partial<StepCheck>, string]>([
+  ['adds the time of the edit steps each one’s run goes on to', { seconds: 20 }, '约 36 秒'],
+  [
+    'says 价格未知 for one that goes to a platform that tells no price',
+    { unpriced: [{ task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }] },
+    '预计花费价格未知',
+  ],
+])('the foot of several pictures %s', async (_, step, said) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], seconds: 20 }])
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [], ...step }])
   const upscaled = picture('a', made({ count: 1 }))
   Object.assign(upscaled.params, { steps: [{ id: 's1', on: true, kind: 'test.steps:upscale', version: 1, settings: {} }] })
   const store = storeWith([upscaled, picture('b', made({ count: 1 }))], [], offered)
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
-  expect(page.text()).toContain('约 36 秒')
+  expect(page.text()).toContain(said)
+})
+
+it.each<[string, object, number | null, object, string]>([
+  ['at a price and one on a platform that tells none', { cloud: true }, 0.1, { cloud: true }, '预计花费¥0.10 + 价格未知'],
+  ['at a price and one made here for nothing', { cloud: true }, 0.1, {}, '预计花费¥0.10'],
+  [
+    'on a server at its owner’s rate and one on a platform that tells no price',
+    { machine: 'server' },
+    null,
+    { cloud: true },
+    '预计花费价格未知显卡费率¥2.00/显卡小时',
+  ],
+])('the foot of several pictures, one %s', async (_, first, amount, second, said) => {
+  const cost = amount === null ? {} : { cost: { amount, currency: 'CNY' } }
+  vi.spyOn(api, 'check').mockImplementation(async (id: string) => ({ ok: true, ...(id === 'a' && cost) }))
+  const [model] = offered.models
+  const [engine] = offered.backends
+  const info = {
+    models: [model, { ...model, id: 'n', name: 'Flux', backend: 'b' }],
+    backends: [
+      { ...engine, ...first },
+      { ...engine, id: 'b', ...second },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const store = storeWith([picture('a', made({ count: 1 })), picture('b', made({ count: 1, model: 'n' }))], [], info)
+  store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, rate: { amount: 2, currency: 'CNY' } } })
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(/预计花费.*?(?=全部)/.exec(page.text())?.[0]).toBe(said)
 })
 
 const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
@@ -726,6 +697,91 @@ it('an input’s role is changed from its row in 输入', async () => {
   expect(execute.mock.calls.map(([call]) => call)).toEqual([
     { command: 'edge.rewire', args: { id: 'e1', to: { node: 'a', port: 'reference' } } },
   ])
+})
+
+it('an input shows what its line carries, its source as the edit steps leave it', async () => {
+  const [asset, cut] = ['a', 'b'].map((c) => `${c.repeat(64)}.png`)
+  const source = picture('src')
+  const step = { id: 's', on: true, kind: 'test.steps:crop', version: 1, settings: {} }
+  const output = { asset: cut, width: 4, height: 3, made: { input: asset, step: { kind: step.kind, version: 1, settings: {} } } }
+  Object.assign(source.params, { steps: [step], outputs: { s: output } })
+  const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'init' } } }
+  const store = storeWith([source, picture('a', made({ count: 1 }))], [], three, edges)
+  const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
+  await page.settle()
+  expect(page.tagged('img').map((i) => i.src)).toContain(thumbUrl(cut!, 256))
+})
+
+/**
+ * The inspector of a picture whose layout input is a photo, on a machine whose engine that reads depth has its model
+ * `there` or offers it to download, where the system is not `unsupported` by it. The page is an owner's unless `scopes`
+ * say otherwise.
+ */
+function photoLayout(
+  there: boolean,
+  { unsupported, scopes = ['view', 'edit', 'run', 'admin'] }: { unsupported?: string; scopes?: string[] } = {},
+) {
+  const recipe = made()
+  const info = {
+    models: [
+      { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image', 'control'], backend: 'a' },
+      ...(there ? [{ id: 'd', name: 'Depth', tiers: [], capabilities: ['depth'], backend: 'b' }] : []),
+    ],
+    backends: [
+      { id: 'a', name: '本机', ready: true, offers: { ...offers, controls: [{ id: 'c', name: 'Depth', kinds: ['depth'] }] } },
+      {
+        id: 'b',
+        name: 'ONNX Runtime',
+        plugin: 'p',
+        ready: there,
+        offers,
+        library: {
+          items: [{ id: 'd', kind: 'model', name: 'Depth', size: 99e6, state: 'available', capabilities: ['depth'] }],
+          ...(unsupported === undefined ? {} : { unsupported }),
+        },
+      },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'control' } } }
+  const target = picture('a', { ...recipe, control: { ...recipe.control, from: 'picture' } })
+  const store = storeWith([picture('src'), target], [], info, edges)
+  store.set({ principal: { scopes } as never, components: [] })
+  return { page: mount(inspector(store, { kind: 'picture', id: 'a' })), recipe }
+}
+
+it('a layout input that is a photo shows the depth map runs follow, until it is said to be one itself', async () => {
+  const [asset, map] = ['a', 'd'].map((c) => `${c.repeat(64)}.png`)
+  const read = vi.spyOn(api, 'depthMap').mockResolvedValue(map!)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page, recipe } = photoLayout(true)
+  await page.settle()
+  expect(read.mock.calls).toEqual([[asset]])
+  expect(page.tagged('img').find((i) => i.alt === '深度图')?.src).toBe(thumbUrl(map!, 256))
+  await page.click('深度图')
+  expect(execute.mock.calls.map(([call]) => call.args)).toEqual([{ id: 'a', recipe: { control: recipe.control } }])
+})
+
+it('a layout input that is a photo offers what reading its depth needs while no engine here can', async () => {
+  vi.spyOn(api, 'depthMap').mockRejectedValue(new Error('没有能生成深度图的模型'))
+  const { page } = photoLayout(false)
+  await page.settle()
+  expect(page.text()).toContain('生成深度图首次使用需下载约 100 MB下载')
+  expect(page.text()).not.toContain('没有能生成深度图的模型')
+})
+
+it.each([
+  ['on a system the engine does not run on', { unsupported: '需要 macOS 14 或更高版本' }, '「ONNX Runtime」：需要 macOS 14 或更高版本'],
+  ['for a member, who may not install it', { scopes: ['view', 'edit', 'run'] }, '「ONNX Runtime」：联系所有者安装'],
+])('a layout input that is a photo can be taken for a depth map %s, which says why', async (_, place, why) => {
+  vi.spyOn(api, 'depthMap').mockRejectedValue(new Error('没有能生成深度图的模型'))
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page, recipe } = photoLayout(false, place)
+  await page.settle()
+  expect(page.text()).toContain(`${why}改用深度图`)
+  expect(page.text()).not.toContain('重试')
+  await page.click('改用深度图')
+  expect(execute.mock.calls.map(([call]) => call.args)).toEqual([{ id: 'a', recipe: { control: recipe.control } }])
 })
 
 it('shows the selected model’s real input name and hides an unsent redraw strength', async () => {
@@ -782,7 +838,7 @@ it('several pictures of different models say 混合 under 模型, and a model pi
   await page.click('混合')
   await page.click('Qwen')
   const picked = expect.objectContaining({ model: 'q' }) as unknown
-  expect(execute.mock.calls.map(([call]) => call)).toEqual([
+  expect(commandsOf(execute)).toEqual([
     {
       command: 'image.setRecipes',
       args: {
@@ -932,6 +988,33 @@ it.each<[string, string[], string, string | null, string[]]>([
     waited: lost.map((node) => `r-${node}`),
     made,
   })
+})
+
+it('全部重新生成 of several pictures carries the price it says, though dearer ones of some steps are in and it waits for the rest', async () => {
+  vi.useFakeTimers()
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+  const checkSteps = vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [usd(0.04)], shown: {} }])
+  const steps = [{ id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }]
+  const stepped = (id: string) => ({ ...picture(id), params: { ...picture(id).params, steps } })
+  const store = storeWith([stepped('a'), stepped('b')], [], offered)
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const later = () => page.settle(() => vi.advanceTimersByTime(400))
+  await later()
+  check.mockReturnValue(new Promise(() => undefined))
+  checkSteps.mockResolvedValue([{ id: 's', costs: [usd(0.4)], shown: {} }])
+  const models = offered.models.map((m) => ({ ...m, prices: [{ ...usd(0.4), tier: '', per: 'run' as const }] }))
+  await page.settle(() => store.set({ backend: { ...offered, models } }))
+  await later()
+  vi.useRealTimers()
+  const said = page.text().includes('US$0.16')
+  store.set({ rev: 1 })
+  await page.click('全部重新生成')
+  await page.settle()
+  const each = <T,>(value: T) => ({ a: value, b: value })
+  const carried = { shown: each({ s: { places: {}, cost: [usd(0.04)] } }), prices: each({ cost: usd(0.04) }) }
+  expect({ said, run: run.mock.calls }).toEqual({ said: true, run: [[['a', 'b'], carried]] })
 })
 
 it.each<[string, Inspected]>([
@@ -1102,14 +1185,10 @@ it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('n1')], [], info)
   store.set({ foldedSections: ['模型设置'] })
-  const page = mount(
-    <Inspector
-      {...{ store, actions, picks: {}, setPicks: none, sweep: none, deselect: none }}
-      inspected={{ kind: 'picture', id: 'n1' }}
-      tiers={new CardTiers()}
-      focused
-    />,
-  )
+  // Its card, drawn in full, holds the run button.
+  const tiers = new CardTiers()
+  tiers.draw('n1', 320, 1, true)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }, tiers))
   await page.settle()
   await page.click(label)
   expect(after(store)).toEqual(outcome)
@@ -1134,20 +1213,18 @@ it('what several pictures lack is listed once, and 使用本机文件 puts it in
   await page.click('缺 1 项')
   const swaps = page.said().includes('换成默认模型')
   await page.click('使用本机文件')
-  expect({ swaps, sent: execute.mock.calls }).toEqual({
+  expect({ swaps, sent: commandsOf(execute) }).toEqual({
     swaps: false,
     sent: [
-      [
-        {
-          command: 'image.setRecipes',
-          args: {
-            items: [
-              { id: 'a', recipe: { model: 'm', refs: [] } },
-              { id: 'b', recipe: { model: 'm', refs: [] } },
-            ],
-          },
+      {
+        command: 'image.setRecipes',
+        args: {
+          items: [
+            { id: 'a', recipe: { model: 'm', refs: [] } },
+            { id: 'b', recipe: { model: 'm', refs: [] } },
+          ],
         },
-      ],
+      },
     ],
   })
 })
@@ -1168,9 +1245,9 @@ it('全部重新生成 of pictures whose workflow its server’s owner declined 
   const clicked = execute.mock.calls.length
   await page.click('换成默认模型')
   const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'm' }) })
-  expect({ clicked, sent: execute.mock.calls }).toEqual({
+  expect({ clicked, sent: commandsOf(execute) }).toEqual({
     clicked: 0,
-    sent: [[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]],
+    sent: [{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }],
   })
 })
 
@@ -1185,95 +1262,10 @@ it('a model nothing here offers, which several pictures lack, is listed once, an
   await page.click('缺 1 项')
   await page.click('换成默认模型')
   const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'm' }) })
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }])
 })
 
-it('an older result chosen in a picture’s focus view is made the current one again by 设为当前', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const node = picture('n1')
-  const results = [...node.params.results, { asset: `${'b'.repeat(64)}.png`, width: 4, height: 3 }]
-  const page = mount(
-    inspector(storeWith([{ ...node, params: { ...node.params, results, current: 1 } }]), {
-      kind: 'focus',
-      id: 'n1',
-      card: olderCard,
-    }),
-  )
-  await page.click('设为当前')
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setCurrent', args: { id: 'n1', index: 0 } }]])
-})
-
-/** Picture `n1` with text `note` giving it its description over line `e`, the text chosen in the picture's focus view. */
-const textChosen = () => {
-  const note = { id: 'note', type: TEXT, position: { x: 0, y: 0 }, params: { name: '雪景', text: '雪夜里的灯塔' } }
-  return inspector(storeWith([picture('n1'), note as unknown as ReturnType<typeof picture>]), {
-    kind: 'focus',
-    id: 'n1',
-    card: { kind: 'text', edge: 'e', from: 'note', aspect: 1 },
-  })
-}
-
-it('a text chosen in a picture’s focus view has its own name in the inspector, which 重命名 beside it turns into a field', async () => {
-  const page = mount(textChosen())
-  await page.click('重命名')
-  expect(page.tagged('input').filter((a) => a.class === 'rename')).toHaveLength(1)
-})
-
-it('a text chosen in a picture’s focus view is cut from the picture by 断开 in the inspector', async () => {
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(textChosen())
-  await page.click('断开')
-  expect(execute.mock.calls).toEqual([[{ command: 'edge.disconnect', args: { id: 'e' }, baseRev: 0 }]])
-})
-
-it('an edit step chosen in a focus view shows its settings in the inspector, which change the step', async () => {
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
-  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: { instruction: '' } }
-  const node = picture('n1')
-  const kind = {
-    kind: 'editSteps',
-    plugin: 'test.steps',
-    id: 'instruct',
-    enabled: true,
-    data: {
-      name: '按描述修改',
-      hue: 0,
-      version: 1,
-      media: ['image'],
-      needs: [],
-      defaults: step.settings,
-      settings: { instruction: { type: 'text', title: '修改', placeholder: '要改成什么' } },
-    },
-  } as unknown as Contribution
-  const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
-  const page = mount(
-    <Inspector
-      store={store}
-      inspected={{ kind: 'step', id: 'n1', step: 's' }}
-      tiers={new CardTiers()}
-      actions={actions}
-      picks={{}}
-      setPicks={none}
-      sweep={none}
-      deselect={none}
-      editStep={none}
-    />,
-  )
-  await page.type('要改成什么', '换成雪天')
-  const said = page.said()
-  // A description is sent once it is left: here, as the inspector closes.
-  page.show(null)
-  expect({ said, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
-    said: expect.arrayContaining(['启用这一步', '编辑这一步']),
-    sent: expect.objectContaining({
-      command: 'image.setSteps',
-      args: { id: 'n1', steps: [{ ...step, settings: { instruction: '换成雪天' } }] },
-    }),
-  })
-})
-
-it('a selected picture’s inspector lists its edit steps under 编辑步骤, each opening the editor at that step', async () => {
+it('a selected picture’s inspector shows its states, each opening the picture page at that state', async () => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue([])
   const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
   const node = picture('n1')
@@ -1299,11 +1291,10 @@ it('a selected picture’s inspector lists its edit steps under 编辑步骤, ea
       editStep={editStep}
     />,
   )
-  await page.click('编辑「按描述修改」')
-  expect({ said: page.said(), opened: editStep.mock.calls }).toEqual({
-    said: expect.arrayContaining(['启用「按描述修改」', '删除「按描述修改」', '＋ 添加步骤']),
-    opened: [['s']],
-  })
+  const state = page.said().find((name) => name.includes('按描述修改'))
+  if (!state) throw new Error('The state card is missing')
+  await page.click(state)
+  expect(editStep.mock.calls).toEqual([['s']])
 })
 
 it.each([
@@ -1311,10 +1302,10 @@ it.each([
   [
     'the one a run is on says how far it has got',
     [],
-    { node: 'n1', state: 'running', kind: 'steps', progress: 0.4, step: { index: 0, count: 1 } } as const,
+    { node: 'n1', state: 'running', kind: 'steps', progress: 0.4, step: { id: 's', index: 0, count: 1 } } as const,
     '40%',
   ],
-])('a step in the inspector’s 编辑步骤 has the state its timeline card has: %s', async (_, checks, run, state) => {
+])('a state in the inspector has the state its picture page card has: %s', async (_, checks, run, state) => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
   const step = { id: 's', on: true, kind: 'test.steps:inpaint', version: 1, settings: {} }
   const node = picture('n1')
@@ -1330,28 +1321,9 @@ it.each([
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   // The steps are checked a moment after the picture last changed.
   await page.settle(() => vi.advanceTimersByTime(200))
-  // The step's row reads its name, then its state.
-  expect(page.text()).toContain(`局部重绘${state}`)
-})
-
-it('an older result’s recipe in the inspector marks what it was made with differently from the current one', () => {
-  const node = picture('n1')
-  const result = (seed: number, prompt: string) => ({
-    asset: `${String(seed).repeat(64)}.png`,
-    width: 4,
-    height: 3,
-    made: { recipe: made({ prompt }), inputs: [], seed },
-  })
-  const results = [result(8, '雪山'), result(7, '海边的灯塔')]
-  const page = mount(
-    inspector(storeWith([{ ...node, params: { ...node.params, results, current: 1 } }]), {
-      kind: 'focus',
-      id: 'n1',
-      card: olderCard,
-    }),
-  )
-  const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
-  expect(marked.map((a) => a['data-tip'])).toEqual(['提示词不同', '种子：8 → 7'])
+  // The card carries both the step name and its state. The state tag is drawn over its picture, before its name.
+  expect(page.text()).toContain('局部重绘')
+  expect(page.text()).toContain(state)
 })
 
 /**
@@ -1369,30 +1341,13 @@ function olderShown(own: string, inputs: Input[] = [], older = '雪山') {
   const results = [result(8, older, inputs), result(7, '海边的灯塔')]
   return storeWith([{ ...node, params: { ...node.params, results, current: 0 } }])
 }
-it.each<[string, Inspected, Inspected]>([
-  [
-    'another card of a focus view',
-    { kind: 'focus', id: 'n1', card: olderCard },
-    { kind: 'focus', id: 'n1', card: { ...olderCard, index: 1 } },
-  ],
-  ['another step', { kind: 'step', id: 'n1', step: 'a' }, { kind: 'step', id: 'n1', step: 'b' }],
-])('the inspector opens %s on a panel of its own, at its top, not where the last was scrolled to', (_, first, then) => {
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
-  const kind = {
-    kind: 'editSteps',
-    plugin: 'test.steps',
-    id: 'x',
-    enabled: true,
-    data: { name: '调整', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
-  } as unknown as Contribution
-  const shown = olderShown('海边的灯塔')
-  const node = shown.state.doc.nodes.n1 as ReturnType<typeof picture>
-  const steps = ['a', 'b'].map((id) => ({ id, on: true, kind: 'test.steps:x', version: 1, settings: {} }))
-  const store = storeWith([{ ...node, params: { ...node.params, steps } } as typeof node], [kind])
-  const page = mount(inspector(store, first))
+
+it('the inspector opens another picture on a panel of its own, at its top, not where the last was scrolled to', () => {
+  const store = storeWith([picture('n1'), picture('n2')])
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   const body = () => page.tagged('div').find((d) => d.class === 'inspector-body')
   const before = body()
-  page.show(inspector(store, then))
+  page.show(inspector(store, { kind: 'picture', id: 'n2' }))
   expect({ before: !!before, same: body() === before }).toEqual({ before: true, same: false })
 })
 
@@ -1408,40 +1363,19 @@ it('a picture showing an older result made from other settings shows them under 
   })
 })
 
-/**
- * The panel of picture `n1`, and of its older result's card in its focus view, with the description that result was
- * made from: one each, as the page keeps a description it sent for a picture until its copy shows it, which a test's
- * copy never does.
- */
-const panels: [string, Inspected, string][] = [
-  ['in its panel', { kind: 'picture', id: 'n1' }, '雪山'],
-  ['on its card in the focus view', { kind: 'focus', id: 'n1', card: olderCard }, '雪原'],
-]
-
-it.each(
-  panels.flatMap(([where, inspected, older]): [string, Inspected, string, string, Input[], unknown[]][] => [
-    [
-      `${where} makes what differs its recipe in one step`,
-      inspected,
-      older,
-      '海边的灯塔',
-      [],
-      [[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { prompt: older } } }]],
-    ],
-    [
-      `${where} is greyed while only an input it was made from differs, which is no part of its recipe`,
-      inspected,
-      older,
-      older,
-      [gone],
-      [],
-    ],
-  ]),
-)('用这张的参数 of an older result a picture shows, %s', async (_, inspected, older, own, inputs, sent) => {
+it.each<[string, string, Input[], unknown[]]>([
+  [
+    'makes what differs its recipe in one step',
+    '海边的灯塔',
+    [],
+    [{ command: 'image.setRecipe', args: { id: 'n1', recipe: { prompt: '雪山' } } }],
+  ],
+  ['is greyed while only an input it was made from differs, which is no part of its recipe', '雪山', [gone], []],
+])('用这张的参数 of an older result a picture shows %s', async (_, own, inputs, sent) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(inspector(olderShown(own, inputs, older), inspected))
+  const page = mount(inspector(olderShown(own, inputs), { kind: 'picture', id: 'n1' }))
   await page.click('用这张的参数')
-  expect(execute.mock.calls).toEqual(sent)
+  expect(commandsOf(execute)).toEqual(sent)
 })
 
 it('an older result made from what the picture runs now, though another run made the newest, shows no 这张的参数', () => {
@@ -1462,26 +1396,27 @@ it('用这张的参数 leaves 这张的参数 in place, greyed, once they are th
   expect({ shown: page.text().includes('这张的参数'), greyed: use?.['data-tip'] }).toEqual({ shown: true, greyed: '已是这张的参数' })
 })
 
+/** What 这张的参数 on `page` says, and the tips of the VAE marked in it. */
+const older = (page: ReturnType<typeof mount>) => ({
+  text: page.text().split('这张的参数')[1] ?? '',
+  vae: page
+    .tagged('span')
+    .flatMap((a) => (a.class?.split(' ').includes('differs') && a['data-tip']?.startsWith('VAE') ? [a['data-tip']] : [])),
+})
+/** Picture `n1` of recipe `own`, showing its result made from `recipe`, `more` what else its run recorded. */
+const showing = (own: Partial<Recipe>, recipe: Partial<Recipe>, info = backend, more: object = {}) => {
+  const node = picture('n1', made(own))
+  const result = { asset: `${'c'.repeat(64)}.png`, width: 4, height: 3, made: { recipe: made(recipe), inputs: [], seed: 7, ...more } }
+  return storeWith([{ ...node, params: { ...node.params, results: [result, ...node.params.results] } }], [], info)
+}
+
 it.each([
-  ['the same as the current one’s', 'vae-ft-mse', []],
-  ['marked where it differs from the current one’s', '', ['VAE：vae-ft-mse → 模型自带']],
-])('an older result’s VAE reads as a value under its label, %s', (_, now, marks) => {
-  const node = picture('n1')
-  const result = (vae: string, at: string) => ({
-    asset: `${at.repeat(64)}.png`,
-    width: 4,
-    height: 3,
-    made: { recipe: made({ vae }), inputs: [], seed: 7 },
-  })
-  const page = mount(
-    inspector(storeWith([{ ...node, params: { ...node.params, results: [result('vae-ft-mse', 'c'), result(now, 'd')], current: 1 } }]), {
-      kind: 'focus',
-      id: 'n1',
-      card: olderCard,
-    }),
-  )
-  const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
-  expect([page.text().includes('VAEvae-ft-mse'), marked.map((a) => a['data-tip'])]).toEqual([true, marks])
+  ['the same as the picture’s own', 'vae-ft-mse', []],
+  ['marked where it differs from the picture’s own', '', ['VAE：vae-ft-mse → 模型自带']],
+])('an older result’s VAE reads as a value under its label, %s', (_, own, marks) => {
+  const store = showing({ vae: own, prompt: '夜里的灯塔' }, { vae: 'vae-ft-mse' })
+  const { text, vae } = older(mount(inspector(store, { kind: 'picture', id: 'n1' })))
+  expect([text.includes('VAEvae-ft-mse'), vae]).toEqual([true, marks])
 })
 
 const VAE = `sha256:${'e'.repeat(64)}`
@@ -1493,29 +1428,16 @@ const vaeOffered = {
 } as unknown as BackendInfo
 it.each([
   ['as the backend of its model offers it', vaeOffered, [], undefined],
-  ['as the model library has it', backend, [{ id: VAE, card: { name: '清透' } }], undefined],
+  ['as the model library has it', backend, [{ id: VAE, card: { name: '清透' }, copies: [] }], undefined],
   ['as the result made with it recorded it', backend, [], [{ kind: 'vae' as const, id: VAE, name: '清透' }]],
 ])(
-  'an older result’s VAE reads by its name %s, never by its id, also where it differs from the current one’s',
+  'an older result’s VAE reads by its name %s, never by its id, also where it differs from the picture’s own',
   (_, info, library, models) => {
-    const node = picture('n1')
     const provenance = models && { app: '0.1.0', backend: { id: 'a', plugin: 'p', version: '1.0.0' }, models }
-    const result = (vae: string, at: string) => ({
-      asset: `${at.repeat(64)}.png`,
-      width: 4,
-      height: 3,
-      made: { recipe: made({ vae }), inputs: [], seed: 7, ...(provenance ? { provenance } : {}) },
-    })
-    const results = [result(VAE, 'c'), result('', 'd')]
-    const store = storeWith([{ ...node, params: { ...node.params, results, current: 1 } }], [], info)
+    const store = showing({}, { vae: VAE }, info, provenance && { provenance })
     store.set({ models: { ...store.state.models, models: library as unknown as LibraryEntry[] } })
-    const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: olderCard }))
-    const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
-    expect([page.text().includes('VAE清透'), page.text().includes('sha256:'), marked.map((a) => a['data-tip'])]).toEqual([
-      true,
-      false,
-      ['VAE：清透 → 模型自带'],
-    ])
+    const { text, vae } = older(mount(inspector(store, { kind: 'picture', id: 'n1' })))
+    expect([text.includes('VAE清透'), text.includes('sha256:'), vae]).toEqual([true, false, ['VAE：清透 → 模型自带']])
   },
 )
 
@@ -1572,12 +1494,9 @@ it.each([
   const results = [older, ...node.params.results]
   const text = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '提示词片段 1', text: '水彩' } }
   const edges = fed ? { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'n1', port: PROMPT } } } : {}
-  const nodes = [
-    { ...node, params: { ...node.params, textMode: 'after', results, current: 1 } },
-    text as unknown as ReturnType<typeof picture>,
-  ]
+  const nodes = [{ ...node, params: { ...node.params, textMode: 'after', results } }, text as unknown as ReturnType<typeof picture>]
   const store = storeWith(nodes, [], backend, edges)
-  const page = mount(inspector(store, { kind: 'focus', id: 'n1', card: olderCard }))
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.click('用这张的参数')
   const sent = execute.mock.calls.map(([call]) => (call.args as { recipe: Partial<Recipe> }).recipe)
@@ -1663,27 +1582,6 @@ it.each<[string, TextMode, string, { prompt: string; ownPrompt?: string }]>([
   },
 )
 
-it('a picture open in its focus view has its run button on the picture, so the inspector’s foot holds none', async () => {
-  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
-  const store = storeWith([picture('n1')], [], offered)
-  // No card tier: the card on the canvas is not drawn in full, where the foot would hold the button.
-  const page = mount(
-    <Inspector
-      store={store}
-      inspected={{ kind: 'picture', id: 'n1' }}
-      tiers={new CardTiers()}
-      actions={actions}
-      picks={{}}
-      setPicks={none}
-      sweep={none}
-      deselect={none}
-      focused
-    />,
-  )
-  await page.settle()
-  expect(page.said().filter((b) => b.includes('生成'))).toEqual([])
-})
-
 it('a picture that takes its description from a text lists that text among its inputs', async () => {
   const note = { id: 'note', type: TEXT, position: { x: 0, y: 0 }, params: { name: '雪景', text: '雪夜里的灯塔' } }
   const edge = { id: 'e', from: { node: 'note', port: 'text' }, to: { node: 'n1', port: PROMPT } }
@@ -1712,6 +1610,7 @@ const STYLE = {
     { value: 'oil', title: '油画' },
   ],
 }
+const CAPTION = { type: 'text', title: '题字', placeholder: '写题字' }
 const GRAIN = { type: 'number', title: '颗粒', min: 0, max: 1, default: 0.2 }
 
 /** Picture `n1` in the inspector, whose recipe holds acme.style's 风格 as 水墨, with that plugin's fields `fields`. */
@@ -1730,7 +1629,7 @@ it('a plugin’s recipe fields follow the app’s, under the plugin’s name, by
   const section = page.text().slice(page.text().indexOf('风格插件') + '风格插件'.length)
   await page.click('油画')
   expect([said.indexOf('对比与网格') < said.indexOf('风格插件'), section.indexOf('风格') < section.indexOf('颗粒')]).toEqual([true, true])
-  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+  expect(commandsOf(execute)).toEqual([
     { command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: { 'acme.style': { style: 'oil' } } } } },
   ])
 })
@@ -1756,7 +1655,7 @@ const flowing = {
       backend: 'local',
       fields: [
         { id: 'style', title: '风格', group: '画面', field: STYLE },
-        { id: 'caption', title: '题字', group: '画面', field: { type: 'text', title: '题字' } },
+        { id: 'caption', title: '题字', group: '画面', field: CAPTION },
         { id: 'duration', title: '时长', field: { type: 'number', title: '时长', min: 1, max: 10, integer: true, default: 4 } },
         { id: 'grain', title: '颗粒', field: { type: 'boolean', title: '颗粒' } },
       ],
@@ -1766,6 +1665,21 @@ const flowing = {
   backends: [{ id: 'local', name: '本机', plugin: 'acme.flow', ready: true }],
   runsOn: {},
 } as unknown as BackendInfo
+
+it.each<[string, string, Contribution[], Partial<Recipe>]>([
+  ['a plugin’s recipe field', 'acme.style', [styleField('caption', CAPTION, 1)], {}],
+  ['a model’s own field', 'acme.flow', [], { model: 'flow' }],
+])('words written in %s ask where someone else wrote others there meanwhile, and replace none', async (_, plugin, entries, recipe) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 2 } as never)
+  const saying = (caption: string) => picture('n1', made({ ...recipe, plugins: { [plugin]: { caption } } }))
+  const store = storeWith([saying('春')], entries, flowing)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.type('写题字', '夏')
+  await page.settle(() => store.set({ doc: { nodes: { n1: saying('秋') }, edges: {} }, rev: 1 }))
+  await page.settle(() => page.show(null))
+  expect([execute.mock.calls, leftOfCards(store, ['n1'])]).toEqual([[], '「灯塔」：两边都改了'])
+})
 
 it.each<[string, Contribution[], BackendInfo, Partial<Recipe>, Partial<Recipe>]>([
   [
@@ -1821,7 +1735,7 @@ it.each<[string, Contribution[], BackendInfo, Partial<Recipe>, Partial<Recipe>]>
     const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
     const marked = page.tagged('span').flatMap((a) => (a.class?.split(' ').includes('differs') ? [a['data-tip']] : []))
     await page.click('用这张的参数')
-    expect({ marked, sent: execute.mock.calls.map(([request]) => request) }).toEqual({
+    expect({ marked, sent: commandsOf(execute) }).toEqual({
       marked: ['风格：油画 → 水墨'],
       sent: [{ command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: then.plugins } } }],
     })
@@ -1875,7 +1789,7 @@ it('changing a model field is one undoable step', async () => {
   const { page } = flowed({ model: 'flow' })
   await page.settle()
   await page.click('油画')
-  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+  expect(commandsOf(execute)).toEqual([
     {
       command: 'image.setRecipe',
       args: {
@@ -1913,16 +1827,9 @@ it('a value for a field the model no longer has counts as missing and can be rem
   await page.click('缺 1 项')
   const row = page.text().includes('缺少：工作流已没有输入「第二种子」')
   await page.click('移除')
-  expect({ row, sent: execute.mock.calls.map(([request]) => request) }).toEqual({
+  expect({ row, sent: commandsOf(execute) }).toEqual({
     row: true,
-    sent: [
-      {
-        command: 'image.setRecipes',
-        args: {
-          items: [{ id: 'n1', recipe: expect.objectContaining({ plugins: { 'acme.flow': {} }, modelFields: { 'acme.flow': {} } }) }],
-        },
-      },
-    ],
+    sent: [{ command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: { 'acme.flow': {} }, modelFields: { 'acme.flow': {} } } } }],
   })
 })
 
@@ -2192,44 +2099,18 @@ it.each([
   expect(page.text()).toContain(said)
 })
 
-it('an older result’s 结果 leaves its seed to 生成参数, so the history card shows it once', () => {
-  const node = picture('n1')
-  const result = (seed: number) => ({
-    asset: `${String(seed).repeat(64)}.png`,
-    width: 4,
-    height: 3,
-    made: { recipe: made(), inputs: [], seed, ms: 3000 },
-  })
-  const page = mount(
-    inspector(storeWith([{ ...node, params: { ...node.params, results: [result(8), result(7)], current: 1 } }]), {
-      kind: 'focus',
-      id: 'n1',
-      card: olderCard,
-    }),
-  )
-  expect([page.text().split('种子').length - 1, page.text().includes('用时3.0 秒')]).toEqual([1, true])
-})
-
 it.each([
   ['none of them for a model offered nothing that names no VAE', {}, made(), []],
   ['its steps for a model that declares their range', { limits: { steps: { min: 1, max: 8 } } }, made(), ['步数']],
   ['its VAE for a recipe that names one', {}, made({ vae: 'ft-mse' }), ['VAE']],
-])('an older result’s 生成参数 from a cloud platform lists only the settings its model took: %s', (_, own, recipe, listed) => {
+])('an older result’s 这张的参数 from a cloud platform lists only the settings its model took: %s', (_, own, recipe, listed) => {
   const info = {
     models: [{ ...textToImage, id: 'm', name: 'FLUX.2 [pro]', backend: 'bfl', ...own }],
     backends: [{ id: 'bfl', name: 'Black Forest Labs', ready: true, cloud: true, offers }],
     runsOn: {},
   } as unknown as BackendInfo
-  const node = picture('n1')
-  const result = (seed: number) => ({ asset: `${String(seed).repeat(64)}.png`, width: 4, height: 3, made: { recipe, inputs: [], seed } })
-  const page = mount(
-    inspector(storeWith([{ ...node, params: { ...node.params, results: [result(8), result(7)], current: 1 } }], [], info), {
-      kind: 'focus',
-      id: 'n1',
-      card: olderCard,
-    }),
-  )
-  expect(['采样器', '调度器', 'VAE', '步数', 'CFG'].filter((label) => page.text().includes(label))).toEqual(listed)
+  const { text } = older(mount(inspector(showing({ prompt: '夜里的灯塔' }, recipe, info), { kind: 'picture', id: 'n1' })))
+  expect(['采样器', '调度器', 'VAE', '步数', 'CFG'].filter((label) => text.includes(label))).toEqual(listed)
 })
 
 it('the inspector’s fold and close buttons, and the tab it folds to, say what they do on hover', async () => {
@@ -2239,25 +2120,6 @@ it('the inspector’s fold and close buttons, and the tab it folds to, say what 
   const open = tips().filter((tip) => /^(收起参数面板|取消选择)/.test(tip)).length
   await page.click(page.said().find((b) => b.startsWith('收起参数面板')) ?? '')
   expect([open, tips().some((tip) => tip.startsWith('展开参数面板'))]).toEqual([2, true])
-})
-
-it('a panel with nothing to deselect, as the editor’s, has its fold control and no ×', async () => {
-  const store = storeWith([picture('n1')])
-  const page = mount(
-    <Inspector
-      store={store}
-      inspected={{ kind: 'picture', id: 'n1' }}
-      tiers={new CardTiers()}
-      actions={actions}
-      picks={{}}
-      setPicks={none}
-      sweep={none}
-    />,
-  )
-  await page.settle()
-  const head = page.said().filter((b) => /^(收起参数面板|取消选择)/.test(b))
-  await page.click(head[0] ?? '')
-  expect({ head: head.map((b) => b.split(' ')[0]), folded: store.state.inspectorFolded }).toEqual({ head: ['收起参数面板'], folded: true })
 })
 
 /** The app's 提交内容 section, as the contributions index lists it. */
@@ -2333,6 +2195,82 @@ it('a sweep’s time counts each cell at the picture’s 数量, and says it is 
   expect(page.text()).toContain('至少 10 秒')
 })
 
+const cny = (amount: number) => ({ cost: { amount, currency: 'CNY' } })
+/** `three` on a platform, which may charge whether or not it says what. */
+const platform = { ...three, backends: three.backends.map((b) => ({ ...b, cloud: true })) } as BackendInfo
+/** What the server charges a member for its engine, by the hour. */
+const byHour = { rate: { amount: 2, currency: 'CNY' } }
+const onServer = {
+  models: three.models.map((m) => ({ ...m, prices: [{ tier: '', per: 'hour', ...byHour.rate }] })),
+  backends: three.backends.map((b) => ({ ...b, machine: SERVER_MACHINE })),
+  runsOn: {},
+} as unknown as BackendInfo
+it.each<[string, BackendInfo, Record<'m' | 'n', JobCheck> | null, string, object[]]>([
+  [
+    'what each costs, by the check of its model',
+    platform,
+    { m: { ok: true, ...cny(0.1) }, n: { ok: true, ...cny(0.5) } },
+    '预计花费 ¥1.20',
+    [cny(0.2), cny(1)],
+  ],
+  ['no price while a check has yet to answer, which 花费未知 says', platform, null, '花费未知', []],
+  [
+    'no price where a platform names none of one, which 花费未知 says too',
+    platform,
+    { m: { ok: true, ...cny(0.1) }, n: { ok: true } },
+    '花费未知',
+    [],
+  ],
+  [
+    'the rate of the server’s GPU, which it says to a member',
+    onServer,
+    { m: { ok: true, ...byHour }, n: { ok: true, ...byHour } },
+    '¥2.00/显卡小时',
+    ['m', 'n'].map((model) => ({ hourly: { ...byHour, card: expect.objectContaining({ model, count: 2 }) as unknown } })),
+  ],
+])('the grid’s form hands over with its cells %s', async (_, info, checks, says, prices) => {
+  vi.spyOn(api, 'check').mockImplementation((_id: string, recipe?: { model: string }) =>
+    checks ? Promise.resolve(checks[recipe?.model === 'n' ? 'n' : 'm']) : new Promise(() => undefined),
+  )
+  const recipe = made({ count: 2 })
+  const create = vi.fn()
+  const store = storeWith([picture('n1', recipe)], [], info)
+  store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, ...byHour } })
+  const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={info} roles={[]} create={create} />)
+  await page.settle()
+  for (const label of ['CFG', '模型', '1 个模型', 'Flux+']) await page.click(label)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成网格')
+  const handed = (create.mock.lastCall?.[2] as unknown[]).filter((price) => price !== undefined)
+  expect({ says: page.text().includes(says), handed }).toEqual({ says: true, handed: prices })
+})
+
+it('the run button of a picture that lacks 2 of its 4 says what those and a whole copy with another model cost, and carries each', async () => {
+  vi.spyOn(api, 'check').mockImplementation((_id: string, recipe?: { model: string }) =>
+    Promise.resolve({ ok: true, ...cny(recipe?.model === 'n' ? 0.5 : 0.1) }),
+  )
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const store = storeWith([picture('n1', made({ count: 4 }))], [], platform)
+  const failed = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', partial: { made: 2, of: 4 } } as const
+  store.set({ rev: 1, runs: new Map([['n1', failed]]) })
+  const others = [{ model: 'n', tier: '' }]
+  const page = mount(
+    <Inspector
+      {...{ store, tiers: new CardTiers(), actions, picks: { n1: others }, setPicks: none, sweep: none, deselect: none }}
+      inspected={{ kind: 'picture', id: 'n1' }}
+    />,
+  )
+  await page.settle(() => vi.advanceTimersByTime(400))
+  void runWithModels(store, 'n1', others)
+  await page.settle()
+  const [, options] = run.mock.calls[0] ?? []
+  expect({
+    says: page.text().includes('¥2.20'),
+    prices: options?.prices,
+    copies: options?.planned?.map((p) => p.price),
+  }).toEqual({ says: true, prices: { n1: cny(0.2) }, copies: [cny(2)] })
+})
+
 it('参数网格’s 纵轴 menu greys the kind the 横轴 has, saying it is used there', async () => {
   const recipe = made()
   const page = mount(
@@ -2362,6 +2300,21 @@ it('参数网格 on a platform’s model offers only what the model takes, 种�
   await page.click('种子')
   const roles = page.tagged('button').map((b) => b.role)
   expect(page.said().filter((_, i) => roles[i] === 'menuitemradio')).toEqual(['种子✓', '模型', '质量', '提示词'])
+})
+
+it.each([
+  ['with no words is held back for that, not as one that lacks a file', '', { says: true, held: true }],
+  ['with words is made', '渡轮', { says: false, held: false }],
+])('the grid of a picture %s', async (_, prompt, expected) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const recipe = made({ prompt })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)], [], three)} id="n1" recipe={recipe} backend={three} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.type('横轴的值', '3, 5')
+  const [text, held] = [page.text(), 'disabled' in (gridButton(page) ?? {})]
+  expect({ says: text.includes('还没有提示词'), held, lacks: /缺 \d 项|无法生成/.test(text) }).toEqual({ ...expected, lacks: false })
 })
 
 it('a sweep of a video counts its cells in 段', async () => {
@@ -2425,7 +2378,7 @@ it('offers the supported reference tier after a quality conflict without resubmi
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.click('改为最高质量')
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'reference' } } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'reference' } } }])
 })
 
 it('a picture at a 质量 its model has none of shows the setting as 不支持, with the highest the model has one click away', async () => {
@@ -2438,7 +2391,7 @@ it('a picture at a 质量 its model has none of shows the setting as 不支持, 
   const chip = page.tagged('button').find((b) => b['data-tip'] === '不支持：Half 没有质量「极速」')
   expect([chip?.class, page.said().includes('极速不支持')]).toEqual(['chip warn', true])
   await page.click('改为高质量')
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'high' } } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: { id: 'n1', recipe: { tier: 'high' } } }])
 })
 
 it('全部生成 of pictures at a 质量 their model has none of offers the highest it has for all of them in one step', async () => {
@@ -2456,7 +2409,7 @@ it('全部生成 of pictures at a 质量 their model has none of offers the high
   await page.click('全部重新生成')
   await page.click('改为高质量')
   const high = (id: string) => ({ id, recipe: { tier: 'high' } })
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [high('a'), high('b')] } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipes', args: { items: [high('a'), high('b')] } }])
 })
 
 /** 参数网格 of a Base picture at 高 with models across and 质量 down, 最高 picked too, its model menu open. */
@@ -2589,9 +2542,9 @@ it.each([
       badge: page.tagged('span').some((s) => s['data-tip'] === `缺 1 项：模型库里没有这个 ${kind}`),
     }
     await page.click(`移除这个 ${kind}`)
-    expect({ shown, sent: execute.mock.calls.map(([call]) => call) }).toEqual({
+    expect({ shown, sent: commandsOf(execute) }).toEqual({
       shown: { name: true, weight: true, badge: true },
-      sent: [{ command: 'image.setRecipes', args: { items: [{ id: 'n1', recipe: expect.objectContaining({ refs: [] }) }] } }],
+      sent: [{ command: 'image.setRecipe', args: { id: 'n1', recipe: expect.objectContaining({ refs: [] }) } }],
     })
   },
 )

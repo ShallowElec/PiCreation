@@ -1,7 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
 import type * as Bridge from '../bridge'
 import { api } from '../bridge'
@@ -50,6 +50,7 @@ vi.mock('../bridge', () => ({
   randomId: () => 'job-1',
   api: {
     exportProject: vi.fn(),
+    cleanUnused: vi.fn(() => Promise.resolve({ count: 0, bytes: 0 })),
     importProject: vi.fn(() => Promise.resolve({ navigate: '/p/fedcba9876543210/' })),
     forgetProject: vi.fn(() => Promise.resolve()),
     openProject: vi.fn(() => Promise.resolve(null)),
@@ -141,6 +142,16 @@ it('saves what was typed here before another project opens, and again before a s
 })
 
 it.each([
+  ['导出', '未导出', () => projects.export({ dir: '/projects/harbor', name: '雾港', open: true }), api.exportProject],
+  ['清理未使用的文件', '未清理', () => projects.clean(() => undefined), api.cleanUnused],
+])('%s of the open project is not done without an edit that cannot be saved, which it says', async (_, not, act, asked) => {
+  onTestFinished(register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) }))
+  vi.mocked(asked).mockClear()
+  await act()
+  expect([vi.mocked(asked).mock.calls, vi.mocked(toast).mock.lastCall]).toEqual([[], [`剧本：未连接，${not}`]])
+})
+
+it.each([
   ['the first of the others that opens', ['/projects/a', '/projects/b', '/projects/c'], ['/projects/a', '/projects/b'], 0],
   ['a new one, as none of them opens', ['/projects/a'], ['/projects/a'], 1],
 ])('for the open project to go, opens in its place %s', async (_, others, tried, made) => {
@@ -209,6 +220,28 @@ it('does not delete the open project while it is being exported, nor opens anoth
   const removing = projects.removeOpen({ key: 'k', dir, name, forget: false, keyed: false }, ['/projects/a'])
   await expect(removing).rejects.toThrow('请等待导出完成')
   expect(api.openProject).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['导出', () => projects.export(harbor), 'exportProject'],
+  ['清理', () => projects.clean(() => undefined), 'cleanUnused'],
+] as const)('%s waits for what is still being saved here, and says what could not be', async (then, act, asked) => {
+  vi.mocked(api.exportProject).mockResolvedValue({})
+  const call = vi.mocked(api[asked]).mockClear()
+  const saving = Promise.withResolvers<boolean>()
+  const made = '局部重绘：正在保存'
+  const forget = register({ left: () => made, save: () => saving.promise })
+  const first = act()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const before = call.mock.calls.length
+  saving.resolve(true)
+  await first
+  expect([before, call.mock.calls.length]).toEqual([0, 1])
+  forget()
+  const drop = register({ left: () => made, save: () => Promise.resolve(false) })
+  await act()
+  drop()
+  expect([call.mock.calls.length, vi.mocked(toast).mock.lastCall?.[0]]).toEqual([1, `${made}，未${then}`])
 })
 
 it.each<[string, (answer: PromiseWithResolvers<{ download: string }>) => void, string[]]>([

@@ -76,7 +76,6 @@ import { ownFolder, shownEvent } from './ownFolder'
 import { isFor, isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
 import { codePage } from './codePage'
-import { isFull, reasonOf } from './diskFloor'
 import { accountOf, PRINCIPAL_HEADER, principalFor, refusal, REQUEST_HEADER } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
@@ -91,8 +90,10 @@ import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Events, type Hello, type Update
 import type { Principal, Scope } from './shared/auth'
 import { ASSET_TYPES } from './shared/image'
 import { ACCOUNT_HEADER } from './shared/calls/worker'
+import { inWords, UNKNOWN } from './shared/reason'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 import { isThumbWidth } from './shared/thumbs'
+import { told } from './told'
 
 export interface ServeOptions {
   /** 127.0.0.1 to serve this machine only; another address or 0.0.0.0 to serve a network. */
@@ -204,7 +205,8 @@ const json = (res: ServerResponse, status: number, value: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value ?? null))
 const fail = (res: ServerResponse, status: number, error: string) => json(res, status, { error })
 /** A failed call: the message, and the code a client acts on. */
-const failCall = (res: ServerResponse, status: number, code: ErrorCode, error: string) => json(res, status, { error, code })
+const failCall = (res: ServerResponse, status: number, code: ErrorCode, error: string, detail?: string) =>
+  json(res, status, { error, code, detail })
 
 /**
  * Turns away a request without the token: a person who opened the address in a browser reads why on a page, a
@@ -530,8 +532,12 @@ export async function serve(
   }, EXPIRY_SWEEP_MS)
   sweep.unref()
 
-  /** What a person hears of `error`; on a server a full disk is one they cannot make room on. */
-  const told = (error: unknown) => reasonOf(error, principalHeader !== undefined)
+  /**
+   * Answers with what the person is told of `error`; on a server a full disk is one they cannot make room on, and only its
+   * `owner` is told a folder of it.
+   */
+  const failed = (res: ServerResponse, { code, message, detail }: KernelError) => failCall(res, STATUS[code], code, message, detail)
+  const failure = (error: unknown, owner = false) => told(error, principalHeader !== undefined, owner)
 
   /** Answers 403 with why, unless `principal` has `scope`. */
   const allowed = (res: ServerResponse, principal: Principal, scope: Scope) => {
@@ -558,16 +564,13 @@ export async function serve(
       }
       json(res, 200, await kernel.dispatch(name, args, ctx))
     } catch (error) {
+      const answer = failure(error, principal.scopes.includes('admin'))
       // Expected failures, such as a remote machine being away, are one line each; only a bug's stack helps. The line
       // gives the code and not the message, which may quote a machine's address and user, as an ssh failure does.
-      if (error instanceof KernelError || error instanceof Unreachable) {
-        const code = error instanceof KernelError ? error.code : 'unavailable'
-        console.warn(`[rpc] ${name}: ${code}`)
-        return failCall(res, STATUS[code], code, told(error))
-      }
-      console.error('[rpc]', name, error)
-      if (isFull(error)) return failCall(res, STATUS.unavailable, 'unavailable', told(error))
-      failCall(res, 500, 'internal', told(error))
+      if ((error instanceof KernelError && error.code !== 'internal') || error instanceof Unreachable)
+        console.warn(`[rpc] ${name}: ${answer.code}`)
+      else console.error('[rpc]', name, error)
+      failed(res, answer)
     }
   }
 
@@ -576,10 +579,9 @@ export async function serve(
     try {
       json(res, 200, await kernel.admin(name, JSON.parse((await body(req, RPC_BODY_LIMIT)).toString('utf8') || '[]')))
     } catch (error) {
-      if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
       if (error instanceof SyntaxError || error instanceof TooLarge) return failCall(res, 400, 'invalid', error.message)
-      console.error('[admin]', name, error)
-      failCall(res, 500, 'internal', error instanceof Error ? error.message : String(error))
+      if (!(error instanceof KernelError)) console.error('[admin]', name, error)
+      failed(res, failure(error, true))
     }
   }
 
@@ -623,7 +625,7 @@ export async function serve(
         // Their budget and keys, which what the agent spends weighs on.
         await kernel.loadPerson(accountOf(principal))
       } catch (error) {
-        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        if (error instanceof KernelError) return failed(res, failure(error))
         throw error
       }
     }
@@ -702,7 +704,7 @@ export async function serve(
     } catch (error) {
       // A client that went away mid-file is not a failure of the worker's.
       if (res.destroyed) return
-      if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+      if (error instanceof KernelError) return failed(res, failure(error))
       throw error
     }
   }
@@ -848,7 +850,7 @@ export async function serve(
       try {
         await access.like(picture, viewer, liked, name)
       } catch (error) {
-        return fail(res, 400, error instanceof Error ? error.message : String(error))
+        return fail(res, 400, inWords(error) ?? UNKNOWN)
       }
       return json(res, 200, access.view(viewer))
     }
@@ -957,7 +959,7 @@ export async function serve(
         // What is theirs is the gateway's, and read before anything of theirs is answered or pushed to them.
         await kernel.loadPerson(accountOf(principal))
       } catch (error) {
-        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        if (error instanceof KernelError) return failed(res, failure(error))
         throw error
       }
     }
@@ -986,7 +988,7 @@ export async function serve(
       try {
         return json(res, 200, forProject ? { id: await kernel.importMedia(file) } : { upload: await kernel.uploadMaterial(file) })
       } catch (error) {
-        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, told(error))
+        if (error instanceof KernelError) return failed(res, failure(error))
         if (error instanceof TooLarge) return failCall(res, 413, 'invalid', error.message)
         throw error
       }
@@ -1056,7 +1058,7 @@ export async function serve(
   server.on('request', (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch((error: unknown) => {
       console.error('[http]', req.method, req.url, error)
-      if (!res.headersSent) fail(res, 500, told(error))
+      if (!res.headersSent) failed(res, failure(error))
       else res.end()
     })
   })

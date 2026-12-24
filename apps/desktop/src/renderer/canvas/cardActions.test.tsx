@@ -1,6 +1,7 @@
 import type { BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
 import { api } from '../bridge'
@@ -77,6 +78,7 @@ function page(scopes: string[], recipe: boolean) {
       backend,
       contributions: { entries: [] },
       plugins: { plugins: [] },
+      models: { models: [] },
       downloads: { downloads: [] },
       preferences: { keys: {} },
       principal: { scopes },
@@ -112,19 +114,26 @@ it.each([
   })
 })
 
-it('a picture whose run button waits for a job it lost can still be made anew from ⋯, at the price of it and its steps', async () => {
-  const calls: string[] = []
-  vi.spyOn(api, 'run').mockImplementation(async ([id], how) => (calls.push(`run ${id}${how?.anew ? ' anew' : ''}`), {}))
+const usd = (amount: number) => ({ amount, currency: 'USD' })
+const fal = { task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }
+it.each<[string, Omit<StepCheck, 'id'>, string]>([
+  ['at the price of it and its steps', { costs: [usd(0.04)] }, '重新生成 约 US$0.64'],
+  ['saying so of a step whose price nobody knows', { costs: [], unpriced: [fal] }, '重新生成 约 US$0.60 + 价格未知'],
+])('a picture whose run button waits for a job it lost can still be made anew from ⋯, %s', async (_, check, said) => {
+  vi.useFakeTimers()
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
   const store = stepped('灯塔', true)
-  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', costs: [{ amount: 0.04, currency: 'USD' }] }], true)
+  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', shown: {}, ...check }], true)
   const m = {
     id: 'm',
     backend: 'c',
     name: 'M',
     tiers: [''],
     capabilities: [],
-    prices: [{ tier: '', amount: 0.6, currency: 'USD', per: 'run' }],
+    prices: [{ tier: '', amount: 0.3, currency: 'USD', per: 'run' }],
   }
+  // The platform declares what its first size costs, and asks twice that for this one.
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.6) })
   store.set({
     backend: { models: [m], backends: [{ id: 'c', ready: true, cloud: true, name: '云平台' }], runsOn: {} } as never,
     runs: new Map([['p', { node: 'p', state: 'failed', kind: 'generate', message: '', interrupted: true, request: 'r1' }]]),
@@ -135,9 +144,13 @@ it('a picture whose run button waits for a job it lost can still be made anew fr
   expect(anew()).toBeUndefined()
   store.set({ openRequests: [{ id: 'r1', title: '生成', node: 'p', kind: 'generate', at: 1, status: 'lost', reconnects: true }] })
   await toolbar.settle()
-  expect(anew()).toMatch(/^重新生成 约 US\$0\.64/)
+  expect(anew()).not.toContain('US$')
+  await toolbar.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(anew()?.startsWith(said)).toBe(true)
   await toolbar.click(anew()!)
-  expect(calls).toEqual(['run p anew'])
+  const carried = { shown: { p: { s: { places: {}, cost: check.costs } } }, prices: { p: { cost: usd(0.6) } } }
+  expect(run.mock.calls).toEqual([[['p'], { anew: true, ...carried }]])
 })
 
 it('a picture whose edit steps lost a job offers to wait for that alone', async () => {
@@ -303,23 +316,32 @@ it.each([
   expect(offered ? sent.mock.calls : null).toEqual(runs)
 })
 
-it('继续 says what the steps it runs cost together, up to the first that cannot run', async () => {
+it('继续 says what the steps it runs cost together, up to the first that cannot run, and carries the price of those alone', async () => {
   vi.useFakeTimers()
+  const sent = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  sent.mockClear()
   const store = stepped('灯塔', false)
   const { p } = store.state.doc.nodes as unknown as Record<'p', { params: { steps: { id: string }[] } }>
   const steps = ['a', 'b', 'c', 'd'].map((id) => ({ ...p.params.steps[0], id }))
   store.set({ doc: { nodes: { p: { ...p, params: { ...p.params, steps } } }, edges: {} } as never })
   const costs = [{ amount: 0.04, currency: 'USD' }]
   vi.spyOn(api, 'checkSteps').mockResolvedValue([
-    { id: 'a', costs },
-    { id: 'b', costs },
-    { id: 'c', costs, blocker: '还没有填写指令' },
-    { id: 'd', costs },
+    { id: 'a', costs, shown: {} },
+    { id: 'b', costs, shown: {} },
+    { id: 'c', costs, shown: {}, blocker: '还没有填写指令' },
+    { id: 'd', costs, shown: {} },
   ])
   const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, same: none, reference: none }} />)
   await toolbar.settle(() => vi.advanceTimersByTime(1000))
   vi.useRealTimers()
-  expect(toolbar.said().find((name) => name.startsWith('继续'))).toMatch(/^继续 约 US\$0\.08/)
+  const offered = toolbar.said().find((name) => name.startsWith('继续'))
+  await toolbar.click(offered!)
+  await toolbar.settle()
+  const shown = { places: {}, cost: costs }
+  expect([offered, sent.mock.calls]).toEqual([
+    expect.stringMatching(/^继续 约 US\$0\.08/),
+    [['p', null, { shown: { a: shown, b: shown } }]],
+  ])
 })
 
 it.each<[string, () => Promise<string | null>, 'given' | 'file']>([
@@ -656,6 +678,7 @@ async function workflowMenu(
       envs,
       contributions: { entries: [] },
       plugins: { plugins: [] },
+      models: { models: [] },
       downloads: { downloads: [] },
       preferences: { keys: {} },
       principal: { scopes: ['view', 'edit', 'run'] },

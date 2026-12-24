@@ -26,6 +26,14 @@ export interface UndoParts {
 export const undoTarget = (actor: Actor, account: string | undefined): UndoTarget | undefined =>
   account !== undefined ? { account } : actor === 'user' ? undefined : { actor }
 
+const VISIT = 'visit:'
+
+/**
+ * The bus's turn for the writes of a person's one `visit` to a field. It is named apart from the turns of agents and
+ * plugins, so a page's write never joins one of those, and the person is never told their own typing was a turn.
+ */
+export const visitTurn = (visit: string): string => `${VISIT}${visit}`
+
 /**
  * Undoes as `actor`, the person at page `client`, the newest step of theirs (`undoTarget`), or with `turn` that turn's
  * newest step; with `step`, only while that is the step that last wrote at that revision (`Travel.step`). A step whose
@@ -61,7 +69,7 @@ export async function undoAsking(
   if (!preview || removed.length === 0) return undo(given)
   const seen = bus.rev
   const answer = await parts.ask({
-    title: `${preview.turn === undefined ? '撤销这一步会删掉别人' : '撤销这一轮会删掉你'}之后改过的 ${removed.length} 处`,
+    title: `${preview.turn === undefined || preview.turn.startsWith(VISIT) ? '撤销这一步会删掉别人' : '撤销这一轮会删掉你'}之后改过的 ${removed.length} 处`,
     details: removed.map((c) => ({ type: 'text', text: named(bus.document, c) })),
     accept: '仍要撤销',
     decline: '保留',

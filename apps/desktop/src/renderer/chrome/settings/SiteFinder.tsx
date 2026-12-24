@@ -7,6 +7,7 @@
  */
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { DeviceInfo } from '@picreation/kernel/shared/gateway'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { LocalPort, Shell } from '../../../shared/shell'
@@ -16,6 +17,7 @@ import { api } from '../../bridge'
 import { gateway, onGateway, onGatewayOpen } from '../../gateway'
 import { ArrowForward, Check, Copy, Download, Folder, IconButton, PluginImage } from '../../icons'
 import { Chip, Status, Unavailable } from '../../ui/labels'
+import { Said } from '../../said'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -42,7 +44,7 @@ export function SiteFinder({
   askedOf?: (offered: string | undefined) => Asked
 }) {
   const [found, setFound] = useState<Found | 'looking' | null>(null)
-  const [refused, setRefused] = useState<string>()
+  const [refused, setRefused] = useState<Worded>()
   // An answer for an address pasted before the last one would show files of a page the field no longer names.
   const asked = useRef('')
   const field = useRef<HTMLInputElement>(null)
@@ -79,7 +81,12 @@ export function SiteFinder({
           </IconButton>
         </span>
         {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
-        {found && found !== 'looking' && 'problem' in found && <p className="bad">{found.problem}</p>}
+        {found && found !== 'looking' && 'problem' in found && (
+          <>
+            <p className="bad">{found.problem.message}</p>
+            <Said text={found.problem.detail} />
+          </>
+        )}
         {found && found !== 'looking' && 'offer' in found && (
           <OfferFiles
             offer={found.offer}
@@ -88,7 +95,8 @@ export function SiteFinder({
             onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)}
           />
         )}
-        {refused && <p className="bad">{refused}</p>}
+        {refused && <p className="bad">{refused.message}</p>}
+        <Said text={refused?.detail} />
       </div>
     </Group>
   )

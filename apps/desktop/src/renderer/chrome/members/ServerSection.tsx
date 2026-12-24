@@ -7,8 +7,8 @@
 import { useEffect, useState } from 'react'
 import type { Cost } from '@picreation/plugin-api'
 import type { ServerSettings } from '@picreation/kernel/shared/gateway'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
-import { reason } from '../../actions/commands'
 import { gateway } from '../../gateway'
 import { IconButton } from '../../icons'
 import { useStore, type Store } from '../../store'
@@ -35,20 +35,20 @@ interface Worker {
 
 export function ServerSection({ store }: { store: Store }) {
   const disk = useStore(store, (s) => s.serverDisk)
-  const [worker, setWorker] = useState<Worker | string | null>(null)
+  const [worker, setWorker] = useState<Worker | { failed: Worded } | null>(null)
   const [settings, setSettings] = useState<ServerSettings | null>(null)
   useEffect(() => {
     void gateway['server.disk']().then((serverDisk) => store.set({ serverDisk }), act.failed)
     void gateway['server.settings']().then(setSettings, act.failed)
     Promise.all([onWorker('workerHello'), onWorker('downloadsAnyone'), onWorker('carriedAnyone')]).then(
       ([hello, anyone, flows]) => setWorker({ rate: hello.rate, anyone, flows }),
-      (error: unknown) => setWorker(reason(error)),
+      (error: unknown) => setWorker({ failed: act.wordsOf(error) }),
     )
   }, [store])
-  const told = (change: Partial<Worker>) => setWorker((shown) => (typeof shown === 'object' && shown ? { ...shown, ...change } : shown))
+  const told = (change: Partial<Worker>) => setWorker((shown) => (shown && !('failed' in shown) ? { ...shown, ...change } : shown))
   /** Saves the GPU rate, which a field saves as it is left, so a notice says it did, with 撤销 back to the one before. */
   const setRate = (amount: number | null, undone = false) => {
-    const before = typeof worker === 'object' && worker ? worker.rate : null
+    const before = worker && !('failed' in worker) ? worker.rate : null
     const rate = amount === null ? null : { amount, currency: CURRENCY }
     void onWorker('setGpuRate', rate).then(() => {
       told({ rate })
@@ -82,7 +82,7 @@ export function ServerSection({ store }: { store: Store }) {
         </Group>
       )}
       <Group title="显卡与下载">
-        {typeof worker === 'object' && worker ? (
+        {worker && !('failed' in worker) ? (
           <>
             <Setting store={store} id="gpuRate">
               <AmountField
@@ -102,8 +102,8 @@ export function ServerSection({ store }: { store: Store }) {
             </Setting>
           </>
         ) : (
-          typeof worker === 'string' && (
-            <Foot text={worker} bad>
+          worker && (
+            <Foot text={worker.failed.message} detail={worker.failed.detail} bad>
               {null}
             </Foot>
           )
@@ -121,7 +121,7 @@ export function ServerSection({ store }: { store: Store }) {
               >
                 −
               </IconButton>
-              <span className="ui-mono">{minutes} 分钟</span>
+              <span className="ui-digits">{minutes} 分钟</span>
               <IconButton
                 label={`多 ${STEP} 分钟`}
                 small

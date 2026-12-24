@@ -187,6 +187,7 @@ export function AddPanel({
   const envs = useStore(store, (s) => s.envs)
   const { entries } = useStore(store, (s) => s.contributions)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const recent = useStore(store, (s) => s.preferences.recentAdds)
   const context = useWhenContext(store)
   const keymap = useKeymap(store)
@@ -199,8 +200,9 @@ export function AddPanel({
   const [now] = useState(() => Date.now())
   const model = useStore(store, (s) => newPictureRecipe(s.settings, s.backend).model)
   const rows = useMemo(
-    () => addRows({ from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked }),
-    [from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked],
+    () =>
+      addRows({ from, mayEdit, mayInstall, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked }),
+    [from, mayEdit, mayInstall, doc, backend, envs, entries, context, keymap, solo, canEdit, query, model, now, pasteBlocked],
   )
   const shown = shownRows(rows, shortcut || category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row

@@ -1,9 +1,11 @@
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { register } from '../unsaved'
 import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './ConnectionNotice'
 
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
@@ -48,6 +50,18 @@ it.each([
   expect(page.links()).toEqual([way])
 })
 
+it('hands over what was typed and is not saved, once the project is gone', async () => {
+  const writeText = vi.fn(() => Promise.resolve())
+  vi.stubGlobal('navigator', { ...navigator, platform: 'Linux', clipboard: { writeText } })
+  const words = ['镜头 1 的画面\n灯灭着', '「海边」的提示词\n雾']
+  const forget = register({ left: () => '剧本：未连接', save: () => Promise.resolve(false), words: () => words })
+  const page = mount(<ProjectClosed reason="阿明 删除了这个项目" />)
+  forget()
+  expect(page.text()).toContain('阿明 删除了这个项目，有修改没有保存')
+  await page.click('复制文字')
+  expect(writeText).toHaveBeenCalledWith('镜头 1 的画面\n灯灭着\n\n「海边」的提示词\n雾')
+})
+
 it.each([
   ['whose account the owner disabled', 'disabled', '你的账号已被所有者停用'],
   ['whose account the owner deleted', 'deleted', '你的账号已被所有者删除'],
@@ -60,7 +74,7 @@ it.each([
 it('a page that could not start says why and loads again on 重试', async () => {
   const reload = vi.fn()
   vi.stubGlobal('location', { reload })
-  const page = mount(<StartFailed reason="页面版本过旧，请刷新" />)
+  const page = mount(<StartFailed why={{ message: '页面版本过旧，请刷新' }} />)
   expect(page.text()).toContain('页面版本过旧')
   await page.click('重试')
   expect(reload).toHaveBeenCalledOnce()

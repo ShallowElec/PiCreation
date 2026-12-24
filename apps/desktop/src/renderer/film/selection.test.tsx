@@ -1,7 +1,9 @@
 /** What is selected goes along between the pages of a film: the canvas, 剧本, 分镜 and 剪辑. */
 import type { Session } from '@picreation/kernel/shared/api'
 import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film } from '@picreation/kernel/shared/film'
+import { storedCut } from '@picreation/kernel/shared/followCut'
 import { IMAGE } from '@picreation/kernel/shared/image'
+import { emptyCut } from '@picreation/kernel/shared/timeline'
 import { act, type ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 import { useScene } from '../canvas/hooks/useScene'
@@ -24,15 +26,18 @@ vi.mock('../chrome/Flyout', () => ({ Flyout: ({ children }: { children: ReactNod
 
 /**
  * The shots s1 to s4: s1, s2 and s4 have the cards c1, c2 and c4, and s2 a second one, c5. The clips k1 and k3 are s1's
- * and s3's, k2 and k5 both s2's. The card photo and the clip still are no shot's.
+ * and s3's, k2 and k5 both s2's. The card photo and the clip still are no shot's. A clip is read out by its shot and its
+ * length, so each has a length of its own.
  */
 const cards: [id: string, shot?: string][] = [['photo'], ['c1', 's1'], ['c2', 's2'], ['c4', 's4'], ['c5', 's2']]
 const clips: [id: string, shot?: string][] = [['k1', 's1'], ['k2', 's2'], ['k5', 's2'], ['k3', 's3'], ['still']]
+const cut = clips.map(([id, shotId], i) => ({ ...makePicture(24), id, name: shotId ?? id, frames: 72 + i, ...(shotId && { shotId }) }))
+const readOut = (id: string) => cut.flatMap((clip) => (clip.id === id ? `${clip.name}，${clip.frames} 帧` : []))[0]!
 
 function filmStore() {
   const episode = emptyEpisode('episode', '第 1 集')
   episode.story.shots = ['s1', 's2', 's3', 's4'].map((id) => ({ ...newShot({ action: id }), id }))
-  episode.cuts[0]!.clips = clips.map(([id, shotId]) => ({ ...makePicture(24), id, name: id, ...(shotId && { shotId }) }))
+  episode.cuts = [storedCut({ ...emptyCut('cut'), clips: cut })]
   const film: Film = { ...readFilm({}).film, episodes: [episode] }
   const picture = { recipe: null, results: [], current: 0, size: 320 }
   const nodes = [
@@ -65,7 +70,7 @@ let selectCards: (ids: ReadonlySet<string>) => void = () => undefined
 function Canvas({ store }: { store: Store }) {
   const [selection, setSelection] = useSelection(store)
   const doc = useStore(store, (s) => s.doc)
-  const { selected, byId } = useScene(doc, null, selection, view, NONE, NONE, [])
+  const { selected, byId } = useScene(doc, null, selection, view, NONE, [])
   useKeepSelection(store, selected, byId)
   selectCards = setSelection
   return null
@@ -97,7 +102,7 @@ const pages: Record<Workspace, { choose(shown: Shown, id: string): Promise<void>
     selected: (shown) => shown.tagged('article').flatMap((row, i) => (row.class?.includes(' selected') ? [`s${i + 1}`] : [])),
   },
   edit: {
-    choose: (shown, id) => (id ? shown.click(`${id}，72 帧`) : shown.fire('pointerdown', 'film-lane')),
+    choose: (shown, id) => (id ? shown.click(readOut(id)) : shown.fire('pointerdown', 'film-lane')),
     selected: (shown) => shown.tagged('button').flatMap((b) => (b.class?.endsWith(' selected') ? [b['data-film-clip'] ?? '?'] : [])),
   },
 }
@@ -174,7 +179,7 @@ it('a shot deleted from its menu leaves another that is selected as it is', asyn
   const shown = mount(<Page store={store} />)
   await shown.click('镜头 3 更多操作')
   await shown.click('删除镜头')
-  expect([shown.text().includes('删除镜头 3？'), pages.board.selected(shown, store)]).toEqual([true, ['s1']])
+  expect([shown.text().includes('删除镜头 3，同时删除 1 个剪辑片段？'), pages.board.selected(shown, store)]).toEqual([true, ['s1']])
 })
 
 it('× closes the details of a shot on 分镜, which stays selected, and the head opens them again', async () => {

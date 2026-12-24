@@ -11,7 +11,7 @@ import { mount } from '../fakeDom'
 import { gateway } from '../gateway'
 import { holdModal } from '../modal'
 import { Store, type Workspace } from '../store'
-import { register } from '../unsaved'
+import { endsInEdit, register } from '../unsaved'
 import { DeliveryHost } from './ExportCard'
 import { Header, presenceLabel, VIEW_ONLY } from './Header'
 
@@ -137,19 +137,14 @@ it.each([
   expect(mount(<Header store={page({ at })} />).headings()).toEqual([name])
 })
 
-it('shows the page pressed as the one to come until this one is saved', async () => {
-  const { promise, resolve } = Promise.withResolvers<boolean>()
-  const release = register({ left: () => '剧本：正在保存', save: () => promise })
-  const shown = mount(<Header store={page({ at: 'script' })} />)
-  const look = () => ['aria-current', 'aria-busy'].map((state) => shown.said().filter((_, i) => shown.tagged('button')[i]?.[state]))
-  await shown.click('剪辑')
-  const during = look()
-  await shown.settle(() => resolve(true))
-  release()
-  expect([during, look()]).toEqual([
-    [['剧本'], ['剪辑']],
-    [['剪辑'], []],
-  ])
+it('画布 leads back to the canvas from a picture’s page, and does nothing on the canvas itself', async () => {
+  const store = page()
+  const shown = mount(<Header store={store} />)
+  await shown.click('画布')
+  const onCanvas = store.state.leavePicture
+  await shown.settle(() => store.set({ edited: { node: 'p', step: null } }))
+  await shown.click('画布')
+  expect([onCanvas, store.state.leavePicture]).toEqual([false, true])
 })
 
 it('goes to the page pressed', async () => {
@@ -251,17 +246,13 @@ it.each([
   ).toBe(named)
 })
 
-it('opens another episode from the list of them, once what waited here is saved', async () => {
+it('opens another episode from the list of them, though something here cannot be saved', async () => {
   const store = page({ at: 'script', episodes: 2 })
-  const steps: string[] = []
-  const save = async () => steps.push(`saved in ${store.state.opened.episode ?? 'the first'}`) > 0
-  const release = register({ left: () => '剧本：正在保存', save })
+  onTestFinished(register({ left: () => '剧本：未连接', save: () => Promise.resolve(false) }))
   const shown = mount(<Header store={store} />)
   await shown.click('第 1 集')
   await shown.click('第 2 集')
-  await shown.settle()
-  release()
-  expect([steps, store.state.opened.episode]).toEqual([['saved in the first'], 'episode-2'])
+  expect(store.state.opened.episode).toBe('episode-2')
 })
 
 it('makes an episode under the name asked for in the menu, with the next number as its first', async () => {
@@ -337,6 +328,27 @@ it('leads to the notice about what is not saved, which says more and has the way
   await shown.click('未保存')
   release()
   expect([found.mock.lastCall, focus.mock.calls.length]).toEqual([['.film-save-issue'], 1])
+})
+
+it('saves again what no notice is about, as what was typed on a picture’s page', async () => {
+  const save = vi.fn(() => Promise.resolve(true))
+  const release = register({ left: () => '局部重绘：磁盘已满', save, hasFailed: () => true })
+  const shown = mount(<Header store={page()} />)
+  vi.spyOn(document, 'querySelector').mockReturnValue(null)
+  await shown.click('未保存')
+  release()
+  expect(save).toHaveBeenCalledOnce()
+})
+
+it('says why, and what the system said of it, where a mask stored again from there fails again', async () => {
+  const tell = vi.spyOn(commands, 'tell').mockReturnValue()
+  const detail = "ENOSPC: no space left on device, open 'x'"
+  const shown = mount(<Header store={page()} />)
+  await shown.settle(() => void endsInEdit({ name: '局部重绘', card: 'p', place: 'p', store: () => Promise.reject(new Error(detail)) }))
+  vi.spyOn(document, 'querySelector').mockReturnValue(null)
+  await shown.click('未保存')
+  await shown.settle()
+  expect(tell.mock.calls).toEqual([[{ message: '局部重绘：磁盘空间不足，腾出空间后重试', detail }]])
 })
 
 it('writes a project’s file again on 重试', async () => {

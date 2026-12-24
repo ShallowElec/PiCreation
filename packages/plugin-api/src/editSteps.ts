@@ -1,9 +1,9 @@
 /**
  * Edit steps: what a plugin's host code implements for each step its manifest declares under `contributes.editSteps`.
  * A step reads one picture or video (the output of the step before it) and writes one or more variants of its own into
- * a folder the app gives it; the user picks one. The app owns the timeline, the panel and the overlay tools; a runner
- * only plans and runs. Files are exchanged by path; `image` has the app decode, encode and resize pixels, so a plugin's
- * process needs no native code of its own.
+ * a folder the app gives it; the user picks one. The app owns the row of states, the panel and the overlay tools; a
+ * runner only plans and runs. Files are exchanged by path; `image` has the app decode, encode and resize pixels, so a
+ * plugin's process needs no native code of its own.
  */
 import type { CancelSignal, Cost, JobState, Made, Progress } from './backend'
 
@@ -41,7 +41,7 @@ export interface EngineCall {
   /**
    * 'image-to-image' or 'inpaint' for a `redraw`, which the app checks as it runs one: on `model` or else the recipe's,
    * with every tile it would draw counted. 'instruct-edit' for one in instruct mode, checked at the size its model
-   * draws the region at.
+   * draws the region at. 'erase' for one in erase mode, which gets the whole picture.
    */
   task: string
   /** For a redraw, the size of the picture it draws again. */
@@ -73,15 +73,19 @@ export interface StepPlan {
 /** A redraw through the app: it picks the region, the size the engine draws at and the tiles, and blends the result back. */
 export interface RedrawRequest {
   input: string
-  /** A grayscale PNG the input's size: white is redrawn, black kept. Left out, the whole picture. */
+  /** A grayscale PNG the input's size: white is redrawn, black kept. Left out, the whole picture; an erase needs one. */
   mask?: string
   prompt: string
   /** How far the redrawn area may move from what is there, 0–1; an instruction edit does not use it. */
   strength: number
   /** `null` lets the engine pick one. */
   seed: number | null
-  /** 'redraw' (init + strength) or 'instruct' (picture as reference + instruction, model with task 'instruct-edit'). */
-  mode?: 'redraw' | 'instruct'
+  /**
+   * 'redraw' (init + strength), 'instruct' (picture as reference + instruction, model with task 'instruct-edit') or
+   * 'erase' (what the mask marks goes, model with task 'erase'), which makes one picture and uses no prompt, strength
+   * or seed.
+   */
+  mode?: 'redraw' | 'instruct' | 'erase'
   model?: string
   count?: number
 }

@@ -1,5 +1,6 @@
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import { libraryThumbUrl, thumbUrl, type ProjectSummary, type RunState, type Session } from '@picreation/kernel/shared/api'
+import { activeEpisode, replaceEpisode } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import type { Recipe } from '@picreation/kernel/shared/image'
@@ -9,6 +10,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useHosting } from '../collaboration/Collaboration'
 import { mount } from '../fakeDom'
+import { useFilm, type FilmEditor } from '../film/project'
 import * as shell from '../shell'
 import { Store } from '../store'
 import { useToasts, type Toast } from '../toast'
@@ -36,6 +38,7 @@ const { storages } = vi.hoisted(() => {
 })
 
 vi.mock(import('../collaboration/Collaboration'), async (original) => ({ ...(await original()), useHosting: vi.fn(() => false) }))
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 vi.mock('../popover', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   Popover: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -85,6 +88,19 @@ function homeStore(over: object = {}) {
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ home: true })
   return store
+}
+
+/** Writes the script of the project, which the kernel never answers for. */
+function writeScript(store: Store, script: string) {
+  vi.spyOn(api, 'execute').mockReturnValue(new Promise(() => undefined))
+  let editor!: FilmEditor
+  function Page() {
+    editor = useFilm(store)
+    return null
+  }
+  mount(<Page />)
+  const episode = activeEpisode(editor.film)
+  return editor.change(replaceEpisode(editor.film, { ...episode, story: { ...episode.story, script } }))
 }
 
 let toasts: Toast[] = []
@@ -222,6 +238,7 @@ it.each<[string, (store: Store) => void]>([
   ['people are let into it', () => vi.mocked(useHosting).mockReturnValue(true)],
   ['its empty canvas holds words', (store) => store.set({ start: { recipe: { prompt: '海边的灯塔' } as Recipe } })],
   ['a new picture in it is not made yet', (store) => store.set({ drafts: [{ recipe: { prompt: '海边的灯塔' } } as act.Draft] })],
+  ['its script is not saved yet', (store) => void writeScript(store, '灯塔亮了。')],
 ])('lists the open project though it is empty, and makes another, while %s', async (_, holding) => {
   const empty = { name: '未命名项目', dir: '/projects/empty' }
   vi.spyOn(api, 'listProjects').mockResolvedValue([item({ ...empty, open: true, pictures: 0, bytes: 0, cover: undefined })])

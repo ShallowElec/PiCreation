@@ -9,7 +9,7 @@ import { homedir, tmpdir, uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
-import type { CheckResult, Choice, ModelEntry } from '@picreation/plugin-api'
+import type { CheckResult, Choice, ModelChoice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { ShellMessage } from './cli'
 import { useProxy } from './download'
@@ -701,7 +701,7 @@ it.each([
 async function pathsWorker(
   data: string,
   failure = (_plugin: string) => `cannot open ${join(data, 'models', 'x.safetensors')}`,
-  flow: Pick<Choice, 'id' | 'formerIds'> = { id: `workflow:${data}/flows/a.json` },
+  flow: Pick<ModelChoice, 'id' | 'formerIds' | 'processorOnly'> = { id: `workflow:${data}/flows/a.json` },
 ): Promise<{ kernel: Kernel; flow: string }> {
   const plugins = join(dir, `plugins-${basename(data)}`)
   await mkdir(join(plugins, 'paths'), { recursive: true })
@@ -1580,6 +1580,26 @@ it('tells a kernel client a job’s phase with the worker’s files by their nam
   }
 })
 
+it('runs a job of a model it lists as on the processor alone while another holds the GPU', async () => {
+  const data = join(dir, 'beside')
+  await mkdir(join(dir, 'plugins-beside'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins-beside', 'fake-backend'))
+  const { kernel, flow } = await pathsWorker(data, undefined, { id: `workflow:${data}/sam.onnx`, processorOnly: true })
+  const served = await serve(kernel, { host: '127.0.0.1', port: 0 })
+  try {
+    const submit = async (backend: string, asked: JobRequest) =>
+      ((await kernel.dispatch('jobsSubmit', [backend, asked, backend], {})) as { job: string }).job
+    const picture = await submit('fake', { ...request, steps: 100_000 })
+    const click = await submit('paths', { ...request, model: flow })
+    expect((await events(click, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)).toMatchObject({ type: 'failed' })
+    expect(((await kernel.dispatch('jobsList', [], {})) as JobList).queue).toMatchObject([{ id: picture, state: 'running' }])
+    await kernel.dispatch('jobsCancel', [picture], {})
+  } finally {
+    await served.close()
+    await kernel.close()
+  }
+})
+
 it.each<[string, (plugin: string, temp: string) => string]>([
   ['its plugin’s folder', (plugin) => plugin],
   ['its temp folder', (_, temp) => temp],
@@ -1596,7 +1616,7 @@ it.each<[string, (plugin: string, temp: string) => string]>([
   try {
     const { job } = (await kernel.dispatch('jobsSubmit', ['paths', { ...request, model: flow }, 'k'], {})) as { job: string }
     const ended = (await events(job, 0, TOKEN, `http://127.0.0.1:${served.port}`)).at(-1)
-    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>', said: 'raw: cannot list <folder>' })
+    expect(ended).toMatchObject({ type: 'failed', reason: 'cannot list <folder>', detail: 'raw: cannot list <folder>' })
   } finally {
     if (before === undefined) delete process.env.TMPDIR
     else process.env.TMPDIR = before

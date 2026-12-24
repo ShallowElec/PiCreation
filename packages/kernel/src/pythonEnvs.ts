@@ -25,8 +25,11 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { GpuDevice } from '@picreation/plugin-api'
 import type { Contributions } from './contributions'
+import { untilStopped } from './film/jobs'
 import { torchBuild } from './gpu/torch'
+import { installFailure, UvError } from './installFailure'
 import type { EnvInfo } from './shared/api'
+import { messageOf, type Worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
 export interface EnvSpec {
@@ -65,7 +68,7 @@ export interface EnvDeps {
   gpu: { devices(): Promise<GpuDevice[]> }
   spawn?: Spawner
   changed(list: EnvInfo[]): void
-  /** A line for the app's log about an environment a plugin declares that cannot be used. */
+  /** A line for the app's log: an environment a plugin declares that cannot be used, or one that did not install. */
   warn(message: string): void
 }
 
@@ -93,7 +96,8 @@ interface Job {
   /** The directory being built, once known. */
   dir?: string
   child: ChildProcess | null
-  cancelled: boolean
+  /** Aborted once the install is cancelled, which ends a wait for uv or Python too: those go on for others who want them. */
+  stop: AbortController
   fraction: number
   phase: string
   done: Promise<Outcome>
@@ -115,7 +119,8 @@ interface Env {
   /** Those of the directories in `markers` whose Python was gone when they were last looked at. */
   lost: Set<string>
   job?: Job
-  problem?: string
+  /** Why the last install failed. */
+  problem?: Worded
   /** Settles when the last install, repair, remove or rollback asked for has ended: they run one at a time, in order. */
   queue: Promise<void>
   /** How many of those have not ended. */
@@ -132,9 +137,9 @@ const DERIVED_KEPT = 2
 const UNITS: Record<string, number> = { B: 1, KiB: 2 ** 10, MiB: 2 ** 20, GiB: 2 ** 30 }
 
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** Why a build asked for failed, for its caller, which would otherwise take it for done. */
-const unbuilt = (env: Env) => new KernelError('unavailable', `运行环境「${env.spec.name}」没有装好：${env.problem}`)
+const unbuilt = ({ spec, problem }: Env) =>
+  new KernelError('unavailable', `运行环境「${spec.name}」没有装好：${problem?.message}`, { detail: problem?.detail })
 const isEnvDir = (id: string, name: string) => name.startsWith(`${id}-`) && /^[0-9a-f]{12}$/.test(name.slice(id.length + 1))
 const pythonIn = (dir: string) => (process.platform === 'win32' ? join(dir, 'Scripts', 'python.exe') : join(dir, 'bin', 'python'))
 
@@ -295,16 +300,6 @@ function derivedProject(python: string, pinned: Map<string, string[]>, requireme
   return `${lines.join('\n')}\n`
 }
 
-/** What uv said on failing, line by line, so that a resolution that has no answer can be told from a failed fetch. */
-class UvError extends Error {
-  readonly lines: string[]
-
-  constructor(command: string, lines: string[], code: number | null) {
-    super(`uv ${command} 失败：${lines.length ? lines.join(' ') : `代码 ${code}`}`)
-    this.lines = lines
-  }
-}
-
 /** What `derive` gives: the packages the requirements add to the base's, or why they cannot be added. */
 export type Derived = { added: { name: string; version: string }[] } | { conflict: string }
 
@@ -384,7 +379,7 @@ export class PythonEnvs {
           await this.declare(plugin, [{ id, ...data, project: '.' }], project)
           kept.add(`${plugin}/${id}`)
         } catch (error) {
-          this.#deps.warn(`left out Python environment ${plugin}/${id}: ${message(error)}`)
+          this.#deps.warn(`left out Python environment ${plugin}/${id}: ${messageOf(error)}`)
         }
       }
       for (const [key, env] of this.#envs) if (!kept.has(key) && !env.pending) this.#envs.delete(key)
@@ -489,11 +484,12 @@ export class PythonEnvs {
       name: spec.name,
       ...(spec.note ? { note: spec.note } : {}),
       ...(spec.bytes ? { bytes: spec.bytes } : {}),
+      python: spec.python,
       previous: this.#usable(env, env.pointer.previous),
     }
     if (job) return { ...base, state: 'installing', progress: { fraction: job.fraction, phase: job.phase } }
     const { active } = env.pointer
-    const told = problem ? { problem } : {}
+    const told = problem ? { problem: problem.message, ...(problem.detail === undefined ? {} : { detail: problem.detail }) } : {}
     if (!active || !env.markers.has(active)) return { ...base, state: problem ? 'failed' : 'absent', ...told }
     return { ...base, state: this.#served(env) ? 'ready' : 'outdated', ...told }
   }
@@ -548,7 +544,8 @@ export class PythonEnvs {
         derived = conflict
         return
       }
-      if ((await this.#start(env, false)) !== 'ready') throw new Error(env.problem ?? '已取消')
+      if ((await this.#start(env, false)) !== 'ready')
+        throw new KernelError('unavailable', env.problem?.message ?? '已取消', { detail: env.problem?.detail })
       const held = new Set(keep.map((k) => `${base}+${k}`))
       const others = (parent.pointer.derived ?? []).filter((other) => other !== id)
       parent.pointer.derived = [id, ...others.filter((other, i) => i < DERIVED_KEPT - 1 || held.has(other))]
@@ -568,11 +565,11 @@ export class PythonEnvs {
    * every other lock does. Resolves with uv's reason when the requirements cannot be resolved with the pins.
    */
   async #resolve(base: Env, env: Env, requirements: string[], unpin: string[]): Promise<{ conflict: string } | undefined> {
-    const job: Job = { child: null, cancelled: false, fraction: 0, phase: '解析依赖', done: Promise.resolve('ready') }
+    const job: Job = { child: null, stop: new AbortController(), fraction: 0, phase: '解析依赖', done: Promise.resolve('ready') }
     env.job = job
     try {
       const marker = base.markers.get(base.pointer.active!)!
-      const { uv, vars } = await this.#tools()
+      const { uv, vars } = await this.#tools(job)
       const run = (args: string[]) => this.#uv(job, uv, args, vars)
       const exported = await run([
         ...['export', '--frozen', '--no-dev', '--no-emit-project', '--format', 'requirements-txt'],
@@ -601,13 +598,13 @@ export class PythonEnvs {
           // Without --no-build, uv builds a source distribution to read its metadata, running the package's own code.
           await run(['lock', '--no-build', '--python', marker.interpreter, '--project', env.project])
         } catch (error) {
-          if (job.cancelled) throw error
+          if (job.stop.signal.aborted) throw error
           if (error instanceof UvError && error.lines.some((line) => line.includes('No solution found'))) {
             await rm(env.project, { recursive: true, force: true })
             return { conflict: error.lines.join('\n') }
           }
           failure = error
-          console.warn(`[envs] could not resolve ${env.plugin}/${env.spec.id} from these indexes: ${message(error)}`)
+          console.warn(`[envs] could not resolve ${env.plugin}/${env.spec.id} from these indexes: ${messageOf(error)}`)
           continue
         }
         let lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
@@ -621,6 +618,10 @@ export class PythonEnvs {
       }
       await rm(env.project, { recursive: true, force: true })
       throw failure
+    } catch (error) {
+      if (job.stop.signal.aborted) throw error
+      const { message, detail } = this.#failure(env, error)
+      throw new KernelError('unavailable', message, { cause: error, detail })
     } finally {
       delete env.job
     }
@@ -632,9 +633,14 @@ export class PythonEnvs {
    */
   async install(plugin: string, id: string): Promise<void> {
     const env = this.#env(plugin, id)
-    env.installing ??= this.#queue(env, async () => {
-      if ((await this.#start(env, false)) === 'failed') throw unbuilt(env)
-    }).finally(() => delete env.installing)
+    if (!env.installing) {
+      const installing = this.#queue(env, async () => {
+        if ((await this.#start(env, false)) === 'failed') throw unbuilt(env)
+      }).finally(() => {
+        if (env.installing === installing) delete env.installing
+      })
+      env.installing = installing
+    }
     await env.installing
   }
 
@@ -644,8 +650,10 @@ export class PythonEnvs {
     // An environment being derived from it is built in its turn, which this ends too.
     for (const { job } of [env, ...[...this.#derived.values()].filter((derived) => derived.base === env)]) {
       if (!job) continue
-      job.cancelled = true
+      job.stop.abort()
       job.child?.kill()
+      // Asked for again before this one has ended, it is built anew after it.
+      delete env.installing
     }
   }
 
@@ -741,7 +749,7 @@ export class PythonEnvs {
   }
 
   #start(env: Env, refresh: boolean): Promise<Outcome> {
-    const job: Job = { child: null, cancelled: false, fraction: 0, phase: '准备', done: Promise.resolve('ready') }
+    const job: Job = { child: null, stop: new AbortController(), fraction: 0, phase: '准备', done: Promise.resolve('ready') }
     env.job = job
     delete env.problem
     this.#emit()
@@ -750,9 +758,8 @@ export class PythonEnvs {
         (): Outcome => 'ready',
         async (error: unknown): Promise<Outcome> => {
           if (job.dir) await rm(join(this.#folder(env), job.dir), { recursive: true, force: true })
-          if (job.cancelled) return 'cancelled'
-          env.problem = message(error)
-          console.warn(`[envs] ${env.plugin}/${env.spec.id} did not install: ${env.problem}`)
+          if (job.stop.signal.aborted) return 'cancelled'
+          env.problem = this.#failure(env, error)
           return 'failed'
         },
       )
@@ -763,15 +770,21 @@ export class PythonEnvs {
     return job.done
   }
 
+  /** Why `env` did not install, for the person, with what uv said in the log. */
+  #failure(env: Env, error: unknown): Worded {
+    const failure = installFailure(error, '安装运行环境时出错：重试')
+    this.#deps.warn(`Python environment ${env.plugin}/${env.spec.id} did not install: ${failure.detail ?? failure.message}`)
+    return failure
+  }
+
   async #build(env: Env, job: Job, refresh: boolean): Promise<void> {
     const { spec } = env
     const lock = await readFile(join(env.project, 'uv.lock'), 'utf8')
     env.lock = sha256(lock)
     const extra = spec.torch ? await this.#torchExtra(env) : null
-    const found = await this.#deps.python(spec.python)
+    const found = await untilStopped(() => this.#deps.python(spec.python), job.stop.signal)
     const version = /^\d+\.\d+/.exec(found.version)?.[0]
-    if (version !== spec.python)
-      throw new Error(`${spec.name}需要 Python ${spec.python}，应用找到的是 Python ${found.version}（${found.path}）`)
+    if (version !== spec.python) throw new Error(`${spec.name}需要 Python ${spec.python}，应用找到的是 Python ${found.version}`)
     // The file itself, not a link such as python3 that an upgrade points at another version: that upgrade removes the
     // file, which is how an environment made from it is found to be broken.
     const python = await realpath(found.path)
@@ -783,7 +796,7 @@ export class PythonEnvs {
     job.dir = name
     await rm(dir, { recursive: true, force: true })
     await mkdir(this.#folder(env), { recursive: true })
-    const { uv, vars } = await this.#tools()
+    const { uv, vars } = await this.#tools(job)
     const run = (args: string[], line?: (line: string) => void) => this.#uv(job, uv, args, vars, line)
     job.phase = '创建环境'
     this.#emit()
@@ -823,12 +836,12 @@ export class PythonEnvs {
     delete job.dir
     await this.#activate(env, name, marker)
     // The cache only saves time and disk; an environment that installed has not failed because pruning it did.
-    await run(['cache', 'prune']).catch((error: unknown) => console.warn(`[envs] uv cache prune failed: ${message(error)}`))
+    await run(['cache', 'prune']).catch((error: unknown) => console.warn(`[envs] uv cache prune failed: ${messageOf(error)}`))
   }
 
   /** uv, and the variables every uv call runs with: the proxy, the shared cache, and none of the user's uv settings. */
-  async #tools(): Promise<{ uv: string; vars: Record<string, string> }> {
-    const [uv, proxy] = await Promise.all([this.#deps.uv(), this.#deps.net.env()])
+  async #tools(job: Job): Promise<{ uv: string; vars: Record<string, string> }> {
+    const [uv, proxy] = await untilStopped(() => Promise.all([this.#deps.uv(), this.#deps.net.env()]), job.stop.signal)
     const inherited = Object.entries(process.env).filter(([k, v]) => v !== undefined && !k.startsWith('UV_'))
     const vars: Record<string, string> = {
       ...(Object.fromEntries(inherited) as Record<string, string>),
@@ -848,9 +861,9 @@ export class PythonEnvs {
         await pip(index, new SyncProgress())
         return
       } catch (error) {
-        if (job.cancelled) throw error
+        if (job.stop.signal.aborted) throw error
         failure = error
-        console.warn(`[envs] ${index} did not serve the packages locked to ${registry}: ${message(error)}`)
+        console.warn(`[envs] ${index} did not serve the packages locked to ${registry}: ${messageOf(error)}`)
       }
     }
     throw failure
@@ -883,7 +896,7 @@ export class PythonEnvs {
 
   /** Runs uv; resolves with its standard output, or rejects with its error lines. */
   async #uv(job: Job, uv: string, args: string[], vars: Record<string, string>, onLine?: (line: string) => void): Promise<string> {
-    if (job.cancelled) throw new Error('已取消')
+    if (job.stop.signal.aborted) throw new Error('已取消')
     const child = this.#spawn(uv, args, vars)
     job.child = child
     let out = ''
@@ -902,7 +915,7 @@ export class PythonEnvs {
       child.on('close', resolve)
     })
     job.child = null
-    if (job.cancelled) throw new Error('已取消')
+    if (job.stop.signal.aborted) throw new Error('已取消')
     if (code !== 0) throw new UvError(args[0]!, errors, code)
     return out
   }

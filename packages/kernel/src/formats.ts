@@ -9,7 +9,7 @@
 import { equal, type ProjectDocument } from '@picreation/core'
 import { APP } from './shared/aiLabel'
 import { filmTypeNames } from './shared/film'
-import { promptOf } from './shared/image'
+import { IMAGE, promptOf, readImage, stepChain } from './shared/image'
 import { FILM_TYPES, type FilmType } from './shared/nodeTypes'
 import { migrateOutput, migrateStep, oldSteps } from './shared/stepMigration'
 import { composePrompt, NOTE, replacesOwn, TEXT, TEXT_MODES, type TextMode } from './shared/text'
@@ -106,6 +106,8 @@ function mapOutputs(params: Json, change: (made: Json) => Json): Json {
  */
 const NOTHING_NEW = new Set([
   'picreation.steps-basic:adjust',
+  'picreation.steps-basic:crop',
+  'picreation.steps-basic:tone',
   'picreation.steps-video:trim',
   'picreation.step-background:remove-background',
 ])
@@ -264,25 +266,69 @@ const MEASURE: Partial<Record<FilmType, string>> = { story: '份', review: '条'
  * Format 6 → 5: the canvas stays; every record of the film goes, as no older app knows one, and so does who made an
  * output, which its file says itself since format 6. A picture that followed a shot has the shot's words as its own
  * prompt then, which keeps it what it would be made from, and none says when it came to its shot or that its prompt was
- * once the shot's.
+ * once the shot's. A layout input is a control map there, so one that is a picture would be followed as it is.
  */
 function to5(file: Json): { file: Json; lost: string[] } {
-  const document = file['document']
-  if (!isObject(document) || !isObject(document['nodes'])) return { file: { ...file, version: 5 }, lost: [] }
   const { lose, lost } = tally()
+  const maps = mapParams(file, (params) =>
+    mapRecipes(params, (recipe) => {
+      if (!isObject(recipe['control'])) return recipe
+      const { from, ...control } = recipe['control']
+      if (from === 'picture') lose('组参数的构图输入图片')
+      return { ...recipe, control }
+    }),
+  )
+  const document = maps['document'] as Json
   const typeOf = (node: unknown) => FILM_TYPES.find((type) => isObject(node) && node['type'] === type)
-  const entries = Object.entries(document['nodes'])
+  const entries = Object.entries(document['nodes'] as Json)
   for (const type of FILM_TYPES)
     for (const [, node] of entries) if (typeOf(node) === type) lose((MEASURE[type] ?? '个') + filmTypeNames[type])
   const film = { nodes: document['nodes'], edges: {} } as ProjectDocument
-  const written = mapParams(file, ({ shotSince: _since, lastWords: _last, ...params }, id) => {
+  const written = mapParams(maps, ({ shotSince: _since, lastWords: _last, ...params }, id) => {
     const { text, follows } = promptOf(film, id)
     const own = follows ? { ...params, recipe: { ...(params['recipe'] as Json), prompt: text } } : params
-    return mapOutputs(own, ({ producer: _producer, ...made }) => made)
+    return mapOutputs(stepsTo5(own, lose), ({ producer: _producer, ...made }) => made)
   })
   const { nodes, ...rest } = written['document'] as Json
   const kept = Object.fromEntries(Object.entries(nodes as Json).filter(([, node]) => !typeOf(node)))
-  return { file: { ...file, version: 5, document: { ...rest, nodes: kept } }, lost: lost() }
+  return { file: { ...maps, version: 5, document: { ...rest, nodes: kept } }, lost: lost() }
+}
+
+/**
+ * A picture's edit steps as format 5 holds them: of all the results a step has, those of the run the one in use is of,
+ * which an older app takes for the step's, and nothing of what a tool was set to and did not run (`Step.draft`).
+ */
+function stepsTo5(params: Json, lose: (what: string) => void): Json {
+  const p = readImage({ id: '', type: IMAGE, position: { x: 0, y: 0 }, params })
+  const inUse = new Map(p ? stepChain(p).map((l) => [l.step.id, l.used]) : [])
+  const madeAt = (v: unknown) => (isObject(v) && isObject(v['made']) ? v['made']['at'] : undefined)
+  const oneRun = (id: string, output: unknown): unknown => {
+    if (!isObject(output) || !isObject(output['made']) || !Array.isArray(output['variants'])) return output
+    const { variants, ...named } = output
+    const used = inUse.get(id)
+    const chosen = variants.find((v) => used && isObject(v) && v['asset'] === used.asset && madeAt(v) === used.made.at) ?? named
+    const at = madeAt(chosen)
+    const run = (variants as unknown[]).flatMap((v) => {
+      if (!isObject(v) || !isObject(v['made'])) return [v]
+      const { made: _made, ...result } = v
+      const { seed } = v['made']
+      if (madeAt(v) === at) return [seed === undefined ? result : { ...result, seed }]
+      lose('个编辑步骤的旧结果')
+      return []
+    })
+    return run.length > 1 ? { ...(chosen as Json), variants: run } : chosen
+  }
+  const ran = (step: unknown): unknown[] => {
+    if (!isObject(step) || step['draft'] === undefined) return [step]
+    lose('个还没运行的编辑')
+    return []
+  }
+  const { outputs, steps } = params
+  return {
+    ...params,
+    ...(isObject(outputs) ? { outputs: Object.fromEntries(Object.entries(outputs).map(([id, o]) => [id, oneRun(id, o)])) } : {}),
+    ...(Array.isArray(steps) ? { steps: steps.flatMap(ran) } : {}),
+  }
 }
 
 /** `down[n]` turns format n + 1 into n and says what format n cannot hold. A format without one cannot be gone back from. */

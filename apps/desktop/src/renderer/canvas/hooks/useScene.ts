@@ -1,11 +1,12 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { readImage } from '@picreation/kernel/shared/image'
-import type { StepCheck } from '@picreation/kernel/shared/steps'
+import type { EditPage } from './useEditPage'
 import { useCallback, useMemo } from 'react'
 import { withAdded, type Added } from '../../actions'
 import type { Rect } from '../camera'
-import { editShown, type EditLook, type StepKinds } from '../EditLayer'
+import { editShown, type StepKinds } from '../EditLayer'
+import { maskIn } from '../editPage'
 import { cardRect, nodeRect } from '../geometry'
 import type { FramePiece } from '../layers/FramesLayer'
 import type { Picture } from '../layers/NodesLayer'
@@ -65,29 +66,39 @@ export interface Scene {
 /**
  * The document as the canvas draws it, with what is being `added`: pieces with their places, folded frames, the selection
  * and the minimap.
- * `editing` is the picture being edited and how it is looked at, its steps of kinds among `steps`, checked as `checks`.
+ * `editing` is the picture being edited and how it is looked at, its steps of kinds among `steps`.
  */
 export function useScene(
   doc: ProjectDocument,
-  editing: (EditLook & { node: string }) | null,
+  editing: EditPage | null,
   selection: ReadonlySet<string>,
   view: View,
   steps: StepKinds,
-  checks: ReadonlyMap<string, StepCheck>,
   added: readonly Added[],
 ): Scene {
   const drawn = useMemo(() => withAdded(doc, added), [doc, added])
+  const edited = editing?.p
+  const at = editing?.node
+  const checks = editing?.checks.checks
+  const { step, held, inHand, peek } = editing?.look ?? {}
   const items = useMemo(
     () =>
       Object.values(doc.nodes).flatMap((node) => {
         const p = readImage(node)
         if (!p) return []
-        // The picture being edited takes the shape of the state its timeline shows.
+        // The picture being edited takes the shape of the state looked at.
         const rect = nodeRect(node, p)
-        const shown = editing?.node === node.id ? editShown(p, editing, steps, checks, rect) : undefined
-        return [{ node, p, rect: shown?.rect ?? rect, frame: shown?.frame, box: shown?.box }]
+        const shown =
+          at === node.id && edited && checks && step !== undefined
+            ? editShown(edited, { step, held: !!held, inHand: !!inHand, ...(peek && { peek }) }, steps, checks, rect)
+            : undefined
+        const running = at === node.id && editing?.run?.state === 'running' ? editing.run.step?.id : undefined
+        const runningStep = running ? edited?.steps.find((s) => s.id === running) : undefined
+        const mask = runningStep ? maskIn(steps.get(runningStep.kind), runningStep.settings) : null
+        const frame = shown?.frame && mask ? { ...shown.frame, mask } : shown?.frame
+        return [{ node, p, rect: shown?.rect ?? rect, frame, box: shown?.box }]
       }),
-    [doc, editing, steps, checks],
+    [doc, at, edited, step, held, inHand, peek, steps, checks, editing?.run],
   )
   const byId = useMemo(() => new Map(items.map((i) => [i.node.id, i])), [items])
   const cards = useMemo(

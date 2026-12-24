@@ -22,8 +22,9 @@ import { OWNER as OWNER_ACCOUNT, type Account, type JobEvent, type JobList, type
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
-import { SpendGate, type Spend } from '../spend'
-import { defaultRecipe, IMAGE, type Recipe } from '../shared/image'
+import { SpendGate, type Spend, type SpendRequest } from '../spend'
+import { defaultRecipe, IMAGE, readImage, type Recipe } from '../shared/image'
+import { priceOf } from '../shared/places'
 import { engineState } from '../shared/standing'
 import { KeptRuns } from '../keptRuns'
 import { Ledger } from '../ledger'
@@ -469,7 +470,10 @@ describe.each<[string, () => Promise<Client>, string]>([
     vi.spyOn(worker, 'dispatch').mockImplementation((name, args, ctx) =>
       name === 'jobsSubmit' ? Promise.reject(full) : dispatch(name, args, ctx),
     )
-    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toThrow(said)
+    await expect(generate(c, job(2), { account: { id: 'carol', name: '丙' } }).done).rejects.toMatchObject({
+      message: said,
+      detail: full.message,
+    })
   })
 
   it('is told as a job fails for it', async () => {
@@ -536,6 +540,24 @@ it.each([
   },
 )
 
+it('prices no picture of a model that runs on the processor of 服务器 alone, whatever its owner charges for the GPU', async () => {
+  const dispatch = worker.dispatch.bind(worker)
+  const told = vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    const answer = await dispatch(name, args, ctx)
+    if (name !== 'serverState') return answer
+    const { backend, ...state } = answer as { backend: BackendInfo }
+    const models = backend.models.map((m) => (m.id === MODEL ? { ...m, processorOnly: true as const } : m))
+    return { ...state, backend: { ...backend, models } }
+  })
+  await charging({ amount: 4, currency: 'CNY' }, async () => {
+    const c = await onServer(['ivan'])
+    const pricesOf = (id: string) => c.backends.info(OWNER).models.find((m) => m.id === id && m.backend === 'fake@server')?.prices
+    await vi.waitFor(() => expect(pricesOf('moss-image-base')?.length).toBeGreaterThan(0), WAIT)
+    expect([pricesOf(MODEL), (await c.backends.check(job(2), () => null)).cost]).toEqual([undefined, undefined])
+  })
+  told.mockRestore()
+})
+
 it('prices nothing on 服务器 while its owner charges nothing for the GPU', async () => {
   const c = await onServer(['grace'])
   expect(c.backends.info(OWNER).models.find((m) => m.backend === 'fake@server')?.prices).toBeUndefined()
@@ -570,7 +592,9 @@ it.each([
           current: (kind, id) => c.backends.current(kind, id),
           starting: () => c.backends.starting(),
           check: (j, assetPath) => c.backends.check(j, assetPath),
-          priced: (j) => c.backends.priced(j),
+          listed: (j) => c.backends.listed(j),
+          unpriced: (j) => c.backends.unpriced(j),
+          priceable: (j, signal) => c.backends.priceable(j, signal),
           blocked: (recipe, account) => c.backends.blocked(recipe, account),
           offering: (account) => c.backends.info(account),
           laneOf: () => LOCAL_LANE,
@@ -639,9 +663,15 @@ it.each([
     await charging({ amount: 4, currency: 'CNY' }, async () => {
       const model = () => c.backends.info(OWNER).models.find((m) => m.id === MODEL && m.backend === 'fake@server')
       await vi.waitFor(() => expect(model()?.prices?.length).toBeGreaterThan(0), WAIT)
-      await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [id], account: 'heidi', accountName: '辛' })).rejects.toMatchObject({
-        code: 'refused',
-      })
+      const press: SpendRequest = { actor: 'user', kind: 'generate', nodes: [id], account: 'heidi', accountName: '辛' }
+      // One that was shown no price stops by itself before anything reaches the worker, so there is nothing to ask of.
+      await spend.run(press)
+      await vi.waitFor(() => expect(session.runs.states()).toMatchObject([{ state: 'failed', retry: { cost: { currency: 'CNY' } } }]), WAIT)
+      expect(asks).toHaveLength(0)
+      // As her page's button says it.
+      const { recipe } = readImage(session.bus.document.nodes[id])!
+      const price = priceOf(recipe!, recipe!.count, await session.check(id, 'heidi'))
+      await expect(spend.run({ ...press, prices: { [id]: price } })).rejects.toMatchObject({ code: 'refused' })
     })
     usual.mockRestore()
     expect(asks).toHaveLength(1)
@@ -877,6 +907,7 @@ it.each([
     await reaches(c, machine.id, 'failed')
     expect(c.logs).toEqual([expect.stringContaining(`machine 机房 (${machine.id}): failed: `)])
     for (const part of [...hidden, new URL(relay.url).hostname]) expect(c.logs[0]).not.toContain(part)
+    expect(c.machines.machine(machine.id).info().state).toEqual({ state: 'failed', reason: '无法连接这台机器' })
   } finally {
     await new Promise((resolve) => refusing.close(resolve))
   }
@@ -1887,13 +1918,13 @@ it.each([
   ['new_worker_code', 'engine_error'],
 ])('keeps a worker failure with category %s readable without local GPU fixes', async (code, expected) => {
   const c = await client()
-  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, said: 'CUDA oom', gpuSeconds: 1 })
+  const liar = await lyingWorker([], 1, { seq: 0, at: 0, type: 'failed', reason: '显存不足', code, detail: 'CUDA oom', gpuSeconds: 1 })
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
     await added(c)
     const error = await generate(c, job(1)).done.catch((error: unknown) => error)
     expect(error).toBeInstanceOf(RunFailure)
-    expect(error).toMatchObject({ message: '显存不足', code: expected, said: 'CUDA oom', fixes: [] })
+    expect(error).toMatchObject({ message: '显存不足', code: expected, detail: 'CUDA oom', fixes: [] })
   } finally {
     await liar.close()
   }

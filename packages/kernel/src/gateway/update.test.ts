@@ -310,12 +310,12 @@ it('update leaves an install whose server another computer may run, as its disk 
 })
 
 it.each([
-  ['exits without answering', 'gone' as const, /没有换版本就退出了/],
-  ['cannot put the release in place', 'error' as const, /无法换用这个版本.*disk full/],
+  ['exits without answering', 'gone' as const, { message: expect.stringContaining('没有换版本就退出了') as unknown }],
+  ['cannot put the release in place', 'error' as const, { message: '服务器无法换用这个版本，仍用原来的', cause: 'disk full' }],
 ])('update with a gateway that %s fails and leaves the version in place', async (_, answer, said) => {
   await fakeGateway(answer)
 
-  await expect(update(await tarball('v2'), '--now')).rejects.toThrow(said)
+  await expect(update(await tarball('v2'), '--now')).rejects.toMatchObject(said)
   expect(await versionIn('app')).toBe('// v1\n')
   await expect(access(join(install, '.staged'))).rejects.toThrow(/ENOENT/)
   await expect(access(join(root, 'update.json'))).rejects.toThrow(/ENOENT/)

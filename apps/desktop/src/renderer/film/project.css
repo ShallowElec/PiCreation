@@ -61,6 +61,10 @@
   gap: 10px;
   color: var(--sr-star);
 }
+/* What the system said opens on a line of its own. */
+.film-save-says:has(> .said) {
+  flex-wrap: wrap;
+}
 .film-save-says > span {
   flex: 1;
 }

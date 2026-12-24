@@ -79,6 +79,10 @@ function start(deps: Partial<ProcessDeps> = {}): ProcessSupervisor {
 const json = (more: object = {}) => ({ name: 'json', command: process.execPath, args: [join(dir, 'json.mjs')], ...more })
 const lines = (more: object = {}) => ({ name: 'lines', command: process.execPath, args: [join(dir, 'lines.mjs')], ...more })
 
+/** A program that is not there. */
+const absent = () => ({ name: 'absent', command: join(dir, 'absent'), args: [] })
+const ABSENT = /^absent 无法启动：找不到要用的文件或文件夹，它可能已被移走或删除\nspawn \S+ ENOENT$/
+
 /** Makes the program crash and resolves with why it ended. */
 function crash(program: SupervisedProcess): Promise<Error> {
   return new Promise((resolve) => {
@@ -229,6 +233,16 @@ describe('ProcessSupervisor', () => {
     fail(new Error('镜像测速失败'))
     await expect(ready).rejects.toThrow('镜像测速失败')
     await expect(answer).rejects.toThrow('镜像测速失败')
+  })
+
+  it('a program the system cannot start says why in words, and what the system said below them, in the log and not in settings', async () => {
+    const logged: string[] = []
+    const programs = start({ log: (_, level, message) => logged.push(`${level} ${message}`) })
+    const kept = programs.supervise(A, 'kept', absent())
+    await expect(kept.ready()).rejects.toThrow(ABSENT)
+    expect(kept.info().lastError).toBe('absent 无法启动：找不到要用的文件或文件夹，它可能已被移走或删除')
+    await expect(programs.run(A, 'once', absent(), () => {})).rejects.toThrow(ABSENT)
+    expect(logged.filter((line) => /^warn spawn \S+ ENOENT$/.test(line))).toHaveLength(2)
   })
 
   it('children stop with their plugin', async () => {
@@ -424,6 +438,13 @@ describe('ProcessSupervisor', () => {
       (stream, line) => stream === 'stdout' && out.push(line),
     )
     expect([out, tail, log.mock.calls]).toEqual([['19'], ['Header missing'], []])
+  })
+
+  it('has a program give way to all others as its spec asks', async () => {
+    const out: string[] = []
+    const spec = { name: 'small', command: process.execPath, args: ['-e', 'console.log(os.getPriority())'], nice: 19 }
+    await start().run(A, 'h', spec, (stream, line) => stream === 'stdout' && out.push(line))
+    expect(out).toEqual(['19'])
   })
 
   it('unlocked installs are logged', async () => {

@@ -11,8 +11,8 @@ import type { Cost } from '@picreation/plugin-api'
 import { OWNER, type QueuedJob, type UsageTotal } from '@picreation/kernel/shared/calls/worker'
 import type { InviteInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
-import { reason } from '../../actions/commands'
 import { gateway, onGateway, onGatewayOpen, selfSigned } from '../../gateway'
 import { Again, IconButton, Off, Play, Trash, Undo } from '../../icons'
 import { isEnter } from '../../keys'
@@ -52,10 +52,13 @@ export const gpuTime = (seconds: number) => (seconds <= 0 ? '0 分' : seconds < 
 
 export function Members({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.server?.name ?? '')
-  const [members, setMembers] = useState<MemberInfo[] | string | null>(null)
-  const [use, setUse] = useState<WorkerUse | string | null>(null)
+  const [members, setMembers] = useState<MemberInfo[] | { failed: Worded } | null>(null)
+  const [use, setUse] = useState<WorkerUse | { failed: Worded } | null>(null)
   const [invite, setInvite] = useState<ShownInvite | null>(null)
-  const read = useCallback(() => void gateway['members.list']().then(setMembers, (error: unknown) => setMembers(reason(error))), [])
+  const read = useCallback(
+    () => void gateway['members.list']().then(setMembers, (error: unknown) => setMembers({ failed: act.wordsOf(error) })),
+    [],
+  )
   // Redeemed, on whatever device, the invite opens nothing more, and its link and code go. Only once the list has
   // shown the member invited: the list read before the invite, or before a member was invited again, says otherwise.
   useEffect(() => {
@@ -71,14 +74,14 @@ export function Members({ store }: { store: Store }) {
     const since = new Date(now.getFullYear(), now.getMonth(), 1).getTime()
     Promise.all([onWorker('usage', { since }), onWorker('jobsList'), onWorker('workerHello')]).then(
       ([usage, list, hello]) => setUse({ usage, queue: list.queue ?? [], rate: hello.rate }),
-      (error: unknown) => setUse(reason(error)),
+      (error: unknown) => setUse({ failed: act.wordsOf(error) }),
     )
     return () => stops.forEach((stop) => stop())
   }, [read])
   if (members === null) return <p className="settings-text">正在读取成员…</p>
-  if (typeof members === 'string')
+  if ('failed' in members)
     return (
-      <Foot text={`无法读取成员：${members}`} bad>
+      <Foot text={`无法读取成员：${members.failed.message}`} detail={members.failed.detail} bad>
         <button className="link" onClick={read}>
           重试
         </button>
@@ -108,7 +111,7 @@ export function Members({ store }: { store: Store }) {
                   </span>
                   <span className="library-facts">
                     <Stat label="设备">{m.devices.length}</Stat>
-                    {typeof use === 'object' && use && <Usage m={m} use={use} />}
+                    {use && !('failed' in use) && <Usage m={m} use={use} />}
                     {m.disk !== undefined && (
                       <Stat label="占用空间" mono>
                         {bytes(m.disk)}
@@ -125,8 +128,8 @@ export function Members({ store }: { store: Store }) {
       <Foot text="服务器的所有者能看到服务器上的所有文件。">{null}</Foot>
       {archived.length > 0 && <Archived members={archived} onReinvite={reinvite} />}
       <Requests />
-      {typeof use === 'string' && (
-        <Foot text={`无法读取显卡时长和排队任务：${use}`} bad>
+      {use && 'failed' in use && (
+        <Foot text={`无法读取显卡时长和排队任务：${use.failed.message}`} detail={use.failed.detail} bad>
           {null}
         </Foot>
       )}
@@ -253,7 +256,7 @@ function Archived({ members, onReinvite }: { members: MemberInfo[]; onReinvite(m
               {m.archived && (
                 <span className="library-facts">
                   <Stat label="归档于">{new Date(m.archived.at).toLocaleDateString('zh-CN')}</Stat>
-                  <Stat label="文件夹" mono>
+                  <Stat label="文件夹" code>
                     archive/{m.archived.folder}
                   </Stat>
                 </span>
@@ -370,7 +373,7 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
           note={`只显示这一次，只能使用一次。${fingerprints ? CERTIFICATE_WARNING : ''}`}
           detail={
             <span className="library-facts" ref={made}>
-              <Stat label="链接" mono>
+              <Stat label="链接" code>
                 {link}
               </Stat>
               <Stat label="邀请码">
@@ -378,10 +381,10 @@ function Invite({ server, shown, onMade }: { server: string; shown: ShownInvite 
               </Stat>
               {fingerprints && (
                 <>
-                  <Stat label="桌面应用指纹" mono>
+                  <Stat label="桌面应用指纹" code>
                     {fingerprints.spki}
                   </Stat>
-                  <Stat label="浏览器 SHA-256 指纹" mono>
+                  <Stat label="浏览器 SHA-256 指纹" code>
                     {fingerprints.certificate}
                   </Stat>
                 </>

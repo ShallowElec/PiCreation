@@ -48,7 +48,6 @@ import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
 import { refusal } from '../auth'
-import { DISK_FULL, reasonOf } from '../diskFloor'
 import type { FaultSink } from '../faults'
 import {
   attemptLimit,
@@ -71,7 +70,9 @@ import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
 import { ASK_OWNER, SHELL_HEADER, UPLOAD_PART, type DeviceKind, type SignedOutWhy } from '../shared/gateway'
 import { isWorkerAsk } from '../gatewayLink'
-import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
+import { DISK_FULL } from '../shared/reason'
+import { CLIENT_HEADER, KernelError, PAUSED, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
+import { told } from '../told'
 import { Accounts, type Account } from './accounts'
 import { agentTokenHandlers, AgentTokens } from './agentTokens'
 import { Devices } from './devices'
@@ -191,7 +192,6 @@ const BUSY = `尝试次数过多：${SERVER_WINDOW_MS / 60_000} 分钟后再试`
 const FOREIGN = '只接受来自本服务器页面的请求'
 const NO_PROJECT = '没有这个项目'
 const SERVER_FULL = '服务器正忙：稍后再试'
-const PAUSED = '这个项目已暂停：重新打开页面'
 const WRONG_PAIR_CODE = '配对码不对或已失效：在已经登录的设备上重新生成。'
 const DESKTOP_PAIR = '配对码在桌面应用的「加入同事的服务器」或本服务器的「我已有账号」页面输入'
 const NO_EXTENSION = '需要重新配对'
@@ -215,6 +215,8 @@ const MEMBER_SITES_CALLS = new Set(
 const JOIN = /^([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 /** How often idle project kernels are looked for. */
 const IDLE_SWEEP_MS = 60_000
+/** How long `close` waits for what is still being written, as on a network folder that no longer answers. */
+const CLOSE_WAIT_MS = 10_000
 /** Where a part's upload goes when whole: a project's pictures, its project files, or a plugin for the server's worker. */
 const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/media|\/projects\/import|\/plugin-archive)$/
 const TOO_LARGE_PICTURE = '图片超过 4 GB'
@@ -364,14 +366,23 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
-      asked: (project, ask) => (isWorkerAsk(ask) ? workerAdmin.answer(project.id, ask) : lifecycle.answer(project, ask)),
+      asked: (project, ask) => (isWorkerAsk(ask) ? workerAdmin.answer(project.id, ask) : finished(lifecycle.answer(project, ask))),
       cancelled: () => accounts.list().flatMap((account) => (account.disabled ? [account.id] : [])),
       shared: (project, ids) =>
-        void projects
-          .share(project, ids)
-          .catch((error: unknown) => log(`could not keep the share links of ${project.id}: ${String(error)}`)),
+        void finished(projects.share(project, ids)).catch((error: unknown) =>
+          log(`could not keep the share links of ${project.id}: ${String(error)}`),
+        ),
     })
     const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
+    /** The requests being answered, and what is written for a page or a kernel that may be gone before it is done. */
+    const writing = new Set<Promise<unknown>>()
+    /** `work`, which `close` waits for. */
+    const finished = <T>(work: Promise<T>): Promise<T> => {
+      writing.add(work)
+      const done = () => void writing.delete(work)
+      work.then(done, done)
+      return work
+    }
     /** Each account's first project while it is being made, so two first visits at once make one. */
     const making = new Map<string, Promise<ProjectEntry>>()
     /** The self-signed certificate's fingerprints, which people compare before they trust the server. */
@@ -879,9 +890,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       // Its page, opened: the project the person opened last, which `/` sends them on to.
       if (page)
-        lifecycle
-          .opened(who.account.id, project)
-          .catch((error: unknown) => log(`could not remember the project opened last: ${String(error)}`))
+        finished(lifecycle.opened(who.account.id, project)).catch((error: unknown) =>
+          log(`could not remember the project opened last: ${String(error)}`),
+        )
       // Below the floor the server takes no more pictures, projects and plugins in: they would fill what everyone saves
       // to. An upload in parts is checked whole too: the kernel writes all of it again.
       if ((body || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)) {
@@ -1033,9 +1044,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     server.on('request', (req: IncomingMessage, res: ServerResponse) => {
-      handle(req, res).catch((error: unknown) => {
+      finished(handle(req, res)).catch((error: unknown) => {
         log(`${req.method} ${new URL(req.url ?? '/', 'http://gateway').pathname} failed: ${String(error)}`)
-        if (!res.headersSent) json(res, 500, { error: reasonOf(error, true), code: 'internal' })
+        const { code, message, detail } = told(error, true)
+        if (!res.headersSent) json(res, STATUS[code], { error: message, code, detail })
         else res.end()
       })
     })
@@ -1115,7 +1127,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         // After the kernels, whose runs it finishes no more and whose last calls it answers.
         await worker.close()
         // While the root is this gateway's alone.
-        await Promise.all([devices.close(), agentTokens.close()])
+        let timer: NodeJS.Timeout | undefined
+        const late = new Promise<'late'>((resolve) => {
+          timer = setTimeout(() => resolve('late'), CLOSE_WAIT_MS)
+        })
+        const saved = Promise.all([devices.close(), agentTokens.close(), Promise.allSettled(writing)])
+        if ((await Promise.race([saved, late])) === 'late') log('stopped before everything was written: a file did not take it in time')
+        clearTimeout(timer)
         await unlock()
       },
     }

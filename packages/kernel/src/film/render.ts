@@ -10,10 +10,10 @@ import {
   captionLines,
   cutSchema,
   fadeFrames,
-  fitsSource,
   ownSounds,
   pictureLength,
   playedCut,
+  shortBy,
   sourceEnd,
   type Cut,
   type PlayedClip,
@@ -22,7 +22,9 @@ import {
   type SourceWindow,
 } from '../shared/timeline'
 import type { CaptionExport, ExportFormat, FilmIssue, FilmPreflight } from '../shared/filmExport'
+import { NO_ROOM } from '../shared/reason'
 import { KernelError } from '../shared/rpc'
+import { lengthText } from '../shared/shotLength'
 import { VIDEO_ENCODERS, type VideoEncoder } from './encoders'
 import { ENDS_MS, untilStopped } from './jobs'
 export type { ExportFormat, FilmPreflight } from '../shared/filmExport'
@@ -265,8 +267,11 @@ export async function preflightCut(
       continue
     }
     if (!(await resolve(clip.source.asset))) errors.push({ code: 'missing-media', message: '找不到镜头媒体', item: clip.id })
-    if (clip.source.kind !== 'image' && !fitsSource(clip, cut.fps)) {
-      errors.push({ code: 'source-range', message: '镜头超过源媒体时长', item: clip.id })
+    const short = shortBy(clip, cut.fps)
+    if (short === clip.frames) errors.push({ code: 'source-range', message: '截取范围在素材之外', item: clip.id })
+    else if (short) {
+      const message = `素材比镜头短 ${lengthText(short / cut.fps)}，最后一帧会停住`
+      warnings.push({ code: 'source-range', message, item: clip.id })
     }
     const maximumTransition =
       clip.transition === 'fade'
@@ -336,7 +341,7 @@ function withoutMarkup(srt: string, captions: CaptionExport, format: ExportForma
   return srt.replace(/[\\{<&]/g, (mark) => marks[mark] ?? mark)
 }
 
-export const diskFull = () => new KernelError('unavailable', '磁盘空间不足，腾出空间后重试')
+export const diskFull = () => new KernelError('unavailable', NO_ROOM)
 
 /** Runs FFmpeg, and answers what it wrote to stderr, where its filters report. */
 async function run(
@@ -359,7 +364,7 @@ async function run(
   const ended = await running.catch((error: unknown) => {
     if (error instanceof KernelError) throw error
     // It ran when its encoders were tried, so it has gone since, as when it is updated: no file is at fault.
-    throw Object.assign(new KernelError('unavailable', 'FFmpeg 无法启动，请重试'), { cause: error })
+    throw new KernelError('unavailable', 'FFmpeg 无法启动，请重试', { cause: error })
   })
   if (ended.code === 0) return report
   if (report.some((line) => line.includes('No space left on device'))) throw diskFull()
@@ -367,8 +372,8 @@ async function run(
 }
 
 /**
- * Whether a clip or a sound of a cut at `fps` plays more than its file has. The length of a video may be when its last frame
- * begins (mediaLength.ts), which shows for one more of its own frames, and so goes on the sound of its clip.
+ * Whether a sound of a cut at `fps` plays more than its file has. The length of a video may be when its last frame begins
+ * (mediaLength.ts), which shows for one more of its own frames.
  */
 const goesPast = (item: SourceWindow, file: Probe, fps: number): boolean =>
   seconds(sourceEnd(item), fps) > file.duration + 1 / Math.min(fps, file.fps || fps)
@@ -773,7 +778,7 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
     const source = await probe(options.runtime, path, options.signal)
     if (!source) throw new KernelError('unavailable', `${clipNamed(clip)}无法读取`)
     if (!source.width || !source.height) throw new KernelError('invalid', `${clipNamed(clip)}没有画面`)
-    if (goesPast(clip, source, cut.fps)) throw new KernelError('invalid', `${clipNamed(clip)}超过源媒体时长`)
+    if (seconds(clip.inFrame, cut.fps) >= source.duration) throw new KernelError('invalid', `${clipNamed(clip)}的截取范围在素材之外`)
     const own = Math.floor(((source.pictureEnd - seconds(clip.inFrame, cut.fps)) / clip.speed) * cut.fps)
     // One more, for a rounding. A file that gives less than it says it holds is damaged.
     const hold = Math.max(0, clip.frames - own) + 1
@@ -782,13 +787,15 @@ export async function renderCut(options: RenderFilm): Promise<RenderedFilm> {
   }
   const sounds: SoundInput[] = []
   const silent = check.warnings.flatMap(({ code, item }) => (code === 'sound-review' ? item : []))
+  /** The clips' own sounds, which end with their files as the clips do. */
+  const own = new Set(options.cut.sounds.flatMap(({ id, source }) => (source ? [] : id)))
   for (const sound of cut.sounds.filter(({ id, track }) => audible(cut, track) && !silent.includes(id))) {
     const path = await options.resolve(sound.source.asset)
     if (!path) throw new KernelError('not-found', `${soundNamed(sound)}找不到媒体`)
     const source = await probe(options.runtime, path, options.signal)
     if (!source) throw new KernelError('unavailable', `${soundNamed(sound)}无法读取`)
     if (!source.audio) throw new KernelError('invalid', `${soundNamed(sound)}没有音频`)
-    if (goesPast(sound, source, cut.fps)) throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
+    if (!own.has(sound.id) && goesPast(sound, source, cut.fps)) throw new KernelError('invalid', `${soundNamed(sound)}超过源媒体时长`)
     sounds.push({ sound, path, mono: source.mono })
   }
   const duration = seconds(check.durationFrames, cut.fps)

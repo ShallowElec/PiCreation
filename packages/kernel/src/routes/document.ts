@@ -7,7 +7,10 @@ import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
 import type { Principal } from '../shared/auth'
 import { readImage } from '../shared/image'
+import { because } from '../shared/reason'
 import { KernelError, type Handlers } from '../shared/rpc'
+import { cardsTakenOut } from '../shotCommands'
+import { told } from '../told'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
@@ -124,11 +127,11 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         const outcome = s.execute(kept, ctx.principal)
         if (outcome.ok && request.command === 'film.save') {
           // A writer may immediately close the project when this returns. The newest write has this edit too.
-          const isWritten = await s.written(s.bus.rev).then(
-            () => true,
-            () => false,
+          const failure = await s.written(s.bus.rev).then(
+            () => undefined,
+            (error: unknown) => told(because('项目未保存到磁盘', error), accountNeeded, ctx.principal?.scopes.includes('admin')),
           )
-          if (!isWritten) return { ok: false, code: 'unsaved', message: '项目未保存到磁盘', rev: outcome.rev }
+          if (failure) return { ok: false, code: 'unsaved', message: failure.message, detail: failure.detail, rev: outcome.rev }
         }
         return outcome
       }
@@ -149,7 +152,9 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     checkRequest: (id, ctx) => current().checkRequest(accountOf(ctx.principal), id),
     dismissRequest: (id, ctx) => current().dismissRequest(accountOf(ctx.principal), id),
     saveRequests: () => current().saveRequests(),
-    continueRuns: (nodes, ctx) => current().continueRuns(nodes, accountOf(ctx.principal)),
+    continueRuns: async (nodes, ctx) => {
+      await spend.run({ ...originOf(ctx.principal), kind: 'held', nodes, client: ctx.client })
+    },
     runSteps: async (node, until, options, ctx) => {
       await spend.run({
         ...originOf(ctx.principal),
@@ -158,35 +163,39 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         client: ctx.client,
         ...(until ? { until } : {}),
         ...(options?.free ? { free: true } : {}),
+        ...(options?.again ? { again: true } : {}),
         ...(options?.shown ? { shown: { [node]: options.shown } } : {}),
       })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
+    checkNew: (recipe, inputs, ctx) => current().checkNew(recipe, inputs, accountOf(ctx.principal)),
     pipeline: (node, result, ctx) => current().pipeline(node, accountOf(ctx.principal), result),
     engineEdit: (node, ctx) => {
       const s = current()
       return backends.edit(s.runJob(node, accountOf(ctx.principal)), (asset) => s.project.assetPath(asset))
     },
     checkSteps: (node, options, ctx) => current().checkSteps(node, accountOf(ctx.principal), options),
-    // Each click selects on the model the app picks for the task, which may charge for it, so it is a spend of the person's.
-    selectObject: (asset, points, ctx) =>
+    // Each click selects on a model that may charge for it, so it is a spend of the person's.
+    selectObject: (asset, points, place, ctx) =>
       current().selectObject(
         asset,
         points,
         (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }),
         namedAccount(ctx.principal),
+        place,
       ),
+    depthMap: (asset, ctx) => current().depthMap(asset, namedAccount(ctx.principal)),
   }
 }
 
 /**
  * The pictures `request` deletes, or deletes results of, that someone other than the person `account` started
- * (`startedBy`), with that person's name. Those are the commands that delete pictures by name: `node.delete` and
- * `image.removeResults`.
+ * (`startedBy`), with that person's name. Those are the commands that delete pictures by name, `node.delete` and
+ * `image.removeResults`, and those that take a shot's pictures out with it.
  */
 function othersPictures(doc: ProjectDocument, { command, args }: Request, account: string): { name: string; by: string }[] {
   const named = args as { ids?: unknown; id?: unknown } | null
-  const ids = command === 'node.delete' ? named?.ids : command === 'image.removeResults' ? [named?.id] : undefined
+  const ids = command === 'node.delete' ? named?.ids : command === 'image.removeResults' ? [named?.id] : cardsTakenOut(doc, command, args)
   if (!Array.isArray(ids)) return []
   return ids.flatMap((id) => {
     const p = typeof id === 'string' ? readImage(doc.nodes[id]) : null

@@ -34,9 +34,11 @@ import {
   storedTextMode,
   textModeOf,
   videoOf,
+  withLayout,
   type ImageParams,
   type Offering,
   type Recipe,
+  type Role,
   type Socket,
 } from '../shared/image'
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
@@ -44,7 +46,7 @@ import { fieldPatch, fieldsProblemInEnglish, type FieldValue } from '../shared/m
 import { KernelError } from '../shared/rpc'
 import { shotRecipe } from '../shared/shotRecipe'
 import { takesOver } from '../shared/shots'
-import type { Step } from '../shared/steps'
+import { stepsOf, type Step } from '../shared/steps'
 import {
   NEW_TEXT_MODE,
   nextTextName,
@@ -202,8 +204,16 @@ const recipeFields = {
 }
 
 const ROLES =
-  'reference: a picture to take style or content from; init: the picture to redraw; control: the layout to follow; first, last: the frames a video starts and ends on.'
+  'reference: a picture to take style or content from; init: the picture to redraw; control: a picture whose layout to follow, by the depth read from it; first, last: the frames a video starts and ends on.'
 const lineRoles = z.enum(roles).describe(ROLES)
+const layoutField = z
+  .enum(['picture', 'map'])
+  .optional()
+  .describe(
+    "What a control line's picture is: a picture, such as a photo, whose depth is read first (a new line's way), or the depth map already.",
+  )
+/** Why a line of another role is refused with a `layout`. */
+const NO_LAYOUT = 'only control lines have a layout.'
 
 const createInput = z.object({
   pictures: z
@@ -230,7 +240,7 @@ const createInput = z.object({
         ...recipeFields,
         runsOn: runsOnField,
         inputs: z
-          .array(z.object({ from: picture, role: lineRoles }))
+          .array(z.object({ from: picture, role: lineRoles, layout: layoutField }))
           .optional()
           .describe(
             'Pictures that feed it, by line role. Of two in a role that takes one line (init, control, first, last), the later is kept. [] for none in a variant.',
@@ -277,6 +287,7 @@ const connectInput = z.object({
               `${ROLES} prompt: a text's words join the picture's own prompt; only a text feeds prompt, and a text feeds nothing else.`,
             ),
           strength: z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.'),
+          layout: layoutField,
           join: z
             .enum(TEXT_MODES)
             .optional()
@@ -363,6 +374,9 @@ const stepsInput = z.object({
 })
 
 export const kindOf = (c: Contribution<'editSteps'>) => stepKind(c.plugin, c.id)
+
+/** The kinds a new step may be of: a retired one only stays for the steps that have it. */
+export const notRetired = (kinds: Contribution<'editSteps'>[]) => kinds.filter((c) => !c.data.retired)
 
 /** The step `name` names among `offered`: by its whole kind, or by its id when only one plugin offers that id. */
 function contributionNamed(name: string, offered: Contribution<'editSteps'>[]): Contribution<'editSteps'> {
@@ -510,8 +524,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       // Read once the files are in, so the lines are checked on the canvas the pictures are added to.
       const doc = ctx.session.bus.document
       const made = wanted.map(({ prompt, name, variantOf, inputs: chosen, width, height }, i) => {
-        const inputs =
+        const inputs: { from: string; role: Role; layout?: 'picture' | 'map' | undefined }[] =
           chosen ?? (variantOf === undefined ? [] : inputEdges(doc, variantOf).map(({ edge, role }) => ({ from: edge.from.node, role })))
+        if (inputs.some((l) => l.layout && l.role !== 'control')) throw new KernelError('invalid', `Nothing added: ${NO_LAYOUT}`)
+        const hasLayout = (all: { role: Role }[]) => all.some(({ role }) => role === 'control')
+        // A variant's layout is what its original says that is; one given anew is taken for a photo, as a line drawn is.
+        const same = variantOf !== undefined && hasLayout(inputEdges(doc, variantOf))
+        const layout = inputs.findLast((l) => l.role === 'control')?.layout ?? (hasLayout(inputs) && !same ? 'picture' : undefined)
         const asked = recipes[i]!
         const { output } = asked
         const shows = videoOf(doc, output, inputs)
@@ -520,7 +539,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const recipe = carrying({ ...fresh, ...(sized && { width: asked.width, height: asked.height }) }, kept.get(asked.model))
         const params: ImageParams = {
           name: nameFromPrompt(prompt ?? ''),
-          recipe,
+          recipe: layout ? withLayout(recipe, layout) : recipe,
           results: [],
           current: 0,
           size: NODE_SIZE,
@@ -763,6 +782,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           )
         if (!('disconnect' in link) && link.join !== undefined && link.role !== PROMPT)
           throw new KernelError('invalid', `Nothing changed: only prompt lines have a join; ${link.role} has none.`)
+        if (!('disconnect' in link) && link.layout && link.role !== 'control')
+          throw new KernelError('invalid', `Nothing changed: ${NO_LAYOUT}`)
       }
       return each(links, (link) => {
         const [from, to] = [handleOf(ctx, link.from), handleOf(ctx, link.to)]
@@ -776,7 +797,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           for (const { edge } of lines) write(ctx, 'edge.disconnect', { id: edge.id }, [link.from, link.to])
           return `${from} no longer feeds ${to}.`
         }
-        const { role, strength, join } = link
+        const { role, strength, join, layout } = link
         let fed = `${from} feeds ${to} as ${role}`
         const line = lines[0]
         if (line?.role !== role) {
@@ -791,6 +812,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           else if (role === PROMPT) {
             const args = { from: link.from, to: link.to, mode: join ?? NEW_TEXT_MODE, ...replace }
             write(ctx, 'edge.connectText', args, [link.from, link.to], seen)
+          } else if (role === 'control') {
+            write(ctx, 'edge.connectLayout', { from: link.from, to: link.to, ...replace }, [link.from, link.to], seen)
           } else {
             const ends = { from: { node: link.from, port: OUT }, to: { node: link.to, port: role } }
             write(ctx, 'edge.connect', { ...ends, ...replace }, [link.from, link.to], seen)
@@ -801,6 +824,11 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           if (join !== undefined && join !== storedTextMode(ctx.session.bus.document.nodes[link.to]))
             write(ctx, 'node.setParams', { id: link.to, params: { textMode: join } }, [link.to])
           return `${fed}, ${JOINED[textModeOf(ctx.session.bus.document.nodes[link.to])]}.`
+        }
+        if (layout) {
+          const { control } = withLayout(pictureOf(ctx, link.to).recipe!, layout)
+          write(ctx, 'image.setRecipe', { id: link.to, recipe: { control } }, [link.to])
+          fed += `, as a ${layout === 'map' ? 'depth map' : 'picture to read the depth of'}`
         }
         if (strength === undefined) return `${fed}.`
         try {
@@ -977,13 +1005,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'edit_steps',
     title: '修改编辑步骤',
     description:
-      'Adds, changes, turns on or off, or removes the edit steps a picture goes through after it is made, of the kinds plugins offer (the built-in ones redraw a painted area, extend, upscale, and crop and adjust). Each reads the output of the step before; generate with what: steps runs those out of date.',
+      'Adds, changes, turns on or off, or removes the edit steps a picture goes through after it is made, of the kinds plugins offer (the built-in ones redraw a painted area, extend, crop, upscale and tone). Each reads the output of the step before; generate with what: steps runs those out of date.',
     effect: 'edit',
     input: stepsInput,
     source: 'builtin',
     targets: ({ item }) => [item],
     async run({ item, ops }, ctx) {
-      const steps = [...pictureOf(ctx, item).steps]
+      const steps = stepsOf(pictureOf(ctx, item))
       const at = (position: number) => {
         if (position > steps.length) throw new KernelError('invalid', `${handleOf(ctx, item)} has ${steps.length} steps, not ${position}.`)
         return position - 1
@@ -992,7 +1020,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       for (const op of ops) {
         if ('add' in op) {
           const index = op.at === undefined ? steps.length : Math.min(op.at - 1, steps.length)
-          const kind = contributionNamed(op.add, kinds)
+          const kind = contributionNamed(op.add, notRetired(kinds))
           const added = { id: newId(), on: true, kind: kindOf(kind), version: kind.data.version, settings: kind.data.defaults }
           steps.splice(index, 0, changedStep(added, kind, op.settings, index + 1))
         } else if ('change' in op) {

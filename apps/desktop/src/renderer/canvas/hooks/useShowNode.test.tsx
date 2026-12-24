@@ -116,7 +116,7 @@ function selecting() {
   function Canvas() {
     const [selection, setSelection] = useSelection(store)
     const { doc, added } = useStore(store, (s) => s)
-    const { selected, byId, cardById } = useScene(doc, null, selection, view, NONE, NONE, added)
+    const { selected, byId, cardById } = useScene(doc, null, selection, view, NONE, added)
     useKeepSelection(store, selected, byId)
     useShowNode({ store, navigation, byId, cardById, setSelection, uncover: () => undefined, inspectorShown: true })
     setSelected = setSelection

@@ -1,11 +1,11 @@
 /** Calls on the open project's document and its runs. */
 import type { Outcome } from '@picreation/core'
-import type { CheckResult, JobStatus } from '@picreation/plugin-api'
+import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { PipelineInfo, Session } from '../api'
-import { recipeSchema } from '../image'
-import { shownSchema } from '../places'
-import type { StepCheck } from '../steps'
+import { inputSchema, recipeSchema } from '../image'
+import { shownPriceSchema, shownSchema, type JobCheck } from '../places'
+import { listedSchema, toolSchema, type StepCheck } from '../steps'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
 /**
@@ -15,10 +15,10 @@ import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 export type Declined = { ok: false; code: 'declined'; message: string; rev: number }
 
 /**
- * An edit of a film the project has since `rev`, but could not write to its file. Sent again under its `id`, it is tried
- * once more.
+ * An edit of a film the project has since `rev`, but could not write to its file, with why and what the system said of it.
+ * Sent again under its `id`, it is tried once more.
  */
-export type Unsaved = { ok: false; code: 'unsaved'; message: string; rev: number }
+export type Unsaved = { ok: false; code: 'unsaved'; message: string; detail?: string | undefined; rev: number }
 
 /** What an undo by the person at a page comes to. */
 export type UndoOutcome = Outcome | Declined
@@ -33,8 +33,14 @@ export const request = z.strictObject({ command: z.string().min(1), args: z.unkn
 const objectPoint = z.strictObject({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), include: z.boolean() })
 export type ObjectPoint = z.infer<typeof objectPoint>
 
+/** Why a click was not sent to a place that asks more than was agreed to, with what one costs there now, where that is known. */
+export interface Dearer {
+  why: string
+  cost?: Cost
+}
+
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
-const planned = z.strictObject({ on: nodeId, recipe: recipeSchema })
+const planned = z.strictObject({ on: nodeId, recipe: recipeSchema, price: shownPriceSchema.optional() })
 
 export const documentCalls = {
   session: call('view').returns<Session>(),
@@ -42,11 +48,17 @@ export const documentCalls = {
    * Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. Its
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`. On a server's
    * kernel, deleting pictures someone else started, or results of them, asks the person first. Sent again under its `id`
-   * after no answer came, a command is run once (`Invocation.id`).
+   * after no answer came, a command is run once (`Invocation.id`). The commands a page sends with one `visit`, a new id
+   * each time the person goes into a field, undo as one step, however often they paused.
    */
-  execute: call('view', request.extend({ documentId: z.string().min(1).optional(), id: z.string().min(1).max(64).optional() })).returns<
-    Outcome | Declined | Unsaved
-  >(),
+  execute: call(
+    'view',
+    request.extend({
+      documentId: z.string().min(1).optional(),
+      id: z.string().min(1).max(64).optional(),
+      visit: z.string().min(1).max(64).optional(),
+    }),
+  ).returns<Outcome | Declined | Unsaved>(),
   /**
    * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
    * deletes what the person edited since, it asks them first. With `step`, the revision the step the page means last
@@ -60,9 +72,11 @@ export const documentCalls = {
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
-   * so a set declined is never added; the grant returned starts those, once added, without asking again. A picture with
-   * a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew` orders another. `shown` is,
-   * by picture, where the page said its edit steps go, as `runSteps` takes it.
+   * so a set declined is never added; the grant returned starts those, once added, without asking again about the
+   * budget. A picture with a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew`
+   * orders another. `shown` is, by picture, where the page said its edit steps go, as `runSteps` takes it, and `prices`
+   * what it said making the picture itself costs, with a `grant` too: a run stops before a picture whose price is another
+   * by then, or was not shown, and names it, once for all of these that would.
    */
   run: call(
     'run',
@@ -73,13 +87,15 @@ export const documentCalls = {
         grant: z.string().optional(),
         anew: z.literal(true).optional(),
         shown: z.record(z.string(), shownSchema).optional(),
+        prices: z.record(z.string(), shownPriceSchema).optional(),
       })
       .optional(),
   ).returns<{ grant?: string }>(),
   cancel: call('run', nodeId).returns(),
   /**
    * Lets the runs of these pictures go that were held after a restart (`RunState.paused`), those the caller started; on
-   * a server, someone else's stays held, as it spends their money.
+   * a server, someone else's stays held, as it spends their money. It asks past the budget as `run` does, weighing each
+   * at what is left of it.
    */
   continueRuns: call('run', nodeIds).returns(),
   /** Goes on waiting for the job of one of the caller's open requests (`OpenRequest.reconnects`), at no cost. */
@@ -91,24 +107,33 @@ export const documentCalls = {
   saveRequests: call('run').returns(),
   /**
    * Runs a picture's edit steps that are out of date, in order, up to the step id given, all of them for null, as one run of
-   * that picture; `cancel` stops it. It asks past the budget as `run` does. With `free`, as an instant run of a step that
-   * takes a moment sends it, it spends nothing and asks nothing: it runs none of the steps once one of them calls an
-   * engine or costs anything. `shown` is where the page said each step goes and what it costs there (`StepCheck`), by its
-   * id, which is all the person agreed to, nothing when left out: a step that would cost more by now, there or elsewhere,
-   * fails, saying what. With the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this
-   * one once it may start.
+   * that picture; `cancel` stops it. With `again`, the step given runs even when it is current, and its results join
+   * those it has. It asks past the budget as `run` does. With `free`, as an instant run of a step that takes a moment
+   * sends it, it spends nothing and asks nothing: it ends before the first of the steps that calls an engine or costs
+   * anything, or cannot run. `shown` is where the page said each step goes and what it costs there (`StepCheck`), by its id, which is
+   * all the person agreed to, nothing when left out: a step that would cost more by now, there or elsewhere, fails,
+   * saying what. With the place a run waiting for an engine offers instead (`EngineWait`), that run gives way to this one
+   * once it may start.
    */
   runSteps: call(
     'run',
     nodeId,
     z.string().nullish(),
-    z.strictObject({ free: z.literal(true).optional(), shown: shownSchema.optional() }).optional(),
+    z
+      .strictObject({
+        free: z.literal(true).optional(),
+        again: z.literal(true).optional(),
+        shown: shownSchema.optional(),
+      })
+      .optional(),
   ).returns(),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.
    */
-  check: call('view', nodeId, recipeSchema.optional()).returns<CheckResult>(),
+  check: call('view', nodeId, recipeSchema.optional()).returns<JobCheck>(),
+  /** The same of a picture that is only being written: `recipe`, fed in their roles by the pictures its `inputs` name. */
+  checkNew: call('view', recipeSchema, z.array(inputSchema.omit({ asset: true }))).returns<JobCheck>(),
   /**
    * What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. With a
    * result's index, what made that result: the recipe and the input pictures it was made from.
@@ -122,12 +147,24 @@ export const documentCalls = {
   engineEdit: call('run', nodeId).returns<{ url: string }>(),
   /**
    * What each of a picture's edit steps would do as it is now: why it cannot run, the size it makes, what its engine
-   * calls would cost and who runs them; with `anew`, as they would be after a run that makes the picture first.
+   * calls would cost and who runs them. With a `tool`, the steps up to where it works, and last the one it would add;
+   * with `anew`, as they would be after a run that makes the picture first.
    */
-  checkSteps: call('view', nodeId, z.strictObject({ anew: z.literal(true).optional() }).optional()).returns<StepCheck[]>(),
+  checkSteps: call('view', nodeId, z.strictObject({ tool: toolSchema.optional(), anew: z.literal(true).optional() }).optional()).returns<
+    StepCheck[]
+  >(),
   /**
    * Selects the object at `points` of the project's picture `asset` by the engine task `segment`, for a mask step's
-   * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size.
+   * object tool: the id of a new asset, a gray mask of the object (white) at the picture's size. With no points it has
+   * the engine look at the picture before the first click, where one of this machine would answer for nothing, and there
+   * is no mask. Given a place, that one selects, as one that costs does only when the person chose it (`SMALL_TOOLS`).
+   * Where it asks more than the prices given with it, nothing is sent, and the answer is why, with what it asks now.
    */
-  selectObject: call('edit', z.string(), z.array(objectPoint).min(1).max(64)).returns<string>(),
+  selectObject: call('edit', z.string(), z.array(objectPoint).max(64), listedSchema.optional()).returns<string | null | Dearer>(),
+  /**
+   * The depth map of the project's picture `asset`, gray, the nearest white, as the id of an asset: what a layout input
+   * that is a photo is followed by. An engine reads it the first time it is asked for; refused, with what is lacking,
+   * while none can.
+   */
+  depthMap: call('edit', z.string()).returns<string>(),
 } satisfies CallTable

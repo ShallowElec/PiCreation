@@ -204,18 +204,11 @@ const metaOf = (p: Pick<Picture, 'name' | 'recipe' | 'seed' | 'modelName' | 'edi
 })
 
 /**
- * The edit steps what picture `p` shows went through: those that are on, up to the first one out of date, without the
- * files their settings name and with no path.
+ * The edit steps what picture `p` shows went through: those that are on with a result in use, each as it made that one,
+ * without the files their settings name and with no path.
  */
-function shownEdits(p: ImageParams, fields: StepFields): StepCallRecord[] {
-  const edits: StepCallRecord[] = []
-  for (const link of stepChain(p)) {
-    if (!link.step.on) continue
-    if (!link.fresh) break
-    edits.push(callOf(exportedStep(link.step, fields, p)))
-  }
-  return edits
-}
+const shownEdits = (p: ImageParams, fields: StepFields): StepCallRecord[] =>
+  stepChain(p).flatMap(({ step, used }) => (step.on && used ? [callOf(exportedStep({ ...step, ...used.made.step }, fields, p))] : []))
 
 /**
  * What an export of what each picture among `ids` shows writes into its file (`metaOf`), with the settings a copy of

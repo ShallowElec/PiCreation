@@ -90,7 +90,7 @@ const standing = {
 it.each<[string, Partial<act.Arriving>, number]>([
   ['the kernel answers', {}, 1],
   // Its picture may be moved or deleted later, and the card must not come back then.
-  ['its answer was lost', { notMade: { said: '操作未完成，请重试' } }, 0],
+  ['its answer was lost', { notMade: { message: '操作未完成，请重试' } }, 0],
 ])('the card of a file goes as its picture stands in its place, where %s', async (_, more, left) => {
   const { store, page, bring } = bringing(['view', 'edit'])
   await page.settle(() => store.set({ arriving: [{ ...asked, ...more }] }))

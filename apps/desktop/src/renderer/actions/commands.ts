@@ -1,12 +1,11 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import type { Actor, Outcome, Undone } from '@picreation/core'
+import { equal, type Actor, type Outcome, type Undone } from '@picreation/core'
 import {
   connectBlocker,
   isVideo,
   nameFromPrompt,
   OUT,
   PROMPT,
-  promptOf,
   readImage,
   replacedLine,
   type ImageParams,
@@ -16,88 +15,30 @@ import {
 import { activeEpisode, filmPlace, openFilm, readFilm } from '@picreation/kernel/shared/film'
 import { MEDIA_ID } from '@picreation/kernel/shared/mediaId'
 import { NEW_TEXT_MODE, type TextMode } from '@picreation/kernel/shared/text'
-import type { Preferences, Settings } from '@picreation/kernel/shared/api'
+import type { Settings } from '@picreation/kernel/shared/api'
+import { withPreferences, type PreferencesPatch } from '@picreation/kernel/shared/prefs'
 import { PAGE_LINE } from '@picreation/kernel/shared/calls/logs'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, Unsaved, UndoOutcome } from '@picreation/kernel/shared/calls/document'
-import type { Step } from '@picreation/kernel/shared/steps'
+import { withDrafts, type Step, type StepResult, type Tool } from '@picreation/kernel/shared/steps'
 import { cellName } from '@picreation/kernel/shared/sweep'
 import { tidyGrowing, tidyMoves, type Move, type TidyTarget } from '@picreation/kernel/shared/tidy'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { assetsOf, namedHere, placed, settledIn, withoutSources, type Copied } from '../canvas/clipboard'
+import { changeCards, leftOfCards } from '../film/project'
 import { gridNames, howMany } from '../labels'
 import { jump, placeAt } from '../places/places'
 import { stepFieldsOf } from '../registry'
-import { holds, noteSending, type State, type Store } from '../store'
+import { holds, noteSaving, noteSending, type State, type Store } from '../store'
 import { dismiss, toast } from '../toast'
-import { inTime, saveAll } from '../unsaved'
+import { inTime, leftFiles, lostSoFar, saveAll } from '../unsaved'
 import { ASK_TO_EDIT } from '../ui/labels'
 import { allRects } from './added'
-
-/**
- * The kernel's refusals of what a write leaves that are worded for the user, by their opening: a node's params, named
- * by its type (`invalidParams`), and a picture's steps' settings (`invalidSettings`).
- */
-const WORDED = /^[^：]*(参数|设置)无效：/
-
-/** Why 撤销 on a notice took nothing back: the step it names is no longer the one undo would take back. */
-const STEP_BY_STEP = '之后又改过项目，请用工具栏的「撤销」逐步撤销'
-
-/** A failure in words for the user, of `travel` where it differs; the core's own messages are for developers and stay in the log. */
-function explain(outcome: Extract<Outcome, { ok: false }>, travel: '撤销' | '重做' = '撤销'): string {
-  if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
-  // A command of the app that refuses says why in the user's words, such as of a version that is gone by now.
-  if (outcome.code === 'failed' && /\p{Script=Han}/u.test(outcome.message)) return outcome.message
-  if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
-  if (outcome.code === 'other_step') return STEP_BY_STEP
-  if (outcome.code === 'conflict') return `无法${travel}「${outcome.label}」：之后有人改过同一处`
-  if (outcome.code === 'denied') return `没有权限：${outcome.message}`
-  console.warn('[command]', outcome.code, outcome.message)
-  return '操作未生效，请重试'
-}
-
-/** Why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
-export function reason(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error)
-  return text.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-}
-
-/**
- * The system's errors a call can end in, by their code, in words for the user. The code is what Node and the system
- * put first in the message ("ENOENT: no such file or directory, copyfile …"), which tells the user nothing.
- */
-const SYSTEM_ERRORS: Record<string, string> = {
-  ENOENT: '找不到要用的文件或文件夹，它可能已被移走或删除',
-  EACCES: '没有读写这个文件或文件夹的权限',
-  EPERM: '没有读写这个文件或文件夹的权限',
-  EROFS: '这个位置只能读，不能写入',
-  ENOSPC: '磁盘空间不足',
-  EEXIST: '同名的文件或文件夹已经存在',
-  ENOTEMPTY: '文件夹不是空的',
-  EBUSY: '文件正被其他程序占用',
-  EISDIR: '需要文件，不是文件夹',
-  ENOTDIR: '需要文件夹，不是文件',
-  EMFILE: '同时打开的文件太多，请稍后再试',
-  ECONNREFUSED: '无法连接，对方服务可能未运行',
-  ECONNRESET: '连接已断开',
-  ETIMEDOUT: '连接超时',
-  ENOTFOUND: '找不到这个地址，请检查网络',
-  EAI_AGAIN: '找不到这个地址，请检查网络',
-}
-
-/** The system error whose code `text` names, in words for the user; undefined for any other text. */
-export const systemError = (text: string): string | undefined => SYSTEM_ERRORS[/\b(E[A-Z_]{3,})\b/.exec(text)?.[1] ?? '']
-
-/**
- * `reason` in words for the user: the kernel's and the plugins' words as they are, and in their place a system error in
- * words or, for an error with no Chinese in it, such as the browser's 「Failed to fetch」, that it did not go through.
- */
-export function reasonInWords(error: unknown): string {
-  const text = reason(error)
-  return systemError(text) ?? (/\p{Script=Han}/u.test(text) ? text : '操作未完成，请重试')
-}
+import { explain, isOutdated, STEP_BY_STEP } from './refusal'
 
 /** The page's store, once there is one (`logFrom`): what its person may do, and where a failure's toast leads. */
 let pageStore: Store | undefined
@@ -109,7 +50,7 @@ let folderToast: number | undefined
 export class Stays extends Error {}
 
 /**
- * Says in a toast why a call to the kernel or the shell failed (`reasonInWords`), an error's own words it leaves out
+ * Says in a toast why a call to the kernel or the shell failed (`wordsOf`), an error's own words it leaves out
  * behind 「详情」 and in 日志, under the page's lines as a warning: the toast has told the person, so the log keeps the
  * words without counting them as a new error. Where the projects folder is gone, the toast leads to the setting that
  * chooses another.
@@ -117,11 +58,10 @@ export class Stays extends Error {}
 export function failed(error: unknown): void {
   if (error instanceof Stays) return
   console.error(error)
-  const text = reason(error)
   const store = pageStore
   if (store && error instanceof KernelError && error.code === 'folder-gone') {
     if (folderToast !== undefined) dismiss(folderToast)
-    folderToast = toast(text, OFFER_MS, {
+    folderToast = toast(error.message, OFFER_MS, {
       label: '更改文件夹',
       run: () => jump(store, { ...placeAt('general'), setting: 'projects' }),
     })
@@ -130,25 +70,17 @@ export function failed(error: unknown): void {
   tell(worded(error, 'toast'))
 }
 
-/** Why something came to nothing, in words for the person, and in those it came in where they say less (`detail`). */
-export interface Refusal {
-  said: string
-  detail?: string
-}
-
 /** Says in a toast why something came to nothing, for what has no place of its own on the page to say it. */
-export function tell({ said, detail }: Refusal): void {
-  if (detail === undefined) toast(said)
-  else toast(said, 8000, undefined, detail)
+export function tell({ message, detail }: Worded): void {
+  if (detail === undefined) toast(message)
+  else toast(message, 8000, undefined, detail)
 }
 
-/** Why a call failed, told at `where` on the page: its own words, where the person's leave them out, go in 日志 too. */
-export function worded(error: unknown, where: string): Refusal {
-  const text = reason(error)
-  const said = reasonInWords(error)
-  if (said === text) return { said }
-  logPage(where, text, 'warn')
-  return { said, detail: text }
+/** Why a call failed, told at `where` on the page: what 「详情」 opens goes in 日志 too. */
+export function worded(error: unknown, where: string): Worded {
+  const why = wordsOf(error)
+  if (why.detail !== undefined) logPage(where, why.detail, 'warn')
+  return why
 }
 
 /** `text` cut to `most` characters, the cut marked with an ellipsis, so a long error still shows how it starts. */
@@ -172,11 +104,13 @@ export function logPage(where: string, message: string, level: 'warn' | 'error' 
     .catch((e: unknown) => console.error('[log] could not log:', e))
 }
 
-/** Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch. */
-export function savePreferences(store: Store, patch: Partial<Preferences>): void {
-  const next = { ...store.state.preferences, ...patch }
-  store.set({ preferences: next })
-  void api.savePreferences(next).catch(failed)
+/**
+ * Changes some preferences: on the page at once, and in the kernel, which keeps them for the next launch and is sent
+ * only these, as another page may have changed others.
+ */
+export function savePreferences(store: Store, patch: PreferencesPatch): void {
+  store.set({ preferences: withPreferences(store.state.preferences, patch) })
+  void noteSaving(store, { preferences: patch }, api.savePreferences(patch)).catch(failed)
 }
 
 /** Has exports show 「AI 生成」 on what a model made, or not: one choice for every export, kept for the next time. */
@@ -188,14 +122,13 @@ export function setAiMark(store: Store, aiMark: boolean): void {
 
 /** Changes some of the defaults for new pictures, as `savePreferences` does the preferences. */
 export function saveSettings(store: Store, patch: Partial<Settings>): void {
-  const next = { ...store.state.settings, ...patch }
-  store.set({ settings: next })
-  void api.saveSettings(next).catch(failed)
+  store.set({ settings: { ...store.state.settings, ...patch } })
+  void noteSaving(store, { settings: patch }, api.saveSettings(patch)).catch(failed)
 }
 
 /** Runs a plugin's command by its global id; what it changes in the document arrives as every change does. */
-export function runPluginCommand(id: string): void {
-  void api.runPluginCommand(id).catch(failed)
+export async function runPluginCommand(id: string): Promise<void> {
+  if (await allSaved('运行')) await api.runPluginCommand(id).catch(failed)
 }
 
 /**
@@ -211,7 +144,7 @@ export async function send(
   baseRev?: number,
   documentId?: string,
   id?: string,
-  refused?: (why: Refusal) => void,
+  refused?: (why: Worded) => void,
 ): Promise<Outcome | Declined | Unsaved> {
   const request = {
     command,
@@ -232,17 +165,16 @@ export async function send(
           console.error(error)
           refused(worded(error, 'canvas'))
         } else failed(error)
-        return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
+        return { ok: false, code: 'failed', message: wordsOf(error).message, rev: -1 } as const
       }),
   )
   if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
-    (refused ?? tell)({ said: outcome.code === 'unsaved' ? outcome.message : explain(outcome) })
+    (refused ?? tell)(outcome.code === 'unsaved' ? outcome : { message: explain(outcome) })
   return outcome
 }
 
 /**
- * Sends a command that replaces a list someone else may be changing too, such as a picture's edit steps or its lines,
- * based on the revision the page's copy is at, so it never overwrites what the page has not seen. When someone else
+ * Sends a command that replaces a list someone else may be changing too, such as a picture's lines, based on the revision the page's copy is at, so it never overwrites what the page has not seen. When someone else
  * changed it since, the page shows their change and says so, and the command is dropped. When only the page's own
  * commands still on their way, or a run storing its results, wrote it since, it is sent again once the page has caught
  * up: the person knows their own changes, and a run never writes these lists.
@@ -285,7 +217,8 @@ export const createdId = (outcome: Outcome | Declined | Unsaved): string | null 
 
 /**
  * Connects picture or text `from` to picture `to` at `role`, or says why it cannot. A socket that takes one line and has
- * one gets the new line in its place, in the same undo step. A text's words go after the picture's own prompt.
+ * one gets the new line in its place, in the same undo step. A text's words go after the picture's own prompt, and a
+ * layout is taken for a picture whose depth is read first.
  */
 export async function connect(store: Store, from: string, to: string, role: Socket): Promise<void> {
   const { doc, backend } = store.state
@@ -296,13 +229,14 @@ export async function connect(store: Store, from: string, to: string, role: Sock
   }
   const replace = replacedLine(doc, to, role)?.id
   if (role === PROMPT) await sendSeen(store, 'edge.connectText', { from, to, mode: NEW_TEXT_MODE, ...(replace && { replace }) })
+  else if (role === 'control') await sendSeen(store, 'edge.connectLayout', { from, to, ...(replace && { replace }) })
   else await sendSeen(store, 'edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 
 export const disconnect = (store: Store, edge: string) => sendSeen(store, 'edge.disconnect', { id: edge })
 
 /** Has the words of the text feeding picture `id` go before, after or in place of its own prompt. */
-export const joinText = (id: string, mode: TextMode) => send('node.setParams', { id, params: { textMode: mode } })
+export const joinText = (store: Store, id: string, mode: TextMode) => changeCards(store, [{ id, params: { textMode: mode } }])
 
 /** Likes (or unlikes) the current result of each of these pictures, as one undo step. */
 export async function like(store: Store, ids: string[], liked: boolean): Promise<void> {
@@ -453,14 +387,30 @@ export async function keepLiked(store: Store, id: string): Promise<void> {
   await removeResults(store, id, unliked, (sent) => `已删除 ${sent.length} ${isVideo(p) ? '段' : '张'}未喜欢的结果`)
 }
 
-/** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
-export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
-  if (!readImage(store.state.doc.nodes[id])) return
-  await sendSeen(store, 'image.setSteps', { id, steps })
+/** Replaces picture `id`'s edit steps: adding, moving, turning on or off and removing one all come here. Drafts stay. */
+export function setSteps(store: Store, id: string, steps: Step[]): void {
+  const p = readImage(store.state.doc.nodes[id])
+  if (p) changeCards(store, [{ id, params: { steps: withDrafts(steps, p.steps) } }])
 }
 
-/** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
-export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
+/**
+ * Makes what the tool in the person's hand is set to the step it becomes in picture `id`, as it is about to run, if that
+ * is as the page saw it at `rev`: else what someone set or took back since would be written over. `why` it is no step.
+ */
+export async function putStep(
+  id: string,
+  tool: Tool,
+  { rev, documentId }: Pick<State, 'rev' | 'documentId'>,
+): Promise<{ rev: number; why?: Worded }> {
+  let why: Worded | undefined
+  const outcome = await send('image.putStep', { id, ...tool }, undefined, rev, documentId, undefined, (said) => (why = said))
+  if (outcome.ok) return { rev: outcome.rev }
+  return { rev: outcome.rev, why: why && !isOutdated(outcome, rev) ? why : { message: '参数刚有变化，未运行' } }
+}
+
+/** Chooses `result` of step `step` of picture `id`, and gives the step back what made it, as one undo step. */
+export const chooseVariant = (id: string, step: string, { asset, made: { at } }: StepResult) =>
+  send('image.chooseVariant', { id, step, asset, ...(at === undefined ? {} : { at }) })
 
 /**
  * Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. A line already in a socket that
@@ -479,73 +429,47 @@ export async function rewire(store: Store, edge: string, to: string, role: Socke
   await send('edge.rewire', { id: edge, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 
-/**
- * The description each picture was last sent with, until the page's copy of the document shows it: the kernel answers
- * a command before it broadcasts the change, so for a moment the document still holds the older text.
- */
-const sentPrompts = new Map<string, string>()
-
-/** The prompt picture `id` has of its own as last written. */
-const latestOwn = (id: string, recipe: Recipe): string => sentPrompts.get(id) ?? recipe.prompt
+/** The fields of `patch` that are not left out. */
+const given = (patch: object) => Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined))
 
 /**
- * What picture `id` says as last written, by its own prompt or its shot's words (`promptOf`). A change that rewrites it,
- * such as adding a LoRA's trigger words, starts from this, so it builds on typing sent a moment before rather than
- * undoing it.
+ * The name of picture `p` once its recipe is `recipe`. A grid cell's follows its values, so a cell changed in place never
+ * names what it no longer is, until the user names it.
  */
-export function latestPrompt(store: Store, id: string): string {
-  const { doc } = store.state
-  const recipe = readImage(doc.nodes[id])?.recipe
-  return recipe ? promptOf(doc, id, { ...recipe, prompt: latestOwn(id, recipe) }).text : ''
-}
-
-/**
- * The name of grid cell `p` once `patch` is in its recipe `current`; undefined for a picture that is none, or whose name
- * stays. It follows the cell's values, so a cell changed in place never names what it no longer is, until the user names it.
- */
-function cellRenamed({ backend }: Pick<State, 'backend'>, p: ImageParams, current: Recipe, patch: Partial<Recipe>): string | undefined {
-  if (!p.recipe || !p.gridAxes) return undefined
+function cellRenamed({ backend }: Pick<State, 'backend'>, p: ImageParams, recipe: Recipe): string {
+  if (!p.recipe || !p.gridAxes) return p.name
   const names = gridNames(backend)
-  const now = cellName({ ...current, ...patch }, p.gridAxes, backend, names)
-  return now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names) ? now : undefined
+  const now = cellName(recipe, p.gridAxes, backend, names)
+  return now !== null && p.name === cellName(p.recipe, p.gridAxes, backend, names) ? now : p.name
 }
 
-export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>): Promise<void> {
-  const p = readImage(store.state.doc.nodes[id])
-  if (!p?.recipe) return
-  const current: Recipe = { ...p.recipe, prompt: latestOwn(id, p.recipe) }
-  if (Object.entries(patch).every(([k, v]) => JSON.stringify(current[k as keyof Recipe]) === JSON.stringify(v))) return
-  // Only the fields that changed go to main, which merges them into its own copy of the recipe.
-  const args: { id: string; recipe: Partial<Recipe>; name?: string } = { id, recipe: patch }
+/**
+ * Changes fields of picture `id`'s recipe. `was`, when given, holds what stood in those the person wrote in as they
+ * began: what others wrote there since stays.
+ */
+export function setRecipe(store: Store, id: string, patch: Partial<Recipe>, was: Partial<Recipe> = {}): void {
+  const node = store.state.doc.nodes[id]
+  const p = readImage(node)
+  // The card can be gone by the time its field is left, which the person is then told, with their words.
+  if (!p?.recipe) return void (node || changeCards(store, [{ id, params: { recipe: patch } }]))
+  const before = { ...p.recipe, ...was }
+  const recipe: Recipe = { ...before, ...given(patch) }
+  if (equal(before, recipe)) return
   // The name follows the description until the user names the picture.
   const follows = patch.prompt !== undefined && p.name === nameFromPrompt(p.recipe.prompt)
-  const name = follows ? nameFromPrompt(patch.prompt!) : cellRenamed(store.state, p, current, patch)
-  if (name !== undefined) args.name = name
-  const { prompt } = patch
-  if (prompt !== undefined) sentPrompts.set(id, prompt)
-  await send('image.setRecipe', args)
-  if (prompt !== undefined)
-    void store.caughtUp().then(() => {
-      if (sentPrompts.get(id) === prompt) sentPrompts.delete(id)
-    })
+  const name = follows ? nameFromPrompt(patch.prompt!) : cellRenamed(store.state, p, recipe)
+  changeCards(store, [{ id, params: { recipe, name }, was: { recipe: before } }])
 }
 
-/**
- * Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. Only the
- * fields that differ go to main, and a picture none differ in is left out. A grid's cell is named after its values, as
- * `setRecipe` does.
- */
-export async function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): Promise<void> {
-  const items = changes.flatMap(({ id, recipe }) => {
+/** Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. */
+export function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): void {
+  const cards = changes.flatMap(({ id, recipe: next }) => {
     const p = readImage(store.state.doc.nodes[id])
-    const current = p?.recipe
-    if (!current) return []
-    const changed = Object.entries(recipe).filter(([k, v]) => JSON.stringify(current[k as keyof Recipe]) !== JSON.stringify(v))
-    if (!changed.length) return []
-    const name = cellRenamed(store.state, p, current, recipe)
-    return [{ id, recipe: Object.fromEntries(changed), ...(name === undefined ? {} : { name }) }]
+    if (!p?.recipe) return []
+    const recipe = { ...p.recipe, ...given(next) }
+    return [{ id, params: { recipe, name: cellRenamed(store.state, p, recipe) } }]
   })
-  if (items.length) await send('image.setRecipes', { items })
+  changeCards(store, cards)
 }
 
 /**
@@ -569,7 +493,7 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
 }
 
 export const setCurrent = (id: string, index: number) => send('image.setCurrent', { id, index })
-export const rename = (id: string, name: string) => send('node.setParams', { id, params: { name } })
+export const rename = (store: Store, id: string, name: string) => changeCards(store, [{ id, params: { name } }])
 export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
 export const remove = (ids: string[]) => send('node.delete', { ids })
 /** Puts the cards of `ids` on top of the others or under them, keeping their order among themselves. */
@@ -665,15 +589,43 @@ async function undone(store: Store, outcome: UndoOutcome | void): Promise<boolea
   return outcome.ok
 }
 
+/** What does not happen while something is not saved. */
+type Then = '撤销' | '重做' | '生成' | '运行' | '发送' | '导出' | '分享' | '清理' | '打开'
+
 /**
- * Saves what is still being typed, which is the newest step, before the person goes past it or elsewhere (`then`).
- * Whether all of it is saved: with something left, it says so, and that they did not go.
+ * Saves what is still being typed, which is the newest step, before `then` goes by what the project holds. Whether all of
+ * it is saved: with some of it left, `then` is not to happen, which a toast says, as one does of what was let go of. Of
+ * the files still to be stored, those of `cards` alone count where given.
  */
-export async function allSaved(then: '撤销' | '重做' | '切换'): Promise<boolean> {
-  const [left] = await saveAll()
+export async function allSaved(then: Then, cards?: readonly string[]): Promise<boolean> {
+  const lost = lostSoFar()
+  const [left] = await saveAll(false, cards)
   if (left) toast(`${left}，未${then}`)
-  return !left
+  return !left && lostSoFar() === lost
 }
+
+/**
+ * The same of cards `ids` and what feeds them alone, for what goes by those: whether the project has them as the page
+ * shows them, with the files of `files` alone. Without `then` no toast says that it does not.
+ */
+export async function written(store: Store, ids: readonly string[], then?: Then, files = ids): Promise<boolean> {
+  const lost = lostSoFar()
+  const leftNow = (): Worded | undefined => {
+    const message = leftOfCards(store, ids)
+    return leftFiles(files)[0] ?? (message === undefined ? undefined : { message })
+  }
+  if (leftNow()) await saveAll(false, files)
+  const left = leftNow()
+  if (left && then) tell({ ...left, message: `${left.message}，未${then}` })
+  return !left && lostSoFar() === lost
+}
+
+/**
+ * Sends `what` once everything typed is saved, where it is. It counts as on its way (`noteSending`) from now on: a run
+ * waiting for the same is not to go by what this is about to take back.
+ */
+const onceSaved = (then: Then, what: () => Promise<UndoOutcome | void>): Promise<UndoOutcome | void> =>
+  noteSending(allSaved(then).then((isSaved) => (isSaved ? what().catch(failed) : undefined)))
 
 /**
  * The files and new texts the person asked for that are not on the canvas, or not off it again, each with where it is.
@@ -711,19 +663,16 @@ async function landed(store: Store): Promise<boolean> {
 
 /** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
-  if (!(await allSaved('撤销')) || !(await landed(store))) return
-  await undone(store, await noteSending(api.undo().catch(failed)))
+  await undone(store, await onceSaved('撤销', async () => ((await landed(store)) ? api.undo() : undefined)))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
 export async function undoTurn(store: Store, turn: string): Promise<boolean> {
-  if (!(await allSaved('撤销'))) return false
-  return undone(store, await noteSending(api.undoTurn(turn).catch(failed)))
+  return undone(store, await onceSaved('撤销', () => api.undoTurn(turn)))
 }
 
 export async function redo(store: Store): Promise<void> {
-  if (!(await allSaved('重做'))) return
-  const outcome = await noteSending(api.redo().catch(failed))
+  const outcome = await onceSaved('重做', () => api.redo())
   if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
   else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))
 }
