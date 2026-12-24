@@ -279,6 +279,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
   const pressed = useRef<string | undefined>(undefined)
   const suppressClick = useRef<string | undefined>(undefined)
   const { clips, sounds, captions } = useMemo(() => laidOut(cut), [cut])
+  const cutOff = useMemo(() => unplayed(cut), [cut])
   const problems = useMemo(() => cutProblems(playedCut(cut)), [cut])
   const shown = [...sounds.values(), ...captions.values()].map(({ drawn }) => drawn)
   const end = Math.max(pictureLength(cut), ...shown.map((item) => item.start + item.frames), cut.fps * 8)
@@ -362,7 +363,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
     },
   }
   const clip = (item: PlayedClip) => {
-    const lost = unplayed(cut, item)
+    const lost = cutOff.get(item.id) ?? 0
     return (
       <button
         key={item.id}

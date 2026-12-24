@@ -255,8 +255,8 @@ export interface SessionBackends {
   blocked(recipe: Recipe, account: string | undefined): string | null
   /** The models the backends list as `account` sees them, with what each takes, and what each backend offers (`Backends.info`). */
   offering(account: string | undefined): Offering
-  /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`). */
-  laneOf(model: string, account: string | undefined): Lane
+  /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`), which is `backend` when that is given. */
+  laneOf(model: string, account: string | undefined, backend?: string): Lane
   /** The platforms requests are sent to: which a model runs at, whether what one was sent can be fetched, and how a job there stands. */
   platforms: Pick<Backends, 'platformOf' | 'holds' | 'query'>
   /** Whether the plugin of edit steps of `kind` runs. */
@@ -2035,7 +2035,7 @@ export class Session {
     const price = kept.told === undefined && asks?.price && isSaid(asks.price.cost) ? asks.price : undefined
     const steps = kept.named?.shown ? [] : Object.entries(asks?.steps ?? {}).filter(([, step]) => step.cost.every(isSaid))
     const carried = price || steps.length ? { ...(price && { price }), steps: Object.fromEntries(steps) } : undefined
-    this.runs.estimated(run, cost, { unpriced, asks: carried })
+    this.runs.estimated(run, cost, { unpriced: unpriced || costs.cost.length > 1, asks: carried })
   }
 
   /**
@@ -2175,9 +2175,12 @@ export class Session {
       const fields = Object.entries(this.#backends.steps.contribution(step.kind)?.settings ?? {})
       const models = fields.flatMap(([key, field]) => (field.type === 'model' ? [step.settings[key]] : []))
       const named = models.filter((m): m is string => typeof m === 'string' && m !== '')
-      const told = Object.values(shown[step.id]?.places ?? {}).map((place) => place?.model)
-      const to = models.length && named.length === models.length ? named : told
-      return to.length ? to.map((m) => (m === undefined ? LOCAL_LANE : this.#backends.laneOf(m, account))) : [LOCAL_LANE]
+      if (models.length && named.length === models.length) return named.map((m) => this.#backends.laneOf(m, account))
+      // By the backend named, not its model: that may run elsewhere too, where this step does not go.
+      const told = Object.values(shown[step.id]?.places ?? {})
+      return told.length
+        ? told.map((place) => (place ? this.#backends.laneOf(place.model, account, place.backend) : LOCAL_LANE))
+        : [LOCAL_LANE]
     })
     const [first, ...rest] = lanes.flat()
     return first && rest.every((l) => l.id === first.id) ? first : LOCAL_LANE
@@ -2237,7 +2240,8 @@ export class Session {
       const { steps = {} } = told.asks ?? {}
       const nameless = Object.values(steps).some((s) => !s.cost.length && Object.values(s.places).some((place) => place?.paid))
       const hasSteps = kind === 'steps' || !!readImage(this.bus.document.nodes[node])?.steps.some((s) => s.on)
-      const unpriced = told.unpriced.length > 0 || nameless || (hasSteps && !!told.missed)
+      // It shows one currency.
+      const unpriced = told.cost.length > 1 || told.unpriced.length > 0 || nameless || (hasSteps && !!told.missed)
       if (told.cost.length || unpriced) this.runs.estimated(run, told.cost[0], { unpriced, after: told.generation?.steps.cost[0] })
     }, this.#keepError)
   }

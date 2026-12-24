@@ -111,7 +111,7 @@ const taken = (frames: number, duration: number): Cut => {
 
 it('says how much of a video longer than its shot is lost, and offers to play all of it', async () => {
   const { props, page } = render({ cut: taken(48, 3) })
-  expect(page.text()).toContain('素材长 1s，结尾没有播放')
+  expect(page.text()).toContain('结尾 1s 没有播放')
   await page.click('延长到素材长度')
   expect(props.onEdit).toHaveBeenCalledExactlyOnceWith({ type: 'rippleTrim', clip: 'picture', frames: 72 })
 })
@@ -120,7 +120,7 @@ it.each([
   ['a frame longer than its shot, as files are', 48, 2.05],
   ['whose clip somebody has made shorter', 40, 3],
 ])('says nothing of a loss for a video %s', (_, frames, duration) => {
-  expect(render({ cut: taken(frames, duration) }).page.text()).not.toContain('结尾没有播放')
+  expect(render({ cut: taken(frames, duration) }).page.text()).not.toContain('没有播放')
 })
 
 it('uses a frame-accurate edit action for a clip trim', async () => {

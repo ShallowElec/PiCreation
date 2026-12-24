@@ -3753,16 +3753,32 @@ describe('Session', () => {
       })
     })
 
-    it('a run whose steps go where the page said, their model left to the app, waits there and not for this machine’s GPU', async () => {
+    it.each([
+      ['at the platform the page said, and not for this machine’s GPU', 'fal', true],
+      ['for this machine’s GPU when the page said that, though the model is set to run at the platform', 'here', false],
+    ])('a run whose steps leave their model to the app waits %s', async (_, backend, there) => {
       const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
-      const placed: SessionBackends = { ...backends, laneOf: (m) => (m === 'cloud' ? cloud : LOCAL_LANE) }
+      const placed: SessionBackends = {
+        ...backends,
+        laneOf: (m, _account, on) => ((on === undefined ? m === 'cloud' : on === 'fal') ? cloud : LOCAL_LANE),
+      }
       const { session, id, idle } = await edited([step('u', PAID)], { model: 'cloud' }, placed)
       const card = readImage(session.bus.document.nodes[id])!.recipe!
-      const place = { backend: 'fal', name: 'fal', model: 'cloud', tier: '', card }
+      const place = { backend, name: backend, model: 'cloud', tier: '', card }
       const shown = { [id]: { u: { places: { upscale: place }, cost: [yuan(0.5)] } } }
       session.generate([id], undefined, new Map(), new Map(), { shown })
-      expect(session.runs.states()).toMatchObject([{ node: id, lane: { id: cloud.id } }])
+      expect(session.runs.states().map((r) => r.state !== 'failed' && r.lane?.id)).toEqual([there ? cloud.id : undefined])
       await idle()
+    })
+
+    it('the queue says that a price is missing for a run whose edit steps cost another currency than its picture', async () => {
+      const steps = { ...stepsOf(), check: async (job: StepJob) => job.steps.map(({ id }) => ({ id, costs: [usd(0.2)] })) }
+      const { session, id, idle, reported } = await edited([step('u', PAID)], { model: 'cloud' }, { ...backends, steps })
+      reported.length = 0
+      session.generate([id])
+      await idle()
+      const said = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [[r.cost.currency, r.unpriced]] : [])))
+      expect(new Set(said.map(String))).toEqual(new Set(['CNY,true']))
     })
 
     it.each<[string, (session: Session, id: string) => void, number[]]>([

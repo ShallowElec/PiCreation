@@ -665,9 +665,10 @@ export class RunQueue {
   spent(run: Run, cost: Cost): void {
     const job = this.#jobOf(run)
     if (!job) return
-    const { after } = job.cost ?? {}
-    const amount = after?.currency === cost.currency ? cost.amount + after.amount : cost.amount
-    job.cost = { ...job.cost, cost: { ...cost, amount }, spent: cost }
+    const { after, unpriced } = job.cost ?? {}
+    const both = after?.currency === cost.currency
+    const amount = both ? cost.amount + after.amount : cost.amount
+    job.cost = { ...job.cost, cost: { ...cost, amount }, spent: cost, unpriced: unpriced || (!!after && !both) }
     this.#changed()
   }
 

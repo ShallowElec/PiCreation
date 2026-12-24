@@ -264,14 +264,20 @@ export function shortBy(item: SourceWindow, fps: number): number {
 }
 
 /**
- * How many frames of its video come after `clip`, which is still as long as `cut` took its shot, so that nobody has chosen
- * to leave them out. Less than a tenth of a second is none: a video is often a frame or two longer than was asked for.
+ * How many frames of its video come after each clip of `cut`, by its id, that is still as long as the cut took its shot, so
+ * that nobody has chosen to leave them out. Less than a tenth of a second is none: a video is often a frame or two longer
+ * than was asked for.
  */
-export function unplayed(cut: Cut, clip: FilmClip): number {
-  const taken = cut.board?.find(({ id }) => id === clip.shotId)?.frames
-  if (clip.excluded || clip.frames !== taken || clip.source?.duration === undefined || clip.source.kind !== 'video') return 0
-  const left = framesLeft(clip, cut.fps) - clip.frames
-  return left * 10 > cut.fps ? left : 0
+export function unplayed(cut: Cut): Map<string, number> {
+  const taken = new Map(cut.board?.map(({ id, frames }) => [id, frames]))
+  const lost = new Map<string, number>()
+  for (const clip of cut.clips) {
+    const { shotId, source, frames } = clip
+    if (clip.excluded || shotId === undefined || frames !== taken.get(shotId) || source?.kind !== 'video' || !source.duration) continue
+    const left = framesLeft(clip, cut.fps) - frames
+    if (left * 10 > cut.fps) lost.set(clip.id, left)
+  }
+  return lost
 }
 
 /** Whether its file is long enough for a clip or a sound; one of unknown length is. */

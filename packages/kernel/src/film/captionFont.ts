@@ -15,6 +15,8 @@ interface Face {
 }
 
 async function bytes(file: FileHandle, at: number, length: number): Promise<Buffer> {
+  // A damaged font may name a table of gigabytes.
+  if (at + length > (await file.stat()).size) throw new Error('the font file ends early')
   const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, at)
   if (bytesRead < length) throw new Error('the font file ends early')
   return buffer
@@ -112,7 +114,10 @@ export async function captionFont(
   dir: string,
   ffmpeg: (args: string[]) => Promise<string[]>,
 ): Promise<CaptionFont | undefined> {
-  const letters = [...new Set(text.match(/[\p{L}\p{N}]/gu))].join('')
+  const counts = new Map<string, number>()
+  for (const letter of text.match(/[\p{L}\p{N}]/gu) ?? []) counts.set(letter, (counts.get(letter) ?? 0) + 1)
+  // The font is that of the first letter the first one lacks, so not one that stands there once.
+  const letters = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!).join('')
   await writeFile(join(dir, 'letters.srt'), `1\n00:00:00,000 --> 00:00:01,000\n${letters}\n`, 'utf8')
   const report = await ffmpeg([
     ...['-loglevel', 'verbose', '-f', 'lavfi', '-i', 'color=s=64x36:d=1'],

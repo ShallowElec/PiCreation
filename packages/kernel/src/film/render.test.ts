@@ -558,6 +558,15 @@ describe('film render', () => {
     expect(encoded()[0]!.join(' ')).toContain(`force_style='${style}`)
     expect(inspection.warnings.map(({ code }) => code)).toEqual(what.endsWith('gone') ? ['caption-size'] : [])
   })
+
+  it('asks for the captions’ font by the letters they have most of, not by one that comes first', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    value.captions[0]!.text = '한灯塔，灯塔'
+    const dir = join(folder, 'letters')
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
+    await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'burn' })
+    expect(await readFile(join(dir, 'letters.srt'), 'utf8')).toMatch(/灯塔.*한/)
+  })
 })
 
 describe('real FFmpeg export', () => {
