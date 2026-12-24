@@ -2052,8 +2052,97 @@ describe('Session', () => {
     expect(seen).toEqual(Array(12).fill(1))
   })
 
-  // Two steps planned at one call of ¥0.5 each, the first of which makes two: another picture, at ¥0.25, is weighed as
-  // each is made, whose question tells what it all comes to.
+  /**
+   * What another picture at ¥0.25 comes to, by its question, as each call of a run of two edit steps is under way: they
+   * are planned at one call of ¥0.5 each, and make as many as `calls` says. With `silent` nothing tells a price then, the
+   * `first` call may be lost, and the second goes to `model`. The budget is `set` once the run is under way. With `early`
+   * a call has not been sent then.
+   */
+  async function besideCalls(how: {
+    calls?: number[]
+    silent?: boolean
+    first?: 'made' | 'lost'
+    model?: string | undefined
+    budget?: number
+    set?: number | undefined
+    early?: boolean
+  }): Promise<string[]> {
+    const { calls = [2, 1], silent = false, first = 'made', model, budget, set = budget, early = false } = how
+    let [away, most, made] = [false, budget, 0]
+    const plays = [...calls]
+    const ask = vi.fn(async ({ title }: AskRequest): Promise<AskAnswer> => {
+      return title.startsWith('生成') ? { action: 'decline' } : { action: 'accept', values: {} }
+    })
+    const spend = new SpendGate({ session: () => session, budget: () => (most === undefined ? null : yuan(most)), ask, warn: () => {} })
+    const weigh = async () => {
+      ;[away, most] = [silent, 0.01]
+      await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [other] })).rejects.toThrow('未生成')
+      ;[away, most] = [false, set]
+    }
+    const contributions = new Contributions(APP_MANIFEST, () => {})
+    const cut = { id: 'cut', name: '抠图', hue: 10, version: 1, media: ['image' as const], needs: [], settings: {}, defaults: {} }
+    const engines = { '@picreation/plugin-api': '^0.7.0' }
+    const manifest = {
+      schemaVersion: 2 as const,
+      id: 'acme.steps',
+      version: '1.0.0',
+      name: 'Acme',
+      engines,
+      contributes: { editSteps: [cut] },
+    }
+    contributions.rebuild([{ manifest, builtIn: false, enabled: true }])
+    const requests = await RequestFolders.create()
+    const size = { width: 96, height: 64 }
+    const steps: EditSteps = new EditSteps({
+      contributions,
+      invoke: async (_plugin, _step, method, args) => {
+        if (method === 'plan') return { output: size, calls: [{ task: 'remove-background', ...size }] }
+        const { run, dir: folder } = args[1] as StepRunScope
+        most = set
+        for (let left = plays.shift() ?? 0; left > 0; left--)
+          await steps.engine('acme.steps', run, 'remove-background', model && made === 1 ? { model } : {}).catch(() => undefined)
+        await writeFile(join(folder, 'out.png'), picture())
+        return { outputs: [{ path: join(folder, 'out.png'), kind: 'image', ...size }] }
+      },
+      backends: {
+        checkTask: async (call) => {
+          if (away) throw new Error('插件已停止')
+          const unpriced = [{ on: 'acme', model: 'open', task: 'remove-background', platform: 'ACME' }]
+          return { ok: true, ...(call.model ? { unpriced } : { cost: yuan(0.5) }) }
+        },
+        priceable: async () => undefined,
+        producer: () => 'Acme',
+        task: async (call, _dir, _signal, _progress, pay) => {
+          if (early) await weigh()
+          const paid = await pay!(ACME, { seed: ++made } as GenerateRequest, async () => undefined)
+          if ('made' in paid) throw new Error('nothing was made before')
+          await paid.sending(call.model ? undefined : yuan(0.5))
+          paid.submitted({ job: made })
+          if (!early) await weigh()
+          if (first === 'lost' && made === 1) throw paid.failed(new Error('断开'), new Error('断开'))
+          return paid.finished!({ outputs: [], cost: yuan(0.5) })
+        },
+      } as Partial<EditStepsDeps['backends']> as EditStepsDeps['backends'],
+      codec,
+      assetPath: async (asset) => session.project.assetPath(asset),
+      requests,
+      spend,
+      failure: (error) => error,
+    })
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const chain = ['s', 't'].map((id) => ({ id, on: true, kind: 'acme.steps:cut', version: 1, settings: {} }))
+    const id = create({ ...params(), results: [{ asset: await photo(session), ...size }], steps: chain })
+    const other = create(params({ model: 'cloud', count: 1 }))
+    const shown = Object.fromEntries(chain.map((s) => [s.id, { places: {}, cost: [yuan(0.5)] }]))
+    await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: shown } })
+    await idle()
+    await requests.close()
+    return ask.mock.calls.flatMap(([{ title, details }]) => {
+      const costs = title.startsWith('生成') && details?.find((d) => d.type === 'costs')
+      return costs ? [`${costs.total[0]?.amount}${costs.rows.some((r) => r.label === '进行中' && r.unpriced) ? '?' : ''}`] : []
+    })
+  }
+
   describe.each([
     ['while its platform tells the prices', false],
     ['while nothing does', true],
@@ -2064,77 +2153,117 @@ describe('Session', () => {
       ['at a price nobody knows, which the person agreed to', 'made', 'open', 0.01],
       ['which fitted the budget', 'made', undefined, 10],
     ])('%s', async (_, first, model, budget) => {
-      let [away, most, calls] = [false, budget, 0]
-      const ask = vi.fn(async ({ title }: AskRequest): Promise<AskAnswer> => {
-        return title.startsWith('生成') ? { action: 'decline' } : { action: 'accept', values: {} }
-      })
-      const spend = new SpendGate({ session: () => session, budget: () => yuan(most), ask, warn: () => {} })
-      const contributions = new Contributions(APP_MANIFEST, () => {})
-      const cut = { id: 'cut', name: '抠图', hue: 10, version: 1, media: ['image' as const], needs: [], settings: {}, defaults: {} }
-      const engines = { '@picreation/plugin-api': '^0.7.0' }
-      const manifest = {
-        schemaVersion: 2 as const,
-        id: 'acme.steps',
-        version: '1.0.0',
-        name: 'Acme',
-        engines,
-        contributes: { editSteps: [cut] },
-      }
-      contributions.rebuild([{ manifest, builtIn: false, enabled: true }])
-      const requests = await RequestFolders.create()
-      const size = { width: 96, height: 64 }
-      const steps: EditSteps = new EditSteps({
-        contributions,
-        invoke: async (_plugin, _step, method, args) => {
-          if (method === 'plan') return { output: size, calls: [{ task: 'remove-background', ...size }] }
-          const { run, dir: folder } = args[1] as StepRunScope
-          const more = calls === 0
-          await steps.engine('acme.steps', run, 'remove-background', {}).catch(() => undefined)
-          if (more) await steps.engine('acme.steps', run, 'remove-background', model ? { model } : {})
-          await writeFile(join(folder, 'out.png'), picture())
-          return { outputs: [{ path: join(folder, 'out.png'), kind: 'image', ...size }] }
-        },
-        backends: {
-          checkTask: async (call) => {
-            if (away) throw new Error('插件已停止')
-            const unpriced = [{ on: 'acme', model: 'open', task: 'remove-background', platform: 'ACME' }]
-            return { ok: true, ...(call.model ? { unpriced } : { cost: yuan(0.5) }) }
-          },
-          priceable: async () => undefined,
-          producer: () => 'Acme',
-          task: async (call, _dir, _signal, _progress, pay) => {
-            const paid = await pay!(ACME, { seed: ++calls } as GenerateRequest, async () => undefined)
-            if ('made' in paid) throw new Error('nothing was made before')
-            await paid.sending(call.model ? undefined : yuan(0.5))
-            paid.submitted({ job: calls })
-            ;[away, most] = [silent, 0.01]
-            await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [other] })).rejects.toThrow('未生成')
-            ;[away, most] = [false, budget]
-            if (first === 'lost' && calls === 1) throw paid.failed(new Error('断开'), new Error('断开'))
-            return paid.finished!({ outputs: [], cost: yuan(0.5) })
-          },
-        } as Partial<EditStepsDeps['backends']> as EditStepsDeps['backends'],
-        codec,
-        assetPath: async (asset) => session.project.assetPath(asset),
-        requests,
-        spend,
-        failure: (error) => error,
-      })
-      const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
-      const chain = ['s', 't'].map((id) => ({ id, on: true, kind: 'acme.steps:cut', version: 1, settings: {} }))
-      const id = create({ ...params(), results: [{ asset: await photo(session), ...size }], steps: chain })
-      const other = create(params({ model: 'cloud', count: 1 }))
-      const shown = Object.fromEntries(chain.map((s) => [s.id, { places: {}, cost: [yuan(0.5)] }]))
-      await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: shown } })
-      await idle()
-      const totals = ask.mock.calls.flatMap(([{ title, details }]) => {
-        const costs = title.startsWith('生成') && details?.find((d) => d.type === 'costs')
-        return costs ? [`${costs.total[0]?.amount}${costs.rows.some((r) => r.label === '进行中' && r.unpriced) ? '?' : ''}`] : []
-      })
+      const totals = await besideCalls({ silent, first, model, budget })
       // What nobody knew the price of may count until its run ends.
       expect(totals).toEqual(['1.25', model ? '1.25?' : '1.75', expect.stringMatching(model ? /^1\.75/ : /^1\.75$/)])
-      await requests.close()
     })
+  })
+
+  it.each<[string, Parameters<typeof besideCalls>[0], string[]]>([
+    ['the person agreed to, before it is sent', { budget: 0.01, early: true }, ['1.25', '1.75', '1.75']],
+    ['begun with no budget and given one before its first call', { set: 10 }, ['1.25', '1.75', '1.75']],
+    ['begun with no budget and given one as its calls are under way', {}, ['1.25', '1.75', '1.75']],
+    ['whose first step made none of the calls it planned', { budget: 10, calls: [0, 2] }, ['0.75', '1.25']],
+  ])('each call of an edit step counts once until it is paid in a run %s', async (_, how, totals) => {
+    expect(await besideCalls(how)).toEqual(totals)
+  })
+
+  it('an edit step deleted while its request is under way still counts at what that may cost', async () => {
+    const seen: Cost[][] = []
+    const steps: SessionBackends['steps'] = {
+      ...stepsOf(),
+      run: async (job, hooks) => {
+        const call = await hooks.pay(job.steps[0]!)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
+        if ('made' in call) throw new Error('nothing was made before')
+        await call.sending(yuan(0.5))
+        session.execute({ command: 'image.setSteps', args: { id, steps: [] } }, undefined)
+        seen.push((await session.estimate(id, 'steps', undefined)).cost)
+        await call.finished?.({ outputs: [], cost: yuan(0.5) })
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const results = [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64 }]
+    const id = create({ ...params(), results, steps: step(PAID) })
+    session.runSteps(id, undefined, { cost: [yuan(0.5)], unpriced: [] })
+    await idle()
+    expect(seen).toEqual([[yuan(0.5)]])
+  })
+
+  it('a call past an edit step’s plan counts while it is fetched, after its run was lost with one made before', async () => {
+    const seen: Cost[][] = []
+    const steps: SessionBackends['steps'] = {
+      ...stepsOf(),
+      run: async (job, hooks) => {
+        const pay = hooks.pay(job.steps[0]!)
+        for (const seed of [1, 2]) {
+          const call = await pay(ACME, { seed } as GenerateRequest, async () => undefined)
+          if ('made' in call) continue
+          if (call.state === undefined) await call.sending(yuan(0.5))
+          else seen.push((await session.estimate(id, 'steps', undefined)).cost)
+          call.submitted({ job: seed })
+          if (seed === 2) throw call.failed(new Error('断开'), new Error('断开'))
+          await call.finished?.({ outputs: [], cost: yuan(0.5) })
+        }
+      },
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
+    const results = [{ asset: `${'0'.repeat(64)}.png`, width: 96, height: 64 }]
+    const id = create({ ...params(), results, steps: step(PAID) })
+    session.runSteps(id)
+    await idle()
+    session.reconnect(OWNER, session.openRequests(OWNER)[0]!.id)
+    await idle()
+    expect(seen).toEqual([[yuan(0.5)]])
+  })
+
+  it.each([
+    ['while its platform tells the prices', false],
+    ['while nothing does', true],
+  ])('what pictures at a price nobody knew were billed is taken off no price of the edit steps after them, %s', async (_, silent) => {
+    const totals: string[] = []
+    let [away, most] = [false, 10]
+    /** What another picture at ¥0.25 comes to, by its question. */
+    const beside = async () => {
+      ;[away, most] = [silent, 0.01]
+      await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [other] })).rejects.toThrow('未生成')
+      ;[away, most] = [false, 10]
+      const costs = ask.mock.lastCall![0].details?.find((d) => d.type === 'costs')
+      totals.push(costs!.total[0]!.amount.toFixed(2))
+    }
+    const steps: SessionBackends['steps'] = {
+      ...stepsOf(),
+      check: (job) => (away ? Promise.reject(new Error('插件已停止')) : stepsOf().check(job)),
+      run: async (job, hooks) => {
+        let input = job.input
+        for (const step of job.steps) {
+          const call = await hooks.pay(step)(ACME, { seed: 1 } as GenerateRequest, async () => undefined)
+          if ('made' in call) throw new Error('nothing was made before')
+          await call.sending(yuan(0.5))
+          await beside()
+          await call.finished?.({ outputs: [], cost: yuan(0.5) })
+          input = await hooks.store(step, (await makeOne(step, input)).made, input.asset, [yuan(0.5)])
+        }
+      },
+    }
+    const generate: ReturnType<SessionBackends['runner']>['generate'] = async (job, { made }) => {
+      const { width, height, count } = job.recipe
+      for (let i = 0; i < count; i++) {
+        if (i === 2) await beside()
+        const file = join(dir, `made-${i}.png`)
+        await writeFile(file, picture())
+        await made(i, { outputs: [{ kind: 'image', file, mime: 'image/png', width, height }], cost: yuan(0.6) })
+      }
+    }
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, runner: () => ({ generate }), steps })
+    const both = ['s', 't'].flatMap((of) => step(PAID).map((one) => ({ ...one, id: of })))
+    const id = create({ ...params({ model: 'open', count: 3 }), steps: both })
+    const other = create(params({ model: 'cloud', count: 1 }))
+    const ask = vi.fn(async (_: AskRequest): Promise<AskAnswer> => (most < 1 ? { action: 'decline' } : { action: 'accept', values: {} }))
+    const spend = new SpendGate({ session: () => session, budget: () => yuan(most), ask, warn: () => {} })
+    await spend.run({ actor: 'user', kind: 'generate', nodes: [id] })
+    await idle()
+    // Two pictures billed at ¥0.6, or all three with the first step or both to come: ¥1 of steps each time.
+    expect(totals).toEqual(['2.45', '3.05', '3.05'])
   })
 
   /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */
