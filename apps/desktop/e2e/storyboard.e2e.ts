@@ -166,6 +166,58 @@ test("a video made with 图生视频 from a shot's picture is among that shot's 
   }
 })
 
+test('a person a shot names is given a picture in 分镜, which the picture made for the shot is then made with', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await startOf(window).getByRole('button', { name: '写剧本', exact: true }).click()
+    const script = window.getByRole('main', { name: '剧本' })
+    await script.getByLabel('剧本', { exact: true }).fill('林夏站在码头。')
+    await script.getByRole('button', { name: '按行拆分', exact: true }).click()
+    const board = window.getByRole('main', { name: '分镜' })
+    await expect(board.getByLabel('分镜列表').getByRole('article')).toHaveCount(1)
+
+    await window.getByRole('button', { name: '设定与素材', exact: true }).click()
+    const library = window.getByRole('complementary', { name: '素材与设定' })
+    await library.getByRole('button', { name: '设定', exact: true }).click()
+    await library.getByLabel('新设定名称').fill('林夏')
+    await library.getByRole('button', { name: '添加', exact: true }).click()
+    await expect(library.getByText('有 1 个镜头提到林夏')).toBeVisible()
+    await library.getByRole('button', { name: '全部加上', exact: true }).click()
+    await library.getByRole('button', { name: '关闭素材与设定', exact: true }).click()
+
+    const detail = board.getByRole('complementary', { name: '镜头详情' })
+    const face = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4EBQEAAOaAYXYH7PuAAAAAElFTkSuQmCC', 'base64')
+    await detail.getByLabel('上传「林夏」的参考图').setInputFiles({ name: 'face.png', mimeType: 'image/png', buffer: face })
+    await expect(detail.getByText('参考：林夏')).toBeVisible()
+
+    await board.getByRole('button', { name: '添加到画布', exact: true }).click()
+    const card = window.locator('.node.card2d:not(.text)')
+    await card.locator('.card2d-media').click()
+    await expect(card.getByRole('img', { name: '林夏' })).toBeVisible()
+    await card.locator('.card2d-run').click()
+    // The run was given her picture as a reference, though no line brings it.
+    const given = () =>
+      window.evaluate(async () => {
+        const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
+        const { document } = (await res.json()) as { document: { nodes: Record<string, { params: Params }> } }
+        interface Params {
+          name?: string
+          revisions?: { references: { asset: string }[] }[]
+          results?: { made?: { inputs: { role: string; asset: string }[] } }[]
+        }
+        const all = Object.values(document.nodes).map(({ params }) => params)
+        const face = all.find(({ name, revisions }) => revisions && name === '林夏')?.revisions?.at(-1)?.references[0]?.asset
+        const made = all.flatMap(({ results }) => results ?? [])[0]?.made
+        return !!face && !!made?.inputs.some(({ role, asset }) => role === 'reference' && asset === face)
+      })
+    await expect.poll(given).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a selection stays in the project after reopening without placing anything on the canvas', async () => {
   const app = await launch()
   try {
