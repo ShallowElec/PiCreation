@@ -158,7 +158,7 @@ function filesOf(outputs: JobOutput[]): string[] {
   return files
 }
 
-/** The model of the job that ended last, and when. */
+/** The model of the job that ended last on the GPU, and when. */
 interface Ended {
   model: string
   at: number
@@ -169,12 +169,12 @@ interface Line {
   running?: Running
   /** When each account's last job started, by its id. */
   started: Map<string, number>
-  ended?: Ended
+  ended?: Ended | undefined
 }
 
 /**
  * The job of `queued`, in the order they came, to start next: of the account whose last start (`started`) is longest
- * ago, its oldest. Just after a job of a model ended, the jobs of that model go first, chosen between the same way, so
+ * ago, its oldest. Just after a job of a model `ended`, the jobs of that model go first, chosen between the same way, so
  * the model need not be loaded again; unless any job has waited too long already.
  */
 function next(queued: Job[], started: ReadonlyMap<string, number>, ended: Ended | undefined, now: number): Job | undefined {
@@ -453,10 +453,18 @@ export class WorkerJobs {
       .catch((error: unknown) => this.#deps.log(`job ${job.id} could not be recorded: ${String(error)}`))
       .finally(() => {
         delete line.running
-        line.ended = { model: job.request.model, at: this.#deps.now() }
+        line.ended = this.#ended(line, job)
         this.#pump()
         this.#deps.activity?.()
       })
+  }
+
+  /**
+   * What the next job of `line` goes by as `job` ends (`next`). Nothing on the processor, whose models load quickly: a
+   * click would wait for every cut-out queued.
+   */
+  #ended(line: Line, { request }: Job): Ended | undefined {
+    return line === this.#gpu ? { model: request.model, at: this.#deps.now() } : undefined
   }
 
   async #run(job: Job, line: Line): Promise<void> {
@@ -704,7 +712,7 @@ export class WorkerJobs {
   #order(line: Line): Job[] {
     const now = this.#deps.now()
     const started = new Map(line.started)
-    let ended = line.running ? { model: line.running.job.request.model, at: now } : line.ended
+    let ended = line.running ? this.#ended(line, line.running.job) : line.ended
     const left = this.#waiting(line)
     const order: Job[] = []
     for (let job = next(left, started, ended, now); job; job = next(left, started, ended, now)) {
@@ -712,7 +720,7 @@ export class WorkerJobs {
       left.splice(left.indexOf(job), 1)
       // Later than every real start, each of which was at `now` at the latest.
       started.set(job.account.id, now + order.length)
-      ended = { model: job.request.model, at: now }
+      ended = this.#ended(line, job)
     }
     return order
   }

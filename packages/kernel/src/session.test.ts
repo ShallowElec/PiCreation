@@ -2056,7 +2056,8 @@ describe('Session', () => {
    * What another picture at ¥0.25 comes to, by its question, as each call of a run of two edit steps is under way: they
    * are planned at one call of ¥0.5 each, and make as many as `calls` says. With `silent` nothing tells a price then, the
    * `first` call may be lost, and the second goes to `model`. The budget is `set` once the run is under way. With `early`
-   * a call has not been sent then.
+   * a call has not been sent then. Of the steps of `chain` one may be switched `off` or `deleted` as the first call is
+   * under way, and `x` is of a plugin that is missing. The step a run fails on comes last.
    */
   async function besideCalls(how: {
     calls?: number[]
@@ -2066,8 +2067,11 @@ describe('Session', () => {
     budget?: number
     set?: number | undefined
     early?: boolean
+    chain?: string
+    off?: string
+    deleted?: string
   }): Promise<string[]> {
-    const { calls = [2, 1], silent = false, first = 'made', model, budget, set = budget, early = false } = how
+    const { calls = [2, 1], silent = false, first = 'made', model, budget, set = budget, early = false, off, deleted } = how
     let [away, most, made] = [false, budget, 0]
     const plays = [...calls]
     const ask = vi.fn(async ({ title }: AskRequest): Promise<AskAnswer> => {
@@ -2118,6 +2122,8 @@ describe('Session', () => {
           if ('made' in paid) throw new Error('nothing was made before')
           await paid.sending(call.model ? undefined : yuan(0.5))
           paid.submitted({ job: made })
+          const left = chain.filter((s) => s.id !== deleted).map((s) => ({ ...s, on: s.id !== off }))
+          if (made === 1) session.execute({ command: 'image.setSteps', args: { id, steps: left } }, undefined)
           if (!early) await weigh()
           if (first === 'lost' && made === 1) throw paid.failed(new Error('断开'), new Error('断开'))
           return paid.finished!({ outputs: [], cost: yuan(0.5) })
@@ -2130,17 +2136,20 @@ describe('Session', () => {
       failure: (error) => error,
     })
     const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, steps })
-    const chain = ['s', 't'].map((id) => ({ id, on: true, kind: 'acme.steps:cut', version: 1, settings: {} }))
+    const chain = [...(how.chain ?? 'st')].map((id) => {
+      return { id, on: true, kind: `${id === 'x' ? 'gone' : 'acme'}.steps:cut`, version: 1, settings: {} }
+    })
     const id = create({ ...params(), results: [{ asset: await photo(session), ...size }], steps: chain })
     const other = create(params({ model: 'cloud', count: 1 }))
     const shown = Object.fromEntries(chain.map((s) => [s.id, { places: {}, cost: [yuan(0.5)] }]))
-    await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: shown } })
+    await spend.run({ actor: 'user', kind: 'steps', nodes: [id], shown: { [id]: shown }, until: chain.at(-1)!.id, again: true })
     await idle()
     await requests.close()
-    return ask.mock.calls.flatMap(([{ title, details }]) => {
+    const totals = ask.mock.calls.flatMap(([{ title, details }]) => {
       const costs = title.startsWith('生成') && details?.find((d) => d.type === 'costs')
       return costs ? [`${costs.total[0]?.amount}${costs.rows.some((r) => r.label === '进行中' && r.unpriced) ? '?' : ''}`] : []
     })
+    return [...totals, ...session.runs.failures().map((run) => `${run.step?.id} fails`)]
   }
 
   describe.each([
@@ -2166,6 +2175,16 @@ describe('Session', () => {
     ['whose first step made none of the calls it planned', { budget: 10, calls: [0, 2] }, ['0.75', '1.25']],
   ])('each call of an edit step counts once until it is paid in a run %s', async (_, how, totals) => {
     expect(await besideCalls(how)).toEqual(totals)
+  })
+
+  it.each<[string, Parameters<typeof besideCalls>[0], string[]]>([
+    ['one switched off', { off: 't' }, ['0.75']],
+    ['one deleted', { deleted: 't' }, ['0.75']],
+    ['one deleted that cannot run', { chain: 'sx', deleted: 'x' }, ['0.75']],
+    ['one deleted after others it was to follow', { chain: 'stu', deleted: 'u' }, ['1.25', '1.25']],
+    ['one switched off before the one it fails on', { chain: 'stx', off: 't' }, ['0.75', 'x fails']],
+  ])('a run of edit steps leaves out %s before its turn, which costs nothing from then on', async (_, how, totals) => {
+    expect(await besideCalls({ budget: 10, calls: [1, 1, 1], ...how })).toEqual(totals)
   })
 
   it('an edit step deleted while its request is under way still counts at what that may cost', async () => {
@@ -3179,7 +3198,7 @@ describe('Session', () => {
       expect(projectCost(session.bus.document)).toEqual([yuan(1)])
     })
 
-    it('counts a run that makes a current step again toward the budget until its results are stored', async () => {
+    it('counts a run that makes a current step again toward the budget from when it is asked for until its results are stored', async () => {
       const [making, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
       let made = 0
       const held: MakeStep = async (s, input) => {
@@ -3194,6 +3213,7 @@ describe('Session', () => {
       await run()
       expect(await underWay()).toEqual([])
       session.runSteps(id, undefined, NOTHING, { until: 'u', again: true })
+      expect(await underWay()).toEqual([yuan(0.5)])
       await making.promise
       expect(await underWay()).toEqual([yuan(0.5)])
       go.resolve()

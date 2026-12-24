@@ -619,6 +619,39 @@ describe('EditSteps.run', () => {
     ])
   })
 
+  it('leaves out a step no longer wanted as its turn comes, and asks before a later one spends its share', async () => {
+    const store = storing()
+    const { gate, asked } = budgeted(null, 'accept')
+    const steps: EditSteps = editSteps(
+      {
+        'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] }),
+        'cut.run': async (args) => {
+          const calls = (args[0] as StepCall).input.path.endsWith('one.png') ? 2 : 1
+          for (let i = 0; i < calls; i++) await steps.engine(PLUGIN, (args[1] as StepRunScope).run, 'remove-background', {})
+          return doubles(args)
+        },
+      },
+      { task: async () => ({ outputs: [], cost: usd(0.5) }), checkTask: async () => ({ ok: true, cost: usd(0.5) }) },
+      gate,
+    )
+    await steps.run(job([step('one'), step('two'), step('three')]), {
+      signal: new AbortController().signal,
+      pay,
+      origin: { actor: 'agent:a' },
+      named: {},
+      progress: () => {},
+      store,
+      weighed: { cost: [usd(1.5)], unpriced: [] },
+      planned: Object.fromEntries(['one', 'two', 'three'].map((id) => [id, { cost: [usd(0.5)], unpriced: [] }])),
+      wanted: ({ id }) => id !== 'two',
+    })
+    expect(store.mock.calls.map(([s, , from]) => [s.id, from])).toEqual([
+      ['one', 'base.png'],
+      ['three', 'one.png'],
+    ])
+    expect(asked).toHaveLength(1)
+  })
+
   it('reports progress as the share of all the steps, which step it is and the phase as the plugin says it, whatever the plugin reports', async () => {
     const reported: unknown[] = []
     const run: Handler = (args, options) => {

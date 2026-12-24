@@ -344,10 +344,10 @@ export class Session {
    */
   readonly #held = new Map<string, { run: Run; priced?: boolean; weighed?: Estimate; more?: WeighMore | undefined }>()
   /**
-   * What each run under way was asked for that makes a step again (`StepsRun.again`), by its node, until that step's
-   * results are stored: the step may be current, so the picture does not tell that the run has it still to make.
+   * The steps each run of edit steps has still to make, by its node. One may be current, asked for again
+   * (`StepsRun.again`), and one switched off or deleted since is left out as its turn comes, so it costs nothing more.
    */
-  readonly #again = new Map<string, StepsRun>()
+  readonly #toMake = new Map<string, Set<string>>()
   /** How many results the runs each turn started have added, by turn: a free run puts nothing in the ledger. */
   readonly #generated = new Map<string, number>()
   /**
@@ -478,7 +478,7 @@ export class Session {
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
         if (!this.#resuming) this.#kept.forget((node) => live.has(node)).catch(events.error)
         this.#kept.fail(this.runs.failures()).catch(events.error)
-        for (const of of [this.#charged, this.#bought, this.#held, this.#over, this.#weighedAt, this.#again])
+        for (const of of [this.#charged, this.#bought, this.#held, this.#over, this.#weighedAt, this.#toMake])
           for (const node of of.keys()) if (!live.has(node)) of.delete(node)
         report(runs)
       }),
@@ -877,7 +877,7 @@ export class Session {
     kind: RunKind | 'held',
     account: string | undefined,
     recipe?: Recipe,
-    how = this.#again.get(node),
+    how?: StepsRun,
     shown?: ShownPlaces,
   ): Promise<Estimate> {
     if (!recipe && (this.#over.has(node) || this.runs.stopping(node))) return NOTHING
@@ -933,7 +933,8 @@ export class Session {
   ): Promise<Told> {
     if (kind === 'steps') {
       // Read before the check is awaited, in one step with what the gate reads: each cost is in one place at any moment.
-      const steps = this.#stepsOf(node, (links) => stepsToRun(links, how))
+      const due = how ? undefined : this.#toMake.get(node)
+      const steps = this.#stepsOf(node, (links) => (due ? links.filter((l) => l.step.on && due.has(l.step.id)) : stepsToRun(links, how)))
       // The one under way has what it ordered to pay, though the person deleted it meanwhile.
       const making = this.#bought.get(node)?.step ?? []
       const left = new Map(steps.concat(making).map((step) => [step, this.#leftOf(node, step, account)]))
@@ -2398,7 +2399,7 @@ export class Session {
     const { at: weighed = NOTHING, how: asked = {}, ordered, collects, more } = this.#weighed.get(node) ?? {}
     const chain = this.#chainToRun(node, asked)
     if (typeof chain === 'string') return chain
-    if (asked.again) this.#again.set(node, asked)
+    this.#toMake.set(node, new Set(chain.steps.map((s) => s.id)))
     const quoted = this.#namedFor(node, origin)?.quoted
     this.#weighedAt.set(node, weighed)
     const how = { weighed, ordered, more, ...(asked.free ? { free: true } : {}), ...(collects ? { collects } : {}) }
@@ -2476,7 +2477,9 @@ export class Session {
       if (!step) throw new Error(`没有要运行的这一步：${id}`)
       return step
     }
-    // The step a failure stops on: the first not stored yet, reading what the one before it made.
+    // What stands on the picture is what is asked for. What was sent before is paid, and fetched whatever stands there.
+    const stands = (id: string) => collects || this.#stepsOf(node, (links) => links.filter((l) => l.step.on)).includes(id)
+    // The step a failure stops on: the first not stored or left out yet, reading what the one before it made.
     let at = 0
     let read = input.asset
     const taken = new Set<string>()
@@ -2499,6 +2502,8 @@ export class Session {
       // asked for that one now. It stays out of date, for its run button.
       const stop = checks.findIndex((c) => c.blocker !== undefined || (free && (c.runs?.length || c.costs.length || c.waits)))
       const runnable = stop < 0 ? steps : steps.slice(0, stop)
+      // What a free run leaves may be held for the person, who is then told what it costs.
+      if (!free) this.#toMake.set(node, new Set(runnable.map((s) => s.id)))
       /** Puts down what `step` spent besides its paid requests, each of which is as it is made (`#payStep`). */
       const charge = (step: ContributedStep, spent: Cost[]) => {
         const { charged = [] } = this.#bought.get(node) ?? {}
@@ -2516,6 +2521,12 @@ export class Session {
           origin: origin ?? { actor: 'user' },
           weighed: together([weighed, ordered]),
           planned: Object.fromEntries(checks.map((c) => [c.id, { cost: c.costs, unpriced: c.unpriced ?? [], hourly: c.hourly ?? [] }])),
+          wanted: ({ id }) => {
+            if (stands(id)) return true
+            this.#toMake.get(node)?.delete(id)
+            at++
+            return false
+          },
           lets: (call, past) => {
             const [bought, at] = [this.#bought.get(node), this.#weighedAt.get(node)]
             if (bought) bought.calls = together([bought.calls, call])
@@ -2547,7 +2558,7 @@ export class Session {
             const results = await this.#storeResults(made, about, producer)
             const now = readImage(this.bus.document.nodes[node])
             if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
-            if (this.#again.get(node)?.until === step.id) this.#again.delete(node)
+            this.#toMake.get(node)?.delete(step.id)
             this.#keepResults(node, now, step, withResults(now.outputs[step.id], results))
             this.#bought.delete(node)
             const used = this.#paid
@@ -2564,8 +2575,8 @@ export class Session {
           failed: charge,
         },
       )
-      const { blocker, detail, retry } = checks[stop] ?? {}
-      if (blocker !== undefined && !free) throw new RunFailure(blocker, { detail, retry })
+      const { id, blocker, detail, retry } = checks[stop] ?? {}
+      if (id !== undefined && blocker !== undefined && !free && stands(id)) throw new RunFailure(blocker, { detail, retry })
     } catch (error) {
       this.#ends(node, signal)
       const failed = steps[at]

@@ -120,7 +120,7 @@ async function start(): Promise<WorkerJobs> {
     },
     refused: (_, model) => (model === 'mine' ? '所有者还没有批准这个工作流' : undefined),
     pluginOf: (backend) => plugins[backend],
-    processorOnly: (_, model) => model === 'sam',
+    processorOnly: (_, model) => model === 'sam' || model === 'cut',
     turn: () => turn,
     now: () => clock,
     log: () => undefined,
@@ -541,6 +541,23 @@ it('runs a job of a model on the processor alone beside one on the GPU, which al
   expect(used.map(({ model, gpuSeconds }) => [model, gpuSeconds])).toEqual([
     ['sam', 0],
     ['video', 5],
+  ])
+})
+
+it('has a click wait for no more than the cut-out that runs, however many another account queued', async () => {
+  const jobs = await start()
+  const submit = (model: string, account: Account) => jobs.submit('b', { ...REQUEST, model }, randomUUID(), C, account)
+  for (let n = 0; n < 3; n++) await submit('cut', ALICE)
+  await submit('sam', BOB)
+  const listed = jobs.list(ADMIN).queue!.map((j) => `${j.position ?? j.state} ${j.model}`)
+  const started: string[] = []
+  for (let n = 0; n < 4; n++) {
+    started.push((await run(n)).request.model)
+    await (await run(n)).make('picture')
+  }
+  expect([listed, started]).toEqual([
+    ['running cut', '1 sam', '2 cut', '3 cut'],
+    ['cut', 'sam', 'cut', 'cut'],
   ])
 })
 
