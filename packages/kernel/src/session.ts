@@ -1152,8 +1152,10 @@ export class Session {
       return plan ? [{ ...plan, ...of(plan) }] : []
     })
     const sum = together(told)
-    // A step's failed check comes back as its blocker, so it is as worth making again as one that rejected.
-    const missed = !all || checks[stop]?.cause === 'fault'
+    // A step's failed check comes back as its blocker, so it is as worth making again as one that rejected; and so is one
+    // whose plugin or engine still starts.
+    const cause = checks[stop]?.cause
+    const missed = !all || cause === 'fault' || cause === 'starting'
     return { ...sum, cost: sumCosts(sum.cost), untold: told.length < left.size, missed, asks: { steps: stepsShown(may) } }
   }
 
@@ -1967,37 +1969,42 @@ export class Session {
     this.#priceHeld()
   }
 
-  /** Puts about what is left of each held run costs beside it, again as the backends start, which say their prices then. */
+  /**
+   * Puts about what is left of each held run costs beside it, again as plugins start, until every place it goes to has
+   * said its price.
+   */
   #priceHeld(): void {
-    const priced = !this.#backends.starting()
-    for (const [node, held] of this.#held) {
-      if (held.priced) continue
-      held.priced = priced
-      void this.#askOf(node, held.run, priced ? PRICE_AGAIN_MS : undefined)
-    }
+    const wait = this.#backends.starting() ? undefined : PRICE_AGAIN_MS
+    for (const [node, held] of this.#held) if (!held.priced && !held.weighed) void this.#askOf(node, held.run, wait)
   }
 
   /**
    * Puts beside held `run` of `node` about what is left of it costs, as its 继续 says, and what of that the press carries
    * (`RunState.asks`): not what the run is held to already, nor what that one price leaves out, as it is money of another
    * currency. While a check cannot be made it asks again after `wait`, until the person lets the run go; with none, as
-   * while the backends start, each that has asks again (`#priceHeld`).
+   * while the backends start, each that has asks again (`#priceHeld`). Meanwhile a run held to what it was started at,
+   * which its 继续 lets spend that, says what is known and that the rest is not; any other says no price, as its press
+   * would be a yes to that one.
    */
   async #askOf(node: string, run: Run, wait?: number): Promise<void> {
     const told = await this.#told(node, 'held', this.runs.origin(node)?.account, undefined, undefined, undefined).catch(() => undefined)
     const held = this.#held.get(node)
     const kept = this.#kept.list().find((k) => k.job.node === node)
-    if (this.#closed || held?.run !== run || !kept) return
-    if (!told || told.missed) {
-      if (wait !== undefined && !held.weighed)
-        setTimeout(() => void this.#askOf(node, run, Math.min(wait * 2, PRICE_AGAIN_MAX_MS)), wait).unref()
-      return
+    // One asked before the answer that settled it knows no more than that.
+    if (this.#closed || held?.run !== run || held.priced || !kept) return
+    const missed = !told || !!told.missed
+    if (wait !== undefined && !held.weighed) {
+      held.priced = !missed
+      clearTimeout(held.again)
+      if (missed) held.again = setTimeout(() => void this.#askOf(node, run, Math.min(wait * 2, PRICE_AGAIN_MAX_MS)), wait).unref()
     }
+    const places = Object.values(kept.named?.shown ?? {})
+    const pays = !!kept.told || places.some((s) => s.cost.length || Object.values(s.places).some((place) => place?.paid))
+    if (!told || (missed && !pays)) return
     const { untold: _untold, missed: _missed, asks, ...costs } = told
     held.said = costs
     const [cost] = costs.cost
-    const unpriced = costs.unpriced.length > 0
-    if (!cost && !unpriced) return
+    const unpriced = missed || costs.unpriced.length > 0
     const isSaid = (c: Cost | undefined) => (c ? c.currency === cost?.currency : unpriced)
     const price = kept.told === undefined && asks?.price && isSaid(asks.price.cost) ? asks.price : undefined
     const steps = kept.named?.shown ? [] : Object.entries(asks?.steps ?? {}).filter(([, step]) => step.cost.every(isSaid))
@@ -3071,12 +3078,13 @@ interface Told extends Estimate {
 }
 
 /**
- * A run that is held: its work, whether it was priced once every backend had said what it asks, what its 继续 `said` that
- * it costs, and what the budget gate weighed it at as the person let it go, with how it is weighed again (`more`).
+ * A run that is held: its work, whether every place it goes to has said its price, or when they are asked `again`, what
+ * its 继续 `said` that it costs, and what the budget gate weighed it at as the person let it go, with how it is weighed again (`more`).
  */
 interface HeldRun {
   run: Run
   priced?: boolean
+  again?: NodeJS.Timeout
   said?: Estimate
   weighed?: Estimate
   more?: WeighMore | undefined

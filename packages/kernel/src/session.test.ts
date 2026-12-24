@@ -48,7 +48,7 @@ import { Contributions } from './contributions'
 import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
-import { KeptRuns } from './keptRuns'
+import { KeptRuns, type KeptRun } from './keptRuns'
 import { Ledger, type LedgerEntry } from './ledger'
 import { NodeTypes, type NodeTypeDef } from './nodeTypes'
 import { Grants } from './permissions'
@@ -2752,8 +2752,8 @@ describe('Session', () => {
     expect(totals).toEqual(['2.45', '3.05', '3.05'])
   })
 
-  /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, as `origin`'s. */
-  async function heldAfterRestart(accountNeeded = false, origin?: { actor: 'user:b'; account: 'b' }, using = backends, steps: Step[] = []) {
+  /** A session opened after a restart that kept picture `id`'s run of a priced model queued, not started, `as` it says. */
+  async function heldAfterRestart(accountNeeded = false, as: Partial<KeptRun> = {}, using = backends, steps: Step[] = []) {
     const opened = await open()
     const id = opened.create({ ...params({ model: 'cloud', count: 1 }), steps })
     await opened.session.close(true)
@@ -2762,7 +2762,7 @@ describe('Session', () => {
       job: { node: id, recipe: params({ model: 'cloud', count: 1 }).recipe!, inputs: [] },
       results: [],
       index: 0,
-      ...(origin ? { origin } : {}),
+      ...as,
     })
     const sent: string[] = []
     const runner = using.runner(() => null)
@@ -2917,21 +2917,44 @@ describe('Session', () => {
     ])
   })
 
-  it('asks again what a held run costs while the check of its edit step failed, naming no price without the step', async () => {
+  /** A held run, kept `as` it says, whose edit step for `cost` is checked in vain the first time, for `cause`, and what its 继续 says. */
+  async function heldWithStep(cause: 'fault' | 'starting', as: Partial<KeptRun>, cost = [yuan(0.5)]) {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const check = vi.fn(async (job: StepJob): Promise<StepCheck[]> => job.steps.map(({ id }) => ({ id, costs: [yuan(0.5)] })))
-    check.mockImplementationOnce(async (job) => job.steps.map(({ id }) => ({ id, costs: [], blocker: 'fetch failed', cause: 'fault' })))
+    const check = vi.fn(async (job: StepJob): Promise<StepCheck[]> => job.steps.map(({ id }) => ({ id, costs: cost })))
+    check.mockImplementationOnce(async (job) => job.steps.map(({ id }) => ({ id, costs: [], blocker: 'not there', cause })))
     const using = { ...backends, steps: { ...stepsOf(), check } }
-    const { runs } = await heldAfterRestart(false, undefined, using, step('test.steps:draw'))
-    const costs = () => runs().map((r) => (r.state === 'queued' ? r.cost?.amount : undefined))
+    const { session, runs } = await heldAfterRestart(false, as, using, step('test.steps:draw'))
     await vi.advanceTimersByTimeAsync(0)
-    const failed = costs()
+    return { session, says: () => runs().flatMap((r) => (r.state === 'queued' ? [[r.cost?.amount, !!r.unpriced]] : [])) }
+  }
+  type Says = [cost: number | undefined, unknown: boolean]
+  const startedAt = (told: ShownPrice | null, cost: Cost[]): Partial<KeptRun> => ({
+    told,
+    named: { tasks: {}, shown: Object.fromEntries(step(PAID).map(({ id }) => [id, { places: {}, cost }])) },
+  })
+
+  it.each<[string, 'fault' | 'starting', Partial<KeptRun>, Says, Says]>([
+    ['no price for one an agent started, as its step failed', 'fault', {}, [undefined, false], [0.75, false]],
+    ['no price for one an agent started, as its step still starts', 'starting', {}, [undefined, false], [0.75, false]],
+    ['what is known for one started at a price', 'fault', startedAt({ cost: yuan(0.25) }, [yuan(0.5)]), [0.25, true], [0.75, false]],
+    ['nothing for one started as free', 'fault', startedAt(null, []), [undefined, false], [undefined, false]],
+  ])('asks again what a held run costs while its edit step could not be checked, and says %s', async (_, cause, as, first, then) => {
+    const { says } = await heldWithStep(cause, as, as.told === null ? [] : undefined)
+    const before = says()
     await vi.advanceTimersByTimeAsync(400)
-    expect({ failed, answered: costs() }).toEqual({ failed: [undefined], answered: [0.75] })
+    expect({ before, after: says() }).toEqual({ before: [first], after: [then] })
+  })
+
+  it('asks what a held run costs at once when the plugin of its edit step comes later than the platform', async () => {
+    const { session, says } = await heldWithStep('starting', {})
+    const before = says()
+    session.pluginsChanged()
+    await vi.advanceTimersByTimeAsync(0)
+    expect({ before, after: says() }).toEqual({ before: [[undefined, false]], after: [[0.75, false]] })
   })
 
   it('on a server, lets a held run go only for the person who started it, as it spends their money', async () => {
-    const { session, id, sent, idle } = await heldAfterRestart(true, { actor: 'user:b', account: 'b' })
+    const { session, id, sent, idle } = await heldAfterRestart(true, { origin: { actor: 'user:b', account: 'b' } })
     session.continueRuns([id], 'a')
     const other = [...sent]
     session.continueRuns([id], 'b')
