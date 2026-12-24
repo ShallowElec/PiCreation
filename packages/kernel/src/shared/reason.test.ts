@@ -130,6 +130,11 @@ it.each([
   ['an English sentence that names a file in Chinese', new Error('Input file is missing: /home/ming/图片/雾港.png'), undefined],
   ['one whose folder has a space in its name', new Error('Input file is missing: /srv/bob/情人节 惊喜/assets/gone.png'), undefined],
   ['one that quotes it', new Error("cannot use '雾 港.png'"), undefined],
+  ['one whose file has a space in its name', new Error('Input file is missing: /srv/bob/情人节 惊喜.png'), undefined],
+  ['one that names a file alone', new Error('Cannot read 雾 港（终稿）.safetensors: bad header'), undefined],
+  ['a sentence that ends in a file’s name', new Error('ComfyUI 找不到灯塔.png'), 'ComfyUI 找不到灯塔.png'],
+  ['one that starts in English', new Error('sd server 启动失败：找不到 灯塔.gguf'), 'sd server 启动失败：找不到 灯塔.gguf'],
+  ['one that ends in English', new Error('无法读取 灯塔.png: no such file'), '无法读取 灯塔.png: no such file'],
   [
     'a sentence that starts with a folder and has a slash later',
     new Error('/srv/models 不是空文件夹：先移走图片/视频'),
