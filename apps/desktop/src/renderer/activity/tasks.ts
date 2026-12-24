@@ -26,11 +26,12 @@ export function tasksOf(entries: readonly ActivityView[]): Task[] {
   const tasks: Task[] = []
   /** The task each entry is in, and that each turn and actor did last, to join by. */
   const [byEntry, byTurn, byActor] = [new Map<string, Task>(), new Map<string, Task>(), new Map<string, Task>()]
+  const ends = new Map<Task, number>()
   for (const e of [...entries].sort((a, b) => a.at - b.at)) {
     // An agent's turn is one task however long it takes; an outside agent has one only where it named it.
     const turn = isAgent(e) && (e.task !== undefined || e.actor.startsWith('agent:')) ? e.turn : undefined
     const last = byActor.get(e.actor)
-    const near = last && e.at - Math.max(...last.entries.map(endOf)) < PAUSE_MS
+    const near = last && e.at - (ends.get(last) ?? 0) < PAUSE_MS
     const started = e.kind === 'run' ? byEntry.get(e.of?.[0] ?? '') : undefined
     let task = started ?? (turn === undefined ? (near ? last : undefined) : byTurn.get(turn))
     if (!task) {
@@ -38,6 +39,7 @@ export function tasksOf(entries: readonly ActivityView[]): Task[] {
       tasks.push(task)
     }
     task.entries.push(e)
+    ends.set(task, Math.max(ends.get(task) ?? 0, endOf(e)))
     byEntry.set(e.id, task)
     if (turn !== undefined) byTurn.set(turn, task)
     // What comes after a named task is over is its own.
@@ -51,10 +53,12 @@ export type Step = { entry: ActivityView; looks?: undefined } | { entry: Activit
 
 export function stepsOf(entries: readonly ActivityView[]): Step[] {
   const steps: Step[] = []
+  const ran = startedRuns(entries)
+  const calls = new Map(entries.map((e) => [e.id, e]))
   for (const each of entries) {
     // A call that only started runs is told by them, with the details it was asked for.
-    if (each.outcome === 'done' && !each.changes?.length && ranBy(entries, each)) continue
-    const call = each.kind === 'run' ? entries.find((e) => e.id === each.of?.[0]) : undefined
+    if (each.outcome === 'done' && !each.changes?.length && ran.has(each.id)) continue
+    const call = each.kind === 'run' ? calls.get(each.of?.[0] ?? '') : undefined
     const entry = call?.args ? { ...each, args: call.args } : each
     const last = steps.at(-1)
     if (isLook(entry) && last && isLook(last.entry)) steps[steps.length - 1] = { entry: last.entry, looks: (last.looks ?? 1) + 1 }
@@ -66,26 +70,28 @@ export function stepsOf(entries: readonly ActivityView[]): Step[] {
 /** What a task cost: what its turn spent, its model's calls too, else what its entries did; a call's runs say its cost already. */
 export function costOf(entries: readonly ActivityView[], turns: Readonly<Record<string, Cost[]>>): Cost[] {
   const turn = entries.find(({ turn }) => turn !== undefined && turns[turn])?.turn
-  return (turn !== undefined && turns[turn]) || sumCosts(entries.flatMap((e) => (ranBy(entries, e) ? [] : (e.cost ?? []))))
+  const ran = startedRuns(entries)
+  return (turn !== undefined && turns[turn]) || sumCosts(entries.flatMap((e) => (ran.has(e.id) ? [] : (e.cost ?? []))))
 }
 
-/** Whether what `e` ran is among `entries`, each with its own cost. */
-export const ranBy = (entries: readonly ActivityView[], e: ActivityView): boolean =>
-  e.kind !== 'run' && entries.some((r) => r.kind === 'run' && r.of?.[0] === e.id)
+/** The calls whose runs are among `entries`, each with its own cost. */
+export const startedRuns = (entries: readonly ActivityView[]): ReadonlySet<string | undefined> =>
+  new Set(entries.flatMap((e) => (e.kind === 'run' ? [e.of?.[0]] : [])))
 
 /** What a task did that can be undone, unless it was. */
 const undoable = (e: ActivityView) => (e.kind === 'tool' || e.kind === 'edit') && !!e.changes?.length && !e.undone
 
 /**
- * Whether undoing the project's newest step takes back all that `task` changed, and nothing else: that is its one step,
- * the project's last. `entries` are the project's, the newest first.
+ * The revision of the undo history's step that is all `task` changed, and nothing else, for `undoStep`; undefined where
+ * there is none. `entries` are the project's: another in the same step would be taken back with it.
  */
-export function undoesWhole(task: Task, entries: readonly ActivityView[]): boolean {
+export function stepOf(task: Task, entries: readonly ActivityView[]): number | undefined {
   const mine = task.entries.filter(undoable)
-  const [first] = mine
-  const oneStep = mine.length === 1 || (first?.turn !== undefined && mine.every((e) => e.turn === first.turn))
-  const last = entries.find(undoable)
-  return first !== undefined && oneStep && mine.some((e) => e.id === last?.id)
+  const step = mine[0]?.steps?.[0]?.id
+  if (step === undefined || !mine.every((e) => e.steps?.length === 1 && e.steps[0]?.id === step)) return undefined
+  const ids = new Set(mine.map((e) => e.id))
+  const all = entries.flatMap((e) => (e.steps ?? []).flatMap(({ id, rev }) => (id === step ? [{ e, rev }] : [])))
+  return all.every(({ e }) => ids.has(e.id)) ? Math.max(...all.map(({ rev }) => rev)) : undefined
 }
 
 /** Whether all that `task` did was undone; a picture it made is not, as undo leaves it. */

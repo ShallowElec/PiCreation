@@ -1,6 +1,6 @@
 /** The entries 活动 has read: the open project's and the person's own settings', kept up as more is done. */
 import type { ActivityNews, ActivityPage, ActivityView } from '@picreation/kernel/shared/activity'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { failed } from '../actions'
 import { api } from '../bridge'
 import { holds, useStore, type Store } from '../store'
@@ -22,10 +22,14 @@ function joined(kept: readonly ActivityView[], read: readonly ActivityView[]): A
 export interface Read {
   /** Both records' entries, the newest first, back to where both were read to; undefined until the first came. */
   entries: ActivityView[] | undefined
-  /** The project's own, for what undoing takes back. */
+  /** The project's, for what undoing takes back. */
   project: ActivityView[]
+  /** Those of the person's own record, the only ones that say truly what a setting was. */
+  own: ReadonlySet<ActivityView>
   turns: ActivityPage['turns']
   unsaved: boolean
+  /** Reads again what could not be read at first, so that some entries are missing; undefined when nothing is. */
+  again: (() => void) | undefined
   /** Reads older ones; undefined when there are none. */
   older: (() => void) | undefined
 }
@@ -37,10 +41,16 @@ export function useActivity(store: Store): Read {
   const llmSpent = useStore(store, (s) => s.llmSpent)
   const online = useStore(store, (s) => s.online)
   const [read, setRead] = useState<Partial<Record<From, Kept>>>({})
+  /** The records whose first page could not be read. */
+  const [missed, setMissed] = useState<ReadonlySet<From>>(new Set())
+
+  const got = useRef(new Set<From>())
 
   const load = useCallback(async (from: From, before?: string) => {
     const query = { limit: PAGE, ...(before === undefined ? {} : { before }) }
     const page = await (from === 'project' ? api.activity(query) : api.ownActivity(query))
+    got.current.add(from)
+    setMissed((now) => new Set([...now].filter((f) => f !== from)))
     setRead((now) => {
       const had = now[from]
       const met = before !== undefined || !page.more || page.entries.some((e) => had?.entries.some((k) => k.id === e.id))
@@ -55,11 +65,17 @@ export function useActivity(store: Store): Read {
     })
   }, [])
 
+  const newest = useCallback(() => {
+    for (const from of own ? (['project', 'own'] as const) : (['project'] as const))
+      load(from).catch((error: unknown) => {
+        if (!got.current.has(from)) return setMissed((now) => new Set(now).add(from))
+        failed(error)
+      })
+  }, [load, own])
+
   useEffect(() => {
-    if (!online) return
-    void load('project').catch(failed)
-    if (own) void load('own').catch(failed)
-  }, [load, own, online, spent, llmSpent])
+    if (online) newest()
+  }, [newest, online, spent, llmSpent])
 
   useEffect(
     () =>
@@ -78,8 +94,9 @@ export function useActivity(store: Store): Read {
 
   return useMemo(() => {
     const pages = (own ? (['project', 'own'] as const) : (['project'] as const)).map((from) => ({ from, page: read[from] }))
-    if (pages.some(({ page }) => !page || page.early))
-      return { entries: undefined, project: [], turns: {}, unsaved: false, older: undefined }
+    const again = pages.some(({ from }) => missed.has(from)) ? newest : undefined
+    if (pages.some(({ from, page }) => (!page || page.early) && !missed.has(from)))
+      return { entries: undefined, project: [], own: new Set(), turns: {}, unsaved: false, again, older: undefined }
     // An entry older than where one record was read to would show without that record's beside it, so it waits.
     const ends = pages.flatMap(({ from, page }) => {
       const last = page?.more ? page.entries.at(-1) : undefined
@@ -88,14 +105,16 @@ export function useActivity(store: Store): Read {
     const next = ends.sort((a, b) => b.last.at - a.last.at)[0]
     const entries = pages
       .flatMap(({ page }) => page?.entries ?? [])
-      .filter((e) => !next || e.at >= next.last.at)
+      .filter((e) => (!next || e.at >= next.last.at) && !(e.kind === 'setting' && !e.changes?.length))
       .sort((a, b) => b.at - a.at)
     return {
       entries,
       project: read.project?.entries ?? [],
+      own: new Set(read.own?.entries),
       turns: read.project?.turns ?? {},
       unsaved: pages.some(({ page }) => page?.unsaved),
+      again,
       older: next && (() => void load(next.from, next.last.id).catch(failed)),
     }
-  }, [read, own, load])
+  }, [read, missed, own, load, newest])
 }

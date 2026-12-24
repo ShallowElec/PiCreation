@@ -42,10 +42,11 @@ beforeEach(() => {
   }) as unknown as typeof api.on)
 })
 
-async function shown(project: ActivityPage, own = page([]), count = 4) {
+async function shown(project: ActivityPage, own = page([]), count = 4, broken?: Error) {
   vi.spyOn(api, 'activity').mockImplementation(({ before }) =>
     Promise.resolve(before === undefined ? project : page([entry('older', { title: '更早的一步', at: 1 })])),
   )
+  if (broken) vi.mocked(api.activity).mockRejectedValueOnce(broken)
   vi.spyOn(api, 'ownActivity').mockResolvedValue(own)
   const store = new Store(
     {
@@ -105,6 +106,32 @@ it('says what a setting is now and asks before it puts back one changed again si
   expect(view.text()).toContain('现在是「9」')
   await view.click('仍然撤销')
   expect(save).toHaveBeenCalledWith({ count: 1 })
+})
+
+it('offers no way back for a setting that a project’s record tells of', async () => {
+  const view = await shown(page([setting('a')]))
+  expect(view.text()).toContain('修改设置')
+  expect(view.said()).not.toContain('撤销')
+})
+
+it('shows what could be read when a record could not, says so, and reads it again when asked', async () => {
+  const view = await shown(page([entry('a')]), page([setting('b')]), 4, new Error('offline'))
+  expect(view.text()).toContain('有些活动没有读到')
+  expect(view.text()).toContain('修改设置')
+  await view.click('重试')
+  expect(view.text()).not.toContain('有些活动没有读到')
+  expect(view.text()).toContain('修改参数')
+})
+
+it('undoes the step it shows by its revision, and offers that only while undo would take back that step', async () => {
+  const undo = vi.spyOn(api, 'undo').mockResolvedValue({ ok: false, code: 'nothing_to_undo', rev: 7, message: '' })
+  const change = { changes: [{ node: 'p1', field: 'position' }], steps: [{ id: 1, rev: 7 }] }
+  const view = await shown(page([entry('a', change)]))
+  await view.settle(() => view.store.set({ rev: 7, history: { undo: '移动', undoRev: 5 } }))
+  expect(view.said()).not.toContain('撤销')
+  await view.settle(() => view.store.set({ history: { undo: '移动', undoRev: 7 } }))
+  await view.click('撤销')
+  expect(undo).toHaveBeenCalledWith(7, { step: 7 })
 })
 
 it('shows a step as it is made and as it ends', async () => {

@@ -5,7 +5,7 @@
 import { filmPlace } from '@picreation/kernel/shared/film'
 import type { ActivityChange, ActivityValue, ActivityView } from '@picreation/kernel/shared/activity'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import * as act from '../actions'
 import { costsText } from '../agent/receiptText'
 import { Choice } from '../canvas/controls'
@@ -15,7 +15,7 @@ import { goTo } from '../pages'
 import { CANVAS, jump, placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
 import { Chip, Empty, Stat, Status, StatusDot } from '../ui/labels'
-import { costOf, endOf, isAgent, ranBy, stepsOf, tasksOf, undoesWhole, wasUndone, type Step, type Task } from './tasks'
+import { costOf, endOf, isAgent, startedRuns, stepOf, stepsOf, tasksOf, wasUndone, type Step, type Task } from './tasks'
 import { changedSince, settingNow, undoableSetting, undoSetting } from './undoSetting'
 import { useActivity } from './useActivity'
 import { changeText, clock, dayOf, entryTitle, OUTCOMES, settingPlace, valueText } from './words'
@@ -34,21 +34,23 @@ const whoOf = (e: ActivityView, account: string | undefined): string =>
   isAgent(e) ? (e.name ?? 'Agent') : isMine(e, account) ? '你' : (e.name ?? (e.actor.startsWith('plugin') ? '插件' : '其他成员'))
 
 export function Activity({ store }: { store: Store }) {
-  const { entries, project, turns, unsaved, older } = useActivity(store)
+  const { entries, project, own, turns, unsaved, again, older } = useActivity(store)
   const account = useStore(store, (s) => s.principal.account)
-  const canUndo = useStore(store, (s) => s.history.undo !== undefined && holds(s, 'edit'))
+  const undoRev = useStore(store, (s) => (holds(s, 'edit') ? s.history.undoRev : undefined))
   const names = useNames(store)
   const [filter, setFilter] = useState('all')
   const [chosen, setChosen] = useState<string>()
   const rows = useRef(new Map<string, HTMLButtonElement>())
+  const tasks = useMemo(() => tasksOf(entries ?? []), [entries])
 
   if (!entries) return null
-  if (!entries.length && !older) return <NothingYet store={store} />
+  if (!entries.length && !older && !again) return <NothingYet store={store} />
 
-  const shown = tasksOf(entries).filter(
+  const shown = tasks.filter(
     ({ entries: [first] }) => first && (filter === 'all' || (filter === 'agent' ? isAgent(first) : isMine(first, account))),
   )
   const task = shown.find((t) => t.id === chosen) ?? shown[0]
+  const step = task && stepOf(task, project)
   // The arrow keys go from task to task, and each shows as it is reached.
   const walk = (e: KeyboardEvent) => {
     const at = shown.findIndex((t) => t.id === task?.id)
@@ -61,10 +63,15 @@ export function Activity({ store }: { store: Store }) {
   }
   return (
     <div className="activity">
-      {unsaved && (
-        <p className="activity-unsaved" role="status">
+      {(again || unsaved) && (
+        <p className="activity-notice" role="status">
           <StatusDot tone="warn" />
-          有些记录没有保存
+          {again ? '有些活动没有读到' : '有些记录没有保存'}
+          {again && (
+            <button type="button" className="btn small" onClick={again}>
+              重试
+            </button>
+          )}
         </p>
       )}
       <div className="activity-list">
@@ -92,7 +99,7 @@ export function Activity({ store }: { store: Store }) {
             )
           })}
         </div>
-        {!shown.length && <p className="settings-text">没有符合的活动</p>}
+        {!shown.length && !again && <p className="settings-text">没有符合的活动</p>}
         {older && (
           <button type="button" className="btn small" onClick={older}>
             更早的活动
@@ -108,7 +115,8 @@ export function Activity({ store }: { store: Store }) {
           who={whoOf(task.entries[0]!, account)}
           cost={costsText(costOf(task.entries, turns), false)}
           account={account}
-          undo={canUndo && undoesWhole(task, project) ? () => void act.undo(store) : undefined}
+          own={own}
+          undo={step !== undefined && step === undoRev ? () => void act.undoStep(store, step) : undefined}
         />
       )}
     </div>
@@ -194,9 +202,11 @@ function TaskPanel(o: {
   who: string
   cost: string
   account: string | undefined
+  own: ReadonlySet<ActivityView>
   undo: (() => void) | undefined
 }) {
   const { entries } = o.task
+  const ran = startedRuns(entries)
   const [first, last] = [entries[0]!, entries.at(-1)!]
   const agent = isAgent(first)
   const waited = entries.reduce((sum, e) => sum + (e.waited ?? 0), 0)
@@ -225,7 +235,14 @@ function TaskPanel(o: {
       </div>
       <ol className="activity-steps">
         {stepsOf(entries).map((step) => (
-          <StepRow key={step.entry.id} store={o.store} step={step} names={o.names} counted={ranBy(entries, step.entry)} />
+          <StepRow
+            key={step.entry.id}
+            store={o.store}
+            step={step}
+            names={o.names}
+            counted={ran.has(step.entry.id)}
+            mine={o.own.has(step.entry)}
+          />
         ))}
       </ol>
     </section>
@@ -252,7 +269,16 @@ function targetOf(entry: ActivityView, nodes: State['doc']['nodes']): 'gone' | (
   }
 }
 
-function StepRow({ store, step, names, counted }: { store: Store; step: Step; names: Names; counted: boolean }) {
+function StepRow(o: {
+  store: Store
+  step: Step
+  names: Names
+  /** Whether its cost is said by its runs. */
+  counted: boolean
+  /** Whether it is of the person's own record. */
+  mine: boolean
+}) {
+  const { store, step, names, counted, mine } = o
   const { entry, looks } = step
   const [open, setOpen] = useState(false)
   const nodes = useStore(store, (s) => s.doc.nodes)
@@ -287,7 +313,7 @@ function StepRow({ store, step, names, counted }: { store: Store; step: Step; na
         {target === 'gone' && <Chip>已删除</Chip>}
         {pictures[0] && <Pictures change={pictures[0]} more={pictures.length - 1} />}
         {!counted && entry.cost && <span className="activity-cost">{costsText(entry.cost, false)}</span>}
-        {entry.kind === 'setting' && entry.changes?.[0] && <UndoSetting store={store} change={entry.changes[0]} names={names} />}
+        {mine && entry.kind === 'setting' && entry.changes?.[0] && <UndoSetting store={store} change={entry.changes[0]} names={names} />}
         {more && (
           <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>
             详情

@@ -173,7 +173,7 @@ export function Stage({ store, children }: { store: Store; children: ReactNode }
 function PlacePage({ store, where, place, inert }: { store: Store; where: Where; place: Away; inert: boolean }) {
   const sections = useSections(store)
   const home = useStore(store, (s) => s.home)
-  const project = useStore(store, (s) => s.project?.dir)
+  const documentId = useStore(store, (s) => s.documentId)
   const workspace = useStore(store, (s) => s.workspace)
   const backLabel = home
     ? '回到项目'
@@ -339,7 +339,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
               ) : place === 'activity' ? (
                 <div className="place-main single">
                   <Part id="place activity">
-                    <Activity key={project} store={store} />
+                    <Activity key={documentId} store={store} />
                   </Part>
                 </div>
               ) : (

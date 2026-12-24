@@ -1,6 +1,6 @@
 import type { ActivityView } from '@picreation/kernel/shared/activity'
 import { describe, expect, it } from 'vitest'
-import { costOf, stepsOf, tasksOf, undoesWhole, wasUndone } from './tasks'
+import { costOf, stepOf, stepsOf, tasksOf, wasUndone } from './tasks'
 
 const MIN = 60_000
 let made = 0
@@ -65,15 +65,17 @@ it('counts what a call’s runs cost once, not with the call again', () => {
   ])
 })
 
-describe('undoesWhole', () => {
-  it.each<[string, ActivityView[], ActivityView[], boolean]>([
-    ['is so for one edit that is the last', [entry(0, change)], [], true],
-    ['is not for one that something was changed after', [entry(0, change)], [entry(1, { ...change, actor: 'user' })], false],
-    ['is not for two edits, of which undo takes back one', [entry(0, change), entry(1, change)], [], false],
-    ['is so for two of one turn, which undo together', [entry(0, { ...change, turn: 't' }), entry(1, { ...change, turn: 't' })], [], true],
-    ['is not for one undone already', [entry(0, { ...change, undone: true })], [], false],
-  ])('%s', (_, mine, later, whole) => {
-    const project = [...mine, ...later].reverse()
-    expect(undoesWhole({ id: 't', entries: mine }, project)).toBe(whole)
+describe('stepOf', () => {
+  const at = (id: number, rev: number) => ({ ...change, steps: [{ id, rev }] })
+  it.each<[string, ActivityView[], ActivityView[], number | undefined]>([
+    ['is the one step a task made', [entry(0, at(1, 3))], [entry(1, at(2, 4))], 3],
+    ['has the revision last written by any entry of the step', [entry(0, at(1, 3)), entry(1, at(1, 6))], [], 6],
+    ['is none for two steps, of which undo takes back one', [entry(0, at(1, 3)), entry(1, at(2, 4))], [], undefined],
+    ['is none for an entry made in two', [entry(0, { ...change, steps: [...at(1, 3).steps, ...at(2, 4).steps] })], [], undefined],
+    ['is none where another task wrote in the same step', [entry(0, at(1, 3))], [entry(1, at(1, 4))], undefined],
+    ['is none for one undone already', [entry(0, { ...at(1, 3), undone: true })], [], undefined],
+    ['is none for one from before the project was opened', [entry(0, change)], [], undefined],
+  ])('%s', (_, mine, others, rev) => {
+    expect(stepOf({ id: 't', entries: mine }, [...mine, ...others].reverse())).toBe(rev)
   })
 })

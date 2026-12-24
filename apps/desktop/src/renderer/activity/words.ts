@@ -109,6 +109,7 @@ export function valueText(field: string, value: ActivityValue | undefined, names
 /** A change in one line, 「数量：1 → 4」; with a picture or a value that has no words, the field alone. */
 export function changeText(change: ActivityChange, names: Names): string {
   const name = fieldName(change, names)
+  if (change.field.startsWith('agentLogin.')) return `${name}：${change.secret === 'removed' ? '已退出登录' : '已登录'}`
   if (change.secret) return `${name}：${change.secret === 'replaced' ? '已更换' : '已移除'}`
   const [was, is] = [valueText(change.field, change.before, names), valueText(change.field, change.after, names)]
   if (was === undefined && is === undefined) return name
@@ -128,9 +129,10 @@ export function entryTitle({ title, kind, targets = [], changes }: ActivityView,
 /** How it ended, for what did not simply come to be done. */
 export const OUTCOMES: Partial<Record<ActivityView['outcome'], { word: string; tone: Tone }>> = {
   running: { word: '进行中', tone: 'info' },
+  paused: { word: '已暂停', tone: 'warn' },
   failed: { word: '失败', tone: 'warn' },
   refused: { word: '被拒', tone: 'warn' },
-  declined: { word: '你没有同意', tone: 'warn' },
+  declined: { word: '未同意', tone: 'warn' },
   unanswered: { word: '没人回答', tone: 'warn' },
   unfinished: { word: '没有做完', tone: 'warn' },
 }

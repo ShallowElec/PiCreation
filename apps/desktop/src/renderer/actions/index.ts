@@ -38,6 +38,7 @@ export {
   tell,
   tidy,
   undo,
+  undoStep,
   undoTurn,
   written,
 } from './commands'
