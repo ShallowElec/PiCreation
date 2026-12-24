@@ -54,9 +54,10 @@ import type { DraggedModel } from '../canvas/incoming'
 import { besides, draftRect, nodeRect } from '../canvas/geometry'
 import { drawnCost, type SaidCost, type SaidCosts } from '../canvas/prices'
 import { offerOf } from '../canvas/stepState'
+import { savedDoc } from '../film/project'
 import type { State, Store } from '../store'
 import { toast } from '../toast'
-import { leftFiles, lostMasks, lostSoFar, saveAll } from '../unsaved'
+import { leftFiles, LONGEST, lostMasks, lostSoFar, saveAll } from '../unsaved'
 import { allRects, awaitedBy } from './added'
 import { allSaved, createdId, failed, send, setRecipe, setRecipes, tell, written } from './commands'
 import { textsMade } from './text'
@@ -450,8 +451,8 @@ export function watchChanges<T>(
   { since, knows }: { since?: T | undefined; knows?: (now: T) => void } = {},
 ): { isChanged(): boolean; stop(): void } {
   // As JSON, which `since` was kept as while another project was open: that has no `undefined`.
-  const looked = () => JSON.parse(JSON.stringify(look(store.state.doc))) as T
-  let [seen, shown] = [store.state, looked()]
+  const looked = (doc = store.state.doc) => JSON.parse(JSON.stringify(look(doc))) as T
+  let [seen, shown, saved, cuts] = [store.state, looked(), looked(savedDoc(store)), store.cuts]
   let isChanged = since !== undefined && !equal(shown, since)
   if (!isChanged) knows?.(shown)
   // What the person sets shows at once, on the project as the page has it, or comes with a revision nobody else made.
@@ -460,8 +461,10 @@ export function watchChanges<T>(
     if (doc === seen.doc) return
     // A kernel started again counts its revisions anew.
     const isTold = documentId !== seen.documentId || (rev !== seen.rev && rev !== store.ownRev)
-    const before = shown
-    ;[seen, shown] = [store.state, looked()]
+    const [before, had, isCut] = [shown, saved, store.cuts !== cuts]
+    ;[seen, shown, saved, cuts] = [store.state, looked(), looked(savedDoc(store)), store.cuts]
+    // Words of one's own not saved yet can hide it. After a cut the project may also have those, by an answer that was lost.
+    if (isTold && !isCut && !equal(saved, had)) isChanged = true
     if (equal(shown, before)) return
     if (isTold) isChanged = true
     else if (!isChanged) knows?.(shown)
@@ -540,11 +543,17 @@ async function ready(
     : ids.map((id) => readImage(store.state.doc.nodes[id]))
   const isFilmed = then === '生成' && made.some((p) => p?.shotId !== undefined && !p.recipe?.prompt.trim())
   const madeWith = [...ids, ...texts]
-  const [text] = awaitedBy(store.state, madeWith)
-  if (text) {
+  let isSaid = false
+  /** Has `ids` say which text their start waits for, if it does for one, and returns what they say. */
+  const awaited = (): string | undefined => {
+    const [text] = awaitedBy(store.state, madeWith)
+    if (!text) return undefined
     const why = text.closing ? `${text.closing} 正在移除` : `${readWords(text.node)?.name} 正在保存`
     store.set({ starting: new Map([...store.state.starting, ...ids.map((id) => [id, why] as const)]) })
+    isSaid = true
+    return why
   }
+  awaited()
   try {
     if (!press.holds() || !(await textsMade(store, madeWith, then, press))) return null
     if (leftFiles(masks).length) await saveAll(false, masks)
@@ -555,10 +564,21 @@ async function ready(
     const goes = ids.filter((id) => !held.has(id))
     if (ids.length && !goes.length) return null
     if (isFilmed && !(await allSaved(then, []))) return null
-    return (await written(store, feeding ?? goes, then, [])) && press.holds() ? goes : null
+    const areWritten = () => written(store, [...(feeding ?? []), ...goes], then, [])
+    if (!(await areWritten())) return null
+    // They are made with a text added at them meanwhile too, but whoever goes on adding is not followed for ever.
+    const end = Date.now() + LONGEST
+    for (let why = awaited(); why; why = awaited()) {
+      if (Date.now() > end) {
+        toast(`${why}，未${then}`)
+        return null
+      }
+      if (!(await textsMade(store, madeWith, then, press)) || !(await areWritten())) return null
+    }
+    return press.holds() ? goes : null
   } finally {
     press.stop()
-    if (text) store.set({ starting: new Map([...store.state.starting].filter(([id]) => !ids.includes(id))) })
+    if (isSaid) store.set({ starting: new Map([...store.state.starting].filter(([id]) => !ids.includes(id))) })
   }
 }
 

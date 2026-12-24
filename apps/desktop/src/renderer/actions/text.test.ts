@@ -446,6 +446,28 @@ it('a text closed on its way is undone, so that the one it took the place of is 
   })
 })
 
+it('a picture that waits for the words on a text does not start once that is closed, which says so, and can be started again', async () => {
+  const store = pictured()
+  kernel(store)
+  const asked = vi.spyOn(api, 'run').mockReset().mockResolvedValue({})
+  const text = textFor(store, 'p')!
+  writeAdded(store, text, '雾中灯塔', '')
+  const running = run(store, ['p'])
+  dropAdded(store, text)
+  await running
+  expect([vi.mocked(toast).mock.calls, asked.mock.calls, store.state.starting.size]).toEqual([[['提示词片段 1 已关闭，未生成']], [], 0])
+})
+
+it('a text closed while the one added before it at the same picture is on its way is never asked for', async () => {
+  const store = pictured()
+  const { execute, make } = kernel(store)
+  textFor(store, 'p')
+  const later = textFor(store, 'p')!
+  dropAdded(store, later)
+  await make()
+  expect([execute.mock.calls.length, store.state.added.length]).toEqual([1, 1])
+})
+
 it('a text closed on its way that a later step keeps from being undone stands, and the picture does not start', async () => {
   const { store, done, sent } = await closedAndRun(5)
   expect({ done, sent, added: store.state.added }).toMatchObject({ done: [], sent: 1, added: [{ id: 't', closing: undefined }] })

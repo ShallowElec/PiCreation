@@ -34,8 +34,8 @@ export interface Added {
    * stays the one typed in, with the caret and a word half composed in it.
    */
   key: string
-  /** What asks the kernel for it. */
-  asks: { command: string; args: unknown; id: string }
+  /** What asked the kernel for it; none before its turn, nor once the kernel refused that. */
+  asks?: { command: string; args: unknown; id: string } | undefined
   /** The picture it was added to describe, which its line tells once it is made. */
   feeds?: string | undefined
   /** None on one brought back (`keepStart`), whose words are waited for all the same. */

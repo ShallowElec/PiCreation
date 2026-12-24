@@ -127,6 +127,8 @@ class Writer {
   private readonly told = new WeakMap<NodeRecord, NodeRecord>()
   /** The page's copy of the project as far as it is taken in: not while text is being composed, which it would tear apart. */
   private seen: State
+  /** The nodes it held before those, which still name a card just deleted. */
+  private before: Nodes = {}
   private value?: Work
   private composition?: { field: Node; ended?: true }
   /** Has the answer to a save taken in, which waits for text that is being composed. */
@@ -239,6 +241,7 @@ class Writer {
       letGo()
     }
     this.seen = now
+    if (now.doc !== before.doc) this.before = before.doc.nodes
     const anew = now.documentId !== before.documentId || signedIn
     if (anew && !sameProject(now.project, before.project) && dropFiles() + this.edits.length > 0) {
       this.edits.length = 0
@@ -263,10 +266,21 @@ class Writer {
     this.over = lay(this.edits, this.records(), this.seen.rev)
   }
 
-  /** Card `id` as the project has it, as far as that is taken in. */
+  /**
+   * Card `id` as the project has it, as far as that is taken in, or as it came in since: a text the kernel makes while one
+   * is being composed takes the words written on it all the same.
+   */
   private card(id: string): NodeRecord | undefined {
-    const node = this.seen.doc.nodes[id]
+    const node = this.seen.doc.nodes[id] ?? this.store.state.doc.nodes[id]
     return node && (this.told.get(node) ?? node)
+  }
+
+  /** The page's copy of the project without the edits its cards show. */
+  saved(): ProjectDocument {
+    const { doc } = this.store.state
+    const nodes = { ...doc.nodes }
+    for (const id of this.shown) if (nodes[id]) nodes[id] = this.told.get(nodes[id]) ?? nodes[id]
+    return { ...doc, nodes }
   }
 
   /** What the project has, with the parts of the cards that edits write as records of their own. */
@@ -296,7 +310,7 @@ class Writer {
         writes.delete(id)
         if (flight?.stored || equal(base, mine)) continue
         isLost = true
-        words.push(...writtenIn(this.seen.doc.nodes, id, base, mine))
+        words.push(...writtenIn(this.before, id, base, mine))
       }
     if (isLost) letGoOf('卡片', words)
   }
@@ -464,10 +478,10 @@ class Writer {
     return `${listed(nodes, ids)}：${isAsked ? '两边都改了' : why}`
   }
 
-  /** The same of cards `ids` alone, and of those with a line into them, whose words a run of them takes. */
+  /** The same of cards `ids` alone, and of those with a line into them by now, whose words a run of them takes. */
   leftOf = (ids: readonly string[]): string | undefined => {
     if (!this.edits.length) return undefined
-    const feeds = Object.values(this.seen.doc.edges).flatMap(({ from, to }) => (ids.includes(to.node) ? [from.node] : []))
+    const feeds = Object.values(this.store.state.doc.edges).flatMap(({ from, to }) => (ids.includes(to.node) ? [from.node] : []))
     const read = new Set([...ids, ...feeds])
     return this.why(this.edits.flatMap(({ writes }) => [...writes.keys()].filter((id) => read.has(cardOf(id) ?? ''))))
   }
@@ -776,6 +790,9 @@ export async function cardsSaved(store: Store, ids: readonly string[]): Promise<
 
 /** What people set on cards `ids`, or on those that feed them, that the project does not have yet, with why. */
 export const leftOfCards = (store: Store, ids: readonly string[]): string | undefined => writers.get(store)?.leftOf(ids)
+
+/** The page's copy of the project as far as that is known to have it: without what people set on cards that waits. */
+export const savedDoc = (store: Store): ProjectDocument => writers.get(store)?.saved() ?? store.state.doc
 
 /** Whether the project lacks something set on card `id`, or on those that feed it. */
 export function useIsSaving(store: Store, id: string): boolean {

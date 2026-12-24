@@ -63,7 +63,7 @@ export function openProject(commands: readonly Pick<CommandDef, 'id'>[], documen
     times.push(Date.now())
     await reached
     if (!store.state.online) throw new Error('not connected')
-    if (documentId !== `start ${starts}`) return { ok: false, code: 'stale', rev: -1, message: '' }
+    if (documentId !== undefined && documentId !== `start ${starts}`) return { ok: false, code: 'stale', rev: -1, message: '' }
     const trouble = troubles.shift()
     if (trouble === 'no answer' || trouble === 'no news') store.set({ online: false })
     if (trouble === 'refused') return { ok: false, code: 'invalid_args', rev: bus.rev, message: '' }

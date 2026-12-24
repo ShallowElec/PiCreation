@@ -44,44 +44,42 @@ export const createNote = (store: Store, at: { x: number; y: number }, view?: Re
 const drawn = ({ state: { doc, added } }: Store) => withAdded(doc, added)
 
 function createWords(store: Store, type: string, name: string, at: { x: number; y: number }, view?: Rect): string {
-  const params: TextParams = { name, text: '' }
-  const box = textBox(params.text)
-  // The room hangs below the card, so its middle is that far below the card's for the card to be centred on `at`.
-  const middle = clearSpot({ x: at.x, y: at.y + (TEXT_ROOM.h - box.h) / 2 }, TEXT_ROOM, allRects(store), view)
-  const node = { type, position: { x: middle.x - box.w / 2, y: middle.y - TEXT_ROOM.h / 2 }, params }
-  const key = add(store, node, 'node.create', node)
+  const node = emptyAt(store, type, name, at, view)
+  const key = add(store, node)
   if (view && !seenIn({ ...node.position, ...TEXT_ROOM }, view)) store.set({ bringIntoSight: { ids: [key], clear: null } })
   return key
 }
 
+function emptyAt(store: Store, type: string, name: string, at: { x: number; y: number }, view?: Rect) {
+  const params: TextParams = { name, text: '' }
+  const box = textBox(params.text)
+  // The room hangs below the card, so its middle is that far below the card's for the card to be centred on `at`.
+  const middle = clearSpot({ x: at.x, y: at.y + (TEXT_ROOM.h - box.h) / 2 }, TEXT_ROOM, allRects(store), view)
+  return { type, position: { x: middle.x - box.w / 2, y: middle.y - TEXT_ROOM.h / 2 }, params }
+}
+
 /**
- * Adds an empty text left of picture `id` whose words go after the picture's own prompt, in place of the text there if
- * there is one, as one undo step: the words to write once and add to other pictures too. What the new text goes by, as
- * `createText` says it, or null where the picture takes none.
+ * Adds an empty text left of picture `id`, or the nearest place there that is clear, whose words go after the picture's
+ * own prompt, in place of the text there if there is one, as one undo step: the words to write once and add to other
+ * pictures too. What the new text goes by, as `createText` says it, or null where the picture takes none.
  */
 export function textFor(store: Store, id: string): string | null {
   const node = store.state.doc.nodes[id]
   const p = readImage(node)
   if (!node || !p?.recipe) return null
   const r = nodeRect(node, p)
-  const params: TextParams = { name: nextTextName(drawn(store)), text: '' }
-  const box = textBox(params.text)
-  const text = { type: TEXT, position: { x: r.x - box.w - 120, y: r.y + r.h / 2 - box.h / 2 }, params }
-  const replace = replacedLine(store.state.doc, id, PROMPT)?.id
-  const edges = [{ from: 'text', to: id, port: PROMPT, fromPort: TEXT_OUT, mode: NEW_TEXT_MODE, ...(replace && { replace }) }]
-  return add(store, text, 'canvas.paste', { nodes: [{ key: 'text', ...text }], edges }, id)
+  const at = { x: r.x - 120 - TEXT_ROOM.w / 2, y: r.y + r.h / 2 }
+  return add(store, emptyAt(store, TEXT, nextTextName(drawn(store)), at), id)
 }
 
 /** The keys of what this page goes on with. What else is in `State.added` was left before (`keepStart`). */
 const followed = new Set<string>()
 
-/** Has `node`, a text or a note, stand on the canvas at once, and asks the kernel for it by `command`; it `feeds` that picture. */
-function add(store: Store, node: Omit<NodeRecord, 'id'>, command: string, args: unknown, feeds?: string): string {
+/** Has `node`, a text or a note, stand on the canvas at once, and asks the kernel for it; it `feeds` that picture. */
+function add(store: Store, node: Omit<NodeRecord, 'id'>, feeds?: string): string {
   const key = randomId()
   followed.add(key)
-  store.set({
-    added: [...store.state.added, { key, asks: { command, args, id: randomId() }, feeds, begun: begin(store), node: { ...node, id: key } }],
-  })
+  store.set({ added: [...store.state.added, { key, feeds, begun: begin(store), node: { ...node, id: key } }] })
   follow(store, key)
   void ask(store, key)
   return key
@@ -162,21 +160,53 @@ export function hearAdded(store: Store): void {
   store.subscribe(hear)
 }
 
-/**
- * Asks the kernel for what was added as `key`, in the same words and under the same id each time, so that it is made
- * once though an answer was lost; or once it is made, has the words written on it saved.
- */
+/** The last ask at a picture under way, which the next waits for: it takes the place of the line that one brings. */
+const turns = new WeakMap<Store, Promise<unknown>>()
+
+/** Asks the kernel for what was added as `key`; or once it is made, has the words written on it saved. */
 async function ask(store: Store, key: string): Promise<void> {
-  const card = () => store.state.added.find((a) => a.key === key)
-  const { asks, id, node } = card() ?? {}
-  if (!asks || !node) return
+  const { id, node, feeds } = store.state.added.find((a) => a.key === key) ?? {}
+  if (!node) return
   if (id !== undefined) return settle(store, key, id)
   change(store, key, { notMade: undefined })
+  if (feeds === undefined) return askNow(store, key)
+  const ahead = turns.get(store)
+  const turn = ahead ? Promise.allSettled([ahead]).then(() => askNow(store, key)) : askNow(store, key)
+  turns.set(store, turn)
+  await turn
+  if (turns.get(store) === turn) turns.delete(store)
+}
+
+/**
+ * What asks for `node`, a text or a note, by what the project holds now: one that `feeds` a picture still there comes
+ * with its line, in place of the one at the picture's 文本 port, which holds one.
+ */
+function asking(doc: ProjectDocument, { type, position, params }: NodeRecord, feeds: string | undefined): NonNullable<Added['asks']> {
+  const [id, empty] = [randomId(), { type, position, params: { ...params, text: '' } }]
+  if (feeds === undefined || !doc.nodes[feeds]) return { command: 'node.create', args: empty, id }
+  const replace = replacedLine(doc, feeds, PROMPT)?.id
+  const edges = [{ from: 'text', to: feeds, port: PROMPT, fromPort: TEXT_OUT, mode: NEW_TEXT_MODE, ...(replace && { replace }) }]
+  return { command: 'canvas.paste', args: { nodes: [{ key: 'text', ...empty }], edges }, id }
+}
+
+/**
+ * Asks in the same words and under the same id each time, so that it is made once though an answer was lost, until the
+ * kernel refuses those: what they name can be gone.
+ */
+async function askNow(store: Store, key: string): Promise<void> {
+  const card = () => store.state.added.find((a) => a.key === key)
+  const { asks: asked, node, feeds } = card() ?? {}
+  const asks = asked ?? (node && asking(store.state.doc, node, feeds))
+  if (!asks) return
+  change(store, key, { asks })
   const refused = (why: Worded) => {
     if (card()?.node) change(store, key, { notMade: { ...why, retry: () => void ask(store, key) } })
   }
   const outcome = await send(asks.command, asks.args, undefined, undefined, undefined, asks.id, refused)
-  if (!outcome.ok) return card()?.closing ? drop(store, key) : undefined
+  if (!outcome.ok) {
+    if (outcome.rev >= 0 && outcome.code !== 'unsaved') change(store, key, { asks: undefined })
+    return card()?.closing ? drop(store, key) : undefined
+  }
   const { id: one, ids } = outcome.result as { id?: string; ids?: string[] }
   const made = one ?? ids?.[0] ?? ''
   await store.caughtUp()
@@ -195,7 +225,7 @@ async function ask(store: Store, key: string): Promise<void> {
   if (!now?.node || now.id !== undefined) return
   if (store.state.doc.nodes[made]) return settle(store, key, made)
   // Deleted by the time the page heard: asked for again, it is another.
-  change(store, key, { asks: { ...asks, id: randomId() } })
+  change(store, key, { asks: undefined })
   refused({ message: '内容已被删除，请重试' })
 }
 
@@ -230,33 +260,34 @@ export function writeAdded(store: Store, key: string, text: string, was: string)
 
 /**
  * Waits until the kernel has made the texts added here that cards `ids` are made with (`awaitedBy`), so that their words
- * are saved with what else is set on cards, and those closed are off again; whether it has, and `press` still holds. Where
- * it does not make one, a toast says so and what does not happen then; to someone else who has signed in meanwhile, it is
- * not said.
+ * are saved with what else is set on cards, and those closed before are off again; whether it has, and `press` still
+ * holds. Where it does not make one, or the person closes one that is waited for, a toast says so and what does not happen
+ * then, as nobody pays for a picture without the words that stood there; to someone else who has signed in meanwhile, it
+ * is not said.
  */
 export async function textsMade(store: Store, ids: readonly string[], then: string, press: Press): Promise<boolean> {
   const card = (key: string) => store.state.added.find((a) => a.key === key)
-  for (let waits = awaitedBy(store.state, ids); waits.length; waits = awaitedBy(store.state, ids)) {
-    const person = personOf(store.state)
-    const lost = () => waits.find(({ key, closing }) => (closing ? card(key)?.id !== undefined : card(key)?.notMade))
-    const isOver = () => !!lost() || waits.every(({ key, closing }) => !(closing ? card(key) : card(key)?.node))
-    await Promise.race([store.until(isOver), press.cut])
-    if (personOf(store.state) !== person || !press.holds()) return false
-    const without = lost()
-    if (without) {
-      const { closing, node } = without
-      toast(`${closing ? `${closing} 未移除` : `${readWords(node)?.name} 未保存`}，未${then}`)
-      return false
-    }
-  }
-  return true
+  const waits = awaitedBy(store.state, ids)
+  if (!waits.length) return true
+  const person = personOf(store.state)
+  const closed = () => waits.find(({ key, closing }) => !closing && (!card(key) || card(key)?.closing))
+  const lost = () => waits.find(({ key, closing }) => (closing ? card(key)?.id !== undefined : card(key)?.notMade))
+  const isOver = () => !!closed() || !!lost() || waits.every(({ key, closing }) => !(closing ? card(key) : card(key)?.node))
+  await Promise.race([store.until(isOver), press.cut])
+  if (personOf(store.state) !== person || !press.holds()) return false
+  const without = closed() ?? lost()
+  if (!without) return true
+  const { key, closing, node } = without
+  const why = closing ? '未移除' : card(key)?.notMade ? '未保存' : '已关闭'
+  toast(`${closing ?? readWords(node)?.name} ${why}，未${then}`)
+  return false
 }
 
-/** Gives up what was added as `key`, or the words on it the kernel did not take. One on its way is taken off once made. */
+/** Gives up what was added as `key`, or the words on it the kernel did not take. One asked for is taken off once made. */
 export function dropAdded(store: Store, key: string): void {
-  const { id, node, notMade } = store.state.added.find((a) => a.key === key) ?? {}
+  const { asks, id, node, notMade } = store.state.added.find((a) => a.key === key) ?? {}
   const name = readWords(node)?.name
-  if (name && id === undefined && !notMade) change(store, key, { node: undefined, closing: name, begun: begin(store) })
+  if (name && asks && id === undefined && !notMade) change(store, key, { node: undefined, closing: name, begun: begin(store) })
   else drop(store, key)
 }
 
