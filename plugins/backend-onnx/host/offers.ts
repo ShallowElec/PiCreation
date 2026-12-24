@@ -4,7 +4,7 @@
  * restart. Its engine is no item: it is the Python environment of the manifest, which the kernel installs.
  */
 import { join } from 'node:path'
-import type { DownloadInfo, Library, LibraryItem, LibraryState, PluginContext } from '@picreation/plugin-api'
+import type { DownloadInfo, Library, LibraryItem, LibraryState, PluginContext, RunError } from '@picreation/plugin-api'
 import { MODELS, type Model } from './models.ts'
 
 const active = (d: DownloadInfo) => d.state === 'queued' || d.state === 'running' || d.state === 'paused'
@@ -18,7 +18,7 @@ export class Offers implements Library {
   readonly #unsupported: string | undefined
   readonly #listeners = new Set<() => void>()
   /** Why a model's download could not be queued, by the model's id. */
-  readonly #refused = new Map<string, string>()
+  readonly #refused = new Map<string, Pick<LibraryItem, 'problem' | 'detail'>>()
 
   constructor(app: Pick<PluginContext, 'downloads' | 'models' | 'log'>, unsupported?: string) {
     this.#app = app
@@ -37,8 +37,7 @@ export class Offers implements Library {
   #item(model: Model): LibraryItem {
     const size = sum(model.files.map((f) => f.size))
     const files = this.#queued(model)
-    const refused = this.#refused.get(model.id)
-    const { problem, detail } = refused === undefined ? (files.find((d) => d.state === 'failed') ?? {}) : { problem: refused }
+    const { problem, detail } = this.#refused.get(model.id) ?? files.find((d) => d.state === 'failed') ?? {}
     const coming = files.filter(active)
     const status: Pick<LibraryItem, 'state' | 'progress' | 'paused' | 'problem' | 'detail'> = coming.length
       ? {
@@ -100,7 +99,9 @@ export class Offers implements Library {
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)
         this.#app.log(`download of ${id} failed: ${message}`, 'error')
-        this.#refused.set(id, message)
+        // What the system said, which the app sends beside its own sentence.
+        const { said } = error as Partial<RunError>
+        this.#refused.set(id, { problem: message, ...(said ? { detail: said } : {}) })
       })
       .finally(() => this.#changed())
   }

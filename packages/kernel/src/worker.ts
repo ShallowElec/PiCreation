@@ -376,7 +376,12 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[], told: (t
       ...cut(b, 'problem', 'busy'),
       ...(b.key && 'reason' in b.key ? { key: cut(b.key, 'reason') } : {}),
       ...(b.library
-        ? { library: { ...cut(b.library, 'problem', 'unsupported'), items: b.library.items.map((i) => cut(i, 'problem', 'note', 'tip')) } }
+        ? {
+            library: {
+              ...cut(b.library, 'problem', 'unsupported'),
+              items: b.library.items.map((i) => cut(i, 'problem', 'detail', 'note', 'tip')),
+            },
+          }
         : {}),
       offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
     })),

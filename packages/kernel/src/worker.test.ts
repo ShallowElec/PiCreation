@@ -1814,7 +1814,7 @@ it('lists why a backend cannot run, what it is busy with and its other words to 
         problem: said,
         key: { state: 'invalid', reason: said },
         library: {
-          items: [{ id: 'v1', kind: 'engine', name: 'v1', state: 'failed', problem: said, note: said, tip: said }],
+          items: [{ id: 'v1', kind: 'engine', name: 'v1', state: 'failed', problem: said, detail: said, note: said, tip: said }],
           problem: said,
           unsupported: said,
         },

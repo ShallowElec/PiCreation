@@ -236,3 +236,29 @@ it('says why a download the queue refuses did not start', async () => {
   lib.download(EDITOR.id)
   await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'failed', problem: expect.stringContaining('outside its folder') }))
 })
+
+it.each([
+  ['the queue refuses', 'refuse'],
+  ['failed', 'fail'],
+] as const)('keeps what the system said of a download %s behind the sentence', async (_, how) => {
+  close = async () => {}
+  const why = { problem: '磁盘空间不足', detail: 'ENOSPC: no space left on device' }
+  const failed = { id: 'd', file: '/models/editor/model', state: 'failed', ...why } as DownloadInfo
+  const refused = Object.assign(new Error(why.problem), { said: why.detail })
+  const lib = modelOffers(
+    {
+      dataDir: '/data',
+      log: () => {},
+      models: { dir: '/models', list: () => [], onChange: () => () => {} },
+      downloads: {
+        enqueue: () => Promise.reject(refused),
+        list: () => (how === 'fail' ? [failed] : []),
+        onProgress: () => () => {},
+        cancel: () => {},
+      },
+    },
+    () => [offer(EDITOR.id, part('model', 60))],
+  )
+  if (how === 'refuse') lib.download(EDITOR.id)
+  await vi.waitFor(() => expect(item(lib)).toMatchObject({ state: 'failed', ...why }))
+})
