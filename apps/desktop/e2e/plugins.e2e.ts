@@ -248,11 +248,16 @@ test('a crashing plugin component is contained', async () => {
     const page = await openPlugin(window, '界面插件')
     const failed = page.locator('.plugin-failed')
     await expect(failed).toContainText('插件「界面插件」的界面出错了')
+    await failed.getByRole('button', { name: '详情' }).click()
     await expect(failed).toContainText('this component always fails')
-    await expect.poll(() => lines).toContain('[test.ui] page: Broken: this component always fails')
+    const logged = '[test.ui] page: Broken: this component always fails'
+    const times = () => lines.filter((line) => line === logged).length
+    await expect.poll(() => lines).toContain(logged)
+    const before = times()
     // Loading it once more is tried in earnest, and fails as before.
     await failed.getByRole('button', { name: '重新加载' }).click()
-    await expect(page.locator('.plugin-failed')).toContainText('this component always fails')
+    await expect.poll(times).toBeGreaterThan(before)
+    await expect(failed).toContainText('插件「界面插件」的界面出错了')
     // The rest of the page keeps working: the plugin's other component, and the canvas beside the place.
     await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
     // Escape steps back from the plugin's page to the list first, then leaves the place.

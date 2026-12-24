@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { ColabStatus } from '@picreation/kernel/shared/calls/colab'
 import type { MachineInfo, MachineState, MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -158,6 +159,28 @@ it('keeps removal unavailable until each pending Colab GPU is released', async (
   expect(shown.said()).not.toContain('已终止')
   await shown.click('释放')
   expect(release).toHaveBeenCalledWith('job-1')
+})
+
+it.each<[string, string, Partial<ColabStatus>]>([
+  [
+    'the CLI cannot be used',
+    '无法检查 Google Colab CLI',
+    { cli: 'missing', message: '无法检查 Google Colab CLI', detail: 'spawn colab EACCES' },
+  ],
+  [
+    'its tasks cannot be read',
+    '无法读取任务记录',
+    { unread: { message: '无法读取任务记录', detail: 'spawn colab EACCES' }, blocked: true },
+  ],
+])('says why %s, with what the system said behind 详情', async (_, why, more) => {
+  const colab = { available: true, added: true, name: 'Google Colab', cli: 'unknown' as const, pending: [], held: [], busy: false }
+  const { shown } = place()
+  vi.spyOn(api, 'colabStatus').mockResolvedValue({ ...colab, ...more })
+  await shown.settle()
+  expect(shown.text()).toContain(why)
+  expect(shown.text()).not.toContain('EACCES')
+  await shown.click('详情')
+  expect(shown.text()).toContain('spawn colab EACCES')
 })
 
 it('leaves a Colab GPU nobody can tell of for the person to end there, and takes their word for it', async () => {

@@ -111,6 +111,19 @@ it('checks nothing for someone who may only look, and has them ask the owner', a
   expect(greyed(page)).toEqual(['仅查看：向所有者申请编辑'])
 })
 
+it('says that a check did not go through, not the browser’s words for it, and checks anew on 导出', async () => {
+  const checkFilm = vi.spyOn(api, 'checkFilm').mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  const exportFilm = vi.spyOn(api, 'exportFilm').mockResolvedValue(job())
+  const page = mount(<ExportDialog store={store} episode={episode()} onClose={vi.fn()} onSelect={vi.fn()} />)
+  await page.settle()
+  expect(page.text()).toContain('检查失败，请重试')
+  expect(page.text()).not.toContain('Failed to fetch')
+
+  checkFilm.mockResolvedValue({ durationFrames: 48, errors: [], warnings: [] })
+  await page.click('导出')
+  expect(exportFilm).toHaveBeenCalledOnce()
+})
+
 it('blocks export on kernel preflight errors and closes only to locate the real offending item', async () => {
   vi.spyOn(api, 'checkFilm').mockResolvedValue({
     durationFrames: 48,
@@ -335,8 +348,10 @@ it('closes the export dialog with Escape', async () => {
 
 it('says why an export failed, and offers it again', async () => {
   const { page } = await exporting()
-  await page.settle(() => store.set({ filmJob: job({ state: 'failed', error: '镜头「灯塔」无法读取' }) }))
+  await page.settle(() => store.set({ filmJob: job({ state: 'failed', error: '镜头「灯塔」无法读取', detail: 'moov atom not found' }) }))
   expect(page.text()).toContain('导出失败：镜头「灯塔」无法读取')
+  await page.click('详情')
+  expect(page.text()).toContain('moov atom not found')
   await page.click('导出')
   expect(api.exportFilm).toHaveBeenCalledTimes(2)
 })

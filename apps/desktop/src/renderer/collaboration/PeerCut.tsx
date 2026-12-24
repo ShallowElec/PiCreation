@@ -1,12 +1,15 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { PeerItem } from '@picreation/kernel/shared/calls/collaboration'
 import { editCut, type EditAction } from '@picreation/kernel/shared/editCut'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { audible, cutSchema, pictureLength, playedCut, type Cut, type FilmSource } from '@picreation/kernel/shared/timeline'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { wordsOf } from '../../shared/failure'
 import { timecode } from '../film/assemble'
 import { Inspector } from '../film/Inspector'
 import { Monitor } from '../film/Monitor'
 import { Timeline } from '../film/Timeline'
+import { Said } from '../said'
 import { PeerAssets } from './PeerMedia'
 import './peer.css'
 
@@ -92,7 +95,8 @@ function SharedTimeline({
   const [frame, setFrame] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [selected, select] = useState<string>()
-  const [error, setError] = useState('')
+  const [error, setProblem] = useState<Worded | null>(null)
+  const setError = (message: string) => setProblem(message ? { message } : null)
   const length = pictureLength(cut)
   const played = useMemo(() => playedCut(cut), [cut])
   const pause = useCallback(() => setPlaying(false), [])
@@ -125,7 +129,7 @@ function SharedTimeline({
     try {
       update(editCut(cut, action))
     } catch (e) {
-      setError(e instanceof Error ? e.message : '无法修改剪辑')
+      setProblem(wordsOf(e, '无法编辑片段，请重试'))
     }
   }
   return (
@@ -147,7 +151,8 @@ function SharedTimeline({
         <time>
           {timecode(frame, cut.fps)} / {timecode(length, cut.fps)}
         </time>
-        {error && <span role="alert">{error}</span>}
+        {error && <span role="alert">{error.message}</span>}
+        <Said text={error?.detail} />
         <button type="button" className="pill" onClick={() => dialog.current?.close()}>
           返回协作
         </button>

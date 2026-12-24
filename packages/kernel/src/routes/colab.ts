@@ -8,6 +8,7 @@ import { within } from '../processes'
 import { RunFailure, type Run } from '../runs'
 import type { Session } from '../session'
 import { COLAB_LANE, COLAB_URL, type ColabPending, type ColabPreview, type ColabStatus, type colabCalls } from '../shared/calls/colab'
+import { worded } from '../shared/reason'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 
 interface PendingPreview {
@@ -64,8 +65,9 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
       cli: !check ? 'unknown' : check.available ? check.authorization : check.version ? 'unsupported' : 'missing',
       ...(check?.version ? { version: check.version } : {}),
       ...(check?.reason ? { message: check.reason } : {}),
+      ...(check?.detail ? { detail: check.detail } : {}),
       pending,
-      ...(left.status === 'rejected' ? { unread: (left.reason as Error).message, blocked: true } : {}),
+      ...(left.status === 'rejected' ? { unread: worded(left.reason), blocked: true } : {}),
       ...((await blocked(pending)) ? { blocked: true } : {}),
       held,
       busy: busy(),
@@ -83,7 +85,7 @@ export function colabRoutes({ current, emit, prefs, dataDir, logs, machinePrefer
         if (!name && (checked.pending.length || checked.unread || checked.held.length))
           throw new KernelError('conflict', '请先确认 GPU 已释放')
         if (name && (!checked.available || checked.cli === 'missing' || checked.cli === 'unsupported'))
-          throw new KernelError('unavailable', checked.message ?? '请检查 Google Colab CLI')
+          throw new KernelError('unavailable', checked.message ?? '请检查 Google Colab CLI', { detail: checked.detail })
         previews.clear()
         await prefs.update({ colab: name ? { name } : null })
         changed()

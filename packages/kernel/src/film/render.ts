@@ -341,7 +341,7 @@ function withoutMarkup(srt: string, captions: CaptionExport, format: ExportForma
   return srt.replace(/[\\{<&]/g, (mark) => marks[mark] ?? mark)
 }
 
-export const diskFull = () => new KernelError('unavailable', NO_ROOM)
+export const diskFull = (cause?: unknown) => new KernelError('unavailable', NO_ROOM, { cause })
 
 /** Runs FFmpeg, and answers what it wrote to stderr, where its filters report. */
 async function run(

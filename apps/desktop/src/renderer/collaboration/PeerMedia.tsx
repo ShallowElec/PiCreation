@@ -1,7 +1,10 @@
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { PeerDocument, PeerUpdate } from '@picreation/kernel/shared/calls/collaboration'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { createContext, useContext, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
+import { wordsOf } from '../../shared/failure'
 import { api } from '../bridge'
+import { Said } from '../said'
 import './peer.css'
 
 interface Props {
@@ -23,13 +26,13 @@ export const PeerAssets = createContext<{ ready: ReadonlySet<string>; panel?: Re
 export function PeerMedia({ document, room, projectName, transfer, availableMedia = noMedia, showLayout = true }: Props) {
   const { panel } = useContext(PeerAssets)
   const [ready, setReady] = useState<Set<string>>(() => new Set())
-  const [error, setError] = useState('')
+  const [error, setError] = useState<Worded | null>(null)
   const [requested, setRequested] = useState<Set<string>>(() => new Set())
   const [confirmedProject, setConfirmedProject] = useState<string | null>(null)
   const [pending, setPending] = useState<string | null>(null)
   useEffect(() => {
     setReady(new Set())
-    setError('')
+    setError(null)
     setRequested(new Set())
     setConfirmedProject(null)
     setPending(null)
@@ -49,12 +52,12 @@ export function PeerMedia({ document, room, projectName, transfer, availableMedi
   const request = async (asset: string) => {
     if (requested.size || transfer?.state === 'loading') return
     setRequested((ids) => new Set([...ids, asset]))
-    setError('')
+    setError(null)
     try {
       await api.peerMedia(room, asset)
     } catch (e) {
       setRequested((ids) => new Set([...ids].filter((id) => id !== asset)))
-      setError(e instanceof Error && /[\u4e00-\u9fff]/.test(e.message) ? e.message : '无法获取素材')
+      setError(wordsOf(e, '无法获取素材，请重试'))
     }
   }
   const begin = (asset: string) => {
@@ -128,7 +131,8 @@ export function PeerMedia({ document, room, projectName, transfer, availableMedi
               </div>
             )
           })}
-          {(error || transfer?.state === 'failed') && <p role="alert">{error || transfer?.error || '素材传输失败'}</p>}
+          {(error || transfer?.state === 'failed') && <p role="alert">{error?.message ?? transfer?.error ?? '素材传输失败'}</p>}
+          <Said text={error?.detail} />
         </details>
       )}
     </>

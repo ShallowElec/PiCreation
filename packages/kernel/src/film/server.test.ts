@@ -421,7 +421,7 @@ it('blames no clip when its FFmpeg went during the export, as when it is updated
     if (args[2].args.at(-1) === 'part-0.mp4') throw new Error(`spawn ${join(BIN, 'ffmpeg')} ENOENT`)
     return before(...args)
   })
-  expect(await exported()).toMatchObject({ state: 'failed', error: 'FFmpeg 无法启动，请重试' })
+  expect(await exported()).toMatchObject({ state: 'failed', error: 'FFmpeg 无法启动，请重试', detail: 'spawn ffmpeg ENOENT' })
   const { entries } = await kernel.logs()
   expect(entries.map((entry) => entry.message)).toContain("a film's work failed: spawn ffmpeg ENOENT")
 })

@@ -2,10 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { laidOut, type Cut, type DrawnSound, type FilmClip, type StoredCut } from '@picreation/kernel/shared/timeline'
 import type { Episode, Review } from '@picreation/kernel/shared/film'
 import { storedCut } from '@picreation/kernel/shared/followCut'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { reviewFrame, reviewPlace } from '@picreation/kernel/shared/reviews'
+import { wordsOf } from '../../shared/failure'
 import { randomId } from '../bridge'
 import { SidePanel } from '../chrome/SidePanel'
 import { useForms, useUnsent } from '../panels'
+import { Said } from '../said'
 import type { Store } from '../store'
 import { timecode } from './assemble'
 import { soundName } from './clipProperties'
@@ -129,7 +132,8 @@ export function Versions({
   const [comment, setComment] = useUnsent(store, `comment ${episode.id}`, NO_COMMENT)
   const [assignee, setAssignee] = useUnsent(store, `assignee ${episode.id}`, '')
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setProblem] = useState<Worded | null>(null)
+  const setError = (message: string) => setProblem(message ? { message } : null)
   const named = { name: active.name, language: active.language ?? '' }
   const draft = names.filled(active.id, named)
   const cuts = useMemo(() => new Map(episode.cuts.map((cut) => [cut.id, seen(cut)])), [seen, episode.cuts])
@@ -152,7 +156,7 @@ export function Versions({
       else setError('')
       return done
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '保存失败，请重试')
+      setProblem(wordsOf(reason, '保存失败，请重试'))
       return false
     } finally {
       setSaving(false)
@@ -406,9 +410,10 @@ export function Versions({
           )}
         </section>
         {error && (
-          <p className="film-versions-error" role="alert">
-            {error}
-          </p>
+          <div className="film-versions-error" role="alert">
+            {error.message}
+            <Said text={error.detail} />
+          </div>
         )}
       </div>
     </SidePanel>

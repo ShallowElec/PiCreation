@@ -8,12 +8,16 @@ import {
   type Material,
   type OpenFilm,
 } from '@picreation/kernel/shared/film'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import type { FilmSource } from '@picreation/kernel/shared/timeline'
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react'
+import { failureOf } from '../../shared/failure'
+import * as act from '../actions'
 import { api } from '../bridge'
 import { focusOpener } from '../chrome/PanelButton'
 import { closesOnEscape, useEscapeBack } from '../modal'
 import { useForms, useUnsent } from '../panels'
+import { Said } from '../said'
 import { useStore, type Store } from '../store'
 import './library.css'
 
@@ -170,7 +174,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   const [fromProject, setFromProject] = useState<string>('')
   const [projectSources, setProjectSources] = useState<FilmSource[]>([])
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null)
-  const [importReport, setImportReport] = useState('')
+  const [importReport, setImportReport] = useState<Worded | null>(null)
   const [sending, setSending] = useState(false)
   /** With the connection lost there is no telling when a save ends, so the forms are free again. */
   const saving = useStore(store, (s) => s.online) && sending
@@ -222,7 +226,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     setSending(true)
     try {
       const done = await onChange(next)
-      if (!done) setImportReport('保存失败，请重试')
+      if (!done) setImportReport({ message: '保存失败，请重试' })
       return done
     } finally {
       setSending(false)
@@ -297,10 +301,10 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
     const files = [...(event.target.files ?? [])]
     event.target.value = ''
     if (!files.length || readOnly || importing) return
-    setImportReport('')
+    setImportReport(null)
     setImporting({ done: 0, total: files.length })
     const added: Material[] = []
-    const failures: string[] = []
+    const failures: Worded[] = []
     for (let index = 0; index < files.length; index++) {
       const file = files[index]!
       const name = file.name.replace(/\.[^.]+$/, '') || '导入媒体'
@@ -315,24 +319,31 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
           added.push(materialOf({ asset, name, ...info }))
         }
       } catch (reason) {
-        failures.push(`${file.name}：${reason instanceof Error ? reason.message : '导入失败'}`)
+        const { message, ...said } = act.wordsOf(reason, '无法导入，请重试')
+        failures.push({ ...said, message: `${file.name}：${message}` })
       } finally {
         setImporting({ done: index + 1, total: files.length })
       }
     }
     const saved = await addMaterials(added)
     const duplicateCount = added.length - saved.length
-    const details = failures.slice(0, 2).join('；')
-    setImportReport(
-      [
-        saved.length ? `已导入 ${saved.length} 个` : added.length ? '媒体已存在' : '',
-        duplicateCount ? `${duplicateCount} 个已跳过` : '',
-        failures.length ? `${failures.length} 个失败` : '',
-        details,
-      ]
-        .filter(Boolean)
-        .join('；') || '没有可导入的媒体',
-    )
+    const details = failures
+      .slice(0, 2)
+      .map(({ message }) => message)
+      .join('；')
+    const said = failures.flatMap(({ detail }) => detail ?? []).join('\n')
+    setImportReport({
+      ...(said && { detail: said }),
+      message:
+        [
+          saved.length ? `已导入 ${saved.length} 个` : added.length ? '媒体已存在' : '',
+          duplicateCount ? `${duplicateCount} 个已跳过` : '',
+          failures.length ? `${failures.length} 个失败` : '',
+          details,
+        ]
+          .filter(Boolean)
+          .join('；') || '没有可导入的媒体',
+    })
     setImporting(null)
   }
   const importFromUrl = async () => {
@@ -344,7 +355,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
       const added = await addMaterials([{ ...materialOf({ asset, kind: 'image', name }), origin: '网址' }])
       if (added.length) setUrl('')
     } catch (reason) {
-      setImportReport(reason instanceof Error ? `导入失败：${reason.message}` : '导入失败，请重试')
+      setImportReport(failureOf('导入失败', reason))
     }
   }
   const chooseProject = async (key: string) => {
@@ -353,8 +364,9 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
   }
   const adopt = async (source: FilmSource) => {
     if (readOnly || !fromProject) return
+    setImportReport(null)
     const missing = await api.adoptAssets([source.asset, ...(source.poster ? [source.poster] : [])])
-    if (missing.length) return
+    if (missing.length) return setImportReport({ message: `无法从原来的项目取得「${source.name}」，请用「导入媒体」加入` })
     await addMaterials([{ ...materialOf(source), origin: '其他项目' }])
   }
   const saveMaterial = async (id: string) => {
@@ -454,12 +466,13 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
           )}
           {(importing || importReport) && (
             <div className="film-library-import-status" role="status">
-              {importing ? `正在导入 ${importing.done}/${importing.total}` : importReport}
+              {importing ? `正在导入 ${importing.done}/${importing.total}` : importReport?.message}
               {!importing && focusMaterial && (
                 <button type="button" onClick={() => setFocusMaterial(focusMaterial)}>
                   定位
                 </button>
               )}
+              {!importing && <Said text={importReport?.detail} />}
             </div>
           )}
           {canvasSources.length > 0 && !readOnly && (
@@ -485,7 +498,11 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
             <div className="film-library-projects">
               <label>
                 其他项目
-                <select value={fromProject} onChange={(event) => void chooseProject(event.target.value)} aria-label="选择其他项目">
+                <select
+                  value={fromProject}
+                  onChange={(event) => void chooseProject(event.target.value).catch(act.failed)}
+                  aria-label="选择其他项目"
+                >
                   <option value="">选择项目</option>
                   {projects.map((project) => (
                     <option key={project.key} value={project.key}>
@@ -507,7 +524,7 @@ export function Library({ store, film, onChange, readOnly, onUse, onClose, shotI
                     alt=""
                   />
                   <span>{source.name}</span>
-                  <button type="button" disabled={readOnly} onClick={() => void adopt(source)}>
+                  <button type="button" disabled={readOnly} onClick={() => void adopt(source).catch(act.failed)}>
                     加入素材
                   </button>
                 </article>

@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { activeEpisode, replaceEpisode, type Episode, type OpenFilm } from '@picreation/kernel/shared/film'
+import type { Worded } from '@picreation/kernel/shared/reason'
 import { withLength } from '@picreation/kernel/shared/shotLength'
 import type { StoryDraft, StoryShot } from '@picreation/kernel/shared/story'
 import type { StorySuggestion } from '@picreation/kernel/shared/storySuggestions'
+import { wordsOf } from '../../shared/failure'
 import { SidePanel } from '../chrome/SidePanel'
 import { newShot } from '../storyboard/draft'
 import { readShots } from '../storyboard/plan'
 import { useForms, useUnsent } from '../panels'
+import { Said } from '../said'
 import type { Store } from '../store'
 import type { FilmEditor } from './project'
 import './storyHistory.css'
@@ -99,7 +102,8 @@ export function StoryHistory({
   )
   const [confirm, setConfirm] = useState<Confirm>(null)
   const [compare, setCompare] = useState<string | null>(null)
-  const [error, setError] = useState('')
+  const [error, setProblem] = useState<Worded | null>(null)
+  const setError = (message: string) => setProblem(message ? { message } : null)
   const saved = suggestions.find((item) => item.id === active)
   const selected = saved && edited(saved)
   const changed = selected && (drafts.has(selected.id) || selected.shots.some((shot) => draftShots.has(shot.id)))
@@ -206,7 +210,7 @@ export function StoryHistory({
         setError('')
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '无法读取草稿')
+      setProblem(wordsOf(caught, '无法读取草稿，请检查格式'))
     }
   }
   const updateDraft = (fields: Partial<StorySuggestion>) => saved && drafts.fill(saved.id, saved, fields)
@@ -226,7 +230,7 @@ export function StoryHistory({
       setPicked(new Set())
       setError('')
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '无法读取草稿')
+      setProblem(wordsOf(caught, '无法读取草稿，请检查格式'))
     }
   }
   const settle = async (asked: NonNullable<Confirm>) => {
@@ -245,9 +249,10 @@ export function StoryHistory({
     </span>
   ) : (
     error && (
-      <span className="story-history-error" role="alert">
-        {error}
-      </span>
+      <div className="story-history-error" role="alert">
+        {error.message}
+        <Said text={error.detail} />
+      </div>
     )
   )
   const action = confirm && (
