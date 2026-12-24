@@ -230,7 +230,7 @@ it.each<[string, (page: ReturnType<typeof open>) => unknown, number, string[]]>(
 
 it.each<[string, (store: Store) => Promise<unknown>, string]>([
   ['生成', (store) => run(store, ['p']), '未连接，未生成'],
-  ['重新生成', (store) => runAnew(store, 'p'), '未连接，未生成'],
+  ['重新生成', (store) => runAnew(store, 'p', undefined), '未连接，未生成'],
   ['继续', (store) => continueRuns(store, ['p']), '未连接，未生成'],
   ['a fix', (store) => applyFix(store, 'p', 0), '未连接，未生成'],
   ['a variant', (store) => createVariant(store, 'p'), '未连接，未生成'],

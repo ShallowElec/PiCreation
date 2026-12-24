@@ -1,10 +1,10 @@
 /** Calls on the open project's document and its runs. */
 import type { Outcome } from '@picreation/core'
-import type { CheckResult, Cost, JobStatus } from '@picreation/plugin-api'
+import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { PipelineInfo, Session } from '../api'
-import { recipeSchema } from '../image'
-import { shownSchema } from '../places'
+import { inputSchema, recipeSchema } from '../image'
+import { shownPriceSchema, shownSchema, type JobCheck } from '../places'
 import { listedSchema, toolSchema, type StepCheck } from '../steps'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
@@ -40,7 +40,7 @@ export interface Dearer {
 }
 
 /** A picture about to be added with the inputs of picture `on` and a recipe of its own. */
-const planned = z.strictObject({ on: nodeId, recipe: recipeSchema })
+const planned = z.strictObject({ on: nodeId, recipe: recipeSchema, price: shownPriceSchema.optional() })
 
 export const documentCalls = {
   session: call('view').returns<Session>(),
@@ -72,9 +72,11 @@ export const documentCalls = {
   /**
    * Starts the pictures, asking the person at this page first when they would take the project past its budget; a run
    * not agreed to is refused and nothing starts. `planned` pictures, about to be added, are weighed with them as one,
-   * so a set declined is never added; the grant returned starts those, once added, without asking again. A picture with
-   * a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew` orders another. `shown` is,
-   * by picture, where the page said its edit steps go, as `runSteps` takes it.
+   * so a set declined is never added; the grant returned starts those, once added, without asking again about the
+   * budget. A picture with a job that was lost (`OpenRequest.reconnects`) waits for that, at no cost, unless `anew`
+   * orders another. `shown` is, by picture, where the page said its edit steps go, as `runSteps` takes it, and `prices`
+   * what it said making the picture itself costs, with a `grant` too: a run stops before a picture whose price is another
+   * by then, or was not shown, and names it, once for all of these that would.
    */
   run: call(
     'run',
@@ -85,6 +87,7 @@ export const documentCalls = {
         grant: z.string().optional(),
         anew: z.literal(true).optional(),
         shown: z.record(z.string(), shownSchema).optional(),
+        prices: z.record(z.string(), shownPriceSchema).optional(),
       })
       .optional(),
   ).returns<{ grant?: string }>(),
@@ -128,7 +131,9 @@ export const documentCalls = {
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.
    */
-  check: call('view', nodeId, recipeSchema.optional()).returns<CheckResult>(),
+  check: call('view', nodeId, recipeSchema.optional()).returns<JobCheck>(),
+  /** The same of a picture that is only being written: `recipe`, fed in their roles by the pictures its `inputs` name. */
+  checkNew: call('view', recipeSchema, z.array(inputSchema.omit({ asset: true }))).returns<JobCheck>(),
   /**
    * What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. With a
    * result's index, what made that result: the recipe and the input pictures it was made from.

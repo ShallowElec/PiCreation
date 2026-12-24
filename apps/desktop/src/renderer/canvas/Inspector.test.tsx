@@ -3,9 +3,11 @@ import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, runRecipe, type Inpu
 import { composePrompt, replacesOwn, TEXT, TEXT_OUT, type TextMode } from '@picreation/kernel/shared/text'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import type { LibraryEntry } from '@picreation/kernel/shared/models'
+import type { JobCheck } from '@picreation/kernel/shared/places'
+import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createSweep } from '../actions/image'
+import { createSweep, runWithModels } from '../actions/image'
 import { api } from '../bridge'
 import { commandsOf, mount } from '../fakeDom'
 import { leftOfCards } from '../film/project'
@@ -985,6 +987,33 @@ it.each<[string, string[], string, string | null, string[]]>([
     waited: lost.map((node) => `r-${node}`),
     made,
   })
+})
+
+it('全部重新生成 of several pictures carries the price it says, though dearer ones of some steps are in and it waits for the rest', async () => {
+  vi.useFakeTimers()
+  const usd = (amount: number) => ({ amount, currency: 'USD' })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.04) })
+  const checkSteps = vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [usd(0.04)], shown: {} }])
+  const steps = [{ id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }]
+  const stepped = (id: string) => ({ ...picture(id), params: { ...picture(id).params, steps } })
+  const store = storeWith([stepped('a'), stepped('b')], [], offered)
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  const later = () => page.settle(() => vi.advanceTimersByTime(400))
+  await later()
+  check.mockReturnValue(new Promise(() => undefined))
+  checkSteps.mockResolvedValue([{ id: 's', costs: [usd(0.4)], shown: {} }])
+  const models = offered.models.map((m) => ({ ...m, prices: [{ ...usd(0.4), tier: '', per: 'run' as const }] }))
+  await page.settle(() => store.set({ backend: { ...offered, models } }))
+  await later()
+  vi.useRealTimers()
+  const said = page.text().includes('US$0.16')
+  store.set({ rev: 1 })
+  await page.click('全部重新生成')
+  await page.settle()
+  const each = <T,>(value: T) => ({ a: value, b: value })
+  const carried = { shown: each({ s: { places: {}, cost: [usd(0.04)] } }), prices: each({ cost: usd(0.04) }) }
+  expect({ said, run: run.mock.calls }).toEqual({ said: true, run: [[['a', 'b'], carried]] })
 })
 
 it.each<[string, Inspected]>([
@@ -2165,6 +2194,82 @@ it('a sweep’s time counts each cell at the picture’s 数量, and says it is 
   expect(page.text()).toContain('至少 10 秒')
 })
 
+const cny = (amount: number) => ({ cost: { amount, currency: 'CNY' } })
+/** `three` on a platform, which may charge whether or not it says what. */
+const platform = { ...three, backends: three.backends.map((b) => ({ ...b, cloud: true })) } as BackendInfo
+/** What the server charges a member for its engine, by the hour. */
+const byHour = { rate: { amount: 2, currency: 'CNY' } }
+const onServer = {
+  models: three.models.map((m) => ({ ...m, prices: [{ tier: '', per: 'hour', ...byHour.rate }] })),
+  backends: three.backends.map((b) => ({ ...b, machine: SERVER_MACHINE })),
+  runsOn: {},
+} as unknown as BackendInfo
+it.each<[string, BackendInfo, Record<'m' | 'n', JobCheck> | null, string, object[]]>([
+  [
+    'what each costs, by the check of its model',
+    platform,
+    { m: { ok: true, ...cny(0.1) }, n: { ok: true, ...cny(0.5) } },
+    '预计花费 ¥1.20',
+    [cny(0.2), cny(1)],
+  ],
+  ['no price while a check has yet to answer, which 花费未知 says', platform, null, '花费未知', []],
+  [
+    'no price where a platform names none of one, which 花费未知 says too',
+    platform,
+    { m: { ok: true, ...cny(0.1) }, n: { ok: true } },
+    '花费未知',
+    [],
+  ],
+  [
+    'the rate of the server’s GPU, which it says to a member',
+    onServer,
+    { m: { ok: true, ...byHour }, n: { ok: true, ...byHour } },
+    '¥2.00/显卡小时',
+    ['m', 'n'].map((model) => ({ hourly: { ...byHour, card: expect.objectContaining({ model, count: 2 }) as unknown } })),
+  ],
+])('the grid’s form hands over with its cells %s', async (_, info, checks, says, prices) => {
+  vi.spyOn(api, 'check').mockImplementation((_id: string, recipe?: { model: string }) =>
+    checks ? Promise.resolve(checks[recipe?.model === 'n' ? 'n' : 'm']) : new Promise(() => undefined),
+  )
+  const recipe = made({ count: 2 })
+  const create = vi.fn()
+  const store = storeWith([picture('n1', recipe)], [], info)
+  store.set({ server: { name: '机房', role: 'member' }, serverState: { online: true, view: null, ...byHour } })
+  const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={info} roles={[]} create={create} />)
+  await page.settle()
+  for (const label of ['CFG', '模型', '1 个模型', 'Flux+']) await page.click(label)
+  await page.settle(() => vi.advanceTimersByTime(400))
+  await page.click('生成网格')
+  const handed = (create.mock.lastCall?.[2] as unknown[]).filter((price) => price !== undefined)
+  expect({ says: page.text().includes(says), handed }).toEqual({ says: true, handed: prices })
+})
+
+it('the run button of a picture that lacks 2 of its 4 says what those and a whole copy with another model cost, and carries each', async () => {
+  vi.spyOn(api, 'check').mockImplementation((_id: string, recipe?: { model: string }) =>
+    Promise.resolve({ ok: true, ...cny(recipe?.model === 'n' ? 0.5 : 0.1) }),
+  )
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const store = storeWith([picture('n1', made({ count: 4 }))], [], platform)
+  const failed = { node: 'n1', state: 'failed', kind: 'generate', message: '连接中断', partial: { made: 2, of: 4 } } as const
+  store.set({ rev: 1, runs: new Map([['n1', failed]]) })
+  const others = [{ model: 'n', tier: '' }]
+  const page = mount(
+    <Inspector
+      {...{ store, tiers: new CardTiers(), actions, picks: { n1: others }, setPicks: none, sweep: none, deselect: none }}
+      inspected={{ kind: 'picture', id: 'n1' }}
+    />,
+  )
+  await page.settle(() => vi.advanceTimersByTime(400))
+  void runWithModels(store, 'n1', others)
+  await page.settle()
+  const [, options] = run.mock.calls[0] ?? []
+  expect({
+    says: page.text().includes('¥2.20'),
+    prices: options?.prices,
+    copies: options?.planned?.map((p) => p.price),
+  }).toEqual({ says: true, prices: { n1: cny(0.2) }, copies: [cny(2)] })
+})
+
 it('参数网格’s 纵轴 menu greys the kind the 横轴 has, saying it is used there', async () => {
   const recipe = made()
   const page = mount(
@@ -2194,6 +2299,21 @@ it('参数网格 on a platform’s model offers only what the model takes, 种�
   await page.click('种子')
   const roles = page.tagged('button').map((b) => b.role)
   expect(page.said().filter((_, i) => roles[i] === 'menuitemradio')).toEqual(['种子✓', '模型', '质量', '提示词'])
+})
+
+it.each([
+  ['with no words is held back for that, not as one that lacks a file', '', { says: true, held: true }],
+  ['with words is made', '渡轮', { says: false, held: false }],
+])('the grid of a picture %s', async (_, prompt, expected) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const recipe = made({ prompt })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)], [], three)} id="n1" recipe={recipe} backend={three} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.type('横轴的值', '3, 5')
+  const [text, held] = [page.text(), 'disabled' in (gridButton(page) ?? {})]
+  expect({ says: text.includes('还没有提示词'), held, lacks: /缺 \d 项|无法生成/.test(text) }).toEqual({ ...expected, lacks: false })
 })
 
 it('a sweep of a video counts its cells in 段', async () => {

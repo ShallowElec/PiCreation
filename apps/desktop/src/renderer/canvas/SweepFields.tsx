@@ -3,6 +3,7 @@
  * grid makes with about how long and what it would take, and 生成网格. The grid itself is `sweep` (shared/sweep.ts).
  */
 import { useState, type ReactNode } from 'react'
+import type { Cost } from '@picreation/plugin-api'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
 import {
   canMake,
@@ -12,9 +13,11 @@ import {
   offersFor,
   QUALITY_LEVELS,
   takes,
+  wordsBlocker,
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
+import { priceOf, type ShownPrice } from '@picreation/kernel/shared/places'
 import {
   axisName,
   cellsOf,
@@ -36,6 +39,7 @@ import { recipeStop } from './CardControls'
 import { Chip, MenuItem, NameChip } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { keyWanted } from './ModelPicker'
+import { mayCharge, useServerRate } from './RecipeBar'
 
 const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'quality', 'lora', 'prompt', 'sampler']
 
@@ -369,7 +373,8 @@ export function SweepFields({
   recipe: Recipe
   backend: BackendInfo
   roles: readonly Role[]
-  create(cells: Cell[], title: string): void
+  /** `prices` are what the form says that each of `cells` costs, none while it says 花费未知. */
+  create(cells: Cell[], title: string, prices: readonly (ShownPrice | undefined)[]): void
 }) {
   const kinds = kindsOf(recipe, backend)
   const [own, setDrafts] = useState<[Draft, Draft]>(() => [empty(kinds[0] ?? null), empty(null)])
@@ -394,11 +399,14 @@ export function SweepFields({
     const why = recipeStop({ backend, models: library, plugins, envs, principal }, r)
     return why === 'lacking' ? '缺少的模型和插件' : (why?.reason ?? null)
   }
+  const rate = useServerRate(store, 'cells' in plan ? fitting(plan.cells).map((c) => c.recipe.model) : [])
+  // The picture's own lack, not a model's: with no words none of its cells would be made.
+  const wordless = useStore(store, (s) => wordsBlocker(s.doc, id, s.backend))
   const status =
     'cells' in plan
-      ? summary(plan, recipe, checks, stop, (r) => modelName(backend, library.models, r))
+      ? summary(plan, recipe, { backend, rate, wordless }, checks, stop, (r) => modelName(backend, library.models, r))
       : // An axis waiting for its values is not a mistake: its empty field already hints what goes there.
-        { facts: [], lacks: null, unsupported: null, notes: 'refused' in plan ? plan.refused : '', bad: 'refused' in plan }
+        { facts: [], prices: [], lacks: null, unsupported: null, notes: 'refused' in plan ? plan.refused : '', bad: 'refused' in plan }
   return (
     <div className="sweep">
       <AxisFields
@@ -441,7 +449,7 @@ export function SweepFields({
           aria-disabled={'waiting' in plan ? 'true' : undefined}
           aria-description={'waiting' in plan ? WAITING : undefined}
           data-tip={'waiting' in plan ? WAITING : undefined}
-          onClick={() => 'cells' in plan && create(plan.cells, plan.title)}
+          onClick={() => 'cells' in plan && create(plan.cells, plan.title, status.prices)}
         >
           生成网格
         </button>
@@ -481,8 +489,9 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
 
 /**
  * How many pictures (or videos) a grid of `recipe` makes, in what shape, about how long and what they take (花费未知
- * until each cell's model has its check, rather than a figure that leaves some out; a time that leaves out the cells
- * whose check tells none says so), each a fact of its own; the models that cannot run here (`stop`), as 缺 N 项 with
+ * until each cell's model has its check, or where one may charge and names no price, rather than a figure that leaves
+ * some out; a time that leaves out the cells whose check tells none says so) and the `rate` of the server's GPU for a
+ * member, each a fact of its own; what of that each cell costs (`prices`); the models that cannot run here (`stop`), as 缺 N 项 with
  * each one's reason in its tip, and so those their check refuses; the cells their model cannot make as named
  * (`blocked`), as 不支持 with why; and in a line, whose cells will not be made and which values it leaves out. It is bad only when none
  * of them can run: a grid that some can run is still worth making, its shape the comparison, a cell its model cannot
@@ -491,6 +500,7 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
 function summary(
   { cells, skipped }: { cells: Cell[]; skipped: string[] },
   recipe: Recipe,
+  { backend, rate, wordless }: { backend: BackendInfo; rate: Cost | null; wordless: string | null },
   checks: ModelCheck[] | null,
   stop: (r: Recipe) => string | null,
   nameOf: (r: Recipe) => string,
@@ -503,7 +513,18 @@ function summary(
   const shape = count > 1 ? [cols, rows, count] : rows > 1 ? [cols, rows] : []
   const total = `${cells.length * count} ${unit}`
   const runs = fitting(cells)
-  const { seconds, partial, costs, refused } = estimateSweep(runs, checks?.filter((c) => !c.unavailable) ?? null, count)
+  const answers = checks?.filter((c) => !c.unavailable) ?? null
+  const { seconds, partial, costs: sum, refused } = estimateSweep(runs, answers, count)
+  const answerOf = (r: Recipe) => answers?.find(({ pick, result }) => samePick(pick, r) && result.ok)?.result
+  const unpriced = runs.some(({ recipe: r }) => {
+    const answer = answerOf(r)
+    return answer && !answer.cost && !answer.rate && mayCharge(backend, r.model)
+  })
+  const costs = unpriced ? null : sum
+  const prices = cells.map((c) => {
+    const answer = costs && !c.blocked && answerOf(c.recipe)
+    return answer ? priceOf(c.recipe, count, answer) : undefined
+  })
   const whys = cells.map((c) => {
     if (c.blocked) return null
     const no = refused.find(({ pick }) => pick.model === c.recipe.model && pick.tier === c.recipe.tier)
@@ -520,8 +541,10 @@ function summary(
     { text: shape.length ? `${shape.join(' × ')} = ${total}` : total },
     ...(time === null ? [] : [partial ? { text: `至少 ${time} 秒`, tip: '部分格子没有预计时间，未计入' } : { text: `约 ${time} 秒` }]),
     ...(!costs ? [{ text: '花费未知' }] : costs.length ? [{ text: `预计花费 ${costs.map(money).join(' + ')}` }] : []),
+    ...(rate ? [{ text: `${money(rate)}/显卡小时` }] : []),
   ]
   const notes = [
+    wordless,
     out.length ? `${outNames.map((name) => `「${name}」`).join('')}的 ${out.length * count} ${unit}无法生成` : '',
     skipped.length ? `跳过 ${skipped.join('；')}` : '',
   ]
@@ -529,9 +552,10 @@ function summary(
     .join('；')
   return {
     facts,
+    prices,
     lacks: lacks.size ? { count: lacks.size, tip: [...lacks].map(([name, why]) => `${name}：${why}`).join('\n') } : null,
     unsupported: unfit.length ? unfit.join('；') : null,
     notes,
-    bad: out.length === cells.length,
+    bad: wordless !== null || out.length === cells.length,
   }
 }

@@ -8,6 +8,7 @@ import type { EditPage } from '../hooks/useEditPage'
 import type { GestureState } from '../hooks/usePointerGestures'
 import type { DropZones } from '../ImageNode'
 import { DraftCard } from '../NodeCard'
+import type { SaidCost } from '../prices'
 import type { Picture } from './NodesLayer'
 
 const ignore = () => undefined
@@ -37,7 +38,7 @@ export function BarsLayer({
   drop: DropZones | null
   takes: string | null
   changeDraft(update: (d: Draft) => Draft): void
-  finishDraft(start: boolean, others: ModelPick[]): void
+  finishDraft(start: boolean, others: ModelPick[], cost?: SaidCost): void
   cancelDraft(): void
   /** Escape in its description: the draft is left as a press away from it leaves it. */
   leaveDraft(): void

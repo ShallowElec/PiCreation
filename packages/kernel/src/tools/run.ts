@@ -135,6 +135,12 @@ function until(runs: RunQueue, done: () => boolean, ms: number, signal: AbortSig
   })
 }
 
+/** How long a run that was called off has to end, as its platform is told: past that it is told of as under way. */
+const STOPS_MS = 15_000
+/** Waits for the runs of `nodes` just called off: none is one under way to be told of, and what it leaves open is known once it ends. */
+const stopped = ({ session: { runs }, signal }: ToolContext, nodes: string[]) =>
+  until(runs, () => !nodes.some((node) => runs.stopping(node)), STOPS_MS, signal)
+
 const labelOf = (actor: Actor) => (actor.startsWith('external:') ? '外部 Agent' : 'Agent')
 
 /** Who asks what a run would cost, for whom, and until when. */
@@ -207,6 +213,7 @@ function openBlocker(ctx: ToolContext, nodes: string[], what: RunKind): string |
  */
 export async function startRuns(ctx: ToolContext, nodes: string[], what: RunKind): Promise<string[]> {
   const { session, handles } = ctx
+  await stopped(ctx, nodes)
   const blocked = openBlocker(ctx, nodes, what)
   if (blocked !== undefined) throw new KernelError('refused', blocked)
   const before = new Map(nodes.map((node) => [node, session.runs.latest(node)]))
@@ -255,6 +262,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       const gone = nodes.find((node) => !readImage(session.bus.document.nodes[node]))
       if (gone !== undefined)
         throw new KernelError('not-found', `${handles.of('p', gone)} is no longer on the canvas. Find it again with find_items.`)
+      await stopped(ctx, nodes)
       const estimate = await options.spend.estimate({ ...asking(ctx), kind: what, nodes })
       return { text: [`Estimate: ${costText(estimate.cost, estimate.unpriced)}.`, ...(await startRuns(ctx, nodes, what))].join('\n') }
     },

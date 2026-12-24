@@ -219,8 +219,11 @@ export const listedSchema = z.object({
   prices: z.array(costSchema.extend({ tier: z.string(), per: z.enum(['run', 'second', 'megapixel', 'hour']) })),
 }) satisfies z.ZodType<Listed>
 
-/** How far past the price shown something may come and still be paid. */
-const LEEWAY = 1.02
+/**
+ * How far past the price shown something may come and still be paid: a file is often made a little larger or longer than
+ * the step before it planned.
+ */
+export const LEEWAY = 1.02
 
 /** Where the person has a task run that costs: `Listed` as they chose it, or with no `prices` in a choice older than those. */
 export type Kept = TaskPlace & { prices?: Price[] | undefined }

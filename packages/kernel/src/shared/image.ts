@@ -745,14 +745,22 @@ export function connectedSockets(doc: ProjectDocument, node: string): Socket[] {
 }
 
 /** Why `node` cannot run now, or null when it can; `info` says whether its model takes words (`wordsTaken`). */
-export function runBlocker(doc: ProjectDocument, node: string, info: Offering): string | null {
+export const runBlocker = (doc: ProjectDocument, node: string, info: Offering): string | null =>
+  wordsBlocker(doc, node, info) ?? blockerButWords(doc, node, info)
+
+/** Why picture `node` has no words to be made from, of its own or a text's; null when it has, or its model takes none. */
+export function wordsBlocker(doc: ProjectDocument, node: string, info: Offering): string | null {
+  const recipe = readImage(doc.nodes[node])?.recipe
+  if (!recipe || !wordsTaken(doc, node, recipe, info) || runRecipe(doc, node, recipe).prompt.trim()) return null
+  const source = promptSource(doc, node)
+  return source && replacesOwn(source.text.text, source.mode) ? `提示词片段「${source.text.name}」还是空的` : '还没有提示词'
+}
+
+/** Why `node` cannot run now, whether or not it has its words yet (`wordsBlocker`). */
+export function blockerButWords(doc: ProjectDocument, node: string, info: Offering): string | null {
   const p = readImage(doc.nodes[node])
   if (!p) return '这不是图片'
   if (!p.recipe) return '导入的图片不需要生成'
-  if (wordsTaken(doc, node, p.recipe, info) && !runRecipe(doc, node, p.recipe).prompt.trim()) {
-    const source = promptSource(doc, node)
-    return source && replacesOwn(source.text.text, source.mode) ? `提示词片段「${source.text.name}」还是空的` : '还没有提示词'
-  }
   const { output } = p.recipe
   const inputs = currentInputs(doc, node)
   const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'

@@ -32,6 +32,7 @@ import { explainIssues } from '@picreation/plugin-api/issues'
 import { ModelMissing, Starting, type Backends, type CallCheck, type RunProgress, type TaskCall } from './backend'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
+import { pastShown } from './estimate'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { Paying } from './paid'
 import { PluginError, type InvokeOptions } from './pluginHost'
@@ -39,7 +40,7 @@ import { maskBox, type Redrawn } from './redraw'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, PluginGone, RunFailure, Unwatched, type Aside, type RunOrigin } from './runs'
 import { STRUCK_REASON } from './shared/api'
-import { money, readImage, sumCosts, type Recipe } from './shared/image'
+import { readImage, sumCosts, type Recipe } from './shared/image'
 import { dearerWords, placesShown, type EngineWait, type NamedPlaces, type ShownStep } from './shared/places'
 import { because, UNKNOWN, worded } from './shared/reason'
 import { costSchema, invalidSettings, sizeBlocker, type Hourly, type StepCause, type StepCheck, type Unpriced } from './shared/steps'
@@ -801,7 +802,7 @@ export class EditSteps implements StepRuns {
       const refused = results.find((r) => !r.ok)
       const { cost, unpriced, hourly = [] } = together(calls.map((c, i) => callEstimate(c, results[i] ?? {})))
       const costs = sumCosts(cost)
-      const dearer = named && (results.find((r) => r.dearer)?.dearer ?? pastShown({ cost, unpriced: [], hourly }, named, costs))
+      const dearer = named && (results.find((r) => r.dearer)?.dearer ?? pastShown({ cost, hourly }, named, costs))
       const timed = calls.flatMap((c, i) => callSeconds(c, results[i] ?? {}))
       const runs = results
         .flatMap((r) => (r.runs ? [r.runs] : []))
@@ -1018,24 +1019,6 @@ const callEstimate = (
   hourly: (hourly ?? []).map((h) => ({ ...h, requests: h.requests * count })),
 })
 
-/** How far past the price shown a step may come: a file is often made a little larger or longer than the step before it planned. */
-const LEEWAY = 1.02
-
-/**
- * What changed where a step comes to `now`, more than the `told` its run was started at; undefined where it does not.
- * `said` is what the person reads that it costs now.
- */
-function pastShown(now: Estimate, { cost: told, hourly = [] }: Pick<ShownStep, 'cost' | 'hourly'>, said: Cost[]): CallCheck['dearer'] {
-  const agreed = told.map((c) => ({ ...c, amount: c.amount * LEEWAY }))
-  if (!beyond({ cost: agreed, unpriced: [], hourly }, now).past.cost.length) return undefined
-  if (!told.length) return { why: '运行前未显示价格' }
-  const was = list(told)
-  return { why: was === list(said) ? '运行前显示的价格更低' : `运行前显示的是 ${was}` }
-}
-
-/** `costs` as the person reads them together. */
-const list = (costs: Cost[]) => costs.map(money).join(' + ')
-
 /** The offer to run a step again for `costs`; none in two currencies, which the plain 重试 names once the page checked it. */
 const retryAt = (to: string | undefined, costs: Cost[], places: NamedPlaces): Pick<StepCheck, 'retry'> =>
   costs.length > 1 ? {} : { retry: { ...(to === undefined ? {} : { to }), ...(costs[0] ? { cost: costs[0] } : {}), places } }
@@ -1045,7 +1028,7 @@ const waitOf = (c: PlannedCall, { waits }: Pick<CallCheck, 'waits'>): EngineWait
   if (!waits?.instead?.cost) return waits ? [waits] : []
   const {
     cost: [cost],
-  } = callEstimate(c, waits.instead)
+  } = callEstimate(c, { cost: waits.instead.cost })
   return [{ ...waits, instead: { ...waits.instead, ...(cost ? { cost } : {}) } }]
 }
 
