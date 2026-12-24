@@ -716,17 +716,6 @@ describe("a server's people and their projects", () => {
     expect({ refused: error !== undefined, value }).toMatchObject({ refused: true, value: { preferences: { sky: true } } })
   })
 
-  /** Has the writes of `file` wait until what it answers is called. */
-  function holdWrites(file: string): () => void {
-    const { promise, resolve } = Promise.withResolvers<void>()
-    Object.assign(saving, { file, held: promise, waiting: 0 })
-    onTestFinished(() => {
-      saving.held = null
-      resolve()
-    })
-    return resolve
-  }
-
   it.each([
     [
       'the project whose page was opened last is remembered',
@@ -1206,6 +1195,17 @@ async function extension(url: string, cookie: string): Promise<{ token: string; 
   })
   await callGateway(url, cookie, 'devices.approve', (await stream.next<{ id: string }>('join')).id)
   return { token: ((await (await paired).json()) as { token: string }).token, home }
+}
+
+/** Has the writes of `file` wait until what it answers is called. */
+function holdWrites(file: string): () => void {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  Object.assign(saving, { file, held: promise, waiting: 0 })
+  onTestFinished(() => {
+    saving.held = null
+    resolve()
+  })
+  return resolve
 }
 
 /** The sites call `name` of the extension holding `token`, with `args`. */
@@ -1919,7 +1919,10 @@ describe('disabling and deleting a member', () => {
     expect((await sitesCall(url, token, 'downloadModel')).status).toBe(401)
   })
 
-  it('passes on no call of a member’s extension once they are disabled while their project’s kernel starts', async () => {
+  it.each([
+    ['once they are disabled', false],
+    ['as they are being disabled, before their devices are signed out,', true],
+  ])('passes on no call of a member’s extension %s while their project’s kernel starts', async (_, midway) => {
     const { url: before, owner, cookie, id, project } = await withMember()
     const { token } = await extension(before, cookie)
     await stop(running[0]!)
@@ -1930,9 +1933,13 @@ describe('disabling and deleting a member', () => {
     await vi.waitFor(async () =>
       expect(await (await get(url, `/p/${project}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' }),
     )
-    expect((await callGateway(url, owner, 'members.disable', id)).status).toBe(200)
+    const write = midway ? holdWrites('accounts.json') : undefined
+    const disabled = callGateway(url, owner, 'members.disable', id)
+    await (write ? vi.waitUntil(() => saving.waiting === 1) : disabled)
     await release()
-    expect((await answer).status).toBe(401)
+    const { status } = await answer
+    write?.()
+    expect([status, (await disabled).status]).toEqual([401, 200])
   })
 
   it('tells the owner’s pages of a disabled member once, not once more for each device signed out', async () => {

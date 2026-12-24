@@ -739,8 +739,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       if (state.phase !== 'ready')
         return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目没有运行：重新打开页面')
-      // The device may have been signed out while the kernel started, as when its person was disabled (`agentMcp`).
-      if (!devices.get(device.id)) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
+      // The device may have been signed out, or its person disabled, while the kernel started, as for an agent (`agentMcp`).
+      if (!devices.get(device.id) || accounts.get(account.id)?.disabled !== false) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
       kernels.called(project.id)
       const person: Person = {
         device: { id: device.id, name: device.name, kind: device.kind },
