@@ -620,21 +620,25 @@ export async function written(store: Store, ids: readonly string[], then?: Then,
   return !left && lostSoFar() === lost
 }
 
+/**
+ * Sends `what` once everything typed is saved, where it is. It counts as on its way (`noteSending`) from now on: a run
+ * waiting for the same is not to go by what this is about to take back.
+ */
+const onceSaved = (then: Then, what: () => Promise<UndoOutcome>): Promise<UndoOutcome | void> =>
+  noteSending(allSaved(then).then((isSaved) => (isSaved ? what().catch(failed) : undefined)))
+
 /** Undoes the newest step. */
 export async function undo(store: Store): Promise<void> {
-  if (!(await allSaved('撤销'))) return
-  await undone(store, await noteSending(api.undo().catch(failed)))
+  await undone(store, await onceSaved('撤销', () => api.undo()))
 }
 
 /** Undoes the agent's turn `turn` wherever it is in history, leaving later steps; resolves with whether it did. */
 export async function undoTurn(store: Store, turn: string): Promise<boolean> {
-  if (!(await allSaved('撤销'))) return false
-  return undone(store, await noteSending(api.undoTurn(turn).catch(failed)))
+  return undone(store, await onceSaved('撤销', () => api.undoTurn(turn)))
 }
 
 export async function redo(store: Store): Promise<void> {
-  if (!(await allSaved('重做'))) return
-  const outcome = await noteSending(api.redo().catch(failed))
+  const outcome = await onceSaved('重做', () => api.redo())
   if (outcome?.ok) await showChanged(store, outcome.result as Undone, outcome.rev)
   else if (outcome && outcome.code !== 'nothing_to_redo') toast(explain(outcome, '重做'))
 }

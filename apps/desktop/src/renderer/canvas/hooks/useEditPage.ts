@@ -212,6 +212,8 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
   /** The tools held on this page, by their steps' ids: what is set of one goes on from what it was taken with. */
   const hands = useRef(new Map<string, Hand>())
   if (place?.hand) hands.current.set(place.hand.id, place.hand)
+  /** What this page put into the step last for each file: the mask it stored, or none as 清除 leaves it. */
+  const marks = useRef(new Map<string, unknown>())
   /** The steps that wait to run by themselves with what was set last. */
   const running = useRef(new Set<string>())
   const kind = link?.step.kind
@@ -250,7 +252,10 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       typed: (settings) => change(settings, { visit: (visit ??= randomId()) }),
       now(settings, seen) {
         left()
-        if (field !== undefined && field in settings) dropFile(file, !seen)
+        if (field !== undefined && field in settings) {
+          dropFile(file, !seen)
+          marks.current.set(file, settings[field])
+        }
         change(settings, { seen })
       },
       once(work, again) {
@@ -309,23 +314,40 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       const e = editingRef.current
       if (e && page) put({ ...without(e, page), step })
     }
+    /** The mask of the step `page` shows, or of the tool in hand there, as the project has it by now. */
+    const maskNow = (page: EditPage): unknown => {
+      const { who, kinds } = latest.current
+      const p = readImage(store.state.doc.nodes[page.node])
+      const step = p && withTool(p, page, kinds, who).steps.find((s) => s.id === page.link?.step.id)
+      return step?.settings[toolIn(page.c)?.key ?? '']
+    }
     /**
-     * Waits, however long it takes, until the stroke let go is stored and the object clicked is found and stored; whether
-     * `press`, which is to run with them, may go on. Without the object it would pay for another part than the one asked
-     * for, or for the whole picture.
+     * Waits, however long it takes, until the stroke let go is stored and the object clicked is found and stored, and the
+     * project has them; whether `press`, which is to run with them, may go on. Without them it would pay for another part
+     * than the one asked for, or for the whole picture.
      */
-    const marksIn = async ({ file }: EditPage, press: act.Press): Promise<boolean> => {
+    const marksIn = async (page: EditPage, press: act.Press): Promise<boolean> => {
+      const { file, node } = page
+      const says = (why: string) => {
+        if (press.holds()) act.tell({ message: `${why}，未运行` })
+        return false
+      }
+      let waited = false
       while ((isStoring(file) || objectFound()) && store.state.online) {
+        waited = true
         const [object] = await Promise.race([Promise.all([objectFound(), stored(file)]), press.cut.then(() => [])])
         // Another click looks for it anew.
         if (object === undefined || object === 'drawn' || objectFound()) continue
-        if (press.holds() && object === 'failed') act.tell({ message: '没有选中对象，未运行' })
-        return false
+        return says(object === 'failed' ? '没有选中对象' : '选择对象已取消')
       }
-      if (!press.holds()) return false
       // One clicked while what looks for it is still being fetched is not in what would be paid for either.
-      if (objectPending()) act.tell({ message: '没有选中对象，未运行' })
-      return !objectPending()
+      if (objectPending()) return says('没有选中对象')
+      if (!press.holds() || !(await act.written(store, [node], '运行'))) return false
+      if (!waited) return true
+      // An undo asked for meanwhile goes once the mask is saved, too.
+      await Promise.race([store.settled(), press.cut])
+      const mask = maskNow(page)
+      return mask && mask === marks.current.get(file) ? press.holds() : says('参数刚有变化')
     }
     /** Runs step `step` of `page`, or the tool in hand it is of, as that step, at what was `shown` of it. */
     const start = async (page: EditPage, step: string, shown: ShownPlaces | undefined) => {
@@ -334,7 +356,7 @@ export function useEditPage(store: Store, { editing, editingRef, setEditing }: E
       // What a tool is set to is no part of the picture yet, but it is what was pressed.
       const press = act.watchPress(store, '运行', (doc) => [act.runsWith(doc, page.node), read(doc)?.steps.find((s) => s.id === step)])
       try {
-        if (!press.holds() || !(await marksIn(page, press)) || !(await act.written(store, [page.node], '运行'))) return
+        if (!press.holds() || !(await marksIn(page, press))) return
         const { documentId, rev } = store.state
         const p = read()
         const put = p && !hasStep(p, step) && withTool(p, page, kinds, who).steps.find((s) => s.id === step)

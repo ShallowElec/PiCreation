@@ -415,16 +415,16 @@ it.each(['stale', 'failed'] as const)(
   'makes a tool a step only of the picture as the page has it: %s, it says so and runs nothing',
   async (code) => {
     vi.mocked(toast).mockClear()
-    const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
+    const { page, store, at } = await open({ steps: [], state: null, data: SEEDED, rev: 0 })
     const { execute, run } = kernelOf(store)
     await page.settle(() => at()!.do.take(KIND))
     await page.settle(() => at()!.set.now({ text: '金色' }))
     execute.mockImplementation(() => {
-      store.set({ rev: 2 })
-      return Promise.resolve({ ok: false, code, rev: 2, message: 'this picture has no step r' })
+      store.set({ rev: 1 })
+      return Promise.resolve({ ok: false, code, rev: 1, message: 'this picture has no step r' })
     })
     await page.click('重绘')
-    expect(execute.mock.lastCall![0]).toMatchObject({ command: 'image.putStep', baseRev: 1 })
+    expect(execute.mock.lastCall![0]).toMatchObject({ command: 'image.putStep', baseRev: 0 })
     expect([told(), run.mock.calls]).toEqual([['参数刚有变化，未运行'], []])
   },
 )
@@ -691,7 +691,7 @@ it.each([[['重绘']], [['全部更新']], [['重绘', '全部更新']], [['全�
   },
 )
 
-const GIVEN_UP = ['is given up', ({ page }: Awaited<ReturnType<typeof finding>>) => page.click('画笔'), []] as const
+const GIVEN_UP = ['is given up', ({ page }: Awaited<ReturnType<typeof finding>>) => page.click('画笔'), ['选择对象已取消，未运行']] as const
 const NOT_FOUND = ['is not found', ({ lost }: Awaited<ReturnType<typeof finding>>) => lost(), ['没有选中对象，未运行']] as const
 it.each([
   ['重绘', ...NOT_FOUND],
@@ -706,6 +706,37 @@ it.each([
   await opened.page.settle()
   expect([opened.kernel.run.mock.calls, told()]).toEqual([[], said])
 })
+
+type Finding = Awaited<ReturnType<typeof finding>>
+const WAYS_BACK: [string, (opened: Finding) => Promise<unknown>][] = [
+  ['清除', ({ page }) => page.click('清除')],
+  [
+    '撤销',
+    ({ page, store, kernel }) => {
+      vi.spyOn(api, 'undo').mockImplementation(() => {
+        kernel.change(paint({ mask: asset('c') }))
+        return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, changed: {} } as never })
+      })
+      return page.settle(() => void undo(store))
+    },
+  ],
+]
+it.each(['重绘', '全部更新'].flatMap((name) => WAYS_BACK.map((back) => [name, ...back] as const)))(
+  '%s runs nothing once the found object it waits for is taken back with %s, and says so',
+  async (name, _, back) => {
+    vi.mocked(toast).mockClear()
+    const opened = await finding()
+    const { page, kernel, files, found, redraw } = opened
+    await found()
+    await vi.waitFor(() => expect(files).toHaveLength(1))
+    await page.click(name)
+    await back(opened)
+    redraw()
+    await page.settle(() => files[0]!.resolve(asset('d')))
+    await page.settle()
+    expect([told(), kernel.run.mock.calls]).toEqual([['参数刚有变化，未运行'], []])
+  },
+)
 
 it.each(['重绘', '全部更新'])('%s runs nothing while what looks for the object clicked is still to be fetched', async (name) => {
   vi.mocked(toast).mockClear()
