@@ -1,10 +1,11 @@
 /**
  * Keeps a caught error's own words, English and with paths in them, out of what a person reads, by reading the sources:
  * sentences in Chinese put together by a template or by `+`, a `KernelError`'s message, and the `reason`, `problem` and
- * `error` of an answer. Its `detail` is `worded`'s, which leaves out what the sentence says already. This does not see a
- * `message` taken out by destructuring, words that pass through a helper with a body or through another error
- * (`new Error(messageOf(error))`, which the table words where it is told), nor the plugins and `packages/agent`, which it
- * does not read.
+ * `error` of an answer. Its `detail` is `worded`'s, which leaves out what the sentence says already. Of the page, any of a
+ * caught error's words but the app's own. This does not see words that pass through a helper with a body or through
+ * another error (`new Error(messageOf(error))`, which the table words where it is told), what a sentence takes from a
+ * `message` got by destructuring or an error boundary from its state, nor the plugins and `packages/agent`, which it does
+ * not read.
  */
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -75,21 +76,46 @@ function readsRaw(node: ts.Node): boolean {
   return expression.getText() === 'String' && isCaughtError(node.arguments[0])
 }
 
-/** Whether `node` takes a caught error's own words for being an `Error`, whoever threw it, and not to compare them. */
-function takesAny(node: ts.Node): boolean {
-  if (!readsRaw(node) || (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken))
-    return false
-  // Put into another error, they are worded where that is told.
-  if (ts.isCallExpression(node)) return !ts.isNewExpression(node.parent)
-  if (some(node, (inner) => ts.isAsExpression(inner))) return true
-  for (let up = node.parent; !ts.isStatement(up); up = up.parent)
-    if (
-      /\binstanceof Error\b/.test(
-        (ts.isConditionalExpression(up) ? up.condition : ts.isBinaryExpression(up) ? up.left : undefined)?.getText() ?? '',
-      )
-    )
-      return true
+/** What `node` is without brackets around it and the type it is taken `as`. */
+function bare(node: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) node = node.expression
+  return node
+}
+
+/** The error `node` takes the words of, whatever it is: its `message`, also by destructuring, or its text by any means. */
+function readOf(node: ts.Node): ts.Node | undefined {
+  if (ts.isPropertyAccessExpression(node)) return /^(message|toString)$/.test(node.name.text) ? bare(node.expression) : undefined
+  if (ts.isCallExpression(node)) return /^(String|messageOf)$/.test(node.expression.getText()) ? node.arguments[0] : undefined
+  if (ts.isIdentifier(node)) return ts.isTemplateSpan(node.parent) || isSum(node.parent) ? node : undefined
+  if (!ts.isBindingElement(node) || (node.propertyName ?? node.name).getText() !== 'message') return undefined
+  const from = node.parent.parent
+  return ts.isVariableDeclaration(from) && from.initializer ? bare(from.initializer) : undefined
+}
+
+/** Whether the caught error `name` is asked for being the app's own, in words already, on the way to `node`. */
+function isOurs(name: string, node: ts.Node): boolean {
+  const own = `${name} instanceof (KernelError|CommandError)`
+  const passes = new RegExp(String.raw`(^| && )${own}($| && )`)
+  const stops = new RegExp(String.raw`^if \(!\(${own}\)\) (throw|return)\b`)
+  for (let at = node; !ts.isFunctionLike(at) && !ts.isSourceFile(at); at = at.parent) {
+    const up = at.parent
+    if (ts.isIfStatement(up) && at === up.thenStatement && passes.test(up.expression.getText())) return true
+    if (ts.isConditionalExpression(up) && at === up.whenTrue && passes.test(up.condition.getText())) return true
+    if (ts.isBlock(up) && up.statements.some((one) => one.pos < at.pos && stops.test(one.getText()))) return true
+  }
   return false
+}
+
+/** Whether `node` takes a caught error's own words to show them, and not to compare them, for the log or into another error. */
+function takesAny(node: ts.Node): boolean {
+  const error = readOf(node)
+  if (!error || !ts.isIdentifier(error) || !isCaught(error.text, error, true) || isOurs(error.text, node)) return false
+  if (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return false
+  // Put into another error, they are worded where that is told.
+  if (ts.isNewExpression(node.parent) || isLogged(ts.isTemplateSpan(node.parent) ? node.parent.parent : node)) return false
+  for (let up = node.parent; !ts.isSourceFile(up); up = up.parent)
+    if (ts.isMethodDeclaration(up)) return up.name.getText() !== 'getDerivedStateFromError'
+  return true
 }
 
 /** Whether `node` holds the words of a caught error as they came: read from it, or by `messageOf`. */
@@ -153,7 +179,7 @@ const isWorded = (node: ts.Expression): boolean =>
 
 /** Whether `node` is written for the log, which keeps an error's own words. */
 const isLogged = (node: ts.Node): boolean =>
-  ts.isCallExpression(node.parent) && /(^|\.#?)(log|warn|error)$/.test(node.parent.expression.getText())
+  ts.isCallExpression(node.parent) && /(^|\.#?)(log|logPage|pluginLog|warn|error)$/.test(node.parent.expression.getText())
 
 /** Where `source` puts a caught error's own words into what a person reads: a sentence in Chinese, or why something failed. */
 const rawSentences = (path: string, source: string): string[] =>
@@ -198,8 +224,17 @@ it.each([
   ['its message where it is an Error', "try {} catch (e) { say(e instanceof Error ? e.message : '打不开') }", 1],
   ['its message where it is an Error, else ours', "try {} catch (e) { say((e instanceof Error && e.message) || '打不开') }", 1],
   ['its message as that of an Error', 'run().catch((e: unknown) => say((e as Error).message))', 1],
+  ['its message once it is an Error', 'try {} catch (e) { if (e instanceof Error) say(e.message) }', 1],
+  ['its message as its type here has it', 'run().catch((e: Error) => say(e.message))', 1],
+  ['its message taken out of it', 'try {} catch (e) { const { message } = e as Error; say(message) }', 1],
+  ['its message once it is not the kernel’s', 'try {} catch (e) { if (e instanceof KernelError) stop(); else say(e.message) }', 1],
   ['its text', 'run().catch((e: unknown) => say(String(e)))', 1],
+  ['its text by a template', 'run().catch((e: unknown) => say(`${e}`))', 1],
+  ['all it says', 'run().catch((e: unknown) => say(messageOf(e)))', 1],
   ['the kernel’s message', "try {} catch (e) { if (e instanceof KernelError && e.code === 'invalid') say(e.message) }", 0],
+  ['a command’s own', 'try {} catch (e) { if (!(e instanceof CommandError)) throw e\nsay(e.message) }', 0],
+  ['all it says, for the log', 'run().catch((e: unknown) => logPage(where, `${what}: ${messageOf(e)}`))', 0],
+  ['what an error boundary keeps', 'class Edge { static getDerivedStateFromError(e: unknown) { return { error: messageOf(e) } } }', 0],
   ['a message it compares', "try {} catch (e) { if (e instanceof Error && e.message === 'busy') wait() }", 0],
   ['its text as another error', 'run().catch((e: unknown) => keep(new Error(String(e))))', 0],
 ])('finds on a page %s', (_, source, times) => {
