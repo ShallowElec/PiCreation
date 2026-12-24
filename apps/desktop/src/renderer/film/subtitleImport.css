@@ -8,11 +8,13 @@
   font-size: 12px;
 }
 .film-caption-import > header,
-.film-caption-import-choice,
-.film-caption-import-confirm {
+.film-caption-import-choice {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.film-caption-import-choice {
+  flex-wrap: wrap;
 }
 .film-caption-import header small,
 .film-caption-import-note {
@@ -23,8 +25,7 @@
 }
 .film-caption-import-file,
 .film-caption-import > button,
-.film-caption-import-choice button,
-.film-caption-import-confirm button {
+.film-caption-import-choice button {
   width: fit-content;
   min-height: 25px;
   padding: 0 7px;
@@ -53,10 +54,8 @@
   line-height: 1.45;
   resize: vertical;
 }
-.film-caption-import-choice span,
-.film-caption-import-confirm span {
+.film-caption-import-choice > .film-figures {
   margin-right: auto;
-  color: var(--sr-t2, #bbb4aa);
 }
 .film-caption-import-error,
 .film-caption-import-note {

@@ -201,7 +201,7 @@ export function useEditMode(m: EditMode) {
       // Who may only look at the project gets the page without its tools.
       const c = tool && holds(store.state, 'edit') ? steps.get(tool) : undefined
       const taken = c && handOf(p, steps, who, c, step)
-      const hand = c && taken ? { ...taken, start: startOn(store.state, c, taken.start) } : null
+      const hand = c && taken ? { ...taken, start: startOn(store.state, c, taken.start, p.shotId) } : null
       const back = editingRef.current?.back ?? view.open?.back ?? view.camera
       // Open, the panel would cover the lower half of the picture just asked for; its bar has the tool and the button.
       if (isSheet()) store.set({ inspectorFolded: true })

@@ -3,7 +3,7 @@ import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { stacked } from '@picreation/core'
+import { stacked, type ProjectDocument } from '@picreation/core'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FORMAT } from './formats'
@@ -105,6 +105,23 @@ describe('Project', () => {
     const { nodes } = (await Project.open(dir, 'p', '0.1.0')).document
     expect(nodes).toEqual({ n: node, u: under })
     expect(stacked(nodes).map((n) => n.id)).toEqual(['u', 'n'])
+  })
+
+  it('writes only the newest document of those asked for while a save runs, and tells each once its own is in the file', async () => {
+    const project = await Project.open(dir, 'p', '0.1.0')
+    const written: number[] = []
+    const shade = (n: number) => ({
+      nodes: { n: { ...node, params: { n, toJSON: () => (written.push(n), { n }) } } } as unknown as ProjectDocument['nodes'],
+      edges: {},
+    })
+    const inFile = async () => JSON.parse(await readFile(join(dir, 'project.json'), 'utf8')) as { document: ProjectDocument }
+    const first = project.save(shade(0))
+    // It is on its way once the call has returned.
+    await Promise.resolve()
+    const later = [1, 2, 3, 4].map((n) => project.save(shade(n)).then(inFile))
+    await first
+    expect((await Promise.all(later)).map((file) => file.document.nodes['n']?.params)).toEqual(Array(4).fill({ n: 4 }))
+    expect(written).toEqual([0, 4])
   })
 
   it('keeps saving after a save fails', async () => {

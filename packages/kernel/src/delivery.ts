@@ -19,6 +19,7 @@ import {
   day,
   extensionOf,
   fileName,
+  stateIn,
   type ExportOptions,
   type ExportResult,
   type PicturePick,
@@ -42,7 +43,8 @@ import {
 import { exportedMade, exportedStep, type StepFields } from './shared/exported'
 import { pathFree } from './shared/models'
 import { shownSettings } from './shared/recipe'
-import { callOf, type StepCallRecord } from './shared/steps'
+import { KernelError } from './shared/rpc'
+import { callOf, type Step, type StepCallRecord, type StepResult } from './shared/steps'
 import { ZipWriter } from './zip'
 
 /** One picture to write, resolved from the document. */
@@ -86,7 +88,8 @@ export interface Making {
 }
 
 /**
- * The pictures picked, as files of the project. A pick whose picture is gone or shows nothing is skipped; a picture's
+ * The pictures picked, as files of the project. A pick whose picture is gone or shows nothing is skipped, but one that
+ * names a state is refused once that is gone, as what stands in its place is not what the person looked at; a picture's
  * file that is missing from the project is an error, since the export would silently lack it. `fields` gives the
  * settings of each step kind: those that name a project's file, such as a painted mask, a picture's recipe leaves out.
  * `labelOf` gives the AI label of a file a model made. With `describe`, a picture made by a backend that describes what
@@ -104,10 +107,12 @@ export async function resolvePictures(
   const found: Picture[] = []
   for (const pick of picks) {
     const p = readImage(doc.nodes[pick.node])
+    const state = p && pick.state && stateIn(p, pick.state)
+    if (pick.state && !state) throw new KernelError('refused', '要导出的图片已删除，请重新选择')
     if (!p) continue
     const shows = pick.result === undefined || pick.result === p.current
-    const result = shows ? currentResult(p) : p.results[pick.result ?? 0]
-    const file = shows ? shownResult(p) : result
+    const result = state ? state.from : shows ? currentResult(p) : p.results[pick.result ?? 0]
+    const file = state ? state.file : shows ? shownResult(p) : result
     const path = file && assetPath(file.asset)
     if (!file || !path) continue
     const there = await stat(path).then(
@@ -118,7 +123,7 @@ export async function resolvePictures(
     const recipe = result?.made?.recipe ?? p.recipe
     const poster = 'poster' in file && file.poster ? assetPath(file.poster) : null
     // A candidate went through none of the steps.
-    const edits = shows ? shownEdits(p, fields) : []
+    const edits = state ? state.through.map(({ step, made }) => madeCall(step, made, p, fields)) : shows ? shownEdits(p, fields) : []
     const kind = kindOf(file)
     const made = result?.made
     const described = describe && made && kind === 'image' ? await describe(made, pick.node) : null
@@ -145,18 +150,19 @@ export async function resolvePictures(
   return found
 }
 
-/** `base`, or "base (2)", "base (3)"…: the first whose file is not in `used` (lower case); it is then added there. */
-function unused(base: string, extension: string, used: Set<string>): string {
+/** `base`, or "base (2)", "base (3)"…: the first with no file of `extensions` in `used` (lower case); those are then added there. */
+function unused(base: string, extensions: readonly string[], used: Set<string>): string {
+  const files = (name: string) => extensions.map((extension) => `${name}.${extension}`.toLowerCase())
   let name = base
-  for (let k = 2; used.has(`${name}.${extension}`.toLowerCase()); k++) name = `${base} (${k})`
-  used.add(`${name}.${extension}`.toLowerCase())
+  for (let k = 2; files(name).some((file) => used.has(file)); k++) name = `${base} (${k})`
+  for (const file of files(name)) used.add(file)
   return name
 }
 
-/** A name, without extension, for a new file in `folder` that is not taken there yet. */
-export async function freeName(folder: string, base: string, extension: string): Promise<string> {
+/** A name, without extension, for a new file in `folder`, or one of each of `extensions`, that is not taken there yet. */
+export async function freeName(folder: string, base: string, ...extensions: string[]): Promise<string> {
   await mkdir(folder, { recursive: true })
-  return unused(cleanName(base), extension, new Set((await readdir(folder)).map((f) => f.toLowerCase())))
+  return unused(cleanName(base), extensions, new Set((await readdir(folder)).map((f) => f.toLowerCase())))
 }
 
 /** The extension a picture's file gets: the format asked for, or a video's or sound's own. */
@@ -177,7 +183,7 @@ function named(
   return pictures.map((p, i) => {
     const extension = extensionFor(p, o)
     const base = fileName(o.naming, { name: p.name, n: i + 1, total: pictures.length, seed: p.seed, date })
-    return [p, `${unused(base, extension, used)}.${extension}`]
+    return [p, `${unused(base, [extension], used)}.${extension}`]
   })
 }
 
@@ -203,12 +209,13 @@ const metaOf = (p: Pick<Picture, 'name' | 'recipe' | 'seed' | 'modelName' | 'edi
   ...(p.request ? { request: p.request } : {}),
 })
 
-/**
- * The edit steps what picture `p` shows went through: those that are on with a result in use, each as it made that one,
- * without the files their settings name and with no path.
- */
+/** The call step `step` of picture `p` made `made` with, without the files its settings name and with no path. */
+const madeCall = (step: Step, { made }: StepResult, p: ImageParams, fields: StepFields): StepCallRecord =>
+  callOf(exportedStep({ ...step, ...made.step }, fields, p))
+
+/** The edit steps what picture `p` shows went through: those that are on with a result in use, each as it made that one. */
 const shownEdits = (p: ImageParams, fields: StepFields): StepCallRecord[] =>
-  stepChain(p).flatMap(({ step, used }) => (step.on && used ? [callOf(exportedStep({ ...step, ...used.made.step }, fields, p))] : []))
+  stepChain(p).flatMap(({ step, used }) => (step.on && used ? [madeCall(step, used, p, fields)] : []))
 
 /**
  * What an export of what each picture among `ids` shows writes into its file (`metaOf`), with the settings a copy of

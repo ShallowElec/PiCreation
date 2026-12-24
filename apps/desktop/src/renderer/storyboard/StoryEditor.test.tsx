@@ -1126,3 +1126,23 @@ it.each([
   await shown.click('设定')
   expect([open, shown.said().includes('用于此镜')]).toEqual([has, has])
 })
+
+it.each([
+  ['shows the first shot that a filter leaves when it hides the one in the panel', '灯塔', ['镜头 2']],
+  ['closes the panel when a filter leaves no shot', '', null],
+])('%s', async (_, people, shows) => {
+  const shots = [
+    { ...makeShot({ action: '船' }), id: 's1' },
+    { ...makeShot({ action: '码头', number: '2', people }), id: 's2' },
+  ]
+  draftHarness.initial = { title: '潮声', script: '', shots }
+  const store = storyStore()
+  store.set({ workspace: 'board', focusShot: null })
+  const shown = mount(<StoryEditor store={store} mode="board" />)
+  await shown.click('镜头 1 更多操作')
+  await shown.click('编辑详情')
+  expect(shown.text().match(/镜头 \d/g)).toEqual(['镜头 1'])
+  await shown.click('列表')
+  await shown.click('缺参考')
+  expect(shown.text().match(/镜头 \d/g)).toEqual(shows)
+})

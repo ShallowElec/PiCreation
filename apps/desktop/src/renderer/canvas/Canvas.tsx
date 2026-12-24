@@ -11,6 +11,7 @@ import { connectBlocker, modelInputs, nodeRect, PROMPT, readImage, socketsFor, t
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { ShownPrice } from '@picreation/kernel/shared/places'
 import * as act from '../actions'
+import { Part, SidePart } from '../chrome/Part'
 import { useSearchHits } from '../chrome/SearchPanel'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { howMany } from '../labels'
@@ -785,6 +786,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           ? { kind: 'pictures', ids: pictures, label: chosenLabel }
           : null
   // Fits keep clear of the inspector while it is open (navigation.ts); a folded one is only its tab.
+  const deselect = () => {
+    setSelection(NOTHING)
+    setEdgeSelected(null)
+  }
   const inspectorOpen = inspected !== null && inspectorShown
   useLayoutEffect(() => {
     view.insets.inspector = inspectorOpen
@@ -934,18 +939,20 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             picks={picks}
           />
           {focus && (
-            <FocusScene
-              store={store}
-              doc={doc}
-              focus={focus}
-              shown={focused?.frame}
-              run={page?.making}
-              open={looking}
-              leaving={!!editing && !editing.focused}
-              kinds={steps}
-              review={cardActions.review}
-              openInput={openInput}
-            />
+            <Part id="page focus" at={focus.frame.node} tray={markTray}>
+              <FocusScene
+                store={store}
+                doc={doc}
+                focus={focus}
+                shown={focused?.frame}
+                run={page?.making}
+                open={looking}
+                leaving={!!editing && !editing.focused}
+                kinds={steps}
+                review={cardActions.review}
+                openInput={openInput}
+              />
+            </Part>
           )}
         </Mount>
         <Mount id="canvas.world.bars" store={store} tray={markTray}>
@@ -985,20 +992,19 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         <NavHint store={store} rootRef={rootRef} busy={!!draft || waiting || !!link || selected.size > 0} />
       )}
       {inspected && (
-        <Inspector
-          store={store}
-          inspected={inspected}
-          tiers={tiers}
-          actions={cardActions}
-          picks={picks}
-          setPicks={(id, also) => setPicks((p) => ({ ...p, [id]: also }))}
-          sweep={sweep}
-          deselect={() => {
-            setSelection(NOTHING)
-            setEdgeSelected(null)
-          }}
-          {...(mayEdit && inspected.kind === 'picture' && { editStep: (step: string | null) => enterEdit(inspected.id, step) })}
-        />
+        <SidePart id="panel inspector" label="参数面板" at={'ids' in inspected ? inspected.ids.join(' ') : inspected.id} close={deselect}>
+          <Inspector
+            store={store}
+            inspected={inspected}
+            tiers={tiers}
+            actions={cardActions}
+            picks={picks}
+            setPicks={(id, also) => setPicks((p) => ({ ...p, [id]: also }))}
+            sweep={sweep}
+            deselect={deselect}
+            {...(mayEdit && inspected.kind === 'picture' && { editStep: (step: string | null) => enterEdit(inspected.id, step) })}
+          />
+        </SidePart>
       )}
       {choice.menu}
       {popped && popRect && (

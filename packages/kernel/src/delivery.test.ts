@@ -316,6 +316,55 @@ describe('exporting pictures', () => {
     },
   )
 
+  describe('of a state of a picture that is not the one in use', () => {
+    const settings = [{ factor: 2 }, { factor: 3 }]
+    /** A picture two steps went over, 64, 32 and 16 px wide; each state by the step that made it, null for the picture as made. */
+    async function edited() {
+      const node = await picture('塔', recipe('雾中灯塔', 11))
+      const png = (width: number) =>
+        sharp({ create: { width, height: 12, channels: 3, background: '#24a' } })
+          .png()
+          .toBuffer()
+      const [first, second] = [
+        await kernel.importImage(new Uint8Array(await png(32))),
+        await kernel.importImage(new Uint8Array(await png(16))),
+      ]
+      const p = readImage((await kernel.session()).document.nodes[node])!
+      const original = p.results[0]!.asset
+      const steps = settings.map((settings, i) => ({ id: `s${i}`, on: true, kind: 'test.steps:scale', version: 1, settings }))
+      const made = (i: number, asset: string, input: string) => {
+        const { id: _id, on: _on, ...step } = steps[i]!
+        return { [`s${i}`]: { asset, width: [32, 16][i]!, height: 12, made: { input, step } } }
+      }
+      const params = { ...p, steps, outputs: { ...made(0, first, original), ...made(1, second, first) } }
+      const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+      if (!outcome.ok) throw new Error(outcome.message)
+      return { node: (outcome.result as { id: string }).id, assets: { null: original, s0: first } }
+    }
+
+    it.each([
+      [null, 64, []],
+      ['s0', 32, settings.slice(0, 1)],
+    ])('writes that state, and the steps up to it alone: %s', async (step, width, went) => {
+      const { node, assets } = await edited()
+      const out = await folder()
+      const state = { step, asset: assets[`${step}` as 's0'] }
+      await kernel.exportPictures({ ...options([], { metadata: true }), pictures: [{ node, state }] }, out, 'job')
+      const file = await sharp(join(out, (await readdir(out))[0] ?? '')).metadata()
+      const says = JSON.parse(file.comments?.find((c) => c.keyword === 'picreation')?.text ?? '{}') as { edits?: { settings: object }[] }
+      expect([file.width, (says.edits ?? []).map((edit) => edit.settings)]).toEqual([width, went])
+    })
+
+    it('refuses one that is gone, and writes no other in its place', async () => {
+      const { node } = await edited()
+      const out = await folder()
+      const state = { step: 's0', asset: `${'f'.repeat(64)}.png` }
+      const pictures = [{ node, state }]
+      await expect(kernel.exportPictures({ ...options([]), pictures }, out, 'job')).rejects.toThrow('要导出的图片已删除，请重新选择')
+      expect(await readdir(out)).toEqual([])
+    })
+  })
+
   it('changes nothing in the project, whatever the files say and show', async () => {
     const id = await picture('塔', recipe('雾中灯塔', 11), 640, 480)
     const project = async () => {

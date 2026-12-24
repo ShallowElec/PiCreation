@@ -211,10 +211,15 @@ export function security(
         const result = await installAgent({
           client,
           ...computer,
-          confirm({ config, found, skills, count }) {
+          confirm({ config, found, copy, skills, count }) {
+            const kept = copy?.since
+              ? `已有备份 ${shown(copy.path)}（${copy.since.toLocaleDateString('zh-CN')}），不会覆盖。`
+              : copy
+                ? `原文件先备份到 ${shown(copy.path)}。`
+                : ''
             const detail = [
               found
-                ? `写入 ${shown(config)}：添加 PiCreation 的 MCP 连接，已有的 PiCreation 连接会更新。`
+                ? `写入 ${shown(config)}：添加 PiCreation 的 MCP 连接，已有的 PiCreation 连接会更新。${kept}`
                 : `没有找到 ${agent} 的配置，将新建 ${shown(config)}，写入 PiCreation 的 MCP 连接。`,
               `安装 ${count} 个 Skill 到 ${shown(skills)}，你改过的 Skill 会保留。`,
               ...grants(request, `${agent} 会得到一个访问令牌，`),

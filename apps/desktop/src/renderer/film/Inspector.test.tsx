@@ -251,7 +251,7 @@ it('imports source-timed subtitles as linked review cues in one change', async (
     },
   )
   await page.settle()
-  expect(page.text()).toContain('SRT · 1 条')
+  expect(page.text()).toContain('格式SRT条数1')
   expect(page.text()).toContain('超范围 1 条，未导入')
   expect(page.text()).toContain('无效 1 条，未导入')
   expect(props.onChange).not.toHaveBeenCalled()
@@ -271,7 +271,7 @@ it('previews fragment-relative local transcription before importing it as subtit
   await page.click('本机转写')
   await page.settle()
   expect(onTranscribe).toHaveBeenCalledWith({ ...trimmed.sounds[0], speed: 1 }, 'auto', expect.any(AbortSignal))
-  expect(page.text()).toContain('SRT · 1 条')
+  expect(page.text()).toContain('格式SRT条数1')
   expect(props.onChange).not.toHaveBeenCalled()
   await page.click('导入 1 条')
   expect(props.onChange).toHaveBeenCalledWith(
@@ -342,7 +342,8 @@ it('shows the kernel transcription failure without replacing manual subtitles', 
 it('requires confirmation before replacing a voice with a project audio source', async () => {
   const replacement = { asset: `${'b'.repeat(64)}.wav`, kind: 'audio' as const, duration: 2, name: '新配音' }
   const { props, page } = render({ selected: 'voice', soundSources: [replacement] })
-  await page.fire('change', '配音素材', {}, { value: replacement.asset })
+  // Chosen again after another, which React works out only once the event is over.
+  for (const value of [replacement.asset, asset, replacement.asset]) await page.fire('change', '配音素材', {}, { value })
   expect(props.onEdit).not.toHaveBeenCalled()
   expect(page.text()).toContain('更换后关联字幕需要复核')
   await page.click('确认更换')

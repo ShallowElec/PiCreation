@@ -3055,6 +3055,34 @@ describe('Session', () => {
     expect({ other, own: sent }).toEqual({ other: [], own: [id] })
   })
 
+  it('counts a run on an engine of this computer as ended by quitting, for nothing, and none that waits its turn', async () => {
+    const generate = (_: unknown, { signal }: { signal: AbortSignal }) =>
+      new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))))
+    const { session, create } = await open(APP_NODE_TYPES, { ...backends, runner: () => ({ generate }) })
+    session.generate([create(params({ count: 1 })), create(params({ count: 1 }))])
+    expect(session.endedByQuitting()).toEqual({ runs: 1, billed: false })
+    await session.close()
+  })
+
+  it('names the platform of a held run once its plugin is there, though an edit step may need the GPU, and still as it stops', async () => {
+    let there = false
+    const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+    const using: SessionBackends = { ...backends, laneOf: () => (there ? cloud : LOCAL_LANE) }
+    const { session } = await heldAfterRestart(false, {}, using, step('test.steps:draw'))
+    const lanes = [false, true, false].map((now) => {
+      there = now
+      session.pluginsChanged()
+      const [run] = session.runs.states()
+      return run?.state === 'queued' ? run.lane?.id : null
+    })
+    expect(lanes).toEqual([undefined, cloud.id, cloud.id])
+  })
+
+  it('says of a run cut off that the platform may have charged when the person was told a price for it', async () => {
+    const { runs } = await heldAfterRestart(false, { sent: true, told: { cost: { amount: 0.25, currency: 'CNY' } } })
+    expect(runs()).toMatchObject([{ state: 'failed', interrupted: true, message: '已中断：平台可能已经计费' }])
+  })
+
   it('shows a run the app was closed on as interrupted, not failed, and still after the next restart', async () => {
     const opened = await open()
     const id = opened.create(params())
