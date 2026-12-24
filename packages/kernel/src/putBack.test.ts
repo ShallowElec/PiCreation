@@ -177,15 +177,28 @@ describe('what goes back into a picture drawn anew', () => {
     expect([at(picture, 260, 220)[3], at(picture, 260, 270)[3], at(picture, 150, 200)[3]]).toEqual([255, 255, 0])
   })
 
-  it('shows a thing drawn on clear ground that is larger than what was marked, as far as the mark goes', async () => {
+  it.each([false, true])('shows a thing larger than its mark on clear ground, not on the figure (held: %s)', async (within) => {
     const small = white(disc(120, 80, 12))
     const { bitmap: picture } = await putBack(
       bare,
       paint((x, y) => (hat(x, y) ? RED : [255, 255, 255])),
       small,
-      { within: true },
+      { within },
     )
-    expect([at(picture, 120, 80)[3], at(picture, 95, 80)[3]]).toEqual([255, 0])
+    expect([at(picture, 120, 80)[3], at(picture, 95, 80)[3], at(picture, 70, 80)[3]]).toEqual([255, 255, 0])
+    expect(at(picture, 100, 104)).toEqual(at(bare, 100, 104))
+  })
+
+  it('keeps the colour of a thing drawn on clear ground, and the figure beside it that the model took away', async () => {
+    const figure = (x: number, y: number) => x > 300 && y > 100
+    const dog = disc(250, 256, 60)
+    const cutOut = paint((x, y) => (figure(x, y) ? [60, 100, 170] : [0, 0, 0, 0]), wide)
+    // In another tone, and with only ground where the figure's upper half was.
+    const made = paint((x, y) => (dog(x, y) ? [150, 100, 60] : figure(x, y) && y > 256 ? [40, 120, 170] : [0, 0, 0]), wide)
+    const mark = paint((x, y) => (disc(250, 256, 40)(x, y) ? WHITE : [0, 0, 0]), wide)
+    const { bitmap: picture } = await putBack(cutOut, made, mark)
+    expect(apart(at(picture, 240, 256), [150, 100, 60])).toBeLessThanOrEqual(3)
+    expect(at(picture, 312, 215)).toEqual([60, 100, 170, 255])
   })
 
   it('leaves what a model made see-through in an opaque picture see-through', async () => {
