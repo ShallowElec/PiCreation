@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 2,
+  "id": "test.weak",
+  "version": "1.0.0",
+  "name": "test.weak",
+  "engines": { "@picreation/plugin-api": "^0.7.0" },
+  "host": "host.ts",
+  "contributes": {
+    "backends": [{ "id": "weak", "name": "显存不足的引擎" }]
+  }
+}

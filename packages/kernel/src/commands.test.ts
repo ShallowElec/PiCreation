@@ -2,7 +2,7 @@ import { builtinCommands, CommandBus, type ProjectDocument } from '@picreation/c
 import { describe, expect, it } from 'vitest'
 import { appCommands, type StepKindOf } from './commands'
 import { filmId, type FilmEdit } from './shared/film'
-import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams } from './shared/image'
+import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Recipe } from './shared/image'
 import { resultsOf, stepsToRun, withResults, type Step, type StepResult } from './shared/steps'
 import { emptyCut } from './shared/timeline'
 
@@ -395,22 +395,25 @@ describe('a picture’s edit steps', () => {
     expect(order()).toEqual(left)
   })
 
-  it('take a change of one setting without losing one made meanwhile, and all of them at another version', () => {
-    const { bus, run } = withSteps([mask, other])
-    const settings = () => readImage(bus.document.nodes['p'])!.steps[0]
-    run('setStep', { step: 'm', version: 1, settings: { mask: asset(1) } })
-    run('setStep', { step: 'm', version: 1, settings: { strength: 0.5 } })
-    expect([settings(), bus.undoLabel]).toEqual([{ ...mask, settings: { mask: asset(1), strength: 0.5 } }, '修改重绘幅度'])
-    run('setStep', { step: 'm', version: 2, settings: { area: asset(2) } })
-    expect(settings()).toEqual({ ...mask, version: 2, settings: { area: asset(2) } })
+  it.each([
+    [
+      'its sender’s draft, which takes the place of the one they had',
+      [other, { ...mask, id: 'f', on: false, draft: 'ann' }],
+      ['o', 'f:ann'],
+    ],
+    ['the draft of another, which is not theirs to change', [other, { ...mask, id: 'e', on: false, draft: 'bo' }], ['o', 'd:ann']],
+    ['the step a draft became', [other, { ...mask, id: 'd' }], ['o', 'd']],
+  ])('replace the steps with a list that holds %s', (_, steps, left) => {
+    const { bus, run, order } = withSteps([other, { ...mask, id: 'd', on: false, draft: 'ann' }])
+    run('setSteps', { steps }, 'ann')
+    expect(order()).toEqual(left)
+    bus.undo({ actor: 'user' })
+    expect(order()).toEqual(['o', 'd:ann'])
   })
 
-  it.each([
-    ['put after', 'putStep', { after: 'gone', step: { ...mask, id: 'd' } }],
-    ['changed', 'setStep', { step: 'gone', version: 1, settings: {} }],
-  ])('refuse a step %s one that is gone', (_, command, args) => {
+  it('refuse a step put after one that is gone', () => {
     const { run, order } = withSteps([mask])
-    expect(run(command, args)).toMatchObject({ ok: false })
+    expect(run('putStep', { after: 'gone', step: { ...mask, id: 'd' } })).toMatchObject({ ok: false })
     expect(order()).toEqual(['m'])
   })
 })
@@ -440,6 +443,85 @@ describe('canvas.arrange', () => {
       { a: { x: 66, y: 572 }, f: 820 },
       { a: { x: 40, y: 40 }, f: 300 },
     ])
+  })
+})
+
+describe('a layout line', () => {
+  const line = (id: string, from: string, to: string, port = 'control') => ({
+    id,
+    from: { node: from, port: 'image' },
+    to: { node: to, port },
+  })
+  type Layout = Recipe['control']['from']
+
+  /** Pictures `a`, `b`, `p` and `q`, the last two taking their layouts for what `p` and `q` say, with `edges` among them. */
+  function lined(edges: ReturnType<typeof line>[], p?: Layout, q?: Layout): CommandBus {
+    const base = defaultRecipe(
+      { model: 'm', tier: '', width: 64, height: 64, count: 1 },
+      { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+      '海',
+    )
+    const node = (id: string, from?: Layout) => {
+      const recipe: Recipe = { ...base, control: { ...base.control, ...(from && { from }) } }
+      return [id, { id, type: IMAGE, position: { x: 0, y: 0 }, params: { name: id, recipe, results: [], current: 0, size: 256 } }]
+    }
+    return new CommandBus([...builtinCommands, ...appCommands(() => null)], {
+      newId: () => 'new',
+      document: {
+        nodes: Object.fromEntries([node('a'), node('b'), node('p', p), node('q', q)]),
+        edges: Object.fromEntries(edges.map((e) => [e.id, e])),
+      },
+      onListenerError: (error) => {
+        throw error
+      },
+    })
+  }
+  const layoutOf = (bus: CommandBus, id: string) => readImage(bus.document.nodes[id])?.recipe?.control.from
+
+  it.each<[string, CommandBus, string, object, string, Layout]>([
+    ['a new one is taken for a photo', lined([]), 'edge.connectLayout', { from: 'a', to: 'p' }, 'p', 'picture'],
+    [
+      'one in the place of another is taken for what that was',
+      lined([line('e', 'a', 'p')]),
+      'edge.connectLayout',
+      { from: 'b', to: 'p', replace: 'e' },
+      'p',
+      undefined,
+    ],
+    [
+      'one that had another role is taken for a photo',
+      lined([line('e', 'a', 'p', 'reference')]),
+      'edge.rewire',
+      { id: 'e', to: { node: 'p', port: 'control' } },
+      'p',
+      'picture',
+    ],
+    [
+      'one moved to another picture is taken there for what it was',
+      lined([line('e', 'a', 'p')], undefined, 'picture'),
+      'edge.rewire',
+      { id: 'e', to: { node: 'q', port: 'control' } },
+      'q',
+      undefined,
+    ],
+    [
+      'one pasted along with the picture it comes from is taken for a photo',
+      lined([]),
+      'canvas.paste',
+      {
+        nodes: [{ key: 'k', type: IMAGE, position: { x: 0, y: 0 }, params: readImage(lined([]).document.nodes['a']) }],
+        edges: [{ from: 'k', to: 'p', port: 'control', fromPort: 'image' }],
+      },
+      'p',
+      'picture',
+    ],
+  ])('%s, and one undo takes both back', (_, bus, command, args, to, expected) => {
+    const before = bus.document
+    expect(bus.execute({ command, args, actor: 'user' })).toMatchObject({ ok: true })
+    expect(Object.values(bus.document.edges).map((e) => e.to)).toEqual([{ node: to, port: 'control' }])
+    expect(layoutOf(bus, to)).toBe(expected)
+    bus.undo({ actor: 'user' })
+    expect(bus.document).toEqual(before)
   })
 })
 

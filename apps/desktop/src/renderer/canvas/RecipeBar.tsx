@@ -66,8 +66,10 @@ import {
   stepCheckAnswers,
   stepChecksKey,
   stepsSeconds,
+  sumSteps,
   type RunStep,
   type StepsCount,
+  type StepsSum,
 } from './stepState'
 
 /** Lengths and frame rates offered for a video model that does not say which it takes. */
@@ -341,21 +343,8 @@ export function CompareMenu({
   })
 }
 
-/**
- * The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. A click
- * builds on the description as last written (`latestPrompt`), which can be newer than `prompt`.
- */
-export function Triggers({
-  words,
-  prompt,
-  latestPrompt,
-  setPrompt,
-}: {
-  words: string[]
-  prompt: string
-  latestPrompt(): string
-  setPrompt(prompt: string): void
-}) {
+/** The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. */
+export function Triggers({ words, prompt, setPrompt }: { words: string[]; prompt: string; setPrompt(prompt: string): void }) {
   if (!words.length) return null
   return (
     <div className="triggers">
@@ -364,21 +353,12 @@ export function Triggers({
         hasTrigger(prompt, word) ? (
           <span key={word} className="trigger">
             {word}
-            <button
-              aria-label={`从提示词移除「${word}」`}
-              data-tip="从提示词移除"
-              onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
-            >
+            <button aria-label={`从提示词移除「${word}」`} data-tip="从提示词移除" onClick={() => setPrompt(dropTriggers(prompt, [word]))}>
               ×
             </button>
           </span>
         ) : (
-          <button
-            key={word}
-            className="trigger missing"
-            data-tip="加回提示词"
-            onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}
-          >
+          <button key={word} className="trigger missing" data-tip="加回提示词" onClick={() => setPrompt(addTriggers(prompt, [word]))}>
             + {word}
           </button>
         ),
@@ -524,7 +504,7 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
 export function SwapModel({
   store,
   ids,
-  put = () => void act.swapModel(store, ids),
+  put = () => act.swapModel(store, ids),
   close = () => undefined,
 }: {
   store: Store
@@ -700,7 +680,7 @@ export function RemovePart({
       const recipe = readImage(doc.nodes[id])?.recipe
       return recipe ? [{ id, recipe: without(recipe, part) }] : []
     })
-    void act.setRecipes(store, changes)
+    act.setRecipes(store, changes)
   }
   return (
     <button className="link" {...(part.kind === 'vae' ? { 'data-tip': '改用模型自带的 VAE' } : {})} onClick={remove}>
@@ -850,15 +830,18 @@ export interface StatusLine {
 }
 
 /**
- * Whether `run` waits rather than makes: in the app's queue, or handed to a platform that queues it, which says so in
- * the phase the plugin API documents (`Progress.phase`). A waiting run shows no share done and no time left, since
+ * Whether `run` waits rather than makes: in the app's queue, for the person's answer (`RunState.asking`), or handed to a
+ * platform that queues it, which says so in the phase the plugin API documents (`Progress.phase`). A waiting run shows no share done and no time left, since
  * the share is the app's estimate from the model's usual time, which has not started.
  */
 export const waiting = (run: RunState | undefined): boolean =>
-  run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
+  run?.state === 'queued' || (run?.state === 'running' && (!!run.asking || run.phase === '排队中'))
+
+/** What a run that waits (`waiting`) says: that it is queued, or as the kernel puts it, that it wants an answer. */
+export const waitText = (run: RunState | undefined): string => (run?.state === 'running' && run.phase) || '排队中'
 
 /** What a run held after a restart (`RunState.paused`) says: why it waits, and that it goes on only once let go. */
-export const PAUSED = '已暂停：上次关闭时还在排队，继续后才会生成'
+export const PAUSED = '已暂停：上次关闭时未完成，继续后才会运行'
 
 /** Whether running `run`, with `left` of the time its status says, has run past its estimate with none left to tell. */
 export const overdue = (run: RunState & { state: 'running' }, left: number | undefined): boolean => left === undefined && !!run.overdue
@@ -875,10 +858,13 @@ export const phaseOf = (run: RunState & { state: 'running' }, step?: RunStep): s
 
 /**
  * How many pictures run `run` of a recipe that makes `count` makes, as its ×N says: while it makes them too when edit
- * steps come after; none once it is on a step (`RunState.step`), or for a run of edit steps alone, which make none.
+ * steps come after; none once it is on a step (`RunState.step`), or for a run of edit steps alone, which make none. Of
+ * one held with some of its pictures made, only the others count.
  */
-export const madeCount = (run: RunState, count: number): number | undefined =>
-  count > 1 && run.kind !== 'steps' && !(run.state === 'running' && run.step) ? count : undefined
+export const madeCount = (run: RunState, asked: number): number | undefined => {
+  const count = run.state === 'queued' ? leftOf(run, asked) : asked
+  return count > 1 && run.kind !== 'steps' && !(run.state === 'running' && run.step) ? count : undefined
+}
 
 /**
  * What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say; a failed
@@ -892,14 +878,14 @@ export function statusOf(
   failed?: string,
   step?: RunStep,
 ): StatusLine | null {
-  if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
+  if (run?.state === 'running' && waiting(run)) return { text: waitText(run), bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running' && run.waits) return { text: run.waits.why, bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const left = (step ?? run).etaSeconds
     const eta = left !== undefined && left >= 1 ? { eta: Math.ceil(left) } : overdue(run, left) ? { late: true as const } : {}
     return { text: phaseOf(run, step), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
-  if (run?.state === 'queued' && run.paused) return { text: PAUSED, bad: false }
+  if (run?.state === 'queued' && run.paused) return { text: PAUSED, bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
   // A run the app was closed on did not fail, so it says so in words alone, without the failure's colour and badge.
   if (run?.state === 'failed')
@@ -927,8 +913,8 @@ function queuePlaces(runs: ReadonlyMap<string, RunState>, took: (run: RunState) 
   /** Per lane, how many runs came so far, and when each of its slots frees up, while that is known. */
   const lanes = new Map<string | undefined, { position: number; ends: number[] | undefined }>()
   for (const r of runs.values()) {
-    // A held run waits for the person, not for its turn, and no run waits for it (`RunState.paused`).
-    if (r.state !== 'running' && (r.state !== 'queued' || r.paused)) continue
+    // One that waits for the person, not for its turn, has no place, and no run waits for it.
+    if (r.state === 'failed' || (r.state === 'queued' ? r.paused : r.asking)) continue
     const lane = lanes.get(r.lane?.id) ?? { position: 0, ends: [] }
     lanes.set(r.lane?.id, lane)
     const position = ++lane.position
@@ -1037,10 +1023,13 @@ export function staleWhy(fresh: Freshness): string | null {
 export interface Estimated {
   seconds?: number
   costs: Cost[]
+  /** Part of it is at a price nobody knows, which `costs` leaves out. */
+  unpriced?: boolean
 }
 
 /** The same of a run of pictures, as a button that starts it draws it, with what of that its press sends. */
 export interface RunCost extends Estimated {
+  unpriced: boolean
   said: SaidCosts
 }
 
@@ -1058,11 +1047,15 @@ export function checked(checks: readonly Pick<ModelCheck, 'result'>[], counts: r
   }
 }
 
+/** `costs`, with 价格未知 beside them for what they leave out as nobody knows its price; empty for nothing. */
+export const amounts = (costs: readonly Cost[], unpriced: boolean): string =>
+  [...costs.map(money), ...(unpriced ? ['价格未知'] : [])].join(' + ')
+
 /** About how long a run takes, as it reads beside its button. */
 export const aboutSeconds = (seconds: number): string => `约 ${Math.max(1, Math.round(seconds))} 秒`
 
 /** What a run of edit steps takes and costs. */
-export interface StepsPrice extends Estimated, StepsCount {
+export interface StepsPrice extends Estimated, Pick<StepsCount, 'places'> {
   /** Nothing it runs on is paid for: neither a platform nor a machine rented by the time. */
   free: boolean
   /** What the server's owner charges for an hour of its GPU, when it runs there for a member. */
@@ -1083,7 +1076,7 @@ export function useStepsPrice(store: Store, steps: readonly (StepCheck | undefin
   const timed = checks.flatMap((c) => c.seconds ?? [])
   return {
     ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
-    costs: sumCosts(checks.flatMap((c) => c.costs)),
+    ...sumSteps(checks),
     places: placesOf(checks),
     free: at.every((b) => b !== undefined && !b.cloud && !b.billed),
     rate: at.some((b) => b?.machine === SERVER_MACHINE) ? charged : null,
@@ -1091,8 +1084,8 @@ export function useStepsPrice(store: Store, steps: readonly (StepCheck | undefin
 }
 
 /** The price of a run of edit steps in a few characters. */
-export const priceText = ({ costs, free, rate }: StepsPrice): string =>
-  costs.length ? costs.map(money).join(' + ') : rate ? `${money(rate)}/显卡小时` : free ? '免费' : '价格未知'
+export const priceText = ({ costs, unpriced = false, free, rate }: StepsPrice): string =>
+  amounts(costs, unpriced) || (rate ? `${money(rate)}/显卡小时` : free ? '免费' : '价格未知')
 
 /** The same with the time it takes, as the tip of its button says it, where the button itself may not have the room. */
 export const priceTip = (price: StepsPrice): string =>
@@ -1105,7 +1098,7 @@ export const priceTip = (price: StepsPrice): string =>
  */
 export function Estimate({ estimate, free, rate = null }: { estimate: Estimated | null; free: boolean; rate?: Cost | null }) {
   if (!estimate) return null
-  const { seconds, costs } = estimate
+  const { seconds, costs, unpriced = false } = estimate
   return (
     <span className="run-estimate">
       {seconds !== undefined && (
@@ -1115,11 +1108,11 @@ export function Estimate({ estimate, free, rate = null }: { estimate: Estimated 
       )}
       {costs.length > 0 ? (
         <Stat label="预计花费" mono>
-          {costs.map(money).join(' + ')}
+          {amounts(costs, unpriced)}
         </Stat>
       ) : (
         // A run charged by the hour has its rate told, without a time to weigh it by.
-        !rate && <Stat label="预计花费">{free ? '免费' : '价格未知'}</Stat>
+        (unpriced || !rate) && <Stat label="预计花费">{free && !unpriced ? '免费' : '价格未知'}</Stat>
       )}
       {rate && (
         <Stat label="显卡费率" mono>
@@ -1154,7 +1147,7 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
 }
 
 /**
- * Whether a picture `model` makes may be charged for, as a run asks before each (`Backends.priced`): it runs on a
+ * Whether a picture `model` makes may be charged for, as a run asks before each (`Pricing.priced`): it runs on a
  * platform, or where it has a price.
  */
 export function mayCharge(info: BackendInfo, model: string): boolean {
@@ -1163,6 +1156,9 @@ export function mayCharge(info: BackendInfo, model: string): boolean {
   return !!cloud || !!info.models.find((m) => m.id === model && m.backend === at)?.prices?.length
 }
 
+/** Whether a run with `model`, whose check told `cost`, goes at a price nobody knows: none was told where it is not free. */
+export const unpricedRun = (info: BackendInfo, model: string, cost: Cost | undefined): boolean => !cost && !runsFree(info, [model])
+
 /** The word for running again what failed as `run`; what its platform made and charged for already is no retry. */
 const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run.code === 'expired' ? '重新生成' : '重试')
 
@@ -1170,8 +1166,8 @@ const againLabel = (run: Extract<RunState, { state: 'failed' }>): string => (run
  * What the button says that runs failed run `run` again: the price it stopped on, where it did, else its word, or
  * `word`, with what that costs together (`useAgainCosts`).
  */
-export const againWords = (run: Extract<RunState, { state: 'failed' }>, costs: Cost[] = [], word = againLabel(run)): string =>
-  run.retry ? offerWords(run.retry) : [word, ...(costs.length ? [costs.map(money).join(' + ')] : [])].join(' · ')
+export const againWords = (run: Extract<RunState, { state: 'failed' }>, sum?: StepsSum, word = againLabel(run)): string =>
+  run.retry ? offerWords(run.retry) : [word, sum && amounts(sum.costs, sum.unpriced)].filter(Boolean).join(' · ')
 
 /** The word for having `lost`, a job its platform still has: waited for again, or fetched once it is done and paid for. */
 export const waitLabel = (lost: Pick<OpenRequest, 'unfetched'>): string => (lost.unfetched ? '取回结果' : '重新连接')

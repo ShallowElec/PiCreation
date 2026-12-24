@@ -91,6 +91,7 @@ export const STEP_ICONS = [
   'crop',
   'cutout',
   'enlarge',
+  'erase',
   'expand',
   'extend',
   'frames',

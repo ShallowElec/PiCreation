@@ -106,6 +106,7 @@ import {
 import {
   againWords,
   awayTip,
+  amounts,
   DurationItems,
   Estimate,
   othersOf,
@@ -251,15 +252,15 @@ export const stripFits = (h: number, video: boolean, failed: boolean): boolean =
 /** How many pictures or clips one run may make. */
 const MOST = 4
 
-/** Formats declared costs; explicit zero prices read as 免费 rather than a currency amount. */
-function costText(costs: readonly Cost[]): string {
-  return costs.every((c) => c.amount === 0) ? '免费' : costs.map(money).join(' + ')
+/** Formats declared costs, with 价格未知 beside them for what they leave out; explicit zero prices alone read as 免费. */
+function costText(costs: readonly Cost[], unknown: boolean): string {
+  const priced = costs.filter((c) => c.amount !== 0)
+  return amounts(priced, unknown) || '免费'
 }
 
-/** The estimate on the run button: what a run costs where it is priced, 价格未知 when unpriced and not free, else time. */
+/** The estimate on the run button: what a run costs where it is priced, 价格未知 for what is unpriced and not free, else time. */
 function estimateText(e: Estimated | null, unknownCost = false): string | null {
-  if (e?.costs.length) return costText(e.costs)
-  if (unknownCost) return '价格未知'
+  if (e?.costs.length || unknownCost) return costText(e?.costs ?? [], unknownCost)
   return e?.seconds === undefined ? null : `约 ${Math.max(1, Math.round(e.seconds))} 秒`
 }
 
@@ -270,7 +271,7 @@ function estimateText(e: Estimated | null, unknownCost = false): string | null {
 function estimateTip(e: Estimated | null, unknownCost: boolean, rate: Cost | null): string {
   const parts = [
     ...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]),
-    ...(e?.costs.length ? [costText(e.costs)] : unknownCost ? ['价格未知'] : []),
+    ...(e?.costs.length || unknownCost ? [costText(e?.costs ?? [], unknownCost)] : []),
     ...(e && rate ? [`${money(rate)}/显卡小时`] : []),
   ]
   return parts.length ? `，预计${parts.join('，')}` : ''
@@ -385,17 +386,16 @@ export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): Pla
 
 /**
  * Whether picture `id` has no words to be made from: it runs with words (`wordsTaken`), and its prompt joined with those
- * of the text that feeds it, as last written (`latestPrompt`, `latestText`: a field left a moment ago has sent them but
- * the document may not show them yet), is blank. The kernel refuses such a run (`runBlocker` of the document), so it is
- * stopped before it is queued to fail.
+ * of the text that feeds it is blank. The kernel refuses such a run (`runBlocker` of the document), so it is stopped
+ * before it is queued to fail.
  */
 function wordless(store: Store, id: string): boolean {
   const { doc, backend } = store.state
   const recipe = readImage(doc.nodes[id])?.recipe
   if (!recipe || !wordsTaken(doc, id, recipe, backend)) return false
   const source = promptSource(doc, id)
-  const own = act.latestPrompt(store, id)
-  return !(source ? composePrompt(own, act.latestText(store, source.edge.from.node), source.mode) : own).trim()
+  const own = promptOf(doc, id).text
+  return !(source ? composePrompt(own, source.text.text, source.mode) : own).trim()
 }
 
 /** Input conflict or missing required input for `recipe` on a known model; null when the model is absent or inputs fit. */
@@ -618,9 +618,10 @@ export function PromptField({
   }, [asking, store])
   const text = useStore(store, (s) => promptOf(s.doc, id, recipe).text)
   const shot = useStore(store, (s) => promptOf(s.doc, id, { ...recipe, prompt: '' }).text)
-  // What was typed last, so the line shows it in the moment between leaving the field and the document having it.
   const [typed, setTyped] = useState(text)
   useEffect(() => setTyped(text), [text])
+  /** What the field showed as the person began to write, and the picture's own prompt then: none while it follows its shot. */
+  const began = useRef<{ text: string; prompt: string }>(undefined)
   const editing = useRef<State['promptDraft']>(null)
   useEffect(
     () => () => {
@@ -628,21 +629,18 @@ export function PromptField({
     },
     [store, id, text],
   )
-  const change = (written: string) => {
+  const change = (written: string, was: string) => {
+    if (began.current?.text !== was) began.current = { text: was, prompt: recipe.prompt }
     const next = written.trim() ? written : shot
     if (line) setTyped(next)
     if (!promptSource(store.state.doc, id)) return
     editing.current = next === text ? null : { id, text: next }
     store.set({ promptDraft: editing.current })
   }
-  const commit = async (prompt: string) => {
-    const draft = editing.current
-    await act.setRecipe(store, id, { prompt })
-    if (draft) {
-      await store.caughtUp()
-      // A rejected edit never changes the prompt. Do not present it as the next run's.
-      if (draft === store.state.promptDraft) store.set({ promptDraft: null })
-    }
+  const commit = (prompt: string) => {
+    act.setRecipe(store, id, { prompt }, { prompt: began.current?.prompt ?? recipe.prompt })
+    began.current = undefined
+    if (editing.current && editing.current === store.state.promptDraft) store.set({ promptDraft: null })
   }
   // A textarea scrolls its own padding, so a field that shows a set number of lines takes its padding from this wrapper
   // instead, which leaves no part of the next line showing under the last.
@@ -651,15 +649,11 @@ export function PromptField({
       <Text
         className="card2d-field"
         value={text}
-        blank={shot}
         focus={asking}
         placeholder="描述你想要的画面，回车生成"
-        onCommit={(prompt) => void commit(prompt)}
+        onCommit={commit}
         onDraft={change}
-        onSubmit={(prompt) => {
-          const change = act.setRecipe(store, id, { prompt })
-          if (run) void act.afterChange(store, id, change, run)
-        }}
+        onSubmit={() => run?.()}
         onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
       {/* A textarea cannot end a line with an ellipsis, so the line at rest is drawn over it; a click goes through. */}
@@ -674,7 +668,7 @@ export function PromptField({
           className="prompt-restore"
           aria-label="恢复为分镜文字"
           data-tip={line ? '恢复为分镜文字' : undefined}
-          onClick={() => void act.setRecipe(store, id, { prompt: '' })}
+          onClick={() => act.setRecipe(store, id, { prompt: '' })}
         >
           <Undo />
           {!line && '恢复为分镜文字'}
@@ -1637,18 +1631,17 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const estimated: RunCost | null = answered && {
     ...(seconds === undefined ? {} : { seconds: seconds + (steps?.seconds ?? 0) }),
     costs: answered.costs,
+    unpriced: answered.unpriced,
     said: { [id]: answered.said },
   }
-  const models = [recipe.model, ...others.map((o) => o.model)]
-  const rate = useServerRate(store, models)
-  const unknownCost = !!estimated && !estimated.costs.length && !runsFree(backend, models) && !rate
+  const rate = useServerRate(store, [recipe.model, ...others.map((o) => o.model)])
   // Whatever keeps the recipe from running now, a job lost is at its platform already, and waiting for it costs nothing.
   const lost = useStore(store, (s) => lostJob(s, id))
   useDrawn(store, lost ? null : estimated?.said)
   if (lost) {
     return { lost, blocked: awayStop(lost), needs: null, input: null, refusal: undefined, estimated: null, unknownCost: false, rate: null }
   }
-  return { lost, blocked, needs, input, refusal, estimated, unknownCost, rate, stop: steps?.stop }
+  return { lost, blocked, needs, input, refusal, estimated, unknownCost: !!estimated?.unpriced, rate, stop: steps?.stop }
 }
 
 /**
@@ -1689,7 +1682,7 @@ export function LacksMenu({
         state={needs}
         shown={shown}
         pictures={() => [id]}
-        onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+        onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
       />
     )
   )
@@ -1762,7 +1755,7 @@ export function RunSummary({
           state={needs}
           shown={needing}
           pictures={() => [id]}
-          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
         />
       )}
       <BudgetLeft store={store} />
@@ -1957,7 +1950,7 @@ function RunSet({ store, ids, actions }: { store: Store; ids: string[]; actions:
             state={{ needs }}
             shown={[needing[0] && !declined && !offTier && !starts, needing[1]]}
             pictures={(need) => lacking.filter((l) => l.needs.some((n) => JSON.stringify(n) === JSON.stringify(need))).map((l) => l.id)}
-            onUse={() => void act.setRecipes(store, fills)}
+            onUse={() => act.setRecipes(store, fills)}
           />
         )}
         <BudgetLeft store={store} />
@@ -2099,7 +2092,7 @@ export function RunButton({
           state={needs}
           shown={shown}
           pictures={() => [id]}
-          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+          onUse={() => needs.fill && act.setRecipe(store, id, needs.fill)}
         />
       )}
       {declined && model !== undefined && <DeclinedMenu store={store} anchor={at} shown={shown} rows={[{ model, ids: [id] }]} />}
@@ -2182,7 +2175,7 @@ function TierMenu({
                 className="link"
                 onClick={() => {
                   close()
-                  void act.setRecipes(
+                  act.setRecipes(
                     store,
                     off.map(({ id, recipe }) => ({ id, recipe: { ...recipe, tier: best } })),
                   )
@@ -2212,7 +2205,7 @@ export function draftBlocker(info: BackendInfo, recipe: Recipe, envs: readonly E
 
 /**
  * What a new picture of `recipe` takes, as its backend declares it, and costs with its copies on the other models picked,
- * as `cost` says, for its button: neither until the cost is known, and that the price is not where none is told.
+ * as `cost` says, for its button: neither until the cost is known.
  */
 export function newEstimate(
   store: Store,
@@ -2221,10 +2214,9 @@ export function newEstimate(
 ): { estimated: Estimated | null; unknownCost: boolean } {
   const { backend, doc } = store.state
   const seconds = usualSeconds(backend, doc, recipe)
-  const models = [recipe.model, ...(cost?.said.copies ?? []).map((c) => c.model)]
   return {
-    estimated: cost && { ...(seconds === undefined ? {} : { seconds }), costs: cost.costs },
-    unknownCost: !!cost && !cost.costs.length && !runsFree(backend, models),
+    estimated: cost && { ...(seconds === undefined ? {} : { seconds }), costs: cost.costs, unpriced: cost.unpriced },
+    unknownCost: !!cost?.unpriced,
   }
 }
 
@@ -2277,8 +2269,7 @@ export function DraftGo({
   const key = useKeyOf(store)
   const at = useRef<HTMLSpanElement>(null)
   const inputLabel = !blocked && issue ? inputShortLabel(issue) : null
-  const { estimated, unknownCost: unknown } = newEstimate(store, recipe, blocked || inputLabel ? null : cost)
-  const unknownCost = unknown && !rate
+  const { estimated, unknownCost } = newEstimate(store, recipe, blocked || inputLabel ? null : cost)
   const estimate = estimateText(estimated, unknownCost)
   const tip = blocked?.reason ?? (inputLabel ? issue : null) ?? `生成${estimateTip(estimated, unknownCost, rate)} ${key('run')}`
   const took = estimate && <span className="card2d-estimate">{estimate}</span>
@@ -2441,7 +2432,7 @@ export function Failed({
       />
       {retry && !lost && !failure?.stuck && !failure?.checking && (
         <button className="chip card2d-retry" data-tip={again ? ORDERS_AGAIN : undefined} onClick={() => retry(failure?.places)}>
-          {againWords(run, cost?.costs)}
+          {againWords(run, cost)}
         </button>
       )}
       {!shown && !run.detail && (
@@ -2491,13 +2482,15 @@ export const cancelLabel = (run: RunState | undefined): string =>
  */
 export function BusyRun({ store, id, run, actions }: { store: Store; id: string; run: RunState | undefined; actions: CardActions }) {
   const held = useStore(store, (s) => run !== undefined && mayContinue(s, run))
-  const go = () => void api.continueRuns([id]).catch(act.failed)
+  const estimate = run?.state === 'queued' && run.cost ? money(run.cost) : undefined
+  const go = () => void act.continueRuns(store, [id])
   if (held)
     return (
       <span className="card2d-go">
-        <button className="card2d-run" onClick={go}>
+        <button className="card2d-run" data-tip={estimate && `继续，预计${estimate}`} onClick={go}>
           <Play playing={false} />
           <span className="card2d-value">继续</span>
+          {estimate && <span className="card2d-estimate">{estimate}</span>}
         </button>
         <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
           <Stop />

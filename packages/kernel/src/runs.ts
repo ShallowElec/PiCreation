@@ -1,10 +1,10 @@
 /**
  * The run queue: each place a run goes to is a lane, which runs its runs in the order asked, one at a time on a GPU (the
  * kernel's machine's, or a remote machine's) and a few at once at a cloud platform; a lane waits for another only for a
- * picture a run there reads. A run takes its node's recipe and inputs as they are when it is queued, so editing a node
- * or its lines while it waits makes the result arrive already out of date, which is what happened; a generation takes
- * the picture each input shows when it starts, so a picture queued after the ones it uses reads what their runs made,
- * and says so (`madeFrom`).
+ * picture a run there reads, and for no question: a run that has one for the person steps aside (`Aside`). A run takes
+ * its node's recipe and inputs as they are when it is queued, so editing a node or its lines while it waits makes the
+ * result arrive already out of date, which is what happened; a generation takes the picture each input shows when it
+ * starts, so a picture queued after the ones it uses reads what their runs made, and says so (`madeFrom`).
  */
 import { equal, type Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
@@ -27,10 +27,22 @@ import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
 /**
- * A run's work, from asking the backend to storing what it made; it rejects once `signal` aborts. `preview` takes a
- * PNG of the picture so far, which the queue keeps only while the run lasts.
+ * Asks the person by `ask` while the run stands aside, so the runs behind it go on: it gives up its place in its lane,
+ * and answers once it has the next free one. When `ask` rejects it gets none back, and the run must end.
  */
-export type Run = (signal: AbortSignal, progress: (progress: Progress) => void, preview: (png: Uint8Array) => void) => Promise<void>
+export type Aside = <T>(ask: () => Promise<T>) => Promise<T>
+
+/**
+ * A run's work, from asking the backend to storing what it made; it rejects once `signal` aborts. `preview` takes a
+ * PNG of the picture so far, which the queue keeps only while the run lasts. Every question goes through `aside`, while
+ * nothing the run has started is still at work.
+ */
+export type Run = (
+  signal: AbortSignal,
+  progress: (progress: Progress) => void,
+  preview: (png: Uint8Array) => void,
+  aside: Aside,
+) => Promise<void>
 
 /**
  * Where a run waits its turn: `id` names the place, and `slots` is how many of its runs go at once. A GPU runs one, as
@@ -201,6 +213,11 @@ export interface RunHooks {
    * of it in any lane, so it reads what they make.
    */
   reads?(node: string): string[]
+  /**
+   * What the person said yes to for the run `start` queues for `node`, or null when nobody was asked about it; undefined
+   * for a run that is not weighed again.
+   */
+  agreed?(node: string): Cost[] | null | undefined
   /** A restored job may already be running at its provider while waiting here. */
   cancelWaiting?(node: string): void
   changed(runs: RunState[]): void
@@ -245,6 +262,8 @@ interface Job {
    * the run said as it started (`madeFrom`).
    */
   from?: unknown
+  /** What the person said yes to for it (`RunHooks.agreed`). */
+  agreed?: Cost[] | null | undefined
   /** What it costs, as `estimated` or `spent` last said; once it has spent, an estimate arriving late is old news. */
   cost?: { cost: Cost; spent: boolean }
   /**
@@ -252,6 +271,16 @@ interface Job {
    * would spend their time and money on a run they may have closed the app to stop.
    */
   paused?: true
+  /** What the run it is the rest of had made (`Held`). */
+  partial?: PartlyMade
+  /** What it leaves for the person to let go, which is held in its place once it has ended (`leave`). */
+  rest?: Job
+}
+
+/** A run that is held (`Job.paused`): what it does once it is let go, and for the rest of a run, what that had made. */
+export interface Held {
+  kind: RunKind
+  partial?: PartlyMade
 }
 
 /**
@@ -300,9 +329,14 @@ interface Running {
   preview?: { png: Uint8Array; count: number }
   /** Settles once the run has ended, however it ended. */
   ended?: Promise<void>
+  /** It stands aside (`Aside`); once it has its answer, `back` gives it its lane's next free slot. */
+  aside?: { back?(): void }
   /** Called off for another run of its node, which starts once it has ended (`start`). */
   replaced?: true
 }
+
+/** Whether a run stands aside for an answer, which only the person can give, so nothing waits for it in the meantime. */
+const asking = ({ aside }: Running): boolean => aside !== undefined && !aside.back
 
 export class RunQueue {
   readonly #hooks: RunHooks
@@ -316,7 +350,7 @@ export class RunQueue {
   readonly #latest = new Map<string, number>()
   readonly #listeners = new Set<() => void>()
   #seq = 0
-  /** The runs under way, in the order they started, at most each lane's `slots` of one lane. */
+  /** The runs under way, in the order they started, at most each lane's `slots` of one lane that do not stand aside. */
   readonly #running: Running[] = []
 
   constructor(hooks: RunHooks) {
@@ -325,15 +359,18 @@ export class RunQueue {
 
   states(): RunState[] {
     const states: RunState[] = []
-    for (const { job, progress, preview, replaced } of this.#running) {
+    for (const running of this.#running) {
+      const { job, progress, preview, aside, replaced } = running
       if (replaced) continue
+      const phase = asking(running) ? '等待确认' : aside ? '排队中' : progress.phase
       states.push({
         node: job.node,
         state: 'running',
         // A generation goes on to its picture's edit steps (`Session.generate`); pages show those as a run of steps.
         kind: progress.step ? 'steps' : job.kind,
         progress: progress.fraction,
-        ...(progress.phase ? { phase: progress.phase } : {}),
+        ...(phase ? { phase } : {}),
+        ...(asking(running) ? { asking: true } : {}),
         ...(progress.step ? { step: progress.step } : {}),
         ...(progress.etaSeconds !== undefined ? { etaSeconds: progress.etaSeconds } : {}),
         ...(progress.overdue ? { overdue: true } : {}),
@@ -347,7 +384,7 @@ export class RunQueue {
     }
     // A run waiting for the picture a run ahead of it makes starts when that run ends, not when its lane frees a slot,
     // unless that run is ahead of it in its own one-at-a-time lane, where the two are the same.
-    const ahead = new Map(this.#running.map(({ job }) => [job.node, job.lane.id]))
+    const ahead = new Map(this.#running.map((r) => [r.job.node, asking(r) ? null : r.job.lane.id]))
     for (const job of this.#waiting) {
       // A held run waits for the person, not for its lane, and no run waits for it.
       if (job.paused) {
@@ -356,6 +393,7 @@ export class RunQueue {
           state: 'queued',
           kind: job.kind,
           ...(job.cost ? { cost: job.cost.cost } : {}),
+          ...(job.partial ? { partial: job.partial } : {}),
           ...shownLane(job),
           paused: true,
         })
@@ -365,7 +403,7 @@ export class RunQueue {
         const lane = ahead.get(node)
         return lane !== undefined && (lane !== job.lane.id || job.lane.slots > 1)
       })
-      ahead.set(job.node, job.lane.id)
+      ahead.set(job.node, job.reads.some((node) => ahead.get(node) === null) ? null : job.lane.id)
       states.push({
         node: job.node,
         state: 'queued',
@@ -480,7 +518,8 @@ export class RunQueue {
       if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [], ...made })
       else {
         const reads = kind === 'generate' ? (this.#hooks.reads?.(node) ?? []) : []
-        this.#waiting.push({ node, run, kind, seq, lane: this.#laneOf(node, kind, origin), reads, ...(origin ? { origin } : {}), ...made })
+        const [lane, agreed] = [this.#laneOf(node, kind, origin), this.#hooks.agreed?.(node)]
+        this.#waiting.push({ node, run, kind, seq, lane, reads, agreed, ...(origin ? { origin } : {}), ...made })
       }
     }
     this.#changed()
@@ -490,9 +529,9 @@ export class RunQueue {
   /**
    * Queues a generation made elsewhere, such as one picked up after a restart, in `lane`, unless the node already has a
    * run; `from` is what it is made from (`RunHooks.madeFrom`). The caller names the lane, as the run may be of a recipe
-   * its node no longer has. A `paused` one is held until `unpause` lets it go.
+   * its node no longer has. One given as `held` waits until `unpause` lets it go.
    */
-  add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown, paused = false): void {
+  add(node: string, run: Run, lane: Lane, origin?: RunOrigin, from?: unknown, held?: Held): void {
     if (this.has(node)) return
     this.#failed.delete(node)
     const made = from === undefined ? {} : { from }
@@ -506,10 +545,18 @@ export class RunQueue {
       reads: [],
       ...(origin ? { origin } : {}),
       ...made,
-      ...(paused ? { paused: true as const } : {}),
+      ...(held ? { ...held, paused: true as const } : {}),
     })
     this.#changed()
     this.#pump()
+  }
+
+  /** Has `run`, which is under way, leave `rest` to be `held` in its place once it has ended, unless it is cancelled. */
+  leave(run: Run, rest: Run, held: Held): void {
+    const job = this.#jobOf(run)
+    if (!job) return
+    const { cost: _, ...same } = job
+    job.rest = { ...same, ...held, run: rest, paused: true }
   }
 
   /** While `held`, no run that waits starts: the session is closing, or goes on after all once it is not. */
@@ -598,6 +645,11 @@ export class RunQueue {
     return (this.#runningOf(node)?.job ?? this.#waiting.find((j) => j.node === node))?.origin
   }
 
+  /** What the person said yes to for the run waiting for `node` (`RunHooks.agreed`); undefined also when none waits. */
+  agreed(node: string): Cost[] | null | undefined {
+    return this.#waiting.find((j) => j.node === node)?.agreed
+  }
+
   /** The number of the newest run queued for `node`, whether or not it has ended; undefined while it never had one. */
   latest(node: string): number | undefined {
     return this.#latest.get(node)
@@ -633,7 +685,7 @@ export class RunQueue {
   }
 
   #jobOf(run: Run): Job | undefined {
-    return this.#running.find((r) => r.job.run === run)?.job ?? this.#waiting.find((j) => j.run === run)
+    return [...this.#running.flatMap(({ job }) => [job, ...(job.rest ? [job.rest] : [])]), ...this.#waiting].find((j) => j.run === run)
   }
 
   /** Whether `node` has a run queued or under way. */
@@ -694,24 +746,54 @@ export class RunQueue {
   /**
    * Starts each waiting run whose lane has a slot free, in the order asked, unless a run ahead of it is making a picture
    * it reads or the one it takes the place of has not ended; one that waits keeps its place in its lane, and the runs
-   * after it there wait too. A held run neither starts nor keeps the runs after it waiting.
+   * after it there wait too. A held run neither starts nor keeps the runs after it waiting, and nor does one whose
+   * picture waits for the person's answer. A run that has its answer goes on before any starts.
    */
   #pump(): void {
     if (this.#held) return
     const busy = new Map<string, number>()
-    for (const { job } of this.#running) busy.set(job.lane.id, (busy.get(job.lane.id) ?? 0) + 1)
-    const ahead = new Set(this.#running.map((r) => r.job.node))
+    for (const { job, aside } of this.#running) if (!aside) busy.set(job.lane.id, (busy.get(job.lane.id) ?? 0) + 1)
+    for (const running of this.#running) {
+      const { id, slots } = running.job.lane
+      const taken = busy.get(id) ?? 0
+      if (!running.aside?.back || taken >= slots) continue
+      busy.set(id, taken + 1)
+      running.aside.back()
+      delete running.aside
+      this.#changed()
+    }
+    /** The nodes whose pictures are being made or waited for, each with whether that waits for the person's answer. */
+    const ahead = new Map(this.#running.map((r) => [r.job.node, asking(r)]))
     for (const job of [...this.#waiting]) {
       if (job.paused) continue
       const taken = busy.get(job.lane.id) ?? 0
-      const reading = [job.node, ...job.reads].some((node) => ahead.has(node))
-      ahead.add(job.node)
-      if (reading) busy.set(job.lane.id, job.lane.slots)
+      const before = [job.node, ...job.reads]
+      const reading = before.some((node) => ahead.has(node))
+      const asked = before.some((node) => ahead.get(node))
+      ahead.set(job.node, asked)
+      if (reading && !asked) busy.set(job.lane.id, job.lane.slots)
       if (reading || taken >= job.lane.slots) continue
       busy.set(job.lane.id, taken + 1)
       this.#waiting.splice(this.#waiting.indexOf(job), 1)
       this.#begin(job)
     }
+  }
+
+  /** `Aside` for `running`. */
+  async #aside<T>(running: Running, ask: () => Promise<T>): Promise<T> {
+    const { signal } = running.abort
+    const slot = Promise.withResolvers<void>()
+    running.aside = {}
+    this.#changed()
+    this.#pump()
+    const answer = await ask()
+    signal.throwIfAborted()
+    signal.addEventListener('abort', () => slot.reject(signal.reason), { once: true })
+    running.aside = { back: slot.resolve }
+    this.#changed()
+    this.#pump()
+    await slot.promise
+    return answer
   }
 
   /** Puts `job` under way and calls its run; once it ends, however it ends, starts what can start. */
@@ -733,7 +815,7 @@ export class RunQueue {
       this.#changed()
     }
     running.ended = job
-      .run(running.abort.signal, progress, preview)
+      .run(running.abort.signal, progress, preview, (ask) => this.#aside(running, ask))
       .catch((error: unknown) => {
         const { message, detail } = worded(error, this.#hooks.accountNeeded)
         const shown = (text: string) => this.#hooks.shown?.(text) ?? text
@@ -760,6 +842,7 @@ export class RunQueue {
       })
       .finally(() => {
         this.#running.splice(this.#running.indexOf(running), 1)
+        if (job.rest && !running.abort.signal.aborted) this.#waiting.push(job.rest)
         this.#changed()
         this.#pump()
       })

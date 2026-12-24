@@ -6,9 +6,9 @@ import { nothing, Starting } from './backend'
 import type { HostedPlugin, HostMessage, KernelMessage, ProgressKind, SharedState, TopicEvent, Topics } from './plugin-host/protocol'
 import { PluginApiError, type Payer, type PluginCaller } from './pluginApi'
 import { lacksMemory, pluginEnvironment, StartError } from './processes'
-import { jobRunsOn, PluginGone, Unwatched } from './runs'
+import { jobRunsOn, PluginGone, Unwatched, type Aside } from './runs'
 import { saidBy, shownSaid } from './said'
-import { STRUCK_REASON } from './shared/api'
+import { FAILED_REASON, STRUCK_REASON } from './shared/api'
 import { because, detailOf, isFull, messageOf, worded } from './shared/reason'
 import { KernelError } from './shared/rpc'
 
@@ -76,7 +76,7 @@ export interface HostEvents {
     method: string,
     args: unknown[],
     call?: number,
-    during?: Pick<PluginCaller, 'payer' | 'account' | 'signal'>,
+    during?: Pick<PluginCaller, 'payer' | 'aside' | 'account' | 'signal'>,
   ): Promise<unknown>
   /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
   emit(plugin: string, topic: unknown, payload: unknown): void
@@ -140,6 +140,8 @@ export interface InvokeOptions {
    * whose every priced spend is asked about.
    */
   spend?: Payer
+  /** How the plugin asks the person while it answers the call, for one a run in the queue makes. */
+  aside?: Aside
   /**
    * The person (`accountOf`) the call is for, whom what the plugin asks while it answers goes to; a server's kernel asks
    * nobody for a call that names none.
@@ -162,6 +164,7 @@ interface Pending {
   reject(error: Error): void
   progress?: InvokeOptions['progress']
   spend?: Payer
+  aside?: Aside
   account?: string
   /** Aborts once the call is answered, cancelled or out of time. */
   over: AbortSignal
@@ -283,7 +286,7 @@ export class PluginHost {
     target: string,
     method: string,
     args: unknown[],
-    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, account, cloud }: InvokeOptions = {},
+    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, aside, account, cloud }: InvokeOptions = {},
   ): Promise<unknown> {
     const call = nextCall++
     const engine = this.#plugin.backends.find((b) => target === `backend:${b.id}`)?.name
@@ -338,6 +341,7 @@ export class PluginHost {
         reject: done(reject, (error) => cloud === true && !jobRunsOn(signal?.reason) && paidFor(error)),
         ...(progress ? { progress } : {}),
         ...(spend ? { spend } : {}),
+        ...(aside ? { aside } : {}),
         ...(account === undefined ? {} : { account }),
         over: over.signal,
         ...(engine === undefined ? {} : { engine }),
@@ -431,7 +435,7 @@ export class PluginHost {
           const { reason, detail } = message
           this.#events.log('kernel', 'error', `plugin ${id} failed to activate: ${detail ?? reason}`)
           // Its backends will not start; saying so ends the wait for them.
-          for (const backend of this.#plugin.backends) this.#events.catalog(backend.id, nothing('插件启动失败'))
+          for (const backend of this.#plugin.backends) this.#events.catalog(backend.id, nothing(FAILED_REASON))
           this.#setStatus({ state: 'failed', reason, ...(detail === undefined ? {} : { detail }) })
         }
         break
@@ -505,6 +509,7 @@ export class PluginHost {
     const during = pending && {
       signal: pending.over,
       ...(pending.spend ? { payer: pending.spend } : {}),
+      ...(pending.aside ? { aside: pending.aside } : {}),
       ...(pending.account === undefined ? {} : { account: pending.account }),
     }
     this.#events.api(this.#plugin.id, method, args, pending ? call : undefined, during).then(
@@ -532,7 +537,7 @@ export class PluginHost {
     if (this.#quitting) return
     this.#child = undefined
     const { message: reason, ...rest } = worded(because('无法启动插件进程', error))
-    this.#drop(() => new PluginGone(reason), nothing('插件启动失败'))
+    this.#drop(() => new PluginGone(reason), nothing(FAILED_REASON))
     this.#setStatus({ state: 'failed', reason, ...rest })
   }
 

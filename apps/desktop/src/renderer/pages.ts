@@ -1,9 +1,8 @@
 /** Going between the pages of a film, 画布, 剧本, 分镜 and 剪辑, and the project page all projects are on. */
 import { bringIntoSight, failed } from './actions'
-import { allSaved } from './actions/commands'
-import { chooseShot, holds, type Store, type Workspace } from './store'
+import { chooseShot, type Store, type Workspace } from './store'
 
-interface Target {
+export interface Target {
   /** The page; left out, the canvas. */
   workspace?: Workspace
   /** The project page, which gives way to the canvas again. */
@@ -21,12 +20,11 @@ interface Target {
 const isStory = (page: Workspace) => page === 'script' || page === 'board'
 
 /**
- * Goes to a page once everything on this one is saved; resolves with whether it went. 剧本 and 分镜 are one editor, which
- * keeps what waits, and where its cards go, as it turns from one to the other. Who may not edit has nothing to save.
+ * Goes to a page at once: what is not saved yet waits with the film's one writer (`film/project.ts`), which outlives the
+ * page it was made on. 剧本 and 分镜 are one editor, which keeps where its cards go as it turns from one to the other.
  */
-export async function goTo(store: Store, { workspace = 'canvas', home = false, shot, card, cards, sight }: Target): Promise<boolean> {
+export function goTo(store: Store, { workspace = 'canvas', home = false, shot, card, cards, sight }: Target): void {
   const turns = !home && isStory(workspace) && isStory(store.state.workspace)
-  if (!turns && holds(store.state, 'edit') && !(await allSaved('切换'))) return false
   if (cards || shot !== undefined) chooseShot(store, shot ?? null)
   // All at once: the canvas takes its selection from here as it opens.
   store.set({
@@ -38,5 +36,4 @@ export async function goTo(store: Store, { workspace = 'canvas', home = false, s
     ...(cards && { selected: new Set(cards) }),
   })
   if (sight?.length) void bringIntoSight(store, sight).catch(failed)
-  return true
 }

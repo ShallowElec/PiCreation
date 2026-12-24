@@ -3,34 +3,44 @@
  * and inputs, each by the part of the recipe it sets, then the detail sections the contributions index lists,
  * such as the read-only 流程, drawn by the page or by the plugin that declares them.
  */
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ControlChoice, ModelRef } from '@picreation/plugin-api'
 import { thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
-  currentResult,
   inputEdges,
   inputSlot,
+  kindOf,
   modelInputs,
   offersFor,
   outputName,
   PROMPT,
+  promptOf,
   promptSource,
   readImage,
+  readsDepth,
+  shownResult,
   stillOf,
   takes,
+  withLayout,
   type Recipe,
+  type Result,
 } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
+import type { Output } from '@picreation/kernel/shared/steps'
 import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
+import { api } from '../bridge'
 import { CancelButton, Text as TextGlyph } from '../icons'
+import { Said } from '../said'
 import { byFamily, familyName, loraName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { stateTip, Chip as Tag } from '../ui/labels'
 import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
 import { DenoiseEnds, hueOf, RoleItems, RoleTag } from './EdgeChip'
+import { FirstUse, useTaskNeed } from './FirstUse'
 import { PipelineView } from './PipelineView'
 import { RemovePart } from './RecipeBar'
 import { portName } from './wires'
@@ -101,7 +111,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const p = readImage(doc.nodes[id])
   if (!p?.recipe) return null
   const recipe = p.recipe
-  const set = (patch: Parameters<typeof act.setRecipe>[2]) => void act.setRecipe(store, id, patch)
+  const set = (patch: Parameters<typeof act.setRecipe>[2]) => act.setRecipe(store, id, patch)
   const inputs = inputEdges(doc, id)
   const inputSpec = modelInputs(backend, recipe.model, recipe.output)
   const text = promptSource(doc, id)
@@ -115,9 +125,9 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   )
   const vaes = byFamily(offers.vaes, family, all, recipe.vae)
   // A LoRA's trigger words come and go with it in the same change, so one undo takes back both. The description goes
-  // along only when the words change it, built on the latest text, so typing sent a moment before is not undone.
+  // along only when the words change it.
   const setLoras = (loras: Recipe['loras'], rewrite: (prompt: string) => string) => {
-    const before = act.latestPrompt(store, id)
+    const before = promptOf(store.state.doc, id).text
     const prompt = rewrite(before)
     set(prompt === before ? { loras } : { loras, prompt })
   }
@@ -273,7 +283,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {/* Each input with its role to change and, under it, how strongly that role steers the picture. */}
       {inputs.map(({ edge, role }) => {
         const source = readImage(doc.nodes[edge.from.node])
-        const r = source && currentResult(source)
+        const r = source && shownResult(source)
         const still = r && stillOf(r)
         const name = source?.name ?? '?'
         const roleSpec = inputSlot(backend, recipe.model, inputSpec, role)
@@ -316,7 +326,16 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
             )}
             {role === 'init' && inputSpec.strength && <DenoiseEnds />}
             {role === 'control' && (
-              <ControlFields recipe={recipe} controls={offers.controls} family={family} all={all} onAll={setAll} set={set} />
+              <ControlFields
+                store={store}
+                recipe={recipe}
+                input={r}
+                controls={offers.controls}
+                family={family}
+                all={all}
+                onAll={setAll}
+                set={set}
+              />
             )}
           </div>
         )
@@ -352,19 +371,80 @@ function ShowAll({ others, all, onChange }: { others: number; all: boolean; onCh
   )
 }
 
+/** What an engine must do for a layout that is a photo to be followed. */
+const DEPTH = ['depth']
+
 /**
- * How a layout input steers the picture: which adapter, which kind of control image, how strongly, and when. The
- * adapters listed are those for the model's base-model `family` unless `all`.
+ * The depth map a run follows in place of layout input `photo` (`readsDepth`), small. Reading it takes an engine
+ * seconds, once for each picture; what that lacks the first time stands in its place (`FirstUse`). Where no engine here
+ * can and none is to be fetched, all that is left is a map made elsewhere: `onMap` takes the input for one.
+ */
+function DepthMap({ store, photo, onMap }: { store: Store; photo: Result | Output; onMap(): void }) {
+  const may = useStore(store, (s) => holds(s, 'edit'))
+  const need = useTaskNeed(store, DEPTH)
+  const lacking = need !== undefined
+  const [read, setRead] = useState<{ map?: string; problem?: Worded }>()
+  const [tries, setTries] = useState(0)
+  useEffect(() => {
+    if (!may) return
+    let live = true
+    setRead(undefined)
+    api.depthMap(photo.asset).then(
+      (map) => live && setRead({ map }),
+      (error: unknown) => live && setRead({ problem: act.wordsOf(error) }),
+    )
+    return () => {
+      live = false
+    }
+  }, [may, photo.asset, lacking, tries])
+  if (!may) return null
+  if (!read?.map && need?.setup) return <FirstUse store={store} tasks={DEPTH} name="生成深度图" />
+  if (!read?.map && need)
+    return (
+      <div className="first-use">
+        <span>{need.why}</span>
+        <button className="pill" onClick={onMap}>
+          改用深度图
+        </button>
+      </div>
+    )
+  if (read?.problem)
+    return (
+      <div className="first-use">
+        <span className="bad" role="alert">
+          {read.problem.message}
+        </span>
+        <button className="pill primary" onClick={() => setTries((n) => n + 1)}>
+          重试
+        </button>
+        <Said text={read.problem.detail} />
+      </div>
+    )
+  return (
+    <span className="depth-map" style={{ aspectRatio: photo.width / photo.height }}>
+      {read?.map ? <img src={thumbUrl(read.map)} alt="深度图" /> : '生成中…'}
+    </span>
+  )
+}
+
+/**
+ * How layout input `input` steers the picture: which adapter, which kind of control image, whether the input is one or a
+ * photo to read it from, how strongly, and when. The adapters listed are those for the model's base-model `family`
+ * unless `all`.
  */
 function ControlFields({
+  store,
   recipe,
+  input,
   controls,
   family,
   all,
   onAll,
   set,
 }: {
+  store: Store
   recipe: Recipe
+  input: Result | Output | null | undefined
   controls: ControlChoice[]
   family: string | undefined
   all: boolean
@@ -375,6 +455,7 @@ function ControlFields({
   const adapter = controls.find((c) => c.id === recipe.control.adapter) ?? controls[0]
   const listed = byFamily(controls, family, all, adapter?.id)
   const change = (patch: Partial<Recipe['control']>) => set({ control: { ...recipe.control, ...patch } })
+  const takeFor = (from: 'picture' | 'map') => set({ control: withLayout(recipe, from).control })
   return (
     <>
       {controls.length > 1 && (
@@ -397,6 +478,21 @@ function ControlFields({
           onChange={(kind) => change({ kind })}
         />
       </Field>
+      {recipe.control.kind === 'depth' && (
+        <Field label="输入图片">
+          <Choice
+            value={readsDepth(recipe) ? 'picture' : 'map'}
+            options={[
+              { value: 'picture', label: '照片' },
+              { value: 'map', label: '深度图' },
+            ]}
+            onChange={(v) => takeFor(v === 'picture' ? v : 'map')}
+          />
+          {readsDepth(recipe) && input && kindOf(input) === 'image' && (
+            <DepthMap store={store} photo={input} onMap={() => takeFor('map')} />
+          )}
+        </Field>
+      )}
       <Field label="构图权重">
         <Slider
           name="构图权重"

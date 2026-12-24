@@ -6,9 +6,9 @@ import { OWNER } from './shared/calls/worker'
 import { filmPlace, filmTypeNames, type FilmEdit } from './shared/film'
 import { readFrame } from './shared/frame'
 import { FILM_TYPES } from './shared/nodeTypes'
-import { keptRecipe, PROMPT, readImage, stepChain, storedTextMode, type Recipe } from './shared/image'
+import { keptRecipe, OUT, PROMPT, readImage, stepChain, storedTextMode, type Recipe, type Role } from './shared/image'
 import { latestSince } from './shared/shots'
-import { choicesOf, stepsOf, toolSchema, type Step } from './shared/steps'
+import { choicesOf, placeAfter, stepsOf, toolSchema, withDrafts, type Step } from './shared/steps'
 import { TEXT_MODES, TEXT_OUT, type TextMode } from './shared/text'
 import { shotCommands, storeFilm, takeOver } from './shotCommands'
 
@@ -107,44 +107,35 @@ function stepsLabel(before: readonly Sent[], after: readonly Sent[], kindOf: Ste
   return settingsLabel(kindOf, step.kind, keys)
 }
 
-/** Where in `steps` one goes that comes after step `after`, or first: past the drafts that stand there; -1 when `after` is none of them. */
-function placeAfter(steps: readonly Sent[], after: string | null): number {
-  let at = after === null ? 0 : steps.findIndex((s) => s.id === after) + 1
-  if (at === 0 && after !== null) return -1
-  while (steps[at]?.draft !== undefined) at++
-  return at
-}
+/** Whose drafts a sender's are: on a server those of the person it is for, an agent's and a plugin's too; elsewhere the owner's. */
+const personOf = ({ account }: Sender): string => account ?? OWNER.id
 
 /**
  * Replaces a picture's edit steps; adding, changing, moving, turning off and removing one are all this, so each is one
- * undo step, named for which it was (`stepsLabel`). People's drafts (`Step.draft`) are none of these: each stays after
- * the step it stands after, or the nearest before that one still there. Outputs stay: a step put back by undo finds its
- * output current again. Main checks the steps themselves.
+ * undo step, named for which it was (`stepsLabel`). People's drafts (`Step.draft`) are none of these and stay
+ * (`withDrafts`), but the sender's own, which one among `steps` takes the place of. Outputs stay: a step put back by undo
+ * finds its output current again. Main checks the steps themselves.
  */
 const setSteps = (kindOf: StepKindOf) =>
   defineCommand({
     id: 'image.setSteps',
     title: '修改编辑步骤',
-    label: ({ id, steps }, document) => stepsLabel(stepsOf(readImage(document.nodes[id]) ?? { steps: [] }), steps.map(sent), kindOf),
+    label: ({ id, steps }, document) => {
+      const now = steps.map(sent).filter((s) => s.draft === undefined)
+      return stepsLabel(stepsOf(readImage(document.nodes[id]) ?? { steps: [] }), now, kindOf)
+    },
     effect: 'edit',
     args: z.strictObject({ id: z.string(), steps: z.array(z.json()) }),
-    run(tx, { id, steps }) {
+    run(tx, { id, steps }, sender) {
+      const by = personOf(sender)
       const node = tx.node(id)
       const p = readImage(node)
       if (!p) throw new CommandError('this node is not a picture')
-      const next = steps.map(sent).filter((s) => s.draft === undefined)
-      const kept = new Set(next.map((s) => s.id))
-      let after: string | null = null
-      for (const s of p.steps) {
-        if (s.draft !== undefined) next.splice(placeAfter(next, after), 0, s)
-        else if (kept.has(s.id)) after = s.id
-      }
-      tx.put('nodes', { ...node, params: { ...node.params, steps: next } })
+      const next = steps.map(sent).filter((s) => s.draft === undefined || s.draft === by)
+      const had = next.some((s) => s.draft !== undefined) ? p.steps.filter((s) => s.draft !== by) : p.steps
+      tx.put('nodes', { ...node, params: { ...node.params, steps: withDrafts(next, had) } })
     },
   })
-
-/** Whose drafts a sender's are: on a server those of the person it is for, an agent's and a plugin's too; elsewhere the owner's. */
-const personOf = ({ account }: Sender): string => account ?? OWNER.id
 
 /**
  * Puts in what the tool in the sender's hand is set to, after step `after` or before the first: off, it is kept as their
@@ -169,36 +160,6 @@ const putStep = (kindOf: StepKindOf) =>
       if (at < 0) throw new CommandError(`this picture has no step ${after}`)
       const put: Step = step.on ? step : { ...step, draft: by }
       tx.put('nodes', { ...node, params: { ...node.params, steps: steps.toSpliced(at, 0, put) } })
-    },
-  })
-
-/**
- * Changes some settings of one edit step and keeps the rest, and every other step, as the kernel's document has them, as
- * `image.setRecipe` does a recipe's. `version` is the one `settings` are of: for a step saved at an older one, which its
- * plugin brings up to date, they are all it has. Another person's draft is no step to the sender.
- */
-const setStep = (kindOf: StepKindOf) =>
-  defineCommand({
-    id: 'image.setStep',
-    title: '修改步骤设置',
-    label: ({ id, step, settings }, document) =>
-      settingsLabel(kindOf, readImage(document.nodes[id])?.steps.find((s) => s.id === step)?.kind, Object.keys(settings)),
-    effect: 'edit',
-    args: z.strictObject({
-      id: z.string(),
-      step: z.string(),
-      version: z.int().min(1),
-      settings: z.record(z.string(), z.json()),
-    }),
-    run(tx, { id, step, version, settings }, sender) {
-      const node = tx.node(id)
-      const p = readImage(node)
-      if (!p?.steps.some((s) => s.id === step && (s.draft === undefined || s.draft === personOf(sender))))
-        throw new CommandError(`this picture has no step ${step}`)
-      const steps = p.steps.map((s) =>
-        s.id === step ? { ...s, version, settings: s.version === version ? { ...s.settings, ...settings } : settings } : s,
-      )
-      tx.put('nodes', { ...node, params: { ...node.params, steps } })
     },
   })
 
@@ -343,13 +304,50 @@ const connectText = defineCommand({
   },
 })
 
+/** The port a layout input arrives at. */
+const LAYOUT: Role = 'control'
+
+/** Has picture `id` take its layout input for what `from` says it is (`Recipe.control`); with none, for a map. */
+function layoutIs(tx: Transaction, id: string, from: Recipe['control']['from']): void {
+  const node = tx.node(id)
+  const recipe = readImage(node)?.recipe
+  if (!recipe) throw new CommandError('only a picture made from a recipe takes a layout')
+  const { from: _was, ...control } = recipe.control
+  tx.put('nodes', { ...node, params: { ...node.params, recipe: { ...recipe, control: from ? { ...control, from } : control } } })
+}
+
+/**
+ * Connects picture `from` to picture `to` as its layout, taken for a picture whose depth is read first, as one step: the
+ * line and what it is taken for, which the picture's recipe keeps, come and go together. With `replace`, the line already
+ * there goes in the same step, and the new one is taken for what that one was.
+ */
+const connectLayout = defineCommand({
+  id: 'edge.connectLayout',
+  title: '连线',
+  effect: 'edit',
+  args: z.strictObject({ from: z.string(), to: z.string(), replace: z.string().optional() }),
+  run(tx, { from, to, replace }) {
+    tx.node(from)
+    if (from === to) throw new CommandError('a node cannot connect to itself')
+    if (replace === undefined) layoutIs(tx, to, 'picture')
+    else removeAt(tx, replace, { node: to, port: LAYOUT })
+    if (Object.values(tx.document.edges).some((e) => e.from.node === from && e.to.node === to && e.to.port === LAYOUT))
+      throw new CommandError('this picture is its layout already')
+    const id = tx.newId()
+    tx.add('edges', { id, from: { node: from, port: OUT }, to: { node: to, port: LAYOUT } })
+    return { id }
+  },
+})
+
 /**
  * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted
  * picture has a `key` that the connections use to name it, since its id is only made here. A connection may also come
  * from or go to a node already there, by its id, so pictures made beside another can take its inputs in the same step,
- * and a text made for a picture can feed its prompt, joining it by the connection's `mode`. With `replace`, the line
- * already arriving where a connection goes leaves in the same step, as `edge.connect` replaces one. A picture of a shot
- * comes to it now, whatever it was copied from, and a video in `use` is what its shot shows from now on (`takeOver`).
+ * and a text made for a picture can feed its prompt, joining it by the connection's `mode`. A pasted picture's recipe
+ * says what its layout is; one that becomes the layout of a picture already there is taken for what a line drawn there
+ * is (`edge.connectLayout`). With `replace`, the line already arriving where a connection goes leaves in the same step,
+ * as `edge.connect` replaces one. A picture of a shot comes to it now, whatever it was copied from, and a video in `use`
+ * is what its shot shows from now on (`takeOver`).
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -389,6 +387,7 @@ const paste = defineCommand({
       if (edge.replace !== undefined) removeAt(tx, edge.replace, { node: to, port: edge.port })
       if (edge.mode !== undefined && edge.port !== PROMPT) throw new CommandError('only a line into a prompt port joins a prompt')
       if (edge.mode !== undefined) joinBy(tx, to, edge.mode)
+      if (edge.port === LAYOUT && edge.replace === undefined && !ids.has(edge.to)) layoutIs(tx, to, 'picture')
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
     for (const key of use) takeOver(tx, ids.get(key) ?? key)
@@ -400,7 +399,8 @@ const paste = defineCommand({
  * Moves the end of a line to another picture or role, as one step, so undo puts it back rather than taking it away.
  * With `replace`, the line already there goes in the same step, as `edge.connect` replaces one. A text's line moved to
  * another picture joins it the way it joined the first: by the mode that one stores, or by none, as a line drawn before
- * lines chose.
+ * lines chose. A layout's is taken there for what it was taken for before, and a line that becomes a layout for what a
+ * new one is (`edge.connectLayout`).
  */
 const rewire = defineCommand({
   id: 'edge.rewire',
@@ -419,6 +419,8 @@ const rewire = defineCommand({
     if (replace !== undefined) removeAt(tx, replace, to)
     if (edge.to.port === PROMPT && to.port === PROMPT && edge.to.node !== to.node)
       joinBy(tx, to.node, storedTextMode(tx.node(edge.to.node)))
+    if (to.port === LAYOUT && replace === undefined)
+      layoutIs(tx, to.node, edge.to.port === LAYOUT ? readImage(tx.node(edge.to.node))?.recipe?.control.from : 'picture')
     tx.put('edges', { ...edge, to })
   },
 })
@@ -481,13 +483,13 @@ export const appCommands = (kindOf: StepKindOf) => [
   setRecipes,
   setSteps(kindOf),
   putStep(kindOf),
-  setStep(kindOf),
   chooseVariant,
   setCurrent,
   replacePicture,
   removeResults,
   paste,
   connectText,
+  connectLayout,
   rewire,
   like,
   arrange,

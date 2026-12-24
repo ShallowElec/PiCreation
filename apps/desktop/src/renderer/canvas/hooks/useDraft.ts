@@ -12,6 +12,7 @@ import {
   readImage,
   runRecipe,
   takes,
+  withLayout,
   type Recipe,
   type Socket,
 } from '@picreation/kernel/shared/image'
@@ -19,8 +20,8 @@ import type { Worded } from '@picreation/kernel/shared/reason'
 import { composePrompt, readText, replacesOwn, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
-import { api, randomId } from '../../bridge'
-import { mayContinue } from '../../chrome/queue'
+import { randomId } from '../../bridge'
+import { isPaused } from '../../chrome/queue'
 import { modelName } from '../../labels'
 import { covered } from '../../modal'
 import { personOf, startWritten, useStore, type Store } from '../../store'
@@ -39,6 +40,9 @@ import { NOTHING } from './useScene'
 /** The node the new picture's card stands for on the canvas, as its `data-node`, so its ports respond as a card's do. */
 export const DRAFT = 'draft'
 
+/** The words of text `id`. */
+const wordsOf = (store: Store, id: string): string => readText(store.state.doc.nodes[id])?.text ?? ''
+
 /**
  * Whether draft `d` shows its own words: a text that feeds it on a line whose words take their place hides them, as on a
  * picture made the same as one under such a line (做同款), and they are written in that text instead. Hidden, they are
@@ -46,7 +50,7 @@ export const DRAFT = 'draft'
  */
 export function ownWordsShown(store: Store, d: act.Draft): boolean {
   const text = d.inputs.find((i) => i.role === PROMPT)?.from
-  return text === undefined || !replacesOwn(act.latestText(store, text), act.draftTextMode(d))
+  return text === undefined || !replacesOwn(wordsOf(store, text), act.draftTextMode(d))
 }
 
 /**
@@ -85,7 +89,10 @@ export interface NotMade extends Worded {
 }
 
 /** The new pictures the kernel did not make, by why: which goes with what was asked, as a draft changed is another. */
-const refusals = new WeakMap<act.Draft, Worded & { start: boolean; others: act.ModelPick[]; cost: SaidCost | undefined }>()
+const refusals = new WeakMap<
+  act.Draft,
+  Worded & { start: boolean; others: act.ModelPick[]; cost: SaidCost | undefined; isCut(): boolean }
+>()
 
 /** The new picture a canvas is to go on with: the one written last of those the kernel is not asked for. */
 const unmade = ({ drafts }: Store['state']): act.Draft | null => drafts.findLast((d) => !asking.has(d)) ?? null
@@ -120,6 +127,11 @@ export function keepDrafts(store: Store): () => void {
   return register({
     isOfWindow: true,
     left,
+    words: () => {
+      const { drafts, start } = store.state
+      const prompts = [writing?.draft(), ...drafts, start].flatMap((draft) => draft?.recipe?.prompt.trim() || [])
+      return [...new Set(prompts)].map((prompt) => `新图片的提示词\n${prompt}`)
+    },
     save: async () => {
       if (writing?.draft()) await writing.leave()
       for (let d = next(); d && !writing?.draft(); d = next()) {
@@ -370,8 +382,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (blocker) return toast(blocker)
       // A port that takes one line has the new one in its place, as a picture's does, and a text's joins as drawn now.
       const inputs = [...d.inputs.filter((i) => role === 'reference' || i.role !== role), { from, role }]
+      const recipe = role === 'control' && !d.inputs.some((i) => i.role === role) ? withLayout(d.recipe) : d.recipe
       const { textMode: _kept, ...rest } = d
-      changeDraft(() => ({ ...(role === PROMPT ? rest : d), inputs }))
+      changeDraft(() => ({ ...(role === PROMPT ? rest : d), inputs, recipe }))
     },
     [store, changeDraft],
   )
@@ -450,8 +463,8 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   }
   const runPicture = (id: string) => {
     const run = runs.get(id)
-    // One held after a restart goes on, as its card's 继续 does.
-    if (run && mayContinue(store.state, run)) return void api.continueRuns([id]).catch(act.failed)
+    // One held after a restart goes on, as its card's 继续 does; of someone else's, the kernel says whose it is.
+    if (run && isPaused(run)) return void act.continueRuns(store, [id])
     const state = run?.state
     if (state === 'queued' || state === 'running') return toast(state === 'queued' ? '已在排队' : '正在生成')
     // Reached by the keys, as a card's run button stops before it: what it lacks opens in the menu its click opens.
@@ -468,10 +481,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   )
   /**
    * Asks the kernel for draft `draft`, after those it is asked for already, and goes on with its picture: run, with
-   * `others` too, at the `cost` its button showed, none where it starts by itself, or left as one not run.
+   * `others` too, at the `cost` its button showed, none where it starts by itself, or left as one not run. `isCut` tells
+   * whether the connection was lost since the person asked for it.
    */
   const ask = useCallback(
-    async (draft: act.Draft, start: boolean, others: act.ModelPick[], cost?: SaidCost) => {
+    async (draft: act.Draft, start: boolean, others: act.ModelPick[], cost?: SaidCost, isCut = act.watchConnection(store)) => {
       // Not the canvas's draft but one kept in the list, whose picture had been made after all.
       const listed = store.state.drafts.includes(draft)
       const d = draft.ask ? draft : { ...draft, ask: randomId() }
@@ -487,7 +501,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const create = async () => {
         const id = await act.createPicture(store, hidden ? { ...d, recipe: { ...d.recipe, prompt: '' } } : d, {
           whole: start,
-          refused: (why) => refusals.set(d, { ...why, start, others, cost }),
+          refused: (why) => refusals.set(d, { ...why, start, others, cost, isCut }),
         })
         if (!id) return null
         // Its answer may be that of the first time, or another person be signed in once the page has caught up, as after
@@ -495,11 +509,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
         if (draft.ask || several) await store.caughtUp()
         if (draft.ask && !store.state.doc.nodes[id] && !undone(id)) {
           left = { ...d, ask: randomId() }
-          refusals.set(left, { message: '图片已被删除，请重试', start, others, cost })
+          refusals.set(left, { message: '图片已被删除，请重试', start, others, cost, isCut })
           return null
         }
         // Not waited for: the kernel may ask the person first, for as long as they take, and the picture is there already.
-        if (start && !several && theirs() && !undone(id)) void act.started(store, [id], { said: said(id) })
+        if (start && !several && theirs() && !undone(id) && !isCut()) void act.runDraft(store, id, d, said(id))
         return id
       }
       refusals.delete(d)
@@ -548,8 +562,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (why && waiting && (store.state.drafts.includes(left) || covered())) act.tell(why)
       if (!id || !waiting || undone(id)) return
       if (firstPicture) store.set({ inspectorFolded: true })
-      if (several) await withModels(id, others, mark, said(id))
-      else selectUnmoved(mark, [id])
+      if (several && !isCut()) return withModels(id, others, mark, said(id))
+      if (several) setPicks((p) => ({ ...p, [id]: others }))
+      selectUnmoved(mark, [id])
     },
     [store, setDraft, withModels, selectUnmoved, firstPicture],
   )
@@ -576,7 +591,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       // it go to the next draft whose model takes words, as a closed draft's do.
       const prompted = text !== undefined || takes(backend, d.recipe).prompt
       const own = act.draftPrompt(doc, d)
-      const words = text ? composePrompt(own, act.latestText(store, text), act.draftTextMode(d)) : prompted ? own : ''
+      const words = text ? composePrompt(own, wordsOf(store, text), act.draftTextMode(d)) : prompted ? own : ''
       if (!words.trim()) {
         if (start && prompted) {
           // Words a text puts in place of the draft's own are written in that text, which flashes, as for a picture.
@@ -598,6 +613,11 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       }
       // Each copy for another model picked in 对比 gets the draft's recipe, its words included, and its lines.
       if (start && wantsWords(store, DRAFT, d.recipe, others, words)) return
+      // It stays as it is written: made now, it would only be a picture not run.
+      if (start && !store.state.online) {
+        toast('未连接，未生成')
+        return
+      }
       await ask(d, start, others, cost)
     },
     [store, setDraft, dropStart, ask, pulse],
@@ -625,7 +645,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const retyped = heard && heard === here && (typed() ?? act.draftPrompt(doc, heard)) !== act.draftPrompt(doc, heard)
       if (heard && !retyped) {
         const why = refusals.get(heard)
-        void ask(heard, why?.start ?? false, why?.others ?? [], why?.cost)
+        void ask(heard, why?.start ?? false, why?.others ?? [], why?.cost, why?.isCut)
       } else if (here && act.picturesAt(doc, here).length) {
         // Written otherwise since, it is another picture, beside that one.
         changeDraft((d) => ({ ...d, at: clearSpot(d.at, draftSize(d.recipe), act.allRects(store)) }))

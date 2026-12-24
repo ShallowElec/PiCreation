@@ -20,6 +20,7 @@ const call = (settings: Record<string, unknown>, width: number, height: number, 
 const crop = { crop: null, rotate: 0, flip: false }
 const tone = { brightness: 0, contrast: 0, saturation: 0 }
 const inpaint = { mask: 'm.png', prompt: '', strength: 1, seed: null, count: 1, model: '' }
+const erase = { mask: 'm.png', model: '' }
 const outpaint = { pad: { left: 0, top: 0, right: 0, bottom: 0 }, prompt: '', seed: null, count: 1, model: '' }
 const upscale = { factor: 2, strength: 0.3, seed: null }
 
@@ -46,6 +47,12 @@ describe('the basic steps', () => {
       'inpaint',
       call(inpaint, 512, 512, ''),
       { blocker: '原图没有提示词，需要在这一步填写', output: { width: 512, height: 512 } },
+    ],
+    [
+      'an erase, which needs no words',
+      'erase',
+      call({ ...erase, model: 'lama' }, 70, 50, ''),
+      { output: { width: 70, height: 50 }, calls: [{ task: 'erase', width: 70, height: 50, model: 'lama' }] },
     ],
     [
       'an extension, exactly as large as its pads make it',
@@ -104,16 +111,20 @@ describe('the basic steps', () => {
     expect(made?.outputs).toEqual([{ path: '/run/drawn.png', kind: 'image', width: 1, height: 1, seed: 5 }])
   })
 
-  it('a redraw stretches its mask, painted on the picture as it was, to the picture an earlier step has since resized', async () => {
-    const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(160, 120), [MASK]: gray(80, 60) })
-    await runners()['inpaint']?.run(call(inpaint, 160, 120), ctx)
-    expect({ mask: redraws.map((r) => r.mask), size: `${pictures['/run/mask.png']?.width}×${pictures['/run/mask.png']?.height}` }).toEqual({
-      mask: ['/run/mask.png'],
-      size: '160×120',
-    })
-    // The app picks the model where the step names none.
-    expect(redraws[0]).not.toHaveProperty('model')
-  })
+  it.each([
+    ['a redraw', 'inpaint', inpaint, undefined],
+    ['an erase', 'erase', erase, 'erase'],
+  ])(
+    '%s stretches its mask, painted on the picture as it was, to the picture an earlier step has since resized',
+    async (_, id, s, mode) => {
+      const { ctx, redraws, pictures } = context({ '/project/assets/in.png': gray(160, 120), [MASK]: gray(80, 60) })
+      await runners()[id]?.run(call(s, 160, 120), ctx)
+      expect(redraws.map((r) => [r.input, r.mask, r.mode])).toEqual([['/project/assets/in.png', '/run/mask.png', mode]])
+      expect(`${pictures['/run/mask.png']?.width}×${pictures['/run/mask.png']?.height}`).toBe('160×120')
+      // The app picks the model where the step names none.
+      expect(redraws[0]).not.toHaveProperty('model')
+    },
+  )
 
   it.each([
     ['inpaint', { mask: 'm.png', prompt: '海', strength: 0.5, seed: 3, count: 4 }, { model: '' }],

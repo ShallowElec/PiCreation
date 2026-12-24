@@ -4,9 +4,9 @@ import { PROTOCOL, type Session, type Update } from '@picreation/kernel/shared/a
 import { defaultRecipe, type Recipe } from '@picreation/kernel/shared/image'
 import { createElement } from 'react'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { savePreferences, saveSettings } from './actions/commands'
 import type { Draft } from './actions/image'
 import { api, client, start } from './bridge'
-import { LeaveQuestion } from './chrome/LeaveQuestion'
 import { mount } from './fakeDom'
 import {
   chooseShot,
@@ -45,6 +45,9 @@ class FakeSource {
   close(): void {}
   fire(type: string, data?: unknown): void {
     this.#listeners.get(type)?.({ data: JSON.stringify(data) })
+  }
+  drop(): void {
+    this.#listeners.get('error')?.({})
   }
 }
 
@@ -316,8 +319,8 @@ it('misses no change where the connection comes back before the last ask for the
   expect(Object.keys(store.state.doc.nodes)).toEqual(['missed', 'made since'])
 })
 
-/** The page in one tab of a browser, loaded as often as `openOnce` is called. */
-function tab() {
+/** The page in one tab of a browser, loaded as often as `openOnce` is called, by `load` if given. */
+function tab(load = connect) {
   const sessionStorageMap = new Map<string, string>()
   const localStorageMap = new Map<string, string>()
   const reload = vi.fn()
@@ -368,13 +371,62 @@ function tab() {
   const lastSource = (): FakeSource | undefined => FakeSource.last
   const openOnce = async () => {
     FakeSource.last = undefined
-    const pending = connect()
+    const pending = load()
     await vi.waitFor(() => expect(lastSource()).toBeDefined())
     lastSource()?.fire('open')
     return pending
   }
   return { session, sessionStorageMap, reload, lastSource, openOnce }
 }
+
+it('keeps a preference the page changed while the kernel tells of the ones before it, and takes what another page changed', async () => {
+  const { lastSource, openOnce } = tab()
+  const store = await openOnce()
+  const answer = Promise.withResolvers<void>()
+  const save = vi.spyOn(api, 'savePreferences').mockReturnValue(answer.promise)
+  savePreferences(store, { budget: { amount: 5, currency: 'CNY' } })
+  const news = { account: 'owner', settings: {}, preferences: { keys: {}, remoteMachines: true, budget: null } }
+  lastSource()?.fire('person', news)
+  const during = store.state.preferences
+  answer.resolve()
+  await vi.waitFor(() => expect(save).toHaveResolved())
+  lastSource()?.fire('person', news)
+  expect({ sent: save.mock.calls, during, after: store.state.preferences.budget }).toEqual({
+    sent: [[{ budget: { amount: 5, currency: 'CNY' } }]],
+    during: { keys: {}, remoteMachines: true, budget: { amount: 5, currency: 'CNY' } },
+    after: null,
+  })
+})
+
+it('sends only the default for new pictures it changed, and shows it with another another page changed meanwhile', async () => {
+  const { lastSource, openOnce } = tab()
+  const store = await openOnce()
+  const answer = Promise.withResolvers<void>()
+  const save = vi.spyOn(api, 'saveSettings').mockReturnValue(answer.promise)
+  const told = (width: number) => lastSource()?.fire('person', { account: 'owner', settings: { count: 1, width }, preferences: {} })
+  told(1024)
+  saveSettings(store, { count: 4 })
+  told(512)
+  expect([save.mock.calls, store.state.settings]).toEqual([[[{ count: 4 }]], { count: 4, width: 512 }])
+  answer.resolve()
+  await vi.waitFor(() => expect(save).toHaveResolved())
+})
+
+it('shows what the kernel keeps again, and says why, when a change of the page cannot be saved', async () => {
+  const { lastSource, openOnce } = tab()
+  const store = await openOnce()
+  const taskModels = { segment: { on: 'fal', model: 'cloud:fal:sam' }, erase: { on: 'fal', model: 'cloud:fal:erase' } }
+  const news = { account: 'owner', settings: {}, preferences: { taskModels } }
+  lastSource()?.fire('person', news)
+  const answer = Promise.withResolvers<void>()
+  vi.spyOn(api, 'savePreferences').mockReturnValue(answer.promise)
+  savePreferences(store, { taskModels: { segment: null } })
+  lastSource()?.fire('person', news)
+  const during = store.state.preferences.taskModels
+  answer.reject(new Error('磁盘已满'))
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('磁盘已满'))
+  expect({ during, after: store.state.preferences.taskModels }).toEqual({ during: { erase: taskModels.erase }, after: taskModels })
+})
 
 it('lands on home on fresh launch and enters canvas after project switch, toasting only for another tab', async () => {
   const { sessionStorageMap, reload, lastSource, openOnce } = tab()
@@ -447,7 +499,15 @@ const SWITCHES: [string, (window: ReturnType<typeof tab>, page: Store) => unknow
 
 it.each(SWITCHES)('asks where %s while edits wait, which stay on a page that stands still on 取消', async (_, switched) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const window = tab()
+  // Its modules go on standing still, so it has its own.
+  vi.resetModules()
+  const [{ connect }, { send }, { register }, { LeaveQuestion }] = await Promise.all([
+    import('./store'),
+    import('./actions/commands'),
+    import('./unsaved'),
+    import('./chrome/LeaveQuestion'),
+  ])
+  const window = tab(connect)
   const store = await window.openOnce()
   onTestFinished(register({ left: () => '「第 1 集」的剧本：未连接', save: () => Promise.resolve(false) }))
   const question = mount(createElement(LeaveQuestion))
@@ -462,11 +522,87 @@ it.each(SWITCHES)('asks where %s while edits wait, which stay on a page that sta
   await question.click('取消')
   window.lastSource()?.fire('update', added(9, 'user', 'theirs'))
   expect([window.reload.mock.calls, store.state.paused, store.state.doc.nodes]).toEqual([[], true, {}])
+  // The project open now is another, which must not get what is done on this one's canvas.
+  const asks = vi.spyOn(globalThis, 'fetch')
+  expect(await send('node.add', {})).toMatchObject({ ok: false })
+  expect(asks).not.toHaveBeenCalled()
 
-  void switched(window, store)
+  window.lastSource()?.fire('project', { by: '小林', client: 'other-tab' })
   await asked()
   await question.click('放弃并打开')
   await vi.waitFor(() => expect(window.reload).toHaveBeenCalledOnce())
+})
+
+/** Cuts the page off from its kernel; the function it returns joins them again, and answers what the page asked for since. */
+function cutOff() {
+  vi.useFakeTimers()
+  onTestFinished(() => void vi.useRealTimers())
+  const kernel = globalThis.fetch as (url: string) => Promise<Response>
+  vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+  FakeSource.last!.drop()
+  return async () => {
+    const saved = () => Promise.resolve(Response.json({ ok: true, rev: 1, result: {} }))
+    const fetch = vi.fn((url: string, _init?: RequestInit) => (url === 'rpc/execute' ? saved() : kernel(url)))
+    vi.stubGlobal('fetch', fetch)
+    await vi.advanceTimersByTimeAsync(500)
+    FakeSource.last!.fire('open')
+    await vi.advanceTimersByTimeAsync(2000)
+    return fetch.mock.calls.map(([url, init]) => [url, JSON.parse((init?.body as string | undefined) ?? 'null') as unknown])
+  }
+}
+
+it.each([
+  ['stands still for edits that wait', '「第 1 集」的剧本：未连接', [0, true]],
+  ['is loaded anew', undefined, [1, false]],
+])('sends another project, open once the connection is back, nothing asked for before: the page %s', async (_, unsaved, becomes) => {
+  // Its modules go on standing still, or being loaded anew, so it has its own.
+  vi.resetModules()
+  const [{ connect }, { api }, { register }] = await Promise.all([import('./store'), import('./bridge'), import('./unsaved')])
+  const window = tab(connect)
+  const store = await window.openOnce()
+  onTestFinished(register({ left: () => unsaved, save: () => Promise.resolve(false) }))
+  const join = cutOff()
+  api.undo().catch(() => undefined)
+  window.session.project = { name: '夜航', dir: '/projects/b' }
+  expect(await join()).toEqual([['rpc/session', []]])
+  expect([window.reload.mock.calls.length, store.state.paused]).toEqual(becomes)
+})
+
+it('waits on where the connection drops again before the page has the project, and so does what was asked for', async () => {
+  vi.resetModules()
+  const [{ connect }, { api }] = await Promise.all([import('./store'), import('./bridge')])
+  const window = tab(connect)
+  const store = await window.openOnce()
+  const kernel = globalThis.fetch
+  const late = Promise.withResolvers<Response>()
+  const sessions = [() => late.promise]
+  vi.stubGlobal('fetch', (url: string) => ((url === 'rpc/session' && sessions.shift()) || kernel)(url))
+  const join = cutOff()
+  api.undo().catch(() => undefined)
+  const asked = await join()
+  const joinAgain = cutOff()
+  late.resolve(Response.json(window.session))
+  await vi.advanceTimersByTimeAsync(100)
+  expect([asked, store.state.online]).toEqual([[['rpc/session', []]], false])
+  expect((await joinAgain()).slice(0, 2)).toEqual([
+    ['rpc/session', []],
+    ['rpc/undo', []],
+  ])
+  expect(store.state.online).toBe(true)
+})
+
+it('saves once what was set while the kernel was gone, when the page has the project from the one started again', async () => {
+  vi.resetModules()
+  const [{ connect }, { changeCards }] = await Promise.all([import('./store'), import('./film/project')])
+  const window = tab(connect)
+  const nodes = { p: { id: 'p', type: 'image', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }
+  Object.assign(window.session, { documentId: 'before', document: { nodes, edges: {} } })
+  const store = await window.openOnce()
+  const join = cutOff()
+  changeCards(store, [{ id: 'p', params: { name: '海边' } }])
+  Object.assign(window.session, { documentId: 'since' })
+  const saves = (await join()).filter(([url]) => url === 'rpc/execute')
+  expect(saves).toMatchObject([['rpc/execute', [{ documentId: 'since' }]]])
 })
 
 it.each(SWITCHES)(

@@ -136,13 +136,15 @@ export function firstRunRoutes(
     async openSampleBoard(keep, ctx) {
       if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例项目')
       // A project made only to start in, still empty and never named, would stay in the library as one more to tell
-      // apart from the sample, and in the trash as one more to bring back by mistake; with nothing in it, it goes.
-      const { project, bus } = current()
-      const left = !keep && UNTITLED.test(project.name) && Object.keys(bus.document.nodes).length === 0 ? project.dir : null
+      // apart from the sample, and in the trash as one more to bring back by mistake; with nothing in it, it goes. What a
+      // picture deleted since may still get from its platform, or may have cost, is something in it.
+      const s = current()
+      const account = accountOf(ctx.principal)
+      const empty = Object.keys(s.bus.document.nodes).length === 0 && s.openRequests(account).length === 0
+      const left = !keep && UNTITLED.test(s.project.name) && empty ? s.project.dir : null
       // Unpacked as any project file is, into a folder of its own that never lands on one already there. Not through
       // `importProject`, which keeps a person on a server to their own folder: the app's board is outside every one.
       const report = await calls.unpack(sampleBoard, ctx)
-      const account = accountOf(ctx.principal)
       const failed = (error: unknown) => logs.add('kernel', 'warn', `could not delete the empty project ${left}: ${String(error)}`)
       // The sample is open by now, which a project left behind does not undo.
       if (left !== null && !projects.isOpen(left)) await projects.removeEmpty(left, account).catch(failed)

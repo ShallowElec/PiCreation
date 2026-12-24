@@ -13,7 +13,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { OFFERED } from '../chrome/settings/Models'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
 import { awaitStart } from '../firstRun/start'
 import type { StartAsk } from '../firstRun/paths'
 import { Store, type State } from '../store'
@@ -37,6 +37,7 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('HTMLElement', class {})
 })
+vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 
 const offered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: ['high'], capabilities: ['text-to-image'] })
@@ -784,10 +785,9 @@ it.each<[string, string[], string[]]>([
     expect(page.said().filter((s) => GONE.includes(s) || s.startsWith('改到') || s === '换成默认模型')).toEqual(offers)
     await page.click(offers.at(-2)!)
     expect(runOn).toHaveBeenCalledExactlyOnceWith(`sha256:${HELD}`, `${engines.at(-1)}@${ROOM}`)
-    expect(execute).toHaveBeenCalledExactlyOnceWith({
-      command: 'image.setRecipe',
-      args: { id: 'n', recipe: expect.objectContaining({ model: `sha256:${HELD}` }) },
-    })
+    expect(commandsOf(execute)).toEqual([
+      { command: 'image.setRecipe', args: { id: 'n', recipe: expect.objectContaining({ model: `sha256:${HELD}` }) } },
+    ])
   },
 )
 
@@ -797,7 +797,7 @@ it('a picture whose model only a site may have offers only 换成默认模型, w
   expect(page.said().filter((s) => GONE.includes(s) || s.startsWith('改到'))).toEqual([])
   await page.click('换成默认模型')
   const swapped = { id: 'n', recipe: expect.objectContaining({ model: 'sketch' }) }
-  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped] } }]])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: swapped }])
 })
 
 it('a picture whose model is missing where no model can run greys 换成默认模型 as 未安装 and leads to the 引擎与平台', async () => {
@@ -942,8 +942,7 @@ it.each([
   await page.click(REMOVE[kind])
   expect(ways).toEqual([REMOVE[kind]])
   // Only the fields that change are sent: the LoRA the recipe has stays.
-  const sent = execute.mock.calls.map(([request]) => request)
-  expect(sent).toEqual([{ command: 'image.setRecipes', args: { items: [{ id: 'n', recipe: { refs: [], ...cleared } }] } }])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setRecipe', args: { id: 'n', recipe: { refs: [], ...cleared } } }])
 })
 
 it('移除 on a page that may only view is greyed as 仅查看, and changes nothing', async () => {
@@ -963,8 +962,14 @@ it('移除 on a page that may only view is greyed as 仅查看, and changes noth
 it.each([
   ['waits, as a platform that queues it says, shows no share done', '排队中', { text: '排队中', bad: false }],
   ['makes shows how far it has got', '采样', { text: '采样', bad: false, progress: 0.08 }],
-])('a run under way that %s', (_, phase, line) => {
-  expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase }, 'fresh')).toEqual(line)
+  ['asks the person says so, with no share done', '等待确认', { text: '等待确认', bad: false }, { asking: true as const }],
+])('a run under way that %s', (_, phase, line, asks: { asking?: true } = {}) => {
+  expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase, ...asks }, 'fresh')).toEqual(line)
+})
+
+it('a run held after a restart says about what the rest of it costs', () => {
+  const cost = { amount: 1.2, currency: 'USD' }
+  expect(statusOf({ node: 'n1', state: 'queued', kind: 'generate', paused: true, cost }, 'fresh')).toMatchObject({ cost, bad: false })
 })
 
 it.each([

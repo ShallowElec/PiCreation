@@ -1,13 +1,14 @@
 /**
  * The states of a picture in a row: 原图, the picture as made, then each edit step with what it made of the one before. On
  * the picture's page a press looks at a state; in the panel of a picture selected on the canvas it opens the page there.
- * Under a card stands what was asked of that step, as its tool's name would be the same under many (`stepSays`).
+ * Under a card stands what was done: the words asked of that step, else its tool's name.
  * A card's ⋯ turns its step off, moves or removes it, and a drag moves it too, each one undo step. 全部更新 stands at the
  * end only while something is out of date, and keeps its place through a run.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, remakesSame, stillOf, type ImageParams, type Result } from '@picreation/kernel/shared/image'
+import type { ShownPlaces } from '@picreation/kernel/shared/places'
 import { failedStep, staleSteps, stepsOf, type Size, type Step } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { Again, Back, Eye, More, Off, Trash } from '../icons'
@@ -141,13 +142,12 @@ function useStepDrag(store: Store, id: string, steps: readonly Step[], row: Reac
       const settled = () => setDrag((d) => (d === settling ? null : d))
       if (order) {
         // One command for the whole move, so one undo puts the cards back. If it fails, the cards go back to their places.
-        void act
-          .setSteps(
-            store,
-            id,
-            order.map((i) => steps[i]!),
-          )
-          .finally(settled)
+        act.setSteps(
+          store,
+          id,
+          order.map((i) => steps[i]!),
+        )
+        settled()
         return
       }
       // Nothing to send: the drag ends once the dragged card is back in its place. The others were there or glide back
@@ -182,23 +182,23 @@ function useStepDrag(store: Store, id: string, steps: readonly Step[], row: Reac
 }
 
 /**
- * What step `step` of kind `c` was asked to do to a picture of `size`, in a few words: its words; else the setting that
- * says most, the ratio it cut or widened the picture to, or what was picked of a few. Null for one that says neither.
+ * What the card of step `step`, of kind `c`, says of it: its words (`says`), after its tool's name `name` where it is
+ * told whole; without any that name alone, with the ratio it cut or widened a picture of `size` to, or the amount picked,
+ * such as 放大 2×. Its other settings are how it was done, not what.
  */
-function stepSays({ data }: StepDef, { settings }: Step, size: Size | null): string | null {
+function called(name: string, { data }: StepDef, { settings }: Step, size: Size | null): { name: string; says?: string } {
   const fields = Object.entries(data.settings).map(([key, field]) => ({ field, value: settings[key] }))
-  for (const { field, value } of fields) if (field.type === 'text' && typeof value === 'string' && value.trim()) return value.trim()
-  const turned = turnOf(data.settings, settings)
-  for (const { field, value } of fields) {
-    let says: string | null | undefined
-    if (field.type === 'crop') says = size && cropRatio(value as Crop | null, size, turned)
-    else if (field.type === 'pad') says = size && value ? padRatio(value as Sides, size) : null
-    // A crop that turns nothing does not say so.
-    else if (field.type === 'choice' && !(turns(data.settings) && !turned.rotate))
-      says = field.options.find((o) => o.value === value)?.title
-    if (says) return says
-  }
-  return null
+  for (const { field, value } of fields)
+    if (field.type === 'text' && typeof value === 'string' && value.trim()) return { name, says: value.trim() }
+  const amounts = fields.map(({ field, value }) => {
+    if (field.type === 'crop') return size && cropRatio(value as Crop | null, size, turnOf(data.settings, settings))
+    if (field.type === 'pad') return size && value ? padRatio(value as Sides, size) : null
+    // The degrees of a turn are no size.
+    return field.type === 'choice' && typeof value === 'number' && !turns(data.settings)
+      ? field.options.find((o) => o.value === value)?.title
+      : null
+  })
+  return { name: [name, amounts.find(Boolean)].filter(Boolean).join(' ') }
 }
 
 export function StateRow({
@@ -211,15 +211,15 @@ export function StateRow({
   /** The state the page shows: a step, or null for the picture as made; none on the canvas. */
   chosen?: string | null
   open: ((step: string | null) => void) | undefined
-  /** Sends what is set on the page and not in the document yet, before a run; whether it is all there. */
-  flush?: () => Promise<boolean>
+  /** Does what 全部更新 does at the price `shown`; without it that runs the steps at once. */
+  update?: (shown: ShownPlaces | undefined) => Promise<void>
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = readImage(node)
   return p ? <States store={store} id={id} p={p} {...props} /> : null
 }
 
-function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
+function States({ store, id, p, chosen, open, update }: Parameters<typeof StateRow>[0] & { p: ImageParams }) {
   const run = useStore(store, (s) => s.runs.get(id))
   const same = useStore(store, (s) => remakesSame(s.doc, id))
   // That the recipe or an input changed is said of 原图 alone, which 重新生成 makes again: its steps stand as they did.
@@ -233,7 +233,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
   const [running, queued, failed] = [runningStep(run), queuedSteps(links, run, same), failedStep(links, run)]
   const row = useRef<HTMLDivElement>(null)
   const { drag, start, moved } = useStepDrag(store, id, steps, row)
-  const change = (next: Step[] | null) => next && void act.setSteps(store, id, next)
+  const change = (next: Step[] | null) => next && act.setSteps(store, id, next)
   const base = currentResult(p)
   const making = run?.state === 'running' && run.kind === 'generate' && !run.step
   const unmade = run?.state === 'failed' && run.kind === 'generate' && !run.interrupted
@@ -271,8 +271,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
               key={step.id}
               step={step}
               icon={c && stepIcon(c)}
-              name={stepName(kinds, step.kind)}
-              says={c && stepSays(c, step, inputSize(links, checks, step.id))}
+              {...(c ? called(c.data.name, c, step, inputSize(links, checks, step.id)) : { name: stepName(kinds, step.kind) })}
               still={stillFor(l)}
               preview={running === step.id ? preview : undefined}
               waits={!l.used}
@@ -307,7 +306,7 @@ function States({ store, id, p, chosen, open, flush }: Parameters<typeof StateRo
           )
         })}
       </div>
-      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} flush={flush} />
+      <UpdateAll store={store} id={id} links={links} checks={checks} run={run} update={update} />
     </div>
   )
 }
@@ -346,8 +345,8 @@ function StateCard({
   /** Its tool's icon, before what the card says. */
   icon?: React.ReactNode
   name: string
-  /** What was asked of it, which the card says instead of its name. */
-  says?: string | null | undefined
+  /** Its words, which the card says instead of its name. */
+  says?: string
   still: string | undefined
   /** While it is being made, how it looks so far. */
   preview: string | undefined
@@ -436,14 +435,14 @@ function UpdateAll({
   links,
   checks,
   run,
-  flush,
+  update = (shown) => act.runSteps(store, id, undefined, { shown }),
 }: {
   store: Store
   id: string
   links: FrameLink[]
   checks: StepChecks['checks']
   run: RunState | undefined
-  flush: (() => Promise<boolean>) | undefined
+  update: Parameters<typeof StateRow>[0]['update']
 }) {
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const stopped = useStopped(store, id)
@@ -478,19 +477,14 @@ function UpdateAll({
   // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
   const tip = [blocked && `「${stepName(kinds, stale[stop]!.step.kind)}」${blocked}`, said.tip].filter(Boolean).join('\n') || undefined
   const off = held || stop === 0
-  const update = async () => {
-    // A change just made on the page, such as the words the press took the focus from, is in first.
-    if (flush && !(await flush())) return
-    // At the price the person pressed: one that came while the changes above were stored was never shown to them.
-    await act.runSteps(store, id, undefined, { shown: price?.places })
-  }
   return (
     <button
       className="states-update"
       aria-disabled={off || undefined}
       data-tip={tip}
       aria-description={tip}
-      onClick={() => !off && void update()}
+      // At the price the person pressed: one that comes while their changes are stored was never shown to them.
+      onClick={() => !off && void update(price?.places)}
     >
       <Again />
       全部更新

@@ -37,7 +37,7 @@ export function OriginalPanel({ store, page, recipe }: { store: Store; page: Edi
   const busy = isBusy(run)
   const stop = said.blocked?.reason ?? said.input ?? said.refusal?.tip
   const reason = busy || stop === undefined ? ran : <Reason store={store} text={stop} />
-  const go = () => void generate(store, node)
+  const go = () => generate(store, node)
   // One name before and after a run, as every bright button has, but for a job that was lost, which it waits for; what
   // it takes stands beside it, as the others have it.
   const button = { ...said, label: said.lost ? said.label : p.results.length ? '重新生成' : '生成', estimate: null }
@@ -87,24 +87,17 @@ export function OriginalPanel({ store, page, recipe }: { store: Store; page: Edi
 }
 
 /** Makes picture `id` again with the words as they are in the field, or goes to what keeps it from running. */
-async function generate(store: Store, id: string): Promise<void> {
+function generate(store: Store, id: string): void {
   const p = readImage(store.state.doc.nodes[id])
   if (!p?.recipe) return
   const { doc, promptDraft: draft } = store.state
-  const prompt = draft?.id === id ? draft.text : act.latestPrompt(store, id)
-  // A card of a shot goes on following it: its words are sent as the picture's own only once they say something else.
-  const words = prompt === promptOf(doc, id, p.recipe).text ? undefined : act.setRecipe(store, id, { prompt })
-  await act.afterChange(
+  // A card of a shot goes on following it: its words are the picture's own only once they say something else.
+  if (draft?.id === id && draft.text !== promptOf(doc, id, p.recipe).text) act.setRecipe(store, id, { prompt: draft.text })
+  runOrFix(
     store,
     id,
-    Promise.resolve(words).then(() => store.caughtUp()),
-    () =>
-      runOrFix(
-        store,
-        id,
-        { run: (node) => void act.started(store, [node]), askPrompt: (node) => store.set({ writePrompt: node }) },
-        { choose: () => choosePlace(store, id), lacking: () => askNeeds(store, id) },
-      ),
+    { run: (node) => void act.run(store, [node]), askPrompt: (node) => store.set({ writePrompt: node }) },
+    { choose: () => choosePlace(store, id), lacking: () => askNeeds(store, id) },
   )
 }
 

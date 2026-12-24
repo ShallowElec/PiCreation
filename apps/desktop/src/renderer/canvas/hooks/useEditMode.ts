@@ -37,6 +37,7 @@ import { availability, editable, padOf, type StepKinds } from '../EditLayer'
 import { editArea, handOf, inUse, maskIn, opensOn, setOf, toolsOf, type Left, type Place } from '../editPage'
 import { besides, bounds, cardFootprint, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
+import { startOn } from '../objectPlace'
 import { moveStep } from '../StateRow'
 import { useEditPage } from './useEditPage'
 import type { Picture } from '../layers/NodesLayer'
@@ -166,7 +167,7 @@ export function useEditMode(m: EditMode) {
     () => ({
       run: (id) => void act.run(store, [id]),
       cancel: (id) => act.stopRun(store, id),
-      fix: (id, index) => void act.applyFix(id, index),
+      fix: (id, index) => void act.applyFix(store, id, index),
     }),
     [store],
   )
@@ -192,13 +193,15 @@ export function useEditMode(m: EditMode) {
       if (!item || !canEdit(node)) return false
       const { p } = item
       const who = drafterOf(store.state)
-      const unavailable = availability(toolsOf(p, steps), store.state.backend)
+      // What is still to install runs nothing yet, so it is no tool to open on.
+      const unavailable = availability(toolsOf(p, steps), store.state.backend, false)
       const focused = focus && depth
       // In 3D it is looked at as used. Flat, the tool left on it is taken up.
       const { step, tool } = opensOn(p, steps, who, store.state.runs.get(node), unavailable, focused ? { state: inUse(p) } : asked)
       // Who may only look at the project gets the page without its tools.
       const c = tool && holds(store.state, 'edit') ? steps.get(tool) : undefined
-      const hand = c ? handOf(p, steps, who, c, step) : null
+      const taken = c && handOf(p, steps, who, c, step)
+      const hand = c && taken ? { ...taken, start: startOn(store.state, c, taken.start) } : null
       const back = editingRef.current?.back ?? view.open?.back ?? view.camera
       // Open, the panel would cover the lower half of the picture just asked for; its bar has the tool and the button.
       if (isSheet()) store.set({ inspectorFolded: true })
@@ -247,23 +250,17 @@ export function useEditMode(m: EditMode) {
     },
     [view, store, editingRef, openPicture, setEditing],
   )
-  /**
-   * Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. Going to another page of the
-   * film waits for what was typed to be saved, and what cannot be keeps this one open, with its words.
-   */
+  /** Puts the page away and goes back to where it was opened, or, with `stay`, to the canvas. */
   const exitEdit = useCallback(
     ({ stay = false } = {}) => {
       const e = editingRef.current
       if (!e) return
-      const close = () => {
-        setEditing(null)
-        if (view.open) view.closeDepth(FLATTEN_MS, e.back)
-        else view.glide(e.back, FLATTEN_MS)
-      }
-      if (!e.from || stay) close()
-      else void goTo(store, { workspace: e.from }).then((went) => (went || !itemsRef.current.has(e.node)) && close())
+      if (e.from && !stay) goTo(store, { workspace: e.from })
+      setEditing(null)
+      if (view.open) view.closeDepth(FLATTEN_MS, e.back)
+      else view.glide(e.back, FLATTEN_MS)
     },
-    [view, store, editingRef, itemsRef, setEditing],
+    [view, store, editingRef, setEditing],
   )
   // Another page can take the canvas's place while a picture is open on it: the canvas comes back as it was before that,
   // and nothing goes by what it was in meanwhile.
@@ -293,7 +290,7 @@ export function useEditMode(m: EditMode) {
   const moveChosen = (by: -1 | 1) => {
     if (!page?.at.card) return
     const next = moveStep(stepsOf(page.doc), page.at.card, by)
-    if (next) void act.setSteps(store, page.node, next)
+    if (next) act.setSteps(store, page.node, next)
   }
 
   // Keep a manual pan or zoom until the space available, shape or border changes. A comparison never moves the camera.

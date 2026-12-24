@@ -8,6 +8,7 @@ import type { ReactNode } from 'react'
 import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
+import { SMALL_TOOLS } from '@picreation/kernel/shared/standing'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { ChevronDown, FlipAcross, FlipDown, QuarterLeft, QuarterRight } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
@@ -29,6 +30,7 @@ import {
   type Turned,
 } from './CropTool'
 import { placeName, taskRows } from './ModelPicker'
+import { isPaid, runTaskOn } from './objectPlace'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -190,7 +192,7 @@ function StepField({
               placeholder={f.placeholder}
               autoFocus={'required' in f && area === undefined}
               onCommit={set}
-              onDraft={(words, composing) => onType({ [key]: words }, composing)}
+              onDraft={(words, _was, composing) => onType({ [key]: words }, composing)}
             />
           </span>
         </Field>
@@ -293,13 +295,21 @@ function ModelFields({
   const places = placesOf(models, id)
   // Its one place is still asked for where it is paid by the time.
   const where = at !== undefined && places.length < 2 ? placeName(models, at).name : places.length ? undefined : runs
+  const only = able[0]?.model
+  // A small tool runs on a model that costs, such as a platform's, only where that is chosen here.
+  const asked = !!only && isPaid(models, only.id) && SMALL_TOOLS.has(task)
   // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that is
   // no longer offered keeps the menu, to go to the one that can run it or back to 自动.
-  const fixed = able.length <= 1 && (id === '' || id === able[0]?.model.id)
+  const fixed = able.length <= 1 && (id === '' || id === only?.id) && !asked
+  const choose = (model: string) => {
+    pick(model)
+    // Off what the card had the tool run on for a price, the next such step starts on nothing that costs either.
+    if (SMALL_TOOLS.has(task) && !isPaid(models, model)) runTaskOn(store, task)
+  }
   return (
     <div className="step-model">
       {fixed ? (
-        <Told label={title}>{id ? name : (able[0]?.model.name ?? name)}</Told>
+        <Told label={title}>{id ? name : (only?.name ?? name)}</Told>
       ) : (
         <Field label={title}>
           <Chip
@@ -307,7 +317,7 @@ function ModelFields({
             title={id ? `${title}：${name}` : `${title}：自动${takes && `（${takes}）`}`}
             wide
           >
-            {(close) => <TaskModelChoice store={store} task={task} model={id} pick={pick} close={close} />}
+            {(close) => <TaskModelChoice store={store} task={task} model={id} pick={choose} close={close} />}
           </Chip>
         </Field>
       )}
@@ -363,7 +373,7 @@ function Turns({ turned: { rotate, flip }, onChange }: { turned: Turned; onChang
 type Plain = Extract<StepField, { type: 'text' | 'number' | 'boolean' | 'choice' }>
 
 /** A field of a kind every form has, as a step's panel and the inspector's plugin fields draw it. */
-export function PlainField({ field: f, value, onChange }: { field: Plain; value: unknown; onChange(value: unknown): void }) {
+export function PlainField({ field: f, value, onChange }: { field: Plain; value: unknown; onChange(value: unknown, was?: unknown): void }) {
   switch (f.type) {
     case 'text':
       return (

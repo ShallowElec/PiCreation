@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { RunState } from './shared/api'
 import type { NamedPlace } from './shared/places'
 import type { Fix } from './gpu/fixes'
-import { CLOUD_SLOTS, laneAt, LOCAL_LANE, RunFailure, RunQueue, type Lane, type Run } from './runs'
+import { CLOUD_SLOTS, laneAt, LOCAL_LANE, RunFailure, RunQueue, type Aside, type Lane, type Run } from './runs'
 import { callOf, chain, type Output, type Step } from './shared/steps'
 
 const cloudLane = laneAt({ plugin: 'acme.cloud', cloud: true })
@@ -21,14 +21,15 @@ const place: NamedPlace = {
 
 /** Runs that finish or fail only when the test says so. */
 function controlled() {
-  const pending = new Map<string, { resolve: () => void; reject: (e: Error) => void; preview: (png: Uint8Array) => void }>()
+  type Pending = { resolve: () => void; reject: (e: Error) => void; preview: (png: Uint8Array) => void; aside: Aside }
+  const pending = new Map<string, Pending>()
   const started: string[] = []
   const run =
     (node: string): Run =>
-    (signal, _progress, preview) =>
+    (signal, _progress, preview, aside) =>
       new Promise((resolve, reject) => {
         started.push(node)
-        pending.set(node, { resolve, reject, preview })
+        pending.set(node, { resolve, reject, preview, aside })
         signal.addEventListener('abort', () => reject(new Error('aborted')))
       })
   return {
@@ -37,6 +38,13 @@ function controlled() {
     finish: (node: string) => pending.get(node)?.resolve(),
     fail: (node: string, m: string) => pending.get(node)?.reject(new Error(m)),
     preview: (node: string, png: Uint8Array) => pending.get(node)?.preview(png),
+    /** Has `node`'s run ask the person, which goes on as `<node> again` once it may, and fails when it may not. */
+    ask: (node: string) => {
+      const answer = Promise.withResolvers<void>()
+      const { aside, reject } = pending.get(node)!
+      aside(() => answer.promise).then(() => void started.push(`${node} again`), reject)
+      return { yes: answer.resolve, no: (m: string) => answer.reject(new Error(m)) }
+    },
   }
 }
 
@@ -47,9 +55,9 @@ function queue(blocked: Record<string, string> = {}, lanes: Record<string, Lane>
   const runs = new RunQueue({
     job: (node) =>
       blocked[node] ??
-      ((signal, progress, preview) =>
+      ((signal, progress, preview, aside) =>
         ctl
-          .run(node)(signal, progress, preview)
+          .run(node)(signal, progress, preview, aside)
           .then(() => void done.push(node))),
     lane: (node) => lanes[node] ?? LOCAL_LANE,
     reads: (node) => reads[node] ?? [],
@@ -73,7 +81,7 @@ describe('RunQueue', () => {
 
   it('starts the runs behind a held run in its lane, and the held run only once it is let go', () => {
     const { runs, ctl, states } = queue()
-    runs.add('a', ctl.run('a'), LOCAL_LANE, undefined, undefined, true)
+    runs.add('a', ctl.run('a'), LOCAL_LANE, undefined, undefined, { kind: 'generate' })
     runs.start(['b'])
     expect([ctl.started, states().map((s) => [s.node, s.state, s.state === 'queued' && !!s.paused])]).toEqual([
       ['b'],
@@ -85,6 +93,64 @@ describe('RunQueue', () => {
     runs.unpause(['a'])
     ctl.finish('b')
     return vi.waitUntil(() => ctl.started.includes('a'))
+  })
+
+  it('runs those behind a run that asks the person, which goes on in the next free place once answered', async () => {
+    const { runs, ctl, states, settle } = queue()
+    runs.start(['a', 'b', 'c'])
+    const asked = ctl.ask('a')
+    expect(ctl.started).toEqual(['a', 'b'])
+    expect(states()[0]).toMatchObject({ node: 'a', state: 'running', phase: '等待确认', asking: true })
+    asked.yes()
+    await settle()
+    expect(ctl.started).toEqual(['a', 'b'])
+    expect(states()[0]).toEqual({ node: 'a', state: 'running', kind: 'generate', progress: 0, phase: '排队中' })
+    ctl.finish('b')
+    await settle()
+    expect(ctl.started).toEqual(['a', 'b', 'a again'])
+    ctl.finish('a')
+    await settle()
+    expect(ctl.started).toEqual(['a', 'b', 'a again', 'c'])
+  })
+
+  it('goes on past a run whose picture waits for the person’s answer, which starts once that is made', async () => {
+    const { runs, ctl, states, settle } = queue({}, {}, { b: ['a'], c: ['b'] })
+    runs.start(['a', 'b', 'c', 'd'])
+    const asked = ctl.ask('a')
+    expect(ctl.started).toEqual(['a', 'd'])
+    expect(states().flatMap((s) => (s.state === 'queued' && s.held ? [s.node] : []))).toEqual(['b', 'c'])
+    ctl.finish('d')
+    asked.yes()
+    await settle()
+    ctl.finish('a')
+    await settle()
+    expect(ctl.started).toEqual(['a', 'd', 'a again', 'b'])
+  })
+
+  it('fails a run whose question got a no at once, while the run in its place goes on', async () => {
+    const { runs, ctl, states, settle } = queue()
+    runs.start(['a', 'b', 'c'])
+    ctl.ask('a').no('没有同意')
+    await settle()
+    expect([ctl.started, states().map((s) => [s.node, s.state])]).toEqual([
+      ['a', 'b'],
+      [
+        ['b', 'running'],
+        ['c', 'queued'],
+        ['a', 'failed'],
+      ],
+    ])
+  })
+
+  it('ends a run cancelled after its answer, as it waits for a free place', async () => {
+    const { runs, states, settle } = queue()
+    runs.add('a', (_signal, _progress, _preview, aside) => aside(async () => undefined), LOCAL_LANE)
+    runs.start(['b'])
+    await settle()
+    expect(states().map((s) => s.node)).toEqual(['a', 'b'])
+    runs.cancel('a')
+    await settle()
+    expect(states().map((s) => s.node)).toEqual(['b'])
   })
 
   it('starts a cloud run queued behind local runs before the first local run ends', () => {

@@ -3,6 +3,7 @@
  * each item stands; the app shows it and passes on what the user asks for. The files themselves download through the
  * app's queue, and models land in the app's model library, which also holds what the user imported.
  */
+import type { Capability } from './backend'
 
 /** `node`: a pack of code the engine loads, such as a ComfyUI custom node pack. */
 export type LibraryKind = 'engine' | 'model' | 'text-encoder' | 'vae' | 'lora' | 'control' | 'node'
@@ -25,14 +26,20 @@ export interface LibraryItem {
    */
   state: 'available' | 'downloading' | 'installed' | 'update' | 'failed'
   progress?: { fraction: number; bytesPerSecond?: number; etaSeconds?: number }
+  /** While `downloading`: the person paused it, and `download` goes on with it. */
+  paused?: boolean
   /** Why it `failed`; for an engine build installed and not in use, why the app uses another, which 重试 (`use`) changes. */
   problem?: string
+  /** What the system or a source said of it, in its own words, shown behind 详情. */
+  detail?: string
   /** For an engine: the one in use. */
   active?: boolean
   /** What the backend suggests for this machine, e.g. the engine build that fits its GPU. */
   recommended?: boolean
   /** For a model: its licence as its page names it, and whether that allows commercial use. */
   licence?: { name: string; commercial: boolean }
+  /** For a model: what it can do once it is there, so the app can offer it where the person needs one that does. */
+  capabilities?: Capability[]
 }
 
 export interface LibraryState {

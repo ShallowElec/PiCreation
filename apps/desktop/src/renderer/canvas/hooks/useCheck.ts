@@ -1,13 +1,14 @@
 import type { ProjectDocument } from '@picreation/core'
-import type { Cost } from '@picreation/plugin-api'
 import { leftOf, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
+  currentInputs,
   fitChange,
   inputEdges,
   pictureToCome,
   placeOf,
   promptSource,
   readImage,
+  readsDepth,
   remakesSame,
   runRecipe,
   shownAsset,
@@ -16,19 +17,20 @@ import {
   type Input,
   type Recipe,
 } from '@picreation/kernel/shared/image'
-import { priceOf, type JobCheck, type ShownPlaces } from '@picreation/kernel/shared/places'
+import { priceOf, type JobCheck } from '@picreation/kernel/shared/places'
 import { failedStep } from '@picreation/kernel/shared/steps'
 import { useEffect, useMemo, useState } from 'react'
 import type * as act from '../../actions'
 import { wordsOf } from '../../../shared/failure'
 import { api } from '../../bridge'
+import { cardsSaved } from '../../film/project'
 import { modelName } from '../../labels'
 import { useEditSteps } from '../../registry'
 import { lostJob, useStore, type Store } from '../../store'
 import { stateTip } from '../../ui/labels'
 import { useStepChecks } from '../EditLayer'
 import { offered, type SaidCost } from '../prices'
-import { checked, mayCharge, type Estimated, type RunCost } from '../RecipeBar'
+import { checked, mayCharge, unpricedRun, type RunCost } from '../RecipeBar'
 import {
   blockerWords,
   checkStepsOnce,
@@ -38,6 +40,7 @@ import {
   runStepOf,
   stepChecksKey,
   stepName,
+  sumSteps,
   type RunStep,
   type StepsCount,
 } from '../stepState'
@@ -76,6 +79,21 @@ const fedBy = (doc: ProjectDocument, id: string): unknown[] => [
   inputEdges(doc, id).map((e) => [e.role, e.edge.from.node, shownAsset(doc, e.edge.from.node)]),
   promptSource(doc, id) !== null,
 ]
+
+/**
+ * What the check of picture `id` reads besides where a layout input is a photo (`readsDepth`): which photo, as its depth
+ * map may be there already, and the engines that can read one now, as one just installed.
+ */
+const depthKey = (doc: ProjectDocument, info: BackendInfo, id: string, recipe: Recipe): unknown[] =>
+  readsDepth(recipe)
+    ? [
+        currentInputs(doc, id).find((i) => i.role === 'control')?.asset ?? null,
+        placesKey(
+          info,
+          info.models.filter((m) => m.capabilities.includes('depth')).map((m) => m.id),
+        ),
+      ]
+    : []
 
 /** How long a check waits after the last change, so typing or dragging a slider asks once. */
 const CHECK_AFTER_MS = 400
@@ -126,6 +144,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         others,
         fedBy(doc, id),
         placesKey(backend, [recipe.model, ...others.map((o) => o.model)]),
+        depthKey(doc, backend, id, recipe),
         stopped,
       ])
     : ''
@@ -134,7 +153,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
     if (!key || !recipe) return
     const picks = [{ model: recipe.model, tier: recipe.tier }, ...others]
     return untilAnswered(
-      () => picks.map((pick, i) => api.check(id, i ? fitChange(recipe, pick, backend) : undefined)),
+      () => picks.map((pick, i) => cardsSaved(store, [id]).then(() => api.check(id, i ? fitChange(recipe, pick, backend) : undefined))),
       (settled) => {
         const checks = settled.map((s, i): ModelCheck => {
           const pick = picks[i]!
@@ -160,18 +179,15 @@ export function useLostCheck(store: Store, id: string | undefined): ModelCheck[]
 }
 const NO_OTHERS: act.ModelPick[] = []
 
-/**
- * What a button that makes `count` of `recipe` says that they cost, where the backend checked it as `one`; `costs` is all
- * the button names. A price that is not known is told only by a button that names none at all (价格未知).
- */
-const saidPrice = (recipe: Recipe, count: number, one: JobCheck, costs: Cost[]): Pick<SaidCost, 'price'> =>
-  one.cost || one.rate || !costs.length ? { price: priceOf(recipe, count, one) } : {}
+/** Whether `model`, checked as `one`, goes at a price nobody knows, which its button says (价格未知): it names neither a cost nor an hour's. */
+const isUnpriced = (backend: BackendInfo, model: string, one: JobCheck): boolean => !one.rate && unpricedRun(backend, model, one.cost)
 
-/** What such a button says of a picture whose edit steps go to `steps`. */
-const saidCost = (recipe: Recipe, count: number, one: JobCheck, steps: ShownPlaces, costs: Cost[]): SaidCost => ({
-  ...saidPrice(recipe, count, one, costs),
-  steps,
-})
+/**
+ * What a button that makes `count` of `recipe` says that they cost, where the backend checked it as `one`. A price that
+ * is not known is told only where the button says so, or names none at all (`told`).
+ */
+const saidPrice = (recipe: Recipe, count: number, one: JobCheck, told: boolean): Pick<SaidCost, 'price'> =>
+  one.cost || one.rate || told ? { price: priceOf(recipe, count, one) } : {}
 
 /**
  * What the run button of a picture of `recipe` says that its press costs: `count` of it, checked as the first of `checks`,
@@ -185,17 +201,26 @@ export function pressCost(
   checks: readonly Pick<ModelCheck, 'result'>[] | null,
   after: StepsCount,
   backend: BackendInfo,
-): (Estimated & { said: SaidCost }) | null {
+): (Omit<RunCost, 'said'> & { said: SaidCost }) | null {
   const [own, ...copies] = checks ?? []
   if (!checks || !own) return null
   const making = checked(checks, [count, ...others.map(() => recipe.count)])
   const costs = sumCosts([...making.costs, ...after.costs])
-  const said = saidCost(recipe, count, own.result, after.places, costs)
+  const unknown = [recipe, ...others].map(({ model }, i) => isUnpriced(backend, model, checks[i]?.result ?? { ok: false }))
   const each = others.map((pick, i) => {
     const one = copies[i]?.result
-    return { ...pick, ...(one && saidPrice(fitChange(recipe, pick, backend), recipe.count, one, costs)) }
+    return { ...pick, ...(one && saidPrice(fitChange(recipe, pick, backend), recipe.count, one, unknown[i + 1] || !costs.length)) }
   })
-  return { ...making, costs, said: { ...said, ...(each.length && { copies: each }) } }
+  return {
+    ...making,
+    costs,
+    unpriced: after.unpriced || unknown.includes(true),
+    said: {
+      ...saidPrice(recipe, count, own.result, unknown[0] || !costs.length),
+      steps: after.places,
+      ...(each.length && { copies: each }),
+    },
+  }
 }
 
 /**
@@ -208,7 +233,7 @@ export function useNewCost(
   recipe: Recipe,
   others: readonly act.ModelPick[],
   inputs: readonly Omit<Input, 'asset'>[],
-): { costs: Cost[]; said: SaidCost } | null {
+): (Pick<RunCost, 'costs' | 'unpriced'> & { said: SaidCost }) | null {
   const backend = useStore(store, (s) => s.backend)
   const recipes = [recipe, ...others.map((pick) => fitChange(recipe, pick, backend))]
   const models = recipes.map((r) => r.model)
@@ -264,7 +289,7 @@ export function useEstimate(store: Store, ids: readonly string[]): RunCost | nul
   const key = JSON.stringify([
     left,
     stopped,
-    recipes.map(({ id, recipe }) => [id, recipe, fedBy(doc, id), placesKey(backend, [recipe.model])]),
+    recipes.map(({ id, recipe }) => [id, recipe, fedBy(doc, id), placesKey(backend, [recipe.model]), depthKey(doc, backend, id, recipe)]),
     stepsKeys,
   ])
   const [result, setResult] = useState<RunCost | null>(null)
@@ -277,20 +302,30 @@ export function useEstimate(store: Store, ids: readonly string[]): RunCost | nul
         const on = stepsCostKey(store.state, id) !== null
         return on ? stepsCost(store, id, kinds).catch(() => NO_STEPS) : Promise.resolve(NO_STEPS)
       })
-      void Promise.all([Promise.allSettled(recipes.map(({ id }) => api.check(id))), Promise.all(steps)]).then(([settled, after]) => {
+      void Promise.all([
+        Promise.allSettled(recipes.map(({ id }) => cardsSaved(store, [id]).then(() => api.check(id)))),
+        Promise.all(steps),
+      ]).then(([settled, after]) => {
         const fine = recipes.flatMap(({ id, recipe }, i) => {
           const check = settled[i]
           if (check?.status !== 'fulfilled' || !check.value.ok) return []
-          return [{ ...check.value, id, recipe, one: check.value, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS }]
+          const unpriced = isUnpriced(store.state.backend, recipe.model, check.value)
+          return [
+            { ...check.value, id, recipe, one: check.value, unpriced, count: Number(left.split(',')[i]), steps: after[i] ?? NO_STEPS },
+          ]
         })
         const timed = fine.flatMap(({ seconds, count, steps }) => (seconds === undefined ? [] : [seconds * count + (steps.seconds ?? 0)]))
         const costs = sumCosts(
           fine.flatMap(({ cost, count, steps }) => [...(cost ? [{ ...cost, amount: cost.amount * count }] : []), ...steps.costs]),
         )
         const said = Object.fromEntries(
-          fine.map(({ id, recipe, count, one, steps }) => [id, saidCost(recipe, count, one, steps.places, costs)]),
+          fine.map(({ id, recipe, count, one, steps, unpriced }) => [
+            id,
+            { ...saidPrice(recipe, count, one, unpriced || !costs.length), steps: steps.places },
+          ]),
         )
-        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, said })
+        const unpriced = fine.some((f) => f.unpriced || f.steps.unpriced)
+        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs, unpriced, said })
       })
     }, CHECK_AFTER_MS)
     return () => {
@@ -331,7 +366,7 @@ export interface StepsEstimate extends StepsCount {
   stop?: { name: string; tip: string }
 }
 
-const NO_STEPS: StepsEstimate = { costs: [], places: {} }
+const NO_STEPS: StepsEstimate = { costs: [], unpriced: false, places: {} }
 
 /**
  * What picture `id`'s edit steps that are on would take and cost when its run button makes it again, which runs them
@@ -403,7 +438,7 @@ async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useE
   const words = blockerWords(blocked)
   const kind = on.find((step) => step.id === blocked?.id)?.kind ?? ''
   return {
-    costs: sumCosts(ran.flatMap((c) => c.costs)),
+    ...sumSteps(ran),
     // Not the steps it leaves out, as the picture comes out the same or one before them cannot run: where that is no
     // longer so and they run after all, the person was not told of them.
     places: placesOf(ran),
@@ -413,19 +448,19 @@ async function stepsCost(store: Store, id: string, kinds: ReturnType<typeof useE
 }
 
 /**
- * What running again what failed as `run` costs together, by currency, as the button that does it names (`againWords`):
- * the edit steps it goes through (`Failure.costs`), or, where making the picture failed, the picture and the steps after,
- * with what of that its press sends (`said`), which is nothing where it names no price.
+ * What running again what failed as `run` costs together, as the button that does it names (`againWords`): the edit
+ * steps it goes through (`Failure`), or, where making the picture failed, the picture and the steps after, with what of
+ * that its press sends (`said`), which is nothing where it names no price.
  */
 export function useAgainCosts(
   store: Store,
   run: RunState | undefined,
   failure: Failure | undefined,
-): Pick<RunCost, 'costs' | 'said'> | undefined {
+): Pick<RunCost, 'costs' | 'unpriced' | 'said'> | undefined {
   const making = run?.kind === 'generate'
   const estimate = useEstimate(store, making ? [run.node] : [])
-  if (!making) return failure && { costs: failure.costs, said: {} }
-  return estimate?.costs.length ? estimate : undefined
+  if (!making) return failure && { costs: failure.costs, unpriced: failure.unpriced, said: {} }
+  return estimate?.costs.length || estimate?.unpriced ? estimate : undefined
 }
 
 /**

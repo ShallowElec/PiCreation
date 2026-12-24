@@ -198,6 +198,13 @@ it.each<[string, before: unknown, after: unknown, stands: unknown, had: unknown,
   ['by an item that was added, whatever became of it', [a], [a, b], [a, shot('b', '灯')], [a, b]],
   ['by its words, where more came around them', '海。', '海边有灯。', '夜里，海边有灯，很亮。', '海边有灯。'],
   ['by their place, where it is as it was', '海边有灯。', '海边有灯亮着。', '夜里，海边有灯。', '海边有灯。'],
+  [
+    'by the words it took out, which stand there still',
+    '灯灭了。\n很冷，船来了。',
+    '\n船来了。',
+    '夜里。\n灯灭了。\n很冷，船来了。',
+    '灯灭了。\n很冷，船来了。',
+  ],
   ['by nothing, where others wrote at their place', '海', '海边有灯', '海边有雾', '海', true],
   ['by nothing, where others took some of them away', '', '灯亮着', '灯', '', true],
 ])('tells which of the two a value was made of %s', (_, before, after, stands, had, inDoubt = false) => {

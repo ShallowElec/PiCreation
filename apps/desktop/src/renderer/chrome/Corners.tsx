@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { anyCanRun } from '@picreation/kernel/shared/image'
+import { runnableModels } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { client } from '../bridge'
 import * as act from '../actions'
@@ -134,7 +134,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   // While the backends are starting none is known to be unable to run; while the canvas shows the ways to start, they say so.
-  const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !anyCanRun(s.backend))
+  const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !runnableModels(s.backend).length)
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'
   const go = (section: string) => store.set({ place: placeAt(section) })
@@ -307,7 +307,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const row = useMenu(store, 'star.row').flatMap((command): RowItem[] => {
     const id = contributionId(command)
     if (command.plugin !== APP)
-      return [{ key: id, label: command.data.title, icon: <icon.Plugin />, onClick: () => act.runPluginCommand(id) }]
+      return [{ key: id, label: command.data.title, icon: <icon.Plugin />, onClick: () => void act.runPluginCommand(id) }]
     const item = app[id as AppCommand]
     return item ? [{ key: id, ...item }] : []
   })

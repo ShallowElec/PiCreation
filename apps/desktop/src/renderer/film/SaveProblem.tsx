@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { CancelButton } from '../icons'
+import { Said } from '../said'
 import { useStore, type Store } from '../store'
 import { clashName, clashValue } from './names'
 import { useFilm } from './project'
@@ -10,8 +11,9 @@ import './project.css'
  * where someone else changed the same, both to choose from.
  */
 export function SaveProblem({ store }: { store: Store }) {
-  const { error, status, nodes, asked, answer, flush } = useFilm(store)
+  const { error, detail, status, nodes, asked, answer, flush } = useFilm(store)
   const away = useStore(store, (s) => s.place.place !== 'canvas')
+  const backend = useStore(store, (s) => s.backend)
   // What only tells of something, as of a script that cannot be read, goes once it is read. What waits to be saved stays.
   const [read, setRead] = useState('')
   const tells = status === 'saved' || status === 'saving'
@@ -36,6 +38,7 @@ export function SaveProblem({ store }: { store: Store }) {
             </button>
           </>
         )}
+        <Said text={detail} />
       </div>
       {asked.map((one, i) => {
         const place = clashName(nodes, one)
@@ -45,7 +48,7 @@ export function SaveProblem({ store }: { store: Store }) {
             {(['mine', 'theirs'] as const).map((whose) => (
               <button type="button" key={whose} onClick={() => answer(whose, [one])}>
                 <small>{whose === 'mine' ? '我的' : '对方的'}</small>
-                <span>{clashValue(nodes, one, whose)}</span>
+                <span>{clashValue(nodes, one, whose, backend)}</span>
               </button>
             ))}
           </div>

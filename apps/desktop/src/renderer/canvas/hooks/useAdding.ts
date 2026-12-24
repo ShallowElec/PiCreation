@@ -1,5 +1,5 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, storedTextMode, type Role } from '@picreation/kernel/shared/image'
+import { fitRecipe, modelInputs, nodeRect, PROMPT, readImage, storedTextMode, withLayout, type Role } from '@picreation/kernel/shared/image'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import { readText, TEXT_MODES } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useState, type RefObject } from 'react'
@@ -161,9 +161,10 @@ export function useAdding(a: Adding) {
       const moves = from.from === 'output' && from.category === 'video' ? from.node : undefined
       const { doc, backend } = store.state
       const shot = moves === undefined ? undefined : readImage(doc.nodes[moves])?.shotId
-      const recipe = action.model
+      const fresh = action.model
         ? shotRecipe(doc, shot, fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, backend), backend)
         : undefined
+      const recipe = fresh && action.role === 'control' ? withLayout(fresh) : fresh
       // Rows reached from an output name their exact input. Never turn a chosen image role into a video's first frame.
       const inputs = from.from === 'output' && action.role ? [{ from: from.node, role: action.role }] : []
       const of = from.from === 'input' ? { feeds: { node: from.node, role: from.role } } : moves === undefined ? undefined : { moves }
@@ -250,7 +251,7 @@ export function useAdding(a: Adding) {
     return [
       ...own.flatMap((x): (MenuEntry | 'line')[] => (x === 'line' ? ['line'] : x)),
       ...(plugins.length ? ['line' as const] : []),
-      ...plugins.map((c) => ({ label: c.data.title, run: () => act.runPluginCommand(contributionId(c)) })),
+      ...plugins.map((c) => ({ label: c.data.title, run: () => void act.runPluginCommand(contributionId(c)) })),
     ]
   }
 
@@ -271,7 +272,7 @@ export function useAdding(a: Adding) {
       const mode = storedTextMode(store.state.doc.nodes[e.to.node])
       if (templateJoin(mode, readText(store.state.doc.nodes[e.from.node])?.text)) return [cut]
       return [
-        ...TEXT_MODES.map((m) => ({ label: joinName[m], picked: m === (mode ?? 'replace'), run: () => void act.joinText(e.to.node, m) })),
+        ...TEXT_MODES.map((m) => ({ label: joinName[m], picked: m === (mode ?? 'replace'), run: () => act.joinText(store, e.to.node, m) })),
         'line',
         cut,
       ]

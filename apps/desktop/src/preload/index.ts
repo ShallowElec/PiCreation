@@ -11,7 +11,7 @@ ipcRenderer.on(
       (left) => answer?.postMessage(left),
       (error: unknown) => {
         console.error('[leave] could not save:', error)
-        answer?.postMessage(null)
+        answer?.postMessage({ failed: String(error) })
       },
     ),
 )

@@ -1,5 +1,6 @@
 import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { aimInput, draftAt, launch, makeAt, makePicture, newHome, node, openSample, stillCamera, test, TWO_RUNS } from './app'
 
@@ -357,7 +358,7 @@ async function editedWith(window: Page, kinds: string[]) {
     // their named action is pressed.
     if (tool === '裁剪') {
       await panelOf(window).getByRole('radio', { name: '1:1' }).click()
-      await expect(pageOf(window).locator('.state-card.on .state-name')).toHaveText('1:1')
+      await expect(pageOf(window).locator('.state-card.on .state-name')).toHaveText('裁剪 1:1')
       await panelOf(window).getByRole('button', { name: '完成', exact: true }).click()
     }
   }
@@ -424,7 +425,7 @@ test('in a 1024×640 window the panel folds without losing the selected state, w
     await expect(pageOf(window).locator('.side-panel')).toHaveCount(0)
     await expect(panelOf(window).locator('[data-edit-action]')).toHaveText('扩图')
     const row = pageOf(window).locator('.states')
-    await expect(row.locator('.state-card.on .state-name')).toHaveText('1:1')
+    await expect(row.locator('.state-card.on .state-name')).toHaveText('裁剪 1:1')
     // Off the middle of the window, which is 1024 wide; it glides there as the room the inspector kept goes.
     const off = async () => {
       const box = await row.boundingBox()
@@ -484,7 +485,7 @@ test('a state’s settings in the edit panel are saved on the picture', async ()
 })
 
 test('in a 1024×640 window a failed 抠图 stays in the edit panel, whose action remains whole and clears when its 背景 changes', async () => {
-  const app = await launch()
+  const app = await launch(newHome(), { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/engines', import.meta.url)) })
   try {
     const window = await app.firstWindow()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
@@ -495,10 +496,12 @@ test('in a 1024×640 window a failed 抠图 stays in the edit panel, whose actio
     await node(window, '白瓷花瓶').locator('.card2d-media').click()
     await window.keyboard.press('e')
     await railOf(window).getByRole('button', { name: '抠图', exact: true }).click()
-    await panelOf(window).locator('[data-edit-action]').click()
-    // The sample's pictures are WebP, which the demo engine cannot read.
-    const why = '演示引擎只能读取 PNG 图片'
     const panel = panelOf(window)
+    // The demo engine cuts out any picture; the fixture's model runs out of memory over it.
+    await panel.locator('[data-tip^="模型：自动"]').click()
+    await window.getByRole('menuitemradio', { name: '精细抠图' }).click()
+    await panel.locator('[data-edit-action]').click()
+    const why = '显存不足：需要 6 GB，可用 4 GB'
     await expect(panel).toContainText(why)
     const box = async (locator: Locator) => (await locator.boundingBox())!
     const [panelBox, action] = await Promise.all([box(panel), box(panel.locator('[data-edit-action]'))])

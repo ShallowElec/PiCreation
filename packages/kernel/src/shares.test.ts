@@ -210,6 +210,22 @@ describe('share links of a project moved to another folder', () => {
   })
 })
 
+it('a share link opens nothing while its project is in the trash, and its pictures again once that is restored', async () => {
+  const data = await mkdtemp(join(tmpdir(), 'picreation-share-trash-'))
+  try {
+    const [from, trashed] = [join(data, '海边'), join(data, '.trash', '海边-20261223120000')]
+    const shares = new Shares(join(data, 'shares'), () => {})
+    await shares.load()
+    const { id, key } = await shares.create(from, '作品', [{ name: '灯塔', asset: `${'a'.repeat(64)}.png`, width: 40, height: 30 }])
+    await shares.move(from, trashed)
+    expect(shares.open(id, key)).toBeNull()
+    await shares.move(trashed, from)
+    expect(shares.open(id, key)?.picture(0)?.path).toContain(from)
+  } finally {
+    await rm(data, { recursive: true, force: true })
+  }
+})
+
 describe('replaying a project share move', () => {
   it('keeps the destination’s newer activity and clears the stale source copy', async () => {
     const data = await mkdtemp(join(tmpdir(), 'picreation-share-move-'))

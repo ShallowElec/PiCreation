@@ -30,8 +30,8 @@ import {
   type LogBatch,
   type LogState,
   type ImportReport,
-  type PersonNews,
   type ProjectSummary,
+  type PersonNews,
   type Session,
   type Update,
 } from './shared/api'
@@ -41,7 +41,7 @@ import type { MaterialsPage, MaterialsState } from './shared/materials'
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
-import type { Person } from './workspace'
+import { patched, type Person } from './workspace'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -1000,6 +1000,20 @@ describe('tokens and their scopes', () => {
     expect((await callAs(token, 'savePreferences', preferences)).status).toBe(200)
   })
 
+  it('tells every page of a person what one of them changed of their preferences, the machine’s too', async () => {
+    const other = await openStream('tab-other')
+    try {
+      const { preferences } = (await call('session')).body as Session
+      const changed = { recentAdds: ['text'], pluginsNoticed: !preferences.pluginsNoticed }
+      expect((await call('savePreferences', changed)).status).toBe(200)
+      const { preferences: heard } = await other.next<PersonNews>('person', () => true)
+      expect(heard).toEqual({ ...preferences, ...changed })
+      await call('savePreferences', { recentAdds: preferences.recentAdds, pluginsNoticed: preferences.pluginsNoticed })
+    } finally {
+      await other.close()
+    }
+  })
+
   it.each(['viewer', 'editor'] as const)('sends a %s only the channels it may see, no admin one', async (role) => {
     const { token } = await makeToken([...ROLES[role]])
     const guest = await openStream(undefined, token)
@@ -1397,6 +1411,15 @@ describe('a gateway naming the person a request is for', () => {
     expect([await sky(a), await sky(b), await sky(null)]).toEqual([!mine.sky, mine.sky, mine.sky])
   })
 
+  it('keeps both of two defaults for new pictures one person changed on two pages, and leaves the others', async () => {
+    const member = person('a', [...ROLES.member])
+    const settings = async () => ((await at(gated.url, TOKEN, member, 'session')).body as Session).settings
+    const before = await settings()
+    const changes = [{ count: 4 }, { width: 512 }]
+    const saved = await Promise.all(changes.map((change) => at(gated.url, TOKEN, member, 'saveSettings', change)))
+    expect([saved.map((s) => s.status), await settings()]).toEqual([[200, 200], { ...before, count: 4, width: 512 }])
+  })
+
   it('saves a member’s own preferences and leaves the machine’s as they are, however old the page’s copy', async () => {
     const member = person('a', [...ROLES.member])
     const mine = ((await at(gated.url, TOKEN, member, 'session')).body as Session).preferences
@@ -1638,7 +1661,7 @@ describe('a gateway naming the person a request is for', () => {
           ask.op === 'person'
             ? (people.get(ask.account) ?? {})
             : ask.op === 'patch'
-              ? { ...people.get(ask.account), ...ask.patch }
+              ? patched(people.get(ask.account) ?? {}, ask.patch)
               : ask.op === 'create'
                 ? { navigate: '/p/0123456789abcdef/' }
                 : ask.op === 'list'

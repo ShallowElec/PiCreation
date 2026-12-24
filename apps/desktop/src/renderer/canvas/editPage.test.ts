@@ -71,10 +71,10 @@ const builtIn = available(
   ),
 )
 it.each([
-  [1600, 971, '指令编辑 局部重绘 | 扩图 裁剪 | 抠图 | 放大 调整', 'own'],
-  [1024, 640, '指令编辑 局部重绘 | 扩图 裁剪 | 抠图 | 放大 调整', 'own'],
+  [1600, 971, '指令编辑 局部重绘 擦除 | 扩图 裁剪 | 抠图 | 放大 调整', 'own'],
+  [1024, 640, '指令编辑 局部重绘 擦除 | 扩图 裁剪 | 抠图 | 放大', '调整 own'],
   // Under 900 px the open panel is a sheet over the page's lower part.
-  [880, 640, '指令编辑', '局部重绘 扩图 裁剪 抠图 放大 调整 own'],
+  [880, 640, '指令编辑', '局部重绘 擦除 扩图 裁剪 抠图 放大 调整 own'],
 ])('in a window of %i × %i the rail holds %s, and its 更多 %s', (w, h, shown, listed) => {
   const { groups, more } = fitRail(railOf(builtIn, 'image'), h - sheetHeight({ w, h }, true))
   const names = (tools: StepDef[]) => tools.map((c) => c.data.name).join(' ')

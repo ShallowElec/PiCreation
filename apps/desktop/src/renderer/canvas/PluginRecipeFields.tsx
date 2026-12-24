@@ -72,10 +72,10 @@ const shown = (value: unknown): string => (typeof value === 'object' && value !=
 
 /**
  * The fields of one plugin's section, each under its group's heading where the group changes, after why their values do
- * not fit them. `set` changes one field's value. While the plugin is off or missing its kept values are shown instead,
+ * not fit them. `set` changes one field's value, `was` being what a field of words had as the person began. While the plugin is off or missing its kept values are shown instead,
  * unchangeable.
  */
-export function PluginFieldRows({ group, set }: { group: PluginFields; set(field: string, value: Value): void }): ReactNode {
+export function PluginFieldRows({ group, set }: { group: PluginFields; set(field: string, value: Value, was?: Value): void }): ReactNode {
   if (group.missing) {
     const title = (key: string) => group.fields.find((f) => f.id === key)?.field.title ?? key
     return (
@@ -99,7 +99,7 @@ export function PluginFieldRows({ group, set }: { group: PluginFields; set(field
           <Fragment key={id}>
             {headed && <h4 className="inspector-subhead">{heading}</h4>}
             {/* A plain field gives words, a number or on and off: values a recipe holds as they are. */}
-            <PlainField field={field} value={value} onChange={(v) => set(id, v as Value)} />
+            <PlainField field={field} value={value} onChange={(v, was) => set(id, v as Value, was as Value | undefined)} />
           </Fragment>
         )
       })}

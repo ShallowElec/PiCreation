@@ -4,20 +4,21 @@ import type { NamedPlace } from '@picreation/kernel/shared/places'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { act } from 'react'
-import { afterEach, expect, it, vi } from 'vitest'
-import { setSteps } from '../actions'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
+import { undo } from '../actions'
 import { api } from '../bridge'
-import { mount } from '../fakeDom'
+import { commandsOf, mount } from '../fakeDom'
+import { SaveProblem } from '../film/SaveProblem'
 import { Store } from '../store'
 import { storyOf } from '../storyboard/fakeStory'
 import { toast } from '../toast'
-import { left, saveAll } from '../unsaved'
+import { endsInEdit, left, saveAll } from '../unsaved'
 import { EditHead, HeldName } from './EditHead'
 import { EditTool, type StepKinds } from './EditLayer'
 import { EditPanel } from './EditPanel'
 import { useEditing } from './hooks/useEditMode'
 import { MarkStrip } from './MarkStrip'
-import { invertMask } from './MaskTool'
+import { chooseMaskMode, invertMask } from './MaskTool'
 import { markedPart, tilePart } from './PictureResults'
 import { StateRow } from './StateRow'
 import { keyHandlers } from './useCanvasKeys'
@@ -115,12 +116,13 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
   const store = new Store(
     {
       document: { nodes: { p: node }, edges: {} },
+      project: { dir: '/projects/sea' },
       // The changes are in that this test and those before it sent (`executed`), which a run waits for.
       rev: more.rev ?? 1,
       runs: more.run ? [more.run] : [],
       openRequests: more.requests ?? [],
       backend: {
-        models: more.models ?? [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: [] }],
+        models: more.models ?? [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['text-to-image'] }],
         backends: [
           {
             id: 'one',
@@ -135,7 +137,9 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
       models: { models: [] },
       plugins: { plugins: [{ id: 'test', name: 'T', state: 'active', enabled: true }], problems: [] },
       contributions: { entries: more.gone ? [] : [contribution] },
-      preferences: { keys: {} },
+      envs: [],
+      components: [],
+      preferences: { keys: {}, taskModels: {} },
       principal: { scopes: more.scopes ?? ['view', 'edit', 'run', 'own', 'admin'] },
       settings: { model: 'm' },
     } as unknown as Session,
@@ -160,7 +164,7 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
           {page.held !== null && <HeldName view={view} at={() => null} name={page.held} />}
           <MarkStrip store={store} page={page} />
           <EditPanel store={store} page={page} kinds={kinds} />
-          <StateRow store={store} id="p" chosen={page.at.card} open={page.do.look} />
+          <StateRow store={store} id="p" chosen={page.at.card} open={page.do.look} update={page.do.update} />
         </div>
       )
     )
@@ -190,17 +194,6 @@ async function open({ steps = [paint({ text: '金色' })], data = {}, outputs = 
 const executed = () => vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: null })
 const check = (more: Partial<StepCheck> = {}): StepCheck => ({ id: 's', costs: [], ...more })
 const failed = (more: object = {}): RunState => ({ node: 'p', state: 'failed', kind: 'steps', message: '显存不足', ...more })
-
-it('says that a change did not get into the project and why, and sends it again', async () => {
-  const execute = vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
-  const { page, at, later } = await open({ checks: [check()] })
-  await page.settle(() => at()?.writer.set({ text: '银色' }))
-  expect(page.text()).toContain('没有保存：磁盘已满')
-  execute.mockResolvedValue({ ok: true, rev: 0, result: null })
-  await page.click('重试')
-  await later()
-  expect(page.text()).not.toContain('没有保存')
-})
 
 it.each([
   ['a step that is off', { steps: [{ ...paint({ text: '金色' }), on: false }] }, '已停用', '启用'],
@@ -279,23 +272,21 @@ it.each([
   expect(page.text()).toContain(detail)
 })
 
-it('keeps behind 详情 what the system said of a stroke that is lost, on the page and in the toast once it is left', async () => {
-  const { page, at, end } = await stroking()
+it('keeps behind 详情 what the system said of a stroke that is lost', async () => {
+  const { page, end } = await stroking()
   await end(new KernelError('unavailable', '无法保存选区', { detail }))
   expect(page.text()).toContain('没有保存：无法保存选区')
   expect(page.text()).not.toContain(detail)
   await page.click('详情')
   expect(page.text()).toContain(detail)
-  await page.settle(() => at()!.do.take(OTHER))
-  expect(vi.mocked(toast).mock.calls.at(-1)).toEqual(['更改没有保存：无法保存选区', 8000, undefined, detail])
 })
 
 it('keeps behind 详情 what the system said of an object that could not be found', async () => {
   vi.spyOn(api, 'selectObject').mockRejectedValue(new KernelError('unavailable', '无法选择对象', { detail }))
   const models = [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['segment'] }]
-  const { page, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, models })
+  const { page, store, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, models })
   await page.click('选择对象')
-  const tool = mount(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
+  const tool = mount(<EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
   await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
   await page.settle()
   expect(page.text()).toContain('无法选择对象')
@@ -342,21 +333,101 @@ const MARKED = {
   settings: { mask: { type: 'mask', required: '在图上涂出要重绘的部分' }, seed: { type: 'seed' } },
 }
 it('takes a press right after a stroke, and runs once the stroke is stored', async () => {
-  executed().mockResolvedValue({ ok: true, rev: 0, result: null })
-  const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const checks = [check({ blocker: '在图上涂出要重绘的部分' })]
-  const { page, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, checks })
+  const { page, store, at } = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true, checks })
+  const { run } = kernelOf(store)
   const stored = Promise.withResolvers<void>()
-  await page.settle(() => at()!.writer.wait('mask', stored.promise, () => stored.promise))
+  await page.settle(() => at()!.set.once(stored.promise, () => stored.promise))
   expect(page.text()).not.toContain('在图上涂出')
   await page.click('重绘')
   expect(run).not.toHaveBeenCalled()
   await page.settle(() => {
-    at()!.writer.set({ mask: asset('d') })
+    at()!.set.now({ mask: asset('d') })
     stored.resolve()
   })
   expect(run.mock.calls.map(([node, step]) => [node, step])).toEqual([['p', 's']])
 })
+
+/** A press of the button of step `s`, marked in hand, while a stroke of it is still being stored; `end` stores it. */
+async function pressedOnStroke() {
+  vi.mocked(toast).mockClear()
+  const opened = await open({ steps: [paint({ mask: null })], data: MARKED, hand: true })
+  const { page, store, at } = opened
+  const stroke = Promise.withResolvers<void>()
+  const kernel = kernelOf(store)
+  const { set } = at()!
+  const press = async () => {
+    await page.settle(() => set.once(stroke.promise, () => stroke.promise))
+    await page.click('重绘')
+  }
+  const end = () =>
+    page.settle(() => {
+      set.now({ mask: asset('d') }, { mask: null })
+      stroke.resolve()
+    })
+  return { ...opened, kernel, press, end }
+}
+const told = () => vi.mocked(toast).mock.calls.map(([text]) => text)
+
+it.each([
+  ['pressed without a connection', true],
+  ['whose connection is lost while it waits', false],
+])('starts nothing of a button %s, though it is back before the stroke is stored, and says so at once', async (_, isBefore) => {
+  const { page, store, kernel, press, end } = await pressedOnStroke()
+  const cut = () => page.settle(() => store.set({ online: false }))
+  if (isBefore) await cut()
+  await press()
+  if (!isBefore) await cut()
+  await page.settle()
+  expect(told()).toEqual(['未连接，未运行'])
+  await page.settle(() => store.set({ online: true }))
+  await end()
+  expect([kernel.step().settings['mask'], kernel.run.mock.calls, told().length]).toEqual([asset('d'), [], 1])
+})
+
+it('makes no step of a tool whose button is pressed without a connection, and says so', async () => {
+  vi.mocked(toast).mockClear()
+  const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.do.take(KIND))
+  await page.settle(() => at()!.set.now({ text: '金色' }))
+  await page.settle(() => store.set({ online: false }))
+  await page.click('重绘')
+  expect([told(), kernel.execute.mock.calls.length, kernel.run.mock.calls]).toEqual([['未连接，未运行'], 1, []])
+})
+
+it.each<[string, (kernel: ReturnType<typeof kernelOf>) => void, string]>([
+  ['sets its words', (kernel) => kernel.change(paint({ mask: null, text: '夜' })), '参数刚有变化，未运行'],
+  ['deletes it', (kernel) => kernel.change(null), '步骤已删除，未保存的改动已丢弃'],
+])('does not run a step as someone else %s while the press waits for a stroke, and says so once', async (_, change, says) => {
+  const { page, store, kernel, press, end } = await pressedOnStroke()
+  await press()
+  await page.settle(() => {
+    store.set({ rev: 2 })
+    change(kernel)
+  })
+  await end()
+  await page.settle()
+  expect([told(), kernel.run.mock.calls]).toEqual([[says], []])
+})
+
+it.each(['stale', 'failed'] as const)(
+  'makes a tool a step only of the picture as the page has it: %s, it says so and runs nothing',
+  async (code) => {
+    vi.mocked(toast).mockClear()
+    const { page, store, at } = await open({ steps: [], state: null, data: SEEDED, rev: 0 })
+    const { execute, run } = kernelOf(store)
+    await page.settle(() => at()!.do.take(KIND))
+    await page.settle(() => at()!.set.now({ text: '金色' }))
+    execute.mockImplementation(() => {
+      store.set({ rev: 1 })
+      return Promise.resolve({ ok: false, code, rev: 1, message: 'this picture has no step r' })
+    })
+    await page.click('重绘')
+    expect(execute.mock.lastCall![0]).toMatchObject({ command: 'image.putStep', baseRev: 0 })
+    expect([told(), run.mock.calls]).toEqual([['参数刚有变化，未运行'], []])
+  },
+)
 
 /** The tool that marks a part in hand, its mask `d` set, and a stroke still being stored: `end` stores mask `e`, or fails. */
 async function stroking() {
@@ -364,30 +435,50 @@ async function stroking() {
   const { page, store, at } = opened
   kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  const { writer } = at()!
-  await page.settle(() => writer.set({ mask: asset('d') }))
+  const { set } = at()!
+  await page.settle(() => set.now({ mask: asset('d') }))
   const stroke = Promise.withResolvers<void>()
-  await page.settle(() => writer.wait('mask', stroke.promise, () => stroke.promise))
-  const end = (failed?: Error) =>
-    page.settle(() => {
-      if (failed) return stroke.reject(failed)
-      writer.set({ mask: asset('e') })
-      stroke.resolve()
-    })
+  const stored = async () => set.now({ mask: asset('e') })
+  await page.settle(() => set.once(stroke.promise.then(stored), stored))
+  const end = (failed?: Error) => page.settle(() => (failed ? stroke.reject(failed) : stroke.resolve()))
   return { ...opened, end }
 }
 
+it.each([
+  ['重试', (page: Awaited<ReturnType<typeof stroking>>['page']) => page.click('重试'), 0],
+  ['the button', (page: Awaited<ReturnType<typeof stroking>>['page']) => page.click('重绘'), 1],
+])('says that a stroke could not be stored and why, holds 反选 meanwhile, and stores it again with %s', async (_, press, runs) => {
+  vi.mocked(invertMask).mockReset()
+  const { page, at, end } = await stroking()
+  await end(new Error("ENOSPC: no space left on device, open 'x'"))
+  await page.click('反选')
+  expect([page.text().includes('没有保存：磁盘空间不足'), left()]).toEqual([true, ['「p」的局部重绘：磁盘空间不足，腾出空间后重试']])
+  expect(invertMask).not.toHaveBeenCalled()
+  await press(page)
+  expect([page.text().includes('没有保存'), left(), at()!.link?.step.settings['mask']]).toEqual([false, [], asset('e')])
+  expect(vi.mocked(api.runSteps)).toHaveBeenCalledTimes(runs)
+})
+
+/** A picture the page loads, which is there at once. */
+class LoadedImage {
+  onload = () => undefined
+  decode = () => Promise.resolve()
+  set src(_: string) {
+    queueMicrotask(() => this.onload())
+  }
+}
+
 it('keeps every stroke painted while the project’s answers to the strokes before it are late', async () => {
-  vi.stubGlobal('Image', class {})
+  vi.stubGlobal('Image', LoadedImage)
   const { page, store, at } = await open({ steps: [], state: null, data: MARKED })
   const { execute, step } = kernelOf(store)
   const put = execute.getMockImplementation()!
   const answers: (() => void)[] = []
   execute.mockImplementation((sent) => new Promise((resolve) => answers.push(() => resolve(put(sent)))))
   const files: ((asset: string) => void)[] = []
-  vi.spyOn(api, 'importImage').mockImplementation(() => new Promise((resolve) => files.push(resolve)))
+  vi.spyOn(api, 'storePicture').mockImplementation(() => new Promise((resolve) => files.push(resolve)))
   await page.settle(() => at()!.do.take(KIND))
-  const drawn = () => <EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />
+  const drawn = () => <EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />
   const tool = mount(drawn())
   const stroke = async () => {
     const sent = files.length
@@ -409,6 +500,297 @@ it('keeps every stroke painted while the project’s answers to the strokes befo
   await comes(() => answers[1]!())
   await comes(() => answers[2]?.())
   expect(step().settings['mask']).toBe(asset('f'))
+})
+
+/**
+ * The tool that marks a part, new or of the step `of`, drawn on the picture; `stroke` paints one and `files` stores the
+ * masks of them, in order.
+ */
+async function painting(of?: Step, more: Setup = {}) {
+  vi.stubGlobal('Image', LoadedImage)
+  const models = [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['segment'] }]
+  const opened = await open({ ...(of ? { steps: [of], hand: true } : { steps: [], state: null }), data: MARKED, models, ...more })
+  const { page, store, at } = opened
+  const files: PromiseWithResolvers<string>[] = []
+  vi.spyOn(api, 'storePicture').mockImplementation((_, over) => {
+    const file = Promise.withResolvers<string>()
+    over.addEventListener('abort', () => file.reject(over.reason as Error))
+    files.push(file)
+    return file.promise
+  })
+  const kernel = kernelOf(store)
+  if (!of) await page.settle(() => at()!.do.take(KIND))
+  const drawn = () => <EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />
+  const tool = mount(drawn())
+  /** Draws the tool as the page is by now. */
+  const redraw = () => tool.show(drawn())
+  const stroke = async () => {
+    const sent = files.length
+    for (const type of ['pointerdown', 'pointerup']) await tool.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+    await vi.waitFor(() => expect(files).toHaveLength(sent + 1))
+  }
+  return { ...opened, kernel, tool, redraw, files, stroke }
+}
+
+it.each([
+  ['我的', 'd'],
+  ['对方的', 'e'],
+])('keeps a stroke still being stored as someone else’s mask comes, and asks whose stays: %s', async (whose, mask) => {
+  const { page, store, kernel, redraw, files, stroke } = await painting(paint({ mask: null }))
+  await stroke()
+  await page.settle(() => kernel.change(paint({ mask: asset('e') })))
+  redraw()
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  const notice = mount(<SaveProblem store={store} />)
+  expect([kernel.execute.mock.calls, notice.said()]).toEqual([[], ['我的已修改', '对方的已修改']])
+  await notice.click(`${whose}已修改`)
+  await page.settle()
+  expect([kernel.step().settings['mask'], notice.said()]).toEqual([asset(mask), []])
+})
+
+it('has nothing left of a stroke still being stored once 清除 is pressed', async () => {
+  const { page, kernel, redraw, files, stroke } = await painting(paint({ mask: asset('c') }))
+  await stroke()
+  await page.click('清除')
+  redraw()
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  expect([kernel.step().settings['mask'], left()]).toEqual([null, []])
+})
+
+it('waits for a mask whose upload is never answered only until the next stroke, whose mask the step runs with', async () => {
+  const { page, kernel, files, stroke } = await painting()
+  await stroke()
+  await page.click('重绘')
+  expect(kernel.run).not.toHaveBeenCalled()
+  await stroke()
+  await page.settle(() => files[1]!.resolve(asset('e')))
+  await page.settle()
+  expect([kernel.step().settings['mask'], kernel.run.mock.calls.length]).toEqual([asset('e'), 1])
+})
+
+/** The tool marking a part, whose mask is `c`, with an object clicked that the engine has not found yet: `found` finds it. */
+async function finding(of = paint({ mask: asset('c') }), more: Setup = {}) {
+  const opened = await painting(of, more)
+  const { page, tool } = opened
+  const looking = Promise.withResolvers<string>()
+  vi.spyOn(api, 'selectObject').mockReturnValue(looking.promise)
+  vi.stubGlobal('ImageData', class {})
+  onTestFinished(() => chooseMaskMode('brush'))
+  await page.click('选择对象')
+  await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.settle()
+  const found = () => page.settle(() => looking.resolve(asset('b')))
+  return { ...opened, found, lost: () => page.settle(() => looking.reject(new Error('无法选择对象'))) }
+}
+
+it.each<[string, string | null, (opened: Awaited<ReturnType<typeof finding>>) => Promise<unknown>]>([
+  [
+    '反选',
+    'f',
+    async ({ page, found }) => {
+      const turned = Promise.withResolvers<string>()
+      vi.mocked(invertMask).mockReset().mockReturnValue(turned.promise)
+      await page.click('反选')
+      await found()
+      await page.settle(() => turned.resolve(asset('f')))
+    },
+  ],
+  ['清除', null, ({ page }) => page.click('清除')],
+  [
+    'an undo',
+    'd',
+    ({ page, store, kernel }) => {
+      vi.spyOn(api, 'undo').mockImplementation(() => {
+        kernel.change(paint({ mask: asset('d') }))
+        return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, changed: {} } as never })
+      })
+      return page.settle(() => void undo(store))
+    },
+  ],
+])('ends the search for an object with %s, whose mask stands, and asks nothing', async (_, mask, press) => {
+  const opened = await finding()
+  const { page, store, kernel, redraw, files, found } = opened
+  const during = [page.text().includes('正在分析图片…'), left()]
+  await press(opened)
+  redraw()
+  await found()
+  const notice = mount(<SaveProblem store={store} />)
+  expect({ during, after: page.text().includes('正在分析图片…') }).toEqual({ during: [true, []], after: false })
+  expect([kernel.step().settings['mask'], files.length, notice.said(), left()]).toEqual([mask && asset(mask), 0, [], []])
+})
+
+it('turns the mask round with a stroke painted after an object was given up that is still being looked for', async () => {
+  vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
+  const { page, kernel, redraw, files, stroke } = await finding()
+  await page.click('画笔')
+  redraw()
+  await stroke()
+  await page.click('反选')
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  redraw()
+  expect([vi.mocked(invertMask).mock.calls.map(([mask]) => mask), kernel.step().settings['mask'], left()]).toEqual([
+    [asset('d')],
+    asset('f'),
+    [],
+  ])
+})
+
+it('turns the mask round with the object found first, still being stored, while a second is looked for', async () => {
+  vi.mocked(invertMask).mockReset().mockResolvedValue(asset('f'))
+  const { page, tool, files, found } = await finding()
+  await found()
+  await vi.waitFor(() => expect(files).toHaveLength(1))
+  vi.mocked(api.selectObject).mockReturnValue(new Promise(() => undefined))
+  await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.click('反选')
+  expect(invertMask).not.toHaveBeenCalled()
+  await page.settle(() => files[0]!.resolve(asset('d')))
+  expect(vi.mocked(invertMask).mock.calls.map(([mask]) => mask)).toEqual([asset('d')])
+})
+
+const DONE = paint({ mask: asset('c'), seed: 7 })
+it.each<[string, Step, Setup]>([
+  ['has no mask yet', paint({ mask: null }), { checks: [check({ blocker: '在图上涂出要重绘的部分' })] }],
+  ['would come out the same', DONE, { checks: [check()], outputs: { s: ran(DONE) } }],
+])('leaves the button of a step that %s on while its object is being looked for', async (_, step, more) => {
+  const { button } = await finding(step, more)
+  expect(button()!['aria-disabled']).toBeUndefined()
+})
+
+it('offers to load a mask again that did not load', async () => {
+  const { page, kernel, redraw } = await painting(paint({ mask: null }))
+  let lost = true
+  vi.stubGlobal(
+    'Image',
+    class extends LoadedImage {
+      onerror = () => undefined
+      override set src(_: string) {
+        queueMicrotask(() => (lost ? this.onerror() : this.onload()))
+      }
+    },
+  )
+  await page.settle(() => kernel.change(paint({ mask: asset('e') })))
+  await page.settle(redraw)
+  expect(page.text()).toContain('选区加载失败')
+  lost = false
+  await page.click('重试')
+  expect(page.text()).not.toContain('选区加载失败')
+})
+
+it.each([[['重绘']], [['全部更新']], [['重绘', '全部更新']], [['全部更新', '重绘']]])(
+  'runs once for %j pressed while an object is being looked for, with it, once that is found and stored',
+  async (names) => {
+    const { page, kernel, files, found } = await finding()
+    for (const name of names) await page.click(name)
+    expect(kernel.run).not.toHaveBeenCalled()
+    await found()
+    await vi.waitFor(() => expect(files).toHaveLength(1))
+    await page.settle(() => files[0]!.resolve(asset('d')))
+    await page.settle()
+    expect([kernel.step().settings['mask'], kernel.run.mock.calls.length]).toEqual([asset('d'), 1])
+  },
+)
+
+const GIVEN_UP = ['is given up', ({ page }: Awaited<ReturnType<typeof finding>>) => page.click('画笔'), ['选择对象已取消，未运行']] as const
+const NOT_FOUND = ['is not found', ({ lost }: Awaited<ReturnType<typeof finding>>) => lost(), ['没有选中对象，未运行']] as const
+it.each([
+  ['重绘', ...NOT_FOUND],
+  ['全部更新', ...NOT_FOUND],
+  ['重绘', ...GIVEN_UP],
+  ['全部更新', ...GIVEN_UP],
+])('%s runs nothing where the object it waits for %s', async (name, _, ends, said) => {
+  vi.mocked(toast).mockClear()
+  const opened = await finding()
+  await opened.page.click(name)
+  await ends(opened)
+  await opened.page.settle()
+  expect([opened.kernel.run.mock.calls, told()]).toEqual([[], said])
+})
+
+type Finding = Awaited<ReturnType<typeof finding>>
+const WAYS_BACK: [string, (opened: Finding) => Promise<unknown>][] = [
+  ['清除', ({ page }) => page.click('清除')],
+  [
+    '撤销',
+    ({ page, store, kernel }) => {
+      vi.spyOn(api, 'undo').mockImplementation(() => {
+        kernel.change(paint({ mask: asset('c') }))
+        return Promise.resolve({ ok: true, rev: 1, result: { label: '涂抹', kept: 0, changed: {} } as never })
+      })
+      return page.settle(() => void undo(store))
+    },
+  ],
+]
+it.each(['重绘', '全部更新'].flatMap((name) => WAYS_BACK.map((back) => [name, ...back] as const)))(
+  '%s runs nothing once the found object it waits for is taken back with %s, and says so',
+  async (name, _, back) => {
+    vi.mocked(toast).mockClear()
+    const opened = await finding()
+    const { page, kernel, files, found, redraw } = opened
+    await found()
+    await vi.waitFor(() => expect(files).toHaveLength(1))
+    await page.click(name)
+    await back(opened)
+    redraw()
+    await page.settle(() => files[0]!.resolve(asset('d')))
+    await page.settle()
+    expect([told(), kernel.run.mock.calls]).toEqual([['参数刚有变化，未运行'], []])
+  },
+)
+
+it.each(['重绘', '全部更新'])('%s runs nothing while what looks for the object clicked is still to be fetched', async (name) => {
+  vi.mocked(toast).mockClear()
+  const { page, store, kernel, tool, redraw } = await painting(paint({ mask: asset('c') }), { models: [] })
+  await page.settle(() => store.set(lackingFor(store, 'segment')))
+  onTestFinished(() => chooseMaskMode('brush'))
+  await page.click('选择对象')
+  await page.settle(redraw)
+  await tool.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
+  await page.click(name)
+  const during = [kernel.run.mock.calls.length, told()]
+  await page.click('画笔')
+  await page.click(name)
+  await page.settle()
+  expect([during, kernel.run.mock.calls.length]).toEqual([[0, ['没有选中对象，未运行']], 1])
+})
+
+it.each([
+  ['alone', 0],
+  ['with the one painted then', 1],
+])('keeps a stroke still being stored as its picture gets another size, %s', async (_, more) => {
+  const { page, at, store, kernel, tool, files, stroke } = await painting(paint({ mask: null }))
+  await stroke()
+  /** The pictures drawn on the canvases made from here on. */
+  const drawn: unknown[] = []
+  const make = document.createElement
+  vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+    const node = make(tag) as HTMLCanvasElement
+    if (tag !== 'canvas') return node
+    const context = node.getContext('2d') as unknown as Record<string, unknown>
+    const draws = { drawImage: (picture: unknown) => drawn.push(picture) } as Record<string, unknown>
+    return Object.assign(node, { getContext: () => new Proxy(draws, { get: (own, name: string) => own[name] ?? context[name] }) })
+  })
+  const frame = { ...at()!.link!.in!, width: 800, height: 600 }
+  tool.show(<EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={frame} />)
+  expect(drawn).toEqual([expect.objectContaining({ nodeName: 'CANVAS' })])
+  for (let i = 0; i < more; i++) await stroke()
+  await page.settle(() => files[more]!.resolve(asset('d')))
+  expect([kernel.step().settings['mask'], mount(<SaveProblem store={store} />).said()]).toEqual([asset('d'), []])
+})
+
+it('stores a stroke again that could not be stored before its tool was left', async () => {
+  const { page, at, kernel, tool, files, stroke } = await painting()
+  vi.mocked(toast).mockClear()
+  await stroke()
+  await page.settle(() => at()!.do.look(null))
+  tool.show(null)
+  await page.settle(() => files[0]!.reject(new Error('磁盘已满')))
+  // The header says so for as long as it lasts: a toast would only name no picture.
+  expect([left(), told()]).toEqual([['「p」的局部重绘：磁盘已满'], []])
+  const saving = saveAll()
+  await vi.waitFor(() => expect(files).toHaveLength(2))
+  await page.settle(() => files[1]!.resolve(asset('e')))
+  expect([await saving, kernel.step().settings['mask']]).toEqual([[], asset('e')])
 })
 
 it('turns the mask round with the stroke that is still being stored', async () => {
@@ -438,34 +820,26 @@ it('makes no step when the object pressed for was not found, and says again what
   const { page, at } = await open({ steps: [], data: MARKED, state: null })
   await page.settle(() => at()!.do.take(KIND))
   const looking = Promise.withResolvers<void>()
-  await page.settle(() => at()!.writer.wait('mask', looking.promise, () => looking.promise))
+  await page.settle(() => at()!.set.once(looking.promise, () => looking.promise))
   await page.click('重绘')
   await page.settle(() => looking.resolve())
   expect([execute.mock.calls.length, run.mock.calls.length]).toEqual([0, 0])
   expect(page.text()).toContain('在图上涂出要重绘的部分')
 })
 
-it('says that words typed right before their step was left did not get into the project, as its panel is gone by then', async () => {
-  vi.mocked(toast).mockClear()
-  vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
-  const { page, at, later } = await open({ checks: [check()] })
-  await page.settle(() => at()?.writer.type({ text: '银色' }))
-  await page.settle(() => at()?.do.look(null))
+it('words typed right before their step was left wait with the window’s other edits until the project has them', async () => {
+  const { page, store, at, later } = await open({ checks: [check()] })
+  const { execute, step } = kernelOf(store)
+  const put = execute.getMockImplementation()!
+  execute.mockRejectedValue(new Error('network error'))
+  await page.settle(() => at()!.set.typed({ text: '银色' }))
+  await page.settle(() => at()!.do.look(null))
   await later()
-  expect(vi.mocked(toast).mock.calls.at(-1)?.[0]).toBe('更改没有保存：磁盘已满')
-})
-
-it('words that could not be saved wait with the window’s other edits, by their step’s name and why, and are saved with them', async () => {
-  const execute = vi.spyOn(api, 'execute').mockRejectedValue(new Error('磁盘已满'))
-  const { page, at, later } = await open({ checks: [check()] })
-  await page.settle(() => at()?.writer.type({ text: '银色' }))
-  const typed = left()
-  await later()
-  const refused = left()
-  execute.mockResolvedValue({ ok: true, rev: 0, result: null })
+  const lost = left()
+  execute.mockImplementation(put)
   const saving = saveAll()
   await page.settle()
-  expect([typed, refused, await saving, left()]).toEqual([['局部重绘：正在保存'], ['局部重绘：磁盘已满'], [], []])
+  expect([lost, await saving, left(), step().settings]).toEqual([['「p」：未连接'], [], [], { text: '银色' }])
 })
 
 it.each<[string, Setup, string]>([
@@ -482,7 +856,7 @@ it.each<[string, Setup, string]>([
   ).toEqual(['原图', name])
   await page.click('更多')
   await page.click('移除')
-  expect(execute.mock.calls.map(([sent]) => sent)).toEqual([{ command: 'image.setSteps', args: { id: 'p', steps: [] }, baseRev: 1 }])
+  expect(commandsOf(execute)).toEqual([{ command: 'image.setSteps', args: { id: 'p', steps: [] } }])
 })
 
 it('says under a failed run that its engine is starting again', async () => {
@@ -514,28 +888,37 @@ it('shows on 原图 the words of the shot its card is of, and makes it again wit
   expect([shown, execute.mock.calls, run.mock.calls.map(([ids]) => ids)]).toEqual(['船靠岸', [], [['p']]])
 })
 
-const choice = (...options: [number, string][]) => ({ type: 'choice', options: options.map(([value, title]) => ({ value, title })) })
+const choice = (...options: [number | string, string][]) => ({
+  type: 'choice',
+  options: options.map(([value, title]) => ({ value, title })),
+})
 const CROPS = { crop: { type: 'crop' }, rotate: choice([0, '不旋转'], [90, '顺时针 90°']), flip: { type: 'boolean' } }
 // The picture is 400×300.
-it.each<[string, object, Step['settings'], string | null]>([
-  ['its words', { size: choice([2, '2×']), text: { type: 'text' } }, { size: 2, text: '一只小船\n在海上' }, '一只小船\n在海上'],
-  ['the ratio it widened the picture to', { pad: { type: 'pad' } }, { pad: { left: 67, right: 67, top: 0, bottom: 0 } }, '16:9'],
-  ['the ratio it cut the picture to, as that stands', CROPS, { crop: { x: 0, y: 0, w: 0.75, h: 1 }, rotate: 0, flip: false }, '1:1'],
-  ['an upright ratio', CROPS, { crop: { x: 0, y: 0.125, w: 1, h: 0.75 }, rotate: 90, flip: false }, '9:16'],
-  ['how it turned a picture it cut nothing off', CROPS, { crop: null, rotate: 90, flip: false }, '顺时针 90°'],
-  ['what was picked of a few', { factor: choice([2, '2×'], [4, '4×']) }, { factor: 4 }, '4×'],
+it.each<[string, object, Step['settings'], string]>([
+  ['the ratio it widened the picture to', { pad: { type: 'pad' } }, { pad: { left: 67, right: 67, top: 0, bottom: 0 } }, '局部重绘 16:9'],
+  ['the ratio it cut the picture to', CROPS, { crop: { x: 0, y: 0, w: 0.75, h: 1 }, rotate: 0, flip: false }, '局部重绘 1:1'],
+  ['an upright ratio', CROPS, { crop: { x: 0, y: 0.125, w: 1, h: 0.75 }, rotate: 90, flip: false }, '局部重绘 9:16'],
+  ['how many times as large it made it', { factor: choice([2, '2×'], [4, '4×']) }, { factor: 4 }, '局部重绘 4×'],
+  ['nothing of a turn alone', CROPS, { crop: null, rotate: 90, flip: false }, '局部重绘'],
   [
-    'the tool alone, for no words and nothing picked',
-    { ...CROPS, text: { type: 'text' } },
-    { crop: null, rotate: 0, flip: false, text: ' ' },
-    null,
+    'nothing of what else was picked',
+    { ground: choice(['none', '透明']), text: { type: 'text' } },
+    { ground: 'none', text: ' ' },
+    '局部重绘',
   ],
-])('a card of the row says %s, and whole, after its tool, to who points at it or has it read out', async (_, fields, settings, says) => {
+])('a card of the row without words says its tool, and with it %s', async (_, fields, settings, says) => {
   const { page } = await open({ steps: [paint(settings)], data: { settings: fields }, checks: [check()] })
   const card = page.tagged('button').filter((b) => b.class === 'state-open')[1]
-  const whole = says === null ? '局部重绘' : `局部重绘：${says}`
-  expect([card?.['aria-label'], card?.['data-tip']]).toEqual([`未运行 ${whole}`, says === null ? undefined : whole])
-  expect(page.text()).toContain(`未运行${says ?? '局部重绘'}`)
+  expect([card?.['aria-label'], page.text().includes(`未运行${says}`)]).toEqual([`未运行 ${says}`, true])
+})
+
+it('a card of the row says its words, and whole, after its tool, to who points at it or has it read out', async () => {
+  const settings = { size: choice([2, '2×']), text: { type: 'text' } }
+  const { page } = await open({ steps: [paint({ size: 2, text: '一只小船\n在海上' })], data: { settings }, checks: [check()] })
+  const card = page.tagged('button').filter((b) => b.class === 'state-open')[1]
+  const whole = '局部重绘：一只小船\n在海上'
+  expect([card?.['aria-label'], card?.['data-tip']]).toEqual([`未运行 ${whole}`, whole])
+  expect(page.text()).toContain('未运行一只小船\n在海上')
 })
 
 it('keeps 全部更新 in its place through a run, off and as it read, and brings none for a run of a new step alone', async () => {
@@ -620,9 +1003,9 @@ it('tells the size a crop keeps, as its frame is dragged and once it is let go',
   executed()
   const data = { defaults: { crop: null }, settings: { crop: { type: 'crop', title: '裁剪范围' } } }
   const checks = [check({ output: { width: 400, height: 300 } })]
-  const { page, at } = await open({ steps: [paint({ crop: null })], data, hand: true, checks, rev: 0 })
+  const { page, store, at } = await open({ steps: [paint({ crop: null })], data, hand: true, checks, rev: 0 })
   expect(page.text()).toContain('尺寸400 × 300')
-  const tool = mount(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
+  const tool = mount(<EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
   const box = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }) }
   await tool.fire('pointerover', 'crop-frame', {}, box)
   /** An event of the pointer that drags the frame's top left handle, `clientX` px in from the picture's corner. */
@@ -640,8 +1023,9 @@ it.each([
   ['border', { type: 'pad', title: '扩展' }, { left: 0, top: 0, right: 0, bottom: 0 }, 'pad-handle', '+200 px'],
 ])('keeps a %s under the pointer while the picture still grows into its place', async (_, field, value, handle, says) => {
   executed()
-  const { at } = await open({ steps: [paint({ area: value })], data: { defaults: { area: value }, settings: { area: field } }, hand: true })
-  const tool = mount(<EditTool page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
+  const data = { defaults: { area: value }, settings: { area: field } }
+  const { store, at } = await open({ steps: [paint({ area: value })], data, hand: true })
+  const tool = mount(<EditTool store={store} page={at()!} rect={{ x: 0, y: 0, w: 400, h: 300 }} frame={at()!.link!.in!} />)
   let zoom = 1
   await tool.fire(
     'pointerover',
@@ -655,6 +1039,168 @@ it.each([
   // Half the picture's width from its left edge, for the crop inwards and for the border outwards.
   await pointer('pointermove', handle === 'crop-handle' ? 400 : -400)
   expect(tool.text()).toBe(says)
+})
+
+/** A cut-out step, whose engine here has its model (181 MB) still to fetch, with fal's own for a price. */
+const CUTTING = {
+  steps: [paint({ model: '' })],
+  data: {
+    name: '抠图',
+    needs: ['remove-background'],
+    defaults: { model: '' },
+    settings: { model: { type: 'model', title: '模型', task: 'remove-background' } },
+  },
+  checks: [check({ blocker: '没有能抠图的模型', cause: 'uninstalled' as const })],
+}
+/** What the kernel says of a step that draws with the picture's model, where nothing here or at a platform makes any. */
+const NO_MODEL = check({ blocker: '还没有能生成的模型', cause: 'missing' })
+const TO_FETCH = {
+  models: [{ id: 'cloud:fal:c', name: 'C', backend: 'fal', tiers: [], capabilities: ['remove-background'] }],
+  backends: [
+    {
+      id: 'onnx',
+      name: 'ONNX Runtime',
+      plugin: 'o',
+      ready: false,
+      library: {
+        items: [{ id: 'cut', kind: 'model', name: 'BiRefNet', size: 181e6, state: 'available', capabilities: ['remove-background'] }],
+      },
+    },
+    { id: 'fal', name: 'fal', plugin: 'f', ready: true, cloud: true },
+  ],
+  runsOn: {},
+} as unknown as Session['backend']
+
+it.each<[string, Setup, object]>([
+  ['the panel offers to download it, and its foot does not say why once more', {}, { offered: true, said: 0 }],
+  ['a server’s member, who may not, reads why there', { scopes: ['view', 'edit', 'run'] }, { owner: true, said: 0 }],
+  ['one kept on a platform’s model offers no download', { steps: [paint({ model: 'cloud:fal:c' })] }, { said: 1 }],
+])('a step whose engine is still to install: %s', async (_, more, shown) => {
+  const { page, store, later } = await open({ ...CUTTING, ...more })
+  await page.settle(() => store.set({ backend: TO_FETCH }))
+  await later()
+  expect({
+    offered: page.text().includes('首次使用需下载约 180 MB'),
+    owner: page.text().includes('「ONNX Runtime」：联系所有者安装用 fal'),
+    said: page.text().split('没有能抠图的模型').length - 1,
+  }).toEqual({ offered: false, owner: false, ...shown })
+})
+
+it('a step whose engine is still to install unfolds the panel, where that is offered, and it may be folded again', async () => {
+  const { page, store } = await open({ ...CUTTING, state: null })
+  await page.settle(() => store.set({ backend: TO_FETCH, inspectorFolded: true, edited: { node: 'p', step: null } }))
+  const before = store.state.inspectorFolded
+  await page.click('未安装 抠图')
+  const chosen = store.state.inspectorFolded
+  await page.settle(() => store.set({ inspectorFolded: true }))
+  expect({ before, chosen, folded: store.state.inspectorFolded }).toEqual({ before: true, chosen: false, folded: true })
+})
+
+/** An engine here with a model of 181 MB still to fetch for each of `tasks`, beside the one that is ready. */
+const lackingFor = (store: Store, ...tasks: string[]) => {
+  const items = tasks.map((task) => ({ id: task, kind: 'model', name: task, size: 181e6, state: 'available', capabilities: [task] }))
+  const engine = { id: 'onnx', name: 'ONNX Runtime', plugin: 'o', ready: false, library: { items } }
+  const { backend } = store.state
+  return { backend: { ...backend, backends: [...backend.backends, engine] } as unknown as Session['backend'] }
+}
+const ERASING = { steps: [paint({ mask: null })], data: { ...MARKED, name: '擦除', needs: ['erase'] }, hand: true }
+
+it('a step and 选择对象 in hand ask for what both lack in one card, which goes back to the step’s once it is put down', async () => {
+  const { page, store } = await open(ERASING)
+  await page.settle(() => store.set({ ...lackingFor(store, 'erase', 'segment') }))
+  const cards = () => page.text().match(/首次使用需下载约 \d+ MB/g)
+  await page.click('选择对象')
+  const both = cards()
+  await page.click('画笔')
+  expect({ both, step: cards() }).toEqual({ both: ['首次使用需下载约 360 MB'], step: ['首次使用需下载约 180 MB'] })
+})
+
+it('a folded panel opens for 选择对象 once its card asks for that too', async () => {
+  const { page, store } = await open(ERASING)
+  await page.settle(() => store.set({ ...lackingFor(store, 'erase', 'segment') }))
+  await page.settle(() => store.set({ inspectorFolded: true, edited: { node: 'p', step: null } }))
+  await page.click('选择对象')
+  expect(store.state.inspectorFolded).toBe(false)
+  await page.click('画笔')
+})
+
+it.each<[string, Setup, string[], boolean]>([
+  ['下载 of the panel, while the step lacks something', ERASING, ['erase', 'segment'], false],
+  ['the step’s own, while 选择对象 alone does', { steps: [paint({ mask: asset('f') })], data: MARKED, hand: true }, ['segment'], true],
+])('lights one button of the page: %s', async (_, setup, lacks, own) => {
+  const { page, store } = await open({ ...setup, checks: [check()] })
+  await page.settle(() => store.set({ ...lackingFor(store, ...lacks) }))
+  await page.click('选择对象')
+  const lit = page.tagged('button').filter((b) => b.class === 'edit-action' && b['aria-disabled'] === undefined)
+  expect([page.text().includes('首次使用'), lit.map((b) => b['data-edit-action'] !== undefined)]).toEqual([true, [own]])
+  await page.click('画笔')
+})
+
+it.each<[string, Setup, string, string[]]>([
+  [
+    'that there is no engine for it',
+    { ...ERASING, data: { ...MARKED, needs: ['inpaint'] }, models: [] },
+    '没有能局部重绘的模型',
+    ['引擎与平台'],
+  ],
+  [
+    'that there is no model for the picture',
+    { steps: [paint({ mask: null })], data: MARKED, hand: true, made: true, models: [], checks: [NO_MODEL] },
+    '未安装：还没有能生成的模型',
+    ['去引擎与平台'],
+  ],
+  [
+    'that its check failed',
+    { steps: [paint({ mask: null })], data: MARKED, hand: true, checks: new Error('磁盘已满') },
+    '无法检查这一步：磁盘已满',
+    ['重试'],
+  ],
+])('says %s before what is still to be marked, with the one way on', async (_, setup, why, ways) => {
+  const { page, button } = await open(setup)
+  expect(page.text()).toContain(why)
+  expect(button()?.['data-tip']).toContain(why)
+  expect(page.text()).not.toContain('在图上涂出')
+  expect(page.said()).toEqual(expect.arrayContaining(ways))
+  expect(page.text()).not.toContain('换成默认模型')
+})
+
+it.each<[string, string | null]>([
+  ['nothing is marked', null],
+  ['the mark was wiped clean, as the check says', asset('f')],
+])('asks for a click, not a stroke, with 选择对象 in hand while %s', async (_, mask) => {
+  const models = [{ id: 'm', name: 'M', backend: 'one', tiers: [], capabilities: ['segment'] }]
+  const checks = [check({ blocker: MARKED.settings.mask.required })]
+  const { page } = await open({ steps: [paint({ mask })], data: MARKED, hand: true, models, checks })
+  await page.click('选择对象')
+  const object = ['点选要重绘的对象', '在图上涂出要重绘的部分'].map((words) => page.text().includes(words))
+  await page.click('画笔')
+  expect([object, page.text().includes('在图上涂出要重绘的部分')]).toEqual([[true, false], true])
+})
+
+it('a platform named in a tool’s card is the model of that tool and of the next one taken, until then of none', async () => {
+  vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
+  const other = { ...CUTTING.data, name: '换背景' }
+  const { page, store, at } = await open({ ...CUTTING, steps: [], state: null, other })
+  kernelOf(store)
+  await page.settle(() => store.set({ backend: TO_FETCH }))
+  const model = async (kind: string) => {
+    await page.settle(() => at()!.do.take(kind))
+    return at()!.link?.step.settings['model']
+  }
+  const before = [await model(OTHER), await model(KIND)]
+  await page.click('用 fal价格未知')
+  expect({ before, named: await model(KIND), next: await model(OTHER) }).toEqual({
+    before: ['', ''],
+    named: 'cloud:fal:c',
+    next: 'cloud:fal:c',
+  })
+})
+
+it('a tool taken again after a step on a platform’s model starts on none that costs, as the person named none for the next', async () => {
+  const { page, store, at } = await open({ ...CUTTING, steps: [paint({ model: 'cloud:fal:c' })], state: null })
+  await page.settle(() => store.set({ backend: TO_FETCH }))
+  await page.settle(() => at()!.do.take(KIND))
+  expect(at()!.link?.step.settings['model']).toBe('')
 })
 
 it('leaves who may only look the picture’s states, results and words, without a button, a menu or a field to change', async () => {
@@ -685,7 +1231,7 @@ it('keeps 完成 as the button of a tool that works at once while its own change
 })
 
 it.each([
-  ['puts the settings back but not the words', 0.4, [{ strength: 1 }]],
+  ['puts the settings back but not the words', 0.4, [{ text: '金色', strength: 1 }]],
   ['is not offered while every setting is as it starts', 1, []],
 ])('还原设置 %s', async (_, strength, put) => {
   const execute = executed()
@@ -697,7 +1243,7 @@ it.each([
   await page.click('更多')
   expect(page.said().includes('还原设置')).toBe(put.length > 0)
   if (put.length) await page.click('还原设置')
-  expect(execute.mock.calls.map(([sent]) => (sent.args as { settings: object }).settings)).toEqual(put)
+  expect(execute.mock.calls.map(([sent]) => (sent.args as { steps: Step[] }).steps[0]?.settings)).toEqual(put)
 })
 
 it('choosing an older result restores that step’s variant, even when the original has only one result', async () => {
@@ -835,6 +1381,8 @@ const fal: NamedPlace = {
   card: { output: 'image', model: 'm', tier: '', width: 512, height: 512, duration: 5 },
   paid: { cost: usd(0.04) },
 }
+/** A call on it at a price nobody knows, as a step's check names it. */
+const FAL = { task: 'instruct-edit', on: 'fal', model: 'm', platform: 'fal' }
 const onFal = { to: 'fal', cost: usd(0.04), places: { 'instruct-edit': fal } }
 const WHY = '正在等待 stable-diffusion.cpp 启动'
 /** Step `id` waiting for an engine to start, in place of which the person may press fal, for `cost` or a price not known. */
@@ -843,6 +1391,7 @@ const waits = (id: string, cost?: ReturnType<typeof usd>): StepCheck => ({
   waits: { why: WHY, instead: { to: 'fal', ...(cost && { cost }), places: { 'instruct-edit': fal } } },
 })
 const atFal = (cost: ReturnType<typeof usd>[]) => ({ places: { 'instruct-edit': fal }, cost })
+const HOURLY = [{ on: 'far', model: 'm', prices: [{ tier: '', per: 'hour' as const, ...usd(2) }], requests: 1, each: usd(0.04) }]
 
 it('a step whose engine is starting says so on its card and over the button', async () => {
   const { page } = await open({ checks: [waits('s', usd(0.04))] })
@@ -877,6 +1426,7 @@ it.each<[string, StepCheck[], string | undefined]>([
   ['the sum with a step before it that costs where it is', [check({ id: 'a', costs: [usd(0.02)] })], '改用 fal · US$0.06'],
   ['its own beside a step before it that is free', [check({ id: 'a' })], '改用 fal · US$0.04'],
   ['that it is not known, where that of a step before it is not', [waits('a')], '改用 fal · 价格未知'],
+  ['that it is not known, where only a part of that is', [check({ id: 'a', costs: [usd(0.02)], unpriced: [FAL] })], '改用 fal · 价格未知'],
   ['nothing, where a step before it cannot run', [check({ id: 'a', blocker: '还没有填写指令' })], undefined],
   ['nothing, where a step before it waits and can go nowhere else', [check({ id: 'a', waits: { why: '正在等待插件启动' } })], undefined],
   [
@@ -894,20 +1444,28 @@ it.each<[string, StepCheck[], string | undefined]>([
   expect(run.mock.calls.map(([id, until]) => [id, until])).toEqual(offered ? [['p', 's']] : [])
 })
 
-it('the buttons that run several steps say what those cost together', async () => {
-  const costs = [usd(0.04)]
-  const { page, button } = await open({ steps: BEHIND, checks: [check({ id: 'r', costs }), check({ costs })] })
+it.each<[string, Partial<StepCheck>, string]>([
+  ['what those cost together', { costs: [usd(0.04)] }, 'US$0.08'],
+  ['beside it that a platform tells no price for one of them', { unpriced: [FAL] }, 'US$0.04 + 价格未知'],
+])('the buttons that run several steps say %s', async (_, last, price) => {
+  const { page, button } = await open({ steps: BEHIND, checks: [check({ id: 'r', costs: [usd(0.04)] }), check(last)] })
   const update = page.said().find((name) => name.startsWith('全部更新'))
-  expect([page.text().includes('预计花费US$0.08'), button()!['data-tip'], update]).toEqual([
+  expect([page.text().includes(`预计花费${price}`), button()!['data-tip'], update]).toEqual([
     true,
-    expect.stringContaining('预计US$0.08'),
-    '全部更新US$0.08',
+    expect.stringContaining(`预计${price}`),
+    `全部更新${price}`,
   ])
 })
 
 it.each<[string, StepCheck[] | 'asked', string | undefined, object | undefined]>([
   ['nothing where no price was shown', 'asked', undefined, undefined],
   ['the price shown', [check({ shown: { 'instruct-edit': fal }, costs: [usd(0.04)] })], undefined, { s: atFal([usd(0.04)]) }],
+  [
+    'which of the price shown a server charges by the hour, as that moves with every run there',
+    [check({ shown: { 'instruct-edit': fal }, costs: [usd(0.04)], hourly: HOURLY })],
+    undefined,
+    { s: { ...atFal([usd(0.04)]), hourly: HOURLY } },
+  ],
   [
     'the price shown, though its words were changed just before the press',
     [check({ shown: { 'instruct-edit': fal }, costs: [usd(0.04)] })],
@@ -918,7 +1476,7 @@ it.each<[string, StepCheck[] | 'asked', string | undefined, object | undefined]>
   executed().mockResolvedValue({ ok: true, rev: 0, result: null })
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const { page, at } = await open({ checks })
-  await page.settle(() => void (text !== undefined && at()!.writer.set({ text })))
+  await page.settle(() => void (text !== undefined && at()!.set.now({ text })))
   await page.click('重绘')
   await page.settle()
   expect(run.mock.calls.map(([, , options]) => options?.shown)).toEqual([shown])
@@ -927,16 +1485,15 @@ it.each<[string, StepCheck[] | 'asked', string | undefined, object | undefined]>
 it.each<[string, Setup]>([
   ['全部更新US$0.04', {}],
   ['重新生成', { state: null, made: true }],
-])('%s carries the price it was pressed at, not a dearer one that comes while a change is still being stored', async (name, setup) => {
+])('%s carries the price it was pressed at, not a dearer one that comes while a mask is still being stored', async (name, setup) => {
   const costing = (amount: number) => [check({ shown: { 'instruct-edit': fal }, costs: [usd(amount)] })]
   const steps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const made = vi.spyOn(api, 'run').mockResolvedValue({})
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: usd(0.6) })
   const { page, store, later } = await open({ ...setup, checks: costing(0.04) })
-  const stored = Promise.withResolvers<Awaited<ReturnType<typeof api.execute>>>()
-  vi.spyOn(api, 'execute').mockReturnValue(stored.promise)
+  const stored = Promise.withResolvers<void>()
+  void endsInEdit({ name: '抠图', card: 'p', place: 'x', store: () => stored.promise })
   const changed = [paint({ text: '四只小船' })]
-  await page.settle(() => void setSteps(store, 'p', changed))
   await page.click(name)
   vi.mocked(api.checkSteps).mockResolvedValue(costing(0.16))
   const { doc } = store.state
@@ -944,7 +1501,7 @@ it.each<[string, Setup]>([
   await page.settle(() => store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: changed } } } } }))
   await later()
   expect([page.said().includes('全部更新US$0.16'), steps.mock.calls, made.mock.calls]).toEqual([true, [], []])
-  await page.settle(() => stored.resolve({ ok: true, rev: 0, result: null }))
+  await page.settle(() => stored.resolve())
   await page.settle()
   const carried = [...steps.mock.calls.map(([, , how]) => how?.shown), ...made.mock.calls.map(([, how]) => how?.shown?.['p'])]
   expect(carried).toEqual([{ s: atFal([usd(0.04)]) }])
@@ -957,7 +1514,7 @@ it('重新生成 on 原图 names no price while its edit steps are still checked
   const said = page.text().includes('US$')
   await page.click('重新生成')
   await page.settle()
-  expect({ said, run: run.mock.calls }).toEqual({ said: false, run: [[['p']]] })
+  expect({ said, run: run.mock.calls }).toEqual({ said: false, run: [[['p'], undefined]] })
 })
 
 /** Steps `q`, `r`, `s` and `t`, each paid at fal, and what the check of `blocked` says keeps it from running. */
@@ -976,7 +1533,7 @@ it.each<[string, string, string | undefined, string | undefined, string[]]>([
   executed().mockResolvedValue({ ok: true, rev: 0, result: null })
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
   const { page, at } = await open(paidSteps(blocked))
-  await page.settle(() => void (text !== undefined && at()!.writer.set({ text })))
+  await page.settle(() => void (text !== undefined && at()!.set.now({ text })))
   await page.click(button)
   await page.settle()
   expect(run.mock.calls.map(([, , how]) => Object.keys(how?.shown ?? {}))).toEqual([carried])
@@ -995,12 +1552,15 @@ it('更新前面的步骤 carries the price it says, of the steps before the one
   expect([said, run.mock.calls.map(([, until, how]) => [until, Object.keys(how?.shown ?? {})])]).toEqual([true, [['r', ['q', 'r']]]])
 })
 
-it('a step stopped as it costs more than was shown asks that price of the next press, which pays it', async () => {
+it.each<[string, Partial<StepCheck>, string]>([
+  ['more than was shown', { costs: [usd(0.04)] }, '运行前显示的是 US$0.04'],
+  ['what nobody knew', { unpriced: [FAL] }, '运行前未显示价格'],
+])('a step stopped as it costs %s asks that price of the next press, which pays it', async (_, shown, why) => {
   const run = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
-  const message = '重试将改用「fal」，约 US$0.08。运行前显示的是 US$0.04'
+  const message = `重试将改用「fal」，约 US$0.08。${why}`
   const retry = { to: 'fal', cost: usd(0.08), places: { 'instruct-edit': fal } }
   const { page, button } = await open({
-    checks: [check({ shown: { 'instruct-edit': fal }, costs: [usd(0.04)] })],
+    checks: [check({ shown: { 'instruct-edit': fal }, ...shown })],
     run: failed({ step: STOPPED, message, retry }),
   })
   expect([page.text().includes(message), page.text().includes('预计花费US$0.08'), button()!['data-tip']]).toEqual([
@@ -1144,8 +1704,8 @@ function kernelOf(store: Store) {
     store.set({ doc: { ...doc, nodes: { p: { ...node, params: { ...node.params, steps: step ? [step] : [], ...more } } } } })
   }
   const execute = vi.spyOn(api, 'execute').mockImplementation((sent) => {
-    const { step, set } = sent.args as { step: Step; set?: string }
-    change(set === undefined ? { ...step, on: true } : { ...step, draft: 'owner' })
+    const { step, steps: [only] = [step] } = sent.args as { step: Step; steps?: Step[] }
+    change(only ?? null)
     return Promise.resolve({ ok: true, rev: 0, result: null })
   })
   const run = vi.spyOn(api, 'runSteps').mockImplementation((_, step) => {
@@ -1166,7 +1726,7 @@ it('looks at what a tool made once its run ends, and the tool pressed again work
   const { page, store, at } = await open({ steps: [], state: null, data })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色', strength: 0.4 }))
+  await page.settle(() => at()!.set.now({ text: '金色', strength: 0.4 }))
   await page.click('重绘')
   const step = kernel.step()
   expect([at()!.hand?.id, at()!.at.card]).toEqual([step.id, step.id])
@@ -1185,7 +1745,7 @@ it('a press undone while it runs keeps the tool in hand, whose button brings wha
   const { page, store, at, button } = await open({ steps: [], state: null, data: SEEDED })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色' }))
+  await page.settle(() => at()!.set.now({ text: '金色' }))
   await page.click('重绘')
   const { id } = kernel.step()
   const draft: Step = { ...kernel.step(), draft: 'owner' }
@@ -1201,13 +1761,13 @@ it('puts a tool away once another window of the person’s took its draft’s pl
   const { page, store, at } = await open({ steps: [], state: null, data: masked, other: masked })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色', mask: asset('d') }))
+  await page.settle(() => at()!.set.now({ text: '金色', mask: asset('d') }))
   await page.settle(() => kernel.change({ ...paint({ text: '黄昏', mask: null }, 'other'), kind: OTHER, on: false, draft: 'owner' }))
   const note = '已在另一个窗口修改'
   expect([at()!.hand, page.text().includes(note), kernel.step().id]).toEqual([null, true, 'other'])
   await page.settle(() => at()!.do.take(KIND))
   expect(page.text()).not.toContain(note)
-  await page.settle(() => at()!.writer.set({ strength: 0.4 }))
+  await page.settle(() => at()!.set.now({ strength: 0.4 }))
   expect(kernel.step().settings).toMatchObject({ text: '金色', strength: 0.4, mask: asset('d') })
 })
 
@@ -1229,7 +1789,7 @@ it('has a tool left and taken again empty once its words are undone', async () =
   const { page, store, at } = await open({ steps: [], state: null, data: SEEDED })
   const kernel = kernelOf(store)
   await page.settle(() => at()!.do.take(KIND))
-  await page.settle(() => at()!.writer.set({ text: '金色' }))
+  await page.settle(() => at()!.set.now({ text: '金色' }))
   await page.settle(() => at()!.do.look(null))
   await page.settle(() => at()!.do.take(KIND))
   const words = () => at()!.link?.step.settings['text']
@@ -1242,12 +1802,12 @@ it('has a tool left and taken again empty once its words are undone', async () =
 const NEWER = { ...SEEDED, version: 2 }
 const newer = (text: string) => ({ text, strength: 1, seed: null, model: '' })
 it('writes words typed on a step of an older version with the rest as the plugin has it now, though the step was left at once', async () => {
-  const execute = executed()
-  const { page, at, later } = await open({ data: NEWER, checks: [check({ settings: newer('金色') })] })
-  await page.settle(() => at()!.writer.type({ text: '银色' }))
+  const { page, store, at, later } = await open({ data: NEWER, checks: [check({ settings: newer('金色') })] })
+  const kernel = kernelOf(store)
+  await page.settle(() => at()!.set.typed({ text: '银色' }))
   await page.settle(() => at()!.do.look(null))
   await later()
-  expect(execute.mock.calls.map(([sent]) => sent.args)).toEqual([{ id: 'p', step: 's', version: 2, settings: newer('银色') }])
+  expect(kernel.step()).toEqual({ ...paint(newer('银色')), version: 2 })
 })
 
 it('runs a tool left by an older version of its plugin as the plugin has it now', async () => {

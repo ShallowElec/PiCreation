@@ -343,7 +343,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
     <Panel
       store={store}
       icon={video ? <Film /> : <Picture />}
-      name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => void act.rename(id, name)} />}
+      name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => act.rename(store, id, name)} />}
       deselect={deselect}
       foot={foot}
     >
@@ -607,7 +607,7 @@ export function RecipeSections({
   // The model chooser, open while a port the model cannot take asks for another model (chooseModel).
   const modelChosen = useStore(store, (s) => s.choosingModel === id)
   const choosingModel = [modelChosen, (open: boolean) => store.set({ choosingModel: open ? id : null })] as const
-  const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
+  const set = (patch: Partial<Recipe>, was?: Partial<Recipe>) => act.setRecipe(store, id, patch, was)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   const tierFailed = useStore(store, (s) => {
     const run = s.runs.get(id)
@@ -620,9 +620,11 @@ export function RecipeSections({
   const offers = offersFor(backend, recipe.model)
   const taken = takes(backend, recipe)
   const fields = modelFieldsOf(backend, recipe)
-  const setField = (id: string, value: FieldValue) => {
+  const setField = (id: string, value: FieldValue, was?: FieldValue) => {
     const field = fields?.fields.find((f) => f.id === id)
-    if (fields && field) set(fieldPatch(recipe, fields.plugin, recipe.model, { id, title: field.field.title }, value))
+    if (!fields || !field) return
+    const having = (value: FieldValue) => fieldPatch(recipe, fields.plugin, recipe.model, { id, title: field.field.title }, value)
+    set(having(value), was === undefined ? undefined : having(was))
   }
   const outputs = outputsOf(backend, recipe)
   // A text that feeds the picture's prompt shows by its own, before or after it, or in its place.
@@ -637,12 +639,7 @@ export function RecipeSections({
   const own = (
     <>
       <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
-      <Triggers
-        words={recipeTriggers(offers.loras, library, recipe.loras)}
-        prompt={text}
-        latestPrompt={() => act.latestPrompt(store, id)}
-        setPrompt={(prompt) => set({ prompt })}
-      />
+      <Triggers words={recipeTriggers(offers.loras, library, recipe.loras)} prompt={text} setPrompt={(prompt) => set({ prompt })} />
     </>
   )
   const first = (
@@ -654,7 +651,7 @@ export function RecipeSections({
               <PromptWith
                 store={store}
                 target={id}
-                onMode={locked ? undefined : (mode) => void act.joinText(id, mode)}
+                onMode={locked ? undefined : (mode) => act.joinText(store, id, mode)}
                 from={source.edge.from.node}
                 mode={source.mode}
                 prompt={text}
@@ -673,7 +670,7 @@ export function RecipeSections({
                 className="card2d-field"
                 value={recipe.negative}
                 placeholder="例如：文字、水印"
-                onCommit={(negative) => set({ negative })}
+                onCommit={(negative, was) => set({ negative }, { negative: was })}
               />,
             )}
         </Section>
@@ -772,7 +769,10 @@ export function RecipeSections({
         <Section key={group.plugin} store={store} name={group.name} icon={<Plugin />} locked={locked}>
           <PluginFieldRows
             group={group}
-            set={(key, value) => set({ plugins: { ...recipe.plugins, [group.plugin]: { ...group.values, [key]: value } } })}
+            set={(key, value, was) => {
+              const having = (value: FieldValue) => ({ plugins: { ...recipe.plugins, [group.plugin]: { ...group.values, [key]: value } } })
+              set(having(value), was === undefined ? undefined : having(was))
+            }}
           />
         </Section>
       ))}
@@ -1064,7 +1064,7 @@ function UseSettings({ store, id, made, used }: { store: Store; id: string; made
       }
       onClick={() => {
         used()
-        void act.setRecipe(store, id, patch)
+        act.setRecipe(store, id, patch)
       }}
     >
       <Copy />
@@ -1127,7 +1127,7 @@ function SharedFields({
   const shared = same((r) => r.model)
   const model = shared ? backend.models.find((m) => m.id === first.model) : undefined
   const set = (patch: Partial<Recipe>) =>
-    void act.setRecipes(
+    act.setRecipes(
       store,
       recipes.map(({ id, recipe }) => ({ id, recipe: fitChange(recipe, patch, backend) })),
     )
@@ -1206,7 +1206,7 @@ function FrameInspector({ store, frame, deselect, actions }: Props & { frame: Ex
     <Panel
       store={store}
       icon={<Frame />}
-      name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => void act.setFrame(frame.id, { name })} />}
+      name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => act.setFrame(store, frame.id, { name })} />}
       mark={<CountBadge count={frame.members.length} />}
       deselect={deselect}
       foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} actions={actions} />}

@@ -108,6 +108,14 @@
       "uses": { "segment": { "operation": "segment" } }
     },
     {
+      "id": "fal-ai/object-removal/mask",
+      "name": "Object Removal",
+      "note": "擦除选中的东西并补上背景",
+      "seconds": 10,
+      "price": [{ "amount": 0.024, "per": "run" }],
+      "uses": { "erase": { "operation": "erase" } }
+    },
+    {
       "id": "fal-ai/rife/video",
       "name": "RIFE",
       "note": "视频补帧；按算力秒计费，无法预估",
@@ -266,6 +274,30 @@
       "result": { "url": "{{job.response}}" },
       "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
       "outputs": { "list": "image", "url": "url", "mime": "content_type", "width": "width", "height": "height" }
+    },
+    "erase": {
+      "submit": {
+        "url": "/{{model}}",
+        "json": {
+          "image_url": "{{media.0.url}}",
+          "mask_url": "{{media.1.url}}",
+          "model": "best_quality",
+          "mask_expansion": 0
+        }
+      },
+      "job": { "id": "request_id", "status": "status_url", "response": "response_url", "cancel": "cancel_url" },
+      "poll": {
+        "call": { "url": "{{job.status}}" },
+        "every": 1,
+        "max": 5,
+        "status": "status",
+        "done": ["COMPLETED"],
+        "queued": ["IN_QUEUE"],
+        "error": "error"
+      },
+      "result": { "url": "{{job.response}}" },
+      "cancel": { "method": "PUT", "url": "{{job.cancel}}" },
+      "outputs": { "list": "images[]", "url": "url", "mime": "content_type", "width": "width", "height": "height" }
     },
     "interpolate": {
       "submit": {

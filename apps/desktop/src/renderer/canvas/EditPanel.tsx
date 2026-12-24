@@ -3,27 +3,34 @@
  * its foot the one bright button, named by what it does, with what that takes and costs. What keeps it from working
  * stands in a line over it (EditReason.tsx).
  */
-import { useSyncExternalStore } from 'react'
+import { useEffect } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { stillOf } from '@picreation/kernel/shared/image'
 import { offerWords } from '@picreation/kernel/shared/places'
-import { stepsOf, stepsToRun, stepSchema, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { SMALL_TOOLS } from '@picreation/kernel/shared/standing'
+import { stepsOf, stepsToRun, stepSchema, type Listed, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { fieldBlocker } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { setSince, useIsSaving } from '../film/project'
 import { Again, Check, Eye, Off, Pencil, Spark } from '../icons'
+import { openPanel } from '../panels'
 import { holds, lostStep, ordersAgain, useStore, type Store } from '../store'
+import { useIsStoring } from '../unsaved'
 import { blockedTip, ORDERS_AGAIN, Stat } from '../ui/labels'
 import { ImportedPanel, OriginalPanel } from './BasePicture'
 import { MenuAction } from './controls'
 import { cropSize, turnCrop, turnOf, turnSize, useDraggedCrop, type Crop } from './CropTool'
 import { Bright, BusyAction, PagePanel, Progress, StoppedOr } from './EditFoot'
-import { frames, inputSize, mediaOf, taskBlocker, toolIn, type FrameLink, type StepKinds } from './EditLayer'
+import { frames, inputSize, mediaOf, taskBlocker, toolIn, useToolNeeds, type FrameLink, type StepKinds } from './EditLayer'
 import { maskIn, resets, sameResult, type StepDef } from './editPage'
 import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
+import { FirstUse } from './FirstUse'
 import type { EditPage } from './hooks/useEditPage'
+import { useFindsObject, useMaskTool } from './MaskTool'
 import { MissingStep } from './MissingNode'
+import { OBJECT_TASK, runTaskOn, useTaskPlatform } from './objectPlace'
 import { PictureResults } from './PictureResults'
 import { awayTip, Estimate, useStepsPrice, waitLabel, waitTip } from './RecipeBar'
 import { StepSettings, type Sides } from './StepForm'
@@ -38,22 +45,25 @@ export function EditPanel({ store, page, kinds }: { store: Store; page: EditPage
 }
 
 function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage; link: FrameLink; kinds: StepKinds }) {
-  const { c, run, hand, writer, checks } = page
+  const { c, run, hand, checks } = page
   const { step } = link
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run')) && mayEdit
+  const mayInstall = useStore(store, (s) => holds(s, 'admin'))
   const backend = useStore(store, (s) => s.backend)
-  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
+  const selects = useMaskTool().mode === 'object' && taskBlocker(OBJECT_TASK, backend, mayInstall) === undefined
   const tool = toolIn(c)
   const field = tool?.key
-  // A stroke just let go is set once it is stored: the button counts it as there, and its press waits for it.
-  const storing = useSyncExternalStore(writer.subscribe, () => field !== undefined && writer.waitsFor(field))
-  const pending = storing || Object.keys(patch).length > 0
+  // A stroke just let go is set once it is stored, and an object clicked once it is found: the button counts either as
+  // there, and its press waits for it.
+  const marking = [useIsStoring(page.file), useFindsObject()].includes(true)
+  const isSaving = useIsSaving(store, page.node)
+  const pending = marking || isSaving
   const { links } = frames(page.p)
   const check = checks.checks.get(step.id)
   // A step saved by an older version of its plugin shows as the plugin brings it up to date.
   const older = c && step.version !== c.data.version && check?.settings
-  const settings = { ...(older ? stepSchema.shape.settings.parse(older) : step.settings), ...patch }
+  const settings = older ? { ...stepSchema.shape.settings.parse(older), ...setSince(store, page.node, step.id) } : step.settings
   // What the tool made before its press was undone comes back as it is, for nothing.
   const undone = !page.own && link.fresh && !pending
   const toRun = undone ? [] : stepsToRun(links, { until: step.id, again: true })
@@ -68,7 +78,9 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
     store,
     toRun.map((l) => {
       const c = l.step.id === step.id ? weighed(check) : checks.checks.get(l.step.id)
-      return c && asked && l === stopped ? { ...c, costs: asked.cost } : c
+      if (!c || !asked || l !== stopped) return c
+      const { unpriced: _, ...told } = c
+      return { ...told, costs: asked.cost }
     }),
   )
   // Not known in part, what it all costs is not known.
@@ -78,26 +90,39 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   // What works at once has nothing to start: its button ends it, whether the run of the last change is over or not.
   const instant = mayRun && page.instant && hand !== null && (!isBusy(run) || ofStep(page, step))
   const why = c?.enabled && mayRun && !instant && !lost ? offWhy(c) : undefined
-  const reason = useStepReason(store, page, step, settings, kinds, why)
+  const needs = useStepNeeds(store, page, settings)
+  const reason = useStepReason(store, page, step, settings, kinds, why, needs.lacks)
+  // What the step needs on this machine is told in the panel: one folded away opens for it, and stays as it is then left.
+  const { asks, both } = needs
+  useEffect(() => {
+    if (asks) openPanel(store, 'right', true)
+  }, [store, asks, both, step.id])
 
   /** Why the button of a step of `c` would do nothing, or nothing new. */
   function offWhy(c: StepDef): string | undefined {
     if (undone) return undefined
     if (!step.on) return blockedTip('off', '启用后才能运行')
-    const required = fieldBlocker(c.data, storing ? { ...settings, [field!]: settings[field!] ?? true } : settings)
-    if (required) return required
-    const needed = c.data.needs.map((task) => taskBlocker(task, backend)).find((word) => word !== undefined)
+    const needed = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((word) => word !== undefined)
     if (needed !== undefined) return needed
     if (checks.problem !== undefined) return `无法检查这一步：${checks.problem.message}`
+    const required = fieldBlocker(c.data, marking ? { ...settings, [field!]: settings[field!] ?? true } : settings)
+    // Something besides that keeps it from running, which the person mends first: nothing filled in would help.
+    if (required) return (check?.cause === 'starting' ? undefined : check?.cause && blockerWords(check)?.tip) ?? asMarked(required)
     // What was checked before the last change says nothing of what is set now.
     if (pending) return undefined
     const same = link.fresh ? sameResult(c, settings) : undefined
     if (same !== undefined || !checks.checked) return same
     if (check?.blocker !== undefined) {
       if (check.cause === 'starting') return `${check.blocker}…`
-      return check.cause === undefined ? check.blocker : blockerWords(check)?.tip
+      return check.cause === undefined ? asMarked(check.blocker) : blockerWords(check)?.tip
     }
     return undefined
+  }
+
+  /** `text`, why the button is off, as the way to mark in hand has it: with 选择对象 there is nothing to paint. */
+  function asMarked(text: string): string {
+    const marks = tool && c?.data.settings[tool.key]
+    return selects && marks?.type === 'mask' && marks.required === text ? `点选要${c?.data.verb ?? c?.data.name}的对象` : text
   }
 
   const busy = !instant && isBusy(run)
@@ -154,7 +179,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   )
   const shown = reason || busy || action || (!busy && resized)
 
-  const change = (each: (s: Step) => Step[]) => void act.setSteps(store, page.node, stepsOf(page.doc).flatMap(each))
+  const change = (each: (s: Step) => Step[]) => act.setSteps(store, page.node, stepsOf(page.doc).flatMap(each))
   const back = c ? resets(c, settings) : {}
   const menu =
     mayEdit && !busy && (page.own || Object.keys(back).length > 0)
@@ -176,7 +201,7 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
                 label="还原设置"
                 onPick={() => {
                   close()
-                  writer.set(back)
+                  page.set.now(back)
                 }}
               />
             )}
@@ -192,6 +217,15 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       menu={menu}
       {...(shown && { foot, action })}
     >
+      {c?.enabled && mayEdit && (
+        <FirstUse
+          key={needs.tasks.join()}
+          bright
+          store={store}
+          tasks={needs.tasks}
+          elsewhere={needs.platform && { ...needs.platform, onUse: () => page.set.now(needs.nameIn(needs.platform!.place)) }}
+        />
+      )}
       <PictureResults page={page} mayEdit={mayEdit} />
       {c?.enabled ? (
         <fieldset className="edit-fields" disabled={!mayEdit}>
@@ -206,6 +240,28 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
       )}
     </PagePanel>
   )
+}
+
+/** What the step of `page`, set to `settings`, needs on this machine (FirstUse.tsx), and the platform that would do it for its price. */
+function useStepNeeds(store: Store, page: EditPage, settings: Settings) {
+  const { tasks, need, both } = useToolNeeds(store, page, settings)
+  // The field that names the model of the small tool the step is, which a platform is named in from the card too.
+  const [key, task] = Object.entries(page.c?.data.settings ?? {}).flatMap(([key, f]) =>
+    f.type === 'model' && SMALL_TOOLS.has(f.task) && tasks.includes(f.task) ? [[key, f.task] as const] : [],
+  )[0] ?? ['', '']
+  return {
+    tasks,
+    both,
+    lacks: need !== undefined,
+    /** Nothing of it is on its way yet, so the person is asked. */
+    asks: need !== undefined && (!need.setup || need.setup.state === 'missing'),
+    platform: useTaskPlatform(store, task),
+    /** Has the tool run at `place` from now on, and gives the setting that has this step do so. */
+    nameIn(place: Listed): Settings {
+      runTaskOn(store, task, place)
+      return { [key]: place.model }
+    },
+  }
 }
 
 /** `check` of the tool in hand as one that can run where only a setting is lacking: what it takes is told before that is set. */
@@ -234,7 +290,7 @@ function StepBody({
   check: StepCheck | undefined
   mayEdit: boolean
 }) {
-  const { link, hand, writer } = page
+  const { link, hand, set } = page
   const tool = toolIn(c)
   // The picture the tool is on already says enough for the fields while a step before is to run first.
   const frame = link?.in
@@ -257,9 +313,9 @@ function StepBody({
         check={check}
         models={store.state.backend}
         {...(area ? { area } : {})}
-        onChange={(next) => writer.set(settled.parse(next))}
-        onType={(next, composing) => (composing ? writer.hold() : writer.type(settled.parse(next)))}
-        onLeave={() => writer.leave()}
+        onChange={(next) => set.now(settled.parse(next))}
+        onType={(next, composing) => !composing && set.typed(settled.parse(next))}
+        onLeave={set.left}
       />
       {check?.note && <p className="quiet">{check.note}</p>}
     </>

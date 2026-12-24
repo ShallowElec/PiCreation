@@ -817,6 +817,7 @@ export const STEP_ICON: Record<StepIcon, () => ReactNode> = {
   crop: Crop,
   cutout: fine('M8 4a2.1 2.1 0 1 1 0 4.2A2.1 2.1 0 0 1 8 4zM4 13.7c.2-2.3 1.7-3.5 4-3.5s3.8 1.2 4 3.5M1.9 4.6V1.9h2.7M14.1 4.6V1.9h-2.7'),
   enlarge: fine('M2.3 9.3h4.4v4.4H2.3zM2.3 6.6V2.3h11.4v11.4H9.4M7.9 8.1l3.1-3.1M8.5 4.9h2.6v2.6'),
+  erase: fine('M6.3 13.2 2.7 9.6a1 1 0 0 1 0-1.4l5.5-5.5a1 1 0 0 1 1.4 0l3.7 3.7a1 1 0 0 1 0 1.4l-5.4 5.4zM5.5 5.4l5.1 5.1M6.3 13.2h7.4'),
   expand: Expand,
   extend: fine('M2.2 4.5h6v7h-6zM10.4 8h3.4M12 6.3 13.8 8 12 9.7'),
   frames: fine('M2.2 4.5h3.2v7H2.2zM10.6 4.5h3.2v7h-3.2zM8 4v1.6M8 7.2v1.6M8 10.4V12'),

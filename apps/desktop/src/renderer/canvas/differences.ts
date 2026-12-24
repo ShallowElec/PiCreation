@@ -13,6 +13,7 @@ import {
   isStale,
   ownRecipe,
   readImage,
+  readsDepth,
   RECIPE_TITLES,
   roleName,
   runRecipe,
@@ -85,7 +86,10 @@ const SETTINGS: Partial<Record<keyof Recipe, Setting>> = {
   duration: { label: RECIPE_TITLES.duration, show: (r) => `${r.duration} 秒` },
   fps: { label: RECIPE_TITLES.fps, show: (r) => `${r.fps} 帧/秒` },
   strength: { label: RECIPE_TITLES.strength },
-  control: { label: RECIPE_TITLES.control.title, show: (r) => `${r.control.kind || '默认'} ${r.control.strength}` },
+  control: {
+    label: RECIPE_TITLES.control.title,
+    show: (r) => `${r.control.kind || '默认'} ${r.control.strength}${readsDepth(r) ? ' 照片' : ''}`,
+  },
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)

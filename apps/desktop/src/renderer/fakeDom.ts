@@ -7,7 +7,8 @@
  */
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, vi } from 'vitest'
+import { afterEach, vi, type Mock } from 'vitest'
+import type { api } from './bridge'
 
 /**
  * The roots the running test mounted, unmounted as it ends. One left mounted keeps rendering as its timers fire, and
@@ -177,11 +178,18 @@ class FakeNode {
   setSelectionRange = (at: number) => {
     this.caret = at
   }
-  getContext = () => new Proxy({}, { get: () => () => undefined })
-  toBlob(done: (blob: Blob) => void) {
-    done(new Blob([], { type: 'image/png' }))
-  }
+  // A canvas draws nothing, and what it shows is blank.
+  getContext = () => new Proxy({}, { get: (_, name) => (name === 'getImageData' ? blank : () => undefined) })
 }
+
+const blank = (_x: number, _y: number, width: number, height: number) => ({
+  data: new Uint8ClampedArray(width * height * 4),
+  width,
+  height,
+})
+
+/** The commands the page sent, without what tells the kernel which of them is which. */
+export const commandsOf = (execute: Mock<typeof api.execute>) => execute.mock.calls.map(([{ command, args }]) => ({ command, args }))
 
 /** `first` mounted on the fake DOM: rendered again with `show`, its text, and its buttons by the names they are read out by. */
 export function mount(first: ReactNode) {

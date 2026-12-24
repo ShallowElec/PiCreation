@@ -70,6 +70,30 @@ export const test = playwrightTest.extend<{ closeLeftoverApps: void }, { stopLef
   ],
 })
 
+/** What a line of the app's output starts with that holds a native question no test expected. */
+const ASKED = '[e2e] asked '
+
+/**
+ * Has the app's native questions answered at once by the button that goes on, such as 仍然退出, and said in its output:
+ * nobody is there to answer one, and the app would wait until the test's time is up. A test that expects one puts its own
+ * answer in place of this. A notice, with one button, holds up nothing unless the app waits for it (`Sync`).
+ */
+const answerQuestions = (app: ElectronApplication) =>
+  app.evaluate(({ dialog }, ASKED) => {
+    const answer = ({ message, detail, buttons = [], cancelId = 0 }: Electron.MessageBoxOptions, isNotice = false): number => {
+      if (!isNotice) console.error(ASKED + [message, detail, ...buttons].join(' ').replaceAll('\n', ' '))
+      const goesOn = buttons.findIndex((button) => /^(仍然|退出)/.test(button))
+      return goesOn < 0 ? cancelId : goesOn
+    }
+    // Given the window to ask over first, or none.
+    const options = (given: unknown[]) => given.at(-1) as Electron.MessageBoxOptions
+    dialog.showMessageBox = (...given: unknown[]) => {
+      const asks = options(given)
+      return Promise.resolve({ response: answer(asks, (asks.buttons?.length ?? 0) < 2), checkboxChecked: false })
+    }
+    dialog.showMessageBoxSync = (...given: unknown[]) => answer(options(given))
+  }, ASKED)
+
 /**
  * Playwright's `trace` option records only the browser contexts it creates itself, not an Electron app's, so each app
  * records its own trace and saves it into the test's results as it closes. `preserveOutput` in the config keeps the
@@ -91,18 +115,20 @@ async function record(app: ElectronApplication, home: string) {
   })
   // The kernel's output joins the app's; one that takes long to stop says there what it waits for.
   let output = ''
-  const unhandled: string[] = []
+  const [unhandled, asked]: [string[], string[]] = [[], []]
   for (const input of [app.process().stdout, app.process().stderr])
     if (input)
       createInterface({ input }).on('line', (line) => {
         output = `${output}${line}\n`.slice(-2000)
         if (line.includes(UNHANDLED)) unhandled.push(line)
+        if (line.startsWith(ASKED)) asked.push(line.slice(ASKED.length))
       })
   track(
     app.process(),
     () =>
       `Electron #${count}, ${phase}, context closed: ${contextClosed}, windows: ${app.windows().length}, kernel published: ${existsSync(published)}, its last output:\n${output}`,
   )
+  await answerQuestions(app)
   await context.tracing.start({ screenshots: true, snapshots: true, sources: true, title: testInfo.title })
   phase = 'running'
   open.add(app)
@@ -121,6 +147,7 @@ async function record(app: ElectronApplication, home: string) {
     phase = 'close returned'
     // The app goes on after these, as it should; a test does not. Soft, so that it hides no failure of the test itself.
     expect.soft(unhandled).toEqual([])
+    expect.soft(asked, 'native questions the test did not expect').toEqual([])
   }
 }
 

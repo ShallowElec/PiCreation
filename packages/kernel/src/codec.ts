@@ -32,8 +32,9 @@ export async function pictureSize(path: string): Promise<{ width: number; height
 }
 
 /**
- * The mask in picture file `path` as a gray PNG of `width` × `height`, white where it selects: what a backend answers
- * may be in colour, carry alpha, or come at the size its model works at. Transparency counts as not selected.
+ * The mask or depth map in picture file `path` as a gray PNG of `width` × `height`, white where it selects or is nearest:
+ * what a backend answers may be in colour, carry alpha, or come at the size its model works at. Transparency counts as
+ * black.
  */
 export async function grayMask(path: string, width: number, height: number): Promise<Uint8Array> {
   const sharp = await loadSharp()

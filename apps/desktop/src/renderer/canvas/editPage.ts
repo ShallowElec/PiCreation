@@ -24,6 +24,8 @@ export interface Hand {
   start: Settings
   /** The version of its kind `start` is of, when not the present one: of a draft left before its plugin was updated. */
   version?: number
+  /** The draft it was taken in place of, by its step. */
+  over?: string
   /** It was taken to change a step the picture has, by that step's 修改, not to make the next. */
   fix?: true
   /** Its button was pressed: the end of the run puts it away, and the step it made is looked at, unless the press was undone. */
@@ -268,7 +270,8 @@ export function handOf(
     .filter((m) => !!m)
     .find((m) => carries(p, kinds, m.after, step))
   const mask = marked ? maskIn(marked.c, marked.settings) : null
-  return { kind, id: randomId(), start: withMask(c, (!atOnce(c) && own) || c.data.defaults, mask) }
+  const start = withMask(c, (!atOnce(c) && own) || c.data.defaults, mask)
+  return { kind, id: randomId(), start, ...(draft && { over: draft.step.id }) }
 }
 
 /** `place` as it is on picture `p` now: a step may have gone since, by an undo or another person's hand. */

@@ -52,7 +52,7 @@ import type { MaterialsState } from './materials'
 import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
 import type { EngineWait, Offer } from './places'
-import type { FailedStep, Step } from './steps'
+import type { FailedStep, Kept, Step } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
 
@@ -129,6 +129,12 @@ export type UpdatePolicy = 'notify' | 'auto' | 'pinned'
  */
 export type KeyCheck =
   { state: 'valid'; balance?: Cost } | { state: 'invalid'; reason: string } | { state: 'unknown'; reason?: string; offline?: true }
+
+/** A model for an engine task on the backend that runs it, each by its id. */
+export interface TaskPlace {
+  on: string
+  model: string
+}
 
 /** A backend the plugins declare, as the 引擎与平台 place shows it. */
 export interface BackendSummary {
@@ -288,11 +294,11 @@ export interface PartlyMade {
 }
 
 /**
- * How many pictures running a card again makes that asks for `count`, after `run`: what that did not come to, while the
- * card asks for as many as it did.
+ * How many pictures running a card again, or letting its held run go on, makes that asks for `count`, after `run`: what
+ * that did not come to, while the card asks for as many as it did.
  */
 export const leftOf = (run: RunState | undefined, count: number): number =>
-  run?.state === 'failed' && run.partial?.of === count ? count - run.partial.made : count
+  run && run.state !== 'running' && run.partial?.of === count ? count - run.partial.made : count
 
 /**
  * A picture's run: `kind` is what it does, making the picture or running its edit steps. A failed one is listed only
@@ -307,17 +313,28 @@ export type RunState =
    * the place it waits its turn at, a remote machine or a cloud platform (`runs.ts`), with how many of its runs go at
    * once; absent for the kernel's machine, which runs one: a run waits only for those of its own lane. `held` says it
    * waits for a run ahead of it, maybe in another lane, to make a picture it reads, so when it starts is not its lane's
-   * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped and
-   * starts only once the person lets it go (`continueRuns`): it has no place in its lane and holds up no run.
+   * to say; the runs behind it in its lane wait with it. `paused` says it was queued when the app or kernel stopped, or is the
+   * rest of a run that was under way then, which had made `partial`. It starts only once the person lets it go
+   * (`continueRuns`): it has no place in its lane and holds up no run.
    */
-  | { node: string; state: 'queued'; kind: RunKind; cost?: Cost; lane?: RunLane; held?: true; paused?: true }
+  | {
+      node: string
+      state: 'queued'
+      kind: RunKind
+      cost?: Cost
+      lane?: RunLane
+      held?: true
+      paused?: true
+      partial?: PartlyMade
+    }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `step` is, for a run of edit steps, the one under way,
    * by its id and by its place, counting from 0, of the `count` the run goes through, with `base` when the run made the
    * picture before them, which is its first pass. `overdue` says it has taken longer than its model usually does, so it
    * tells no time left. `preview` counts the previews so far; the newest is at `previewUrl(node, preview)` until the run
    * ends. `vram` is the GPU's memory in use, for a run on this machine; `machine` the remote machine a run is on, by id,
-   * which pages tell from its state while the connection is lost. `lane` is as for a queued run. `waits` says the step it
+   * which pages tell from its state while the connection is lost. `lane` is as for a queued run. `asking` says it waits
+   * for the person to answer a question, such as what it costs, and holds up no run meanwhile. `waits` says the step it
    * is on has not begun, as it waits for an engine to start, and what the person may press to go on at once for money.
    */
   | {
@@ -334,6 +351,7 @@ export type RunState =
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
       lane?: RunLane
+      asking?: true
       waits?: EngineWait
     }
   /**
@@ -444,6 +462,12 @@ export interface Preferences {
   modelsTab: string
   /** What the canvas's add panel added last, newest first, by its rows' keys; its 最近 lists them. */
   recentAdds: string[]
+  /**
+   * What the person had a small tool (`SMALL_TOOLS`) run on last for its price, by its engine task: their yes to that
+   * model there at what it listed then, and to no other or dearer (`asksNoMore`); none once they took it back. One an
+   * older app kept has no prices, and is asked for again.
+   */
+  taskModels: Record<string, Kept>
   /** The inspector's 高级 section is open, as the person last left it: the sampler's settings and the VAE. */
   advanced: boolean
   /** The folder an export card saved to last, which its 保存到上次的文件夹 saves to again; empty until one has. */
@@ -517,6 +541,8 @@ export interface PluginInfo {
  * page and its backends in 引擎与平台 say it.
  */
 export const STRUCK_REASON = '插件进程多次崩溃，已停止运行。在「插件」中停用后再启用即可重试。'
+/** Why the backends of a plugin that did not start (`failed`) run nothing. */
+export const FAILED_REASON = '插件启动失败'
 
 /** A program kept running for a plugin, as settings show it. */
 export interface PluginProcess {
@@ -632,8 +658,10 @@ export interface EnvInfo {
   id: string
   name: string
   note?: string
-  /** About how many bytes installing it downloads, when its plugin tells. */
+  /** About how many bytes installing it downloads, when its plugin tells; without `python`, which it may bring too. */
   bytes?: number
+  /** The major and minor version of the Python it is built from, e.g. '3.12'. */
+  python?: string
   /**
    * `ready`: the plugin gets its Python. `outdated`: made from an older lock than the plugin has now and not rolled back
    * to by the user, or the Python it was made from is gone.
@@ -642,6 +670,8 @@ export interface EnvInfo {
   progress?: { fraction: number; phase: string }
   /** Why the last install failed. */
   problem?: string
+  /** What uv or the system said of it, for 「详情」. */
+  detail?: string
   /** A previous ready environment is kept, so rollback can go back to it. */
   previous: boolean
 }

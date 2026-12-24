@@ -3,20 +3,23 @@
  * with a tool in hand, and on it the overlay that tool's one tool-bound field picks: the area to redraw (MaskTool.tsx),
  * the edges to drag out, the part to keep. The steps are those plugins contribute. editPage.ts has the page's rules.
  */
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
-import { capabilityVerb, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
+import { capabilityVerb, type BackendInfo, type BackendSummary, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, shownResult, stepChain, type ImageParams } from '@picreation/kernel/shared/image'
 import type { Worded } from '@picreation/kernel/shared/reason'
+import { backendsFor, engineForTask, engineProblem, keyReason, platformsFor } from '@picreation/kernel/shared/standing'
 import { resultsOf, type Link, type Size, type Step, type StepCheck, type Tool as HeldTool } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { stateBox, type Rect } from './camera'
 import { CropFrame, shareAt, turnCrop, turnOf, turnSize, unturnCrop, type Crop, type Turned } from './CropTool'
+import { useTaskNeed } from './FirstUse'
 import { underWay } from './gesture'
 import type { EditPage } from './hooks/useEditPage'
-import { MaskTint, MaskTool } from './MaskTool'
+import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
+import { isPaid, OBJECT_TASK, OBJECT_TASKS, runTaskOn, useTaskPlatform } from './objectPlace'
 import type { Sides, StepInputSize } from './StepForm'
 import { checkStepsOnce, stepChecksKey, stepName } from './stepState'
 import { TrimBar, type Trim } from './TrimBar'
@@ -27,30 +30,73 @@ export type StepKinds = ReadonlyMap<string, Contribution<'editSteps'>>
 type Backends = Pick<BackendInfo, 'starting' | 'models' | 'backends'>
 
 /**
- * Why engine task `task` cannot run yet: no model a ready backend of `backend` lists offers it. A backend that offers
- * it but lacks a credential says which. The words are the kernel's, which a step's blocker shows once it is added.
- * Undefined when one can, or will once its engine is up, which the step's check says, or while it is not known: until
- * every backend has reported, the one that can may be missing.
+ * Why engine task `task` cannot run yet: no backend of `backend` can do it by itself (`backendsFor`). The engine here
+ * made for it says why (`engineProblem`), else one that offers it but lacks a credential or had its key refused. The
+ * words are the kernel's, which a step's blocker shows once it is added. Undefined when one can, or will once its engine
+ * is up, which the step's check says, when such an engine is there and the page `mayInstall` it or a platform waits to
+ * be named, as the tool then offers that itself (FirstUse.tsx), or while it is not known: until every backend has
+ * reported, the one that can may be missing.
  */
-export function taskBlocker(task: string, backend: Backends): string | undefined {
+export function taskBlocker(task: string, backend: Backends, mayInstall: boolean): string | undefined {
   if (backend.starting) return undefined
-  // Of the backends that offer the task and are ready or busy getting so, one that cannot run lacks a credential.
-  const offering = backend.models.flatMap((m) =>
-    m.capabilities.includes(task) ? backend.backends.filter((b) => b.id === m.backend && (b.ready || b.busy !== undefined)) : [],
-  )
-  if (offering.some((b) => !b.missing)) return undefined
+  const engine = engineForTask(backend, task)
+  if (backendsFor(backend, task).length || platformsFor(backend, task).length || (engine && mayInstall)) return undefined
+  const offering = backend.backends.filter((b) => backend.models.some((m) => m.backend === b.id && m.capabilities.includes(task)))
+  if (offering.some((b) => b.busy !== undefined && !b.missing)) return undefined
   const verb = capabilityVerb(task)
-  const locked = offering[0]
-  return locked
-    ? `「${locked.name}」能${verb}：先在「引擎与平台」中填写「${locked.name}」的${locked.missing}`
-    : `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
+  const here = engineProblem(backend, task, mayInstall)
+  if (here) return `「${here.name}」能${verb}：${here.problem}`
+  const locked = offering.find((b: BackendSummary) => (b.ready || b.busy !== undefined) && keyReason(b) && (!b.cloud || !engine))
+  // No platform reads depth.
+  if (!locked) return `没有能${verb}的模型：在「引擎与平台」中安装引擎${task === 'depth' ? '' : '或启用平台'}`
+  const key = locked.missing ? `填写「${locked.name}」的${locked.missing}` : `更换「${locked.name}」的密钥`
+  return `「${locked.name}」能${verb}：先在「引擎与平台」中${key}`
 }
 
-/** Why each of `steps` cannot run yet, by kind, for those that cannot: the first engine task it needs that cannot. */
-export function availability(steps: readonly Contribution<'editSteps'>[], backend: Backends): Map<string, string> {
+/** One array, so a step that needs nothing here is the same from one render to the next. */
+const NO_TASKS: readonly string[] = []
+
+/**
+ * The engine tasks of a step of kind `kind`, set to `settings`, that an engine of this machine does for nothing: none
+ * once a model that costs, such as a platform's, was chosen for the step, which stays the one it runs on.
+ */
+function needsHere(
+  kind: Contribution<'editSteps'> | undefined,
+  settings: Step['settings'],
+  backend: Pick<BackendInfo, 'models' | 'backends' | 'runsOn'>,
+): readonly string[] {
+  if (!kind?.enabled) return NO_TASKS
+  const fields = Object.entries(kind.data.settings).flatMap(([key, f]) => (f.type === 'model' ? [settings[key]] : []))
+  return fields.some((id) => typeof id === 'string' && isPaid(backend, id)) ? NO_TASKS : kind.data.needs
+}
+
+/**
+ * What the tool of `page`, its step set to `settings`, needs on this machine, as its card in the panel asks for it
+ * (`tasks`, and what of its own keeps it, `need`). While 选择对象 is in hand and lacks as much, that card asks for both
+ * (`both`), and the strip over the picture shows none of its own.
+ */
+export function useToolNeeds(store: Store, page: EditPage, settings: Step['settings']) {
+  const backend = useStore(store, (s) => s.backend)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const { mode } = useMaskTool()
+  const own = needsHere(page.c, settings, backend)
+  const need = useTaskNeed(store, own)
+  const object = useTaskNeed(store, OBJECT_TASKS)
+  const away = useTaskPlatform(store, OBJECT_TASK)?.chosen
+  const marks = page.at.marks === 'ways' && mode === 'object' && !away
+  const both = mayEdit && marks && !!need && !!object && !need.setup === !object.setup
+  const tasks = useMemo(() => (both ? [...own, OBJECT_TASK] : own), [both, own])
+  return { tasks, need, both }
+}
+
+/**
+ * Why each of `steps` cannot run yet, by kind, for those that cannot: the first engine task it needs that cannot
+ * (`taskBlocker`).
+ */
+export function availability(steps: readonly Contribution<'editSteps'>[], backend: Backends, mayInstall: boolean): Map<string, string> {
   const reasons = new Map<string, string>()
   for (const c of steps) {
-    const reason = c.data.needs.map((task) => taskBlocker(task, backend)).find((r) => r !== undefined)
+    const reason = c.data.needs.map((task) => taskBlocker(task, backend, mayInstall)).find((r) => r !== undefined)
     if (reason) reasons.set(stepKind(c.plugin, c.id), reason)
   }
   return reasons
@@ -349,12 +395,12 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
  * The tool in hand on `page`, on the picture itself, in world units over its box `rect`: the one its step's tool-bound
  * field picks. `frame` is the picture it works on. While it cannot be used, as while the picture runs, a mask shows still.
  */
-export function EditTool({ page, rect, frame }: { page: EditPage; rect: Rect; frame: Frame }) {
-  const { link, c, writer } = page
+export function EditTool({ store, page, rect, frame }: { store: Store; page: EditPage; rect: Rect; frame: Frame }) {
+  const platform = useTaskPlatform(store, OBJECT_TASK)
+  const need = useTaskNeed(store, OBJECT_TASKS)
+  const { link, c } = page
   const tool = toolIn(c)
-  // What was set here last, over the document's: that may still tell of a stroke before it, which would be drawn over it.
-  const patch = useSyncExternalStore(writer.subscribe, writer.patch)
-  const value = tool && { ...link?.step.settings, ...patch }[tool.key]
+  const value = tool && link?.step.settings[tool.key]
   const { rotate = 0, flip = false } = frame.turn ?? {}
   // The same object until it changes, as a crop dragged meanwhile would start over from another.
   const crop = useMemo(
@@ -363,21 +409,26 @@ export function EditTool({ page, rect, frame }: { page: EditPage; rect: Rect; fr
   )
   if (!page.hand || !link || !tool) return null
   const { id } = link.step
-  const set = (v: unknown) => writer.set({ [tool.key]: v } as Step['settings'])
+  const set = (v: unknown) => page.set.now({ [tool.key]: v } as Step['settings'])
   const style = { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } as CSSProperties
   if (page.at.pointer === 'arrow') return tool.type === 'mask' && typeof value === 'string' ? <MaskTint style={style} mask={value} /> : null
   switch (tool.type) {
     case 'mask':
       return (
         <MaskTool
-          key={id}
+          // Another size clears a canvas: the tool there next goes on from what this one still stores.
+          key={`${id} ${frame.width}×${frame.height}`}
           style={style}
           width={frame.width}
           height={frame.height}
           source={link.in?.asset ?? frame.asset}
+          waits={!platform?.chosen && need !== undefined}
+          platform={platform?.chosen ? platform.place : undefined}
+          onPlatform={(at) => runTaskOn(store, OBJECT_TASK, at)}
           mask={typeof value === 'string' ? value : null}
-          onMask={set}
-          onStoring={(file, again) => writer.wait(tool.key, file, again)}
+          file={page.file}
+          onMask={(mask, seen) => page.set.now({ [tool.key]: mask }, { [tool.key]: seen })}
+          onStoring={page.set.once}
         />
       )
     case 'pad':

@@ -13,7 +13,6 @@ import {
   freshness,
   isVideo,
   kindOf,
-  money,
   olderMade,
   placeOf,
   readImage,
@@ -24,7 +23,6 @@ import {
 import { pageElsewhere, placeBlocker, type Blocker } from '@picreation/kernel/shared/standing'
 import { staleSteps } from '@picreation/kernel/shared/steps'
 import { readWords } from '@picreation/kernel/shared/text'
-import type { Cost } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { openDelivery } from '../chrome/ExportCard'
@@ -39,11 +37,14 @@ import { stepFieldsOf } from '../registry'
 import { copy, transfer } from './clipboard'
 import { openSweep } from './Inspector'
 import { pressCost, type ModelCheck } from './hooks/useCheck'
-import { awayTip, mayCharge, waitLabel, waitTip } from './RecipeBar'
-import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey } from './stepState'
+import { amounts, awayTip, waitLabel, waitTip } from './RecipeBar'
+import { countSteps, knownStepChecks, lastStepChecks, remadeLinks, stepChecksKey, type StepsSum } from './stepState'
 
 /** What an action's label says it costs, if anything. */
-const about = (costs: Cost[]): string => (costs.length ? ` 约 ${costs.map(money).join(' + ')}` : '')
+const about = ({ costs, unpriced }: StepsSum): string => {
+  const said = amounts(costs, unpriced)
+  return said && ` ${costs.length ? '约 ' : ''}${said}`
+}
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
@@ -152,20 +153,21 @@ function openInEngine(store: Store, id: string, recipe: Recipe): CardAction | nu
   const standing = page ? null : placeBlocker(info, envs, recipe.model, b.id)
   const state = page?.state ?? (standing?.refused ? 'invalidKey' : standing && NOT_OPEN[standing.state])
   const why = page?.why ?? standing?.why
-  const open = () =>
-    void api.engineEdit(id).then(({ url }) => {
-      const refused = pageBlocked(b, url, server)
-      if (refused) return void toast(blockedTip(refused.state, refused.why))
-      window.open(url, '_blank', 'noopener')
-      toast(`已在 ${engine} 中打开`)
-    }, act.failed)
+  const open = async () => {
+    if (!(await act.written(store, [id], '打开'))) return
+    const { url } = await api.engineEdit(id)
+    const refused = pageBlocked(b, url, server)
+    if (refused) return void toast(blockedTip(refused.state, refused.why))
+    window.open(url, '_blank', 'noopener')
+    toast(`已在 ${engine} 中打开`)
+  }
   return {
     id: 'openInEngine',
     label: `在 ${engine} 中打开`,
     group: 'export',
     icon: <icon.ExternalLink />,
     ...(state ? { disabled: blockedTip(state, why), badge: BLOCKED[state] } : {}),
-    run: open,
+    run: () => void open().catch(act.failed),
   }
 }
 
@@ -235,7 +237,6 @@ export function cardActions(
   const made = links.length ? (lastStepChecks(entries, first ?? '', true) ?? lastStepChecks(entries, first ?? '')) : undefined
   const after = countSteps(remadeLinks(doc, first ?? ''), made?.checks ?? new Map())
   const anew = making && answer?.ok ? pressCost(making, making.count, [], [{ result: answer }], after, backend) : null
-  const unpriced = !!anew && !anew.costs.length && !answer?.rate && mayCharge(backend, making?.model ?? '')
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -258,7 +259,7 @@ export function cardActions(
       holds(store.state, 'run') &&
       lostJob(store.state, first) !== undefined && {
         id: 'anew',
-        label: `重新生成${unpriced ? ' 价格未知' : about(anew?.costs ?? [])}`,
+        label: `重新生成${anew ? about(anew) : ''}`,
         group: 'make',
         about: ORDERS_AGAIN,
         icon: <icon.Again />,
@@ -285,7 +286,7 @@ export function cardActions(
       !busyRun(store.state.runs.get(first)) &&
       staleSteps(links).length > 0 && {
         id: 'continueSteps',
-        label: `继续${about(rest.costs)}`,
+        label: `继续${about(rest)}`,
         group: 'make',
         about: '只运行待更新的编辑步骤',
         icon: <icon.Play playing={false} />,

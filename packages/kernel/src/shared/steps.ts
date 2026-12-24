@@ -6,9 +6,9 @@
  * a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas, and every line
  * leaving the picture, see the last step's result in use.
  */
-import type { Cost, EditStepContribution } from '@picreation/plugin-api'
+import type { Cost, EditStepContribution, Price } from '@picreation/plugin-api'
 import { z } from 'zod'
-import type { RunState } from './api'
+import type { RunState, TaskPlace } from './api'
 import type { EngineWait, Offer, StepPlaces } from './places'
 
 const picture = z.string().regex(/^[0-9a-f]{64}\.(png|jpg|webp)$/)
@@ -40,6 +40,31 @@ export type Step = z.infer<typeof stepSchema>
 
 /** The edit steps of a picture, in order, without the drafts of its people (`Step.draft`). */
 export const stepsOf = ({ steps }: { steps: Step[] }): Step[] => steps.filter((s) => s.draft === undefined)
+
+/** A step as `placeAfter` reads it, one a page sent, of which nothing is checked yet, too. */
+type Placed = { id?: unknown; draft?: unknown }
+
+/** Where in `steps` one goes that comes after step `after`, or first: past the drafts that stand there; -1 when `after` is none of them. */
+export function placeAfter(steps: readonly Placed[], after: string | null): number {
+  let at = after === null ? 0 : steps.findIndex((s) => s.id === after) + 1
+  if (at === 0 && after !== null) return -1
+  while (steps[at]?.draft !== undefined) at++
+  return at
+}
+
+/**
+ * The steps `next` of a picture whose steps were `had`, with the drafts of those (`Step.draft`) but for one that is a step
+ * by now: each after the step it stood after, or the nearest before that one still there.
+ */
+export function withDrafts<T extends Placed>(next: readonly T[], had: readonly (T & { id: string })[]): T[] {
+  const [all, kept] = [[...next], new Set(next.map((s) => s.id))]
+  let after: string | null = null
+  for (const s of had) {
+    if (s.draft === undefined) after = kept.has(s.id) ? s.id : after
+    else if (!kept.has(s.id)) all.splice(placeAfter(all, after), 0, s)
+  }
+  return all
+}
 
 /** A step a tool would add to a picture after its step `after`, or before the first, for `checkSteps` to answer for. */
 export const toolSchema = z.strictObject({ after: z.string().nullable(), step: stepSchema })
@@ -176,8 +201,65 @@ export interface ModelOnBackend {
   backend: string
 }
 
+/** A call on a platform at a price nobody knows. */
+export interface Unpriced extends TaskPlace {
+  /** Its engine task, or `generate` for making a picture. */
+  task: string
+  /** The platform's name. */
+  platform: string
+}
+
+/** A model on a backend, with the prices it lists there: where a run goes, as whoever agrees to its cost agrees to it. */
+export interface Listed extends TaskPlace {
+  prices: Price[]
+}
+export const listedSchema = z.object({
+  on: z.string().min(1),
+  model: z.string().min(1),
+  prices: z.array(costSchema.extend({ tier: z.string(), per: z.enum(['run', 'second', 'megapixel', 'hour']) })),
+}) satisfies z.ZodType<Listed>
+
+/**
+ * How far past the price shown something may come and still be paid: a file is often made a little larger or longer than
+ * the step before it planned.
+ */
+export const LEEWAY = 1.02
+
+/** Where the person has a task run that costs: `Listed` as they chose it, or with no `prices` in a choice older than those. */
+export type Kept = TaskPlace & { prices?: Price[] | undefined }
+export const keptSchema = listedSchema.partial({ prices: true }) satisfies z.ZodType<Kept>
+
+/**
+ * Whether a model that lists the prices `now` asks no more than it did when a person agreed to it at `agreed`. One that
+ * listed none then must list none now: its price was unknown, and they agreed to that.
+ */
+export const asksNoMore = (agreed: readonly Price[], now: readonly Price[] = []): boolean =>
+  now.length
+    ? now.every((p) =>
+        agreed.some((a) => a.tier === p.tier && a.per === p.per && a.currency === p.currency && p.amount <= a.amount * LEEWAY),
+      )
+    : !agreed.length
+
+/** `cost` of one run as a price a model would list, where it lists none and only the check of a run tells it. */
+export const perRun = (cost: Cost): Price => ({ ...cost, tier: '', per: 'run' })
+
+/**
+ * Requests to a model that charges by the hour, about `each` for one of them: that goes by how long the model's last
+ * ones took, so it moves with every one that ends while the price stays the same.
+ */
+export interface Hourly extends Listed {
+  requests: number
+  each: Cost
+}
+
 /** Why a step cannot run, by kind, when it is not a setting it lacks (`StepCheck.cause`). */
-export type StepCause = 'refused' | 'fault' | 'missing' | 'waiting' | 'starting'
+export type StepCause = 'refused' | 'fault' | 'missing' | Lack | 'waiting' | 'starting'
+
+/**
+ * How the engine here stands that would do a task nothing ready does by itself: `uninstalled`, some of it is still to
+ * install; `unsupported`, it does not run on this system; `stopped`, its plugin did not start or crashed too often.
+ */
+export type Lack = 'uninstalled' | 'unsupported' | 'stopped'
 
 /** What a step would do as it is now, for its card and its panel (`checkSteps`). */
 export interface StepCheck {
@@ -191,9 +273,11 @@ export interface StepCheck {
    * model or the app cannot do what the step asks as it is set, such as a picture too large for the engine's memory or
    * a video step on a picture; `fault`, its plugin cannot answer, being missing, off or older than the step, or it, or
    * the check of its engine calls, failed; `missing`, the model its engine calls draw on, as the picture's own, is one no
-   * engine or platform offers, which the picture's model is changed for, not the step; `waiting`, it lacks nothing
-   * itself but waits on a step before it that cannot run, which its blocker names; `starting`, its plugin or the engine
-   * that makes its calls is still starting, or again after it crashed, so it can run in a moment.
+   * engine or platform offers, which the picture's model is changed for, not the step; a `Lack`, nothing that is ready
+   * does one of its engine tasks by itself, and the step's panel says what an engine here lacks for it and offers what
+   * can be done (`FirstUse`); `waiting`, it lacks nothing itself but waits on a step before it that cannot run, which
+   * its blocker names; `starting`, its plugin or the engine that makes its calls is still starting, or again after it
+   * crashed, so it can run in a moment.
    */
   cause?: StepCause
   output?: { width: number; height: number; duration?: number }
@@ -202,6 +286,10 @@ export interface StepCheck {
    * setting too, as far as they are known without it.
    */
   costs: Cost[]
+  /** Those of them at a price nobody knows, which `costs` leaves out. */
+  unpriced?: Unpriced[]
+  /** Those of them that go to models charging by the hour, whose part of `costs` moves by itself. */
+  hourly?: Hourly[]
   /** About how long its engine calls would take, in seconds, one after another; left out when no check tells. */
   seconds?: number
   /** Who runs its engine calls: each model and the backend it runs on, once. */
@@ -337,7 +425,7 @@ export interface StepsRun {
   until?: string
   /** That step runs even when it is current, for more results of it. */
   again?: true
-  /** It spends nothing: it runs none of the steps once one of them calls an engine or costs anything. */
+  /** It spends nothing: it ends before the first of the steps that calls an engine or costs anything, or cannot run. */
   free?: true
 }
 

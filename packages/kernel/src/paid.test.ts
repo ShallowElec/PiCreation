@@ -77,7 +77,7 @@ export const activate = (context) => context.backends.register(silent(context.pr
     { id: 'p', name: 'P', tiers: ['standard'], price, uses: { 'text-to-image': make('picture'), 'instruct-edit': make('picture') } },
     { id: 'v', name: 'V', tiers: ['standard'], price, uses: { 'text-to-video': make('video') } },
     { id: 's', name: 'S', tiers: ['standard'], price, uses: { 'text-to-image': make('picture') } },
-    { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture') } },
+    { id: 'u', name: 'U', tiers: ['standard'], unpriced: true, uses: { 'text-to-image': make('picture'), 'instruct-edit': make('picture') } },
     { id: 'm', name: 'M', tiers: ['standard'], price: [{ amount: 0.04, per: 'megapixel' }], uses: { 'instruct-edit': make('picture') } },
     { id: 'q', name: 'Q', tiers: ['standard'], price, uses: { 'text-to-image': make('once'), 'instruct-edit': make('once') } },
   ],
@@ -99,7 +99,7 @@ let kernel: Kernel
 const writePlugin = (amount?: number) =>
   writeFile(join(dir, 'plugins', 'cloud', 'host.mjs'), plugin(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, amount))
 
-const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people' | 'gateway'> = {}) => {
+const start = async (options: Pick<KernelOptions, 'principalHeader' | 'people' | 'gateway' | 'sampleBoard'> = {}) => {
   kernel = await createKernel({
     ...options,
     dataDir: join(dir, 'data'),
@@ -677,6 +677,161 @@ it('what a picture cost is in the ledger again after the app quit while the disk
   await arrived('picture', id)
 }, 60_000)
 
+it.each([
+  ['nor its project’s file', true],
+  ['alone, which has the picture in the project’s file', false],
+])(
+  'what a picture cost is put down once when the ledger could not be written before the app quit, %s',
+  async (_, both) => {
+    const id = await ordered('picture')
+    await kernel.saved()
+    const { dir: at } = (await kernel.session()).project
+    const file = join(at, 'project.json')
+    await writeFile(join(at, 'agent'), '')
+    if (both) {
+      await rename(file, `${file}-away`)
+      await mkdir(join(file, 'in-the-way'), { recursive: true })
+    }
+    platform.says = 'completed'
+    await soon(async () => expect({ made: (await card(id)).results.length, open: await open() }).toEqual({ made: 1, open: [] }))
+    await kernel.close()
+    await rm(join(at, 'agent'))
+    if (both) {
+      await rm(file, { recursive: true })
+      await rename(`${file}-away`, file)
+    }
+    await start()
+    await arrived('picture', id)
+  },
+  60_000,
+)
+
+it('what the first of two pictures cost is put down when the ledger could not be written before the app quit on the second', async () => {
+  Object.assign(platform, { says: 'completed', stuck: 2 })
+  const id = await add('picture', 2)
+  const ledger = join((await kernel.session()).project.dir, 'agent')
+  await writeFile(ledger, '')
+  await make(id)
+  await soon(async () => expect(platform.orders).toBe(2))
+  await kernel.close()
+  await rm(ledger)
+  platform.stuck = 0
+  await start()
+  await arrived('picture', id, 2)
+}, 60_000)
+
+/** Has a picture paid for whose file its platform does not give yet: its card, its request, and the folder of its project. */
+async function unfetched(): Promise<{ id: string; request: string; at: string }> {
+  platform.file = 403
+  const id = await add('picture', 1, 'Q')
+  await make(id)
+  const { id: request } = await lost(id)
+  const { project, spent } = await kernel.session()
+  expect(spent).toEqual([{ amount: 0.6, currency: 'USD' }])
+  return { id, request, at: project.dir }
+}
+
+/** Deletes the project in `at` as a person does in their file manager, off the list too. */
+async function deletedByHand(at: string): Promise<void> {
+  await kernel.newProject()
+  await kernel.forgetProject(at)
+  await rm(at, { recursive: true })
+}
+
+it.each<[string, (at: string) => Promise<unknown>, number[]]>([
+  [
+    'a new project, once that one was deleted,',
+    async (at) => {
+      await kernel.newProject()
+      await kernel.trashProject(at)
+      await kernel.newProject()
+    },
+    [],
+  ],
+  ['a new project, once that one was deleted by hand,', (at) => deletedByHand(at).then(() => kernel.newProject()), []],
+  [
+    'a folder made anew by hand and opened',
+    async (at) => {
+      await deletedByHand(at)
+      await mkdir(at)
+      await kernel.openProject(at)
+    },
+    [],
+  ],
+  [
+    'a project imported from the file of that one, whose costs it has,',
+    async (at) => {
+      const { path } = await kernel.exportProject({ folder: dir })
+      await deletedByHand(at)
+      await kernel.importProject({ path: path! })
+    },
+    [0.6],
+  ],
+])(
+  '%s has no request of the project that was in its folder before, nor its costs',
+  async (_, remake, spent) => {
+    const { at } = await unfetched()
+    await remake(at)
+    const now = await kernel.session()
+    expect([now.project.dir, now.openRequests, now.spent.map((c) => c.amount)]).toEqual([at, [], spent])
+  },
+  60_000,
+)
+
+it('a project deleted with a picture still to fetch has it to fetch once restored beside the one made in its place', async () => {
+  const { id, request, at } = await unfetched()
+  await kernel.newProject()
+  const { batch } = await kernel.trashProject(at)
+  await kernel.newProject()
+  await kernel.restoreProject(batch)
+  await kernel.openProject(`${at} 3`)
+  expect(await open()).toMatchObject([{ id: request, node: id }])
+  platform.file = 200
+  await kernel.reconnect(request)
+  await arrived('picture', id)
+}, 60_000)
+
+it('a project that lost its file alone still has the request for the picture it paid for', async () => {
+  const { request, at } = await unfetched()
+  await kernel.newProject()
+  await kernel.forgetProject(at)
+  await rm(join(at, 'project.json'))
+  await kernel.openProject(at)
+  expect(await open()).toMatchObject([{ id: request, homeless: true }])
+}, 60_000)
+
+it('an empty project is kept as the sample opens while the picture deleted from it may still cost money', async () => {
+  const { path: sampleBoard } = await kernel.exportProject({ folder: dir })
+  await kernel.close()
+  await start({ sampleBoard: sampleBoard! })
+  platform.takesCancel = false
+  const id = await ordered('picture')
+  await kernel.execute({ command: 'node.delete', args: { ids: [id] } })
+  await soon(async () => expect(await open()).toMatchObject([{ status: 'stopped', homeless: true }]))
+  const { dir: at } = (await kernel.session()).project
+  await kernel.openSampleBoard()
+  await kernel.openProject(at)
+  expect(await open()).toMatchObject([{ status: 'stopped', homeless: true }])
+}, 60_000)
+
+it('what the first picture cost counts once with the list of requests of an earlier day and its line gone from the ledger', async () => {
+  const { id, request, at } = await unfetched()
+  const [file, earlier] = [await runsFile(), join(dir, 'earlier.json')]
+  // Asked for in vain once more, the request is written down again, by now without the entry the ledger has.
+  await kernel.reconnect(request)
+  await lost(id)
+  await soon(async () => expect(await readFile(file, 'utf8')).not.toContain('"due"'))
+  await copyFile(file, earlier)
+  platform.file = 200
+  await kernel.reconnect(request)
+  await arrived('picture', id)
+  await kernel.close()
+  await copyFile(earlier, file)
+  await rm(join(at, 'agent', 'ledger.jsonl'))
+  await start()
+  expect((await kernel.session()).spent).toEqual([{ amount: 0.6, currency: 'USD' }])
+}, 60_000)
+
 it('a picture that came as an address, with no job, arrives though the project is closed before its file is there', async () => {
   const { id, answer } = await asked('Q')
   const { project } = await kernel.session()
@@ -1123,9 +1278,10 @@ it.each<[string, string, number, number | undefined]>([
 ])(
   'a job called off that its platform goes on with holds the budget until the person dismisses it, %s',
   async (_, by, amount, cost) => {
-    await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount, currency: 'USD' } })
     platform.takesCancel = false
     const id = await ordered('picture', by)
+    // Only now, as with a budget a price nobody knows is asked about before it is ordered.
+    await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount, currency: 'USD' } })
     await kernel.cancel(id)
     await soon(async () => expect((await open()).map((r) => [r.status, r.cost?.amount])).toEqual([['stopped', cost]]))
     // Nobody is at a page to say yes to going past it.
@@ -1147,6 +1303,17 @@ it('waits again for the job an edit step lost with no room left in the budget, a
   await runSteps(id)
   await arrived('step', id)
   expect(platform.orders).toBe(1)
+}, 60_000)
+
+it('waits again for the job of unknown price an edit step lost without asking anyone with a budget about it again', async () => {
+  const id = await ordered('step', 'U')
+  platform.drops = Infinity
+  await lost(id)
+  Object.assign(platform, { drops: 0, says: 'completed' })
+  await kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount: 9, currency: 'USD' } })
+  await runSteps(id)
+  await soon(async () => expect((await card(id)).outputs['s']).toBeDefined())
+  expect({ asks: (await kernel.session()).asks, orders: platform.orders }).toEqual({ asks: [], orders: 1 })
 }, 60_000)
 
 it('waits again for the job an edit step lost although its platform asks more for one by now', async () => {
@@ -1414,6 +1581,43 @@ async function killed() {
 }
 
 const orderedOne = () => soon(async () => expect(platform.orders).toBe(1))
+
+it.each([
+  ['its other pictures and its edit step', 3, 3, { kind: 'generate', partial: { made: 1, of: 3 } }],
+  ['its edit step', 1, 1, { kind: 'steps' }],
+])(
+  'the picture on order as the app was killed is fetched, and %s wait for the person, weighed at the price shown',
+  async (_, count, left, rest) => {
+    const id = await add('picture', count)
+    const steps = [{ ...edit((await card(id)).recipe!.model), on: true }]
+    expect(await kernel.execute({ command: 'node.setParams', args: { id, params: { steps } } })).toMatchObject({ ok: true })
+    await make(id, { shown: { [id]: shownOf(await kernel.checkSteps(id, { anew: true })) } })
+    await soon(async () => expect((await kernel.session()).runs).toMatchObject([{ state: 'running', phase: '生成中' }]))
+    await killed()
+    platform.says = 'completed'
+    const cost = { amount: expect.closeTo(0.6 * left), currency: 'USD' }
+    const waits = async () => {
+      const { runs, spent } = await kernel.session()
+      expect({ runs, spent }).toMatchObject({
+        runs: [{ node: id, state: 'queued', paused: true, ...rest, cost }],
+        spent: [{ amount: 0.6 }],
+      })
+      expect([(await card(id)).results.length, platform.orders]).toEqual([1, 1])
+    }
+    await soon(waits)
+    const budget = async (amount: number) =>
+      kernel.savePreferences({ ...(await kernel.session()).preferences, budget: { amount, currency: 'USD' } })
+    // Nobody is at a page to say yes to more than the budget has left.
+    await budget(0.6 * left + 0.5)
+    await expect(kernel.continueRuns([id])).rejects.toThrow('未继续：需要确认花费')
+    await waits()
+    await budget(0.6 * left + 0.6)
+    await kernel.continueRuns([id])
+    await soon(async () => expect((await kernel.session()).runs).toEqual([]))
+    expect([Object.keys((await card(id)).outputs), platform.orders]).toEqual([['s'], left + 1])
+  },
+  60_000,
+)
 /** An edit by model M, which asks US$0.04 for one picture of 1024 × 1024. */
 const edit = (model: string, id = 's', count = 1) => ({
   id,

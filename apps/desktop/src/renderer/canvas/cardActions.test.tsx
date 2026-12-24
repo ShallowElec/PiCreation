@@ -1,6 +1,7 @@
 import type { BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import { SERVER_MACHINE } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { StepCheck } from '@picreation/kernel/shared/steps'
 import { expect, it, vi } from 'vitest'
 import type { Shell } from '../../shared/shell'
 import { api } from '../bridge'
@@ -113,12 +114,16 @@ it.each([
   })
 })
 
-it('a picture whose run button waits for a job it lost can still be made anew from ⋯, at the price of it and its steps', async () => {
+const usd = (amount: number) => ({ amount, currency: 'USD' })
+const fal = { task: 'remove-background', on: 'fal', model: 'birefnet', platform: 'fal' }
+it.each<[string, Omit<StepCheck, 'id'>, string]>([
+  ['at the price of it and its steps', { costs: [usd(0.04)] }, '重新生成 约 US$0.64'],
+  ['saying so of a step whose price nobody knows', { costs: [], unpriced: [fal] }, '重新生成 约 US$0.60 + 价格未知'],
+])('a picture whose run button waits for a job it lost can still be made anew from ⋯, %s', async (_, check, said) => {
   vi.useFakeTimers()
   const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
   const store = stepped('灯塔', true)
-  const usd = (amount: number) => ({ amount, currency: 'USD' })
-  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', costs: [usd(0.04)], shown: {} }], true)
+  noteStepChecks(store.state.contributions.entries, 'p', '', [{ id: 's', shown: {}, ...check }], true)
   const m = {
     id: 'm',
     backend: 'c',
@@ -142,10 +147,10 @@ it('a picture whose run button waits for a job it lost can still be made anew fr
   expect(anew()).not.toContain('US$')
   await toolbar.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  expect(anew()).toMatch(/^重新生成 约 US\$0\.64/)
+  expect(anew()?.startsWith(said)).toBe(true)
   await toolbar.click(anew()!)
-  const said = { shown: { p: { s: { places: {}, cost: [usd(0.04)] } } }, prices: { p: { cost: usd(0.6) } } }
-  expect(run.mock.calls).toEqual([[['p'], { anew: true, ...said }]])
+  const carried = { shown: { p: { s: { places: {}, cost: check.costs } } }, prices: { p: { cost: usd(0.6) } } }
+  expect(run.mock.calls).toEqual([[['p'], { anew: true, ...carried }]])
 })
 
 it('a picture whose edit steps lost a job offers to wait for that alone', async () => {

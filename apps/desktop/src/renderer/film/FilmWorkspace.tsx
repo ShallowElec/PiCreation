@@ -413,7 +413,7 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   }
   const toBoard = () => {
     pause()
-    void goTo(store, { workspace: 'board' })
+    goTo(store, { workspace: 'board' })
   }
   /** 分镜 at the shot of clip `id`. */
   const showShot = (id: string) => {

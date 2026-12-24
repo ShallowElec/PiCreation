@@ -121,6 +121,7 @@ import {
   useQueuePlace,
   useRefusedPick,
   waiting,
+  waitText,
 } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
@@ -239,7 +240,7 @@ function CardName({ store, id, name }: { store: Store; id: string; name: string 
       label="名称"
       done={(next) => {
         store.set({ renameNode: null })
-        if (next && next !== name) void act.rename(id, next)
+        if (next && next !== name) act.rename(store, id, next)
       }}
     />
   )
@@ -273,7 +274,7 @@ function RunBadge({
   if (waiting(run))
     return (
       <span className="card2d-state">
-        排队中
+        {waitText(run)}
         {queue && (
           <span className="card2d-eta" data-tip={`排队位置：${queue.position}`}>
             第 {queue.position} 位
@@ -335,7 +336,7 @@ function RunDot({ run, step, queue }: { run: RunState | undefined; step: RunStep
         ? PAUSED
         : run.state === 'running' && state !== 'queued'
           ? (run.waits?.why ?? `${phaseOf(run, step)} ${Math.round(run.progress * 100)}%`)
-          : `排队中${queue ? `：第 ${queue.position} 位` : ''}`
+          : `${waitText(run)}${queue ? `：第 ${queue.position} 位` : ''}`
   return <span className={`card2d-state dot ${state}`} role="img" aria-label={said} data-tip={said} />
 }
 
@@ -782,7 +783,7 @@ function PictureCardView(props: CardProps) {
                   <PromptWith
                     store={store}
                     target={solo ? id : undefined}
-                    onMode={mayEdit ? (mode) => void act.joinText(id, mode) : undefined}
+                    onMode={mayEdit ? (mode) => act.joinText(store, id, mode) : undefined}
                     from={fromText}
                     mode={storedTextMode(node)}
                     prompt={words}
@@ -1078,12 +1079,14 @@ export function DraftCard({
   })
   // The start is the new picture's still being written, not of one the kernel is asked for.
   const awaited = useStore(store, (s) => !making && s.awaitingStart !== null && s.awaitingStart.picture === undefined)
+  // As a lost connection comes back, not before it is: the start would be spent on a run that is refused.
+  const online = useStore(store, (s) => s.online)
   // The start the person asked for is ready once something can run and the draft has its model: it runs, once, as they
   // asked, through the spend gate as any run. A model they picked meanwhile that still cannot run is left to its badge,
   // with nothing opened by itself. The store is read as it is, so the run is not asked twice.
   useEffect(() => {
     const asked = store.state.awaitingStart
-    if (making || !asked || asked.picture !== undefined || !ready) return
+    if (making || !asked || asked.picture !== undefined || !ready || !online) return
     store.set({ awaitingStart: null })
     if (!blocked) create(true, others)
   })
@@ -1095,7 +1098,6 @@ export function DraftCard({
     <Text
       className="card2d-field"
       value={words}
-      blank={act.draftPrompt(doc, { ...draft, recipe: { ...recipe, prompt: '' } })}
       placeholder="描述你想要的画面，回车生成"
       focus={!making}
       onCommit={setPrompt}
@@ -1336,7 +1338,6 @@ export function DraftCard({
               <Triggers
                 words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
                 prompt={words}
-                latestPrompt={() => words}
                 setPrompt={setPrompt}
               />
             )}
@@ -1600,15 +1601,9 @@ export const TextCard = memo(function TextCard({
                 value={text.text}
                 placeholder={hint}
                 autoFocus={writing}
-                onCommit={(next) => {
-                  const draft = store.state.growing
-                  void act
-                    .setText(store, id, next)
-                    .then(() => store.caughtUp())
-                    .then(() => {
-                      // Written on since, the field's newer draft keeps its height.
-                      if (draft && store.state.growing === draft) store.set({ growing: null })
-                    })
+                onCommit={(next, was) => {
+                  act.setText(store, id, next, was)
+                  store.set({ growing: null })
                 }}
                 onDraft={grow}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}

@@ -5,7 +5,7 @@ import type { NamedPlace, Offer, ShownPrice } from '@picreation/kernel/shared/pl
 import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { createElement } from 'react'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { api } from '../bridge'
 import { recipeStop } from '../canvas/CardControls'
 import { useDrawn, type SaidCost, type SaidCosts } from '../canvas/prices'
@@ -13,7 +13,10 @@ import { noteStepChecks, offerOf, stepChecksKey } from '../canvas/stepState'
 import { mount } from '../fakeDom'
 import { noteSending, Store } from '../store'
 import { toast } from '../toast'
+import { storyOf } from '../storyboard/fakeStory'
+import { dropFiles, endsInEdit, register } from '../unsaved'
 import {
+  applyFix,
   createPicture,
   createSweep,
   createVariant,
@@ -22,6 +25,7 @@ import {
   retrySteps,
   run,
   runAnew,
+  runDraft,
   runSteps,
   runWithModels,
   type Draft,
@@ -88,6 +92,65 @@ it('compared with several models, each picture’s recipe refers only to its own
     ['b', []],
     ['c', []],
   ])
+})
+
+const unstored = "ENOSPC: no space left on device, open 'x'"
+/** Pictures `p`, whose mask could not be stored, `q`, which it feeds, `r`, which that feeds, and `s`; `ran` says what started. */
+async function masked() {
+  vi.mocked(toast).mockClear()
+  onTestFinished(() => void dropFiles())
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+  const params: ImageParams = { name: '', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const nodes = Object.fromEntries(
+    Object.entries({ p: '灯塔', q: '海边', r: '渡轮', s: '沙漠' }).map(([id, name]) => [
+      id,
+      { id, type: IMAGE, position: { x: 0, y: 0 }, params: { ...params, name } },
+    ]),
+  )
+  const feeds = (from: string, to: string) => [
+    from + to,
+    { id: from + to, from: { node: from, port: 'image' }, to: { node: to, port: 'init' } },
+  ]
+  const session = {
+    document: { nodes, edges: Object.fromEntries([feeds('q', 'r'), feeds('p', 'q')]) },
+    rev: 1,
+    runs: [],
+    backend,
+    contributions: { entries: [] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const sent = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const lost = (card: string, name: string) =>
+    endsInEdit({ name: `「${name}」的局部重绘`, card, place: `${card}/s/mask`, store: () => Promise.reject(new Error(unstored)) })
+  await lost('p', '灯塔')
+  return { store, lost, ran: () => sent.mock.calls.map(([ids]) => ids) }
+}
+
+it('masks that could not be stored keep back their pictures and what those feed of a press, and no other, and one toast names them all', async () => {
+  const { store, lost, ran } = await masked()
+  await run(store, ['r', 'q', 'p', 's'])
+  await run(store, ['q'])
+  await lost('s', '沙漠')
+  await run(store, ['p', 's'])
+  expect(ran()).toEqual([['s'], ['q']])
+  const why = '未生成，选区没有保存：磁盘空间不足，腾出空间后重试'
+  expect(vi.mocked(toast).mock.calls).toEqual([
+    [`「渡轮」、「海边」、「灯塔」${why}`, 8000, undefined, unstored],
+    [`「灯塔」、「沙漠」${why}`, 8000, undefined, unstored],
+  ])
+})
+
+it.each<[string, (store: Store) => Promise<unknown>]>([
+  ['another picture like its own, which takes none of its steps', (store) => createVariant(store, 'p')],
+  [
+    'a new picture its own feeds',
+    (store) => runDraft(store, 'n', { inputs: [{ from: 'p', role: 'init' }], recipe: lighthouse } as unknown as Draft, {}),
+  ],
+])('a mask that could not be stored does not keep back %s', async (_, make) => {
+  const { store, ran } = await masked()
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'n' } })
+  await make(store)
+  expect([ran(), vi.mocked(toast).mock.calls]).toEqual([[['n']], []])
 })
 
 const instruct: Step = { id: 'a', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
@@ -421,6 +484,25 @@ it.each<[string, (store: Store) => Promise<unknown>, (true | undefined)[]]>([
   expect(made.filter(({ type }) => type === IMAGE).map(({ params }) => params.lastWords)).toEqual(follows)
 })
 
+it.each<[string, (store: Store) => Promise<unknown>, string[][]]>([
+  ['a variant', (store) => createVariant(store, 'p'), []],
+  // The picture itself ran before.
+  ['a picture on another model', (store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }]), [['p']]],
+  // Asked whether the budget has room for it before.
+  ['a grid’s cell', (store) => createSweep(store, 'p', [{ row: 0, col: 0, name: '灯塔', recipe: lighthouse }], '提示词', () => true), [[]]],
+])('%s that the kernel makes only as a lost connection is back does not run', async (_, make, ran) => {
+  const run = vi.spyOn(api, 'run').mockClear().mockResolvedValue({})
+  const store = addedTo()
+  vi.spyOn(api, 'execute').mockImplementation(async () => {
+    store.set({ online: false })
+    store.set({ online: true })
+    return { ok: true, result: { ids: ['v', 'w'] }, rev: 1 }
+  })
+  vi.mocked(toast).mockClear()
+  await make(store)
+  expect([run.mock.calls.map(([ids]) => ids), vi.mocked(toast).mock.calls]).toEqual([ran, [['连接中断，未生成']]])
+})
+
 it('a sweep of a picture a text adds to keeps its own prompt and the text on the cells whose prompt it did not change', async () => {
   vi.spyOn(api, 'run').mockResolvedValue({})
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
@@ -537,4 +619,80 @@ it('a sweep’s cells keep the axes their names were built from, for the names t
   await createSweep(sweepStore(recipe), 'p', cells, '网格', () => false)
   const { nodes } = execute.mock.calls.at(-1)?.[0].args as { nodes: { params: { gridAxes?: unknown } }[] }
   expect(nodes.slice(1).map((n) => n.params.gridAxes)).toEqual([gridAxes, gridAxes])
+})
+
+/** A store with picture `p`, which is made with the words of its shot, 灯塔亮着, while an edit of the film waits to be saved. */
+function waiting(save: (store: Store) => boolean) {
+  const params = { name: '镜头 1', shotId: 's1', recipe: { ...lighthouse, prompt: '' }, results: [], current: 0, size: 256 }
+  const nodes = { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params }, ...storyOf('s1', '灯塔亮着') }
+  const session = { document: { nodes, edges: {} }, rev: 1, runs: [], backend }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const did: string[] = []
+  let waits = true
+  onTestFinished(
+    register({
+      left: () => (waits ? '剧本与分镜：未连接' : undefined),
+      save: async () => {
+        waits = !save(store)
+        did.push('save')
+        return !waits
+      },
+    }),
+  )
+  vi.mocked(toast).mockClear()
+  vi.spyOn(api, 'run').mockImplementation(async () => {
+    did.push('run')
+    return {}
+  })
+  vi.spyOn(api, 'applyFix').mockImplementation(async () => void did.push('run'))
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['v', 'w'] }, rev: 1 })
+  return { store, did }
+}
+const grid = (store: Store) => {
+  const cell = (col: number, model: string) => ({ row: 0, col, name: model, recipe: { ...lighthouse, model, prompt: '灯塔亮着' } })
+  return createSweep(store, 'p', [cell(0, 'a'), cell(1, 'b')], '模型', () => true)
+}
+const MAKERS: [string, (store: Store) => Promise<unknown>][] = [
+  ['生成', (store) => run(store, ['p'])],
+  ['a fix of a failed run', (store) => applyFix(store, 'p', 0)],
+  ['a variant', (store) => createVariant(store, 'p')],
+  ['each picture compared with other models', (store) => runWithModels(store, 'p', [{ model: 'b', tier: 'high' }])],
+  ['a grid', grid],
+  [
+    'a new video of it',
+    (store) =>
+      runDraft(store, 'v', { at: { x: 0, y: 0 }, recipe: { ...lighthouse, prompt: '', output: 'video' }, inputs: [], moves: 'p' }, {}),
+  ],
+]
+
+it.each(MAKERS)('%s of a shot’s card starts once what was typed in the film is saved', async (_, make) => {
+  const { store, did } = waiting(() => true)
+  await make(store)
+  await vi.waitFor(() => expect(did.slice(0, 2)).toEqual(['save', 'run']))
+})
+
+it.each(MAKERS)('%s of a shot’s card does not start, and says why, while what was typed in the film cannot be saved', async (_, make) => {
+  const { store, did } = waiting(() => false)
+  await make(store)
+  await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('剧本与分镜：未连接，未生成'))
+  expect(did).toEqual(['save'])
+})
+
+it('a card with a prompt of its own starts though something typed in the film cannot be saved', async () => {
+  const { store, did } = waiting(() => false)
+  const p = store.state.doc.nodes['p']!
+  const own = { ...p, params: { ...p.params, recipe: lighthouse } }
+  store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, p: own } } })
+  await run(store, ['p'])
+  expect(did).toEqual(['run'])
+})
+
+it('makes no grid of the words its shot had before what was typed was saved', async () => {
+  const { store, did } = waiting((store) => {
+    store.set({ doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...storyOf('s1', '灯塔灭了') } } })
+    return true
+  })
+  expect(await grid(store)).toBeNull()
+  expect(did).toEqual(['save'])
+  expect(toast).toHaveBeenCalledWith('提示词已更新，请重新生成网格')
 })

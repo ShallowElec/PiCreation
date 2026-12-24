@@ -146,6 +146,12 @@ it.each([
   expect(/×\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
 })
 
+it('a queue row of the rest of a run held after a restart says how many pictures that makes, and about what they cost', async () => {
+  const page = queued(3, { ...HELD, node: 'n1', partial: { made: 1, of: 3 }, cost: { amount: 1.2, currency: 'USD' } })
+  await page.click('已暂停 1')
+  expect([/×\d+/.exec(page.text())?.[0], page.text().includes('约 US$1.20')]).toEqual(['×2', true])
+})
+
 it('a queue row of a run making 4 pictures that an edit step comes after says ×4 while it makes them', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's1', costs: [] }])
@@ -447,6 +453,12 @@ it('a queued run’s row says its place in the queue of where it runs', async ()
   const page = queued(1, { node: 'n1', state: 'queued', kind: 'generate', lane: { id: 'cloud:g', slots: 2 } })
   await page.click('生成中 1')
   expect(page.text()).toContain('第 1 位')
+})
+
+it('a run that asks the person says 等待确认 in the queue, with no share done', async () => {
+  const page = queued(1, { ...here, phase: '等待确认', asking: true })
+  await page.click('生成中 1')
+  expect([page.text().includes('等待确认'), page.text().includes('%')]).toEqual([true, false])
 })
 
 it.each([

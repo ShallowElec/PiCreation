@@ -88,7 +88,7 @@ const render = ({ film: opened = film(), ...over }: { film?: OpenFilm } & Partia
       if (done) setFilm(changed)
       return done
     }
-    const props = { store, editor: { film, change } as FilmEditor, story, readOnly: false, onSaving: vi.fn(), onClose: vi.fn(), onLocate }
+    const props = { store, editor: { film, change } as FilmEditor, story, readOnly: false, onClose: vi.fn(), onLocate }
     return <StoryHistory {...props} {...over} />
   }
   return { Panel, onChange, onLocate, page: mount(<Panel />) }
@@ -325,40 +325,23 @@ function scriptPage(shots = suggestion.shots) {
 }
 
 it.each<[string, string, string[], [script: string, shots: number]]>([
-  ['恢复', '灯塔亮了，船来了。', ['恢复', '确认'], ['灯塔。', 0]],
-  ['追加', '灯塔亮了，船来了。', ['追加 1 镜'], ['灯塔亮了，船来了。', 1]],
-])('takes no words in the script from the press on %s until those waiting are saved, so none are lost', async (_, typed, presses, left) => {
+  ['恢复 with words waiting to be saved', '灯塔亮了，船来了。', ['恢复', '确认'], ['灯塔。潮水退去。', 0]],
+  ['恢复 with none waiting', '灯塔亮了。', ['恢复', '确认'], ['灯塔。潮水退去。', 0]],
+  ['追加 with words waiting to be saved', '灯塔亮了，船来了。', ['追加 1 镜'], ['灯塔亮了，船来了。潮水退去。', 1]],
+  ['追加 with none waiting', '灯塔亮了。', ['追加 1 镜'], ['灯塔亮了。潮水退去。', 1]],
+])('%s is there at once, and what is typed next goes on from it', async (_, typed, presses, left) => {
   const { store, answer, stored } = scriptPage()
   const page = mount(<StoryEditor store={store} mode="script" />)
   // Its button counts the draft.
   await page.click('版本与建议1')
   await page.type('剧本', typed)
   for (const button of presses) await page.click(button)
-  const readOnly = () => 'readOnly' in page.tagged('textarea').find((field) => field['aria-label'] === '剧本')!
-  expect([readOnly(), page.said().includes('正在保存')]).toEqual([true, true])
-  // A browser types nothing in a field that is read-only; a key pressed before it was may still be on its way.
-  await page.type('剧本', `${typed}潮水退去。`)
-  await page.settle(answer)
-  await page.settle()
-  const { story, history } = stored()
-  expect([story.script, story.shots.length, history.at(-1)?.story.script]).toEqual([...left, typed])
-  expect([page.valueOf('剧本'), readOnly(), page.said().includes('正在保存')]).toEqual([left[0], false, false])
-  expect(page.tagged('div').filter((div) => div.role === 'alert')).toEqual([])
-})
-
-it.each<[string, string[], [script: string, shots: number]]>([
-  ['恢复', ['恢复', '确认'], ['灯塔。潮水退去。', 0]],
-  ['追加', ['追加 1 镜'], ['灯塔亮了。潮水退去。', 1]],
-])('%s with no words waiting is there at once, and what is typed next goes on from it', async (_, presses, left) => {
-  const { store, answer, stored } = scriptPage()
-  const page = mount(<StoryEditor store={store} mode="script" />)
-  await page.click('版本与建议1')
-  for (const button of presses) await page.click(button)
   await page.type('剧本', `${page.valueOf('剧本')}潮水退去。`)
   answer()
   await page.settle(() => void saveAll())
   const { story, history } = stored()
-  expect([story.script, story.shots.length, history.at(-1)?.story.script]).toEqual([...left, '灯塔亮了。'])
+  expect([story.script, story.shots.length, history.at(-1)?.story.script]).toEqual([...left, typed])
+  expect(page.tagged('div').filter((div) => div.role === 'alert')).toEqual([])
 })
 
 it.each<[string, string, (shots: number) => string, [candidate: object[], shots: string[]]]>([
@@ -377,23 +360,4 @@ it.each<[string, string, (shots: number) => string, [candidate: object[], shots:
   await page.settle(() => void saveAll())
   const { suggestions = [], story } = stored()
   expect([suggestions, story.shots.map(({ action }) => action)]).toMatchObject(left)
-})
-
-it('says in the head of 剧本 that the script is being saved while it takes no words, and frees it once the connection is lost', async () => {
-  const { store } = scriptPage()
-  const page = mount(<StoryEditor store={store} mode="script" />)
-  await page.click('版本与建议1')
-  await page.type('剧本', '灯塔亮了，船来了。')
-  await page.click('追加 1 镜')
-  // The button pressed says so too, for as long as it saves.
-  const seen = () => [
-    page.text().split('正在保存').length > 2,
-    'readOnly' in page.tagged('textarea').find((field) => field['aria-label'] === '剧本')!,
-  ]
-  const saving = seen()
-  await page.settle(() => store.set({ online: false }))
-  expect([saving, seen()]).toEqual([
-    [true, true],
-    [false, false],
-  ])
 })
