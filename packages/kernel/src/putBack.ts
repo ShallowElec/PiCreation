@@ -9,8 +9,8 @@
  * size, which loses nothing the model drew, and only mixed at its own.
  */
 import { setImmediate as turn } from 'node:timers/promises'
-import { inBands, isOutline, type Bitmap } from './edits'
-import type { Size } from './shared/steps'
+import { copied, inBands, isOutline, type Bitmap } from './edits'
+import type { Box, Size } from './shared/steps'
 
 const MEGAPIXEL = 2 ** 20
 
@@ -97,12 +97,12 @@ export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, {
 
   const astray = !!inside && taking > SPILT.times * sizeOf(inside) && taking > SPILT.share * area.length
   if (astray) area = inside
-  const edge = distance(area, c).map((d) => smooth(1 - d / (SOFT * c.unit)))
+  const edge = await fading(area, c)
   if (inside && (within || astray)) {
-    const deep = distance(opposite(inside), c)
-    for (let i = 0; i < edge.length; i++) edge[i] = Math.min(edge[i]!, smooth(deep[i]! / (WITHIN * c.unit)))
+    const deep = await depth(inside, c)
+    for (let i = 0; i < edge.length; i++) if (edge[i]) edge[i] = Math.min(edge[i]!, smooth(deep[i]! / (WITHIN * c.unit)))
+    await turn()
   }
-  await turn()
   return { bitmap: await mixed(kept, made, c, edge, await correction(c, area), alpha, !erased), ...(astray ? { astray } : {}) }
 }
 
@@ -115,9 +115,7 @@ export async function widened(page: Bitmap, made: Bitmap, margin: Bitmap): Promi
   // Whatever holds any of the margin is margin, as what the page has there is only the colour that marks it.
   const [white] = await smaller(margin, c, [0])
   const fresh = where(white!.length, (i) => white![i]! > 0)
-  const edge = distance(fresh, c).map((d) => smooth(1 - d / (SOFT * c.unit)))
-  await turn()
-  return mixed(page, made, c, edge, await correction(c, fresh), await shown(c, fresh))
+  return mixed(page, made, c, await fading(fresh, c), await correction(c, fresh), await shown(c, fresh))
 }
 
 /** 0 to 1 with no corner at either end. */
@@ -126,14 +124,42 @@ const smooth = (t: number) => {
   return v * v * (3 - 2 * v)
 }
 
+/** 1 in `area`, and out from it less and less, to 0 at `SOFT`. */
+async function fading(area: Mask, c: Compared): Promise<Plane> {
+  const edge = await distance(area, c, SOFT * c.unit)
+  for (let i = 0; i < edge.length; i++) edge[i] = edge[i] === Infinity ? 0 : smooth(1 - edge[i]! / (SOFT * c.unit))
+  await turn()
+  return edge
+}
+
 /** The mask of `length` pixels that is 1 where `holds`. */
 function where(length: number, holds: (i: number) => boolean): Mask {
   const mask = new Uint8Array(length)
   for (let i = 0; i < length; i++) if (holds(i)) mask[i] = 1
   return mask
 }
-const opposite = (mask: Mask): Mask => where(mask.length, (i) => !mask[i])
-const sizeOf = (mask: Mask) => mask.reduce((sum, v) => sum + v, 0)
+function sizeOf(mask: Mask): number {
+  let sum = 0
+  for (let i = 0; i < mask.length; i++) sum += mask[i]!
+  return sum
+}
+
+/** The box that holds all of `mask` and `by` pixels round it, as far as the picture goes; null for an empty one. */
+function boxOf(mask: Mask, { width, height }: Size, by: number): Box | null {
+  let [left, right, top, bottom] = [width, -1, -1, -1]
+  for (let y = 0; y < height; y++) {
+    const row = mask.subarray(y * width, (y + 1) * width)
+    const first = row.indexOf(1)
+    if (first < 0) continue
+    left = Math.min(left, first)
+    right = Math.max(right, row.lastIndexOf(1))
+    if (top < 0) top = y
+    bottom = y
+  }
+  if (top < 0) return null
+  const [x, y] = [Math.max(0, left - by), Math.max(0, top - by)]
+  return { x, y, width: Math.min(width, right + by + 1) - x, height: Math.min(height, bottom + by + 1) - y }
+}
 
 async function compared(kept: Bitmap, made: Bitmap): Promise<Compared> {
   if (made.width !== kept.width || made.height !== kept.height)
@@ -142,7 +168,7 @@ async function compared(kept: Bitmap, made: Bitmap): Promise<Compared> {
   const size = { width: Math.round(kept.width * scale), height: Math.round(kept.height * scale) }
   const [r, g, b, a] = await smaller(kept, size, [0, 1, 2, 3])
   const drawn = await smaller(made, size, [0, 1, 2])
-  const seen = a!.some((v) => v === 0) ? where(a!.length, (i) => a![i]! > 0) : undefined
+  const seen = a!.includes(0) ? where(a!.length, (i) => a![i]! > 0) : undefined
   const alpha = a!.some((v) => v < 255) ? a : undefined
   return { ...size, unit: Math.sqrt((size.width * size.height) / MEGAPIXEL), kept: [r!, g!, b!], made: drawn, alpha, seen }
 }
@@ -153,35 +179,35 @@ async function compared(kept: Bitmap, made: Bitmap): Promise<Compared> {
  * colours in the file every half-clear pixel would seem changed.
  */
 export async function smaller(b: Bitmap, size: Size, channels: number[]): Promise<Plane[]> {
+  const { data } = b
   const planes = channels.map(() => new Float32Array(size.width * size.height))
-  const shows = (from: number, channel: number) => {
-    const v = b.data[from + channel]!
-    const alpha = b.data[from + 3]!
-    return channel === 3 || alpha === 255 ? v : 255 - ((255 - v) * alpha) / 255
-  }
-  if (b.width === size.width && b.height === size.height) {
-    for (const [n, c] of channels.entries()) for (let i = 0; i < planes[n]!.length; i++) planes[n]![i] = shows(i * 4, c)
-    return planes
-  }
-  const counts = new Float32Array(size.width * size.height)
   const across = Int32Array.from({ length: b.width }, (_, x) => Math.floor((x * size.width) / b.width))
+  const down = Int32Array.from({ length: b.height }, (_, y) => Math.floor((y * size.height) / b.height))
   await inBands(b.height, b.width, (first, end) => {
     for (let y = first; y < end; y++) {
-      const row = Math.floor((y * size.height) / b.height) * size.width
-      for (let x = 0; x < b.width; x++) {
-        const at = row + across[x]!
-        const from = (y * b.width + x) * 4
-        counts[at]!++
-        for (let n = 0; n < channels.length; n++) planes[n]![at]! += shows(from, channels[n]!)
+      const row = down[y]! * size.width
+      for (let x = 0, from = y * b.width * 4; x < b.width; x++, from += 4) {
+        const alpha = data[from + 3]!
+        for (let n = 0; n < channels.length; n++) {
+          const channel = channels[n]!
+          const v = data[from + channel]!
+          planes[n]![row + across[x]!]! += channel === 3 || alpha === 255 ? v : 255 - ((255 - v) * alpha) / 255
+        }
       }
     }
   })
-  for (const p of planes) for (let i = 0; i < p.length; i++) p[i]! /= counts[i]!
+  const [wide, tall] = [new Uint32Array(size.width), new Uint32Array(size.height)]
+  for (const x of across) wide[x]!++
+  for (const y of down) tall[y]!++
+  await inBands(size.height, size.width, (first, end) => {
+    for (const plane of planes)
+      for (let y = first, i = first * size.width; y < end; y++) for (let x = 0; x < size.width; x++, i++) plane[i]! /= wide[x]! * tall[y]!
+  })
   return planes
 }
 
 /** `plane` blurred by a Gaussian of `sigma`, mirrored at its edges. */
-function blur(plane: Plane, { width, height }: Size, sigma: number): Plane {
+async function blur(plane: Plane, { width, height }: Size, sigma: number): Promise<Plane> {
   const reach = Math.ceil(4 * Math.max(sigma, 0.3))
   const kernel = Float32Array.from({ length: reach + 1 }, (_, i) => Math.exp((-i * i) / (2 * Math.max(sigma, 0.3) ** 2)))
   const sum = kernel.reduce((s, k, i) => s + (i ? 2 * k : k), 0)
@@ -191,92 +217,139 @@ function blur(plane: Plane, { width, height }: Size, sigma: number): Plane {
     const at = Math.abs(i) % (2 * n - 2)
     return at < n ? at : 2 * n - 2 - at
   }
+  // Each pixel is the sum of some twenty, so the bands are the narrower.
+  const length = 4 * width
   const rows = new Float32Array(plane.length)
   const line = new Float32Array(width + 2 * reach)
-  for (let y = 0; y < height; y++) {
-    const row = y * width
-    line.set(plane.subarray(row, row + width), reach)
-    for (let i = 1; i <= reach; i++) {
-      line[reach - i] = plane[row + mirrored(-i, width)]!
-      line[reach + width - 1 + i] = plane[row + mirrored(width - 1 + i, width)]!
+  await inBands(height, length, (first, end) => {
+    for (let y = first; y < end; y++) {
+      const row = y * width
+      line.set(plane.subarray(row, row + width), reach)
+      for (let i = 1; i <= reach; i++) {
+        line[reach - i] = plane[row + mirrored(-i, width)]!
+        line[reach + width - 1 + i] = plane[row + mirrored(width - 1 + i, width)]!
+      }
+      for (let x = 0; x < width; x++) {
+        const at = x + reach
+        let v = line[at]! * kernel[0]!
+        for (let i = 1; i <= reach; i++) v += (line[at - i]! + line[at + i]!) * kernel[i]!
+        rows[row + x] = v
+      }
     }
-    for (let x = 0; x < width; x++) {
-      const at = x + reach
-      let v = line[at]! * kernel[0]!
-      for (let i = 1; i <= reach; i++) v += (line[at - i]! + line[at + i]!) * kernel[i]!
-      rows[row + x] = v
-    }
-  }
+  })
   const out = new Float32Array(plane.length)
-  for (let y = 0; y < height; y++) {
-    const row = y * width
-    for (let i = -reach; i <= reach; i++) {
-      const from = mirrored(y + i, height) * width
-      const k = kernel[Math.abs(i)]!
-      for (let x = 0; x < width; x++) out[row + x]! += rows[from + x]! * k
+  await inBands(height, length, (first, end) => {
+    for (let y = first; y < end; y++) {
+      const row = y * width
+      const into = out.subarray(row, row + width)
+      const line = (i: number) => mirrored(y + i, height) * width
+      const share = (i: number) => kernel[Math.abs(i)]!
+      // Four rows at a time, as what is summed is then read and written once for them; rounded as if it were each time.
+      let i = -reach
+      for (; i + 3 <= reach; i += 4) {
+        const [r0, r1, r2, r3] = [line(i), line(i + 1), line(i + 2), line(i + 3)]
+        const [k0, k1, k2, k3] = [share(i), share(i + 1), share(i + 2), share(i + 3)]
+        for (let x = 0; x < width; x++) {
+          const two = Math.fround(Math.fround(into[x]! + rows[r0 + x]! * k0) + rows[r1 + x]! * k1)
+          into[x] = Math.fround(two + rows[r2 + x]! * k2) + rows[r3 + x]! * k3
+        }
+      }
+      for (; i <= reach; i++) {
+        const [r, k] = [line(i), share(i)]
+        for (let x = 0; x < width; x++) into[x]! += rows[r + x]! * k
+      }
     }
-  }
+  })
   return out
 }
 
 /** `planes` blurred, each pixel counting by its `weight` when there is one. */
-async function blurred(planes: Plane[], size: Size, sigma: number, weight?: Mask | Plane): Promise<Plane[]> {
-  const share = weight && blur(Float32Array.from(weight), size, sigma)
+async function blurred(planes: Plane[], size: Size, sigma: number, weight?: Mask): Promise<Plane[]> {
+  const share = weight && (await blur(Float32Array.from(weight), size, sigma))
   const out: Plane[] = []
   for (const plane of planes) {
-    const sum = blur(weight ? plane.map((v, i) => v * weight[i]!) : plane, size, sigma)
+    const own = weight ? new Float32Array(plane.length) : plane
+    if (weight) for (let i = 0; i < own.length; i++) own[i] = plane[i]! * weight[i]!
+    const sum = await blur(own, size, sigma)
     if (share) for (let i = 0; i < sum.length; i++) sum[i]! /= Math.max(share[i]!, 1e-6)
     out.push(sum)
-    await turn()
   }
   return out
 }
 
-/** How far each pixel is from the nearest of `mask`: 0 inside it, infinitely far when it is empty. */
-function distance(mask: Mask, { width, height }: Size): Plane {
-  // The lower envelope of parabolas (Felzenszwalb and Huttenlocher), along columns and then rows.
+/** How far each pixel is from the nearest of `mask`, 0 inside it; infinitely far for what is more than `reach` away. */
+async function distance(mask: Mask, size: Size, reach: number): Promise<Plane> {
+  const d = new Float32Array(mask.length).fill(Infinity)
+  const box = boxOf(mask, size, Math.ceil(reach))
+  if (box) await measure(mask, 1, box, size.width, d)
+  return d
+}
+
+/** How far each pixel of `mask` is from the nearest outside it, and 0 there; infinitely far when the mask is all there is. */
+async function depth(mask: Mask, size: Size): Promise<Plane> {
   const d = new Float32Array(mask.length)
-  for (let i = 0; i < d.length; i++) if (!mask[i]) d[i] = Infinity
-  const longest = Math.max(width, height)
-  const f = new Float32Array(longest)
-  const from = new Int32Array(longest)
-  const until = new Float64Array(longest + 1)
-  const along = (start: number, step: number, n: number) => {
-    let last = -1
-    for (let q = 0; q < n; q++) {
-      f[q] = d[start + q * step]!
-      if (f[q] === Infinity) continue
-      let at = -Infinity
-      while (last >= 0) {
-        const p = from[last]!
-        at = (f[q]! + q * q - f[p]! - p * p) / (2 * (q - p))
-        if (at > until[last]!) break
-        last--
-        at = -Infinity
+  // From inside it, one of the pixels right round it is nearer than any beyond.
+  const box = boxOf(mask, size, 1)
+  if (box) await measure(mask, 0, box, size.width, d)
+  return d
+}
+
+/** Writes into `d` how far each pixel in `box` is from the nearest there where `mask` is `to`. */
+async function measure(mask: Mask, to: 0 | 1, box: Box, width: number, d: Plane): Promise<void> {
+  // Along the columns the nearest is found going down and up again, over whole rows, as memory is read fastest.
+  await inBands(box.height, box.width, (first, end) => {
+    for (let y = first; y < end; y++) {
+      const row = (box.y + y) * width
+      for (let i = row + box.x; i < row + box.x + box.width; i++) d[i] = mask[i] === to ? 0 : y ? d[i - width]! + 1 : Infinity
+    }
+  })
+  await inBands(box.height, box.width, (first, end) => {
+    for (let y = Math.max(1, first); y < end; y++) {
+      const row = (box.y + box.height - 1 - y) * width
+      for (let i = row + box.x; i < row + box.x + box.width; i++) d[i] = Math.min(d[i]!, d[i + width]! + 1)
+    }
+  })
+  // Then along the rows, as the lower envelope of parabolas (Felzenszwalb and Huttenlocher).
+  const n = box.width
+  const f = new Float32Array(n)
+  const from = new Int32Array(n)
+  const until = new Float64Array(n + 1)
+  await inBands(box.height, n, (first, end) => {
+    for (let y = first; y < end; y++) {
+      const row = (box.y + y) * width + box.x
+      let last = -1
+      for (let q = 0; q < n; q++) {
+        f[q] = d[row + q]! * d[row + q]!
+        if (f[q] === Infinity) continue
+        let at = -Infinity
+        while (last >= 0) {
+          const p = from[last]!
+          at = (f[q]! + q * q - f[p]! - p * p) / (2 * (q - p))
+          if (at > until[last]!) break
+          last--
+          at = -Infinity
+        }
+        from[++last] = q
+        until[last] = at
       }
-      from[++last] = q
-      until[last] = at
+      if (last < 0) continue
+      until[last + 1] = Infinity
+      for (let q = 0, k = 0; q < n; q++) {
+        while (until[k + 1]! < q) k++
+        const p = from[k]!
+        d[row + q] = Math.sqrt(Math.fround((q - p) * (q - p) + f[p]!))
+      }
     }
-    if (last < 0) return
-    until[last + 1] = Infinity
-    for (let q = 0, k = 0; q < n; q++) {
-      while (until[k + 1]! < q) k++
-      const p = from[k]!
-      d[start + q * step] = (q - p) ** 2 + f[p]!
-    }
-  }
-  for (let x = 0; x < width; x++) along(x, width, height)
-  for (let y = 0; y < height; y++) along(y * width, 1, width)
-  return d.map(Math.sqrt)
+  })
 }
 
 /** `mask` with all that is within `by` pixels of it. */
-export function wider(mask: Uint8Array, by: number, size: Size): Uint8Array {
-  const away = distance(mask, size)
+export async function wider(mask: Uint8Array, by: number, size: Size): Promise<Uint8Array> {
+  const away = await distance(mask, size, by)
   return where(away.length, (i) => away[i]! <= by)
 }
-function narrower(mask: Mask, by: number, size: Size): Mask {
-  const deep = distance(opposite(mask), size)
+async function narrower(mask: Mask, by: number, size: Size): Promise<Mask> {
+  const deep = await depth(mask, size)
   return where(deep.length, (i) => deep[i]! > by)
 }
 
@@ -304,68 +377,80 @@ async function differences(c: Compared, hole: Mask | null): Promise<{ ground: Pl
   const after = await blurred(c.made, c, DETAIL * unit, seen)
   // Every fourth pixel each way tells the drift as well as all of them.
   const step = Math.max(1, Math.round(4 * unit))
-  const away = hole && distance(hole, c)
-  const moves: number[] = []
-  const at: number[] = []
+  const away = hole && (await distance(hole, c, 4 * unit))
+  const most = Math.ceil(width / step) * Math.ceil(height / step)
+  const [moves, at] = [new Float64Array(most), new Int32Array(most)]
+  let [moving, still] = [0, 0]
   for (let y = 0; y < height; y += step) {
     for (let x = 0; x < width; x += step) {
       const i = y * width + x
       if (seen && !seen[i]) continue
-      moves.push(Math.max(...[0, 1, 2].map((n) => Math.abs(after[n]![i]! - before[n]![i]!))))
-      if (!away || away[i]! > 4 * unit) at.push(i)
+      let move = 0
+      for (let n = 0; n < 3; n++) move = Math.max(move, Math.abs(after[n]![i]! - before[n]![i]!))
+      moves[moving++] = move
+      if (!away || away[i]! > 4 * unit) at[still++] = i
     }
   }
   await turn()
-  const fit = await drift(at, before, after, width)
+  const fit = await drift(at.subarray(0, still), before, after, width)
   const ground = new Float32Array(width * height)
-  const terms = new Float64Array(TERMS)
-  for (let i = 0; i < ground.length; i++) {
-    if (seen && !seen[i]) continue
-    termsAt(terms, (i % width) / width, Math.floor(i / width) / width, after[0]![i]!, after[1]![i]!, after[2]![i]!)
-    let most = 0
+  const [r, g, b] = after as [Plane, Plane, Plane]
+  await inBands(height, width, (first, end) => {
     for (let n = 0; n < 3; n++) {
-      let off = after[n]![i]! - before[n]![i]!
-      for (let t = 0; t < TERMS; t++) off += terms[t]! * fit[n]![t]!
-      most = Math.max(most, Math.abs(off))
+      const [made, kept] = [after[n]!, before[n]!]
+      const f = fit[n]!
+      for (let y = first; y < end; y++) {
+        const v = y / width
+        for (let x = 0, i = y * width; x < width; x++, i++) {
+          if (seen && !seen[i]) continue
+          const u = x / width
+          // In the order of the terms (`termsAt`).
+          const off = made[i]! - kept[i]! + f[0]! + u * f[1]! + v * f[2]! + u * u * f[3]! + u * v * f[4]! + v * v * f[5]!
+          ground[i] = Math.max(ground[i]!, Math.abs(off + (r[i]! / 255) * f[6]! + (g[i]! / 255) * f[7]! + (b[i]! / 255) * f[8]!))
+        }
+      }
     }
-    ground[i] = most
-  }
-  await turn()
-  return { ground, moved: median(moves) }
+  })
+  return { ground, moved: median(moves.subarray(0, moving)) }
 }
 
-const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1] ?? 0
+const median = (values: Float64Array) => values.sort()[values.length >> 1] ?? 0
 
 /**
  * What brings the colours `after` back to those `before`, for each colour the factors of the terms: fitted to the pixels
  * `at`, ten times over to what followed the time before, so what was drawn anew does not count. None when next to
  * nothing follows.
  */
-async function drift(at: number[], before: Plane[], after: Plane[], width: number): Promise<Float64Array[]> {
+async function drift(at: Int32Array, before: Plane[], after: Plane[], width: number): Promise<Float64Array[]> {
   const known = new Float64Array(at.length * TERMS)
   const off = [0, 1, 2].map((n) => Float64Array.from(at, (i) => before[n]![i]! - after[n]![i]!))
   for (const [s, i] of at.entries()) {
     const terms = known.subarray(s * TERMS, (s + 1) * TERMS)
     termsAt(terms, (i % width) / width, Math.floor(i / width) / width, after[0]![i]!, after[1]![i]!, after[2]![i]!)
   }
-  let fit: Float64Array[] = off.map((o) => Float64Array.of(median([...o]), ...Array.from({ length: TERMS - 1 }, () => 0)))
+  let fit: Float64Array[] = off.map((o) => Float64Array.of(median(o.slice()), ...Array.from({ length: TERMS - 1 }, () => 0)))
+  await turn()
   for (let round = 0; round < 10; round++) {
     const limit = round ? FOLLOWS : 2 * FOLLOWS
     const squares = Array.from({ length: TERMS }, () => new Float64Array(TERMS))
     const sums = [0, 1, 2].map(() => new Float64Array(TERMS))
     let following = 0
     for (let s = 0; s < at.length; s++) {
-      const terms = known.subarray(s * TERMS, (s + 1) * TERMS)
-      const follows = fit.every((factors, n) => {
+      const from = s * TERMS
+      let follows = true
+      for (let n = 0; n < 3 && follows; n++) {
+        const factors = fit[n]!
         let v = -off[n]![s]!
-        for (let t = 0; t < TERMS; t++) v += terms[t]! * factors[t]!
-        return Math.abs(v) < limit
-      })
+        for (let t = 0; t < TERMS; t++) v += known[from + t]! * factors[t]!
+        follows = Math.abs(v) < limit
+      }
       if (!follows) continue
       following++
       for (let t = 0; t < TERMS; t++) {
-        for (let u = 0; u <= t; u++) squares[t]![u]! += terms[t]! * terms[u]!
-        for (let n = 0; n < 3; n++) sums[n]![t]! += terms[t]! * off[n]![s]!
+        const term = known[from + t]!
+        const products = squares[t]!
+        for (let u = 0; u <= t; u++) products[u]! += term * known[from + u]!
+        for (let n = 0; n < 3; n++) sums[n]![t]! += term * off[n]![s]!
       }
     }
     if (following < 100) return fit.map(() => new Float64Array(TERMS))
@@ -409,66 +494,93 @@ async function taken(c: Compared, ground: Plane, hole: Mask | null): Promise<Mas
   const { unit } = c
   const differs = where(ground.length, (i) => ground[i]! > DIFFERS)
   const joined = (mask: Mask) => (hole ? where(mask.length, (i) => !!mask[i] || !!hole[i]) : mask)
-  let area = narrower(differs, SPECK * unit, c)
+  let area = await narrower(differs, SPECK * unit, c)
+  area = joined(await wider(area, SPECK * unit, c))
+  area = await wider(area, GAP * unit, c)
+  area = joined(await narrower(area, GAP * unit, c))
   await turn()
-  area = joined(wider(area, SPECK * unit, c))
+  area = hole ? reached(area, hole, c) : largest(area, c)
   await turn()
-  area = wider(area, GAP * unit, c)
-  await turn()
-  area = joined(narrower(area, GAP * unit, c))
-  await turn()
-  const parts = partsOf(area, c, 8)
-  if (hole) {
-    const touching = new Uint8Array(parts.sizes.length)
-    for (let i = 0; i < hole.length; i++) if (hole[i]) touching[parts.of[i]!] = 1
-    area = where(area.length, (i) => !!touching[parts.of[i]!])
-  } else {
-    const least = Math.min(LEAST * area.length, Math.max(...parts.sizes))
-    area = where(area.length, (i) => !!parts.of[i] && parts.sizes[parts.of[i]!]! >= least)
+  const box = boxOf(area, c, 1)
+  if (!box) return area
+  // What cannot be reached from the border of that box without crossing it is inside it.
+  const bare = new Uint8Array(area.length)
+  const border = new Uint8Array(area.length)
+  for (let y = box.y; y < box.y + box.height; y++) {
+    const row = y * c.width
+    for (let i = row + box.x; i < row + box.x + box.width; i++) bare[i] = area[i] ? 0 : 1
+    if (y === box.y || y === box.y + box.height - 1) border.fill(1, row + box.x, row + box.x + box.width)
+    border[row + box.x] = border[row + box.x + box.width - 1] = 1
   }
   await turn()
-  // What cannot be reached from the picture's border without crossing it is inside it.
-  const rest = partsOf(opposite(area), c, 4)
-  const outside = new Uint8Array(rest.sizes.length)
-  for (let x = 0; x < c.width; x++) outside[rest.of[x]!] = outside[rest.of[(c.height - 1) * c.width + x]!] = 1
-  for (let y = 0; y < c.height; y++) outside[rest.of[y * c.width]!] = outside[rest.of[(y + 1) * c.width - 1]!] = 1
+  const outside = reached(bare, border, c, 4)
   await turn()
-  return wider(
-    where(area.length, (i) => !!area[i] || !outside[rest.of[i]!]),
-    RIM * unit,
-    c,
-  )
+  for (let i = 0; i < area.length; i++) if (bare[i] && !outside[i]) area[i] = 1
+  await turn()
+  return wider(area, RIM * unit, c)
 }
 
-/** The parts of `mask` that hang together, across corners too with 8 neighbours: of which each pixel is, 0 for none, and their sizes. */
-function partsOf(mask: Mask, { width, height }: Size, neighbours: 4 | 8): { of: Int32Array; sizes: number[] } {
+/** What of `mask` hangs together with what `from` marks of it, across corners too with 8 neighbours. */
+function reached(mask: Mask, from: Mask, size: Size, neighbours: 4 | 8 = 8): Mask {
   const of = new Int32Array(mask.length)
-  const sizes = [0]
   const waiting = new Int32Array(mask.length)
-  for (let start = 0; start < mask.length; start++) {
-    if (!mask[start] || of[start]) continue
-    const part = sizes.length
-    let [count, left] = [0, 1]
-    waiting[0] = start
-    of[start] = part
-    while (left) {
-      const i = waiting[--left]!
-      count++
-      const x = i % width
-      const y = (i - x) / width
-      for (let dy = y > 0 ? -1 : 0; dy <= (y < height - 1 ? 1 : 0); dy++) {
-        for (let dx = x > 0 ? -1 : 0; dx <= (x < width - 1 ? 1 : 0); dx++) {
-          if (neighbours === 4 && dx && dy) continue
-          const j = i + dy * width + dx
-          if (!mask[j] || of[j]) continue
-          of[j] = part
-          waiting[left++] = j
-        }
-      }
-    }
-    sizes.push(count)
+  let left = 0
+  for (let i = 0; i < mask.length; i++) {
+    if (!from[i] || !mask[i]) continue
+    of[i] = 1
+    waiting[left++] = i
   }
-  return { of, sizes }
+  follow(mask, of, 1, waiting, left, size, neighbours)
+  return Uint8Array.from(of)
+}
+
+/** `mask` without those parts of it that are too small to be a thing (`LEAST`). */
+function largest(mask: Mask, size: Size): Mask {
+  const of = new Int32Array(mask.length)
+  const waiting = new Int32Array(mask.length)
+  const sizes = [0]
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i] || of[i]) continue
+    of[i] = sizes.length
+    waiting[0] = i
+    sizes.push(follow(mask, of, sizes.length, waiting, 1, size, 8))
+  }
+  const least = Math.min(LEAST * mask.length, Math.max(...sizes))
+  return where(mask.length, (i) => !!of[i] && sizes[of[i]!]! >= least)
+}
+
+/** Marks in `of` as `part` all of `mask` that hangs together with the `left` first pixels `waiting`; how many there are. */
+function follow(
+  mask: Mask,
+  of: Int32Array,
+  part: number,
+  waiting: Int32Array,
+  left: number,
+  { width, height }: Size,
+  neighbours: 4 | 8,
+): number {
+  let count = 0
+  const step = (j: number) => {
+    if (!mask[j] || of[j]) return
+    of[j] = part
+    waiting[left++] = j
+  }
+  while (left) {
+    const i = waiting[--left]!
+    count++
+    const x = i % width
+    const [up, down, before, after] = [i >= width, i < width * (height - 1), x > 0, x < width - 1]
+    if (up) step(i - width)
+    if (down) step(i + width)
+    if (before) step(i - 1)
+    if (after) step(i + 1)
+    if (neighbours === 4) continue
+    if (up && before) step(i - width - 1)
+    if (up && after) step(i - width + 1)
+    if (down && before) step(i + width - 1)
+    if (down && after) step(i + width + 1)
+  }
+  return count
 }
 
 /** Numbers on a grid each cell of which stands for `cell` pixels each way. */
@@ -480,80 +592,109 @@ interface Grid extends Size {
 /** What is added to what is taken so that its light and colour go on from the ground's: how they differ just outside it, carried through it. */
 async function correction(c: Compared, area: Mask): Promise<Grid> {
   const { width, height, unit, seen } = c
-  const away = distance(area, c)
+  const away = await distance(area, c, BAND[1] * unit)
   // As nothing finer than the blur comes along, a coarser grid does, down to a blur of three cells.
   const cell = Math.max(1, Math.floor((TONE * unit) / 3))
   const grid = { width: Math.ceil(width / cell), height: Math.ceil(height / cell) }
   const count = new Float32Array(grid.width * grid.height)
   const sums = [0, 1, 2].map(() => new Float32Array(count.length))
-  for (let i = 0; i < area.length; i++) {
-    if (away[i]! <= BAND[0] * unit || away[i]! > BAND[1] * unit || (seen && !seen[i])) continue
-    const g = Math.floor(Math.floor(i / width) / cell) * grid.width + Math.floor((i % width) / cell)
-    count[g]!++
-    for (let n = 0; n < 3; n++) sums[n]![g]! += c.kept[n]![i]! - c.made[n]![i]!
+  for (let y = 0, i = 0; y < height; y++) {
+    const row = Math.floor(y / cell) * grid.width
+    for (let x = 0; x < width; x++, i++) {
+      if (away[i]! <= BAND[0] * unit || away[i]! > BAND[1] * unit || (seen && !seen[i])) continue
+      const g = row + Math.floor(x / cell)
+      count[g]!++
+      for (let n = 0; n < 3; n++) sums[n]![g]! += c.kept[n]![i]! - c.made[n]![i]!
+    }
   }
   await turn()
   if (!count.some(Boolean)) return { ...grid, cell, planes: sums }
-  const share = blur(count, grid, (TONE * unit) / cell)
+  const share = await blur(count, grid, (TONE * unit) / cell)
   const known = where(count.length, (i) => !!count[i])
-  const planes = sums.map((sum) => {
-    const tone = blur(sum, grid, (TONE * unit) / cell).map((v, i) => (known[i] ? v / Math.max(share[i]!, 1e-6) : 0))
-    return blur(spread(tone, known, grid), grid, (EVEN * unit) / cell)
-  })
-  await turn()
+  const planes: Plane[] = []
+  for (const sum of sums) {
+    const tone = (await blur(sum, grid, (TONE * unit) / cell)).map((v, i) => (known[i] ? v / Math.max(share[i]!, 1e-6) : 0))
+    planes.push(await blur(await spread(tone, known, grid), grid, (EVEN * unit) / cell))
+  }
   return { ...grid, cell, planes }
 }
 
 /** `plane` where it is `known`, carried smoothly over the rest: averaged down by halves until nothing is unknown, then filled up again. */
-function spread(plane: Plane, known: Mask, { width, height }: Size): Plane {
-  if (known.every(Boolean) || !known.some(Boolean)) return plane
+async function spread(plane: Plane, known: Mask, { width, height }: Size): Promise<Plane> {
+  if (!known.includes(0) || !known.includes(1)) return plane
   const half = { width: (width + 1) >> 1, height: (height + 1) >> 1 }
   const sum = new Float32Array(half.width * half.height)
   const count = new Float32Array(sum.length)
-  for (let i = 0; i < plane.length; i++) {
-    if (!known[i]) continue
-    const at = (Math.floor(i / width) >> 1) * half.width + ((i % width) >> 1)
-    sum[at]! += plane[i]!
-    count[at]!++
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i++) {
+      if (!known[i]) continue
+      const at = (y >> 1) * half.width + (x >> 1)
+      sum[at]! += plane[i]!
+      count[at]!++
+    }
   }
-  const small = spread(
+  await turn()
+  const small = await spread(
     sum.map((v, i) => v / Math.max(count[i]!, 1)),
     where(count.length, (i) => !!count[i]),
     half,
   )
-  const at = sampler({ ...half, cell: 2, planes: [small] })
-  return plane.map((v, i) => (known[i] ? v : at(0, i % width, Math.floor(i / width))))
+  const filled = new Float32Array(plane)
+  const [across, down] = [between(width, 1, 2, half.width), between(height, 1, 2, half.height)]
+  await inBands(height, width, (first, end) => {
+    for (let y = first, i = first * width; y < end; y++)
+      for (let x = 0; x < width; x++, i++) if (!known[i]) filled[i] = read(small, half.width, across, x, down, y)
+  })
+  return filled
 }
 
-/** Reads a plane of `grid` at a pixel, between the middles of its cells. */
-function sampler({ width, height, cell, planes }: Grid): (plane: number, x: number, y: number) => number {
-  return (n, x, y) => {
-    const plane = planes[n]!
-    const gx = Math.max(0, Math.min(width - 1, (x + 0.5) / cell - 0.5))
-    const gy = Math.max(0, Math.min(height - 1, (y + 0.5) / cell - 0.5))
-    const [x0, y0] = [Math.floor(gx), Math.floor(gy)]
-    const [x1, y1] = [Math.min(width - 1, x0 + 1), Math.min(height - 1, y0 + 1)]
-    const [tx, ty] = [gx - x0, gy - y0]
-    const top = plane[y0 * width + x0]! * (1 - tx) + plane[y0 * width + x1]! * tx
-    const bottom = plane[y1 * width + x0]! * (1 - tx) + plane[y1 * width + x1]! * tx
-    return top * (1 - ty) + bottom * ty
+/** Between which two cells of a grid each pixel of a line lies, and how far on the way from the middle of the one to that of the other. */
+interface Between {
+  from: Int32Array
+  to: Int32Array
+  part: Float64Array
+}
+
+/** That for `length` pixels each `scale` wide on a line of `cells`, each `cell` long. */
+function between(length: number, scale: number, cell: number, cells: number): Between {
+  const [from, to, part] = [new Int32Array(length), new Int32Array(length), new Float64Array(length)]
+  for (let i = 0; i < length; i++) {
+    const at = Math.max(0, Math.min(cells - 1, ((i + 0.5) * scale - 0.5 + 0.5) / cell - 0.5))
+    from[i] = Math.floor(at)
+    to[i] = Math.min(cells - 1, from[i]! + 1)
+    part[i] = at - from[i]!
   }
+  return { from, to, part }
+}
+
+/** `plane`, rows of `width` cells, at pixel `x`, `y`. */
+function read(plane: Plane, width: number, across: Between, x: number, down: Between, y: number): number {
+  const [x0, x1, tx] = [across.from[x]!, across.to[x]!, across.part[x]!]
+  const [y0, y1, ty] = [down.from[y]! * width, down.to[y]! * width, down.part[y]!]
+  const top = plane[y0 + x0]! * (1 - tx) + plane[y0 + x1]! * tx
+  const bottom = plane[y1 + x0]! * (1 - tx) + plane[y1 + x1]! * tx
+  return top * (1 - ty) + bottom * ty
 }
 
 /** How much of the picture shows inside the `hole`, going by what is round it; undefined when all of it does or there is no hole. */
 async function shown(c: Compared, hole: Mask | null): Promise<{ hole: Mask; alpha: Plane } | undefined> {
   if (!hole || !c.alpha) return undefined
   // Just outside it, as its tone is read, but off its edge, where what was marked may still show a little.
-  const away = distance(hole, c)
+  const away = await distance(hole, c, BAND[1] * c.unit)
   const { alpha } = c
   const known = where(away.length, (i) => away[i]! > 2 * c.unit && away[i]! <= BAND[1] * c.unit)
-  const filled = spread(alpha, known, c)
-  await turn()
-  const some = (from: number, to: number) => known.reduce((sum, k, i) => sum + (k && alpha[i]! >= from && alpha[i]! < to ? 1 : 0), 0)
+  const filled = await spread(alpha, known, c)
+  let [clear, solid, partly] = [0, 0, 0]
+  for (let i = 0; i < known.length; i++) {
+    if (!known[i]) continue
+    if (alpha[i]! < 16) clear++
+    else if (alpha[i]! < 240) partly++
+    else solid++
+  }
   // Cut at half where an outline goes on through the hole, as in `shaped`: a soft one would show the ground as a veil.
-  const cut = isOutline(some(0, 16), some(240, 256), some(16, 240))
+  if (!isOutline(clear, solid, partly)) return { hole, alpha: filled }
   const half = filled.map((v) => (v < 128 ? 0 : 255))
-  return { hole, alpha: cut ? blur(half, c, 1) : filled }
+  return { hole, alpha: await blur(half, c, 1) }
 }
 
 /**
@@ -570,26 +711,35 @@ async function mixed(
   least = false,
 ): Promise<Bitmap> {
   const { width, height } = kept
-  const data = new Uint8Array(kept.data)
-  const soft = edge && sampler({ ...c, cell: 1, planes: [edge] })
-  const off = tone && sampler(tone)
-  const alpha = shows && sampler({ ...c, cell: 1, planes: [shows.alpha] })
+  const { data } = await copied(kept)
   const [sx, sy] = [c.width / width, c.height / height]
-  await inBands(height, width, (from, to) => {
-    for (let y = from; y < to; y++) {
-      const cy = (y + 0.5) * sy - 0.5
-      for (let x = 0; x < width; x++) {
-        const cx = (x + 0.5) * sx - 0.5
-        const e = soft ? soft(0, cx, cy) : 1
+  const [across, down] = [between(width, sx, 1, c.width), between(height, sy, 1, c.height)]
+  const [far, deep] = tone ? [between(width, sx, tone.cell, tone.width), between(height, sy, tone.cell, tone.height)] : [across, down]
+  // Nothing changes outside the box of what is taken, which in a large photo is most of it.
+  const box = edge
+    ? boxOf(
+        where(edge.length, (i) => edge[i]! > 0),
+        c,
+        1,
+      )
+    : { x: 0, y: 0, width: c.width, height: c.height }
+  if (!box) return { width, height, data }
+  const [left, right] = [Math.floor(box.x / sx), Math.min(width, Math.ceil((box.x + box.width) / sx))]
+  const [top, bottom] = [Math.floor(box.y / sy), Math.min(height, Math.ceil((box.y + box.height) / sy))]
+  await inBands(bottom - top, right - left, (first, end) => {
+    for (let y = top + first; y < top + end; y++) {
+      const row = Math.floor((y + 0.5) * sy) * c.width
+      for (let x = left; x < right; x++) {
+        const e = edge ? read(edge, c.width, across, x, down, y) : 1
         if (e === 0) continue
         const i = (y * width + x) * 4
         const own = kept.data[i + 3]!
-        const filled = alpha && shows.hole[Math.floor((y + 0.5) * sy) * c.width + Math.floor((x + 0.5) * sx)] ? alpha(0, cx, cy) : own
+        const filled = shows?.hole[row + Math.floor((x + 0.5) * sx)] ? read(shows.alpha, c.width, across, x, down, y) : own
         const all = own * (1 - e) + (least ? Math.max(own, filled) : filled) * e
         // Each colour counts by how much of it shows, or the one a see-through pixel has in the file would be a dark rim.
         const share = all > 0 ? 1 - (own * (1 - e)) / all : e
         for (let n = 0; n < 3; n++) {
-          const drawn = made.data[i + n]! + (off ? off(n, cx, cy) : 0)
+          const drawn = made.data[i + n]! + (tone ? read(tone.planes[n]!, tone.width, far, x, deep, y) : 0)
           data[i + n] = Math.max(0, Math.min(255, Math.round(kept.data[i + n]! * (1 - share) + drawn * share)))
         }
         data[i + 3] = Math.round(all)

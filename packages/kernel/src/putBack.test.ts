@@ -122,6 +122,18 @@ describe('what goes back into a picture drawn anew', () => {
     expect(apart(at(picture, 500, 400), RED)).toBeLessThanOrEqual(8)
     expect(at(picture, 700, 400)).toEqual(at(photo, 700, 400))
   })
+
+  it('takes what was made of a line in a large photo that is thinner than a pixel it is compared by', async () => {
+    const large = { width: 1500, height: 800 }
+    // Rows 400 and 401 are one there.
+    const line = paint((_, y) => (y === 400 ? [255] : [0]), large)
+    const made = paint(
+      withDisc(drifted(room), (_, y) => Math.abs(y - 400) < 12),
+      large,
+    )
+    const { bitmap: picture } = await putBack(paint(room, large), made, line)
+    expect(apart(at(picture, 750, 400), RED)).toBeLessThanOrEqual(8)
+  })
 })
 
 describe('a picture made wider', () => {
