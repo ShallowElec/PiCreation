@@ -2171,6 +2171,7 @@ export class Backends {
       ...(sizes ? { sizes } : {}),
       ...(shown ? { shown } : {}),
       free: !this.#paid(chosen),
+      plain: !!this.#catalogs.get(chosen.ready.backend)?.plainInputs,
       progress,
     })
   }
