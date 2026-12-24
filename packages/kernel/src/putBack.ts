@@ -138,6 +138,11 @@ export async function putBack(kept: Bitmap, made: Bitmap, hole: Bitmap | null, {
       if (edge[i] && (spoilt || !clear?.[i])) edge[i] = Math.min(edge[i]!, smooth(deep[i]! / (WITHIN * c.unit)))
     await turn()
   }
+  if (stands) {
+    // Glass or a soft shadow of one's own came back laid on the ground: taken so, it would be laid on it twice.
+    const own = c.alpha!
+    for (let i = 0; i < edge.length; i++) if (own[i]! > 0 && own[i]! < 240 && !stands.gone?.[i]) edge[i]! *= stands.show[i]! / 255
+  }
   const tone = await correction(c, area, held ? MOVED : undefined)
   if (clear) {
     // A thing on clear ground has no light round it to go on from, only what the model moved of a figure beside it.
