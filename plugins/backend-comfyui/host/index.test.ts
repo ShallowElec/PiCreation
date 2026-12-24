@@ -741,7 +741,11 @@ describe('the ComfyUI backend', () => {
 
   it.each([
     ['stopped', 'ComfyUI 在生成途中停止了，请重试', () => fake.close()],
-    ['started again without it', 'ComfyUI 重新启动过，没有保留这次生成，请重试', ({ client }: Queued) => fake.drop(client)],
+    [
+      'started again without it',
+      'ComfyUI 中没有找到这次生成，可能重新启动过或清空了队列，请重试',
+      ({ client }: Queued) => fake.drop(client),
+    ],
   ])('says so when the ComfyUI running a workflow has %s', async (_, reason, ends) => {
     fake.play = ends
     const backend = await backendOn(fake.url)
