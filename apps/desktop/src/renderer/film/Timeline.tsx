@@ -6,12 +6,14 @@ import {
   laidOut,
   pictureLength,
   playedCut,
+  unplayed,
   type Cut,
   type FilmClip,
   type FilmSource,
   type PlayedClip,
   type Track,
 } from '@picreation/kernel/shared/timeline'
+import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { soundName } from './clipProperties'
 import './timeline.css'
 
@@ -277,6 +279,7 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
   const pressed = useRef<string | undefined>(undefined)
   const suppressClick = useRef<string | undefined>(undefined)
   const { clips, sounds, captions } = useMemo(() => laidOut(cut), [cut])
+  const cutOff = useMemo(() => unplayed(cut), [cut])
   const problems = useMemo(() => cutProblems(playedCut(cut)), [cut])
   const shown = [...sounds.values(), ...captions.values()].map(({ drawn }) => drawn)
   const end = Math.max(pictureLength(cut), ...shown.map((item) => item.start + item.frames), cut.fps * 8)
@@ -359,40 +362,48 @@ export function Timeline({ cut, frame, selected, onSelect, onSeek, onEdit, onCha
       if (event.target === event.currentTarget) onSelect(undefined)
     },
   }
-  const clip = (item: PlayedClip) => (
-    <button
-      key={item.id}
-      ref={selected === item.id ? selectedRef : undefined}
-      type="button"
-      className={`film-item film-video${selected === item.id ? ' selected' : ''}${item.excluded ? ' excluded' : ''}`}
-      data-film-clip={item.id}
-      style={{ left: x(item.start), width: Math.max(54, item.frames * scale) }}
-      aria-label={`${item.name}，${item.frames} 帧`}
-      onClick={() => {
-        if (suppressClick.current === item.id) {
-          suppressClick.current = undefined
-          return
-        }
-        press(item.id)
-      }}
-      onPointerDown={(event) => begin(event, { kind: 'clip', id: item.id, start: item.start, frames: item.frames, startX: 0 }, 'picture')}
-      onPointerUp={endDrag}
-    >
-      <ClipThumb source={item.source} />
-      <b>{item.name}</b>
-      <small>{time(item.frames, cut.fps)}</small>
-      {editable && (
-        <span
-          className="film-handle end"
-          aria-label={`调整 ${item.name} 时长`}
-          onPointerDown={(event) => {
-            event.stopPropagation()
-            begin(event, { kind: 'trim', id: item.id, start: item.start + item.frames, frames: item.frames, startX: 0 }, 'picture')
-          }}
-        />
-      )}
-    </button>
-  )
+  const clip = (item: PlayedClip) => {
+    const lost = cutOff.get(item.id) ?? 0
+    return (
+      <button
+        key={item.id}
+        ref={selected === item.id ? selectedRef : undefined}
+        type="button"
+        className={`film-item film-video${selected === item.id ? ' selected' : ''}${item.excluded ? ' excluded' : ''}`}
+        data-film-clip={item.id}
+        style={{ left: x(item.start), width: Math.max(54, item.frames * scale) }}
+        aria-label={`${item.name}，${item.frames} 帧`}
+        onClick={() => {
+          if (suppressClick.current === item.id) {
+            suppressClick.current = undefined
+            return
+          }
+          press(item.id)
+        }}
+        onPointerDown={(event) => begin(event, { kind: 'clip', id: item.id, start: item.start, frames: item.frames, startX: 0 }, 'picture')}
+        onPointerUp={endDrag}
+      >
+        <ClipThumb source={item.source} />
+        <b>{item.name}</b>
+        {lost > 0 && (
+          <span className="film-clip-lost" data-tip="素材比镜头长，结尾没有播放">
+            少 {lengthText(lost / cut.fps)}
+          </span>
+        )}
+        <small>{time(item.frames, cut.fps)}</small>
+        {editable && (
+          <span
+            className="film-handle end"
+            aria-label={`调整 ${item.name} 时长`}
+            onPointerDown={(event) => {
+              event.stopPropagation()
+              begin(event, { kind: 'trim', id: item.id, start: item.start + item.frames, frames: item.frames, startX: 0 }, 'picture')
+            }}
+          />
+        )}
+      </button>
+    )
+  }
   return (
     <section className="film-timeline" aria-label="时间线">
       <header className="film-timeline-bar">

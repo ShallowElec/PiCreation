@@ -167,6 +167,13 @@ it('reorders a picture across multiple clips and rolls an adjacent cut from its 
   expect(props.onEdit).toHaveBeenCalledWith({ type: 'roll', left: 'shot-1', frames: 10 })
 })
 
+it('says on a clip how much of its video its shot is too short for', () => {
+  const source = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video' as const, name: '灯塔', duration: 4 }
+  const clip = { ...cut.clips[0]!, shotId: 'shot', source, inFrame: 0, frames: 3 * cut.fps }
+  const { page } = render({ cut: { ...cut, clips: [clip], board: [{ id: 'shot', frames: clip.frames }] } })
+  expect(page.text()).toContain('少 1s')
+})
+
 it('makes the last picture longer from its end handle', async () => {
   const { page, props } = render()
   const scale = timelineFitScale(Math.max(cut.fps * 8, cut.sounds[0]!.frames), 960)
