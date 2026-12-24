@@ -1,0 +1,164 @@
+import { thumbUrl } from '@picreation/kernel/shared/api'
+import type { Entity, OpenFilm } from '@picreation/kernel/shared/film'
+import { fitChange, type Recipe } from '@picreation/kernel/shared/image'
+import type { Worded } from '@picreation/kernel/shared/reason'
+import type { FilmSource } from '@picreation/kernel/shared/timeline'
+import { useId, useState, type ChangeEvent } from 'react'
+import { failureOf } from '../../shared/failure'
+import * as act from '../actions'
+import { api } from '../bridge'
+import { DraftGo } from '../canvas/CardControls'
+import { useNewPicture } from '../canvas/hooks/useNewPicture'
+import { Said } from '../said'
+import { holds, useStore, type Store } from '../store'
+import { changeFilm } from './project'
+import { canvasMedia, isFrozen, lacksPicture, madeHere, makeFor, withNotes } from './settingPictures'
+import './library.css'
+
+/**
+ * The three ways to give setting `entity` a picture, where it is missed: one of the canvas or the film's materials, a file,
+ * or one made from its 说明, which is its main one by itself where it has none, and stands first among those of the canvas.
+ * `give` takes the one chosen. `writes` has the 说明 written here too, where nothing else on the page does.
+ */
+export function SettingPicture({
+  store,
+  film,
+  entity,
+  give,
+  writes,
+}: {
+  store: Store
+  film: OpenFilm
+  entity: Entity
+  give(source: FilmSource): void
+  writes?: boolean
+}) {
+  useStore(store, (s) => s.doc)
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const [open, setOpen] = useState(() => lacksPicture(entity))
+  const [problem, setProblem] = useState<Worded | null>(null)
+  const [importing, setImporting] = useState(false)
+  const made = madeHere(store, entity.id)
+  // One that shows somebody else is not a picture of this one.
+  const taken = new Set(
+    film.entities.flatMap(({ id, revisions }) =>
+      id === entity.id ? [] : revisions.flatMap((r) => r.references.map(({ asset }) => asset)),
+    ),
+  )
+  const list = useId()
+  const current = entity.revisions.find(({ id }) => id === entity.current)
+  const own = new Set(current?.references.map(({ asset }) => asset))
+  const seen = new Set(own)
+  const choices = [...canvasMedia(store), ...film.materials.map(({ source }) => source)]
+    .filter(
+      ({ kind, asset, nodeId = '' }) =>
+        kind === 'image' && !taken.has(asset) && !made.others.has(nodeId) && !seen.has(asset) && seen.add(asset),
+    )
+    .toSorted((a, b) => Number(made.own.has(b.nodeId ?? '')) - Number(made.own.has(a.nodeId ?? '')))
+  const upload = async (event: ChangeEvent<HTMLInputElement>) => {
+    const [file] = event.target.files ?? []
+    event.target.value = ''
+    if (!file) return
+    setProblem(null)
+    setImporting(true)
+    try {
+      const asset = await api.importImage(new Uint8Array(await file.arrayBuffer()))
+      give({ asset, kind: 'image', name: file.name.replace(/\.[^.]+$/, '') || entity.name })
+    } catch (reason) {
+      setProblem(failureOf('导入失败', reason))
+    } finally {
+      setImporting(false)
+    }
+  }
+  return (
+    <div className="setting-picture" role="group" aria-label={`${entity.name} 参考图`}>
+      {writes && !isFrozen(film, store.state.doc.nodes, entity) && (
+        <input
+          className="setting-picture-notes"
+          aria-label={`${entity.name} 说明`}
+          placeholder="说明"
+          value={current?.notes ?? ''}
+          onChange={(event) => void changeFilm(store, (now) => withNotes(now, entity.id, event.target.value))}
+        />
+      )}
+      <div className="setting-picture-ways">
+        <button
+          type="button"
+          aria-expanded={open && choices.length > 0}
+          aria-controls={list}
+          disabled={!choices.length}
+          onClick={() => setOpen(!open)}
+        >
+          选择图片
+        </button>
+        <label className={importing ? 'busy' : undefined}>
+          {importing ? '正在导入' : '上传'}
+          <input
+            type="file"
+            accept="image/*"
+            aria-label={`上传「${entity.name}」的参考图`}
+            disabled={importing}
+            onChange={(event) => void upload(event)}
+          />
+        </label>
+        {mayRun && <FromNotes key={entity.current} store={store} entity={entity} made={made.own} />}
+      </div>
+      {open && choices.length > 0 && (
+        <div className="setting-picture-choices" id={list}>
+          {choices.map((source) => (
+            <button
+              key={source.asset}
+              type="button"
+              aria-label={`添加图片：${source.name}`}
+              data-tip={source.name}
+              onClick={() => {
+                setOpen(false)
+                give(source)
+              }}
+            >
+              <img src={thumbUrl(source.asset)} alt="" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+      {problem && (
+        <div className="setting-picture-problem" role="alert">
+          {problem.message}
+          <Said text={problem.detail} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 生成 of a picture of `entity` from its 说明, as a card of the canvas. */
+function FromNotes({ store, entity, made }: { store: Store; entity: Entity; made: ReadonlySet<string> }) {
+  const { notes = '', avoid = '' } = entity.revisions.find(({ id }) => id === entity.current) ?? {}
+  const [base, setBase] = useState(() => act.newRecipe(store))
+  const recipe: Recipe = { ...base, prompt: `${entity.name}：${notes.trim()}`, negative: avoid }
+  const wordless = !notes.trim()
+  const running = useStore(store, (s) => [...made].some((id) => ['queued', 'running'].includes(s.runs.get(id)?.state ?? '')))
+  const { blocked, issue, menu, go, cost } = useNewPicture({
+    store,
+    recipe,
+    inputs: [],
+    change: setBase,
+    create: (cost) => void makeFor(store, entity, recipe, cost),
+  })
+  if (running) return <span role="status">正在生成</span>
+  return (
+    <span className="setting-picture-make">
+      <DraftGo
+        store={store}
+        recipe={recipe}
+        cost={cost}
+        blocked={blocked}
+        issue={issue}
+        wordless={wordless && !blocked && !issue && '先填写说明'}
+        go={go}
+        menu={menu}
+        put={(model) => setBase((now) => fitChange(now, { model }, store.state.backend))}
+      />
+    </span>
+  )
+}

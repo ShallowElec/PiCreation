@@ -17,7 +17,7 @@ import { send, tell } from '../actions/commands'
 import { randomId } from '../bridge'
 import { MenuItem } from '../canvas/controls'
 import { CollaborationButton } from '../collaboration/Collaboration'
-import { lacksPicture } from '../film/Library'
+import { lacksPicture } from '../film/settingPictures'
 import { useFilm, type FilmEditor } from '../film/project'
 import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
@@ -31,8 +31,7 @@ import { holds, useProjectSpent, useStore, type Store, type Workspace } from '..
 import { BLOCKED, blockedTip, Chip, Stat, Status, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { leftFiles, saveAll, useFailedSave } from '../unsaved'
-import { AtWork } from '../agent/AtWork'
-import { Receipts } from '../agent/Receipt'
+import { AgentsSlot } from '../agent/AtWork'
 import { AgentsButton } from './AgentsButton'
 import { BillingPills } from './BillingPill'
 import { openSharing } from './ExportCard'
@@ -433,8 +432,8 @@ function useTight(half: RefObject<HTMLElement | null>, most: number): number {
 /** The levels of the right half from which the people there, then the spend, are in the project's menu instead. */
 const PEOPLE_AWAY = 4
 const SPEND_AWAY = 5
-/** The last, for more machines than have room in the app's smallest window. */
-const MOST_TIGHT = 7
+/** The last: for more machines than have room in the app's smallest window, then for a page narrower than that. */
+const MOST_TIGHT = 10
 
 /** Who has the project open; null for the person alone. */
 function usePeople(store: Store): ReactNode {
@@ -471,7 +470,6 @@ function PeopleSide({
   tight: boolean
 }) {
   const project = useStore(store, (s) => s.project)
-  const documentId = useStore(store, (s) => s.documentId)
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const working = useStore(store, (s) => s.agents.length > 0)
   const library = usePanel(store, 'left')
@@ -503,8 +501,7 @@ function PeopleSide({
       </PanelButton>
       {/* Its list leads to all the button does, which so gives it its room. */}
       {!working && <AgentsButton store={store} tight={tight} />}
-      <Receipts key={documentId} store={store} />
-      <AtWork store={store} />
+      <AgentsSlot />
     </div>
   )
 }

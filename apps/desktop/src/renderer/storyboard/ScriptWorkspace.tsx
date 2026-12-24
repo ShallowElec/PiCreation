@@ -4,7 +4,6 @@
  * source index, plus split-by-line, external Agent prompt handoff and shot table import.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { OpenFilm } from '@picreation/kernel/shared/film'
 import type { ShotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -14,7 +13,7 @@ import type { Store } from '../store'
 import type { StoryDraft, StoryShot } from './draft'
 import { ImportSummary } from './ImportSummary'
 import { ShotState } from './ShotState'
-import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, shotRefStatus, ShotThumbImage } from './StoryEditor'
+import { findSourceRange, isSourceChanged, resolveShotMedia, shotDisplayNumber, ShotThumbImage, type ShotRefStatus } from './StoryEditor'
 
 export interface SelectionSpan {
   start: number
@@ -35,8 +34,7 @@ export function ScriptWorkspace({
   store,
   doc,
   plan,
-  film,
-  validChoiceIds,
+  refOf,
   mayEdit,
   locked,
   focus,
@@ -79,8 +77,8 @@ export function ScriptWorkspace({
   store: Store
   doc: ProjectDocument
   plan: StoryDraft
-  film: OpenFilm
-  validChoiceIds: ReadonlySet<string>
+  /** What a shot's picture is made with, and what that lacks. */
+  refOf(shot: StoryShot): ShotRefStatus
   mayEdit: boolean
   locked: boolean
   focus: boolean
@@ -471,7 +469,7 @@ export function ScriptWorkspace({
               {plan.shots.map((shot, index) => {
                 const linkedId = linked(shot.id)
                 const media = resolveShotMedia(doc, shot, linkedId)
-                const refStatus = shotRefStatus(shot, validChoiceIds, film)
+                const refStatus = refOf(shot)
                 return (
                   <button
                     key={shot.id}

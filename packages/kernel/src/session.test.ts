@@ -26,6 +26,7 @@ import {
   currentResult,
   freshness,
   IMAGE,
+  ownCast,
   ownRecipe,
   projectCost,
   readImage,
@@ -42,7 +43,7 @@ import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type StepsRun, type Unpriced } from './shared/steps'
 import type { NamedPlaces, ShownPrice } from './shared/places'
-import { Backends, nothing, type BackendCalls, type Call, type Job } from './backend'
+import { Backends, nothing, requestFor, type BackendCalls, type Call, type Job } from './backend'
 import { codec } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
@@ -4002,6 +4003,46 @@ describe('Session', () => {
       })
     })
 
+    it.each([
+      ['at the platform the page said, and not for this machine’s GPU', 'fal', true],
+      ['for this machine’s GPU when the page said that, though the model is set to run at the platform', 'here', false],
+    ])('a run whose steps leave their model to the app waits %s', async (_, backend, there) => {
+      const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+      const placed: SessionBackends = {
+        ...backends,
+        laneOf: (m, _account, on) => ((on === undefined ? m === 'cloud' : on === 'fal') ? cloud : LOCAL_LANE),
+      }
+      const { session, id, idle } = await edited([step('u', PAID)], { model: 'cloud' }, placed)
+      const card = readImage(session.bus.document.nodes[id])!.recipe!
+      const place = { backend, name: backend, model: 'cloud', tier: '', card }
+      const shown = { [id]: { u: { places: { upscale: place }, cost: [yuan(0.5)] } } }
+      session.generate([id], undefined, new Map(), new Map(), { shown })
+      expect(session.runs.states().map((r) => r.state !== 'failed' && r.lane?.id)).toEqual([there ? cloud.id : undefined])
+      await idle()
+    })
+
+    it('the queue says that a price is missing for a run whose edit steps cost another currency than its picture', async () => {
+      const steps = { ...stepsOf(), check: async (job: StepJob) => job.steps.map(({ id }) => ({ id, costs: [usd(0.2)] })) }
+      const { session, id, idle, reported } = await edited([step('u', PAID)], { model: 'cloud' }, { ...backends, steps })
+      reported.length = 0
+      session.generate([id])
+      await idle()
+      const said = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [[r.cost.currency, r.unpriced]] : [])))
+      expect(new Set(said.map(String))).toEqual(new Set(['CNY,true']))
+    })
+
+    it.each<[string, (session: Session, id: string) => void, number[]]>([
+      ['making a picture counts its edit steps too, also once the picture is paid for', (s, id) => s.generate([id]), [0.75, 0.7]],
+      ['running the edit steps alone counts them', (s, id) => s.runSteps(id), [0.5]],
+    ])('what the queue says of a run %s', async (_, start, says) => {
+      const { session, id, idle, reported } = await edited([step('u', PAID)], { model: 'cloud' })
+      reported.length = 0
+      start(session, id)
+      await idle()
+      const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
+      expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(says)
+    })
+
     it('replaces the steps as one edit that undo takes back', async () => {
       const { session, image } = await edited([step('a')])
       expect(image()?.steps.map((s) => s.id)).toEqual(['a'])
@@ -5763,5 +5804,204 @@ describe('Session.renameModels', () => {
         ready && 'needs' in ready ? ready.needs.map((n) => ('ref' in n ? `${n.kind} ${n.ref.name}` : JSON.stringify(n))) : ready,
       ).toEqual(['lora l'])
     })
+  })
+})
+
+describe('a card of a shot, made with the people and places of the shot', () => {
+  const file = (digit: string) => `${digit.repeat(64)}.png`
+  const LIN = { name: '林夏', kind: 'character', notes: '短发，灰色风衣', avoid: '眼镜', pictures: [file('a')] }
+  const DOCK = { name: '旧码头', kind: 'place', notes: '', avoid: '', pictures: [file('b')] }
+  type Setting = typeof LIN
+  const refs = (settings: Record<string, Setting>, version = 'v1') =>
+    Object.keys(settings).map((entityId) => ({ entityId, revisionId: version }))
+
+  /** A session whose backend offers model `m` with `able` and `limits`, with the requests it was sent. */
+  async function shoot(
+    able: string[] = ['text-to-image', 'text-to-video', 'references'],
+    imageInputs: object = {},
+    settings: Record<string, Setting> = { lin: LIN, dock: DOCK },
+    own: Partial<Recipe> = { prompt: '' },
+  ) {
+    const sent: GenerateRequest[] = []
+    const checked: Job[] = []
+    const model = { id: 'm', name: 'M', capabilities: able, tiers: [], imageInputs }
+    const using: SessionBackends = {
+      ...backends,
+      offering: () => ({ models: [model], backends: [] }) as unknown as Offering,
+      // Each picture it is given costs more, as on a platform that charges by them.
+      check: async (job) => {
+        checked.push(job)
+        return { ok: true, cost: yuan(job.inputs.length) }
+      },
+      runner: (assetPath) => {
+        const { generate, ...rest } = backends.runner(assetPath)
+        return {
+          ...rest,
+          generate: (job, hooks) => {
+            sent.push(requestFor(job, 0, { controls: [] }, (asset) => asset, dir))
+            return generate(job, hooks)
+          },
+        }
+      },
+    }
+    const opened = await open(undefined, using)
+    const { session, create, idle } = opened
+    const record = (id: string, type: string, params: object) => ({ id: filmId(type as 'shot', ...id.split('/')), params })
+    const save = (...put: object[]) => {
+      const outcome = session.execute({ command: 'film.save', args: { put, remove: [] } }, pageOf('a'))
+      if (!outcome.ok) throw new Error(outcome.message)
+    }
+    const entity = (id: string, { name, kind, notes, avoid, pictures }: Setting, version = 'v1') => {
+      const references = pictures.map((asset) => ({ asset, kind: 'image', name }))
+      const revisions = [{ id: version, created: 1, notes, avoid, references, variant: '' }]
+      return record(id, 'entity', { name, kind, revisions, current: version, created: 1 })
+    }
+    const empty = { number: '', source: '', people: '', scene: '', sound: '', duration: '', references: '', imageIds: [] }
+    save(
+      record('episode-1', 'story', { title: '', script: '', shots: [{ id: 's1', action: '她走下舷梯', ...empty }] }),
+      ...Object.entries(settings).map(([id, setting]) => entity(id, setting)),
+      record('episode-1/s1', 'shot', { references: refs(settings) }),
+    )
+    const id = create({ ...params({ count: 1, model: 'm', tier: '', ...own }), shotId: 's1' })
+    const at = () => readImage(session.bus.document.nodes[id])!
+    const run = async () => {
+      session.runs.start([id])
+      await idle()
+      return sent.at(-1)
+    }
+    const put = (args: object, command = 'image.setCast') => {
+      const outcome = session.execute({ command, args: { id, ...args } }, undefined)
+      if (!outcome.ok) throw new Error(outcome.message)
+    }
+    const fresh = () => freshness(session.bus.document, id)
+    return { ...opened, id, at, run, put, fresh, save, entity, record, checked }
+  }
+
+  it('sends their pictures, what they look like and what they are to be without', async () => {
+    const { run, at, fresh } = await shoot()
+    const { prompt, negative, references } = (await run())!
+    expect({ prompt, negative, references }).toEqual({
+      prompt: '她走下舷梯。林夏：短发，灰色风衣。',
+      negative: '眼镜',
+      references: [file('a'), file('b')],
+    })
+    expect(at().results[0]?.made).toMatchObject({
+      inputs: [
+        { role: 'reference', node: 'entity/lin', asset: file('a') },
+        { role: 'reference', node: 'entity/dock', asset: file('b') },
+      ],
+      cast: [{ entityId: 'lin', revisionId: 'v1' }, { entityId: 'dock' }],
+    })
+    expect(fresh()).toBe('fresh')
+  })
+
+  it('takes them along with a prompt of its own, which says nothing twice', async () => {
+    const own = { prompt: '雨夜，林夏：短发，灰色风衣', negative: '模糊' }
+    const { run, put } = await shoot(undefined, {}, undefined, own)
+    expect(await run()).toMatchObject({ prompt: own.prompt, negative: '模糊，眼镜', references: [file('a'), file('b')] })
+    put({ recipe: { prompt: '雨夜' } }, 'image.setRecipe')
+    expect(await run()).toMatchObject({ prompt: '雨夜。林夏：短发，灰色风衣。', negative: '模糊，眼镜' })
+  })
+
+  it('leaves out one taken off this card, in its words too, and has it back with one undo', async () => {
+    const { run, put, fresh, session } = await shoot()
+    await run()
+    put({ castOut: ['lin'] })
+    expect(fresh()).toBe('stale-both')
+    session.bus.undo({ actor: 'user' })
+    expect(fresh()).toBe('fresh')
+    put({ castOut: ['lin'] })
+    expect(await run()).toMatchObject({ prompt: '她走下舷梯', negative: '', references: [file('b')] })
+  })
+
+  it.each<[string, string[], object, Partial<Recipe>, string[] | undefined]>([
+    ['as many as the model takes, people first', ['text-to-image', 'references'], { maxImages: 1 }, {}, [file('a')]],
+    ['none to a model that takes no pictures to go by', ['text-to-image'], {}, {}, undefined],
+    ['none to a video model that takes a first frame alone', ['text-to-video', 'image-to-video'], {}, { output: 'video' }, undefined],
+  ])('sends %s, and what they look like all the same', async (_, able, limits, own, references) => {
+    const { run } = await shoot(able, limits, { dock: DOCK, lin: LIN }, { prompt: '', ...own })
+    const request = await run()
+    expect([request?.references, request?.prompt]).toEqual([references, '她走下舷梯。林夏：短发，灰色风衣。'])
+  })
+
+  it('sends a picture once that a line brings already, or that two of them share, and leaves its place to another', async () => {
+    const { run, session, create, id, at, checked } = await shoot(undefined, { maxImages: 2 }, { lin: LIN, twin: LIN, dock: DOCK })
+    expect((await run())?.references).toEqual([file('a'), file('b')])
+    const from = create({ ...params(), results: [{ asset: file('a'), width: 8, height: 8 }] })
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: from, port: 'image' }, to: { node: id, port: 'reference' } } },
+      undefined,
+    )
+    expect((await run())?.references).toEqual([file('a'), file('b')])
+    await session.checkNew(at().recipe!, [{ role: 'reference', node: from }], undefined, { shotId: 's1' })
+    expect(checked.at(-1)?.inputs.map(({ asset }) => asset)).toEqual([file('a'), file('b')])
+  })
+
+  it('leaves out each of two taken off before the page heard of the first', async () => {
+    const { put, at } = await shoot()
+    for (const entityId of ['lin', 'dock', 'lin']) put({ entityId }, 'image.takeSettingOff')
+    expect(at().castOut).toEqual(['lin', 'dock'])
+  })
+
+  it('is priced with their pictures, also on another model and before its card is there', async () => {
+    const { session, id, put, at } = await shoot()
+    const cost = async (recipe?: Recipe) => (await session.check(id, undefined, recipe)).cost?.amount
+    expect(await cost()).toBe(2)
+    const recipe = at().recipe!
+    expect(await cost({ ...recipe, model: 'other' })).toBe(0)
+    expect((await session.checkNew(recipe, [], undefined, { shotId: 's1', castOut: ['dock'] })).cost?.amount).toBe(1)
+    put({ castOut: ['lin', 'dock'] })
+    expect(await cost()).toBe(0)
+  })
+
+  it('is out of date once one of them has another picture', async () => {
+    const { run, fresh, save, entity } = await shoot()
+    await run()
+    save(entity('lin', { ...LIN, pictures: [file('c')] }))
+    expect(fresh()).toBe('stale-inputs')
+    expect((await run())?.references).toEqual([file('c'), file('b')])
+    expect(fresh()).toBe('fresh')
+  })
+
+  it.each<[string, string[], string]>([
+    ['out of date once another of her pictures is the main one', ['c', 'a', 'd'], 'stale-inputs'],
+    ['as it was while only the order of the others changes', ['a', 'd', 'c'], 'fresh'],
+  ])('is %s', async (_, pictures, want) => {
+    const { run, fresh, save, entity } = await shoot(undefined, {}, { lin: { ...LIN, pictures: ['a', 'c', 'd'].map(file) } })
+    await run()
+    save(entity('lin', { ...LIN, pictures: pictures.map(file) }))
+    expect(fresh()).toBe(want)
+  })
+
+  it('goes on to the newest version of each of two settings of its own, pressed before the page heard of the first', async () => {
+    const { put, at, save, entity } = await shoot()
+    put({ cast: refs({ lin: LIN, dock: DOCK }) })
+    save(entity('lin', LIN, 'v2'), entity('dock', DOCK, 'v2'))
+    for (const entityId of ['lin', 'dock']) put({ entityId }, 'image.updateSetting')
+    expect(at().cast?.map(({ revisionId }) => revisionId)).toEqual(['v2', 'v2'])
+  })
+
+  it('leaves a result made before cards took them as it was', async () => {
+    const { run, put, at, fresh } = await shoot(undefined, {}, undefined, { prompt: '雨夜' })
+    await run()
+    const [result] = at().results
+    const { cast: _cast, ownNegative: _negative, ...made } = result!.made!
+    const old = { ...made, recipe: { ...made.recipe, prompt: '雨夜', negative: '' }, inputs: [] }
+    put({ params: { results: [{ ...result, made: old }] } }, 'node.setParams')
+    expect(fresh()).toBe('fresh')
+  })
+
+  it('gives back who an older result was made with, once the shot has others', async () => {
+    const { run, put, at, fresh, save, record, session, id } = await shoot()
+    await run()
+    save(record('episode-1/s1', 'shot', { references: refs({ dock: DOCK }) }))
+    expect(fresh()).toBe('stale-both')
+    const made = at().results[0]!.made!
+    const doc = session.bus.document
+    put({ recipe: ownRecipe(doc, id, made), cast: ownCast(doc, id, made) }, 'image.setRecipe')
+    expect(fresh()).toBe('fresh')
+    // With those of its shot again, it goes on following that.
+    save(record('episode-1/s1', 'shot', { references: refs({ lin: LIN, dock: DOCK }) }))
+    expect(ownCast(session.bus.document, id, made)).toEqual({})
   })
 })

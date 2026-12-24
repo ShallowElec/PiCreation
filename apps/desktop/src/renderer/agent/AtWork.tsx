@@ -1,11 +1,12 @@
 /**
- * The agents at work, at the right end of the bar: one says its name, what it does, what it spent and 停止; of several,
- * the first of the list, one that waits for an answer before all. It opens on a list of them all. Nothing shows while
- * none is at work.
+ * The agents at work, wherever the person is: at the right end of the bar, and in the window's corner over a place,
+ * which has none. One says its name, what it does, what it spent and 停止; of several, one that waits for an
+ * answer before all, else one that is busy for as long as it is (`useNamed`). It opens on a list of them all. Nothing shows while none is at work.
  */
 import type { Place } from '@picreation/core'
 import type { AgentAtWork, AgentStep, AgentStopped } from '@picreation/kernel/shared/live'
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import * as act from '../actions'
 import { visibleAsks } from '../ask/asks'
 import { api, client } from '../bridge'
@@ -17,14 +18,16 @@ import { useNow } from '../chrome/settings/Machines'
 import { holds, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat } from '../ui/labels'
 import { agentHue, agentName } from './marks'
+import { Receipts } from './Receipt'
 import { costsText } from './receiptText'
 import './atWork.css'
 
 /** What came of a stop: 「取消 2 个，1 个已提交给平台、可能仍会计费，保留 5 张」. */
-function stopCounts({ cancelled, submitted, unsure, downloads, kept }: AgentStopped): string {
+export function stopCounts({ cancelled, submitted, charged, unsure, downloads, kept }: AgentStopped): string {
   return [
     cancelled && `取消 ${cancelled} 个`,
     submitted && `${submitted} 个已提交给平台、可能仍会计费`,
+    charged && `${charged} 个已计费`,
     unsure && `${unsure} 个待确认`,
     downloads && `停止 ${downloads} 个下载`,
     kept && `保留 ${kept} 张`,
@@ -63,68 +66,179 @@ const AWAY: Partial<Record<Place, Where>> = {
   activity: { place: 'activity' },
 }
 
-export function AtWork({ store }: { store: Store }) {
-  const agents = useStore(store, (s) => s.agents)
+const SlotContext = createContext<(slot: HTMLElement | null) => void>(() => undefined)
+
+/** Where the bar of a page has the agents at work. */
+export const AgentsSlot = () => <span className="at-work-slot" ref={useContext(SlotContext)} />
+
+/** How long after its last call an agent still counts as busy, as between one call and the next. */
+const BUSY_MS = 10_000
+
+/**
+ * The agent the bar names, by its id: the same one while it is busy, whoever calls meanwhile, until it is stopped, silent
+ * or gone or another waits for an answer.
+ */
+function useNamed(agents: readonly AgentAtWork[]): string | undefined {
+  const next = (id: string | undefined, step: string | undefined, busyAt: number) => {
+    const now = Date.now()
+    const it = agents.find((a) => a.id === id)
+    const at = it && (it.runs || !it.step?.over || it.step.id !== step) ? now : busyAt
+    const asking = agents.find((a) => a.waiting !== undefined)
+    if (it && !it.stopped && it.silent === undefined && (it.waiting !== undefined || (!asking && now - at < BUSY_MS)))
+      return { agents, id, step: it.step?.id, at }
+    const other = asking ?? agents[0]
+    return { agents, id: other?.id, step: other?.step?.id, at: now }
+  }
+  const [last, setLast] = useState(() => next(undefined, undefined, 0))
+  if (last.agents === agents) return last.id
+  const named = next(last.id, last.step, last.at)
+  setLast(named)
+  return named.id
+}
+
+/**
+ * Draws the agents at work once for all pages, in the bar of the one that shows, else in the corner, and beside them the
+ * marks of their tasks that are over.
+ */
+export function AgentsFrame({ store, children }: { store: Store; children: ReactNode }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  const [corner, setCorner] = useState<HTMLElement | null>(null)
+  const documentId = useStore(store, (s) => s.documentId)
+  const away = useStore(store, (s) => s.place.place !== 'canvas')
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const following = useStore(store, (s) => s.following)
-  // The one followed is the one the page shows.
-  const first = agents.find((a) => a.id === following) ?? agents[0]
-  const doing = first && (first.stopped ? stopCounts(first.stopped) : doingText(first))
+  const agents = useStore(store, (s) => s.agents)
+  const named = useNamed(agents)
   return (
-    <>
+    <SlotContext value={setSlot}>
+      {children}
       {mayEdit && <Told agents={agents} />}
-      {first && (
-        <span className="at-work">
-          <MenuButton
-            look="home-nav-btn at-work-button"
-            label={`Agent：${agentName(first)}`}
-            tip={false}
-            description={doingText(first)}
-            menuClass="flyout at-work-list"
-            menu={(close) => <AgentList store={store} agents={agents} close={close} />}
-          >
-            <Who agent={first} />
-            {following === first.id && <Chip tone="info">跟随中</Chip>}
-            {first.waiting !== undefined && <Chip tone="warn">等你回答</Chip>}
-            {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
-            {first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
-            {first.waiting === undefined && doing && (
-              <span className={first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
-            )}
-            {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
-            {agents.length > 1 && <CountBadge count={agents.length} />}
-            <icon.ChevronDown />
-          </MenuButton>
-          {agents.length === 1 && first.silent === undefined && <Stop store={store} agent={first} />}
-        </span>
+      {slot && !away ? (
+        createPortal(<AtWork store={store} named={named} />, slot)
+      ) : (
+        <div className="at-work-corner" ref={setCorner}>
+          <AtWork store={store} named={named} />
+        </div>
       )}
-    </>
+      <Receipts key={documentId} store={store} at={slot && !away ? slot : corner} />
+    </SlotContext>
+  )
+}
+
+/** How long the bar goes on naming an agent once the pointer or the focus left it, as a touch leaves between two taps. */
+const HOLD_MS = 1000
+
+function AtWork({ store, named }: { store: Store; named: string | undefined }) {
+  const agents = useStore(store, (s) => s.agents)
+  const following = useStore(store, (s) => s.following)
+  const elsewhere = useStore(store, (s) => (s.home ? s.project.name : undefined))
+  // Under the pointer and the keyboard's focus it stays the same agent, though it left meanwhile, so that no other's
+  // 停止 comes to where one was about to be pressed.
+  const [held, setHeld] = useState<AgentAtWork>()
+  const holding = useRef({ pointer: false, focus: false })
+  const letGo = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(letGo.current), [])
+  const stoppedAt = useRef(0)
+  // The one followed is the one the page shows.
+  const there = agents.find((a) => a.id === (held?.id ?? following))
+  const first = there ?? held ?? agents.find((a) => a.id === named) ?? agents[0]
+  const gone = !!held && !there
+  const doing = first && (gone ? '已结束' : first.stopped ? stopCounts(first.stopped) : doingText(first))
+  // A turn of the built-in agent that was stopped has nothing to press either (`Stop`).
+  const stops = !!first && !gone && first.silent === undefined && !(first.stopped && first.actor.startsWith('agent:'))
+  const letGoSoon = () => {
+    clearTimeout(letGo.current)
+    if (!holding.current.pointer && !holding.current.focus) letGo.current = setTimeout(setHeld, HOLD_MS, undefined)
+  }
+  useEffect(() => {
+    if (stops) return
+    // The focus went with the button, which no blur tells of.
+    holding.current.focus = false
+    letGoSoon()
+  }, [stops])
+  if (!first) return null
+  const hold = (by: 'pointer' | 'focus') => {
+    clearTimeout(letGo.current)
+    holding.current[by] = true
+    setHeld(first)
+  }
+  return (
+    <span
+      className="at-work"
+      onPointerEnter={() => hold('pointer')}
+      onPointerLeave={() => {
+        holding.current.pointer = false
+        letGoSoon()
+      }}
+      onFocus={() => {
+        // That of a press stays on the button once the pointer is gone, and would hold it for good.
+        if (!holding.current.pointer) hold('focus')
+      }}
+      onBlur={() => {
+        holding.current.focus = false
+        letGoSoon()
+      }}
+    >
+      <MenuButton
+        look="home-nav-btn at-work-button"
+        label={`Agent：${agentName(first)}`}
+        tip={false}
+        description={gone ? doing : doingText(first)}
+        menuClass="flyout at-work-list"
+        align="window"
+        menu={(close) => <AgentList store={store} agents={agents} stoppedAt={stoppedAt} close={close} />}
+      >
+        <Who agent={first} />
+        {elsewhere !== undefined && <span className="at-work-doing">「{elsewhere}」</span>}
+        {following === first.id && <Chip tone="info">跟随中</Chip>}
+        {!gone && first.waiting !== undefined && <Chip tone="warn">等你回答</Chip>}
+        {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
+        {!gone && first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
+        {(gone || first.waiting === undefined) && doing && (
+          <span className={gone || first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
+        )}
+        {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
+        {agents.length > 1 && <CountBadge count={agents.length} />}
+        <icon.ChevronDown />
+      </MenuButton>
+      {stops && <Stop store={store} agent={first} stoppedAt={stoppedAt} />}
+    </span>
   )
 }
 
 const Who = ({ agent }: { agent: AgentAtWork }) => (
   <span className="agent-who" style={{ '--agent': agentHue(agent) } as CSSProperties}>
     <i />
-    {agentName(agent)}
+    <span>{agentName(agent)}</span>
   </span>
 )
 
 /** How long news stays for a screen reader. */
 const SAID_MS = 1000
-/** Within how long two presses are one double click. */
+/** Within how long two presses are one double click: the second does nothing, whichever agent it falls on. */
 const DOUBLE_MS = 500
 
 /** 停止, or 继续 for one that was stopped and may go on; nothing for whoever may not. */
-function Stop({ store, agent: { id, stopped, locked, actor } }: { store: Store; agent: AgentAtWork }) {
+function Stop({
+  store,
+  agent,
+  stoppedAt,
+}: {
+  store: Store
+  agent: AgentAtWork
+  /** When 停止 or 继续 was last pressed, of any agent. */
+  stoppedAt: RefObject<number>
+}) {
+  const { id, stopped, locked, actor } = agent
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const stoppedAt = useRef(0)
   if (!mayEdit || locked) return null
   if (!stopped)
     return (
       <button
         type="button"
         className="btn small"
+        aria-label={`停止「${agentName(agent)}」`}
         onClick={() => {
+          if (Date.now() - stoppedAt.current < DOUBLE_MS) return
           stoppedAt.current = Date.now()
           void api.stopAgent(id).catch(act.failed)
         }}
@@ -138,9 +252,12 @@ function Stop({ store, agent: { id, stopped, locked, actor } }: { store: Store; 
     <button
       type="button"
       className="btn small"
+      aria-label={`继续「${agentName(agent)}」`}
       onClick={() => {
-        // It takes the place of 停止, so the second press of a double click falls on it.
-        if (Date.now() - stoppedAt.current >= DOUBLE_MS) void api.resumeAgent(id).catch(act.failed)
+        // It takes the place of 停止, and 停止 its, where the second press falls.
+        if (Date.now() - stoppedAt.current < DOUBLE_MS) return
+        stoppedAt.current = Date.now()
+        void api.resumeAgent(id).catch(act.failed)
       }}
     >
       继续
@@ -148,7 +265,41 @@ function Stop({ store, agent: { id, stopped, locked, actor } }: { store: Store; 
   )
 }
 
-function AgentList({ store, agents, close }: { store: Store; agents: readonly AgentAtWork[]; close(): void }) {
+/**
+ * `agents` in the order they had as this was first drawn, those that came since at the end, and those that left where
+ * they were, as last known: nothing moves under the pointer.
+ */
+function useStanding(agents: readonly AgentAtWork[]): readonly AgentAtWork[] {
+  const [last, setLast] = useState(agents)
+  const [rows, setRows] = useState(agents)
+  if (last === agents) return rows
+  const now = [
+    ...rows.map((row) => agents.find((a) => a.id === row.id) ?? row),
+    ...agents.filter((a) => !rows.some((row) => row.id === a.id)),
+  ]
+  setLast(agents)
+  setRows(now)
+  return now
+}
+
+function AgentList({
+  store,
+  agents,
+  stoppedAt,
+  close,
+}: {
+  store: Store
+  agents: readonly AgentAtWork[]
+  stoppedAt: RefObject<number>
+  close(): void
+}) {
+  const rows = useStanding(agents)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  // There from the start or not at all, as it would push the rows down.
+  const [several] = useState(agents.length > 1)
+  // Those long silent take one line from the start; no row changes its height while the list is open.
+  const [folded] = useState(() => new Set(agents.filter((a) => a.silent !== undefined).map((a) => a.id)))
+  const going = agents.filter((a) => !a.stopped && !a.locked && a.silent === undefined)
   const allAsks = useStore(store, (s) => s.asks)
   // One for another page of the person's is answered there.
   const asks = visibleAsks(allAsks, client)
@@ -160,25 +311,46 @@ function AgentList({ store, agents, close }: { store: Store; agents: readonly Ag
   }
   return (
     <>
+      {several && mayEdit && (
+        <div className="at-work-all">
+          <button
+            type="button"
+            className="btn small"
+            disabled={!going.length}
+            onClick={() => {
+              stoppedAt.current = Date.now()
+              for (const { id } of going) void api.stopAgent(id).catch(act.failed)
+            }}
+          >
+            全部停止
+          </button>
+        </div>
+      )}
       <ul>
-        {agents.map((agent) => {
-          const { at, target } = agent.step ?? {}
-          const away = at && AWAY[at]
-          const card = at === 'canvas' ? target : undefined
+        {rows.map((agent) => {
+          const here = agents.some((a) => a.id === agent.id)
           // Nothing of its goes on, so there is nothing to follow or to stop.
-          if (agent.silent !== undefined)
+          const over = !here || agent.silent !== undefined
+          const { at, target } = agent.step ?? {}
+          const away = !over && !agent.stopped && at && AWAY[at]
+          const card = !over && !agent.stopped && at === 'canvas' ? target : undefined
+          const text = !here ? '已结束' : over ? agent.step && stepText(agent.step, 0) : doingText(agent)
+          const ago = here && agent.silent !== undefined && <time>{Math.max(1, Math.floor((now - agent.silent) / 60_000))} 分钟前</time>
+          if (folded.has(agent.id))
             return (
-              <li key={agent.id} className="silent">
+              <li key={agent.id} className={over ? 'folded over' : 'folded'}>
                 <Who agent={agent} />
-                <p>{agent.step && stepText(agent.step, 0)}</p>
-                <time>{Math.max(1, Math.floor((now - agent.silent) / 60_000))} 分钟前</time>
+                <p>{text}</p>
+                {ago}
+                {!over && <Stop store={store} agent={agent} stoppedAt={stoppedAt} />}
               </li>
             )
           return (
-            <li key={agent.id} className={agent.waiting ? 'waiting' : undefined}>
+            <li key={agent.id} className={over ? 'over' : agent.waiting ? 'waiting' : undefined}>
               <header>
                 <Who agent={agent} />
-                {agent.waiting !== undefined &&
+                {!over &&
+                  agent.waiting !== undefined &&
                   (asks.some((ask) => ask.id === agent.waiting) ? (
                     <button
                       type="button"
@@ -193,7 +365,7 @@ function AgentList({ store, agents, close }: { store: Store; agents: readonly Ag
                   ) : (
                     <Chip tone="warn">等你回答</Chip>
                   ))}
-                {!agent.stopped && (
+                {!over && !agent.stopped && (
                   <button
                     type="button"
                     className="btn small"
@@ -208,33 +380,38 @@ function AgentList({ store, agents, close }: { store: Store; agents: readonly Ag
                     跟随
                   </button>
                 )}
-                <Stop store={store} agent={agent} />
+                {!over && <Stop store={store} agent={agent} stoppedAt={stoppedAt} />}
               </header>
-              {agent.task && <p className="at-work-task">{agent.task}</p>}
-              {card && !agent.stopped ? (
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => {
-                    close()
-                    goTo(store, { card: card.id })
-                  }}
-                >
-                  {doingText(agent)}
-                </button>
-              ) : (
-                <p>{doingText(agent)}</p>
-              )}
-              {away && !agent.stopped && (
-                <button type="button" className="link" onClick={() => go(away)}>
-                  在{PLACE_NAMES[away.place as Away]}
-                </button>
-              )}
-              {!!agent.spent?.length && (
-                <Stat label="已花" mono>
-                  {costsText(agent.spent, false)}
-                </Stat>
-              )}
+              <div className="at-work-now">
+                {agent.task && !agent.stopped && <p className="at-work-task">{agent.task}</p>}
+                <div>
+                  {card ? (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        close()
+                        goTo(store, { card: card.id })
+                      }}
+                    >
+                      {text}
+                    </button>
+                  ) : (
+                    <p data-tip={agent.stopped && text}>{text}</p>
+                  )}
+                  {away && (
+                    <button type="button" className="link" onClick={() => go(away)}>
+                      在{PLACE_NAMES[away.place as Away]}
+                    </button>
+                  )}
+                  {ago}
+                  {!!agent.spent?.length && (
+                    <Stat label="已花" mono>
+                      {costsText(agent.spent, false)}
+                    </Stat>
+                  )}
+                </div>
+              </div>
             </li>
           )
         })}

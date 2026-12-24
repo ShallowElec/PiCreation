@@ -16,7 +16,7 @@ const PARTS: Record<string, string> = {
   number: '镜号',
   action: '画面',
   source: '原文',
-  people: '人物',
+  people: '角色',
   scene: '场景',
   sound: '声音',
   duration: '时长',

@@ -125,7 +125,7 @@ test('an agent at work is named at the top right, whichever line is open, and st
     await line.press('Escape')
     await expect(line).toHaveCount(0)
 
-    await atWork.getByRole('button', { name: '停止', exact: true }).click()
+    await atWork.getByRole('button', { name: '停止「Agent」' }).click()
     await expect(atWork).toContainText('已停止')
     await expect(markOf(window, '已停止')).toBeVisible()
   } finally {

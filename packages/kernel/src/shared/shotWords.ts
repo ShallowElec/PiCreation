@@ -2,8 +2,8 @@
 import type { MediaKind } from '@picreation/plugin-api'
 import type { StoryShot } from './story'
 
-/** A setting bound to a shot, by the name the shot's words call it and what it looks like. */
-export interface ShotSetting {
+/** A setting of a shot or a card, by the name the shot's words call it and what it looks like. */
+export interface Described {
   name: string
   description: string
 }
@@ -24,12 +24,32 @@ const part = (text = ''): string => {
   return says(words) ? words : ''
 }
 
+/** What a prompt says of a setting; undefined for one nobody has described. */
+const describe = ({ name, description }: Described): string | undefined => (part(description) ? `${name}：${part(description)}` : undefined)
+
+/**
+ * `prompt` with a sentence for each of `settings` whose description it does not hold yet, as the words of a shot do. One
+ * that says nothing stays empty, as a setting alone is no picture to make.
+ */
+export function withSettings(prompt: string, settings: readonly Described[]): string {
+  const missing = prompt.trim() ? settings.filter(({ description }) => !prompt.includes(part(description))) : []
+  if (!missing.length) return prompt
+  const end = /[。！？.!?，,；;\n]\s*$/u.test(prompt) ? '' : '。'
+  return `${prompt}${end}${missing.flatMap((setting) => describe(setting) ?? []).join('。')}。`
+}
+
+/** `negative` with what each of `settings` is to be without, as far as it does not say so yet. */
+export function withAvoided(negative: string, settings: readonly { avoid: string }[]): string {
+  const missing = settings.map(({ avoid }) => part(avoid)).filter((avoid) => avoid && !negative.includes(avoid))
+  return [...(negative.trim() ? [negative] : []), ...new Set(missing)].join('，')
+}
+
 /**
  * The words of `shot` as a prompt for an `output`: how wide it is, what happens and, for a video, how the camera moves,
  * then who is in it and where it is as far as that is not said yet, and a sentence for each of its `settings` on what it
  * looks like.
  */
-export function shotWords(shot: StoryShot, settings: readonly ShotSetting[], output: MediaKind): string {
+export function shotWords(shot: StoryShot, settings: readonly Described[], output: MediaKind): string {
   const { action } = shot
   const people = namesOf(shot.people).filter((name) => !action.includes(name))
   const scene = part(shot.scene)
@@ -42,6 +62,6 @@ export function shotWords(shot: StoryShot, settings: readonly ShotSetting[], out
   ]
     .filter(Boolean)
     .join('，')
-  const described = settings.flatMap(({ name, description }) => (part(description) ? `${name}：${part(description)}` : []))
+  const described = settings.flatMap((setting) => describe(setting) ?? [])
   return described.length ? [words, ...described].filter(Boolean).join('。') + '。' : words
 }

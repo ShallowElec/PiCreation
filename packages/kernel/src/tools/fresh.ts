@@ -69,7 +69,15 @@ export const withOwn = (seen: NodeRecord, before: NodeRecord, after: NodeRecord)
   withFields(seen, after, differing(before, after))
 
 /** What a field is called for the person, as far as an agent's tools write it. */
-const TITLES: Readonly<Record<string, string>> = { position: '位置', name: '名称', text: '文字', steps: '编辑步骤', textMode: '提示词片段' }
+const TITLES: Readonly<Record<string, string>> = {
+  position: '位置',
+  name: '名称',
+  text: '文字',
+  steps: '编辑步骤',
+  textMode: '提示词片段',
+  cast: '参考',
+  castOut: '参考',
+}
 
 function titleOf(field: string): string {
   if (field.startsWith(LIKED)) return '喜欢'

@@ -10,6 +10,7 @@ import {
   laidOut,
   playedCut,
   shortBy,
+  unplayed,
   type Caption,
   type Cut,
   type DrawnSound,
@@ -195,6 +196,7 @@ export function Inspector({
   const [transcribingSound, setTranscribingSound] = useState<string>()
   const transcription = useRef<{ soundId: string; cutId: string; controller: AbortController } | undefined>(undefined)
   const selectedItem = useMemo(() => selectedTimelineItem(cut, selected), [cut, selected])
+  const cutOff = useMemo(() => unplayed(cut), [cut])
   const locked = (...tracks: Track[]) => readOnly || tracksLocked(cut, tracks)
   const fail = (message: string) => setError(message)
   const cancelTranscription = () => {
@@ -311,6 +313,7 @@ export function Inspector({
     const version = versions.findIndex(({ source }) => source.asset === clip.source?.asset)
     const inUse = versions.findIndex(({ inUse }) => inUse)
     const short = shortBy(clip, cut.fps)
+    const lost = cutOff.get(clip.id) ?? 0
     const setSourceIn = (value: number) => {
       if (!Number.isInteger(value) || value < 0) return fail('源入点必须是非负帧')
       applyEdit({ type: 'trimStart', clip: clip.id, frames: lengthFrom(clip, value, cut.fps) }, clipTracks)
@@ -358,6 +361,22 @@ export function Inspector({
               <ActionRow>
                 <button type="button" disabled={unavailable} onClick={() => applyEdit({ type: 'cutToSource', clip: clip.id }, clipTracks)}>
                   缩短到素材长度
+                </button>
+              </ActionRow>
+            </>
+          )}
+          {lost > 0 && (
+            <>
+              <p className="film-inspector-warning" role="status">
+                结尾 {lengthText(lost / cut.fps)} 没有播放
+              </p>
+              <ActionRow>
+                <button
+                  type="button"
+                  disabled={unavailable}
+                  onClick={() => applyEdit({ type: 'rippleTrim', clip: clip.id, frames: clip.frames + lost }, clipTracks)}
+                >
+                  延长到素材长度
                 </button>
               </ActionRow>
             </>

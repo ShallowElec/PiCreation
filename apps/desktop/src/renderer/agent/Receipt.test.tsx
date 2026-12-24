@@ -1,12 +1,14 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { ActivityNews, ActivityPage, ActivityView } from '@picreation/kernel/shared/activity'
 import type { Session } from '@picreation/kernel/shared/api'
+import type { AgentAtWork } from '@picreation/kernel/shared/live'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { CANVAS, placeAt } from '../places/places'
 import { NO_FOCUS, Store, type State } from '../store'
-import { MARK_MS, Receipts } from './Receipt'
+import { AgentsFrame, AgentsSlot } from './AtWork'
+import { MARK_MS } from './Receipt'
 
 // The page's modules read the window at import, and React checks it for a focused iframe on each commit.
 vi.hoisted(() => {
@@ -54,6 +56,7 @@ async function ended(did: ActivityView[], end: Partial<ActivityView> = {}, on: P
     document: { nodes: Object.fromEntries(['a', 'b', 'c'].map((id) => [id, node(id)])), edges: {} },
     runs: [],
     openRequests: [],
+    project: { name: 'Sea' },
     plugins: { plugins: [] },
     contributions: { entries: [] },
     principal: { scopes: ['view', 'edit'] },
@@ -68,7 +71,11 @@ async function ended(did: ActivityView[], end: Partial<ActivityView> = {}, on: P
     agent: { providers: [], running: [], receipts: receipt ? [{ turn: 't1', ...receipt }] : [] } as never,
     ...on,
   })
-  const view = mount(<Receipts store={store} />)
+  const view = mount(
+    <AgentsFrame store={store}>
+      <AgentsSlot />
+    </AgentsFrame>,
+  )
   Object.assign(document, { hasFocus: () => true })
   await view.settle(() => hear({ entry: over }))
   return { ...view, store, isOpen: () => view.text().includes('每一步') }
@@ -116,6 +123,19 @@ it.each<[string, Partial<Receipt>, string[]]>([
 ])('a turn %s', async (_, receipt, offered) => {
   const view = await ended([], { outcome: 'failed' }, {}, receipt)
   expect(view.said().filter((name) => ['调整上限', '重试'].includes(name))).toEqual(offered)
+})
+
+it.each<[string, Partial<State>]>([
+  ['over a place', { place: placeAt('agent') }],
+  ['among the projects', { home: true }],
+])('its mark, once %s, stands beside the agents at work and leads to the task in 活动', async (_, at) => {
+  const view = await ended([wrote('a')])
+  const codex = { id: 'external:codex', actor: 'external:codex', name: 'Codex', colour: 0, since: 0, runs: 0 } as AgentAtWork
+  await view.settle(() => view.store.set({ ...at, agents: [codex] }))
+  expect(view.said()).toEqual(expect.arrayContaining(['任务结果：Agent完成', 'Agent：Codex']))
+  await view.click('任务结果：Agent完成')
+  expect(view.store.state.place).toMatchObject({ place: 'activity', entry: 'end' })
+  expect(view.said()).not.toContain('任务结果：Agent完成')
 })
 
 it('每一步 leads to the task in 活动', async () => {

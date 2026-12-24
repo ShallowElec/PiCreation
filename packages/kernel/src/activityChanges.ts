@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import type { ActivityChange, ActivityEntry, ActivityValue } from './shared/activity'
 import { filmName, filmPlace } from './shared/film'
 import { readImage, RECIPE_TITLES, shownResult, stillOf } from './shared/image'
+import { cardSettings } from './shared/shotPlaces'
 import { deref } from './tools/handles'
 
 /** The longest text kept whole, and what is kept of a longer one at each end. */
@@ -49,7 +50,31 @@ function differs(node: string, field: string, before: unknown, after: unknown, c
   return [{ node, field, ...(was ? { before: was } : {}), ...(is ? { after: is } : {}) }]
 }
 
-function nodeChanges(id: string, before: NodeRecord | undefined, after: NodeRecord | undefined, cut: Cut): ActivityChange[] {
+/**
+ * Which settings of the film picture `id` goes by where it was given its own or had one taken off, by the names they have
+ * in `document`; where these are the same, as when one went on to its newer version, only that it changed.
+ */
+function castChanges(id: string, before: NodeRecord, after: NodeRecord, document: ProjectDocument, cut: Cut): ActivityChange[] {
+  if (['cast', 'castOut'].every((key) => equal(before.params[key], after.params[key]))) return []
+  const [was, is] = [before, after].map(({ params }) =>
+    cardSettings(document.nodes, params)
+      .map(({ name }) => name)
+      .join('、'),
+  )
+  const changed = differs(id, 'cast', was || undefined, is || undefined, cut)
+  return changed.length ? changed : [{ node: id, field: 'cast' }]
+}
+
+/** What a picture's card holds that is said otherwise, by the picture it shows, or nobody chose. */
+const UNSAID = ['recipe', 'results', 'current', 'outputs', 'cast', 'castOut', 'lastWords', 'shotSince']
+
+function nodeChanges(
+  id: string,
+  before: NodeRecord | undefined,
+  after: NodeRecord | undefined,
+  document: ProjectDocument,
+  cut: Cut,
+): ActivityChange[] {
   const [was, is] = [pictureOf(before), pictureOf(after)]
   // With no picture there is still a side the card was on, which says whether it came or went.
   if (!before || !after)
@@ -60,10 +85,10 @@ function nodeChanges(id: string, before: NodeRecord | undefined, after: NodeReco
     differs(id, `recipe.${key}`, old!.recipe?.[key as keyof typeof RECIPE_TITLES], now!.recipe?.[key as keyof typeof RECIPE_TITLES], cut),
   )
   const own = [...new Set([...Object.keys(before.params), ...Object.keys(after.params)])]
-    // Said above, or by the picture it shows.
-    .filter((key) => !(old && ['recipe', 'results', 'current', 'outputs'].includes(key)))
+    .filter((key) => !(old && UNSAID.includes(key)))
     .flatMap((key) => differs(id, key, before.params[key], after.params[key], cut))
-  return [...picture, ...recipe, ...own, ...(equal(before.position, after.position) ? [] : [{ node: id, field: 'position' }])]
+  const cast = old && now ? castChanges(id, before, after, document, cut) : []
+  return [...picture, ...recipe, ...cast, ...own, ...(equal(before.position, after.position) ? [] : [{ node: id, field: 'position' }])]
 }
 
 /** What `changes` of a document that is `document` now changed, field by field, and the records they are of by name. */
@@ -73,7 +98,7 @@ export function changesOf(changes: readonly Change[], document: ProjectDocument,
     if (table === 'nodes') {
       const [was, is] = [before as NodeRecord | undefined, after as NodeRecord | undefined]
       names.set(id, nameOf(document, id, is ?? was))
-      return nodeChanges(id, was, is, cut)
+      return nodeChanges(id, was, is, document, cut)
     }
     const [was, is] = [before as EdgeRecord | undefined, after as EdgeRecord | undefined]
     const edge = (is ?? was)!

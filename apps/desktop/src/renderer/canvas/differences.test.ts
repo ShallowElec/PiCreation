@@ -1,10 +1,11 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelField } from '@picreation/plugin-api'
-import { defaultRecipe, IMAGE, PROMPT, type Input, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { filmId } from '@picreation/kernel/shared/film'
+import { defaultRecipe, IMAGE, inputName, PROMPT, type Input, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
-import { storyOf } from '../storyboard/fakeStory'
-import { changedSince, diffChips, diffLine, differences, resultDifferences, settingsPatch } from './differences'
+import { linOf, storyOf } from '../storyboard/fakeStory'
+import { castPatch, changedSince, diffChips, diffLine, differences, resultDifferences, settingsPatch } from './differences'
 
 // The page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -80,6 +81,24 @@ it.each([
   const made = { ...then.made!, followed: '船靠岸' }
   const doc = { nodes, edges: {} } as unknown as ProjectDocument
   expect(resultDifferences(doc, 'p', { ...then, made }, params.recipe, names).map(diffLine)).toEqual(lines)
+})
+
+it('a result made with 林夏 tells that she was taken off since, not that a snippet did it, and 用这张的参数 brings her back', () => {
+  const recipe = { ...base, seed: null }
+  const params = { name: '镜头 1', shotId: 's1', castOut: ['lin'], recipe, results: [], current: 0, size: 256 }
+  const p = { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params }
+  const doc = { nodes: { p, ...storyOf('s1', '船靠岸'), ...linOf(asset(4), 's1') }, edges: {} } as unknown as ProjectDocument
+  const then = result({ prompt: '海边的灯塔。林夏：短发。', negative: '眼镜', seed: null }, 7, [
+    input('reference', filmId('entity', 'lin'), 4),
+  ])
+  const cast = [{ entityId: 'lin', revisionId: 'v1', pictures: [asset(4)] }]
+  const made = { ...then.made!, cast, ownPrompt: '海边的灯塔', ownNegative: '' }
+  const said = resultDifferences(doc, 'p', { ...then, made }, recipe, { ...names, node: (id) => inputName(doc, id) })
+  expect({ said: said.map(diffLine), patch: settingsPatch(doc, 'p', made), cast: castPatch(doc, 'p', made) }).toEqual({
+    said: ['参考「林夏」：有 → 无'],
+    patch: {},
+    cast: {},
+  })
 })
 
 it('a picture imported rather than made here has nothing to compare', () => {

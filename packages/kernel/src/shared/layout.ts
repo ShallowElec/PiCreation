@@ -54,6 +54,9 @@ export function orderGroups<T extends Rect>(frames: readonly T[]): T[] {
  */
 export const CARD_CHROME = { top: 28, right: 26, bottom: 40, left: 26 }
 
+/** World px a card grows by for each person or place that comes along with it: a chip, and the gap before it (canvas2d.css). */
+export const CAST_ROW = 32
+
 /** World px that placing new cards (`besides`, `placeAround`) leaves between one card's footprint and the next. */
 export const CARD_GAP = 40
 

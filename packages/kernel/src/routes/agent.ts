@@ -1,5 +1,5 @@
 import type { AgentService } from '../agentService'
-import { accountOf, OWNER } from '../auth'
+import { accountOf, originOf, OWNER } from '../auth'
 import { ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { Principal } from '../shared/auth'
@@ -20,11 +20,11 @@ export function agentRoutes(
   return {
     stopAgent(id, ctx) {
       mayStop(live.ownerOf(id), ctx.principal)
-      live.stop(id)
+      live.stop(id, originOf(ctx.principal))
     },
     resumeAgent(id, ctx) {
       mayStop(live.ownerOf(id), ctx.principal)
-      live.resume(id)
+      live.resume(id, originOf(ctx.principal))
     },
     async agentLogin(provider, type, ctx) {
       const title = await agent.login(provider, type, ctx)

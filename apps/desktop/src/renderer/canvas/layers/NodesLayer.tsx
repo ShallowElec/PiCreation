@@ -4,6 +4,7 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import {
   connectBlocker,
   freshness,
+  readImage,
   shownResult,
   sockets,
   socketsFor,
@@ -11,7 +12,7 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { holdsWords } from '@picreation/kernel/shared/text'
+import { holdsWords, NOTE } from '@picreation/kernel/shared/text'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
@@ -36,6 +37,19 @@ export interface Picture {
   frame: Frame | undefined
   /** Where the frame is drawn, when not over `rect`: see `editShown`. */
   box?: Rect | undefined
+}
+
+/**
+ * `stack` with each shot's note just under its card on a board laid with the note on top, where the two still lie so: the card grows down with who comes along, over a note left less room than that.
+ */
+function belowTheirCards(stack: readonly NodeRecord[]): NodeRecord[] {
+  const drawn = [...stack]
+  for (const [i, note] of stack.entries()) {
+    const card = stack[i - 1]
+    if (note.type !== NOTE || !card || readImage(card)?.shotId === undefined) continue
+    if (note.position.x === card.position.x && note.order === (card.order ?? 0) + 1) drawn.splice(i - 1, 2, note, card)
+  }
+  return drawn
 }
 
 /** What is being dragged over the canvas: where it will land, and the picture it would feed, if any. */
@@ -207,7 +221,7 @@ export function NodesLayer({
   const stack = useMemo(() => {
     const pictures = new Map(items.map((i) => [i.node.id, i]))
     const others = new Set(cards.map((c) => c.node.id))
-    return stacked(doc.nodes).flatMap((node): (Picture | { node: NodeRecord })[] => {
+    return belowTheirCards(stacked(doc.nodes)).flatMap((node): (Picture | { node: NodeRecord })[] => {
       const picture = pictures.get(node.id)
       return picture ? [picture] : others.has(node.id) ? [{ node }] : []
     })

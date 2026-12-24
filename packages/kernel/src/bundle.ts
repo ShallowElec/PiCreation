@@ -7,7 +7,7 @@
  * project appears, and never lands on a folder that is there.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -419,7 +419,9 @@ export async function receiveUpload(folder: string, body: AsyncIterable<Uint8Arr
   const id = randomUUID()
   const path = uploadPath(folder, id)
   try {
-    await pipeline(body, createWriteStream(path, { flags: 'wx' }))
+    // Opened first: a stream that fails before its file is open makes it after the removal below.
+    const file = await open(path, 'wx')
+    await pipeline(body, file.createWriteStream())
   } catch (error) {
     await rm(path, { force: true })
     throw error

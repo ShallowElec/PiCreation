@@ -4,7 +4,7 @@ import type { Cost, JobStatus } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { ActivityChange } from '../activity'
 import type { PipelineInfo, Session } from '../api'
-import { inputSchema, recipeSchema } from '../image'
+import { imageParamsSchema, inputSchema, recipeSchema } from '../image'
 import { shownPriceSchema, shownSchema, type JobCheck } from '../places'
 import { listedSchema, toolSchema, type StepCheck } from '../steps'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
@@ -228,10 +228,12 @@ export const documentCalls = {
     of: 'run',
   }),
   /** The same of a picture that is only being written: `recipe`, fed in their roles by the pictures its `inputs` name. */
-  checkNew: call('view', recipeSchema, z.array(inputSchema.omit({ asset: true }))).returns<JobCheck>({
-    plumbing: 'Shows the same of a picture not added yet',
-    of: 'run',
-  }),
+  checkNew: call(
+    'view',
+    recipeSchema,
+    z.array(inputSchema.omit({ asset: true })),
+    imageParamsSchema.pick({ shotId: true, cast: true, castOut: true }).optional(),
+  ).returns<JobCheck>({ plumbing: 'Shows the same of a picture not added yet', of: 'run' }),
   /**
    * What the node's picture would run as now, read-only, with no paths or credentials in it; see PipelineInfo. With a
    * result's index, what made that result: the recipe and the input pictures it was made from.

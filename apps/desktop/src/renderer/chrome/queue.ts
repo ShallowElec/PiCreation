@@ -52,7 +52,10 @@ export function comingText(runs: readonly RunState[], nodes: ProjectDocument['no
   const going = runs.filter((r) => r.state !== 'failed').filter((r) => !isPaused(r))
   if (!going.length) return '无'
   const costs = sumCosts(going.flatMap((r) => (r.cost ? [r.cost] : [])))
-  const unpriced = going.some((r) => !r.cost && !runsFree(backend, [readImage(nodes[r.node])?.recipe?.model ?? '']))
+  // What the steps' models cost, the kernel says; the card's own model is not theirs.
+  const unpriced = going.some(
+    (r) => r.unpriced || (!r.cost && r.kind !== 'steps' && !runsFree(backend, [readImage(nodes[r.node])?.recipe?.model ?? ''])),
+  )
   return [costs.length && `约 ${costs.map(money).join(' + ')}`, unpriced && '价格未知'].filter(Boolean).join(' + ') || '免费'
 }
 

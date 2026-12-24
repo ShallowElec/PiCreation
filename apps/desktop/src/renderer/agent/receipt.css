@@ -1,4 +1,9 @@
 /* What a task came to: its mark in the bar and its sheet at the right (Receipt.tsx). */
+/* Before the agents at work, whichever came first. */
+.task-over {
+  order: -1;
+}
+
 .task-over > svg {
   color: var(--sr-ok);
 }

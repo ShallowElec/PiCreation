@@ -13,6 +13,7 @@ import { holdModal } from '../modal'
 import { Store, type Workspace } from '../store'
 import { endsInEdit, register } from '../unsaved'
 import { DeliveryHost } from './ExportCard'
+import { AgentsFrame } from '../agent/AtWork'
 import { Header, presenceLabel, VIEW_ONLY } from './Header'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -132,7 +133,12 @@ it.each(['canvas', 'script', 'board', 'edit'] as const)('says on %s who is at wo
   const store = page({ at })
   const codex = { id: 'external:c', actor: 'external:c', name: 'Codex', colour: 0, runs: 0 } as const
   store.set({ agents: [codex] })
-  expect(mount(<Header store={store} />).said()).toEqual(expect.arrayContaining(['Agent：Codex', '停止']))
+  const shown = mount(
+    <AgentsFrame store={store}>
+      <Header store={store} />
+    </AgentsFrame>,
+  )
+  expect(shown.said()).toEqual(expect.arrayContaining(['Agent：Codex', '停止「Codex」']))
 })
 
 it.each([

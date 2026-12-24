@@ -59,6 +59,16 @@ const entrySchema = originSchema.omit({ accountName: true, call: true }).extend(
   agreed: z.boolean().optional(),
   waited: z.number().optional(),
   of: z.array(z.string()).optional(),
+  stopped: z
+    .object({
+      cancelled: z.number(),
+      submitted: z.number(),
+      charged: z.number(),
+      unsure: z.number(),
+      downloads: z.number(),
+      kept: z.number(),
+    })
+    .optional(),
   undone: z.boolean().optional(),
 }) satisfies z.ZodType<ActivityEntry>
 /** A line of the file: a new entry, or what is to be added to one. */

@@ -70,6 +70,7 @@ const OWN: Readonly<Record<string, string>> = {
   size: '大小',
   liked: '喜欢',
   steps: '编辑步骤',
+  cast: '参考',
   shots: '镜头',
   note: '备注',
   duration: '时长',

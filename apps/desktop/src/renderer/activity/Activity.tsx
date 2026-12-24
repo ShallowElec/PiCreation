@@ -5,6 +5,7 @@
 import type { ActivityChange, ActivityView } from '@picreation/kernel/shared/activity'
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import * as act from '../actions'
+import { stopCounts } from '../agent/AtWork'
 import { costsText } from '../agent/receiptText'
 import { Choice } from '../canvas/controls'
 import { timeLeft } from '../chrome/settings/primitives'
@@ -265,7 +266,10 @@ function StepRow(o: {
   // A failure's reason comes before what was changed all the same.
   // How a task was stopped is said beside it.
   const reason = entry.kind === 'end' && entry.outcome === 'declined' ? undefined : entry.reason
-  const line = reason ?? (worded[0] && worded[0].field !== 'card' ? changeText(worded[0], names) : undefined)
+  const line =
+    reason ??
+    (entry.stopped ? stopCounts(entry.stopped) : undefined) ??
+    (worded[0] && worded[0].field !== 'card' ? changeText(worded[0], names) : undefined)
   const more = !looks && (worded.length > 1 || entry.args !== undefined || entry.detail !== undefined || entry.more !== undefined)
   const what: ReactNode = (
     <>

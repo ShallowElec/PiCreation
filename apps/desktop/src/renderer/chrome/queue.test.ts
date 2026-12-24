@@ -56,6 +56,12 @@ it.each<[string, RunState[], string]>([
     ],
     '约 ¥0.40 + 价格未知',
   ],
+  ['edit steps that cost nothing on a platform’s picture', [{ node: 'cloud', state: 'running', kind: 'steps', progress: 0 }], '免费'],
+  [
+    'edit steps nobody knows the price of on a picture made here',
+    [{ node: 'local', state: 'running', kind: 'steps', progress: 0, unpriced: true }],
+    '价格未知',
+  ],
 ])('the queue’s total to come, with %s, names only what is known of it', (_, runs, says) => {
   expect(comingText(runs, nodes, backend)).toBe(says)
 })

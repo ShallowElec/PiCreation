@@ -1,5 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { FilmEdit, OpenFilm } from '@picreation/kernel/shared/film'
 import { defaultRecipe, IMAGE, OUT, PROMPT, readImage } from '@picreation/kernel/shared/image'
 import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
@@ -8,14 +9,15 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store, useStore } from '../../store'
-import { storyOf } from '../../storyboard/fakeStory'
+import { linOf, storyOf } from '../../storyboard/fakeStory'
+import { changeFilm } from '../../film/project'
 import { useStepChecks } from '../EditLayer'
 import { useCheck, useEstimate, useNewCost, useStepsCost } from './useCheck'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -168,6 +170,49 @@ it('checks what another model would make of a shot’s card with the words of th
   expect([kept, check.mock.calls.flatMap(([, recipe]) => (recipe ? [recipe.prompt] : []))]).toEqual(['2', ['船靠岸']])
 })
 
+it.each<[string, (props: { store: Store }) => ReactNode]>([
+  ['a card’s run button', ({ store }) => <p>{useCheck(store, 'p', [])?.length}</p>],
+  ['全部生成', ({ store }) => <p>{useEstimate(store, ['p'])?.costs.length}</p>],
+  [
+    'a new picture of the shot',
+    ({ store }) => <p>{useNewCost(store, readImage(store.state.doc.nodes['p'])!.recipe!, [], [], { shotId: 's1' })?.costs.length}</p>,
+  ],
+])('the price %s says is not asked while the project lacks who was put in its shot', async (_, Button) => {
+  vi.useFakeTimers()
+  const store = page(offering({ sketch: 'cloud' }))
+  const node = store.state.doc.nodes['p']!
+  const p = { ...node, params: { ...node.params, shotId: 's1' } }
+  store.set({ doc: { nodes: { p, ...storyOf('s1', '她回头'), ...linOf(undefined, 's1') }, edges: {} } })
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const checkNew = vi.spyOn(api, 'checkNew').mockResolvedValue({ ok: true })
+  const asked = () => check.mock.calls.length + checkNew.mock.calls.length
+  let save: (() => void) | undefined
+  vi.spyOn(api, 'execute').mockImplementation(
+    (request) =>
+      new Promise((resolve) => {
+        const { put } = request.args as FilmEdit
+        save = () => {
+          const saved = put.map(({ id, params }) => [id, { ...store.state.doc.nodes[id]!, params }] as const)
+          const rev = store.state.rev + 1
+          store.set({ rev, doc: { ...store.state.doc, nodes: { ...store.state.doc.nodes, ...Object.fromEntries(saved) } } })
+          resolve({ ok: true, rev, result: null })
+        }
+      }),
+  )
+  const without = (film: OpenFilm) => ({
+    ...film,
+    episodes: film.episodes.map((e) => ({ ...e, shots: e.shots.map((s) => ({ ...s, references: [], chosen: true })) })),
+  })
+  void changeFilm(store, without)
+  const shown = mount(<Button store={store} />)
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  const before = asked()
+  await shown.settle(() => save?.())
+  await shown.settle(() => vi.advanceTimersByTime(400))
+  expect(before).toBe(0)
+  expect(asked()).toBeGreaterThan(0)
+})
+
 /** Picture `p` of `page`'s store with `change` in its recipe, fed by `sources`, the lines from them ending at `port`. */
 function fed(store: Store, change: object, sources: ProjectDocument['nodes'] = {}, port = PROMPT): void {
   const { params, ...node } = store.state.doc.nodes['p']!
@@ -234,7 +279,7 @@ it.each<[string, (props: { store: Store }) => ReactNode]>([
     'a new picture',
     ({ store }) => {
       const written = readImage(useStore(store, (s) => s.doc).nodes['p'])!.recipe!
-      return <p>{useNewCost(store, written, [], [])?.costs[0]?.amount ?? '无法生成'}</p>
+      return <p>{useNewCost(store, written, [], [], {})?.costs[0]?.amount ?? '无法生成'}</p>
     },
   ],
 ])('%s refused for its words is checked again once they change, and once only for each', async (_, Said) => {

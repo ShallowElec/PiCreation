@@ -20,7 +20,7 @@ import { PromptField } from '../canvas/CardControls'
 import { TextCard } from '../canvas/NodeCard'
 import { mount } from '../fakeDom'
 import { LeaveQuestion } from '../chrome/LeaveQuestion'
-import { resumeEdits, useFilm, type FilmEditor } from '../film/project'
+import { changeFilm, resumeEdits, useFilm, type FilmEditor } from '../film/project'
 import { loadPage } from '../reload'
 import { Store } from '../store'
 import { toast } from '../toast'
@@ -547,6 +547,25 @@ it.each<[string, (store: Store) => Promise<unknown>, string]>([
   page.connect()
   await page.pass(5000)
   expect([ran.flatMap((call) => call.mock.calls), page.saves.mock.calls, told()]).toEqual([[], [], [says]])
+})
+
+it('says no price of a paid variant of a shot while an edit of its film cannot be saved, and why', async () => {
+  const page = open()
+  const { store } = page
+  const { nodes, edges } = store.state.doc
+  const p = { ...nodes['p']!, params: { ...nodes['p']!.params, shotId: 's1' } }
+  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  const cloud = {
+    models: [{ id: 'm', name: 'M', backend: 'b', tiers: ['high'], capabilities: ['text-to-image'] }],
+    backends: [{ id: 'b', name: '云', plugin: 'p', cloud: true, ready: true, offers }],
+    runsOn: { m: 'b' },
+  }
+  act(() => store.set({ doc: { nodes: { ...nodes, p }, edges }, backend: cloud as never }))
+  const check = vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 1, currency: 'USD' } })
+  page.disconnect()
+  act(() => void changeFilm(store, (film) => ({ ...film, episodes: film.episodes.map((one) => ({ ...one, name: '夜航' })) })))
+  await createVariant(store, 'p')
+  expect([check.mock.calls, told()]).toEqual([[], ['剧集「夜航」：未连接，未生成']])
 })
 
 it('hands over the words not saved yet of a card someone else deletes', async () => {

@@ -1,5 +1,5 @@
 /**
- * What an agent's task came to, once it is over. For a minute a mark in the bar has the agent's name and how it ended, and
+ * What an agent's task came to, once it is over. For a minute a mark beside the agents at work (AtWork.tsx) has the agent's name and how it ended, and
  * opens the sheet at the right: what the agent said it did, what the record says it did, line by line with the way there
  * and back (activity/Lines.tsx), and where a turn of the built-in agent stopped or failed, the way on. The sheet opens by
  * itself only where there is much to see and the person's hands are free (`isFree`). Later 活动 has the same.
@@ -41,8 +41,8 @@ interface Over {
 const WORDS = { done: '完成', declined: '已停止' } as const
 const endWord = ({ outcome }: ActivityView): string => (outcome === 'done' || outcome === 'declined' ? WORDS[outcome] : '失败')
 
-/** The marks of the tasks that ended while the page was open, and the sheet of the one that is open. */
-export function Receipts({ store }: { store: Store }) {
+/** The marks of the tasks that ended while the page was open, drawn in `at`, and the sheet of the one that is open. */
+export function Receipts({ store, at }: { store: Store; at: HTMLElement | null }) {
   const account = useStore(store, (s) => s.principal.account)
   const [over, setOver] = useState<readonly Over[]>([])
   const [open, setOpen] = useState<string>()
@@ -85,6 +85,7 @@ export function Receipts({ store }: { store: Store }) {
         key={each.end.id}
         store={store}
         over={each}
+        at={at}
         open={each.end.id === open}
         setOpen={(on) => setOpen(on ? each.end.id : undefined)}
         offer={() => {
@@ -110,8 +111,16 @@ function isFree({ place, home, focus, selected, workspace, focusClip, exportDial
 const isWorthwhile = ({ outcome }: ActivityView, lines: readonly Line[]): boolean =>
   outcome !== 'declined' && (outcome !== 'done' || lines.length >= MANY || lines.some((line) => line.made || hasFailed(line)))
 
-function Ended(o: { store: Store; over: Over; open: boolean; setOpen(open: boolean): void; offer(): void; gone(): void }) {
-  const { store, over, open, setOpen, offer, gone } = o
+function Ended(o: {
+  store: Store
+  over: Over
+  at: HTMLElement | null
+  open: boolean
+  setOpen(open: boolean): void
+  offer(): void
+  gone(): void
+}) {
+  const { store, over, at, open, setOpen, offer, gone } = o
   const { end, hue } = over
   const read = useActivity(store)
   const task = useMemo(
@@ -139,22 +148,34 @@ function Ended(o: { store: Store; over: Over; open: boolean; setOpen(open: boole
     const timer = setTimeout(() => latest.current.gone(), MARK_MS)
     return () => clearTimeout(timer)
   }, [open, failed, seen])
-  const onPage = useStore(store, (s) => s.place.place === 'canvas')
+  const onPage = useStore(store, (s) => s.place.place === 'canvas' && !s.home)
   const name = end.name ?? 'Agent'
   const word = endWord(end)
   return (
     <>
-      <PanelButton
-        side="right"
-        open={open}
-        set={setOpen}
-        className={`home-nav-btn task-over${failed ? ' failed' : ''}`}
-        aria-label={`任务结果：${name}${word}`}
-        data-tip="任务结果"
-      >
-        <Who name={name} hue={hue} />
-        {end.outcome === 'done' ? <icon.Check /> : <span>{word}</span>}
-      </PanelButton>
+      {at &&
+        createPortal(
+          <PanelButton
+            side="right"
+            open={open && onPage}
+            // Over a place and among the projects there is no sheet: 活动 has the same.
+            set={
+              onPage
+                ? setOpen
+                : () => {
+                    gone()
+                    jump(store, { place: 'activity', entry: end.id })
+                  }
+            }
+            className={`home-nav-btn task-over${failed ? ' failed' : ''}`}
+            aria-label={`任务结果：${name}${word}`}
+            data-tip="任务结果"
+          >
+            <Who name={name} hue={hue} />
+            {end.outcome === 'done' ? <icon.Check /> : <span>{word}</span>}
+          </PanelButton>,
+          at,
+        )}
       {open &&
         onPage &&
         createPortal(
