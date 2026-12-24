@@ -51,13 +51,16 @@ beforeAll(async () => {
 afterAll(() => rm(folder, { recursive: true, force: true }))
 
 describe('film render', () => {
-  it('locates blank cues and accepts audio rounded to the nearest sample', async () => {
+  it.each([
+    ['names a blank cue it leaves out', 'srt' as const, ['caption']],
+    ['does not look at cues that are not exported', 'none' as const, []],
+  ])('%s, and accepts audio rounded to the nearest sample', async (_, captions, named) => {
     const frame = video(media('mp4', 'd'))
     const value = cut(frame, frame, sound(media('wav', 'b')))
-    value.captions[0]!.text = '  '
+    Object.assign(value.captions[0]!, { text: '  ', review: true, start: 40 })
     value.sounds[0]!.source!.duration = 1.5 - 0.00001
-    const issues = await preflightCut(value, async () => '/approved/media')
-    expect(issues.errors).toEqual([expect.objectContaining({ code: 'empty-caption', item: 'caption' })])
+    const issues = await preflightCut(value, async () => '/approved/media', { captions })
+    expect([issues.errors, issues.warnings.map(({ code, item }) => [code, item])]).toEqual([[], named.map((id) => ['empty-caption', id])])
   })
   it('keeps dissolve timing equal to the sequential picture timeline and rejects overflow', async () => {
     const source = video(media('mp4', 'a'))

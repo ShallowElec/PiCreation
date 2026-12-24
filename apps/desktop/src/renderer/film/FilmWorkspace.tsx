@@ -175,6 +175,20 @@ function EpisodeWorkspace({ store, editor }: { store: Store; editor: FilmEditor 
   // With nothing selected it shows the settings of the cut itself.
   const panel = side ? (asked === 'inspector' && !selected ? 'settings' : asked) : undefined
   const select = (id: string | undefined, shot = cut.clips.find((c) => c.id === id)?.shotId) => chooseShot(store, shot ?? null, id)
+  // A caption nothing was written in goes as another is chosen or the page is left, from whatever the film holds by then.
+  const captionId = cut.captions.find(({ id }) => id === selected)?.id
+  const change = useRef(editor.change)
+  useEffect(() => {
+    if (captionId === undefined) return
+    const { current: changeFilm } = change
+    const written = ({ locked, captions }: StoredCut) =>
+      locked.includes('captions') ? captions : captions.filter(({ id, text }) => id !== captionId || text.trim())
+    return () =>
+      void changeFilm((film) => ({
+        ...film,
+        episodes: film.episodes.map((e) => (e.id === episode.id ? { ...e, cuts: e.cuts.map((c) => ({ ...c, captions: written(c) })) } : e)),
+      }))
+  }, [captionId, episode.id])
   const pause = useCallback(() => {
     setPlaying(false)
     setReverse(false)

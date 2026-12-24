@@ -1,5 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
-import { emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
+import { activeCut, emptyEpisode, filmEdit, filmPlace, readFilm, type Film, type FilmExport } from '@picreation/kernel/shared/film'
 import type { FilmJob } from '@picreation/kernel/shared/filmExport'
 import { storedCut } from '@picreation/kernel/shared/followCut'
 import { emptyCut } from '@picreation/kernel/shared/timeline'
@@ -546,4 +546,15 @@ it('begins each new caption of a shot with the next line said in it, without who
     written.push(shown.valueOf('字幕文字'))
   }
   expect(written).toEqual(['这么晚了', '还有船吗', ''])
+})
+
+it('takes a caption nothing was written in out again once another clip is chosen, in one edit', async () => {
+  const { store, shown, execute } = followingPage()
+  const captions = () => activeCut(readFilm(store.state.doc.nodes).film.episodes[0]!).captions.map(({ text }) => text)
+  await shown.click('字幕')
+  expect(captions()).toEqual([''])
+  execute.mockClear()
+  await shown.click('s2，72 帧')
+  await shown.settle()
+  expect([captions(), execute.mock.calls.length]).toEqual([[], 1])
 })

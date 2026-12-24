@@ -281,12 +281,14 @@ export async function preflightCut(
       warnings.push({ code: 'transition-clamped', message: '转场长度超过镜头，已按可用长度处理', item: clip.id })
     }
   }
-  for (const caption of cut.captions) {
-    if (!caption.text.trim()) errors.push({ code: 'empty-caption', message: '字幕内容为空', item: caption.id })
+  for (const caption of options?.captions === 'none' ? [] : cut.captions) {
+    if (!caption.text.trim()) {
+      warnings.push({ code: 'empty-caption', message: '空字幕不会导出', item: caption.id })
+      continue
+    }
     if (caption.start + caption.frames > durationFrames)
       errors.push({ code: 'caption-overflow', message: '字幕超出画面', item: caption.id })
-    if (options?.captions && options.captions !== 'none' && caption.review)
-      warnings.push({ code: 'caption-review', message: '字幕待复核', item: caption.id })
+    if (options?.captions && caption.review) warnings.push({ code: 'caption-review', message: '字幕待复核', item: caption.id })
   }
   for (const sound of sounds) {
     if (sound.source.kind === 'image') {
