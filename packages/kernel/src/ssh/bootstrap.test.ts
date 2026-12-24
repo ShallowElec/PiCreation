@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -334,20 +334,25 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
     ['180 s for a server to be ready and 30 s for it to stop', 'whole seconds only', neverServes, 210, '1'],
     ['30 s for a worker to stop', 'whole seconds only', neverStops, 30, '1'],
     ['30 s for a worker to stop', 'fractions', neverStops, 150, '0.2'],
-  ])('waits %s where sleep takes %s', async (_, takes, wait, times, nap) => {
-    const sleep = join(root, 'bin', 'sleep')
-    const real = await realpath(sleep)
-    await rm(sleep)
-    // Writes down each pause of the scripts and makes none; the 300 s are the deaf process's own.
-    const refuse = takes === 'fractions' ? '' : '*.*) exit 1 ;;'
-    const naps = join(root, 'naps')
-    await writeFile(sleep, `#!/bin/sh\ncase $1 in 300) exec ${real} 300 ;; ${refuse} esac\necho "$1" >> "${naps}"\n`, { mode: 0o755 })
-    try {
-      await wait()
+  ])(
+    'waits %s where sleep takes %s',
+    async (_, takes, wait, times, nap) => {
+      const sleep = join(root, 'bin', 'sleep')
+      const real = await readlink(sleep)
+      await rm(sleep)
+      // Writes down each pause of the scripts and makes none; the 300 s are the deaf process's own.
+      const refuse = takes === 'fractions' ? '' : '*.*) exit 1 ;;'
+      const naps = join(root, 'naps')
+      await writeFile(sleep, `#!/bin/sh\ncase $1 in 300) exec ${real} 300 ;; ${refuse} esac\necho "$1" >> "${naps}"\n`, { mode: 0o755 })
+      try {
+        await wait()
 
-      expect((await readFile(naps, 'utf8')).trim().split('\n')).toEqual(Array<string>(times).fill(nap))
-    } finally {
-      await run('kill', ['-KILL', '--', `-${(await readFile(join(root, 'pid'), 'utf8')).trim()}`])
-    }
-  })
+        expect((await readFile(naps, 'utf8')).trim().split('\n')).toEqual(Array<string>(times).fill(nap))
+      } finally {
+        await run('kill', ['-KILL', '--', `-${(await readFile(join(root, 'pid'), 'utf8')).trim()}`])
+      }
+      // Up to 210 looks at the machine, each some eight processes: seconds on a busy computer.
+    },
+    30_000,
+  )
 })
