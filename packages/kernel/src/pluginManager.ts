@@ -699,11 +699,11 @@ export class PluginManager {
   /**
    * Restarts the plugins that did not answer a cancel (`PluginHost.silent`), with their engines, as the person asks: every
    * one, as an edit step that does not end may only be waiting for its engine. Looked for as its turn comes, so a second
-   * press restarts nothing the first did.
+   * press restarts nothing the first did. Other people's runs in it end too, and say why.
    */
   restartSilent(): Promise<void> {
     return this.#serially(async () => {
-      for (const [id, host] of [...this.#hosts]) if (host.silent) await this.#start(id)
+      for (const [id, host] of [...this.#hosts]) if (host.silent) await this.#start(id, '引擎已重新启动，这次运行中断了')
     })
   }
 
@@ -773,7 +773,8 @@ export class PluginManager {
     }
   }
 
-  async #start(restart?: string): Promise<void> {
+  /** Starts what is on and stops what is not; `restart` is stopped first, its calls under way ending with `reason`. */
+  async #start(restart?: string, reason?: string): Promise<void> {
     const { dataDir, backends, contributions } = this.#o
     const recipeFields = contributions.list('recipeFields', { enabled: true })
     this.#declared = contributions.list('backends', { enabled: true }).map(({ id, data, plugin, version }) => ({
@@ -797,7 +798,7 @@ export class PluginManager {
         this.#hosts.delete(id)
         this.#closeGate(id)
         // One restarted starts again below: its backends read as starting while its old process stops, not as gone.
-        return [this.#stopHost(id, host, wanted.has(id))]
+        return [this.#stopHost(id, host, wanted.has(id), reason)]
       }),
     )
     for (const id of this.#startable.keys()) if (!wanted.has(id) || id === restart) this.#startable.delete(id)
@@ -855,8 +856,8 @@ export class PluginManager {
    * Stops a plugin's process, then what still runs for it, and resolves once all of it has exited. Its backends read
    * as starting meanwhile if it `restarts`.
    */
-  async #stopHost(id: string, host: PluginHost | undefined, restarts = false): Promise<void> {
-    await host?.stop(undefined, restarts)
+  async #stopHost(id: string, host: PluginHost | undefined, restarts = false, reason?: string): Promise<void> {
+    await host?.stop(reason, restarts)
     await this.#o.processes.stopOwner(id)
   }
 

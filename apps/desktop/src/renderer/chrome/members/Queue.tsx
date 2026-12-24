@@ -1,13 +1,16 @@
 /**
  * 队列, the server's owner's: every person's job on the server's GPU, running or waiting its turn, as the worker shows
  * its admin (whose, what kind, which model, never what it draws), each of which the owner can cancel; and pausing the
- * whole queue, which lets the job running finish and starts no other. The worker tells no page of its queue, so it is
+ * whole queue, which lets the job running finish and starts no other; and restarting the engine of a cancelled job that
+ * has not stopped. The worker tells no page of its queue, so it is
  * read again every few seconds while shown.
  */
 import { useCallback, useEffect, useState } from 'react'
 import { OWNER, type JobList, type QueuedJob } from '@picreation/kernel/shared/calls/worker'
 import type { Worded } from '@picreation/kernel/shared/reason'
 import * as act from '../../actions'
+import { RESTART, RESTART_TIP } from '../../canvas/CardControls'
+import { UNANSWERED } from '../../canvas/RecipeBar'
 import { Close, IconButton } from '../../icons'
 import { modelTitle } from '../../labels'
 import { useStore, type Store } from '../../store'
@@ -73,7 +76,9 @@ export function Queue({ store }: { store: Store }) {
                   <span className="library-name">
                     {job.account.name}
                     <Chip>{KINDS[job.kind]}</Chip>
-                    {job.state === 'running' ? (
+                    {job.unanswered ? (
+                      <Status tone="warn">{UNANSWERED}</Status>
+                    ) : job.state === 'running' ? (
                       <Status tone="accent">生成中</Status>
                     ) : (
                       <>
@@ -84,7 +89,11 @@ export function Queue({ store }: { store: Store }) {
                   </span>
                   <small>{modelTitle(backend, library, { model: job.model, refs: [] })}</small>
                 </div>
-                {asking === job.id ? (
+                {job.unanswered ? (
+                  <button className="link" data-tip={RESTART_TIP} onClick={() => after(onWorker('jobsRestartEngine'))}>
+                    {RESTART}
+                  </button>
+                ) : asking === job.id ? (
                   <span className="links">
                     <span className="quiet-inline">{job.account.name} 的任务正在生成，取消后已生成的部分作废。</span>
                     <button

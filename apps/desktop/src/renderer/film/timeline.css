@@ -269,7 +269,8 @@
   align-items: center;
   font-size: 11px;
 }
-.film-sound-review {
+.film-sound-review,
+.film-clip-lost {
   flex: none;
   margin-left: 6px;
   color: var(--sr-star, #e6bd67);

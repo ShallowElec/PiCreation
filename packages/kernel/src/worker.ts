@@ -472,7 +472,7 @@ export function serverViews({
 }: {
   dataDir: string
   gpus: () => string[]
-  jobs: Pick<WorkerJobs, 'list'>
+  jobs: Pick<WorkerJobs, 'list' | 'held'>
   queue: Pick<Downloads, 'list' | 'groups'>
   requests: Pick<DownloadRequests, 'asked' | 'list' | 'anyone'>
   library: Pick<ModelLibrary, 'dir'>
@@ -487,11 +487,13 @@ export function serverViews({
     async view(mine) {
       // The admin's list has every account's jobs, the queued in the order they would start.
       const queued = jobs.list({ client: OWNER.id, admin: true }).queue ?? []
+      const held = jobs.held()
       const { bavail, blocks, bsize } = await statfs(dataDir)
       const owners = new Map(queue.list().map((d) => [d.id, d.owner]))
       return {
         gpus: gpus(),
         busy: queued.some((job) => job.state === 'running'),
+        ...(held ? { unanswered: held } : {}),
         queued: queued.filter((job) => job.state === 'queued').length,
         positions: queued.flatMap((job) =>
           job.position !== undefined && mine(job.account.id) ? [{ account: job.account.id, position: job.position }] : [],
@@ -598,6 +600,7 @@ export function workerRoutes({
   told,
   importers,
   carried,
+  restartEngine,
 }: {
   version: string
   dataDir: string
@@ -629,6 +632,8 @@ export function workerRoutes({
     read(plugin: string, importer: string, file: string, name: string, mime: string): Promise<unknown>
   }
   carried: CarriedModels
+  /** Restarts the plugins whose engines did not answer a cancel (`PluginManager.restartSilent`). */
+  restartEngine: () => Promise<void>
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
@@ -720,6 +725,7 @@ export function workerRoutes({
     jobsCancel: (job, ctx) => jobs.cancel(job, callerOf(ctx.principal)),
     jobsAck: (job, ctx) => jobs.ack(job, callerOf(ctx.principal)),
     jobsList: (ctx) => jobs.list(callerOf(ctx.principal)),
+    jobsRestartEngine: restartEngine,
     queuePause: () => jobs.pause(),
     queueClose: () => jobs.closing(),
     queueResume: () => jobs.resume(),

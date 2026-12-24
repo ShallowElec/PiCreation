@@ -3,7 +3,7 @@ import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
 import { encodeMp4 } from '../../../plugins/fake-backend/host/mp4.ts'
 import type {
@@ -42,7 +42,7 @@ import { readiness } from './shared/readiness'
 import { cellName } from './shared/sweep'
 import { callOf, perRun, resultsOf, stepsToRun, type Listed, type Step, type StepCheck, type StepsRun, type Unpriced } from './shared/steps'
 import type { NamedPlaces, ShownPrice } from './shared/places'
-import { Backends, nothing, type BackendCalls, type Job } from './backend'
+import { Backends, nothing, type BackendCalls, type Call, type Job } from './backend'
 import { codec } from './codec'
 import { Contributions } from './contributions'
 import { EditSteps, type EditStepsDeps, type NotedMade, type StepHooks, type StepInput, type StepJob } from './editSteps'
@@ -579,6 +579,40 @@ describe('Session', () => {
     expect(readImage(session.bus.document.nodes[id])?.results).toHaveLength(2)
     expect(session.ledger.total()).toEqual([yuan(0.4)])
     expect(session.runs.states().map((r) => r.state === 'failed' && r.message)).toEqual(says)
+  })
+
+  it('lets an engine that keeps its jobs go on with one only once that is written down', async () => {
+    const engines = await RequestFolders.create()
+    const real = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      engines,
+    )
+    const [written, handing] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const went = vi.fn()
+    real.attach([{ id: 'comfy', name: 'ComfyUI', plugin: 'c', version: '1.0.0' }], {
+      check: async () => ({ ok: true }),
+      generate: async (_: string, _request: GenerateRequest, call: Call) => {
+        const kept = call.submitted({ key: 'k' })
+        handing.resolve()
+        await kept
+        went()
+        throw new Error('没有生成')
+      },
+    } as unknown as BackendCalls)
+    const models = [{ id: 'local', name: 'local', tiers: ['high'], capabilities: ['text-to-image'] }]
+    real.catalog('comfy', { ...nothing(''), ready: true, models })
+    const set = vi.spyOn(KeptRuns.prototype, 'set').mockImplementation((kept) => (kept.state ? written.promise : Promise.resolve()))
+    onTestFinished(() => set.mockRestore())
+    const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, runner: (path) => real.runner(path) })
+    session.runs.start([create(params({ model: 'local', count: 1 }))])
+    await handing.promise
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(went).not.toHaveBeenCalled()
+    written.resolve()
+    await idle()
+    expect(went).toHaveBeenCalledOnce()
+    await engines.close()
   })
 
   /** A run of ann's on a platform that has its job, which she called off and the platform never confirms; its plugin `says` when it sends. */
@@ -1779,7 +1813,7 @@ describe('Session', () => {
             ...hooks,
             agreed: async (index, check) => {
               if (hooks.from?.index !== index || hooks.from.state === undefined) await hooks.agreed?.(index, check)
-              hooks.submitted(index, { id: 'j' })
+              await hooks.submitted(index, { id: 'j' })
               if (quitting && index === 1)
                 await new Promise((_, reject) => hooks.signal.addEventListener('abort', () => reject(new Error('cancelled'))))
             },
@@ -3751,6 +3785,46 @@ describe('Session', () => {
         ])
         await idle()
       })
+    })
+
+    it.each([
+      ['at the platform the page said, and not for this machine’s GPU', 'fal', true],
+      ['for this machine’s GPU when the page said that, though the model is set to run at the platform', 'here', false],
+    ])('a run whose steps leave their model to the app waits %s', async (_, backend, there) => {
+      const cloud = laneAt({ plugin: 'acme.cloud', cloud: true })
+      const placed: SessionBackends = {
+        ...backends,
+        laneOf: (m, _account, on) => ((on === undefined ? m === 'cloud' : on === 'fal') ? cloud : LOCAL_LANE),
+      }
+      const { session, id, idle } = await edited([step('u', PAID)], { model: 'cloud' }, placed)
+      const card = readImage(session.bus.document.nodes[id])!.recipe!
+      const place = { backend, name: backend, model: 'cloud', tier: '', card }
+      const shown = { [id]: { u: { places: { upscale: place }, cost: [yuan(0.5)] } } }
+      session.generate([id], undefined, new Map(), new Map(), { shown })
+      expect(session.runs.states().map((r) => r.state !== 'failed' && r.lane?.id)).toEqual([there ? cloud.id : undefined])
+      await idle()
+    })
+
+    it('the queue says that a price is missing for a run whose edit steps cost another currency than its picture', async () => {
+      const steps = { ...stepsOf(), check: async (job: StepJob) => job.steps.map(({ id }) => ({ id, costs: [usd(0.2)] })) }
+      const { session, id, idle, reported } = await edited([step('u', PAID)], { model: 'cloud' }, { ...backends, steps })
+      reported.length = 0
+      session.generate([id])
+      await idle()
+      const said = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [[r.cost.currency, r.unpriced]] : [])))
+      expect(new Set(said.map(String))).toEqual(new Set(['CNY,true']))
+    })
+
+    it.each<[string, (session: Session, id: string) => void, number[]]>([
+      ['making a picture counts its edit steps too, also once the picture is paid for', (s, id) => s.generate([id]), [0.75, 0.7]],
+      ['running the edit steps alone counts them', (s, id) => s.runSteps(id), [0.5]],
+    ])('what the queue says of a run %s', async (_, start, says) => {
+      const { session, id, idle, reported } = await edited([step('u', PAID)], { model: 'cloud' })
+      reported.length = 0
+      start(session, id)
+      await idle()
+      const costs = reported.flatMap((list) => list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost.amount] : [])))
+      expect(costs.filter((c, i) => c !== costs[i - 1])).toEqual(says)
     })
 
     it('replaces the steps as one edit that undo takes back', async () => {

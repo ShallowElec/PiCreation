@@ -255,8 +255,8 @@ export interface SessionBackends {
   blocked(recipe: Recipe, account: string | undefined): string | null
   /** The models the backends list as `account` sees them, with what each takes, and what each backend offers (`Backends.info`). */
   offering(account: string | undefined): Offering
-  /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`). */
-  laneOf(model: string, account: string | undefined): Lane
+  /** The lane a generation with `model` for `account` waits in: the place it runs (`laneAt`), which is `backend` when that is given. */
+  laneOf(model: string, account: string | undefined, backend?: string): Lane
   /** The platforms requests are sent to: which a model runs at, whether what one was sent can be fetched, and how a job there stands. */
   platforms: Pick<Backends, 'platformOf' | 'holds' | 'query'>
   /** Whether the plugin of edit steps of `kind` runs. */
@@ -508,12 +508,12 @@ export class Session {
         const p = readImage(this.bus.document.nodes[node])
         if (kind === 'steps') {
           const steps = p ? stepsToRun(stepChain(p), this.#weighed.get(node)?.how).map((l) => l.step) : []
-          return this.#stepsLane(steps, origin?.account)
+          return this.#stepsLane(steps, origin?.account, this.#weighed.get(node)?.shown)
         }
         // A generation sends the job the budget gate weighed (`generate`), whose model may no longer be its picture's.
         const weighed = this.#weighed.get(node)?.job
         const model = typeof weighed === 'object' ? weighed.recipe.model : p?.recipe?.model
-        return model === undefined ? LOCAL_LANE : this.#generationLane(node, model, origin)
+        return model === undefined ? LOCAL_LANE : this.#generationLane(node, model, origin, this.#weighed.get(node)?.shown)
       },
       agreed: (node) => {
         const weighed = this.#weighed.get(node)
@@ -1956,7 +1956,13 @@ export class Session {
       const run = this.#generate(kept)
       const { node, recipe, inputs } = kept.job
       // It runs the recipe it was queued with, whose model may not be its picture's now.
-      this.runs.add(node, run, this.#generationLane(node, recipe.model, kept.origin), kept.origin, madeFrom(recipe, inputs))
+      this.runs.add(
+        node,
+        run,
+        this.#generationLane(node, recipe.model, kept.origin, kept.named?.shown),
+        kept.origin,
+        madeFrom(recipe, inputs),
+      )
       this.#price(kept, run)
     }
   }
@@ -2029,7 +2035,7 @@ export class Session {
     const price = kept.told === undefined && asks?.price && isSaid(asks.price.cost) ? asks.price : undefined
     const steps = kept.named?.shown ? [] : Object.entries(asks?.steps ?? {}).filter(([, step]) => step.cost.every(isSaid))
     const carried = price || steps.length ? { ...(price && { price }), steps: Object.fromEntries(steps) } : undefined
-    this.runs.estimated(run, cost, { unpriced, asks: carried })
+    this.runs.estimated(run, cost, { unpriced: unpriced || costs.cost.length > 1, asks: carried })
   }
 
   /**
@@ -2057,7 +2063,7 @@ export class Session {
     }
     this.runs.unpause(own, (node) => {
       const kept = this.#kept.list().find((k) => k.job.node === node)
-      return kept && this.#generationLane(node, kept.job.recipe.model, kept.origin)
+      return kept && this.#generationLane(node, kept.job.recipe.model, kept.origin, kept.named?.shown)
     })
   }
 
@@ -2152,24 +2158,29 @@ export class Session {
    * generation goes on to (`#generate`), run there too (`#stepsLane`); a run that would use two places waits for the
    * kernel's machine's GPU.
    */
-  #generationLane(node: string, model: string, origin: RunOrigin | undefined): Lane {
+  #generationLane(node: string, model: string, origin: RunOrigin | undefined, shown?: ShownPlaces): Lane {
     const lane = this.#backends.laneOf(model, origin?.account)
     const steps = readImage(this.bus.document.nodes[node])?.steps.filter((s) => s.on) ?? []
-    return steps.length === 0 || this.#stepsLane(steps, origin?.account).id === lane.id ? lane : LOCAL_LANE
+    return steps.length === 0 || this.#stepsLane(steps, origin?.account, shown).id === lane.id ? lane : LOCAL_LANE
   }
 
   /**
    * The lane a run of edit steps `steps` waits in, with `account`'s keys: where the models their settings name run,
-   * when each step names its models and all of them run in one place. Else the kernel's machine's GPU: a step that
-   * names none, or leaves one to the app, has its engine picked only as its plugin plans the run, after it is queued.
+   * when each step names its models, or the page that started the run `shown` where it goes, and all of them run in one
+   * place. Else the kernel's machine's GPU: where a step goes that says neither is picked only as its plugin plans the
+   * run, after it is queued.
    */
-  #stepsLane(steps: Step[], account: string | undefined): Lane {
+  #stepsLane(steps: Step[], account: string | undefined, shown: ShownPlaces = {}): Lane {
     const lanes = steps.map((step) => {
       const fields = Object.entries(this.#backends.steps.contribution(step.kind)?.settings ?? {})
       const models = fields.flatMap(([key, field]) => (field.type === 'model' ? [step.settings[key]] : []))
       const named = models.filter((m): m is string => typeof m === 'string' && m !== '')
-      if (!models.length || named.length < models.length) return [LOCAL_LANE]
-      return named.map((m) => this.#backends.laneOf(m, account))
+      if (models.length && named.length === models.length) return named.map((m) => this.#backends.laneOf(m, account))
+      // By the backend named, not its model: that may run elsewhere too, where this step does not go.
+      const told = Object.values(shown[step.id]?.places ?? {})
+      return told.length
+        ? told.map((place) => (place ? this.#backends.laneOf(place.model, account, place.backend) : LOCAL_LANE))
+        : [LOCAL_LANE]
     })
     const [first, ...rest] = lanes.flat()
     return first && rest.every((l) => l.id === first.id) ? first : LOCAL_LANE
@@ -2212,17 +2223,27 @@ export class Session {
 
   /**
    * Puts a cost beside a queued `run`: what it has spent, for one kept from before a restart that already made some
-   * results, else an estimate once it comes. Spend is reported at once, so `run` must be in the queue by then.
+   * results, and about what it comes to (`#estimated`). Spend is reported at once, so `run` must be in the queue by then.
    */
   #price(kept: KeptRun, run: Run): void {
     const spent = spentOn(kept.results)
-    if (spent) {
-      this.runs.spent(run, spent)
-      return
-    }
-    void estimate({ ...forRun(kept), skip: kept.index }, this.#pricing).then((price) => {
-      if (price?.cost) this.runs.estimated(run, price.cost)
-    })
+    if (spent) this.runs.spent(run, spent)
+    this.#estimated(kept.job.node, 'generate', run, kept.origin?.account, kept.named?.shown)
+  }
+
+  /**
+   * Puts beside `run` of `node`, once it can be told, about what all of it costs, its edit steps' with its picture's, as
+   * its button said and the budget gate weighs it (`#told`).
+   */
+  #estimated(node: string, kind: RunKind, run: Run, account: string | undefined, shown: ShownPlaces | undefined): void {
+    this.#told(node, kind, account, undefined, undefined, shown).then((told) => {
+      const { steps = {} } = told.asks ?? {}
+      const nameless = Object.values(steps).some((s) => !s.cost.length && Object.values(s.places).some((place) => place?.paid))
+      const hasSteps = kind === 'steps' || !!readImage(this.bus.document.nodes[node])?.steps.some((s) => s.on)
+      // It shows one currency.
+      const unpriced = told.cost.length > 1 || told.unpriced.length > 0 || nameless || (hasSteps && !!told.missed)
+      if (told.cost.length || unpriced) this.runs.estimated(run, told.cost[0], { unpriced, after: told.generation?.steps.cost[0] })
+    }, this.#keepError)
   }
 
   /**
@@ -2329,7 +2350,8 @@ export class Session {
           ...(told === undefined ? {} : { agreed: (_, check) => this.#agree(kept, told, check, signal) }),
           submitted: (index, state) => {
             kept = { ...kept, index, state }
-            this.#keep(kept)
+            // Waited for by what goes on with the job (`JobContext.submitted`): a job not written down would be made again.
+            return this.#kept.set(kept).catch(this.#keepError)
           },
           paid: (index, to, request, price) => {
             const about = this.#sending(kept.job, index, origin)
@@ -2706,7 +2728,7 @@ export class Session {
     const quoted = this.#namedFor(node, origin)?.quoted
     this.#weighedAt.set(node, weighed)
     const how = { weighed, ordered, more, ...(asked.free ? { free: true } : {}), ...(collects ? { collects } : {}) }
-    return async (signal, progress, _preview, aside) => {
+    const run: Run = async (signal, progress, _preview, aside) => {
       try {
         await this.#runChain(node, origin, chain, { ...how, named: (await quoted) ?? NOWHERE }, signal, progress, aside)
         if (collects && !signal.aborted) await this.#runFree(node, origin, signal, progress, aside)
@@ -2714,6 +2736,8 @@ export class Session {
         for (const r of this.#paid.all()) if (r.node === node && r.of?.kind === 'step') this.#paid.unfollowed(r.id)
       }
     }
+    this.#estimated(node, 'steps', run, origin?.account, this.#weighed.get(node)?.shown)
+    return run
   }
 
   /**

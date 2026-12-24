@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -494,6 +494,78 @@ describe('film render', () => {
     // Between what opens a code or a tag and the text stands a word joiner, which shows as nothing.
     expect(await written('burn')).toContain('\n\\{\u2060旁白}<\u2060轻声>C:\\\u2060new\n')
     expect(await written('srt')).toContain('\n{旁白}<轻声>C:\\new\n')
+  })
+
+  /** A font file with a face for each of `faces`: its names, and the height of its line where its em is 1000. */
+  const fontFile = (faces: { full: string; postscript: string; line: number }[], outlines = 'glyf') => {
+    const parts: Buffer[] = []
+    let end = 12 + 4 * faces.length
+    const put = (part: Buffer) => {
+      parts.push(part)
+      end += part.length
+      return end - part.length
+    }
+    const starts = faces.map(({ full, postscript, line }) => {
+      const [head, windows, names] = [Buffer.alloc(54), Buffer.alloc(78), Buffer.alloc(30)]
+      head.writeUInt16BE(1000, 18)
+      windows.writeInt16BE(line - 200, 74)
+      windows.writeInt16BE(200, 76)
+      const texts = [full, postscript].map((text) => Buffer.from(text, 'utf16le').swap16())
+      ;[0, 2, 30, 3, 1, 0x409, 4, texts[0]!.length, 0, 3, 1, 0x409, 6, texts[1]!.length, texts[0]!.length].forEach((value, i) =>
+        names.writeUInt16BE(value, 2 * i),
+      )
+      const tables = Object.entries({ 'OS/2': windows, [outlines]: Buffer.alloc(0), head, name: Buffer.concat([names, ...texts]) })
+      const list = Buffer.alloc(12 + 16 * tables.length)
+      list.writeUInt16BE(tables.length, 4)
+      tables.forEach(([tag, table], i) => {
+        list.write(tag, 12 + 16 * i, 'latin1')
+        list.writeUInt32BE(put(table), 20 + 16 * i)
+        list.writeUInt32BE(table.length, 24 + 16 * i)
+      })
+      return put(list)
+    })
+    const top = Buffer.alloc(12 + 4 * faces.length)
+    top.write('ttcf', 'latin1')
+    ;[faces.length, ...starts].forEach((value, i) => top.writeUInt32BE(value, 8 + 4 * i))
+    return Buffer.concat([top, ...parts])
+  }
+  const arial = { full: 'Arial Bold', postscript: 'Arial-BoldMT', line: 1117 }
+  const hei = { full: 'Hei Bold', postscript: 'Hei-Bold', line: 1500 }
+
+  // 4.4 % of 288 lines is 12.672, the em; what FFmpeg is told is the height of a line.
+  it.each<[string, string, string, string[], string]>([
+    ['Latin letters', 'glyf', 'fonts.ttc', ['{}, 0, Arial-BoldMT'], 'Fontname=Arial Bold,Fontsize=14.154624,'],
+    ['Chinese that Arial lacks', 'glyf', 'fonts.ttc', ['{}, 0, Arial-BoldMT', '{}, 1, Hei-Bold'], 'Fontname=Hei Bold,Fontsize=19.008,'],
+    ['a font with PostScript outlines', 'CFF ', 'fonts.otc', ['{}, -1, Hei-Bold'], 'Fontname=Hei-Bold,Fontsize=19.008,'],
+    ['a font on Windows', 'glyf', 'Fonts/fonts.ttc', ['Hei-Bold, 0, Hei-Bold'], 'Fontname=Hei Bold,Fontsize=19.008,'],
+    ['a font whose file is gone', 'glyf', 'fonts.ttc', ['/gone.ttf, 0, Hei-Bold'], 'Fontsize=12.672,'],
+  ])('burns captions in as large as the preview shows them, in %s', async (what, outlines, file, chosen, style) => {
+    const root = await mkdtemp(join(folder, 'fonts-'))
+    const path = join(root, file)
+    await mkdir(join(root, 'Fonts'))
+    await writeFile(path, fontFile([arial, hei], outlines))
+    vi.stubEnv('WINDIR', root)
+    onTestFinished(() => void vi.unstubAllEnvs())
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    const { runtime, encoded } = fakeFfmpeg(value, ['libx264', 'aac'])
+    const said = chosen.map((font) => `[Parsed_subtitles_0 @ 0x55] fontselect: (Arial, 700, 0) -> ${font.replace('{}', path)}`)
+    const run: typeof runtime.process.run = (options) => {
+      if (options.args.includes('verbose')) for (const line of said) options.onLine?.('stderr', line)
+      return runtime.process.run(options)
+    }
+    const burning = { runtime: { ...runtime, process: { run } }, resolve: (asset: string) => asset, dir: join(root, 'film') }
+    const { inspection } = await renderCut({ cut: value, ...burning, format: 'mp4', captions: 'burn' })
+    expect(encoded()[0]!.join(' ')).toContain(`force_style='${style}`)
+    expect(inspection.warnings.map(({ code }) => code)).toEqual(what.endsWith('gone') ? ['caption-size'] : [])
+  })
+
+  it('asks for the captions’ font by the letters they have most of, not by one that comes first', async () => {
+    const value = cut(video(media('mp4', 'c')), video(media('mp4', 'd')), sound(media('wav', 'e')))
+    value.captions[0]!.text = '한灯塔，灯塔'
+    const dir = join(folder, 'letters')
+    const { runtime } = fakeFfmpeg(value, ['libx264', 'aac'])
+    await renderCut({ cut: value, runtime, resolve: (asset) => asset, dir, format: 'mp4', captions: 'burn' })
+    expect(await readFile(join(dir, 'letters.srt'), 'utf8')).toMatch(/灯塔.*한/)
   })
 })
 

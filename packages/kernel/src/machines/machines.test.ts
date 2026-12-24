@@ -1834,6 +1834,8 @@ async function lyingWorker(
   calls: string[]
   /** A call answered only once its promise is settled. */
   hold: Record<string, Promise<void>>
+  /** The events of its job while that goes on; with none, it is done at once. */
+  going: unknown[]
   answers: Record<string, unknown>
   send(type: string, data: unknown): void
   close(): Promise<void>
@@ -1843,6 +1845,7 @@ async function lyingWorker(
   const fetched: string[] = []
   const calls: string[] = []
   const hold: Record<string, Promise<void>> = {}
+  const going: unknown[] = []
   const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
   const backend = (id: string, plugin: string) => ({ id, name: id, plugin, ready: true, offers })
   const answers: Record<string, unknown> = {
@@ -1882,6 +1885,10 @@ async function lyingWorker(
       return res.write(':\n\n')
     }
     if (url.startsWith('/jobs/j-0000000000000000/events')) {
+      if (going.length) {
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        return res.write(going.map((event) => `event: job\ndata: ${JSON.stringify(event)}\n\n`).join(''))
+      }
       const done = {
         seq: 0,
         at: 0,
@@ -1902,6 +1909,7 @@ async function lyingWorker(
     fetched,
     calls,
     hold,
+    going,
     answers,
     send: (type, data) => {
       for (const res of streams) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
@@ -2418,4 +2426,91 @@ it('forgets a model the worker no longer lists once the machine connects again',
   await c.machines.connect(machine.id)
   await reaches(c, machine.id, 'connected')
   expect(c.held.get(machine.id)?.map((m) => m.sha256)).not.toContain(sha256)
+})
+
+it('cancels a job whose submit is answered while its machine is being removed', async () => {
+  const c = await client()
+  const liar = await lyingWorker([])
+  const [submitted, cancelled] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  Object.assign(liar.answers, { '/rpc/jobsCancel': null })
+  liar.going.push({ seq: 0, at: 0, type: 'running' })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  const calls = (name: string) => liar.calls.filter((url) => url === `/rpc/${name}`).length
+  try {
+    const machine = await added(c)
+    const first = generate(c, job(1))
+    await first.ran.handed
+    liar.hold['/rpc/jobsSubmit'] = submitted.promise
+    liar.hold['/rpc/jobsCancel'] = cancelled.promise
+    const ending = [first, generate(c, job(1))].map(({ done }) => expect(done).rejects.toThrow('远程机器已移除'))
+    await vi.waitFor(() => expect(calls('jobsSubmit')).toBe(2), WAIT)
+    const removed = c.machines.remove(machine.id)
+    await vi.waitFor(() => expect(calls('jobsCancel')).toBe(1), WAIT)
+    submitted.resolve()
+    await vi.waitFor(() => expect(calls('jobsCancel')).toBe(2), WAIT)
+    cancelled.resolve()
+    await removed
+    await Promise.all(ending)
+  } finally {
+    submitted.resolve()
+    cancelled.resolve()
+    await liar.close()
+  }
+})
+
+it('says on a run whose job the server’s owner cancelled there that the engine has not stopped, until it has', async () => {
+  const c = await client()
+  const liar = await lyingWorker([])
+  const stop = new AbortController()
+  Object.assign(liar.answers, { '/rpc/jobsCancel': null })
+  liar.going.push({ seq: 0, at: 0, type: 'running' }, { seq: 1, at: 0, type: 'progress', fraction: 0.5, phase: '采样' })
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    const { ran, done } = generate(c, job(1), { signal: stop.signal })
+    const ending = expect(done).rejects.toThrow('已取消')
+    const says = (phase: string) => vi.waitFor(() => expect(ran.progress.at(-1)).toMatchObject({ fraction: 0.5, phase }), WAIT)
+    await says('采样')
+    liar.send('server', { online: true, view: { unanswered: 'gpu' } })
+    await says('引擎还没有停止')
+    liar.send('server', { online: true, view: {} })
+    await says('采样')
+    stop.abort(new Error('已取消'))
+    await ending
+  } finally {
+    await liar.close()
+  }
+})
+
+it('says on a run waiting on a machine, and on the machine, that the engine of the job ahead has not stopped, and restarts it', async () => {
+  const c = await client()
+  const liar = await lyingWorker([])
+  const events = '/jobs/j-0000000000000000/events?from=0'
+  const never = Promise.withResolvers<void>()
+  Object.assign(liar.answers, { [events]: null, '/rpc/jobsCancel': null, '/rpc/jobsRestartEngine': null })
+  liar.hold[events] = never.promise
+  relay = await startRelay(Number(new URL(liar.url).port))
+  const stop = new AbortController()
+  try {
+    const machine = await added(c)
+    const { ran, done } = generate(c, job(1), { signal: stop.signal })
+    const ending = expect(done).rejects.toThrow('已取消')
+    await ran.handed
+    const seen = () => [c.machines.list().find((m) => m.id === machine.id)?.unanswered, ran.progress.at(-1)?.phase]
+    const news = (unanswered?: string) => liar.send('server', { online: true, view: { unanswered } })
+    // The line of the processor alone holds up no picture, which waits for the GPU.
+    news('processor')
+    await vi.waitFor(() => expect(seen()).toEqual([true, undefined]), WAIT)
+    news('gpu')
+    await vi.waitFor(() => expect(seen()).toEqual([true, '前一个任务还没有停止']), WAIT)
+    await c.machines.machine(machine.id).restartEngine()
+    expect(liar.calls).toContain('/rpc/jobsRestartEngine')
+    news()
+    await vi.waitFor(() => expect(seen()).toEqual([undefined, undefined]), WAIT)
+    stop.abort(new Error('已取消'))
+    await ending
+  } finally {
+    never.resolve()
+    await liar.close()
+  }
 })

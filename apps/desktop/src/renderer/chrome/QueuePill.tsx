@@ -12,7 +12,7 @@ import type { JobStatus } from '@picreation/plugin-api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { isUnanswered, RESTART } from '../canvas/CardControls'
+import { isUnanswered, RESTART, RESTART_TIP } from '../canvas/CardControls'
 import { useAgainCosts, useFailure, useRunStep } from '../canvas/hooks/useCheck'
 import { againWords, awayTip, madeCount, phaseOf, useQueuePlace, WaitAgain, waiting, waitText } from '../canvas/RecipeBar'
 import { saidOf } from '../canvas/prices'
@@ -404,7 +404,7 @@ function QueueRow({
         {r.state === 'queued' && queue && <Chip tip={`排队位置：${queue.position}`}>第 {queue.position} 位</Chip>}
         {place && <Chip tip={`运行于：${place}`}>{place}</Chip>}
         {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
-        {r.state === 'queued' && r.unpriced && <Chip tone="warn">价格未知</Chip>}
+        {r.state !== 'failed' && r.unpriced && <Chip tone="warn">价格未知</Chip>}
       </span>
       {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
       {mayRun && (
@@ -432,7 +432,7 @@ function QueueRow({
             </icon.IconButton>
           )}
           {isUnanswered(r) && (
-            <icon.IconButton label={RESTART} small onClick={act.restartEngine}>
+            <icon.IconButton label={`${RESTART}：${RESTART_TIP}`} small onClick={act.restartEngine}>
               <icon.Again />
             </icon.IconButton>
           )}
