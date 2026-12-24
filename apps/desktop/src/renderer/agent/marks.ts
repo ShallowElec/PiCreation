@@ -16,17 +16,19 @@ export const FADE_MS = 300
 interface Mark {
   agent: string
   name: string
-  hue: number
+  hue: string | undefined
   /** What it does there. */
   word: string
   more?: number | undefined
   fading?: true
 }
 
-/** Off the hues of the lines' roles and of the states, so an agent's colour is taken for neither. */
-const HUES = [190, 300, 235]
-/** An agent's own colour, the same on every page and after every restart. */
-export const agentHue = (actor: string): number => HUES[[...actor].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % HUES.length]!
+/**
+ * What agents at work are told apart by, in the order they are handed out (`AgentAtWork.colour`), as `oklch` takes them:
+ * apart from each other on the dark ground, the first the most, and stronger than the states' colours (`tokens.css`).
+ */
+const HUES = ['0.86 0.13 195', '0.72 0.17 350', '0.86 0.17 125', '0.72 0.17 308', '0.74 0.15 52', '0.68 0.16 258']
+export const agentHue = ({ colour }: Pick<AgentAtWork, 'colour'>): string | undefined => HUES[colour]
 
 /** What the person at the page calls it; on a server, another's by whose it is. */
 export const agentName = ({ name = 'Agent', person }: Pick<AgentAtWork, 'name' | 'person'>): string =>
@@ -77,8 +79,8 @@ class Marks {
       this.#put(id, placesOf(step.target.id, doc), {
         agent: id,
         name: agentName(agent),
-        hue: agentHue(agent.actor),
-        word: agent.waiting ? '等你回答' : step.id.startsWith('run:') ? '正在生成' : step.title,
+        hue: agentHue(agent),
+        word: agent.waiting ? '等你回答' : step.title,
         more: step.more,
       })
       if (!step.over) continue

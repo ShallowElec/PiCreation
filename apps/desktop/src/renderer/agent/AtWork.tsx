@@ -4,7 +4,7 @@
  * none is at work.
  */
 import type { Place } from '@picreation/core'
-import type { AgentAtWork, AgentStopped } from '@picreation/kernel/shared/live'
+import type { AgentAtWork, AgentStep, AgentStopped } from '@picreation/kernel/shared/live'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import * as act from '../actions'
 import { visibleAsks } from '../ask/asks'
@@ -13,6 +13,7 @@ import { MenuButton } from '../home/MenuButton'
 import * as icon from '../icons'
 import { goTo } from '../pages'
 import { CANVAS, jump, placeAt, PLACE_NAMES, type Away, type Where } from '../places/places'
+import { useNow } from '../chrome/settings/Machines'
 import { holds, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat } from '../ui/labels'
 import { agentHue, agentName } from './marks'
@@ -40,13 +41,15 @@ export function stoppedText(stopped: AgentStopped): string {
 /** What it does now, in a line: 「移动「灯塔」」. */
 export function doingText({ step, stopped, silent, runs }: AgentAtWork): string {
   if (stopped) return stoppedText(stopped)
-  if (silent) return '一段时间没有动静'
-  if (!step) return '正在思考'
+  if (silent !== undefined) return '一段时间没有动静'
+  return step ? stepText(step, runs) : '正在思考'
+}
+
+function stepText(step: AgentStep, runs: number): string {
   const name = step.target?.name
-  const what = step.id.startsWith('run:') ? '正在生成' : step.title
   const count = step.id.startsWith('run:') ? runs : (step.more ?? 0) + 1
   // Between two calls it is what it did last, which a call refused or cut short may not have done.
-  return `${step.over ? '上一步：' : ''}${what}${name ? (name.includes('「') ? name : `「${name}」`) : ''}${count > 1 ? ` 等 ${count} 项` : ''}`
+  return `${step.over ? '上一步：' : ''}${step.title}${name ? (name.includes('「') ? name : `「${name}」`) : ''}${count > 1 ? ` 等 ${count} 项` : ''}`
 }
 
 /** The page that shows where an agent works when it is not the canvas or the film's pages. */
@@ -86,13 +89,13 @@ export function AtWork({ store }: { store: Store }) {
             {/* A bar short of room leaves words out; that it was stopped or fell silent stays. */}
             {first.stopped && (first.stopped.wants ? <Chip tone="warn">想开始新任务</Chip> : <Chip>已停止</Chip>)}
             {first.waiting === undefined && doing && (
-              <span className={first.silent ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
+              <span className={first.silent !== undefined ? 'at-work-doing' : 'at-work-doing wide-word'}>{doing}</span>
             )}
             {!!first.spent?.length && <span className="at-work-spent ui-mono wide-word">{costsText(first.spent, false)}</span>}
             {agents.length > 1 && <CountBadge count={agents.length} />}
             <icon.ChevronDown />
           </MenuButton>
-          {agents.length === 1 && <Stop store={store} agent={first} />}
+          {agents.length === 1 && first.silent === undefined && <Stop store={store} agent={first} />}
         </span>
       )}
     </>
@@ -100,7 +103,7 @@ export function AtWork({ store }: { store: Store }) {
 }
 
 const Who = ({ agent }: { agent: AgentAtWork }) => (
-  <span className="agent-who" style={{ '--agent': agentHue(agent.actor) } as CSSProperties}>
+  <span className="agent-who" style={{ '--agent': agentHue(agent) } as CSSProperties}>
     <i />
     {agentName(agent)}
   </span>
@@ -149,6 +152,7 @@ function AgentList({ store, agents, close }: { store: Store; agents: readonly Ag
   const allAsks = useStore(store, (s) => s.asks)
   // One for another page of the person's is answered there.
   const asks = visibleAsks(allAsks, client)
+  const now = useNow(agents.some((a) => a.silent !== undefined))
   const manages = useStore(store, (s) => holds(s, s.server ? 'own' : 'admin'))
   const go = (to: Where) => {
     close()
@@ -161,6 +165,15 @@ function AgentList({ store, agents, close }: { store: Store; agents: readonly Ag
           const { at, target } = agent.step ?? {}
           const away = at && AWAY[at]
           const card = at === 'canvas' ? target : undefined
+          // Nothing of its goes on, so there is nothing to follow or to stop.
+          if (agent.silent !== undefined)
+            return (
+              <li key={agent.id} className="silent">
+                <Who agent={agent} />
+                <p>{agent.step && stepText(agent.step, 0)}</p>
+                <time>{Math.max(1, Math.floor((now - agent.silent) / 60_000))} 分钟前</time>
+              </li>
+            )
           return (
             <li key={agent.id} className={agent.waiting ? 'waiting' : undefined}>
               <header>

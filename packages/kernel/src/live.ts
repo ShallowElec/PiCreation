@@ -10,7 +10,7 @@ import type { PaidRequest } from './keptRuns'
 import type { Session } from './session'
 import { CALLS } from './shared/api'
 import { filmPlace } from './shared/film'
-import type { AgentAtWork, AgentStep, AgentStopped } from './shared/live'
+import { COLOURS, type AgentAtWork, type AgentStep, type AgentStopped } from './shared/live'
 import { KernelError, type CallTable } from './shared/rpc'
 
 /** How long an external agent does nothing before it is said, and before its task counts as over. */
@@ -58,6 +58,7 @@ interface Stop {
 
 interface Work {
   id: string
+  colour: number
   caller: LiveCaller
   session: Session
   since: number
@@ -107,7 +108,12 @@ function placeOf([id = '']: readonly string[] = []): Place | undefined {
   return said && 'at' in said ? said.at : undefined
 }
 
-const rank = ({ waiting, step, runs }: AgentAtWork): number => (waiting !== undefined ? 0 : runs || (step && !step.over) ? 1 : 2)
+/** Those that wait for the person, those with something under way, those between two calls, then those long silent. */
+function rank({ waiting, stopped, step, runs, silent }: AgentAtWork): number {
+  if (waiting !== undefined || stopped?.wants) return 0
+  if (runs || (step && !step.over)) return 1
+  return silent === undefined ? 2 : 3
+}
 
 const isBuiltin = (actor: Actor) => actor.startsWith('agent:')
 
@@ -257,7 +263,7 @@ export class Live {
     return (this.#stops.get(id) ?? this.#mine(id)).caller.account
   }
 
-  /** The agents at work in the open project and those stopped: those that wait for an answer first, then those with something under way, each the one begun last. */
+  /** The agents at work in the open project and those stopped: those the person has something to do with first (`rank`), each the one begun last. */
   list(): AgentAtWork[] {
     const session = this.#open()
     const now = Date.now()
@@ -293,6 +299,7 @@ export class Live {
     const stop = isBuiltin(actor) ? undefined : this.#stops.get(actor)
     const work: Work = {
       id,
+      colour: this.#freeColour(id),
       caller,
       session,
       since: now,
@@ -310,6 +317,13 @@ export class Live {
       session.ledger.listen(() => this.changed())
     }
     return work
+  }
+
+  /** The first colour none of the others at work has, or of those the fewest have. */
+  #freeColour(id: string): number {
+    const had = Array.from({ length: COLOURS }, () => 0)
+    for (const work of this.#works.values()) if (work.id !== id) had[work.colour]! += 1
+    return had.indexOf(Math.min(...had))
   }
 
   /** `record` is what `work` does now: at the card it wrote to last, or at the first it was pointed at. */
@@ -361,16 +375,18 @@ export class Live {
   #viewOf(work: Work, now: number): AgentAtWork {
     const { id, caller, session, step, task, stop, calls } = work
     const runs = this.#runsOf(work)
+    // Those being made come first, so none is where the first only waits.
+    const making = session.runs.states().some((r) => r.node === runs[0] && r.state === 'running')
     const downloads = this.#downloadsOf(work)
     const [waiting] = [...calls.values()].flatMap(({ record }) => [...record.asking])
     const busy = calls.size > 0 || runs.length > 0 || downloads.length > 0 || work.end !== undefined
     const builtin = isBuiltin(caller.actor)
     // With no call under way, what it does is what it had made.
-    const making: AgentStep | undefined =
+    const made: AgentStep | undefined =
       !calls.size && runs[0] !== undefined
         ? {
             id: `run:${runs[0]}`,
-            title: '生成',
+            title: making ? '正在生成' : '排队中',
             at: 'canvas',
             target: { id: runs[0], name: nameOf(session.bus.document, runs[0]) },
             ...(runs.length > 1 ? { more: runs.length - 1 } : {}),
@@ -381,14 +397,15 @@ export class Live {
     return {
       id,
       actor: caller.actor,
+      colour: work.colour,
       ...(caller.name === undefined ? {} : { name: caller.name }),
       ...(caller.account === undefined ? {} : { account: caller.account }),
       ...(caller.accountName === undefined ? {} : { person: caller.accountName }),
       ...(task === undefined ? {} : { task }),
-      ...((making ?? step) ? { step: { ...(making ?? step)! } } : {}),
+      ...((made ?? step) ? { step: { ...(made ?? step)! } } : {}),
       runs: runs.length,
       ...(waiting === undefined ? {} : { waiting }),
-      ...(!busy && !stop && now - work.last >= SILENT_MS ? { silent: true } : {}),
+      ...(!busy && !stop && now - work.last >= SILENT_MS ? { silent: work.last } : {}),
       spent: builtin ? session.ledger.turn(id).total : session.ledger.spent(caller.actor, work.since),
       ...(stop ? { stopped: this.#countsOf(stop, session) } : {}),
     }

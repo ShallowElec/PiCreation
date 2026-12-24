@@ -23,7 +23,7 @@ vi.mock('../popover', async (original) => ({
 afterEach(() => vi.restoreAllMocks())
 
 const agent = (name: string, more: object = {}) =>
-  ({ id: `external:${name}`, actor: `external:${name}`, name, runs: 0, spent: [], ...more }) as AgentAtWork
+  ({ id: `external:${name}`, actor: `external:${name}`, name, colour: 0, runs: 0, spent: [], ...more }) as AgentAtWork
 const moving = { step: { id: '1', title: '移动', at: 'canvas', target: { id: 'a', name: '灯塔' } } }
 
 function page(agents: AgentAtWork[], scopes = ['view', 'edit', 'run', 'own', 'admin']) {
@@ -96,7 +96,7 @@ it.each([
 
 it.each([
   ['stopped', 'ui-chip', { stopped: { cancelled: 2, submitted: 0, unsure: 0, downloads: 0, kept: 5 } }],
-  ['silent', 'at-work-doing', { silent: true }],
+  ['silent', 'at-work-doing', { silent: 0 }],
 ])('says an agent is %s in words the bar keeps when short of room', (_, look, more) => {
   const words = page([agent('Codex', more)]).tagged('span')
   expect(words.filter(({ class: c }) => c?.split(' ').includes(look) && !c.includes('wide-word'))).toHaveLength(1)
@@ -122,6 +122,18 @@ it('follows an agent from the list, and leads to where it works when that is not
   await click('Agent：Claude Code')
   await click('在模型库')
   expect(store.state.place).toMatchObject({ place: 'models' })
+})
+
+it('lists an agent long silent in one line, with what it did last and how long ago, and nothing to press', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(10 * 60_000)
+  const { click, said, text } = page([
+    agent('Codex', moving),
+    agent('Gemini', { silent: 6 * 60_000, step: { id: '2', title: '整理', over: true } }),
+  ])
+  await click('Agent：Codex')
+  expect(text()).toContain('Gemini上一步：整理4 分钟前')
+  expect(said().filter((name) => name === '跟随' || name === '停止')).toHaveLength(2)
+  now.mockRestore()
 })
 
 it('leads from 等你回答 to the question of that agent, before older ones', async () => {
@@ -162,8 +174,8 @@ it.each([
 })
 
 it.each([
-  ['nothing for two minutes', { silent: true, ...moving }, '一段时间没有动静'],
-  ['several pictures being made', { runs: 3, step: { ...moving.step, id: 'run:a', title: '生成' } }, '正在生成「灯塔」 等 3 项'],
+  ['nothing for two minutes', { silent: 0, ...moving }, '一段时间没有动静'],
+  ['several pictures being made', { runs: 3, step: { ...moving.step, id: 'run:a', title: '正在生成' } }, '正在生成「灯塔」 等 3 项'],
   ['no call yet', {}, '正在思考'],
   ['its last call over', { step: { ...moving.step, over: true } }, '上一步：移动「灯塔」'],
 ])('says of an agent with %s what it does', (_, more, words) => {

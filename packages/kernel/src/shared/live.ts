@@ -2,6 +2,9 @@
 import type { Actor, Place } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 
+/** How many colours there are to tell agents at work apart by; the page has them (`renderer/agent/marks.ts`). */
+export const COLOURS = 6
+
 /** What an agent does now, or did last: a call of a tool, or the pictures it has made. */
 export interface AgentStep {
   /** Its entry in 活动. */
@@ -36,6 +39,8 @@ export interface AgentAtWork {
   /** What `stopAgent` and `resumeAgent` take: the turn of the built-in agent, or who an external one is. */
   id: string
   actor: Actor
+  /** Which of `COLOURS` it is told apart by, on every page. */
+  colour: number
   /** An external agent's, as its token is called; none for the built-in one. */
   name?: string
   account?: string
@@ -48,8 +53,8 @@ export interface AgentAtWork {
   runs: number
   /** The question it waits for a person's answer to, by its id. */
   waiting?: string
-  /** It has done nothing for `SILENT_MS`. */
-  silent?: true
+  /** When it last did anything, once that was `SILENT_MS` ago and nothing of its is under way. */
+  silent?: number
   /** What the task has cost so far; left out for whoever may not see that. */
   spent?: Cost[]
   stopped?: AgentStopped

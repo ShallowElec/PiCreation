@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { callUnderWay, CallRecord } from './activity'
 import { Live, OVER_MS, SILENT_MS, stoppedOf, TELL_MS } from './live'
 import type { Session } from './session'
+import { COLOURS } from './shared/live'
 
 const codex = { actor: 'external:codex', name: 'Codex' } as const
 
@@ -61,7 +62,28 @@ it('says what an agent has made once its call is over, with how many more', () =
   const { live, call, runs } = project()
   runs.push({ node: 'b', state: 'queued', origin: codex }, { node: 'a', state: 'running', origin: codex })
   call('1', '开始生成').over()
-  expect(live.list()[0]).toMatchObject({ runs: 2, step: { title: '生成', target: { id: 'a' }, more: 1 } })
+  expect(live.list()[0]).toMatchObject({ runs: 2, step: { title: '正在生成', target: { id: 'a' }, more: 1 } })
+})
+
+it('says of a picture that only waits for its turn that it is queued', () => {
+  const { live, call, runs } = project()
+  runs.push({ node: 'a', state: 'queued', origin: codex })
+  call('1', '开始生成').over()
+  expect(live.list()[0]?.step?.title).toBe('排队中')
+})
+
+it('gives agents at work together a colour each while there are any, and hands on that of one that left', () => {
+  const { live, call } = project()
+  const agent = (n: number) => call(`${n}`, '移动', [], { actor: `external:${n}`, name: `${n}` })
+  const colours = () => new Map(live.list().map((a) => [a.name, a.colour]))
+  const agents = [0, 1, 2, 3, 4, 5].map(agent)
+  expect(new Set(colours().values()).size).toBe(COLOURS)
+  const free = colours().get('2')
+  agents[2]!.over()
+  vi.advanceTimersByTime(OVER_MS)
+  live.list()
+  agent(6)
+  expect(colours().get('6')).toBe(free)
 })
 
 it('puts the agent that waits for an answer first', () => {
@@ -86,12 +108,13 @@ it('puts an agent with something under way before one between two calls', () => 
 it('says an agent is silent after two minutes without a call, and lets it go after ten', () => {
   const { live, call, told } = project()
   call('1', '移动').over()
+  const at = Date.now()
   expect(live.list()[0]?.silent).toBeUndefined()
   vi.advanceTimersByTime(TELL_MS)
   const before = told()
   vi.advanceTimersByTime(SILENT_MS)
   expect(told()).toBeGreaterThan(before)
-  expect(live.list()[0]?.silent).toBe(true)
+  expect(live.list()[0]?.silent).toBe(at)
   vi.advanceTimersByTime(OVER_MS)
   expect(live.list()).toEqual([])
 })
@@ -101,7 +124,7 @@ it('never says an agent is silent, nor lets it go, while its picture is being ma
   runs.push({ node: 'a', state: 'running', origin: codex })
   call('1', '开始生成').over()
   vi.advanceTimersByTime(2 * OVER_MS)
-  expect(live.list()).toEqual([expect.not.objectContaining({ silent: true })])
+  expect(live.list()).toEqual([expect.not.objectContaining({ silent: expect.anything() })])
 })
 
 it('tells the pages at most once in a tenth of a second, and always the last', () => {

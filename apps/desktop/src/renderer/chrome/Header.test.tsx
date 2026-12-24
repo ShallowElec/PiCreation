@@ -128,6 +128,13 @@ it.each(['canvas', 'script', 'board', 'edit'] as const)('names the pages the sam
   expect(shown.tagged('button').filter((b) => b['aria-current'] === 'page')).toHaveLength(1)
 })
 
+it.each(['canvas', 'script', 'board', 'edit'] as const)('says on %s who is at work, with 停止', (at) => {
+  const store = page({ at })
+  const codex = { id: 'external:c', actor: 'external:c', name: 'Codex', colour: 0, runs: 0 } as const
+  store.set({ agents: [codex] })
+  expect(mount(<Header store={store} />).said()).toEqual(expect.arrayContaining(['Agent：Codex', '停止']))
+})
+
 it.each([
   ['canvas', '画布'],
   ['script', '剧本'],

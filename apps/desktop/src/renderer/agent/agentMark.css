@@ -3,7 +3,7 @@
   position: absolute;
   inset: -4px;
   z-index: 1;
-  border: 2px solid oklch(0.78 0.11 var(--agent));
+  border: 2px solid oklch(var(--agent));
   border-radius: 17px;
   pointer-events: none;
 }
@@ -28,7 +28,7 @@
   height: calc(20px * var(--t));
   padding: 0 calc(8px * var(--t));
   border-radius: calc(6px * var(--t));
-  background: oklch(0.78 0.11 var(--agent));
+  background: oklch(var(--agent));
   color: var(--sr-star-ink);
   font-size: calc(12px * var(--t));
   white-space: nowrap;

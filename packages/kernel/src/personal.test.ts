@@ -133,6 +133,7 @@ it('tells everyone in a shared project which agents are at work, whose they are,
     name: 'Codex',
     account: 'a',
     person: '小林',
+    colour: 0,
     runs: 0,
     spent: spentOf('a'),
   } as const

@@ -22,6 +22,7 @@ const codex = (step: object, more: object = {}) =>
     id: 'external:codex',
     actor: 'external:codex',
     name: 'Codex',
+    colour: 0,
     runs: 0,
     step: { id: '1', title: '移动', at: 'canvas', ...step },
     ...more,
@@ -71,7 +72,7 @@ it('lets the mark of a finished picture go when the call it came from is all the
   const { text, say } = page()
   const call = codex(at('a', { over: true }))
   say(call)
-  say(codex(at('b', { id: 'run:b' })))
+  say(codex(at('b', { id: 'run:b', title: '正在生成' })))
   expect(text()).toContain('正在生成')
   say(codex(at('a', { over: true })))
   act(() => void vi.advanceTimersByTime(LINGER_MS + FADE_MS))
@@ -98,7 +99,7 @@ it('marks the shot too that a card is for, where the storyboard shows it', () =>
 
 it.each([
   ['waits for an answer', {}, { waiting: 'q' }, 'Codex 等你回答'],
-  ['makes a picture', { id: 'run:a' }, {}, 'Codex 正在生成'],
+  ['has a picture that waits for its turn', { id: 'run:a', title: '排队中' }, {}, 'Codex 排队中'],
   ["is another person's", {}, { person: '小林' }, '小林的 Codex 移动'],
 ])('says on the mark that the agent %s', (_, step, more, words) => {
   const { text, say } = page()

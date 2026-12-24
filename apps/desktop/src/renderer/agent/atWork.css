@@ -32,7 +32,7 @@
   width: 9px;
   height: 9px;
   border-radius: 3px;
-  background: oklch(0.78 0.11 var(--agent));
+  background: oklch(var(--agent));
 }
 
 .at-work-list {
@@ -45,6 +45,7 @@
 
 .at-work-list ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin: 0;
   padding: 0;
@@ -57,6 +58,26 @@
   gap: 8px;
   padding: 12px;
   border-radius: 10px;
+}
+
+/* One that did nothing for a while: a line of who, what last and when. */
+.at-work-list li.silent {
+  display: flex;
+  align-items: baseline;
+  padding-block: 8px;
+  color: var(--sr-t3);
+}
+
+.at-work-list li.silent p {
+  overflow: hidden;
+  flex: 1;
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.at-work-list time {
+  white-space: nowrap;
 }
 
 .at-work-list li.waiting {

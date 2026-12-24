@@ -20,11 +20,18 @@ const heard = vi.hoisted(() => {
 })
 
 const at = (id: string, step = '1') =>
-  ({ id: 'x', actor: 'external:x', runs: 0, step: { id: step, title: '移动', at: 'canvas', target: { id, name: id } } }) as AgentAtWork
+  ({
+    id: 'x',
+    actor: 'external:x',
+    colour: 0,
+    runs: 0,
+    step: { id: step, title: '移动', at: 'canvas', target: { id, name: id } },
+  }) as AgentAtWork
 
 function page() {
   const session = {
     document: { nodes: {}, edges: {} },
+    colour: 0,
     runs: [],
     preferences: { keys: {} },
     principal: { scopes: ['view'] },
