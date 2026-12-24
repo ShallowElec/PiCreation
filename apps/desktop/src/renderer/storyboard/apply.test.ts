@@ -1,3 +1,4 @@
+import type { NodeRecord } from '@picreation/core'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { intersects } from '@picreation/kernel/shared/layout'
@@ -6,7 +7,7 @@ import { api } from '../bridge'
 import { draftRect } from '../canvas/geometry'
 import { Store } from '../store'
 import { applyShots, referenceChoices, type StoryPlan } from './apply'
-import { storyOf } from './fakeStory'
+import { linOf, storyOf } from './fakeStory'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', {})
@@ -130,4 +131,15 @@ it('rejects a reference that is no longer a generated still before sending a com
   const execute = vi.spyOn(api, 'execute')
   await expect(applyShots(page(), plan(['gone']), { x: 0, y: 0 })).rejects.toThrow('镜头 12 的参考图已失效，请重新选择')
   expect(execute).not.toHaveBeenCalled()
+})
+
+it('leaves each person who comes along with a shot room between its card and its note', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { ids: ['frame', 'shot', 'note', 'script'] } })
+  const between = async (nodes: Record<string, NodeRecord>) => {
+    await applyShots(page(nodes), plan(), { x: 0, y: 0 })
+    const laid = (execute.mock.lastCall![0].args as { nodes: { type: string; position: { y: number } }[] }).nodes
+    return laid.find(({ type }) => type === 'note')!.position.y - laid.find(({ type }) => type === IMAGE)!.position.y
+  }
+  const alone = await between(storyOf('station', '船靠岸'))
+  expect(await between({ ...storyOf('station', '船靠岸'), ...linOf(undefined, 'station') })).toBe(alone + 32)
 })

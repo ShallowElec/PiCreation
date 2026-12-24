@@ -2,9 +2,10 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { FRAME, frameAround, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { IMAGE, OUT, kindOf, nodeRect, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
-import { NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
+import { CARD_CHROME, CAST_ROW, NODE_SIZE, cardFootprint, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { shotRuns } from '@picreation/kernel/shared/followCut'
 import { lengthText } from '@picreation/kernel/shared/shotLength'
+import { shotAt } from '@picreation/kernel/shared/shotPlaces'
 import { shotRecipe } from '@picreation/kernel/shared/shotRecipe'
 import type { StoryDraft } from '@picreation/kernel/shared/story'
 import { NOTE, textBox, type TextParams } from '@picreation/kernel/shared/text'
@@ -76,14 +77,17 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
     const { doc, backend } = store.state
     const recipe = shotRecipe(doc, shot.id, image.newRecipe(store), backend)
     const words = detail(shot, shotRuns(doc, shot, backend).seconds)
-    return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, words }
+    const cast = shotAt(doc.nodes, shot.id)?.settings.length ?? 0
+    return { shot, recipe, height: (NODE_SIZE * recipe.height) / recipe.width, room: cast * CAST_ROW, words }
   })
   const width = shots.length * NODE_SIZE + Math.max(0, shots.length - 1) * gap
   const imageHeight = Math.max(...shots.map((shot) => shot.height))
+  // Each note stands clear of its card's words and of who comes along with it, at the height of all the others.
+  const noteTop = Math.max(...shots.map((shot) => shot.height + shot.room)) + CARD_CHROME.bottom + CARD_CHROME.top
   const noteHeight = Math.max(0, ...shots.map((shot) => (shot.words ? textBox(shot.words).h : 0)))
   const script = plan.script
   const scriptBox = script.trim() ? textBox(script) : null
-  const contentHeight = imageHeight + (noteHeight ? 54 + noteHeight : 0) + (scriptBox ? scriptBox.h + 52 : 0)
+  const contentHeight = (noteHeight ? noteTop + noteHeight : imageHeight) + (scriptBox ? scriptBox.h + 52 : 0)
   const middle = clearSpot(at, { w: width + 80, h: contentHeight + 80 }, allRects(store))
   const left = middle.x - width / 2
   const top = middle.y - contentHeight / 2 + (scriptBox ? scriptBox.h + 52 : 0)
@@ -109,7 +113,7 @@ export async function applyShots(store: Store, plan: StoryPlan, at: Point): Prom
       nodes.push({
         key: `note-${index}`,
         type: NOTE,
-        position: { x, y: top + imageHeight + 54 },
+        position: { x, y: top + noteTop },
         params: { name: `镜头 ${shot.number || index + 1}`, text: words } satisfies TextParams,
       })
     for (const source of new Set(shot.imageIds)) edges.push({ from: source, to: key, port: 'reference', fromPort: OUT })
