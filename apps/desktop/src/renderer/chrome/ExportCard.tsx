@@ -22,17 +22,21 @@ import {
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
+import { kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
+import { stepsOf } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import { Choice, NumberField, Slider } from '../canvas/controls'
+import { inUse } from '../canvas/editPage'
 import { clearOfPanel } from '../canvas/geometry'
+import { stepName } from '../canvas/stepState'
 import { CancelButton, Copy, Heart, IconButton, Revoke } from '../icons'
 import { dateTime, shownPath } from '../labels'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { isNarrow } from '../narrow'
+import { useEditSteps } from '../registry'
 import { sparkleOutline } from '../sparkle'
 import { pickPath, savedHereBefore, saveHere, serverSaves, serverShell, shell } from '../shell'
 import { LanShareOptions, loopback, useLanShare, type LanShare } from './LanShare'
@@ -362,7 +366,7 @@ function SaveActions({
 }
 
 /** A file saved on this computer from the server the window is on, by the name it went under. */
-function SavedHere({ name }: { name: string }) {
+export function SavedHere({ name }: { name: string }) {
   return (
     <div className="deliver-done" role="status">
       <span>已保存</span>
@@ -372,11 +376,11 @@ function SavedHere({ name }: { name: string }) {
 }
 
 /** The folder chosen, or `given`; null when the user cancels the chooser or it fails, which is then said. */
-const folderFor = (given: string | undefined): Promise<string | null> =>
+export const folderFor = (given: string | undefined): Promise<string | null> =>
   given !== undefined ? Promise.resolve(given) : pickPath('folder', '保存到文件夹').catch((error: unknown) => (act.failed(error), null))
 
 /** Keeps `folder` as the one saved to last, which 保存到上次的文件夹 saves to again. */
-function remember(store: Store, folder: string): void {
+export function remember(store: Store, folder: string): void {
   if (store.state.preferences.exportFolder !== folder) act.savePreferences(store, { exportFolder: folder })
 }
 
@@ -425,7 +429,7 @@ function bytes(n: number): string {
 }
 
 /** What was written, and where, with a way to see it. */
-function Written({ store, result }: { store: Store; result: ExportResult }) {
+export function Written({ store, result }: { store: Store; result: ExportResult }) {
   const root = useStore(store, (s) => s.principal.root)
   return (
     <div className="deliver-done" role="status">
@@ -440,6 +444,22 @@ function Written({ store, result }: { store: Store; result: ExportResult }) {
       )}
       <Reveal path={result.folder} link="link" />
     </div>
+  )
+}
+
+/** Which state of the one picture exported goes out: `result` of it, else the one in use, whichever its page looks at. */
+function Exported({ store, picture, result }: { store: Store; picture: ImageParams; result: number | undefined }) {
+  const kinds = useEditSteps(store)
+  const made = result === undefined ? shownResult(picture) : picture.results[result]
+  if (!made) return null
+  const step = result === undefined ? stepsOf(picture).find(({ id }) => id === inUse(picture)) : undefined
+  return (
+    <Option label="图片">
+      <Chip>{step ? stepName(kinds, step.kind) : '原图'}</Chip>
+      <span className="ui-digits">
+        {made.width} × {made.height}
+      </span>
+    </Option>
   )
 }
 
@@ -533,6 +553,7 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   return (
     <>
       <div className="deliver-body">
+        {alone && first && <Exported store={store} picture={first} result={picks[0]!.result} />}
         <Option label="格式" note={moving ? '视频按原文件导出，不转换格式与尺寸。' : undefined}>
           <Choice value={o.format} options={FORMAT_OPTIONS} onChange={(v) => set({ format: v as Format })} />
         </Option>
@@ -592,20 +613,8 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             />
           </Option>
         )}
-        <Option
-          label="生成参数"
-          note={
-            o.metadata ? 'PNG 写入文本块，JPEG 与 WebP 写入 XMP，包含全部生成参数和编辑步骤。' : '不写入生成参数，也不保留色彩配置文件。'
-          }
-        >
-          <Choice
-            value={o.metadata ? 'keep' : 'strip'}
-            options={[
-              { value: 'keep', label: '保留' },
-              { value: 'strip', label: '去除' },
-            ]}
-            onChange={(v) => set({ metadata: v === 'keep' })}
-          />
+        <Option label="包含生成参数">
+          <Switch checked={o.metadata} label="包含生成参数" onChange={(metadata) => set({ metadata })} />
         </Option>
         <AiMark store={store} tip={moving ? '仅图片' : undefined} onChange={changed} />
       </div>

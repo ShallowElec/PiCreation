@@ -74,6 +74,7 @@ async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?:
     preferences: { aiMark: false },
     principal: { scopes: ['view', 'own'] },
     plugins: { plugins: [] },
+    contributions: { entries: [] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const page = mount(
@@ -362,7 +363,7 @@ it.each([
   const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined)
   const execute = vi.spyOn(api, 'execute')
   const prepare = vi.spyOn(api, 'prepareDownload').mockReturnValue(new Promise(() => undefined))
-  const on = () => page.tagged('button').find((b) => b.role === 'switch')?.['aria-checked']
+  const on = () => page.tagged('button').find((b) => b['aria-label'] === 'AI 标识')?.['aria-checked']
   expect(on()).toBe(false)
   await page.click('AI 标识')
   await page.click('下载')
@@ -376,7 +377,7 @@ it('says that AI 标识 shows on pictures alone when a video is among what it ex
   Object.assign(clip.params.results[0]!, { kind: 'video' })
   const { page, store } = await shareCard({ nodes: { a: picture('a', '灯塔'), b: clip } })
   const { openDelivery } = await import('./ExportCard')
-  const tip = () => page.tagged('button').find((b) => b.role === 'switch')?.['data-tip']
+  const tip = () => page.tagged('button').find((b) => b['aria-label'] === 'AI 标识')?.['data-tip']
   await page.settle(() => openDelivery(store, 'export', { picks: [{ node: 'a' }] }))
   const alone = tip()
   await page.settle(() => openDelivery(store, 'export', { picks: [{ node: 'a' }, { node: 'b' }] }))
@@ -455,4 +456,21 @@ it('keeps the share card clear of where the inspector rests while the canvas sti
   document.querySelectorAll = ((selector: string) => (selector.includes('inspector') ? [inspector] : [])) as never
   await card.page.settle(() => card.openShares(card.store))
   expect(parseFloat(String(card.page.styleOf('deliver-card')?.maxHeight))).toBeGreaterThan(480)
+})
+
+it.each([
+  ['the picture as made', false, '图片原图4 × 3'],
+  ['what its step made of it', true, '图片抠图8 × 6'],
+])('names the state of one picture that is exported, and its size: %s', async (_, edited, says) => {
+  const { callOf } = await import('@picreation/kernel/shared/steps')
+  const a = picture('a', '灯塔', asset(1))
+  const step = { id: 's', on: true, kind: 'test.steps:cut', version: 1, settings: {} }
+  const made = { asset: asset(2), width: 8, height: 6, made: { input: asset(1), step: callOf(step) } }
+  const params = edited ? { ...a.params, steps: [step], outputs: { s: made } } : a.params
+  const { page, store } = await shareCard({ nodes: { a: { ...a, params } } })
+  const { openDelivery } = await import('./ExportCard')
+  const entry = { kind: 'editSteps', plugin: 'test.steps', id: 'cut', enabled: true, data: { name: '抠图' } }
+  store.set({ contributions: { entries: [entry] } as unknown as typeof store.state.contributions })
+  await page.settle(() => openDelivery(store, 'export', ['a']))
+  expect(page.text()).toContain(says)
 })

@@ -11,6 +11,7 @@ import instruct from '../../../../../plugins/step-instruct/manifest.json'
 import basic from '../../../../../plugins/steps-basic/manifest.json'
 import { undo } from '../actions'
 import { api } from '../bridge'
+import { openDelivery } from '../chrome/ExportCard'
 import { commandsOf, mount } from '../fakeDom'
 import { stepCommands } from '../fakeProject'
 import { SaveProblem } from '../film/SaveProblem'
@@ -33,6 +34,7 @@ import { View } from './view'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 // Starlight draws on a canvas of its own over the window, which the fake DOM has no body for.
+vi.mock(import('../chrome/ExportCard'), async (original) => ({ ...(await original()), openDelivery: vi.fn() }))
 vi.mock(import('../sparkle'), async (original) => ({ ...(await original()), sparkleTrail: () => undefined }))
 vi.mock(import('../unsaved'), async (original) => (await import('../fakeUnsaved')).forgetful(await original()))
 vi.mock(import('./MaskTool'), async (original) => ({ ...(await original()), invertMask: vi.fn() }))
@@ -2489,4 +2491,10 @@ it('has the lines of the picture’s shot to read when a tool that reads aloud i
   await page.settle(() => store.set({ doc: { nodes: { p: { ...p!, params: { ...p!.params, shotId: 's1' } }, ...said }, edges: {} } }))
   await page.settle(() => at()!.do.take(OTHER))
   expect(page.valueOf('朗读文字')).toBe('还有船吗\n没有了')
+})
+
+it('opens the export of its picture from the head of the page', async () => {
+  const { page, store } = await open()
+  await page.click('导出图片')
+  expect(vi.mocked(openDelivery).mock.calls.map((call) => call.slice(0, 3))).toEqual([[store, 'export', ['p']]])
 })
