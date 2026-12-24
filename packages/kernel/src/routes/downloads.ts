@@ -28,7 +28,7 @@ async function diskOf(path: string): Promise<StatsFs> {
 }
 
 export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCalls> {
-  const { queue, library, prefs, emit, net, network, machines, serverCancel } = parts
+  const { queue, library, prefs, emit, net, network, machines, serverCancel, ownActivity } = parts
   /** Call `call` on download `id`: by the worker of the remote machine that has it, else by `here`, on this machine's queue. */
   const on =
     (call: Parameters<typeof machines.forward>[0], here: (id: string) => void | Promise<void>) =>
@@ -66,10 +66,11 @@ export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCa
       queue.clear()
       await machines.clearDownloads()
     },
-    async saveNetSettings(settings) {
+    async saveNetSettings(settings, ctx) {
       const before = net()
       await prefs.update({ net: settings })
       applyNet(parts, before)
+      await ownActivity.record(ctx.principal, ownActivity.changes({ ...before }, settings, 'net.'))
       emit('downloads', parts.downloads())
       if (settings.mirrors !== before.mirrors) await machines.mirrorsChanged()
     },

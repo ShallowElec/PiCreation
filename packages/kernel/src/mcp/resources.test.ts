@@ -50,6 +50,7 @@ function setup() {
     dispatcher: {
       call: async (): Promise<ToolResult> => ({ text: 'p1', images: [{ asset: open.id, ...(await downscale(path(open.id))) }] }),
       taskTurn: () => 'turn',
+      turnedAway: () => undefined,
     },
     assetPath: async (id) => (ASSET_ID.test(id) ? path(id) : null),
   })
@@ -68,6 +69,15 @@ describe('project files over MCP', () => {
     const [file] = read.body.result?.['contents'] as [{ uri: string; mimeType: string; blob: string }]
     expect([file.uri, file.mimeType]).toEqual([`picreation://asset/${open.id}`, 'image/png'])
     expect(Buffer.from(file.blob, 'base64').equals(open.bytes)).toBe(true)
+  })
+
+  it('gives an agent what was done in the project, without a way to change it', async () => {
+    const reader = agent(['view'])
+    const entry = { id: 'a', at: 1, kind: 'edit', actor: 'user', title: '移动', outcome: 'done' } as const
+    const mcp = testServer({ activity: () => ({ entries: [entry], more: false, turns: {}, unsaved: false }) })
+    const read = await modern(mcp, reader, 'resources/read', { uri: 'picreation://activity' })
+    const [file] = read.body.result?.['contents'] as [{ text: string }]
+    expect(JSON.parse(file.text)).toEqual([entry])
   })
 
   it.each<[string, () => string]>([

@@ -153,6 +153,8 @@ export interface RunOrigin {
   turn?: string
   account?: string
   accountName?: string
+  /** What asked for it, by its id in 活动: a tool call, or a person's press. */
+  call?: string
 }
 
 export const originSchema = z.object({
@@ -160,6 +162,7 @@ export const originSchema = z.object({
   turn: z.string().optional(),
   account: z.string().min(1).optional(),
   accountName: z.string().optional(),
+  call: z.string().optional(),
 }) satisfies z.ZodType<RunOrigin>
 
 /** The account `origin` names, with its name, as a server's worker is told whose a run's calls are; none if it names none. */
@@ -227,6 +230,8 @@ export interface RunHooks {
   agreed?(node: string): Cost[] | null | undefined
   /** A restored job may already be running at its provider while waiting here. */
   cancelWaiting?(node: string): void
+  /** The run of `node` was cancelled, waiting or under way: it ends without having failed. */
+  cancelled?(node: string): void
   changed(runs: RunState[]): void
   /**
    * What a run failed with as its card may say it: a plugin that throws an error as it got it gives the computer's paths
@@ -724,6 +729,7 @@ export class RunQueue {
     if (index >= 0) {
       this.#waiting.splice(index, 1)
       this.#hooks.cancelWaiting?.(node)
+      this.#hooks.cancelled?.(node)
     }
     this.#failed.delete(node)
     this.#leave(node)
@@ -831,7 +837,8 @@ export class RunQueue {
       .catch((error: unknown) => {
         const { message, detail } = worded(error, this.#hooks.accountNeeded)
         const shown = (text: string) => this.#hooks.shown?.(text) ?? text
-        if (!running.abort.signal.aborted)
+        if (running.abort.signal.aborted) this.#hooks.cancelled?.(job.node)
+        else
           this.#failed.set(job.node, {
             // A generation that made its picture and stopped on an edit step failed as a run of steps, retried on its own.
             kind: error instanceof RunFailure && error.step ? 'steps' : job.kind,

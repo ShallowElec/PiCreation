@@ -153,7 +153,7 @@ const propertySchema = (schema: Schema, key: string): Sub | undefined =>
   schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key] : schema.additionalProperties
 
 /** The schema a local `$ref` names; zod writes only `#` and `#/$defs/<name>`. */
-function deref(root: Schema, ref: string): Sub | undefined {
+export function deref(root: Schema, ref: string): Sub | undefined {
   if (ref === '#') return root
   const name = ref.startsWith('#/$defs/') ? ref.slice('#/$defs/'.length) : undefined
   return name !== undefined && root.$defs && Object.hasOwn(root.$defs, name) ? root.$defs[name] : undefined

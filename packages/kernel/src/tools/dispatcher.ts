@@ -4,19 +4,23 @@
  * lines: the bus refuses the deletes of any actor but the person that carry no grant, and only this dispatcher issues
  * grants, once a plan or the person approved, so a call that comes around it is still stopped.
  */
+import { randomUUID } from 'node:crypto'
 import type { Actor, Change, EdgeRecord, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
+import { callUnderWay, CallRecord } from '../activity'
+import { atMost, declared, nameOf } from '../activityChanges'
 import type { AskVia } from '../ask'
 import type { Grants } from '../permissions'
 import type { Session } from '../session'
 import { origin, type Allowance, type SpendGate } from '../spend'
+import type { ActivityEntry } from '../shared/activity'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { Scope as TokenScope } from '../shared/auth'
 import { readImage } from '../shared/image'
-import { messageOf, UNKNOWN } from '../shared/reason'
-import { KernelError } from '../shared/rpc'
+import { inWords, messageOf, UNKNOWN } from '../shared/reason'
+import { KernelError, type ErrorCode } from '../shared/rpc'
 import { told } from '../told'
 import { Handles, resolveHandles } from './handles'
 import type { Audience, CallerContext, Confirm, JsonSchema, ToolContext, ToolDef, ToolRegistry, ToolResult } from './registry'
@@ -127,12 +131,94 @@ export class Dispatcher {
 
   /**
    * Calls tool `name` with `rawArgs` as the model gave them. A plan approved for the caller's turn takes the place of the
-   * scope's allowance. Never rejects: whatever goes wrong is an error result.
+   * scope's allowance. Never rejects: whatever goes wrong is an error result. However it ends, 活动 has it.
    */
   async call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
+    const { record, ended } = this.#recorded(name, rawArgs, caller)
+    let failure: unknown
+    const result = await callUnderWay.run(record, () =>
+      this.#answered(name, rawArgs, caller, scope, record, (error) => {
+        failure = error
+      }),
+    )
+    ended(result, failure)
+    return result
+  }
+
+  /** Records a call that was turned away before it could be made, for `error`, as one of a task there is none of. */
+  turnedAway(name: string, rawArgs: unknown, caller: CallerContext, error: KernelError): void {
+    this.#recorded(name, rawArgs, caller).ended({ text: error.message, isError: true }, error)
+  }
+
+  /** The record of a call that begins now, and what has 活动 say how it ended; with no project open there is none to say it in. */
+  #recorded(name: string, rawArgs: unknown, caller: CallerContext) {
+    const { registry } = this.#options
+    const record = new CallRecord(randomUUID())
+    const session = this.#openSession()
+    const activity = session?.activity
+    if (!session || !activity) return { record, ended: () => undefined }
+    const def = registry.get(name)
+    const at = Date.now()
+    if (caller.turn !== undefined) {
+      const label = caller.turnLabel ?? this.#tasks.get(session)?.get(caller.turn)
+      record.task = { turn: caller.turn, ...(label === undefined ? {} : { task: label.replace(AGENT_LABEL, '') }) }
+    }
+    const args = def && declared(registry.marked(def), rawArgs, activity.cut)
+    const entry: ActivityEntry = {
+      id: record.id,
+      at,
+      kind: 'tool',
+      actor: caller.actor,
+      ...(caller.name === undefined ? {} : { name: caller.name }),
+      ...accountOf(caller),
+      ...record.task,
+      title: def?.title ?? '未知工具',
+      tool: name.slice(0, 64),
+      ...(def ? { effect: def.effect } : {}),
+      ...(args === undefined || JSON.stringify(args).length > MAX_TEXT ? {} : { args }),
+    }
+    // A look that never ended is nobody's loss, so it is written once, as it ends.
+    const looks = def?.effect === 'read'
+    if (!looks) activity.begin(entry)
+    const ended = (result: ToolResult, failure: unknown) => {
+      const names = record.targets.length
+        ? record.targets
+        : record.given.map((id) => ({ id, name: nameOf(session.bus.document, id) })).slice(0, MAX_TARGETS)
+      const more = {
+        ms: Date.now() - at,
+        ...record.task,
+        ...(names.length ? { targets: names } : {}),
+        ...atMost(record.changes),
+        ...(record.agreed ? { agreed: true } : {}),
+        ...(record.waited ? { waited: record.waited } : {}),
+        ...outcomeOf(record, { ...result, text: activity.cut(result.text) }, failure, caller.signal.aborted),
+      }
+      if (looks) activity.add({ ...entry, ...more })
+      else activity.end(record.id, more)
+    }
+    return { record, ended }
+  }
+
+  #openSession(): Session | undefined {
     try {
-      return await this.#call(name, rawArgs, caller, scope)
+      return this.#options.session()
+    } catch {
+      return undefined
+    }
+  }
+
+  async #answered(
+    name: string,
+    rawArgs: unknown,
+    caller: CallerContext,
+    scope: Scope,
+    record: CallRecord,
+    failed: (error: unknown) => void,
+  ): Promise<ToolResult> {
+    try {
+      return await this.#call(name, rawArgs, caller, scope, record)
     } catch (error) {
+      failed(error)
       // With what the system said, as an agent mends by it what it wrote. Where that is all there is, it stands alone:
       // an agent would take the 请重试 before it at its word.
       const { message, detail } = told(error, this.#options.served, scope.admin)
@@ -143,7 +229,7 @@ export class Dispatcher {
     }
   }
 
-  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope): Promise<ToolResult> {
+  async #call(name: string, rawArgs: unknown, caller: CallerContext, scope: Scope, record: CallRecord): Promise<ToolResult> {
     const { registry, grants } = this.#options
     const def = registry.get(name)
     if (!def || !registry.list(scope.audience).includes(def)) {
@@ -180,6 +266,7 @@ export class Dispatcher {
       startTask: (title) => {
         const turn = this.#options.newId()
         tasks.set(turn, `${agentLabel(caller.actor)}：${title}`)
+        record.task = { turn, task: title }
         return handles.of('t', turn)
       },
       grant(command) {
@@ -195,6 +282,7 @@ export class Dispatcher {
             actor: caller.actor,
             ...turnOf(caller),
             ...startedBy(caller),
+            call: record.id,
             ...(caller.client ? { client: caller.client } : {}),
             ...(caller.via ? { via: caller.via } : {}),
             signal: request.signal ? AbortSignal.any([caller.signal, request.signal]) : caller.signal,
@@ -204,6 +292,7 @@ export class Dispatcher {
       },
     }
     const targets = def.targets?.(args, ctx) ?? []
+    record.given = targets
     if (def.effect === 'destructive') {
       // A tool that names no targets is approved for nothing in particular, so it always asks.
       const planned = plan !== undefined && targets.length > 0 && targets.every((t) => plan.destructive.includes(t))
@@ -216,6 +305,7 @@ export class Dispatcher {
           }
       }
       approved = true
+      record.agreed = true
     } else {
       const confirm = def.confirm?.(args, ctx)
       if (confirm) {
@@ -236,6 +326,7 @@ export class Dispatcher {
         actor: caller.actor,
         ...turnOf(caller),
         ...accountOf(caller),
+        call: record.id,
         kind: 'tool',
         title: def.title,
         ...(named.length ? { targets: named } : {}),
@@ -311,7 +402,47 @@ export const startTask: ToolDef<{ title: string }> = {
   },
 }
 
+/** What `agentLabel` puts before a task's title, and the built-in agent before its turn's. */
+const AGENT_LABEL = /^(?:外部 )?Agent：/
 const agentLabel = (actor: Actor) => (actor.startsWith('external:') ? '外部 Agent' : 'Agent')
+
+/** The most records an entry of 活动 names that a call was pointed at. */
+const MAX_TARGETS = 40
+/** The longest that an entry keeps of what the system said. */
+const MAX_DETAIL = 300
+
+/** Why a call failed, where its own words are for the model alone, by the code of its error. */
+const REASON: Partial<Record<ErrorCode, string>> = {
+  'not-found': '找不到要用的内容',
+  invalid: '参数不正确',
+  forbidden: '没有权限',
+  conflict: '内容已被改过',
+  unavailable: '现在无法使用',
+}
+
+/** How a call ended, for the person. `failure` is what it threw. */
+function outcomeOf(
+  { answer }: CallRecord,
+  result: ToolResult,
+  failure: unknown,
+  stopped: boolean,
+): Pick<ActivityEntry, 'outcome' | 'reason' | 'detail'> {
+  if (answer === 'decline') return { outcome: 'declined' }
+  if (answer !== undefined && answer !== 'accept')
+    return {
+      outcome: 'unanswered',
+      reason: { cancel: '询问已取消', timeout: '超时没有回答', unavailable: '没有打开的页面可以询问' }[answer],
+    }
+  if (!result.isError) return { outcome: 'done' }
+  const code = failure instanceof KernelError ? failure.code : undefined
+  const words = failure === undefined ? undefined : inWords(failure)
+  const reason = stopped ? '已停止' : (words ?? (code && REASON[code]) ?? '操作未完成')
+  return {
+    outcome: code === 'forbidden' ? 'refused' : 'failed',
+    reason,
+    ...(result.text.includes(reason) && result.text.length <= reason.length ? {} : { detail: result.text.slice(0, MAX_DETAIL) }),
+  }
+}
 
 /** The question a destructive call puts to the person: what the agent wants to do, to which pictures. */
 function question(def: ToolDef, targets: string[], actor: Actor, session: Session): Confirm {

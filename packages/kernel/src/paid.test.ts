@@ -668,13 +668,13 @@ it.each([
 it('what a picture cost is in the ledger again after the app quit while the disk of its project alone was full', async () => {
   const id = await ordered('picture')
   const back = await noRoom()
-  const ledger = join((await kernel.session()).project.dir, 'agent')
-  await writeFile(ledger, '')
+  const ledger = join((await kernel.session()).project.dir, 'agent', 'ledger.jsonl')
+  await mkdir(ledger, { recursive: true })
   platform.says = 'completed'
   const { id: request } = await lost(id)
   await kernel.close()
   await back()
-  await rm(ledger)
+  await rm(ledger, { recursive: true })
   await start()
   await ready()
   expect((await kernel.session()).spent).toEqual([{ amount: 0.6, currency: 'USD' }])
@@ -692,7 +692,8 @@ it.each([
     await kernel.saved()
     const { dir: at } = (await kernel.session()).project
     const file = join(at, 'project.json')
-    await writeFile(join(at, 'agent'), '')
+    const ledger = join(at, 'agent', 'ledger.jsonl')
+    await mkdir(ledger, { recursive: true })
     if (both) {
       await rename(file, `${file}-away`)
       await mkdir(join(file, 'in-the-way'), { recursive: true })
@@ -700,7 +701,7 @@ it.each([
     platform.says = 'completed'
     await soon(async () => expect({ made: (await card(id)).results.length, open: await open() }).toEqual({ made: 1, open: [] }))
     await kernel.close()
-    await rm(join(at, 'agent'))
+    await rm(ledger, { recursive: true })
     if (both) {
       await rm(file, { recursive: true })
       await rename(`${file}-away`, file)
@@ -714,12 +715,12 @@ it.each([
 it('what the first of two pictures cost is put down when the ledger could not be written before the app quit on the second', async () => {
   Object.assign(platform, { says: 'completed', stuck: 2 })
   const id = await add('picture', 2)
-  const ledger = join((await kernel.session()).project.dir, 'agent')
-  await writeFile(ledger, '')
+  const ledger = join((await kernel.session()).project.dir, 'agent', 'ledger.jsonl')
+  await mkdir(ledger, { recursive: true })
   await make(id)
   await soon(async () => expect(platform.orders).toBe(2))
   await kernel.close()
-  await rm(ledger)
+  await rm(ledger, { recursive: true })
   platform.stuck = 0
   await start()
   await arrived('picture', id, 2)

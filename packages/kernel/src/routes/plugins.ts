@@ -1,3 +1,4 @@
+import { equal } from '@picreation/core'
 import { accountOf, EFFECT_SCOPE, originOf, requireScope } from '../auth'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
@@ -12,7 +13,8 @@ export function pluginsRoutes({
   contributions,
   current,
   spend,
-}: Pick<KernelParts, 'plugins' | 'backends' | 'contributions' | 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
+  ownActivity,
+}: Pick<KernelParts, 'plugins' | 'backends' | 'contributions' | 'current' | 'spend' | 'ownActivity'>): Handlers<typeof pluginsCalls> {
   // The calls on credentials need `own`; a plugin's that are not shown to be the person's are the machine's and need `admin` too.
   const mayTouchCredentials = (plugin: string, ctx: CallContext) => {
     if (!personalCredentials(plugin, contributions, backends)) requireScope(ctx.principal, 'admin')
@@ -24,11 +26,26 @@ export function pluginsRoutes({
       const jail = (v: unknown) => (typeof v === 'string' ? jailed(ctx.principal, v) : v)
       const paths =
         type === 'file' ? await jail(value) : type === 'folders' && Array.isArray(value) ? await Promise.all(value.map(jail)) : value
-      return plugins.saveSetting(plugin, key, paths)
+      const setting = plugins
+        .info()
+        .plugins.find((p) => p.id === plugin)
+        ?.settings.find((s) => s.key === key)
+      const before = setting?.value
+      await plugins.saveSetting(plugin, key, paths)
+      if (!equal(before, paths))
+        await ownActivity.record(ctx.principal, [ownActivity.change(`plugin.${plugin}.${key}`, before, paths, setting?.title)])
     },
-    saveCredential: (plugin, key, value, ctx) => {
+    async saveCredential(plugin, key, value, ctx) {
       mayTouchCredentials(plugin, ctx)
-      return plugins.saveCredential(plugin, key, value, accountOf(ctx.principal))
+      await plugins.saveCredential(plugin, key, value, accountOf(ctx.principal))
+      const title = contributions.get('credentials', plugin, key)?.data.title
+      await ownActivity.record(ctx.principal, [
+        {
+          field: `credential.${plugin}.${key}`,
+          title: [plugins.name(plugin), title].filter(Boolean).join(' '),
+          secret: value.trim() ? 'replaced' : 'removed',
+        },
+      ])
     },
     credentialHint: (plugin, key, ctx) => {
       mayTouchCredentials(plugin, ctx)

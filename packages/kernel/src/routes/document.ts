@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import type { ProjectDocument } from '@picreation/core'
 import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, OWNER, requireScope } from '../auth'
@@ -146,7 +147,8 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person, who spends of their own budget.
-    run: (nodes, options, ctx) => spend.run({ ...options, ...originOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
+    run: (nodes, options, ctx) =>
+      spend.run({ ...options, ...originOf(ctx.principal), call: randomUUID(), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
     reconnect: (id, ctx) => current().reconnect(accountOf(ctx.principal), id),
     checkRequest: (id, ctx) => current().checkRequest(accountOf(ctx.principal), id),
@@ -158,6 +160,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     runSteps: async (node, until, options, ctx) => {
       await spend.run({
         ...originOf(ctx.principal),
+        call: randomUUID(),
         kind: 'steps',
         nodes: [node],
         client: ctx.client,

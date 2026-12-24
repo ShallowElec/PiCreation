@@ -5,9 +5,29 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { ResourceNotFoundError, ResourceTemplate, type McpServer } from '@modelcontextprotocol/server'
+import type { ActivityPage } from '../shared/activity'
 import { ASSET_TYPES } from '../shared/image'
 
 const ASSETS = 'picreation://asset/'
+
+/** What was done in the open project, as 活动 shows it. */
+const ACTIVITY = 'picreation://activity'
+/** How many entries an agent is given: enough to see what the task before did. */
+const ENTRIES = 100
+
+/** Serves `picreation://activity` on `mcp`, the newest entries that `read` gives of the open project; no agent writes there. */
+export function serveActivity(mcp: McpServer, read: (limit: number) => ActivityPage): void {
+  mcp.registerResource(
+    'activity',
+    ACTIVITY,
+    {
+      title: '活动',
+      description: 'What agents and people did in the open project, the newest first, as JSON.',
+      mimeType: 'application/json',
+    },
+    (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(read(ENTRIES).entries) }] }),
+  )
+}
 
 /** Where the full file of the asset `id` is read. */
 export const assetUri = (id: string): string => `${ASSETS}${id}`

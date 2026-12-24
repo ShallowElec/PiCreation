@@ -41,6 +41,8 @@ export interface LedgerEntry {
   billing?: 'metered' | 'plan'
   /** The paid request it was spent on, by id (`PaidRequest`), of which there is one entry. */
   request?: string
+  /** What it was spent for, by its id in 活动 (`RunOrigin.call`). Entries from before have none. */
+  call?: string
 }
 
 export const ledgerEntrySchema = originSchema.extend({
@@ -124,6 +126,12 @@ export class Ledger {
    */
   outsideRuns(account?: string): Cost[] {
     return sumCosts(this.#entries.flatMap((e) => (e.kind === 'run' || (account !== undefined && e.account !== account) ? [] : e.cost)))
+  }
+
+  /** What was spent for `call`, per currency; with `target`, what of it a run of that picture spent. */
+  call(call: string, target?: string): Cost[] {
+    const spent = this.#entries.filter((e) => e.call === call && (target === undefined || (e.targets?.includes(target) ?? false)))
+    return sumCosts(spent.flatMap((e) => e.cost))
   }
 
   /** What was spent in the project, per currency, by anyone. */

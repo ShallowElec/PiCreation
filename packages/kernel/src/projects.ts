@@ -7,6 +7,7 @@ import { cp, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile
 import { basename, dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { ProjectDocument } from '@picreation/core'
+import { ACTIVITY } from './activity'
 import { OWNER } from './auth'
 import { refsOf } from './bundle'
 import { migrate, type RawProject } from './formats'
@@ -266,7 +267,7 @@ export interface ProjectsOptions {
 
 /**
  * Deletes the project in `at` outright, not to the trash, while it holds nothing: no cards, and in its folder only its
- * project.json and empty `assets/` and `trash/` folders; answers whether it did. A project in use by a kernel, and any
+ * project.json, empty `assets/` and `trash/` folders and what was done there; answers whether it did. A project in use by a kernel, and any
  * file nobody can say is worth nothing, are kept as they are. Only the entries just looked at are removed, one by one
  * and never recursively, so a file that turns up meanwhile, or a link to a folder elsewhere, stops it rather than going
  * too.
@@ -276,8 +277,14 @@ export async function deleteEmpty(at: string, folder: ProjectFolder = 'shared'):
   await refuseInUse(at, folder)
   const entries = await readdir(at, { withFileTypes: true })
   const empty = async (name: string) => (await readdir(join(at, name))).length === 0
+  // What was done in a project that holds nothing came to nothing.
+  const [records, record] = [dirname(ACTIVITY), basename(ACTIVITY)]
+  const recorded = async (name: string) => name === records && (await readdir(join(at, name))).every((file) => file === record)
   for (const e of entries) {
-    const plain = e.name === FILE ? e.isFile() : EMPTY_FOLDERS.includes(e.name) && e.isDirectory() && (await empty(e.name))
+    const plain =
+      e.name === FILE
+        ? e.isFile()
+        : e.isDirectory() && ((EMPTY_FOLDERS.includes(e.name) && (await empty(e.name))) || (await recorded(e.name)))
     if (!plain) return false
   }
   if (!entries.some((e) => e.name === FILE)) return false
@@ -285,6 +292,7 @@ export async function deleteEmpty(at: string, folder: ProjectFolder = 'shared'):
   if (Object.keys(document.nodes).length > 0) return false
   // project.json goes last and no delete is recursive: a file that lands in a folder meanwhile stops the delete with
   // the project still whole, rather than leaving a folder that has dropped out of the listing.
+  await rm(join(at, ACTIVITY), { force: true })
   for (const e of entries) if (e.name !== FILE) await rmdir(join(at, e.name))
   await rm(join(at, FILE))
   await rmdir(at)

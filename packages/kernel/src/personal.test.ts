@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { isFor, personalViews, type PersonChannel } from './personal'
+import type { ActivityNews } from './shared/activity'
 import type { AgentState } from './shared/agent'
 import type { BackendInfo, CredentialInfo, Events } from './shared/api'
 import { ROLES, type Principal } from './shared/auth'
@@ -30,6 +31,7 @@ const personal = personalViews({
   agent: agentOf,
   spent: spentOf,
   llmSpent: llmOf,
+  activity: (entry, account) => ({ ...entry, name: account }),
   openRequests: (account) => [{ id: account, title: '生成', at: 1, status: 'unknown' }],
 })
 
@@ -80,6 +82,12 @@ it.each<[PersonChannel, Events[PersonChannel], unknown]>([
 ])('gives the owner the %s the kernel made, and another account their own', (channel, payload, theirs) => {
   expect(personal(channel, payload, { principal: of(), client: undefined })).toBe(payload)
   expect(personal(channel, payload, { principal: of('b'), client: undefined })).toEqual(theirs)
+})
+
+it("tells what was changed of a person's settings to them alone, and of a shared project to whoever has it open", () => {
+  const own: ActivityNews = { own: { account: 'b' }, unsaved: true }
+  expect([isFor('activity', own, of('a')), isFor('activity', own, of('b'))]).toEqual([false, true])
+  expect(isFor('activity', { unsaved: true }, of('a'))).toBe(true)
 })
 
 it.each([

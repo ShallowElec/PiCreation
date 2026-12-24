@@ -68,7 +68,10 @@ describe('picreation-kernel mcp', () => {
       source: 'builtin',
       run: () => Promise.reject(new Error('the dispatcher answers')),
     })
-    const mcp = testServer({ registry, dispatcher: { call: () => Promise.resolve({ text: 'seen' }), taskTurn: () => 'turn' } })
+    const mcp = testServer({
+      registry,
+      dispatcher: { call: () => Promise.resolve({ text: 'seen' }), taskTurn: () => 'turn', turnedAway: () => undefined },
+    })
     const call = request(7, 'tools/call', {
       name: 'look',
       arguments: {},

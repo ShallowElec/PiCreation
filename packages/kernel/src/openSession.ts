@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { ACTIVITY, Activity } from './activity'
 import { OWNER } from './auth'
 import { bringsSource, changesSource } from './carried'
 import { onceAMinute } from './faults'
@@ -33,7 +34,9 @@ export async function openSession(parts: KernelParts, dir: string, name: string)
   await mkdir(dirname(keptFile), { recursive: true })
   return async () => {
     const kept = await keptRuns(parts, keptFile, dir)
-    return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), (message) => logs.add('kernel', 'warn', message)))
+    const warn = (message: string) => logs.add('kernel', 'warn', message)
+    const activity = await Activity.open(join(dir, ACTIVITY), { cut: logs.shown, warn })
+    return start(parts, project, kept, await Ledger.open(join(dir, LEDGER), warn), activity)
   }
 }
 
@@ -62,7 +65,7 @@ async function keptRuns({ logs, persons }: KernelParts, file: string, dir: strin
   return kept
 }
 
-function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger): Session {
+function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Ledger, activity: Activity): Session {
   const { backends, formats, logs, emit, version } = parts
   /** The pictures whose failure is in the log already, so each failure is logged once. */
   let failed = new Set<string>()
@@ -178,7 +181,10 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     parts.nodeTypes,
     ledger,
     parts.accountNeeded,
+    activity,
+    (actor) => parts.personAt(actor)?.name,
   )
+  activity.listen((entry) => emit('activity', entry ? { entry: session.withCost(entry, OWNER) } : { unsaved: activity.unsaved }))
   session.films.listen((job) => emit('filmJob', job))
   resuming = true
   session.resume()

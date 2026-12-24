@@ -8,7 +8,8 @@
  */
 import type { Cost } from '@picreation/plugin-api'
 import { shownTo } from './ask'
-import { accountOf, OWNER } from './auth'
+import { accountOf, OWNER, refusal } from './auth'
+import type { ActivityNews, ActivityView } from './shared/activity'
 import type { AgentState } from './shared/agent'
 import type { Principal } from './shared/auth'
 import {
@@ -39,7 +40,9 @@ export const isPersonChannel = (channel: Channel): channel is PersonChannel => E
 export const isFor = (channel: Channel, payload: unknown, principal: Principal | undefined): boolean =>
   channel === 'person'
     ? (payload as PersonNews).account === accountOf(principal)
-    : channel !== 'shares' || principal?.projectOwner === undefined
+    : channel === 'activity' && (payload as ActivityNews).own
+      ? (payload as ActivityNews).own!.account === accountOf(principal) && refusal(principal, 'own') === null
+      : channel !== 'shares' || principal?.projectOwner === undefined
 
 /** Where each person's part of the person channels comes from, by account. */
 export interface PersonViews {
@@ -54,6 +57,8 @@ export interface PersonViews {
   /** The part of it outside runs (`SpendGate.outsideRuns`). */
   llmSpent(account: string): Cost[]
   openRequests(account: string): Events['openRequests']
+  /** `entry` of the project's activity, with what it cost where `account` may see that. */
+  activity(entry: ActivityView, account: string): ActivityView
 }
 
 /** Whether `principal` may run the machine; an in-process caller, with none, is the owner. */
@@ -109,6 +114,7 @@ export function personalViews(of: PersonViews) {
     openRequests: (_list, _hearer, account) => of.openRequests(account),
     llmSpent: (_total, _hearer, account) => of.llmSpent(account),
     spent: (_total, _hearer, account) => of.spent(account),
+    activity: (news, _hearer, account) => (news.own || !news.entry ? news : { ...news, entry: of.activity(news.entry, account) }),
     server: (info, _hearer, account) => ownServer(info, account),
     // Only a kernel on a computer opens one, for the person at it; a server's kernels have none to tell of.
     materials: (state) => state,

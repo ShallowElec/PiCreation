@@ -152,7 +152,13 @@ const VAULT_RETRY_MS = 20
  * and the kernels', never the person's files, so `jailed` refuses them to the person and `listFolder` leaves them out:
  * moved or exported, the vault would take their keys with it.
  */
-export const PERSON_FILES = { vault: 'vault', key: 'vault.key', prefs: 'prefs.json', sources: 'sources' } as const
+export const PERSON_FILES = {
+  vault: 'vault',
+  key: 'vault.key',
+  prefs: 'prefs.json',
+  sources: 'sources',
+  activity: 'activity.jsonl',
+} as const
 
 /**
  * The vault of one person on a server, in their folder `dir`: `vault/credentials.bin`, keyed by `vault.key` beside it

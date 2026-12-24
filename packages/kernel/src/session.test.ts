@@ -57,6 +57,7 @@ import { Session } from './session'
 import { Ask } from './ask'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { NOTHING, SpendGate, unpaid, type Estimate, type Spend, type SpendOptions, type SpendRequest, type WeighMore } from './spend'
+import { Activity } from './activity'
 import { OWNER } from './auth'
 import { bindCalls } from './routes'
 import { runtimesRoutes } from './routes/runtimes'
@@ -338,6 +339,12 @@ async function open(
       throw new Error(message)
     }),
     accountNeeded,
+    await Activity.open(join(dir, 'agent', 'activity.jsonl'), {
+      cut: (text) => text,
+      warn: (message) => {
+        throw new Error(message)
+      },
+    }),
   )
   sessions.push(session)
   const create = (p: ImageParams) => {
@@ -353,6 +360,35 @@ async function open(
 const noteAt = (x: number) => ({ type: TEXT, position: { x, y: 0 }, params: { name: '文本 1', text: '水彩' } })
 
 describe('Session', () => {
+  it.each<[string, Partial<Recipe>, boolean, object]>([
+    ['one that made pictures', { model: 'cloud' }, false, { outcome: 'done', changes: [{ field: 'picture' }], cost: [yuan(0.4)] }],
+    ['one that failed', { width: 4000, height: 4000 }, false, { outcome: 'failed', reason: '显存不足' }],
+    ['one cancelled', {}, true, { outcome: 'failed', reason: '已取消' }],
+  ])('has the activity say how a run ended: %s', async (_, recipe, cancelled, expected) => {
+    const { session, create, idle } = await open()
+    const id = create(params(recipe))
+    session.runs.start([id], 'generate', { actor: 'user', account: OWNER, call: 'c1' })
+    if (cancelled) session.runs.cancel(id)
+    await idle()
+    const [run] = session.activityFor(OWNER, { limit: 1 }).entries
+    expect(run).toMatchObject({ kind: 'run', title: '生成', targets: [{ id, name: '灯塔' }], ...expected })
+  })
+
+  it('tells one person on a server what another did, and not what it cost them', async () => {
+    const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
+    session.runs.start([create(params({ model: 'cloud' }))], 'generate', {
+      actor: 'user:ann',
+      account: 'ann',
+      accountName: '安',
+      call: 'c1',
+    })
+    await idle()
+    const seenBy = (account: string) => session.activityFor(account, { limit: 1 }).entries[0]
+    expect(seenBy('ann')).toMatchObject({ name: '安', cost: [yuan(0.4)] })
+    expect(seenBy('bo')).toMatchObject({ name: '安', outcome: 'done' })
+    expect(seenBy('bo')).not.toHaveProperty('cost')
+  })
+
   it('rejects edits left in flight by a different project even when both are at revision zero', async () => {
     const { session } = await open()
     const args = { put: [{ id: 'story/episode-1', params: { title: '', script: '海港', shots: [] } }], remove: [] }
