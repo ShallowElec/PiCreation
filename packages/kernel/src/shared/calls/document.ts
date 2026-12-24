@@ -49,7 +49,8 @@ export const documentCalls = {
    * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`. On a server's
    * kernel, deleting pictures someone else started, or results of them, asks the person first. Sent again under its `id`
    * after no answer came, a command is run once (`Invocation.id`). The commands a page sends with one `visit`, a new id
-   * each time the person goes into a field, undo as one step, however often they paused.
+   * each time the person goes into a field, undo as one step, however often they paused; so do a mark and the run it
+   * starts by itself, whose visit is their edit step's id.
    */
   execute: call(
     'view',

@@ -345,8 +345,14 @@ describe('a picture’s edit steps', () => {
       },
     })
     /** Sends `command` for the person `account`, or with none for the owner of a computer of their own. */
-    const run = (command: string, args: object, account?: string) =>
-      bus.execute({ command: `image.${command}`, args: { id: 'p', ...args }, actor: 'user', ...(account && { account }) })
+    const run = (command: string, args: object, account?: string, turn?: string) =>
+      bus.execute({
+        command: `image.${command}`,
+        args: { id: 'p', ...args },
+        actor: 'user',
+        ...(account && { account }),
+        ...(turn && { turn }),
+      })
     /** Each step by its id, a draft with whose it is: `m`, `d:ann`. */
     const order = () => readImage(bus.document.nodes['p'])!.steps.map((s) => (s.draft === undefined ? s.id : `${s.id}:${s.draft}`))
     return { bus, run, order }
@@ -384,6 +390,14 @@ describe('a picture’s edit steps', () => {
     expect({ order: order(), labels }).toEqual({ order: ['m', 'e:bo', 'd', 'o'], labels: ['修改重绘幅度', '局部重绘'] })
     bus.undo({ actor: 'user' })
     expect(order()).toEqual(['m', 'd:ann', 'e:bo', 'o'])
+  })
+
+  it('name a draft that runs at once, and names no setting, for its tool, as one undo step with its run', () => {
+    const { bus, run, order } = withSteps([mask])
+    for (const on of [false, true]) run('putStep', { after: 'm', step: { ...mask, id: 'd', on } }, 'ann', 'visit:d')
+    const label = bus.undoLabel
+    bus.undo({ actor: 'user' })
+    expect([label, order()]).toEqual(['局部重绘', ['m']])
   })
 
   it.each([

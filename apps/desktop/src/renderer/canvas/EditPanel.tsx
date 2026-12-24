@@ -29,7 +29,7 @@ import { stepIcon } from './EditRail'
 import { useStepReason } from './EditReason'
 import { fetchTip, fetchWord, LackingLine, useFirstUse } from './FirstUse'
 import type { EditPage } from './hooks/useEditPage'
-import { useFindsObject, useMaskTool, useWorksAtOnce, workAtOnce } from './MaskTool'
+import { useFindsObject, useIsDrawing, useMaskTool, useWorksAtOnce, workAtOnce } from './MaskTool'
 import { MissingStep } from './MissingNode'
 import { OBJECT_TASK } from './objectPlace'
 import { PictureResults } from './PictureResults'
@@ -106,7 +106,8 @@ function StepPanel({ store, page, link, kinds }: { store: Store; page: EditPage;
   useEffect(() => {
     if (asks) openPanel(store, 'right', true)
   }, [store, asks, both, step.id])
-  const isHeld = lacking ? lacking.working : pending || !checks.checked || check?.cause === 'starting' || isBusy(run)
+  const isDrawing = useIsDrawing()
+  const isHeld = lacking ? lacking.working : isDrawing || pending || !checks.checked || check?.cause === 'starting' || isBusy(run)
   useEffect(() => {
     if (!page.due || isHeld) return
     // Nobody saw a price: what costs, or is not weighed, waits for a press of the button that names it.

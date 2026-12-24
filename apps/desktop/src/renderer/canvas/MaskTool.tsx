@@ -31,7 +31,8 @@ type Looked = 'drawn' | 'failed' | 'dropped'
 /**
  * What the tool on the picture and the page share, kept for the session: the mode, the brush's size as a share of the
  * picture's width, whether it is being changed, whether the tool takes away, whether a mark is worked on as soon as it is
- * made where a mark alone will do (`marksAlone`), and what an object selection is doing, which the panel's footer shows.
+ * made where a mark alone will do (`marksAlone`), whether a stroke or a lasso is being drawn, and what an object selection
+ * is doing, which the panel's footer shows.
  */
 interface MaskState {
   mode: MaskMode
@@ -39,6 +40,7 @@ interface MaskState {
   sizing: boolean
   erase: boolean
   atOnce: boolean
+  drawing: boolean
   status: { text: string; bad: boolean; detail?: string; again?: () => void } | null
   /** What the last click asked the engine for: `over` gives it up. Nothing of it is on the mask yet, so nothing is unsaved. */
   search: { over: AbortController; done: Promise<Looked> } | null
@@ -55,6 +57,7 @@ let state: MaskState = {
   sizing: false,
   erase: false,
   atOnce: false,
+  drawing: false,
   status: null,
   search: null,
   pending: false,
@@ -88,6 +91,8 @@ export const eraseMask = (erase: boolean): void => update({ erase })
 /** Sets whether a mark is worked on as soon as it is made, where a mark alone will do. */
 export const workAtOnce = (atOnce: boolean): void => update({ atOnce })
 export const useWorksAtOnce = (): boolean => useSyncExternalStore(subscribe, () => state.atOnce)
+
+export const useIsDrawing = (): boolean => useSyncExternalStore(subscribe, () => state.drawing)
 
 /** How long, in ms, after a price came a click is no yes to it: it may have been on its way before that could be read. */
 const YES_AFTER_MS = 500
@@ -379,8 +384,15 @@ export function MaskTool({
     endObject(object)
     setPicked(null)
   }, [mode])
-  // A step left with an answer on its way: the answer must not reach the footer of the step shown next.
-  useEffect(() => () => endObject(object), [])
+  // A step left with an answer on its way: the answer must not reach the footer of the step shown next. Nor does a stroke
+  // cut short by that count as under way: Escape, pressed later, would have it stored.
+  useEffect(
+    () => () => {
+      endObject(object)
+      stroke.current?.()
+    },
+    [],
+  )
 
   /** Stores what `now` holds as the step's mask, though the tool is gone by then. */
   const save = async (now: Painted) => {
@@ -573,10 +585,15 @@ export function MaskTool({
         const [el, id] = [e.currentTarget, e.pointerId]
         el.setPointerCapture(id)
         // Escape takes back the stroke or the lasso; the press goes on painting nothing.
-        stroke.current = underWay(() => {
+        const done = underWay(() => {
           if (el.hasPointerCapture(id)) el.releasePointerCapture(id)
           ending.current()
         })
+        stroke.current = () => {
+          done()
+          update({ drawing: false })
+        }
+        update({ drawing: true })
         if (mode === 'brush') {
           unpainted.current = context()?.getImageData(0, 0, width, height) ?? null
           paint(e)

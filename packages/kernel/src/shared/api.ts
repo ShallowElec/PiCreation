@@ -934,7 +934,7 @@ export type SaveState = { state: 'saving' | 'saved' } | { state: 'failed'; reaso
 export type Request = Omit<Invocation, 'actor' | 'turn' | 'account'> & {
   /** Deferred writes belong to the project where the person started editing, even across a project switch. */
   documentId?: string
-  /** The person's one stay in a field, whose writes undo as one step. */
+  /** The person's one stay in a field, or a mark with the run it starts by itself, whose writes undo as one step. */
   visit?: string
 }
 

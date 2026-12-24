@@ -82,6 +82,9 @@ interface Lacking {
   pressed: boolean
 }
 
+/** What of a setup stopped, as the kernel told it last. */
+const stopped = ({ envs, models }: TaskSetup) => [...envs, ...models.map((m) => m.item)].filter((part) => part.state === 'failed')
+
 /**
  * What the tool that needs `tasks` still needs here, which one press fetches; undefined once an engine here does them.
  * Nothing stops with the place that shows it: a download goes on when that closes, and is as far as it has got when it
@@ -92,18 +95,24 @@ export function useFirstUse(store: Store, tasks: readonly string[]): Lacking | u
   const setup = need?.setup
   /**
    * The last press of 下载, until the kernel says how it goes: what was lacking then, and why the kernel refused, if it
-   * did. One not refused counts as under way, as the kernel takes up one part after another.
+   * did. One not refused counts as under way, as the kernel takes up one part after another, and tells of one while what
+   * stopped before the press still reads as it did.
    */
   const [last, setPress] = useState<{ of: readonly string[]; at: TaskSetup; refused?: Worded }>()
   const press = last?.of === tasks ? last : undefined
-  const pressed = !!press && press.refused === undefined && (press.at === setup || setup?.state === 'missing')
+  const isUntold =
+    !!press &&
+    (press.at === setup ||
+      setup?.state === 'missing' ||
+      (setup?.state === 'failed' && stopped(setup).every((part) => stopped(press.at).includes(part))))
+  const pressed = isUntold && press.refused === undefined
   const working = pressed || setup?.state === 'coming'
   const paused = !working && setup?.state === 'paused'
   // How far it is stays in sight while any of it comes, though the rest failed.
   const bar = working || paused || (setup?.state === 'failed' && setup.moving)
   useEffect(() => {
-    if (press && press.at !== setup && setup?.state !== 'missing') setPress(undefined)
-  }, [setup, press])
+    if (press && !isUntold) setPress(undefined)
+  }, [isUntold, press])
   // What has come in full is lacking no more, as the environment while the model still comes; it stays in the whole, or
   // the figures would go back.
   const most = useRef({ of: tasks, whole: 0 })

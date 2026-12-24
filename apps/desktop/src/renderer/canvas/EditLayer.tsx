@@ -18,7 +18,7 @@ import { CropFrame, shareAt, turnCrop, turnOf, turnSize, unturnCrop, type Crop, 
 import { useTaskNeed } from './FirstUse'
 import { underWay } from './gesture'
 import type { EditPage } from './hooks/useEditPage'
-import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
+import { MaskTint, MaskTool, useIsDrawing, useMaskTool } from './MaskTool'
 import { isPaid, OBJECT_TASK, OBJECT_TASKS, runTaskOn, useTaskPlatform } from './objectPlace'
 import type { Sides, StepInputSize } from './StepForm'
 import { checkStepsOnce, stepChecksKey, stepName } from './stepState'
@@ -393,11 +393,13 @@ export function useStepChecks(store: Store, id: string, p: ImageParams | null, k
 
 /**
  * The tool in hand on `page`, on the picture itself, in world units over its box `rect`: the one its step's tool-bound
- * field picks. `frame` is the picture it works on. While it cannot be used, as while the picture runs, a mask shows still.
+ * field picks. `frame` is the picture it works on. While it cannot be used, as while the picture runs, a mask shows still;
+ * what is being drawn as a run starts, another person's say, is drawn to its end.
  */
 export function EditTool({ store, page, rect, frame }: { store: Store; page: EditPage; rect: Rect; frame: Frame }) {
   const platform = useTaskPlatform(store, OBJECT_TASK)
   const need = useTaskNeed(store, OBJECT_TASKS)
+  const isDrawing = useIsDrawing()
   const { link, c } = page
   const tool = toolIn(c)
   const value = tool && link?.step.settings[tool.key]
@@ -411,7 +413,8 @@ export function EditTool({ store, page, rect, frame }: { store: Store; page: Edi
   const { id } = link.step
   const set = (v: unknown) => page.set.now({ [tool.key]: v } as Step['settings'])
   const style = { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } as CSSProperties
-  if (page.at.pointer === 'arrow') return tool.type === 'mask' && typeof value === 'string' ? <MaskTint style={style} mask={value} /> : null
+  if (page.at.pointer === 'arrow' && !isDrawing)
+    return tool.type === 'mask' && typeof value === 'string' ? <MaskTint style={style} mask={value} /> : null
   switch (tool.type) {
     case 'mask':
       return (

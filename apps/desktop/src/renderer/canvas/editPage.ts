@@ -308,10 +308,14 @@ export function handOf(
   return { kind, id: randomId(), start, ...(draft && { over: draft.step.id }) }
 }
 
-/** `place` as it is on picture `p` now: a step may have gone since, by an undo or another person's hand. */
-export function standing<P extends Place>(p: ImageParams, place: P): P {
-  const step = place.step !== null && !hasStep(p, place.step) ? inUse(p) : place.step
+/**
+ * `place` as it is on picture `p` now: a step may have gone since, by an undo or another person's hand. A tool then works
+ * on the last left of `trail`, the steps up to that one, as the steps after it have never seen what it made.
+ */
+export function standing<P extends Place>(p: ImageParams, place: P, trail: readonly string[]): P {
   const hand = place.hand?.fix && !hasStep(p, place.hand.id) ? null : place.hand
+  const before = () => (hand ? (trail.findLast((id) => hasStep(p, id)) ?? null) : inUse(p))
+  const step = place.step !== null && !hasStep(p, place.step) ? before() : place.step
   return step === place.step && hand === place.hand ? place : { ...place, step, hand }
 }
 

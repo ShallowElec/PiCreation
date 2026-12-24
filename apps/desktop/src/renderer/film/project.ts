@@ -711,9 +711,9 @@ export type Taken = Pick<Step, 'kind' | 'version' | 'settings'> & { after: strin
  * Sets `settings` of step `step` of picture `id`, or of the tool `taken` that will be that step: the person's draft of it
  * from then on, or with `on` the step. They are of version `version` of its plugin: a step saved at an older one is
  * whole once that brought the rest up to date, which are `updated` where the page has them already. Those of one `visit`
- * of a field are one undo step. A step gone meanwhile stays gone, which a toast says, with the words still to be copied;
- * a tool set in another window meanwhile, as while a mask was stored, is asked about, and so are settings changed since
- * the person saw them as `seen`.
+ * of a field are one undo step; the visit `step` is one with its run, whose tool the undo step is named for. A step gone
+ * meanwhile stays gone, which a toast says, with the words still to be copied; a tool set in another window meanwhile, as
+ * while a mask was stored, is asked about, and so are settings changed since the person saw them as `seen`.
  */
 export function changeStep(
   store: Store,
@@ -749,7 +749,7 @@ export function changeStep(
   const made = isMoved && steps.map((s) => (s === now ? { ...s, settings: { ...s.settings, ...seen } } : s))
   const madeOf = isUnseen ? others : made
   writerOf(store).changeCards([{ id, params: { steps: all }, ...(madeOf && { was: { steps: madeOf } }) }], {
-    ...(draft !== undefined && !isRun && { set: Object.keys(settings)[0]! }),
+    ...(draft !== undefined && !isRun && visit !== step && { set: Object.keys(settings)[0]! }),
     ...(isOlder && !updated && { older: { [step]: { version, settings, had: was.settings } } }),
     ...(visit && { visit }),
   })

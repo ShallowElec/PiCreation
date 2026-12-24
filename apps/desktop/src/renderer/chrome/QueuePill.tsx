@@ -413,7 +413,7 @@ function QueueRow({
           {lost && <WaitAgain lost={lost} look="link" />}
           {retry && (
             <icon.IconButton
-              label={`${againWords(r, again, bad || r.partial ? undefined : '重新生成')}${orders ? `：${ORDERS_AGAIN}` : ''}`}
+              label={`${againWords(r, again, bad || r.partial ? undefined : r.kind === 'steps' && !orders ? '继续' : '重新生成')}${orders ? `：${ORDERS_AGAIN}` : ''}`}
               small
               onClick={() =>
                 void (r.kind === 'steps' ? act.retrySteps(store, r, failure?.places) : act.retryPicture(store, r, again?.said ?? {}))
